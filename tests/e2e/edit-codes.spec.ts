@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { dateEditCodes, newDocument, newTable, newField, newFunction } from '@xtea/model';
-import { chooseFiles, focusOn, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, reloadSettled, settled } from './support/settle';
 
 test('shared EditCodes display, editor selection/diagnostic, raw API values and reload', async ({
   page,
@@ -61,6 +61,7 @@ test('shared EditCodes display, editor selection/diagnostic, raw API values and 
   expect(create.ok(), await create.text()).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: /CustomForm/ }).click();
+  await settled(page);
   await expect(page.getByRole('cell', { name: '令和01年05月01日(水)', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: '-1,234,567.80%', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: values.EXACT, exact: true })).toBeVisible();
@@ -107,6 +108,7 @@ test('shared EditCodes display, editor selection/diagnostic, raw API values and 
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
   await page.getByRole('button', { name: /CustomForm/ }).click();
+  await settled(page);
   await expect(page.getByRole('cell', { name: 'Wed,May01,2019', exact: true })).toBeVisible();
   const raw = await (
     await page.request.post(base + '/execute/' + form.id + '/record', { data: { ID: 'A' } })

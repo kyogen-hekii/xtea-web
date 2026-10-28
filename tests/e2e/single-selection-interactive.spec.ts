@@ -2,7 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { newFunction } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('direct XF100 filtered block survives reload, interactive detail and return without rereading', async ({
   page,
@@ -79,6 +79,7 @@ test('direct XF100 filtered block survives reload, interactive detail and return
   await listing.getByLabel('検索条件 名称').fill('row3');
   await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
   await listing.getByRole('button', { name: 'この行を選択' }).click();
+  await settled(page);
   const detail = page.getByRole('dialog', { name: '詳細入力' });
   await expect(detail.getByLabel('メモ', { exact: true })).toHaveValue('3');
   const afterFilter = reads;
@@ -86,6 +87,7 @@ test('direct XF100 filtered block survives reload, interactive detail and return
   await expect(detail.getByLabel('メモ', { exact: true })).toHaveValue('3');
   expect(reads).toBe(afterFilter);
   await detail.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   listing = page.getByRole('dialog', { name: list.name });
   await expect(listing.getByText('詳細から戻りました: 3')).toBeVisible();
   await expect(listing.getByLabel('検索条件 名称')).toHaveValue('row3');

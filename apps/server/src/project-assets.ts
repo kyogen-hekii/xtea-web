@@ -4,15 +4,21 @@ import { z } from 'zod';
 import { assetWriteSchema, portableAssetsSchema } from '@xtea/model';
 import { type ProjectStore } from '@xtea/storage';
 import { PortableAssetTransfers } from './portable-asset-transfers';
+import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
 
 function body<T extends z.ZodType>(schema: T) {
   return zValidator('json', schema, (result, c) => {
     if (!result.success) return c.json({ error: 'ファイル入力の形式を確認してください。' }, 422);
   });
 }
-export function projectAssetRoutes(store: ProjectStore) {
+export function projectAssetRoutes(
+  store: ProjectStore,
+  sessions: OwnerSessions,
+  registerRevoke?: (callback: (owner: string) => void) => void,
+) {
   const transfers = new PortableAssetTransfers(store);
-  return new Hono()
+  registerRevoke?.((owner) => transfers.revokeOwner(owner));
+  return new Hono<AuthEnvironment>()
     .post(
       '/api/projects/:id/assets/portable/transfers',
       body(
@@ -24,7 +30,11 @@ export function projectAssetRoutes(store: ProjectStore) {
           })
           .strict(),
       ),
-      (c) => c.json(transfers.start(c.req.param('id'), c.req.valid('json')), 201),
+      (c) =>
+        c.json(
+          transfers.start(c.req.param('id'), c.req.valid('json'), requireCurrentOwner(c, sessions)),
+          201,
+        ),
     )
     .put(
       '/api/projects/:id/assets/portable/transfers/:transfer',
@@ -34,17 +44,38 @@ export function projectAssetRoutes(store: ProjectStore) {
           .strict(),
       ),
       (c) =>
-        c.json(transfers.append(c.req.param('id'), c.req.param('transfer'), c.req.valid('json'))),
+        c.json(
+          transfers.append(
+            c.req.param('id'),
+            c.req.param('transfer'),
+            c.req.valid('json'),
+            requireCurrentOwner(c, sessions),
+          ),
+        ),
     )
     .post(
       '/api/projects/:id/assets/portable/transfers/:transfer/finish',
       body(z.object({}).strict()),
-      (c) => c.json(transfers.finish(c.req.param('id'), c.req.param('transfer'))),
+      (c) =>
+        c.json(
+          transfers.finish(
+            c.req.param('id'),
+            c.req.param('transfer'),
+            requireCurrentOwner(c, sessions),
+          ),
+        ),
     )
     .delete(
       '/api/projects/:id/assets/portable/transfers/:transfer',
       body(z.object({}).strict()),
-      (c) => c.json(transfers.cancel(c.req.param('id'), c.req.param('transfer'))),
+      (c) =>
+        c.json(
+          transfers.cancel(
+            c.req.param('id'),
+            c.req.param('transfer'),
+            requireCurrentOwner(c, sessions),
+          ),
+        ),
     )
     .get('/api/projects/:id/workspace', (c) => c.json(store.workspaceFiles(c.req.param('id'))))
     .put(

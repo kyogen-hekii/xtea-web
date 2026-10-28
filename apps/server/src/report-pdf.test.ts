@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 test('PDF HTTP output is project/run/client/session scoped, replay-safe, non-cacheable and expires', async () => {
   const f = reportFixture('HTTP');

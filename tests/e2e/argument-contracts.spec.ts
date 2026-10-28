@@ -22,7 +22,7 @@ import {
   configureReportDetailArguments,
 } from '../fixtures/report-arguments';
 import { transactionReportKinds } from '../fixtures/report-transactions';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 for (const kind of transactionReportKinds) {
   for (const placement of kind === 'XF290' ? ['header'] : ['header', 'detail'])
@@ -957,7 +957,7 @@ test('live Map state survives header ADD, reload and reply replay without changi
   page.on('pageerror', (error) => errors.push(error.message));
   const f = await install(page.request, 'ArgumentBrowser');
   await page.goto('/#/projects/' + f.project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const header = page.getByRole('dialog', { name: f.header.name, exact: true });
   await expect(header.getByText('Argument contract message', { exact: true })).toBeVisible();
   await reloadSettled(page);
@@ -1143,7 +1143,7 @@ for (const type of ['XF100', 'XF300'] as const)
     const beforeSession = (await (await page.request.get(f.base + '/execute')).json()).session
       .attributes;
     await page.goto('/#/projects/' + f.project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const screen = page.getByRole('dialog', {
       name: (type === 'XF100' ? f.list : f.header).name,
       exact: true,

@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { promptFixture } from '../fixtures/prompt';
 import { newFunction } from '@xtea/model';
+import { settled } from './support/settle';
 
 test('legacy field prompt runs detail and NULL through the retained selection reply', async ({
   page,
@@ -263,6 +264,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
 
   await page.getByRole('button', { name: /プロジェクトの詳細.*WEB_INQUIRY/ }).click();
   await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: 'プロジェクトの詳細', exact: true });
   await expect(header.locator('tbody tr')).toHaveCount(0);
   await header.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();

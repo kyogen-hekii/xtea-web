@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { recordExecutionFixture } from '../fixtures/record-execution';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 test('a suspended record shows dynamic controls, keeps rejected input through reload and resumes its parent after save', async ({
   page,
@@ -51,7 +51,7 @@ test('a suspended record shows dynamic controls, keeps rejected input through re
   const started = page.waitForResponse((response) =>
     response.url().endsWith('/' + model.root.id + '/start'),
   );
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const initial = await (await started).json();
   let dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByLabel('ルール管理値', { exact: true })).toBeDisabled();
@@ -130,7 +130,7 @@ test('O07 CHAR Unicode suffixes remain in keys and untouched values through reco
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByLabel('番号', { exact: true })).toHaveValue(key);
   await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue(title);

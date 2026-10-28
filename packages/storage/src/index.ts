@@ -134,14 +134,17 @@ export class ProjectStore {
       new ProjectStore(parent).application(id);
     }));
   }
-  previewBackup(bytes: Buffer) {
-    return this.restores().preview(bytes);
+  previewBackup(bytes: Buffer, owner?: string) {
+    return this.restores().preview(bytes, owner);
   }
-  confirmRestore(id: string) {
-    return this.restores().confirm(id);
+  confirmRestore(id: string, owner?: string) {
+    return this.restores().confirm(id, owner);
   }
-  cancelRestore(id: string) {
-    return this.restores().cancel(id);
+  cancelRestore(id: string, owner?: string) {
+    return this.restores().cancel(id, owner);
+  }
+  revokeRestoreOwner(owner: string) {
+    this.restoreManager?.revokeOwner(owner);
   }
   exportBackup(id: string) {
     try {
@@ -168,6 +171,12 @@ export class ProjectStore {
     }
   }
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly revokedAuthSessions = new Set<string>();
+  private assertRuntimeClient(client: string) {
+    const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
+    if (key && this.revokedAuthSessions.has(key))
+      throw new StorageError('認証セッションが終了しました。', 401);
+  }
   private readonly preparedApplications = new Map<
     string,
     { fingerprint: string; document: ModelDocument }
@@ -260,8 +269,11 @@ export class ProjectStore {
   }
 
   private authenticatedUser(project: string, client: string) {
-    // A tab is an isolation namespace, never an authentication credential.
-    const identity = /^xtea-tab:[0-9a-f-]{36}:(.+)$/i.exec(client)?.[1] ?? client;
+    this.assertRuntimeClient(client);
+    // Authentication and tab namespaces isolate executions; neither is a
+    // substitute for the trusted user adapter's attributes.
+    const scoped = /^xtea-auth:[0-9a-f]{64}:(.+)$/i.exec(client)?.[1] ?? client;
+    const identity = /^xtea-tab:[0-9a-f-]{36}:(.+)$/i.exec(scoped)?.[1] ?? scoped;
     const user = this.resolveUser?.(project, identity);
     if (
       user &&
@@ -688,6 +700,7 @@ export class ProjectStore {
     client: string | undefined,
     action: (db: DatabaseSync, session: RuntimeSession) => T,
   ): T {
+    this.assertRuntimeClient(client ?? this.localClient);
     return this.withApplication(
       id,
       (db) => {
@@ -734,6 +747,7 @@ export class ProjectStore {
     preload: MenuPreparation;
     execution?: ExecutionState;
   } {
+    this.assertRuntimeClient(client ?? this.localClient);
     if (this.runningProjects.has(id)) {
       const running = [...this.executions.values()].find(
         (entry) =>
@@ -770,6 +784,7 @@ export class ProjectStore {
     }));
   }
   endApplicationSession(id: string, client?: string) {
+    this.assertRuntimeClient(client ?? this.localClient);
     this.get(id);
     if (this.runningProjects.has(id))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
@@ -788,6 +803,7 @@ export class ProjectStore {
     client: string = this.localClient,
   ): Promise<ExecutionState> {
     this.assertAcceptingWork();
+    this.assertRuntimeClient(client);
     this.get(id);
     const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
     for (const [key, entry] of this.executions) {
@@ -906,6 +922,7 @@ export class ProjectStore {
     setTimeout(() => this.executions.delete(executionId), 600001).unref();
   }
   private execution(id: string, executionId: string, client: string = this.localClient) {
+    this.assertRuntimeClient(client);
     this.get(id);
     const entry = this.executions.get(executionId);
     if (
@@ -923,6 +940,41 @@ export class ProjectStore {
       );
     }
     return entry.execution;
+  }
+  /** Revoke every runtime namespace belonging to one server-authenticated session. */
+  async revokeAuthenticatedSession(sessionKey: string) {
+    if (!/^[0-9a-f]{64}$/.test(sessionKey)) throw new Error('Invalid auth session key.');
+    // Install the barrier before the first await, including for already-admitted
+    // request bodies. Never evict a barrier while such a request may still exist.
+    this.revokedAuthSessions.add(sessionKey);
+    if (this.revokedAuthSessions.size > 50000) throw new Error('Revoked session limit reached.');
+    const prefix = `xtea-auth:${sessionKey}:`;
+    const owned = [...this.executions.entries()].filter(([, entry]) =>
+      entry.client.startsWith(prefix),
+    );
+    const projects = new Set(owned.map(([, entry]) => entry.project));
+    await Promise.all(
+      owned
+        .filter(([, entry]) => !entry.finishedAt)
+        .map(([, entry]) =>
+          entry.execution.cancel('認証セッションが終了したため処理を中止しました。'),
+        ),
+    );
+    for (const [id] of owned) this.executions.delete(id);
+    for (const [key, entry] of this.aggregateFrames)
+      if (entry.client.startsWith(prefix)) {
+        projects.add(entry.project);
+        entry.frame.close();
+        this.aggregateFrames.delete(key);
+      }
+    for (const key of this.sessions.keys())
+      if (key.startsWith(prefix)) {
+        projects.add(key.slice(key.lastIndexOf(':') + 1));
+        this.sessions.delete(key);
+      }
+    for (const key of this.checkLists.keys())
+      if (key.startsWith(prefix)) this.checkLists.delete(key);
+    for (const project of projects) this.invalidateListingCache(project);
   }
   /** Graceful shutdown cancels live owners and awaits rollback/connection disposal. */
   async closeExecutions() {
@@ -997,6 +1049,7 @@ export class ProjectStore {
     query: Parameters<typeof applicationList>[2],
     client?: string,
   ) {
+    this.assertRuntimeClient(client ?? this.localClient);
     if (query.refresh && !this.runningProjects.has(id)) {
       const active = this.runtimeState(id, client);
       const fn = active.document.functions.find((item) => item.id === functionId);
@@ -1064,6 +1117,7 @@ export class ProjectStore {
   ) {
     this.assertAcceptingWork();
     const owner = client ?? this.localClient;
+    this.assertRuntimeClient(owner);
     const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
     for (const [cached, entry] of this.aggregateFrames)
       if (entry.expires < Date.now()) {
@@ -1158,6 +1212,7 @@ export class ProjectStore {
   ) {
     this.assertAcceptingWork();
     const owner = client ?? this.localClient;
+    this.assertRuntimeClient(owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
@@ -1257,6 +1312,7 @@ export class ProjectStore {
     checkOnly = false,
   ) {
     const owner = client ?? this.localClient;
+    this.assertRuntimeClient(owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (entry && entry.expires < Date.now()) {

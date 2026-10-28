@@ -5,7 +5,7 @@ import {
   headerTabsFixture,
   headerTabsManyFixture,
 } from '../fixtures/header-tabs';
-import { reloadSettled, settled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('the common frame reaches the 20th tab, keeps rows and query state, and survives a child and reload', async ({
   page,
@@ -41,7 +41,7 @@ test('the common frame reaches the 20th tab, keeps rows and query state, and sur
     data: { definitionRevision: 1, values: { KEYA: 'A', KEYB: '20', LABEL: 'row 19' } },
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('row 0', { exact: true })).toBeVisible();
   await expect(header.getByRole('tab')).toHaveCount(20);
@@ -130,7 +130,7 @@ test('a deferred tab waits for the search press while HEADER-20 re-lists readabl
     },
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('親の名前', { exact: true })).toBeVisible();
 
@@ -201,7 +201,7 @@ test('an active tab disabled by a re-read keeps the frame usable', async ({ page
     });
   }
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('row 0', { exact: true })).toBeVisible();
 

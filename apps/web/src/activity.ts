@@ -79,4 +79,57 @@ export async function trackResponse(request: Promise<Response>): Promise<Respons
   return response;
 }
 
-export const trackedFetch: typeof fetch = (input, init) => trackResponse(fetch(input, init));
+let authenticationRevision = 0;
+export const currentAuthenticationRevision = () => authenticationRevision;
+export const authenticationChanged = () => {
+  authenticationRevision++;
+};
+
+/** A non-simple header supplies same-origin proof for API reads in browsers
+ * without Fetch Metadata. Never attach it to a foreign URL or a mutation. */
+export function sameOriginReadInit(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): RequestInit | undefined {
+  if (typeof window === 'undefined') return init;
+  try {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    ).toUpperCase();
+    if (
+      url.origin === window.location.origin &&
+      /^\/api(?:\/|$)/.test(url.pathname) &&
+      ['GET', 'HEAD'].includes(method)
+    ) {
+      const headers = new Headers(input instanceof Request ? input.headers : undefined);
+      new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
+      headers.set('X-Xtea-Request', '1');
+      return { ...init, headers };
+    }
+  } catch {
+    // Invalid URLs are handled by fetch itself.
+  }
+  return init;
+}
+
+export function notifyAuthenticationRequired(response: Response, input: RequestInfo | URL) {
+  if (response.status !== 401 || typeof window === 'undefined') return;
+  try {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    if (
+      url.origin === window.location.origin &&
+      /^\/api(?:\/|$)/.test(url.pathname) &&
+      url.pathname !== '/api/auth/login' &&
+      url.pathname !== '/api/auth/logout'
+    )
+      window.dispatchEvent(new Event('xtea-auth-required'));
+  } catch {
+    // An invalid/non-URL input is not evidence of a local authentication failure.
+  }
+}
+export const trackedFetch: typeof fetch = async (input, init) => {
+  const response = await trackResponse(fetch(input, sameOriginReadInit(input, init)));
+  notifyAuthenticationRequired(response, input);
+  return response;
+};

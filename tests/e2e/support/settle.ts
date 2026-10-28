@@ -26,6 +26,27 @@ export async function settled(page: Page) {
   await test.step('wait for the app to settle', () => poll(page, true), { box: true });
 }
 
+/** A start may take longer than an assertion's five-second timeout, then open a
+ * child that issues its own debounced query. Arm the real request before clicking,
+ * and wait for both the start and subsequent app work before inspecting the child. */
+export async function startAndSettle(trigger: Locator) {
+  const page = trigger.page();
+  await test.step('start retained execution and wait for its child', async () => {
+    await Promise.all([
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return (
+          request.method() === 'POST' &&
+          url.origin === new URL(page.url()).origin &&
+          /^\/api\/projects\/[^/]+\/execute\/[^/]+\/start$/.test(url.pathname)
+        );
+      }),
+      trigger.click(),
+    ]);
+    await poll(page, true);
+  });
+}
+
 /** page.reload() resolves at the document load event, before bootstrap or run
  * recovery. Settle first so in-flight work (e.g. a debounced query) is not raced
  * by navigation, then settle the recovered document. */

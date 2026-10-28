@@ -4272,12 +4272,33 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/server/src/auth.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "XeadDriver/LICENSE"
+      ],
+      "change": "Web-specific owner session, login, CSRF and default-deny admission primitives; runtime API activation is separate."
+    },
     "apps/server/src/index.ts": {
       "classification": "ported",
       "originals": [
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/server/src/owner-cli.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "XeadDriver/LICENSE"
+      ],
+      "change": "Web-specific local owner setup and recovery command; original Driver sources are reference material only."
+    },
+    "apps/server/src/owner-credentials.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "XeadDriver/LICENSE"
+      ],
+      "change": "Web-specific owner credential repository and strong password derivation; no legacy password generation."
     },
     "apps/server/src/portable-asset-transfers.ts": {
       "classification": "ported",

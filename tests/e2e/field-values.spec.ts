@@ -9,7 +9,7 @@ import {
   reportFieldValuesReviewFixture,
   tinyReportDecimal,
 } from '../fixtures/header-detail-report-field-values-review';
-import { reloadSettled, settled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const mode of ['null', 'values'] as const)
   test(`RV-S03-B2 sorted buffer ${mode}: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites`, async ({
@@ -38,7 +38,7 @@ for (const mode of ['null', 'values'] as const)
     const response = page.waitForResponse((res) =>
       res.url().endsWith('/execute/' + f.root.id + '/start'),
     );
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const state = await (await response).json();
     const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     if (mode === 'null') {
@@ -292,6 +292,7 @@ test('XF110 typed old values and field identity survive PREV/NEXT, rule input wa
   await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
   await dialog.getByRole('textbox', { name: '1行 数量', exact: true }).fill('9');
   await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+  await settled(page);
   const option = page.getByRole('dialog', { name: 'Field wait', exact: true });
   await expect(option).toBeVisible();
   await reloadSettled(page);

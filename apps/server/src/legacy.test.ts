@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 const bytes = readFileSync(new URL('../../../tests/fixtures/legacy/mini.xeaf', import.meta.url));
 const json = (value: unknown) => ({

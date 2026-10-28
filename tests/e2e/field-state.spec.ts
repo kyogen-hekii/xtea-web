@@ -3,7 +3,7 @@ import { recordExecutionFixture } from '../fixtures/record-execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { readFileSync } from 'node:fs';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('XF110 list, detail and batch controls render native state and survive rejection/reload/correction', async ({
   page,
@@ -182,7 +182,7 @@ test('S04-RV-02/04: XF200 [] restores scalar input and flag-only errors render, 
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.form.name });
   const state = dialog.getByLabel('状態', { exact: true });
   const title = dialog.getByLabel('件名', { exact: true });
@@ -267,6 +267,7 @@ test('S04-RV-02: XF310 [] restores header and detail scalar inputs and permits s
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(fn.id) }).click();
   await page.getByRole('button', { name: /2026 \/ A \/ before/ }).click();
+  await settled(page);
   const title = page.getByLabel('プロジェクト名', { exact: true });
   const existing = page
     .getByRole('region', { name: '明細行 1' })
@@ -317,7 +318,7 @@ test('imported bundled definition uses the same dynamic state and accessible war
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: 'メモを確認して保存' });
   await expect(dialog.getByLabel('管理値', { exact: true })).toBeDisabled();
   await expect(dialog.getByLabel('状態', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
@@ -431,6 +432,7 @@ test('batch header and row rule controls disable real inputs and guard forged ag
   );
   await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
   const run = await (await started).json();
+  await settled(page);
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toBeDisabled();
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveCSS(
     'color',
@@ -725,7 +727,7 @@ test('renamed Web definition keeps rule controls across reload and rejects forge
   const started = page.waitForResponse((response) =>
     response.url().endsWith('/' + model.root.id + '/start'),
   );
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const execution = await (await started).json();
   const dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   const state = dialog.getByLabel('状態', { exact: true });

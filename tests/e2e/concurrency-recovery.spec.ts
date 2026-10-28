@@ -2,13 +2,14 @@ import { expect, test, type Page } from '@playwright/test';
 import { concurrencyRecoveryFixture } from '../fixtures/concurrency-recovery';
 import { executionFixture } from '../fixtures/execution';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { localOwner, loginOwner } from './support/owner-auth';
 
 async function setup(page: Page, prefix: string) {
   const f = concurrencyRecoveryFixture(prefix);
@@ -65,7 +66,7 @@ test('same-cookie and copied tabs cannot adopt another live owner; reload recove
 }) => {
   const { base, url, f } = await setup(page, 'BrowserOwners');
   await page.getByRole('button', { name: 'Recovery owner' }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const wait = page.getByRole('dialog', { name: 'Recovery wait', exact: true });
   await expect(wait).toBeVisible();
   const owner = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
@@ -125,7 +126,7 @@ test('RV-O05-01: an Editor reload reserves its original tab before a copied tab 
 }) => {
   const { base, url } = await setup(page, 'EditorTabOwner');
   await page.getByRole('button', { name: 'Recovery owner' }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(page.getByRole('dialog', { name: 'Recovery wait', exact: true })).toBeVisible();
   const live = (await tabRequest(page, base + '/execute')).data.execution;
   const owner = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
@@ -157,6 +158,7 @@ test('RV-O05-01: an Editor reload reserves its original tab before a copied tab 
       ).status,
     ).toBe(404);
     await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
+    await settled(page);
     await expect(page.getByRole('dialog', { name: 'Recovery wait', exact: true })).toBeVisible();
     expect((await tabRequest(page, base + '/execute')).data.execution.id).toBe(live.id);
     await tabRequest(page, base + '/execute/runs/' + live.id, 'DELETE', {});
@@ -167,7 +169,7 @@ test('RV-O05-01: an Editor reload reserves its original tab before a copied tab 
 
 for (const loseResponse of [false, true])
   test(`RV-O05-02: configured start survives restart and repeated reload without duplicate effects (lost response=${loseResponse})`, async ({
-    page,
+    browser,
   }) => {
     const listener = createServer();
     await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
@@ -175,8 +177,17 @@ for (const loseResponse of [false, true])
     if (!address || typeof address === 'string') throw new Error('No test port');
     const port = address.port;
     await new Promise<void>((resolve) => listener.close(() => resolve()));
-    const root = mkdtempSync(join(tmpdir(), 'xtea-start-recovery-'));
+    mkdirSync(resolve('.scratch'), { recursive: true });
+    const root = mkdtempSync(join(resolve('.scratch'), 'xtea-start-recovery-'));
     const origin = 'http://127.0.0.1:' + port;
+    const ownerId = 'restart-owner';
+    const password = randomBytes(32).toString('base64url');
+    const context = await browser.newContext({
+      baseURL: origin,
+      storageState: { cookies: [], origins: [] },
+      extraHTTPHeaders: { Origin: origin },
+    });
+    const page = await context.newPage();
     const launch = () =>
       spawn(process.execPath, [resolve('dist/server/index.mjs')], {
         env: { ...process.env, XTEA_PORT: String(port), XTEA_DATA_DIR: root },
@@ -202,6 +213,11 @@ for (const loseResponse of [false, true])
     };
     try {
       await ready();
+      await localOwner(root, 'setup', ownerId, password);
+      await loginOwner(page.request, origin, ownerId, password);
+      expect(
+        (await (await page.request.get(origin + '/api/auth/session')).json()).authenticated,
+      ).toBe(true);
       const f = executionFixture('UncertainStartup');
       f.document.attributes.WebStartFunction = f.root.id;
       f.root.scripts[0]!.text = `
@@ -275,6 +291,10 @@ for (const loseResponse of [false, true])
       await stop();
       server = launch();
       await ready();
+      expect(
+        (await (await page.request.get(origin + '/api/auth/session')).json()).authenticated,
+      ).toBe(false);
+      await loginOwner(page.request, origin, ownerId, password);
       for (let reload = 0; reload < 3; reload++) {
         await reloadSettled(page);
         await expect(
@@ -288,14 +308,16 @@ for (const loseResponse of [false, true])
         await expect(page.getByRole('button', { name: '処理を開始', exact: true })).toBeEnabled();
       }
       // Only this explicit user decision may create a new request and effect.
-      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       await expect(
         page.getByRole('dialog', { name: 'Uncertain startup wait', exact: true }),
       ).toBeVisible();
       expect(count()).toBe(2);
       expect(starts).toBe(2);
     } finally {
+      await context.close();
       await stop();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -333,7 +355,7 @@ test('two browser editors see optimistic update/delete conflicts and reload the 
   await expect(other.getByText('stale loser', { exact: true })).toHaveCount(0);
   // A lost reply can be retried using the same step, never with altered content.
   await page.getByRole('button', { name: 'Recovery owner' }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(page.getByRole('dialog', { name: 'Recovery wait', exact: true })).toBeVisible();
   const state = (await tabRequest(page, base + '/execute')).data.execution;
   const reply = { stepId: state.pending.stepId, values: { '0': 'answer' }, cancel: false };

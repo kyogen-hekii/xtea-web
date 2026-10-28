@@ -13,7 +13,7 @@ export const test = base.extend<{
   runtimeSessionCleanup: [
     async ({ playwright, baseURL, runtimeTab }, use) => {
       if (!baseURL) throw Error('Runtime tests require their allocated server baseURL.');
-      const cleanup = new RuntimeSessionCleanup(new URL(baseURL).origin, runtimeTab);
+      const cleanup = new RuntimeSessionCleanup(new URL(baseURL).origin, runtimeTab, true);
       try {
         await use(cleanup);
       } finally {
@@ -37,9 +37,9 @@ export const test = base.extend<{
   runtimeTab: async ({}, use) => {
     await use(randomUUID());
   },
-  extraHTTPHeaders: async ({ extraHTTPHeaders, runtimeTab }, use) => {
-    await use({ ...extraHTTPHeaders, 'X-Xtea-Tab': runtimeTab });
-  },
+  // watchAPI supplies runtimeTab to page.request and the API fixture. Do not
+  // put it in context-wide headers: Chromium would override a second page's
+  // real runtimeFetch tab header and collapse distinct browser owners.
   page: async ({ page, runtimeTab }, use) => {
     await page.addInitScript((tab) => {
       if (!sessionStorage.getItem('xtea-runtime-tab'))

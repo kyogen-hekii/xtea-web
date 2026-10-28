@@ -1,7 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { headerCallsFixture, importedHeaderCallsXml } from '../fixtures/r18-header-calls';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('ordinary header launch uses retained execution, edited links on tab 20, child/reload and source-specific refresh', async ({
   page,
@@ -85,6 +85,7 @@ test('ordinary header launch uses retained execution, edited links on tab 20, ch
       statelessReads.push(r.url());
   });
   await page.getByRole('button', { name: /2026 \/ A \/ ordinary parent/ }).click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByRole('tab')).toHaveCount(20);
   await expect(
@@ -104,6 +105,7 @@ test('ordinary header launch uses retained execution, edited links on tab 20, ch
   await searched;
   await expect(header.getByRole('button', { name: 'linked task', exact: true })).toBeVisible();
   await header.getByRole('button', { name: 'linked task', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', {
     name: m.document.functions.find((f) => f.id === m.editIds[19])!.name,
     exact: true,
@@ -203,6 +205,7 @@ test('imported definitions round-trip through the same editor and ordinary retai
   await header.getByRole('tab', { name: 'Linked', exact: true }).click();
   await expect(header.getByRole('button', { name: '行の処理を開く', exact: true })).toHaveCount(0);
   await header.getByRole('button', { name: 'native link', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: 'Line edit', exact: true });
   await expect(child).toBeVisible();
   await child.getByRole('button', { name: '閉じる', exact: true }).first().click();

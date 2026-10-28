@@ -41,6 +41,7 @@ test('a form rule waits for input and a child screen, survives reload and resume
   const input = page.getByRole('dialog', { name: '親ルールからの入力', exact: true });
   await input.getByLabel('確認用の名前', { exact: true }).fill('ブラウザーの回答');
   await input.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '子の処理記録', exact: true });
   await expect(child).toBeVisible();
   // Hold the recovery response to expose the gap between rendering a suspended
@@ -64,6 +65,7 @@ test('a form rule waits for input and a child screen, survives reload and resume
   await child.getByLabel('内容', { exact: true }).fill('子で保存');
   await expect(child.getByLabel('番号', { exact: true })).toHaveValue('CHILD');
   await child.getByRole('button', { name: '保存する', exact: true }).click();
+  await settled(page);
   const parent = page.getByRole('dialog', { name: '親のメモ', exact: true });
   await expect(parent.getByLabel('呼出の状態', { exact: true })).toHaveValue(
     'ブラウザーの回答 / 10 / 1',

@@ -5,6 +5,7 @@ type Owner = {
   origin: string;
   project: string;
   cookie: string;
+  auth?: string;
   tab?: string;
   runs: Map<string, string>;
   unresolved: Set<symbol>;
@@ -13,6 +14,54 @@ const header = (headers: Record<string, string>, name: string) =>
   Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
 const runtimeCookie = (text: string | undefined) =>
   /(?:^|[;,]\s*)xtea-runtime=([\da-f-]{36})(?:;|$)/i.exec(text ?? '')?.[1];
+const authCookie = (text: string | undefined) => {
+  const values = (text ?? '')
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith('xtea-auth='))
+    .map((part) => part.slice('xtea-auth='.length));
+  const token = values[0];
+  return values.length === 1 &&
+    token &&
+    /^[A-Za-z0-9_-]{43}$/.test(token) &&
+    Buffer.from(token, 'base64url').toString('base64url') === token
+    ? token
+    : undefined;
+};
+function stateCookieHeader(
+  cookies: Awaited<ReturnType<APIRequestContext['storageState']>>['cookies'],
+  url: string,
+) {
+  const request = new URL(url);
+  return cookies
+    .filter((cookie) => {
+      const domain = cookie.domain?.replace(/^\./, '');
+      const matchesDomain =
+        !domain ||
+        request.hostname === domain ||
+        (cookie.domain.startsWith('.') && request.hostname.endsWith('.' + domain));
+      const path = cookie.path || '/';
+      const matchesPath =
+        request.pathname === path ||
+        request.pathname.startsWith(path.endsWith('/') ? path : path + '/');
+      return (
+        matchesDomain &&
+        matchesPath &&
+        (!cookie.secure || request.protocol === 'https:') &&
+        (!cookie.expires || cookie.expires < 0 || cookie.expires * 1000 > Date.now())
+      );
+    })
+    .map((cookie) => cookie.name + '=' + cookie.value)
+    .join('; ');
+}
+const authMutation = (url: string, method: string, origin: string) => {
+  const parsed = new URL(url);
+  return (
+    parsed.origin === origin &&
+    /^\/api\/auth(?:\/|$)/.test(parsed.pathname) &&
+    !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())
+  );
+};
 const closedTarget = (error: unknown) =>
   error instanceof Error &&
   /^(?:request|response)\.\w+: Target page, context or browser has been closed/.test(error.message);
@@ -30,6 +79,8 @@ export class RuntimeSessionCleanup {
   constructor(
     private origin: string,
     private defaultTab: string,
+    // Legacy isolated mock cases may omit auth; the shared real-server fixture requires it.
+    private requireAuth = false,
   ) {}
   private runtimeURL(url: string) {
     const parsed = new URL(url);
@@ -44,24 +95,20 @@ export class RuntimeSessionCleanup {
     void work.catch(() => {});
     return work;
   }
-  private async acquire(
-    url: string,
-    headers: Record<string, string>,
-    setCookie?: string,
-    fallbackCookie?: () => Promise<string | undefined>,
-  ) {
+  private async acquire(url: string, headers: Record<string, string>, setCookie?: string) {
     const scope = this.runtimeURL(url);
     if (!scope) return;
-    const cookie =
-      runtimeCookie(setCookie) ??
-      runtimeCookie(header(headers, 'cookie')) ??
-      (await fallbackCookie?.());
+    const raw = header(headers, 'cookie');
+    const cookie = runtimeCookie(setCookie) ?? runtimeCookie(raw);
     if (!cookie) throw Error('Runtime test request has no owning xtea-runtime cookie: ' + url);
+    const auth = authCookie(raw);
+    if (this.requireAuth && !auth)
+      throw Error('Runtime test request has no unambiguous owning authentication session: ' + url);
     const tab = header(headers, 'x-xtea-tab');
-    const key = JSON.stringify([scope.origin, scope.project, cookie, tab]);
+    const key = JSON.stringify([scope.origin, scope.project, cookie, auth, tab]);
     let owner = this.owners.get(key);
     if (!owner) {
-      owner = { ...scope, cookie, tab, runs: new Map(), unresolved: new Set() };
+      owner = { ...scope, cookie, auth, tab, runs: new Map(), unresolved: new Set() };
       this.owners.set(key, owner);
     }
     return owner;
@@ -86,31 +133,44 @@ export class RuntimeSessionCleanup {
       ...[input, options]: Parameters<APIRequestContext['fetch']>
     ): Promise<APIResponse> => {
       const url = new URL(typeof input === 'string' ? input : input.url(), this.origin).href;
+      const method = options?.method ?? (typeof input === 'string' ? 'GET' : input.method());
+      if (authMutation(url, method, this.origin)) this.cookieInvalidators.get(api)?.();
       const headers = new Headers({ 'X-Xtea-Tab': this.defaultTab });
       for (const [key, value] of Object.entries(typeof input === 'string' ? {} : input.headers()))
         headers.set(key, value);
       for (const [key, value] of Object.entries(options?.headers ?? {})) headers.set(key, value);
-      const cookie = async () =>
-        (await api.storageState()).cookies.find((cookie) => cookie.name === 'xtea-runtime')?.value;
+      const runtime = this.runtimeURL(url);
+      // Force the exact cookie snapshot into the request instead of guessing what an
+      // API context's implicit/default headers may have sent after a lost response.
+      if (runtime && !headers.has('cookie') && typeof api.storageState === 'function') {
+        const cookie = stateCookieHeader((await api.storageState()).cookies, url);
+        if (cookie) headers.set('Cookie', cookie);
+      }
+      if (runtime && this.requireAuth && !authCookie(headers.get('cookie') ?? undefined))
+        throw Error(
+          'Runtime test request has no unambiguous owning authentication session: ' + url,
+        );
+      const dispatched = Object.fromEntries(headers);
       let response: APIResponse;
       try {
-        response = await original.call(api, input, options);
+        response = await original.call(
+          api,
+          input,
+          runtime ? { ...options, headers: dispatched, maxRedirects: 0 } : options,
+        );
       } catch (error) {
-        if (this.runtimeURL(url)) {
-          const owner = await this.acquire(url, Object.fromEntries(headers), undefined, cookie);
+        if (runtime) {
+          const owner = await this.acquire(url, dispatched);
           owner!.unresolved.add(Symbol('failed API request'));
         }
         throw error;
       }
-      if (runtimeCookie(response.headers()['set-cookie'])) this.cookieInvalidators.get(api)?.();
+      const setCookie = response.headers()['set-cookie'];
+      if (runtimeCookie(setCookie) || /(?:^|[,\n]\s*)xtea-auth=/i.test(setCookie ?? ''))
+        this.cookieInvalidators.get(api)?.();
       if (this.runtimeURL(response.url())) {
         // runtimeState may publish a session BEFORE /start returns 409/422.
-        const owner = (await this.acquire(
-          response.url(),
-          Object.fromEntries(headers),
-          response.headers()['set-cookie'],
-          cookie,
-        ))!;
+        const owner = (await this.acquire(response.url(), dispatched, setCookie))!;
         const token = Symbol('API response body');
         owner.unresolved.add(token);
         if (response.ok() && response.headers()['content-type']?.includes('application/json'))
@@ -127,12 +187,15 @@ export class RuntimeSessionCleanup {
     // Know the exact credential before dispatch: a first route.fetch may create
     // a VM then lose its Set-Cookie along with the browser response. Do not guess
     // an owner from whichever cookie happens to be in storage during teardown.
-    const initialCookies = (await context.cookies()).filter(
-      (cookie) => cookie.name === 'xtea-runtime',
-    );
-    let cookie = (await context.cookies(this.origin)).find(
-      (cookie) => cookie.name === 'xtea-runtime',
-    )?.value;
+    const allInitialCookies = await context.cookies();
+    const initialCookies = allInitialCookies.filter((cookie) => cookie.name === 'xtea-runtime');
+    const initialAuth = allInitialCookies.filter((cookie) => cookie.name === 'xtea-auth');
+    const originCookies = await context.cookies(this.origin);
+    const auth =
+      initialAuth.length === 1 && initialAuth[0]!.path === '/'
+        ? authCookie(originCookies.map((cookie) => cookie.name + '=' + cookie.value).join('; '))
+        : undefined;
+    let cookie = originCookies.find((cookie) => cookie.name === 'xtea-runtime')?.value;
     if (!cookie) {
       cookie = randomUUID();
       await context.addCookies([
@@ -176,10 +239,22 @@ export class RuntimeSessionCleanup {
       Promise<{ owner: Owner; token: symbol; completeHeaders: boolean }>
     >();
     const begin = (request: Request) => {
+      // A browser login/logout may replace its HttpOnly cookie even if the reply
+      // is lost. Do not infer a later closed request's auth from the old jar.
+      const url = new URL(request.url());
+      if (
+        url.origin === this.origin &&
+        /^\/api\/auth(?:\/|$)/.test(url.pathname) &&
+        authMutation(request.url(), request.method(), this.origin)
+      )
+        invalidateCookie();
       if (!this.runtimeURL(request.url())) return;
       const snapshot = request.headers();
-      const explicitCookie = runtimeCookie(header(snapshot, 'cookie'));
-      const dispatchedCookie = explicitCookie ?? (stableCookie ? cookie : undefined);
+      const rawCookie = header(snapshot, 'cookie');
+      const explicitCookie = runtimeCookie(rawCookie);
+      const dispatchedCookie = explicitCookie ?? (!rawCookie && stableCookie ? cookie : undefined);
+      const dispatchedAuth =
+        authCookie(rawCookie) ?? (!rawCookie && stableCookie ? auth : undefined);
       const work = this.track(
         (async () => {
           let headers: Record<string, string>;
@@ -187,9 +262,20 @@ export class RuntimeSessionCleanup {
           try {
             headers = await request.allHeaders();
           } catch (error) {
-            if (!closedTarget(error) || !dispatchedCookie || (!explicitCookie && !stableCookie))
+            if (
+              !closedTarget(error) ||
+              !dispatchedCookie ||
+              (!explicitCookie && !stableCookie) ||
+              (this.requireAuth && !dispatchedAuth)
+            )
               throw error;
-            headers = { ...snapshot, cookie: 'xtea-runtime=' + dispatchedCookie };
+            headers = {
+              ...snapshot,
+              cookie:
+                'xtea-runtime=' +
+                dispatchedCookie +
+                (dispatchedAuth ? '; xtea-auth=' + dispatchedAuth : ''),
+            };
             completeHeaders = false;
           }
           const owner = (await this.acquire(request.url(), headers))!;
@@ -253,13 +339,21 @@ export class RuntimeSessionCleanup {
     const owners = [...this.owners.values()];
     const options = (owner: Owner) => ({
       headers: {
-        Cookie: 'xtea-runtime=' + owner.cookie,
+        Cookie: 'xtea-runtime=' + owner.cookie + (owner.auth ? '; xtea-auth=' + owner.auth : ''),
+        ...(owner.auth ? { Origin: owner.origin } : {}),
         ...(owner.tab ? { 'X-Xtea-Tab': owner.tab } : {}),
       },
       data: {},
     });
-    const check = async (response: APIResponse, action: string) => {
-      if (!response.ok() && response.status() !== 404)
+    const check = async (response: APIResponse, action: string, owner: Owner) => {
+      if (response.status() === 404 && owner.auth) {
+        // An authorization-masked 404 must not count as evidence that a run ended.
+        const proof = await api.get(owner.origin + '/api/auth/session', {
+          headers: { Cookie: 'xtea-auth=' + owner.auth, Origin: owner.origin },
+        });
+        if (!proof.ok() || !(await proof.json()).authenticated)
+          throw Error('Runtime test ' + action + ' could not confirm its authentication session.');
+      } else if (!response.ok() && response.status() !== 404) {
         throw Error(
           'Runtime test ' +
             action +
@@ -268,6 +362,7 @@ export class RuntimeSessionCleanup {
             ' ' +
             (await response.text()),
         );
+      }
     };
     const attemptedRuns = new Set<string>();
     const cancel = async (owner: Owner) => {
@@ -281,6 +376,7 @@ export class RuntimeSessionCleanup {
                 options(owner),
               ),
               'cancellation',
+              owner,
             );
           });
         }
@@ -297,7 +393,7 @@ export class RuntimeSessionCleanup {
               owner.origin + '/api/projects/' + owner.project + '/execute',
               options(owner),
             );
-            await check(response, 'retained execution recovery');
+            await check(response, 'retained execution recovery', owner);
             if (response.ok()) this.remember(owner, await response.json());
           });
       for (const owner of owners) await cancel(owner);
@@ -311,6 +407,7 @@ export class RuntimeSessionCleanup {
               options(owner),
             ),
             'session cleanup',
+            owner,
           );
         });
     } finally {

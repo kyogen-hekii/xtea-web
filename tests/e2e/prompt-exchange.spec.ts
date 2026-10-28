@@ -15,7 +15,7 @@ import {
 import { promptFixture } from '../fixtures/prompt';
 import { batchFixture } from '../fixtures/batch-list';
 import { ownerCollisionFixture } from '../fixtures/owner-collision';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 async function prepare(
   page: import('@playwright/test').Page,
@@ -217,6 +217,7 @@ for (const type of ['XF290', 'XF390'] as const) {
         for (const scenario of ['cancel draft', 'code99', 'normal']) {
           await value.fill(scenario);
           await prompt.click();
+          await settled(page);
           await expect(child).toBeVisible();
           await reloadSettled(page);
           await child.getByLabel('Report value', { exact: true }).fill('report selected');
@@ -338,6 +339,7 @@ for (const type of ['XF290', 'XF390'] as const) {
         for (const scenario of ['cancel draft', 'code99']) {
           await value.fill(scenario);
           await prompt.click();
+          await settled(page);
           await expect(child).toBeVisible();
           await reloadSettled(page);
           await expect(child.getByLabel('Report value', { exact: true })).toHaveValue(scenario);
@@ -356,6 +358,7 @@ for (const type of ['XF290', 'XF390'] as const) {
         }
         await value.fill('normal');
         await prompt.click();
+        await settled(page);
         await expect(child).toContainText(
           'Report received normal / ' + (caller === 'input' ? f.report.id : target.id),
         );
@@ -438,6 +441,7 @@ test('RV-R28-07: XF390 detail cancel01/99 finish private PDFs, nested selection/
   for (const scenario of ['cancel draft', 'code99']) {
     await parent.getByLabel('Value', { exact: true }).fill(scenario);
     await parent.getByRole('button', { name: 'Valueを検索して選択' }).click();
+    await settled(page);
     await expect(child.getByLabel('Report value', { exact: true })).toHaveValue(scenario);
     await reloadSettled(page);
     await child.getByLabel('Report value', { exact: true }).fill('detail cancel reply');
@@ -458,6 +462,7 @@ test('RV-R28-07: XF390 detail cancel01/99 finish private PDFs, nested selection/
   }
   await parent.getByLabel('Value', { exact: true }).fill('normal');
   await parent.getByRole('button', { name: 'Valueを検索して選択' }).click();
+  await settled(page);
   await expect(child.getByLabel('Report value', { exact: true })).toHaveValue('normal');
   await reloadSettled(page);
   await child.getByRole('button', { name: 'Report valueを検索して選択' }).click();
@@ -544,6 +549,7 @@ for (const caller of ['filter', 'header', 'detail'] as const) {
     await expect(value).toHaveValue('explode');
     await value.fill('cancel draft');
     await prompt.click();
+    await settled(page);
     await expect(child).toBeVisible();
     await reloadSettled(page);
     await expect(child.getByLabel('Chosen', { exact: true })).toHaveValue('cancel draft');
@@ -605,6 +611,7 @@ for (const code of ['00', '10']) {
     const input = parent.getByRole('textbox', { name: '1行 説明', exact: true });
     await input.fill('parent draft');
     await parent.getByRole('button', { name: '1行 説明を検索して選択', exact: true }).click();
+    await settled(page);
     const child = page.getByRole('dialog', { name: 'Review cell child', exact: true });
     await expect(child).toContainText('Received parent draft');
     await reloadSettled(page);
@@ -674,12 +681,13 @@ test('RV-R28-04 detail prompt sends colliding header source without changing the
       ).ok(),
     ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const parent = page.getByRole('dialog', { name: f.fn.name, exact: true });
   await expect(parent.getByLabel('Header number', { exact: true })).toHaveValue('10.00');
   await expect(parent.getByLabel('Row number', { exact: true })).toHaveValue('20.00');
   await parent.getByLabel('作業名', { exact: true }).fill('row draft');
   await parent.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: 'Collision prompt', exact: true });
   await expect(child).toContainText('Received 10.00');
   await reloadSettled(page);
@@ -713,6 +721,7 @@ test('InputDialog nested prompters use one retained run, restore drafts on reloa
   const child = page.getByRole('dialog', { name: 'Child input', exact: true });
   await child.getByLabel('Child value', { exact: true }).fill('nested draft');
   await child.getByRole('button', { name: 'Child valueを検索して選択' }).click();
+  await settled(page);
   const choices = page.getByRole('dialog', { name: 'Nested choices', exact: true });
   await expect(choices.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
   await reloadSettled(page);
@@ -758,7 +767,7 @@ for (const editable of [true, false]) {
   }) => {
     const f = await prepare(page, numericPromptFixture(editable));
     await page.goto('/#/projects/' + f.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const parent = page.getByRole('dialog', { name: 'Numeric exchange', exact: true });
     const amount = parent.getByLabel('Amount', { exact: true });
     await expect(amount).toHaveValue('8.88');
@@ -766,6 +775,7 @@ for (const editable of [true, false]) {
     const child = page.getByRole('dialog', { name: 'Numeric child', exact: true });
     for (const sent of [8.88, 1.23]) {
       await parent.getByRole('button', { name: 'Exchangeを検索して選択' }).click();
+      await settled(page);
       await expect(child).toContainText('Received ' + Math.fround(sent));
       await child.getByRole('button', { name: '確定', exact: true }).click();
       await expect(amount).toHaveValue('1.23');

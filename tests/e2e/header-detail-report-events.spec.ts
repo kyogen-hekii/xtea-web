@@ -14,7 +14,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as const)
   test(`S02 XF390 browser ${reference}: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback`, async ({
@@ -111,7 +111,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
     await page.goto('/#/projects/' + project.id + '/run');
     await reloadSettled(page);
     const started = page.waitForResponse((r) => r.url().endsWith('/' + f.root.id + '/start'));
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     let state = await (await started).json();
     for (const title of [
       'Header BR wait',
@@ -133,6 +133,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
       );
       await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
       state = await (await replied).json();
+      await settled(page);
       expect(
         await (
           await page.request.post(base + '/execute/runs/' + previous.id + '/reply', {

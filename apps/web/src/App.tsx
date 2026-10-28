@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Icon } from './components';
+import { useEffect, useState, type FormEvent } from 'react';
+import { authenticationChanged, trackedFetch } from './activity';
+import { Icon, Loading, Notice } from './components';
 import { Projects } from './Projects';
 import { ProjectWorkspace, type ProjectSection } from './ProjectWorkspace';
 
@@ -19,8 +20,94 @@ function useRoute() {
     section: (match?.[2] ?? 'modeler') as ProjectSection,
   };
 }
+type AuthState =
+  | { kind: 'loading' }
+  | { kind: 'signed-out' }
+  | { kind: 'ready'; id: string }
+  | { kind: 'error'; message: string };
+
 export function App() {
   const route = useRoute();
+  const [auth, setAuth] = useState<AuthState>({ kind: 'loading' });
+  const [retry, setRetry] = useState(0);
+  const [loggingOut, setLoggingOut] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setAuth({ kind: 'loading' });
+    void trackedFetch('/api/auth/session')
+      .then(async (response) => {
+        if (!response.ok) throw Error('認証状態を確認できません。');
+        const data = await response.json();
+        if (data.authenticated === false) return { kind: 'signed-out' } as const;
+        if (
+          data.authenticated === true &&
+          data.user?.role === 'owner' &&
+          typeof data.user.id === 'string'
+        )
+          return { kind: 'ready', id: data.user.id } as const;
+        throw Error('認証状態を確認できません。');
+      })
+      .then((state) => {
+        if (active) setAuth(state);
+      })
+      .catch(() => {
+        if (active)
+          setAuth({
+            kind: 'error',
+            message: '認証状態を確認できません。サーバーを確認してください。',
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [retry]);
+  useEffect(() => {
+    const expired = () => {
+      authenticationChanged();
+      setAuth({ kind: 'signed-out' });
+    };
+    window.addEventListener('xtea-auth-required', expired);
+    return () => window.removeEventListener('xtea-auth-required', expired);
+  }, []);
+  async function logout() {
+    setLoggingOut(true);
+    try {
+      const response = await trackedFetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!response.ok && response.status !== 401) throw Error('ログアウトを完了できません。');
+      authenticationChanged();
+      setAuth({ kind: 'signed-out' });
+    } catch {
+      setAuth({
+        kind: 'error',
+        message: 'ログアウトを完了できません。サーバーの状態を確認してください。',
+      });
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+  if (auth.kind === 'loading')
+    return (
+      <main className="auth-layout">
+        <Loading />
+      </main>
+    );
+  if (auth.kind === 'error')
+    return (
+      <main className="auth-layout">
+        <section className="auth-panel">
+          <Notice>{auth.message}</Notice>
+          <button className="button secondary" onClick={() => setRetry((value) => value + 1)}>
+            再試行
+          </button>
+        </section>
+      </main>
+    );
+  if (auth.kind === 'signed-out')
+    return <OwnerLogin onLogin={(id) => setAuth({ kind: 'ready', id })} />;
   return (
     <div className="app-shell">
       <a
@@ -68,6 +155,14 @@ export function App() {
           <span className="topbar-separator">/</span>
           <span>{route.id ? 'プロジェクト' : 'ホーム'}</span>
           <span className="build-badge">開発プレビュー</span>
+          <span className="auth-user">所有者: {auth.id}</span>
+          <button
+            className="text-button auth-logout"
+            disabled={loggingOut}
+            onClick={() => void logout()}
+          >
+            ログアウト
+          </button>
         </header>
         <main id="main" tabIndex={-1}>
           {route.id ? (
@@ -78,5 +173,82 @@ export function App() {
         </main>
       </div>
     </div>
+  );
+}
+
+function OwnerLogin({ onLogin }: { onLogin: (id: string) => void }) {
+  const [id, setId] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const response = await trackedFetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, password }),
+      });
+      const data = await response.json();
+      if (
+        !response.ok ||
+        !data.authenticated ||
+        data.user?.role !== 'owner' ||
+        typeof data.user.id !== 'string'
+      )
+        throw Error(data.error ?? 'ログインできません。');
+      setPassword('');
+      authenticationChanged();
+      onLogin(data.user.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'ログインできません。');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="auth-layout" id="main">
+      <section className="auth-panel" aria-labelledby="owner-login-heading">
+        <p className="eyebrow">X-TEA WEB</p>
+        <h1 id="owner-login-heading">所有者ログイン</h1>
+        <p>このサーバーの所有者IDとパスワードを入力してください。</p>
+        {error && <Notice>{error}</Notice>}
+        <form className="auth-form" onSubmit={(event) => void submit(event)}>
+          <fieldset disabled={busy} className="form-fields">
+            <label>
+              所有者ID
+              <input
+                autoComplete="username"
+                value={id}
+                maxLength={256}
+                required
+                onChange={(event) => setId(event.target.value)}
+              />
+            </label>
+            <label>
+              パスワード
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                maxLength={1024}
+                required
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </label>
+            <button className="button primary" type="submit">
+              ログイン
+            </button>
+          </fieldset>
+        </form>
+        <p className="auth-help">
+          初回設定・パスワード再設定は、サーバーのPCで{' '}
+          <code>node dist/server/index.mjs owner setup</code> または <code>owner recover</code>{' '}
+          を実行してください。
+        </p>
+      </section>
+    </main>
   );
 }

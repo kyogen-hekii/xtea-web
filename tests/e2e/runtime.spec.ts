@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { dataFixture, definitionInput, encodeData } from '../fixtures/legacy/data';
+import { startAndSettle } from './support/settle';
 
 for (const width of [1440, 390])
   test(`imported definitions use generic forms, reference selection, copying, conflict protection and deletion (${width}px)`, async ({
@@ -93,10 +94,11 @@ for (const width of [1440, 390])
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
     // Driver now retains the selected form across editing; choose the active list explicitly.
-    await page
-      .locator('.runner-layout .function-browser')
-      .getByRole('button', { name: /AF010.*XF100/ })
-      .click();
+    await startAndSettle(
+      page
+        .locator('.runner-layout .function-browser')
+        .getByRole('button', { name: /AF010.*XF100/ }),
+    );
     const oldList = page.getByRole('dialog', { name: '部門一覧', exact: true });
     await expect(oldList.getByRole('heading', { name: '部門一覧', exact: true })).toBeVisible();
     await oldList.getByRole('button', { name: '閉じて戻る', exact: true }).click();

@@ -3,7 +3,7 @@ import { isRetainedQuery } from './retained-query';
 import { newFunction } from '@xtea/model';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { promptFixture } from '../fixtures/prompt';
-import { reloadSettled, settled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('a Web-created record prompt closes RETURN_ROWS to its caller without exchanging code-10 columns', async ({
   page,
@@ -77,6 +77,7 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
     .check();
   expect(lookupQueries).toBe(1); // Recovery keeps the offered page without rereading.
   await prompt.getByRole('button', { name: '選択行を返す' }).click();
+  await settled(page);
   record = page.getByRole('dialog', { name: '作業編集', exact: true });
   await expect(record.getByLabel('作業名', { exact: true })).toHaveValue('draft');
   await record.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
@@ -340,7 +341,7 @@ test('an imported list returns selected rows across pages and resumes its caller
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: '複数の行を選択' });
   await expect(dialog.getByRole('checkbox', { name: '行を選択 1', exact: true })).toBeVisible();
   await reloadSettled(page);
@@ -383,7 +384,7 @@ test('without a return target the confirmed row set survives a reload until the 
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: '複数の行を選択' });
   await dialog.getByRole('checkbox', { name: '行を選択 1', exact: true }).check();
   await dialog.getByRole('checkbox', { name: '行を選択 3', exact: true }).check();
@@ -429,7 +430,7 @@ test('NULL amounts stay empty in the list and return the original sentinel to th
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: '複数の行を選択' });
   await expect(dialog.getByRole('cell', { name: '—', exact: true })).toHaveCount(2);
   await dialog.getByRole('checkbox', { name: '行を選択 1', exact: true }).check();
@@ -438,7 +439,7 @@ test('NULL amounts stay empty in the list and return the original sentinel to th
   await settled(page);
   await expect(page.getByRole('status')).toContainText('金額の返信: 0.0<ListSeparator>0.0');
   // Opening the same imported function again still reads physical NULLs.
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(dialog.getByRole('cell', { name: '—', exact: true })).toHaveCount(2);
   await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   expect(errors).toEqual([]);

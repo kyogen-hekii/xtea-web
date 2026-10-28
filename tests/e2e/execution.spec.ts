@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture, selectionExecutionFixture } from '../fixtures/execution';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once', async ({
   page,
@@ -44,6 +44,7 @@ test('launcher resumes nested dialogs after reload, keeps invalid input and comm
     .getByRole('dialog', { name: '処理の選択' })
     .getByRole('button', { name: '入力へ進む' })
     .click();
+  await settled(page);
   let dialog = page.getByRole('dialog', { name: '更新内容' });
   await expect(dialog.getByLabel('説明', { exact: true })).toHaveValue('引き継いだ説明');
   await dialog.getByLabel('数量', { exact: true }).fill('不正');

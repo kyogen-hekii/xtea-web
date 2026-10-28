@@ -2,7 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
 import { initialListingMetadataFixture } from '../fixtures/initial-listing-metadata';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 test('editable XF100 waits for explicit search, keeps the loaded page on reload and editor opt-in restores automatic listing', async ({
   page,
@@ -31,7 +31,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
     if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();
   expect(queries).toBe(0);
@@ -48,7 +48,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   await expect(dialog.getByRole('cell', { name: 'row1' })).toBeVisible();
   expect(queries).toBe(1);
   await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
-  await page.getByRole('button', { name: new RegExp(f.observer.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.observer.id) }));
   await expect(page.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();
   await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'read' })).toBeVisible();
@@ -67,7 +67,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByRole('cell', { name: 'read' })).toBeVisible();
   expect(queries).toBe(3); // first listing, direct observer, then post-edit listing
@@ -146,7 +146,7 @@ test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN 
     }
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: new RegExp(f.list.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.list.id) }));
   const state = page.getByRole('combobox', { name: '検索条件 状態' });
   const confirm = page.getByRole('combobox', { name: '検索条件 確認済み' });
   await expect(state.locator('option:checked')).toHaveText('受付');
@@ -168,7 +168,7 @@ test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN 
     .click();
   heldReads = 0;
   await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.list.name });
   const nestedState = dialog.getByRole('combobox', { name: '検索条件 状態' });
   const nestedConfirm = dialog.getByRole('combobox', { name: '検索条件 確認済み' });

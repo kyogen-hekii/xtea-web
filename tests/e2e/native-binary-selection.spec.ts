@@ -9,7 +9,7 @@ import {
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 for (const imported of [false, true])
   test(`${imported ? 'imported' : 'Web'} XF100 returns the same native BYTEA column object after browser recovery`, async ({
@@ -99,7 +99,7 @@ for (const imported of [false, true])
       db.close();
     }
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const dialog = page.getByRole('dialog', { name: 'Binary picker', exact: true });
     await expect(dialog.getByRole('cell', { name: '<png>', exact: true })).toBeVisible();
     await reloadSettled(page);

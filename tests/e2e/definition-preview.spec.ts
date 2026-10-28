@@ -9,7 +9,7 @@ import { newFunction } from '@xtea/model';
 import { nativePreviewFixture } from '../fixtures/definition-preview-native';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
-import { chooseFiles, pressKey, reloadSettled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 const preview = (page: Page) => page.getByRole('dialog', { name: /^起動前プレビュー:/ });
 async function openPreview(page: Page) {
@@ -434,7 +434,7 @@ test('RV03/06: real XF110 select/edit stages share preview captions, filter marg
   expect(seed.status, seed.error).toBe('completed');
   await page.goto(`/#/projects/${project.id}/run`);
   await reloadSettled(page);
-  await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.batch.id) }));
   const runtime = page.getByRole('dialog', { name: f.batch.name });
   await expect(runtime.locator('.metadata-filters .record-field').first()).toHaveCSS(
     'margin-inline-start',
@@ -633,6 +633,7 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
   await page.getByLabel('見出し名', { exact: true }).fill('取り消しても保持');
   const opener = page.getByRole('button', { name: '候補から行を追加', exact: true });
   await opener.click();
+  await settled(page);
   const runtime = page.getByRole('dialog', { name: '行追加候補', exact: true });
   await expect(runtime.getByRole('checkbox')).toHaveCount(3);
   expect(await candidateControls(runtime)).toEqual(controlLayout);
@@ -736,7 +737,7 @@ test('RV03: native XF310 default detail columns are horizontal in both preview a
   expect(applied.ok(), await applied.text()).toBe(true);
   await page.goto(`/#/projects/${project.id}/run`);
   await page.getByRole('button', { name: /ROOT_LAYOUT/ }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const runtime = page.getByRole('dialog', { name: 'Native aggregate' });
   await expect(runtime).toBeVisible();
   const row = runtime.locator('.aggregate-row-fields .record-row').first();

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { ProjectStore } from '@xtea/storage';
 import { concurrencyRecoveryFixture } from '../../../tests/fixtures/concurrency-recovery';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 test('same cookie tabs cannot discover/reply/query/cancel/download another owner; auth resolver still receives the cookie identity', async () => {
   const cookieId = randomUUID();

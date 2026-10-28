@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectStore } from '@xtea/storage';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 const json = (method: string, data: unknown) => ({
   method,

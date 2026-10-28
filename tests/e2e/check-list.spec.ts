@@ -26,7 +26,7 @@ import { deleteCheckListFixture, deleteCheckListTitles } from '../fixtures/check
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { focusOn, pressFocused, reloadSettled, settled } from './support/settle';
+import { focusOn, pressFocused, reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('checklist restores initial choices after reload, keeps filtered choices and saves once', async ({
   page,
@@ -53,7 +53,7 @@ test('checklist restores initial choices after reload, keeps filtered choices an
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: '対象をまとめて選択' });
   await expect(dialog.getByRole('checkbox', { name: '営業', exact: true })).toBeChecked();
   await reloadSettled(page);
@@ -152,6 +152,7 @@ for (const type of ['XF100', 'XF200'] as const) {
     dialog = page.getByRole('dialog', { name: 'Retained choices' });
     await expect(dialog.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
+    await settled(page);
     const owner = page.getByRole('dialog', { name: target.name, exact: true });
     if (type === 'XF100') {
       await expect(owner.getByRole('cell', { name: 'A;B', exact: true })).toBeVisible();
@@ -238,9 +239,11 @@ test('XF300 header and detail checklist callers resume in the same browser frame
   checklist = page.getByRole('dialog', { name: 'Header checks' });
   await expect(checklist.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
   await checklist.getByRole('button', { name: '選択を確定', exact: true }).click();
+  await settled(page);
   checklist = page.getByRole('dialog', { name: 'Detail checks' });
   await expect(checklist.getByRole('checkbox', { name: 'Detail' })).toBeChecked();
   await checklist.getByRole('button', { name: '選択を確定', exact: true }).click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: f.header.name, exact: true });
   await expect(header.getByText('D', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '終了する', exact: true }).click();
@@ -288,7 +291,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
       ).ok(),
     ).toBe(true);
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     let dialog = page.getByRole('dialog', { name: 'Unsorted duplicates' });
     await expect(dialog.getByRole('checkbox')).toHaveCount(3);
     await expect(dialog.locator('.checklist-rows label')).toHaveText(['Beta', 'Alpha', 'Gamma']);
@@ -300,6 +303,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await focusOn(dialog.getByRole('checkbox', { name: 'Alpha' }));
     await pressFocused(page, 'Space');
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
+    await settled(page);
     dialog = page.getByRole('dialog', { name: 'Large descending' });
     await expect(dialog.getByRole('checkbox')).toHaveCount(260);
     await expect(dialog.locator('.checklist-rows label').first()).toHaveText('Row 259');
@@ -330,6 +334,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
+    await settled(page);
     dialog = page.getByRole('dialog', { name: 'Repeated descending' });
     await expect(dialog.locator('.checklist-rows label')).toHaveText(['Zulu', 'Alpha']);
     await settled(page);
@@ -352,6 +357,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     });
     dialog = page.getByRole('dialog', { name: 'Window close' });
     await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+    await settled(page);
     dialog = page.getByRole('dialog', { name: 'Ascending reuse' });
     await expect(dialog.locator('.checklist-rows label')).toHaveText(['Alpha', 'Zulu']);
     await expect(dialog.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
@@ -440,7 +446,7 @@ for (const schedule of [false, true])
       const baseline = observe();
       await page.goto('/#/projects/' + project.id + '/run');
       await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
-      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       const editor = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
       await expect(editor.getByRole('region', { name: /^明細行 / })).toHaveCount(2);
       for (const region of await editor.getByRole('region', { name: /^明細行 / }).all())

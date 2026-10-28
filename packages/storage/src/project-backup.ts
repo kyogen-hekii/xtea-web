@@ -196,7 +196,13 @@ export function captureProjectBackup(
   }
 }
 
-type Stage = { directory: string; project: Project; preview: BackupPreview; touched: number };
+type Stage = {
+  directory: string;
+  project: Project;
+  preview: BackupPreview;
+  touched: number;
+  owner?: string;
+};
 /** Private, expiring validation previews. Publication is a single same-volume rename to a fresh UUID, never replacement. */
 export class ProjectRestores {
   private readonly stages = new Map<string, Stage>();
@@ -212,7 +218,7 @@ export class ProjectRestores {
   }
   private sweep() {
     for (const [id, stage] of this.stages)
-      if (this.now() - stage.touched > 600_000) this.cancel(id);
+      if (this.now() - stage.touched > 600_000) this.cancel(id, stage.owner);
     for (const name of readdirSync(this.parent)) {
       if (!/^[a-f\d-]{36}$/.test(name)) continue;
       const path = join(this.parent, name);
@@ -220,7 +226,7 @@ export class ProjectRestores {
         rmSync(path, { recursive: true, force: true });
     }
   }
-  preview(bytes: Buffer): BackupPreview {
+  preview(bytes: Buffer, owner?: string): BackupPreview {
     this.sweep();
     if (this.stages.size >= 4)
       throw new StorageError('復元プレビューを完了または取り消してください', 409);
@@ -356,7 +362,7 @@ export class ProjectRestores {
         }) + '\n',
       );
       flush(directory, [...paths, 'recovery/original-backup.json', 'recovery/restore.json']);
-      this.stages.set(token, { directory, project, preview, touched: this.now() });
+      this.stages.set(token, { directory, project, preview, touched: this.now(), owner });
       return preview;
     } catch (error) {
       rmSync(container, { recursive: true, force: true });
@@ -366,24 +372,29 @@ export class ProjectRestores {
       );
     }
   }
-  confirm(id: string) {
+  confirm(id: string, owner?: string) {
     this.sweep();
     const stage = this.stages.get(id);
-    if (!stage) throw new StorageError('復元プレビューが見つからないか期限切れです', 404);
+    if (!stage || stage.owner !== owner)
+      throw new StorageError('復元プレビューが見つからないか期限切れです', 404);
     try {
       const destination = join(this.root, stage.project.id);
       if (existsSync(destination)) throw new StorageError('復元先が既に存在します', 409);
       renameSync(stage.directory, destination);
       return stage.project;
     } finally {
-      this.cancel(id);
+      this.cancel(id, owner);
     }
   }
-  cancel(id: string) {
+  cancel(id: string, owner?: string) {
     const stage = this.stages.get(id);
-    if (!stage) throw new StorageError('復元プレビューが見つかりません', 404);
+    if (!stage || stage.owner !== owner)
+      throw new StorageError('復元プレビューが見つかりません', 404);
     this.stages.delete(id);
     rmSync(join(this.parent, id), { recursive: true, force: true });
     return { cancelled: true as const };
+  }
+  revokeOwner(owner: string) {
+    for (const [id, stage] of this.stages) if (stage.owner === owner) this.cancel(id, owner);
   }
 }

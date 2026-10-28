@@ -17,6 +17,7 @@ const IDLE_MS = 10 * 60 * 1000;
 type Transfer = {
   id: string;
   project: string;
+  owner?: string;
   file: string;
   size: number;
   received: number;
@@ -36,7 +37,7 @@ export class PortableAssetTransfers {
     private readonly now = () => Date.now(),
   ) {
     this.directory = join(store.root, '.asset-imports');
-    mkdirSync(this.directory, { recursive: true });
+    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     this.sweep();
   }
   private discard(transfer: Transfer) {
@@ -54,7 +55,11 @@ export class PortableAssetTransfers {
       if (this.now() - statSync(path).mtimeMs > IDLE_MS) rmSync(path, { force: true });
     }
   }
-  start(project: string, input: { size: number; revision: number; definitionRevision: number }) {
+  start(
+    project: string,
+    input: { size: number; revision: number; definitionRevision: number },
+    owner?: string,
+  ) {
     this.sweep();
     const state = this.store.assets(project);
     if (input.revision !== state.revision || input.definitionRevision !== state.definitionRevision)
@@ -73,19 +78,27 @@ export class PortableAssetTransfers {
       throw new StorageError('パッケージを取り込むための空き容量がありません', 503);
     const id = randomUUID(),
       file = join(this.directory, id + '.json');
-    writeFileSync(file, '', { flag: 'wx' });
-    this.transfers.set(id, { ...input, id, project, file, received: 0, touched: this.now() });
+    writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
+    this.transfers.set(id, {
+      ...input,
+      id,
+      project,
+      owner,
+      file,
+      received: 0,
+      touched: this.now(),
+    });
     return { id, chunkBytes: PORTABLE_CHUNK_BYTES, idleMilliseconds: IDLE_MS };
   }
-  private get(project: string, id: string) {
+  private get(project: string, id: string, owner?: string) {
     this.sweep();
     const transfer = this.transfers.get(id);
-    if (!transfer || transfer.project !== project)
+    if (!transfer || transfer.project !== project || transfer.owner !== owner)
       throw new StorageError('取込が見つからないか期限切れです', 404);
     return transfer;
   }
-  append(project: string, id: string, input: { offset: number; base64: string }) {
-    const transfer = this.get(project, id);
+  append(project: string, id: string, input: { offset: number; base64: string }, owner?: string) {
+    const transfer = this.get(project, id, owner);
     if (input.offset !== transfer.received) throw new StorageError('取込位置が一致しません', 409);
     const bytes = Buffer.from(input.base64, 'base64');
     if (
@@ -100,8 +113,8 @@ export class PortableAssetTransfers {
     transfer.touched = this.now();
     return { received: transfer.received };
   }
-  finish(project: string, id: string) {
-    const transfer = this.get(project, id);
+  finish(project: string, id: string, owner?: string) {
+    const transfer = this.get(project, id, owner);
     if (transfer.received !== transfer.size)
       throw new StorageError('パッケージの転送が未完了です', 409);
     try {
@@ -123,8 +136,12 @@ export class PortableAssetTransfers {
       this.discard(transfer);
     }
   }
-  cancel(project: string, id: string) {
-    this.discard(this.get(project, id));
+  cancel(project: string, id: string, owner?: string) {
+    this.discard(this.get(project, id, owner));
     return { cancelled: true as const };
+  }
+  revokeOwner(owner: string) {
+    for (const transfer of this.transfers.values())
+      if (transfer.owner === owner) this.discard(transfer);
   }
 }

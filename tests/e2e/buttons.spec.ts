@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { buttonsFixture } from '../fixtures/buttons';
-import { pressKey, reloadSettled } from './support/settle';
+import { pressKey, reloadSettled, startAndSettle } from './support/settle';
 
 test('numbered buttons survive editor save and reload; restrictions follow number through copy and slot changes', async ({
   page,
@@ -27,7 +27,7 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByRole('button', { name: '変更する', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: '削除', exact: true })).toBeDisabled();
@@ -74,7 +74,7 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
     .locator('.runner-layout')
     .getByRole('button', { name: new RegExp(model.root.id) })
     .click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByRole('button', { name: '修正へ', exact: true })).toBeEnabled();
   await expect(dialog.getByRole('button', { name: '削除', exact: true })).toBeDisabled();

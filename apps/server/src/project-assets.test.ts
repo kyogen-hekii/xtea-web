@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { type ProjectAsset } from '@xtea/model';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 test('asset API validates types/bytes, isolates project namespaces, enforces stale tokens and downloads inertly', async () => {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-asset-api-')));

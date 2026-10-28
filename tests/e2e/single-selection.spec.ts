@@ -2,6 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { promptFixture } from '../fixtures/prompt';
+import { startAndSettle } from './support/settle';
 
 test('direct XF100 list calls detail and returns to its retained filtered page', async ({
   page,
@@ -56,7 +57,7 @@ test('direct XF100 list calls detail and returns to its retained filtered page',
   ).json();
   expect(seeded.status).toBe('completed');
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: new RegExp(list.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(list.id) }));
   const dialog = page.getByRole('dialog', { name: list.name });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(0);

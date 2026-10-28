@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
+import { startAndSettle } from './support/settle';
 
 test('empty BOOLEAN false stays visible on initialization/reset and differs from explicit unspecified', async ({
   page,
@@ -49,7 +50,7 @@ test('empty BOOLEAN false stays visible on initialization/reset and differs from
   }
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: /候補の一覧.*BooleanJoin_List/ }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
   const select = dialog.getByLabel('検索条件 真偽条件');
   const search = async () => {

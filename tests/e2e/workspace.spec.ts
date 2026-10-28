@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('creates a model, designs screens, applies it and edits real data through the shared runtime @gate-preflight', async ({
   page,
@@ -36,6 +36,7 @@ test('creates a model, designs screens, applies it and edits real data through t
   await page.getByRole('button', { name: '保存する', exact: true }).click();
   await reloadSettled(page);
   await page.getByRole('button', { name: /FUNCTION_2.*XF200/ }).click();
+  await settled(page);
   await expect(page.getByRole('cell', { name: '持ち出し用パソコン', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'モデルを設計', exact: true }).click();
   await expect(page.locator('.model-table-name').getByText('備品', { exact: true })).toBeVisible();

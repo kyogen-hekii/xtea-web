@@ -72,6 +72,7 @@ for (const alternate of [false, true])
       await expect(editor.getByRole('region')).toHaveCount(nonempty ? 2 : 0);
       const before = raw();
       await editor.getByRole('button', { name: '候補から行を追加', exact: true }).click();
+      await settled(page);
       const candidates = page.getByRole('dialog', { name: '行追加候補', exact: true });
       await expect(candidates.getByRole('checkbox')).toHaveCount(3);
       await candidates.getByRole('button', { name: '追加を取り消す', exact: true }).click();

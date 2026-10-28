@@ -13,7 +13,7 @@ import {
   quoteIdentifier as quote,
 } from '../../../packages/storage/src/application-store';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 test('RV-08 numbered IMAGE waits read inventory/resolve/download without replaying the journal or committing caller work', async () => {
   const f = recordImagesFixture('NumberedHttpImages');

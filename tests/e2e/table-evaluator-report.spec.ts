@@ -10,7 +10,7 @@ import {
   evaluatorNullReferenceReportFixture,
 } from '../fixtures/evaluator-report-boundaries';
 import { inspectPdf } from '../fixtures/pdf-inspection';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 test('RV-S08-1016-03: XF290 reads actual NULL references and post-BR(alias) filled keys from browser', async ({
   page,
@@ -162,7 +162,7 @@ for (const variant of ['XF290', 'header', 'detail', 'legacy-header', 'legacy-det
         return response.json();
       };
       await page.goto('/#/projects/' + project.id + '/run');
-      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       await expect(
         page.getByRole('dialog', { name: 'Report evaluator wait', exact: true }),
       ).toBeVisible();

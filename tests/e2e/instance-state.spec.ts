@@ -5,7 +5,7 @@ import {
   instanceBatchFixture,
 } from '../fixtures/instance-state';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
-import { reloadSettled, settled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('dynamic script bindings and field identity survive input, child, reload and parent cancel', async ({
   page,
@@ -60,11 +60,13 @@ test('dynamic script bindings and field identity survive input, child, reload an
   const input = page.getByRole('dialog', { name: '親ルールからの入力' });
   await input.getByLabel('確認用の名前').fill('dynamic');
   await input.getByRole('button', { name: '確定' }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '子の処理記録' });
   await expect(child).toBeVisible();
   await reloadSettled(page);
   await expect(child.getByLabel('番号')).toBeEnabled();
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await settled(page);
   const parent = page.getByRole('dialog', { name: '親のメモ' });
   await expect(parent.getByLabel('呼出の状態')).toHaveValue('dynamic / 11 / 1');
   await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -118,6 +120,7 @@ test('XF110 SubList dynamic input and child cancellation survive browser recover
   const input = page.getByRole('dialog', { name: 'Instance input', exact: true });
   await input.getByLabel('Answer', { exact: true }).fill('browser');
   await input.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: 'Instance child', exact: true });
   await expect(child).toBeVisible();
   await reloadSettled(page);
@@ -191,7 +194,7 @@ test('XF310 shared header/row objects survive dynamic input, child return, retry
     ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const editor = page.getByRole('dialog', { name: f.fn.name, exact: true });
   await expect(editor).toBeVisible();
   const title = editor.getByLabel('プロジェクト名', { exact: true });
@@ -202,6 +205,7 @@ test('XF310 shared header/row objects survive dynamic input, child return, retry
   const input = page.getByRole('dialog', { name: 'Instance input', exact: true });
   await input.getByLabel('Answer', { exact: true }).fill('browser');
   await input.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: 'Instance child', exact: true });
   await expect(child).toBeVisible();
   await reloadSettled(page);

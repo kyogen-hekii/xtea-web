@@ -10,7 +10,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../../packages/storage/src/application-store';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 for (const prefix of ['HttpVirtual', 'OtherVirtual'])
   test(`RV-07 ${prefix}: HTTP virtual required/CHAR-size validation retries without changing rows, versions or audit`, async () => {

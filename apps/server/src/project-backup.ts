@@ -15,13 +15,14 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { BACKUP_CHUNK_BYTES } from '@xtea/model';
 import { ProjectStore, StorageError } from '@xtea/storage';
+import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
 
 const idle = 600_000;
 export class BackupUploads {
   private readonly directory: string;
   private readonly transfers = new Map<
     string,
-    { file: string; size: number; received: number; touched: number }
+    { file: string; size: number; received: number; touched: number; owner?: string }
   >();
   constructor(
     private readonly store: ProjectStore,
@@ -33,14 +34,14 @@ export class BackupUploads {
   }
   private sweep() {
     for (const [id, transfer] of this.transfers)
-      if (this.now() - transfer.touched > idle) this.cancel(id);
+      if (this.now() - transfer.touched > idle) this.cancel(id, transfer.owner);
     for (const name of readdirSync(this.directory)) {
       if (!/^[a-f\d-]{36}\.json$/.test(name)) continue;
       const file = join(this.directory, name);
       if (this.now() - statSync(file).mtimeMs > idle) rmSync(file, { force: true });
     }
   }
-  start(size: number) {
+  start(size: number, owner?: string) {
     this.sweep();
     if (this.transfers.size >= 4)
       throw new StorageError('復元の転送を完了または取り消してください', 409);
@@ -51,17 +52,18 @@ export class BackupUploads {
     const id = randomUUID(),
       file = join(this.directory, id + '.json');
     writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
-    this.transfers.set(id, { file, size, received: 0, touched: this.now() });
+    this.transfers.set(id, { file, size, received: 0, touched: this.now(), owner });
     return { id, chunkBytes: BACKUP_CHUNK_BYTES };
   }
-  private get(id: string) {
+  private get(id: string, owner?: string) {
     this.sweep();
     const transfer = this.transfers.get(id);
-    if (!transfer) throw new StorageError('転送が見つからないか期限切れです', 404);
+    if (!transfer || transfer.owner !== owner)
+      throw new StorageError('転送が見つからないか期限切れです', 404);
     return transfer;
   }
-  append(id: string, offset: number, base64: string) {
-    const t = this.get(id),
+  append(id: string, offset: number, base64: string, owner?: string) {
+    const t = this.get(id, owner),
       bytes = Buffer.from(base64, 'base64');
     if (offset !== t.received) throw new StorageError('転送位置が一致しません', 409);
     if (
@@ -76,30 +78,40 @@ export class BackupUploads {
     t.touched = this.now();
     return { received: t.received };
   }
-  finish(id: string) {
-    const t = this.get(id);
+  finish(id: string, owner?: string) {
+    const t = this.get(id, owner);
     if (t.received !== t.size) throw new StorageError('転送が未完了です', 409);
     try {
-      return this.store.previewBackup(readFileSync(t.file));
+      return this.store.previewBackup(readFileSync(t.file), owner);
     } finally {
-      this.cancel(id);
+      this.cancel(id, owner);
     }
   }
-  cancel(id: string) {
+  cancel(id: string, owner?: string) {
     const t = this.transfers.get(id);
-    if (!t) throw new StorageError('転送が見つかりません', 404);
+    if (!t || t.owner !== owner) throw new StorageError('転送が見つかりません', 404);
     rmSync(t.file, { force: true });
     this.transfers.delete(id);
     return { cancelled: true as const };
+  }
+  revokeOwner(owner: string) {
+    for (const [id, transfer] of this.transfers)
+      if (transfer.owner === owner) this.cancel(id, owner);
+    this.store.revokeRestoreOwner(owner);
   }
 }
 const body = <T extends z.ZodType>(schema: T) =>
   zValidator('json', schema, (result, c) => {
     if (!result.success) return c.json({ error: '復元の入力を確認してください' }, 422);
   });
-export function projectBackupRoutes(store: ProjectStore) {
+export function projectBackupRoutes(
+  store: ProjectStore,
+  sessions: OwnerSessions,
+  registerRevoke?: (callback: (owner: string) => void) => void,
+) {
   const uploads = new BackupUploads(store);
-  return new Hono()
+  registerRevoke?.((owner) => uploads.revokeOwner(owner));
+  return new Hono<AuthEnvironment>()
     .get('/api/projects/:id/backup', (c) => {
       const bundle = store.exportBackup(c.req.param('id'));
       c.header('Content-Disposition', 'attachment; filename="xtea-project-backup.json"');
@@ -110,7 +122,7 @@ export function projectBackupRoutes(store: ProjectStore) {
     .post(
       '/api/restores/uploads',
       body(z.object({ size: z.number().int().positive().safe() }).strict()),
-      (c) => c.json(uploads.start(c.req.valid('json').size), 201),
+      (c) => c.json(uploads.start(c.req.valid('json').size, requireCurrentOwner(c, sessions)), 201),
     )
     .put(
       '/api/restores/uploads/:id',
@@ -124,13 +136,29 @@ export function projectBackupRoutes(store: ProjectStore) {
       ),
       (c) => {
         const input = c.req.valid('json');
-        return c.json(uploads.append(c.req.param('id'), input.offset, input.base64));
+        return c.json(
+          uploads.append(
+            c.req.param('id'),
+            input.offset,
+            input.base64,
+            requireCurrentOwner(c, sessions),
+          ),
+        );
       },
     )
-    .delete('/api/restores/uploads/:id', (c) => c.json(uploads.cancel(c.req.param('id'))))
-    .post('/api/restores/uploads/:id/preview', (c) => c.json(uploads.finish(c.req.param('id'))))
-    .post('/api/restores/:id/confirm', (c) =>
-      c.json({ project: store.confirmRestore(c.req.param('id')) }, 201),
+    .delete('/api/restores/uploads/:id', (c) =>
+      c.json(uploads.cancel(c.req.param('id'), requireCurrentOwner(c, sessions))),
     )
-    .delete('/api/restores/:id', (c) => c.json(store.cancelRestore(c.req.param('id'))));
+    .post('/api/restores/uploads/:id/preview', (c) =>
+      c.json(uploads.finish(c.req.param('id'), requireCurrentOwner(c, sessions))),
+    )
+    .post('/api/restores/:id/confirm', (c) =>
+      c.json(
+        { project: store.confirmRestore(c.req.param('id'), requireCurrentOwner(c, sessions)) },
+        201,
+      ),
+    )
+    .delete('/api/restores/:id', (c) =>
+      c.json(store.cancelRestore(c.req.param('id'), requireCurrentOwner(c, sessions))),
+    );
 }

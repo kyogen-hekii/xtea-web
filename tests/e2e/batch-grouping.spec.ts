@@ -106,6 +106,7 @@ for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
         .getByRole('region', { name: 'バッチ入力' })
         .getByRole('button', { name: '検索して選択' })
         .click();
+      await settled(page);
       const child = page.getByRole('dialog', { name: 'バッチ項目の候補' });
       await expect(child).toBeVisible();
       await reloadSettled(page);

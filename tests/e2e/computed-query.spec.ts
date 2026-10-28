@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { computedQueryFixture } from '../fixtures/computed-query';
+import { startAndSettle } from './support/settle';
 
 test('computed conditions filter the imported-style list and reset to the definition default', async ({
   page,
@@ -52,7 +53,7 @@ test('computed conditions filter the imported-style list and reset to the defini
       ).ok(),
     ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: /計算結果の検索.*WEB_COMPUTED/ }).click();
+  await startAndSettle(page.getByRole('button', { name: /計算結果の検索.*WEB_COMPUTED/ }));
   const filter = page.getByRole('textbox', { name: '検索条件 状態', exact: true });
   await expect(filter).toHaveValue('対象');
   await page.getByRole('button', { name: '検索', exact: true }).click();

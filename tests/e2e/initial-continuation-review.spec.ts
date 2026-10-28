@@ -2,7 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { newField, newFunction } from '@xtea/model';
 import { initialListingFixture } from '../fixtures/initial-listing';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 async function create(
   page: import('@playwright/test').Page,
@@ -103,7 +103,7 @@ test('direct read blocks retain one VM and globally sort evaluated rows', async 
     .getByRole('dialog', { name: f.selection.name })
     .getByRole('button', { name: '閉じて戻る', exact: true })
     .click();
-  await page.getByRole('button', { name: new RegExp(f.selection.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.selection.id) }));
   const listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByRole('cell', { name: 'row1' })).toBeVisible();
   page.once('dialog', (prompt) => void prompt.accept());
@@ -149,7 +149,7 @@ test('normal one-row CALL returns to its existing page without an automatic requ
     if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByText('child 1')).toBeVisible();
   await expect(listing.getByRole('cell', { name: 'row1' })).toBeVisible();
@@ -242,7 +242,7 @@ test('zero/all reads past the old page limit; explicit same-filter refresh rerun
     if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
   await expect(listing.getByRole('cell', { name: 'row52' })).toHaveCount(0);

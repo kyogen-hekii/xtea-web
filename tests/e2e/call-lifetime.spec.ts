@@ -25,7 +25,7 @@ import {
   configureAggregateCancellation,
   retainedOwnerLifetimeFixture,
 } from '../fixtures/retained-owner-lifetime';
-import { reloadSettled, settled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 async function setupReportLifetime(
   page: Page,
@@ -297,6 +297,7 @@ async function finishReportDetails(page: Page, blocks: number, state: ExecutionS
     await reloadReportWait(page, 'Detail lifetime input');
     await expect(input.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await input.getByRole('button', { name: '確定', exact: true }).click();
+    await settled(page);
     const child = page.getByRole('dialog', { name: 'Detail child wait', exact: true });
     await expect(child).toBeVisible();
     await reloadReportWait(page, 'Detail child wait');
@@ -470,6 +471,7 @@ async function setup(
   await page.goto('/#/projects/' + project.id + '/run');
   const open = async () => {
     await page.getByRole('button', { name: '編集', exact: true }).click();
+    await settled(page);
     await expect(
       page.getByRole('dialog', { name: f.form.name + 'を編集', exact: true }),
     ).toBeVisible();
@@ -501,11 +503,13 @@ test('ordinary record button CALL suspends input and grandchild, reloads, and re
   const parent = page.getByRole('dialog', { name: new RegExp('^' + f.form.name + '(?:を編集)?$') });
   await parent.getByLabel('件名', { exact: true }).fill('unsaved draft');
   await parent.getByRole('button', { name: '呼出 normal', exact: true }).click();
+  await settled(page);
   const input = page.getByRole('dialog', { name: '保持中の入力', exact: true });
   await expect(input.getByLabel('子の回答', { exact: true })).toHaveAttribute('maxlength', '40');
   await input.getByLabel('子の回答', { exact: true }).fill('browser answer');
   await expect(input.getByLabel('子の回答', { exact: true })).toHaveValue('browser answer');
   await input.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: f.child.name, exact: true });
   await expect(child).toBeVisible();
   await reloadSettled(page);
@@ -617,15 +621,17 @@ test('ordinary XF100 read rules use the same retained stack, with input/child re
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const { f, rows } = await setup(page, 'BrowserListLifetime');
-  await page.getByRole('button', { name: new RegExp(f.list.name) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.list.name) }));
   const input = page.getByRole('dialog', { name: '一覧の読取中', exact: true });
   await expect(input).toBeVisible();
   await reloadSettled(page);
   await expect(input.getByLabel('一覧の回答', { exact: true })).toBeEnabled();
   await input.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: f.child.name, exact: true });
   await expect(child).toBeVisible();
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await settled(page);
   const list = page.getByRole('dialog', { name: f.list.name, exact: true });
   await expect(list).toContainText('resumed once');
   await reloadSettled(page);
@@ -695,12 +701,14 @@ for (const owner of ['batch', 'edit'] as const)
     await expect(input.getByLabel('保持する回答', { exact: true })).toBeEnabled();
     await input.getByLabel('保持する回答', { exact: true }).fill('answer');
     await input.getByRole('button', { name: '確定', exact: true }).click();
+    await settled(page);
     const child = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
     await expect(child).toBeVisible();
     await reloadSettled(page);
     await expect(child.getByLabel('記録番号', { exact: true })).toBeEnabled();
     await child.getByLabel('記録番号', { exact: true }).fill('child');
     await child.getByRole('button', { name: '保存する', exact: true }).click();
+    await settled(page);
     if (owner === 'batch')
       await expect(page.getByRole('dialog', { name: f.batch.name })).toContainText(
         'before / resumed',
@@ -789,6 +797,7 @@ test('ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and
   await page.getByLabel('見出し名', { exact: true }).fill('accepted draft');
   for (const action of ['cancel', '99', 'error']) {
     await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+    await settled(page);
     const child = page.getByRole('dialog', { name: '追加の終了方法', exact: true });
     await expect(child).toBeVisible();
     await reloadSettled(page);
@@ -851,6 +860,7 @@ test('ordinary XF310 recovery before key selection completes uses the live run a
       .getByLabel(f.header.fields.find((field) => field.id === key)!.name, { exact: true })
       .fill(value!);
   await keys.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const read = page.getByRole('dialog', { name: 'initial read owner', exact: true });
   await expect(read).toBeVisible();
   await reloadSettled(page);
@@ -1047,6 +1057,7 @@ test('RV-03: ordinary CALL_TO_ADD BC parent cancel after reload closes the retai
   const child = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
   await child.getByLabel('記録番号', { exact: true }).fill('durable');
   await child.getByRole('button', { name: '保存する', exact: true }).click();
+  await settled(page);
   const bc = page.getByRole('dialog', { name: 'BC cancel after reload', exact: true });
   await expect(bc).toBeVisible();
   await reloadSettled(page);
@@ -1159,6 +1170,7 @@ for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header
     await reloadSettled(page);
     await expect(rule.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await rule.getByRole('button', { name: '確定', exact: true }).click();
+    await settled(page);
     const child = page.getByRole('dialog', { name: f.child.name, exact: true });
     await expect(child).toBeVisible();
     await reloadSettled(page);
@@ -1167,6 +1179,7 @@ for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header
       await child.getByLabel('記録番号', { exact: true }).fill('durable');
       await child.getByRole('button', { name: '保存する', exact: true }).click();
     } else await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await settled(page);
     const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
     await expect(after).toBeVisible();
     const checkpoint = raw();
@@ -1250,11 +1263,13 @@ test('R22 header AD child exception after explicit commit survives reload and te
     .getByRole('dialog', { name: 'owner header-AD', exact: true })
     .getByRole('button', { name: '確定', exact: true })
     .click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '子の終了前', exact: true });
   await expect(child).toBeVisible();
   await reloadSettled(page);
   await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
   await child.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
   await expect(after).toBeVisible();
   const checkpoint = raw();
@@ -1290,11 +1305,13 @@ for (const ending of ['99', 'rollback'] as const)
     await reloadSettled(page);
     await expect(owner.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await owner.getByRole('button', { name: '確定', exact: true }).click();
+    await settled(page);
     const child = page.getByRole('dialog', { name: '子の終了前', exact: true });
     await expect(child).toBeVisible();
     await reloadSettled(page);
     await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await child.getByRole('button', { name: '確定', exact: true }).click();
+    await settled(page);
     const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
     await expect(after).toBeVisible();
     expect(raw()).toEqual(before); // Shared rollback, not just a callee-local savepoint.

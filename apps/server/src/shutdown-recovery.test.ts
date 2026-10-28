@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { expect, test, vi } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
 import { concurrencyRecoveryFixture } from '../../../tests/fixtures/concurrency-recovery';
+import { loginServerOwner, testHttpClient } from '../../../tests/fixtures/owner-auth';
 import { startServer } from './start';
 
 test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shutdown admission closes', async () => {
@@ -30,19 +31,22 @@ test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shu
   vi.stubEnv('XTEA_PORT', String(port));
   vi.stubEnv('XTEA_DATA_DIR', projects);
   const server = startServer({ webRoot: root });
+  const client = testHttpClient();
   try {
     await server.ready;
+    const origin = `http://127.0.0.1:${port}`;
+    const owner = await loginServerOwner(projects, origin, client.request);
     const payload = JSON.stringify({
       requestId: randomUUID(),
       definitionRevision: 1,
       parameters: {},
     });
     const running = await (
-      await fetch(
+      await client.request(
         `http://127.0.0.1:${port}/api/projects/${ids[0]}/execute/${f.controller.id}/start`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json', connection: 'close' },
+          headers: { ...owner.headers, 'content-type': 'application/json' },
           body: payload,
         },
       )
@@ -55,6 +59,7 @@ test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shu
       path: `/api/projects/${ids[1]}/execute/${f.controller.id}/start`,
       method: 'POST',
       headers: {
+        ...owner.headers,
         'content-type': 'application/json',
         'content-length': Buffer.byteLength(payload),
         connection: 'close',
@@ -72,6 +77,7 @@ test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shu
     });
     delayed.flushHeaders();
     await admitted;
+    client.close(); // The delayed raw request remains open independently of this pool.
     const closed = server.close(); // Snapshot cancellation begins before the delayed body is delivered.
     delayed.end(payload);
     const result = await response;
@@ -93,6 +99,7 @@ test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shu
       );
     }
   } finally {
+    client.close();
     await server.close();
     vi.unstubAllEnvs();
   }

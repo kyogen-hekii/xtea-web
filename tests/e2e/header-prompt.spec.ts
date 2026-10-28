@@ -153,6 +153,7 @@ test('retained XF300 filter prompt returns code 10 and NULL without losing heade
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   const input = header.getByLabel('検索条件 作業名');
   await header.getByRole('button', { name: '作業名を検索して選択' }).click();
+  await settled(page);
   const prompt = page.getByRole('dialog', { name: lookup.name, exact: true });
   await expect(prompt.getByRole('checkbox', { name: /^行を選択/ })).toHaveCount(2);
   await prompt

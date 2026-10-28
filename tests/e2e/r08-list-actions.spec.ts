@@ -5,7 +5,7 @@ import { isRetainedQuery } from './retained-query';
 import { newFunction, newField } from '@xtea/model';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { r08ReviewFixture } from '../fixtures/r08-review';
-import { focusOn, pressFocused, pressKey, reloadSettled } from './support/settle';
+import { focusOn, pressFocused, pressKey, reloadSettled, settled } from './support/settle';
 
 test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout', async ({
   page,
@@ -135,6 +135,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await expect(detail.getByLabel('年度', { exact: true })).toHaveValue('');
   await expect(detail.getByLabel('コード', { exact: true })).toHaveValue('');
   await detail.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await settled(page);
   listing = page.getByRole('dialog', { name: list.name, exact: true });
   await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
   expect(reads).toBe(initialReads);
@@ -145,6 +146,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await detail.getByLabel('プロジェクト名', { exact: true }).fill('新しい行');
   await detail.getByLabel('正確な整数', { exact: true }).fill('9007199254740993');
   await detail.getByRole('button', { name: '保存する', exact: true }).click();
+  await settled(page);
   listing = page.getByRole('dialog', { name: list.name, exact: true });
   await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(3);
   const postSaveReads = reads;
@@ -176,6 +178,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await expect(callDialog.getByLabel('引数', { exact: true })).toHaveValue('explicit');
   expect(reads).toBe(postSaveReads);
   await callDialog.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   listing = page.getByRole('dialog', { name: list.name, exact: true });
   await expect(listing.getByText('CALL完了', { exact: true })).toBeVisible();
   await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(3);
@@ -189,6 +192,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await expect(linkDialog.getByLabel('送信値', { exact: true })).toHaveAttribute('maxlength', '64');
   await expect(linkDialog.getByLabel('送信値', { exact: true })).toHaveValue('9007199254740993:A');
   await linkDialog.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   listing = page.getByRole('dialog', { name: list.name, exact: true });
   await expect(listing.getByText('CALL完了', { exact: true })).toBeVisible();
   expect(reads).toBe(preLinkReads);
@@ -548,6 +552,7 @@ for (const nested of [false, true])
         2,
       );
       await listing.getByRole('button', { name: 'この行を選択', exact: true }).first().click();
+      await settled(page);
       const refresh = page.getByRole('dialog', { name: '共有値の再読取', exact: true });
       await expect(refresh).toBeVisible();
       await reloadSettled(page);

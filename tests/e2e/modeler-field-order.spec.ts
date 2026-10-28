@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 /**
  * M08 項目の並替。上下ボタンは項目ID（FIELD_2等）をaria-labelに持つため、
@@ -294,6 +294,7 @@ test('runnable definition: reordering fields after apply keeps stored values and
     .locator('.runner-layout .function-browser')
     .getByRole('button', { name: /FUNCTION_2.*XF200/ })
     .click();
+  await settled(page);
   await expect(page.getByRole('cell', { name: '業務用パソコン', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '編集', exact: true }).click();
   await page.getByLabel('品名', { exact: true }).fill('改訂パソコン');
@@ -304,6 +305,7 @@ test('runnable definition: reordering fields after apply keeps stored values and
     .locator('.runner-layout .function-browser')
     .getByRole('button', { name: /FUNCTION_2.*XF200/ })
     .click();
+  await settled(page);
   await expect(page.getByRole('cell', { name: '改訂パソコン', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });

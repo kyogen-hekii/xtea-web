@@ -8,7 +8,7 @@ import { portableReportAssetsFixture } from '../../../tests/fixtures/portable-re
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { mutateBackupSqlite } from '../../../tests/fixtures/project-backup-tamper';
 import { dataFixture, definitionInput, encodeData } from '../../../tests/fixtures/legacy/data';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 import { BackupUploads } from './project-backup';
 
 const root = () => mkdtempSync(join(tmpdir(), 'xtea-http-backup-'));

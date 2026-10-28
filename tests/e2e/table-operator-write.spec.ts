@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
+import { startAndSettle } from './support/settle';
 
 test('write adapters execute through browser scripts with two renamed definitions', async ({
   page,
@@ -39,7 +40,7 @@ test('write adapters execute through browser scripts with two renamed definition
       ).ok(),
     ).toBe(true);
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     await expect(
       page.getByRole('dialog', { name: f.selection.name }).getByRole('cell', { name: 'written' }),
     ).toBeVisible();

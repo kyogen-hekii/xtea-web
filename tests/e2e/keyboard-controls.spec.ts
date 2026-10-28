@@ -26,6 +26,7 @@ import {
   reloadHeld,
   reloadSettled,
   settled,
+  startAndSettle,
 } from './support/settle';
 
 async function install(page: Page, definition: ApplicationDefinition) {
@@ -52,7 +53,7 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
   const f = buttonsFixture('KeyboardRecord');
   const { base, project } = await install(page, f.definition);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   const copy = dialog.getByRole('button', { name: '複写する', exact: true });
   await expect(copy).toBeEnabled();
@@ -318,7 +319,7 @@ test('XF110 Number/Position aliases, checkbox Enter/arrows, search, edit CHECK a
     data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.batch.id) }));
   const dialog = page.getByRole('dialog', { name: f.batch.name, exact: true });
   const filter = dialog.getByLabel('検索条件 分類名', { exact: true });
   const next = dialog.getByRole('button', { name: '対象を編集', exact: true });
@@ -657,6 +658,7 @@ for (const nested of [false, true])
     await reloadSettled(page); // Recover the confirmation, not an actionable background editor.
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+    await settled(page);
     const deleteWait = page.getByRole('dialog', { name: '削除ルールの待機', exact: true });
     await expect(deleteWait).toBeVisible();
     const beforeDeleteWait = replies;
@@ -1074,6 +1076,7 @@ test('RV-R31-01: portalled candidate search Enter belongs to the child; guarded 
   });
   expect(replies).toBe(0);
   await editor.getByRole('button', { name: '候補から行を追加', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '行追加候補', exact: true });
   await expect(child.getByRole('checkbox')).toHaveCount(3);
   const search = child.getByLabel('候補を検索', { exact: true });
@@ -1120,6 +1123,7 @@ test('RV-R31-02: every final ADD_SELECTED slot retains its ID, disabled state an
   await expect(child).toHaveCount(0);
   await expect(enabled).toBeFocused();
   await enabled.click();
+  await settled(page);
   await expect(child).toBeVisible();
 });
 
@@ -1201,7 +1205,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
         ).toBe(true);
     await page.goto('/#/projects/' + project.id + '/run');
     const started = page.waitForResponse((r) => r.url().endsWith('/' + f.root.id + '/start'));
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const run = await (await started).json();
     const dialog = page.getByRole('dialog', { name: f.target.name, exact: true });
     const output = dialog.getByRole('button', {
@@ -1418,7 +1422,7 @@ test('selected-menu F1 and click download only authorized relative help; unsafe/
   const click = page.waitForEvent('download');
   await menuLink.click();
   expect(await readFile((await (await click).path())!, 'utf8')).toBe(html);
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.target.name, exact: true });
   const help = dialog.locator('[data-runtime-help]');
   await expect(help).toHaveAttribute('download');
@@ -1477,7 +1481,7 @@ test('XF290 rejects an unsupported button draft without inventing a screen; acti
   expect((await rejected.json()).error).toContain('buttons');
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(page.getByRole('dialog', { name: f.report.name, exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Not a report control', exact: true })).toHaveCount(
     0,

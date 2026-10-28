@@ -9,13 +9,15 @@ import {
 import { executionFixture } from '../fixtures/execution';
 import { settled } from './support/settle';
 import { RuntimeSessionCleanup } from './support/runtime-session-cleanup';
-import { randomUUID } from 'node:crypto';
+import { ownerStatePath } from './support/owner-auth';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
 type Previous = {
   base: string;
   run: string;
   list: string;
+  auth: string;
   owners: { cookie: string; tab: string; session: string }[];
 };
 let previous: Previous;
@@ -60,6 +62,15 @@ const cleanupTransport = (api: Pick<APIRequestContext, 'get' | 'delete' | 'dispo
   }) as unknown as Pick<typeof import('@playwright/test'), 'request'>;
 const cookieOf = async (request: APIRequestContext) =>
   (await request.storageState()).cookies.find((cookie) => cookie.name === 'xtea-runtime')!.value;
+const authOf = async (request: APIRequestContext) =>
+  (await request.storageState()).cookies.find((cookie) => cookie.name === 'xtea-auth')!.value;
+const ownerCookie = async (request: APIRequestContext) =>
+  'xtea-runtime=' + (await cookieOf(request)) + '; xtea-auth=' + (await authOf(request));
+const realContext = (baseURL: string, tab?: string) => ({
+  baseURL,
+  storageState: ownerStatePath(baseURL),
+  extraHTTPHeaders: { Origin: new URL(baseURL).origin, ...(tab ? { 'X-Xtea-Tab': tab } : {}) },
+});
 
 test('test-owned API and browser sessions deliberately outlive the body, with an uncommitted waiting invocation', async ({
   page,
@@ -91,28 +102,39 @@ test('test-owned API and browser sessions deliberately outlive the body, with an
       })
     ).ok(),
   ).toBe(true);
+  // The primary page must reuse the API owner acquired before navigation.
   const primary = await (await page.request.get(base + '/execute')).json();
   const apiOnly = await (await request.get(base + '/execute')).json();
+  const primaryBoot = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === base + '/execute' &&
+      response.request().method() === 'GET',
+  );
+  await page.goto('/#/projects/' + project.id + '/run');
+  const primaryResponse = await primaryBoot;
+  expect(primaryResponse.request().headers()['x-xtea-tab']).toBe(runtimeTab);
+  expect((await primaryResponse.json()).session.id).toBe(primary.session.id);
   const extra = await context.newPage();
   await extra.goto('/');
   await settled(extra);
   const browserTab = await extra.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
   expect(browserTab).toBeTruthy();
   expect(browserTab).not.toBe(runtimeTab);
-  // The context header intentionally names the primary API-compatible tab. Give
-  // this additional page its own header rather than overriding its browser owner.
-  await extra.setExtraHTTPHeaders({ 'X-Xtea-Tab': browserTab! });
+  // No test header may override the extra page's real browser tab identity.
   const boot = extra.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === base + '/execute' &&
       response.request().method() === 'GET',
   );
   await extra.goto('/#/projects/' + project.id + '/run');
-  const browserOnly = await (await boot).json();
+  const browserResponse = await boot;
+  expect(browserResponse.request().headers()['x-xtea-tab']).toBe(browserTab);
+  const browserOnly = await browserResponse.json();
   previous = {
     base,
     list: f.document.functions.find((fn) => fn.type === 'XF100')!.id,
     run: '',
+    auth: await authOf(request),
     owners: [
       { cookie: await cookieOf(page.request), tab: runtimeTab, session: primary.session.id },
       { cookie: await cookieOf(request), tab: runtimeTab, session: apiOnly.session.id },
@@ -136,7 +158,7 @@ test('the next test sees cancelled work, rolled-back rows and fresh identities f
 }) => {
   expect(previous).toBeDefined();
   const headers = (owner: Previous['owners'][number]) => ({
-    Cookie: 'xtea-runtime=' + owner.cookie,
+    Cookie: 'xtea-runtime=' + owner.cookie + '; xtea-auth=' + previous.auth,
     'X-Xtea-Tab': owner.tab,
   });
   const run = await (
@@ -167,14 +189,11 @@ for (const transport of ['API', 'browser'] as const)
   }) => {
     const f = await application(request, 'Stale' + transport);
     const tab = randomUUID();
-    const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, tab);
-    const context = await browser.newContext({ baseURL, extraHTTPHeaders: { 'X-Xtea-Tab': tab } });
-    const api = await playwright.request.newContext({
-      baseURL,
-      extraHTTPHeaders: { 'X-Xtea-Tab': tab },
-    });
+    const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, tab, true);
+    const context = await browser.newContext(realContext(baseURL!, tab));
+    const api = await playwright.request.newContext(realContext(baseURL!, tab));
     const stop = transport === 'API' ? cleanup.watchAPI(api) : await cleanup.watchBrowser(context);
-    const observer = await playwright.request.newContext({ baseURL });
+    const observer = await playwright.request.newContext(realContext(baseURL!));
     let headers: Record<string, string> | undefined;
     try {
       const data = { requestId: randomUUID(), definitionRevision: 2, parameters: {} };
@@ -182,7 +201,7 @@ for (const transport of ['API', 'browser'] as const)
         expect(
           (await api.post(f.base + '/execute/' + f.root.id + '/start', { data })).status(),
         ).toBe(409);
-        headers = { Cookie: 'xtea-runtime=' + (await cookieOf(api)), 'X-Xtea-Tab': tab };
+        headers = { Cookie: await ownerCookie(api), 'X-Xtea-Tab': tab };
       } else {
         const page = await context.newPage();
         await page.goto('/');
@@ -199,7 +218,7 @@ for (const transport of ['API', 'browser'] as const)
         );
         expect(status).toBe(409);
         headers = {
-          Cookie: 'xtea-runtime=' + (await cookieOf(context.request)),
+          Cookie: await ownerCookie(context.request),
           'X-Xtea-Tab': tab,
         };
       }
@@ -230,11 +249,11 @@ for (const preacquired of [false, true])
   }) => {
     const f = await application(request, 'LostReply', true);
     const tab = randomUUID();
-    const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, tab);
-    const context = await browser.newContext({ baseURL, extraHTTPHeaders: { 'X-Xtea-Tab': tab } });
+    const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, tab, true);
+    const context = await browser.newContext(realContext(baseURL!, tab));
     const stopBrowser = await cleanup.watchBrowser(context);
     const stopAPI = cleanup.watchAPI(context.request);
-    const observer = await playwright.request.newContext({ baseURL });
+    const observer = await playwright.request.newContext(realContext(baseURL!));
     let headers: Record<string, string> | undefined;
     let run: string | undefined;
     const foreignTab = randomUUID();
@@ -243,7 +262,7 @@ for (const preacquired of [false, true])
       const page = await context.newPage();
       await page.goto('/');
       if (preacquired) await context.request.get(f.base + '/execute');
-      headers = { Cookie: 'xtea-runtime=' + (await cookieOf(context.request)), 'X-Xtea-Tab': tab };
+      headers = { Cookie: await ownerCookie(context.request), 'X-Xtea-Tab': tab };
       foreignHeaders = { ...headers, 'X-Xtea-Tab': foreignTab };
       const foreign = await (
         await observer.get(f.base + '/execute', { headers: foreignHeaders })
@@ -323,8 +342,8 @@ for (const close of ['page', 'context'] as const)
     const f = await application(request, 'ClosedObservation', true);
     const tab = randomUUID();
     // The real dispatch tab must win over the API fixture's default identity.
-    const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, randomUUID());
-    const context = await browser.newContext({ baseURL, extraHTTPHeaders: { 'X-Xtea-Tab': tab } });
+    const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, randomUUID(), true);
+    const context = await browser.newContext(realContext(baseURL!, tab));
     let releaseHeaders!: () => void;
     const closed = new Promise<void>((resolve) => {
       releaseHeaders = resolve;
@@ -346,13 +365,13 @@ for (const close of ['page', 'context'] as const)
       };
     });
     const stop = await cleanup.watchBrowser(context);
-    const observer = await playwright.request.newContext({ baseURL });
+    const observer = await playwright.request.newContext(realContext(baseURL!));
     let headers: Record<string, string> | undefined;
     let run: string | undefined;
     try {
       const page = await context.newPage();
       await page.goto('/');
-      headers = { Cookie: 'xtea-runtime=' + (await cookieOf(context.request)), 'X-Xtea-Tab': tab };
+      headers = { Cookie: await ownerCookie(context.request), 'X-Xtea-Tab': tab };
       let waiting!: () => void;
       const dispatched = new Promise<void>((resolve) => {
         waiting = resolve;
@@ -411,6 +430,98 @@ for (const close of ['page', 'context'] as const)
     }
   });
 
+for (const valid of [false, true])
+  test(`authenticated cleanup validates a 404 with its exact owner session (valid: ${valid})`, async () => {
+    const origin = 'http://127.0.0.1:43219';
+    const base = origin + '/api/projects/' + randomUUID() + '/execute';
+    const runtime = randomUUID();
+    const auth = randomBytes(32).toString('base64url');
+    const tab = randomUUID();
+    const run = randomUUID();
+    let dispatched: Record<string, string> | undefined;
+    const api = {
+      storageState: async () => ({
+        cookies: [
+          { name: 'xtea-runtime', value: runtime, domain: '127.0.0.1', path: '/', expires: -1 },
+          { name: 'xtea-auth', value: auth, domain: '127.0.0.1', path: '/', expires: -1 },
+        ],
+      }),
+      fetch: async (
+        _url: string,
+        options: { headers: Record<string, string>; maxRedirects: number },
+      ) => {
+        dispatched = options.headers;
+        expect(options.maxRedirects).toBe(0);
+        return fakeResponse(base, 200, { id: run, status: 'waiting' });
+      },
+    } as unknown as APIRequestContext;
+    const cleanup = new RuntimeSessionCleanup(origin, tab, true);
+    const stop = cleanup.watchAPI(api);
+    await api.fetch(base);
+    stop();
+    expect(dispatched?.cookie).toBe('xtea-runtime=' + runtime + '; xtea-auth=' + auth);
+    const calls: string[] = [];
+    const transport = cleanupTransport({
+      get: async (url, options) => {
+        calls.push(url);
+        expect(options!.headers!.Cookie).toBe('xtea-auth=' + auth);
+        expect(options!.headers!.Origin).toBe(origin);
+        return fakeResponse(url, 200, { authenticated: valid });
+      },
+      delete: async (url, options) => {
+        calls.push(url);
+        expect(options!.headers).toEqual({
+          Cookie: 'xtea-runtime=' + runtime + '; xtea-auth=' + auth,
+          Origin: origin,
+          'X-Xtea-Tab': tab,
+        });
+        return fakeResponse(url, 404);
+      },
+      dispose: async () => {
+        calls.push('dispose');
+      },
+    });
+    if (valid) await cleanup.finish(transport);
+    else
+      await expect(cleanup.finish(transport)).rejects.toThrow(
+        /could not confirm its authentication session/,
+      );
+    expect(calls).toEqual([
+      base + '/runs/' + run,
+      origin + '/api/auth/session',
+      base + '/session',
+      origin + '/api/auth/session',
+      'dispose',
+    ]);
+  });
+
+test('authenticated cleanup fails before dispatch when the owner cookie is absent or ambiguous', async () => {
+  const origin = 'http://127.0.0.1:43219';
+  const base = origin + '/api/projects/' + randomUUID() + '/execute';
+  const auth = randomBytes(32).toString('base64url');
+  for (const cookies of [
+    [],
+    [
+      { name: 'xtea-auth', value: auth, path: '/', domain: '127.0.0.1', expires: -1 },
+      { name: 'xtea-auth', value: auth, path: '/api', domain: '127.0.0.1', expires: -1 },
+    ],
+  ]) {
+    let dispatched = false;
+    const api = {
+      storageState: async () => ({ cookies }),
+      fetch: async () => {
+        dispatched = true;
+        return fakeResponse(base, 200);
+      },
+    } as unknown as APIRequestContext;
+    const cleanup = new RuntimeSessionCleanup(origin, randomUUID(), true);
+    const stop = cleanup.watchAPI(api);
+    await expect(api.fetch(base)).rejects.toThrow('no unambiguous owning authentication session');
+    expect(dispatched).toBe(false);
+    stop();
+  }
+});
+
 test('teardown reports cancellation/Session End errors without retrying, still releases other exact owners and disposes', async () => {
   const origin = 'http://127.0.0.1:43219';
   const project = randomUUID();
@@ -422,7 +533,7 @@ test('teardown reports cancellation/Session End errors without retrying, still r
   const api = {
     fetch: async (_url: string, options: { headers: Record<string, string> }) =>
       fakeResponse(base, 200, {
-        id: runs[tabs.indexOf(options.headers['X-Xtea-Tab']!)],
+        id: runs[tabs.indexOf((options.headers['x-xtea-tab'] ?? options.headers['X-Xtea-Tab'])!)],
         status: 'waiting',
       }),
   } as unknown as APIRequestContext;
@@ -532,6 +643,7 @@ for (const scenario of [
   'unexpected-headers',
   'changed-cookie',
   'api-cookie-changed',
+  'browser-auth-request',
   'ambiguous-cookie',
 ] as const)
   test(`closed-target observation is recoverable only with an exact dispatch identity: ${scenario}`, async () => {
@@ -561,6 +673,11 @@ for (const scenario of [
     }) as unknown as BrowserContext;
     const stop = await cleanup.watchBrowser(context);
     if (scenario === 'changed-cookie') await context.clearCookies();
+    if (scenario === 'browser-auth-request')
+      events.emit('request', {
+        url: () => origin + '/api/auth/login',
+        method: () => 'POST',
+      });
     if (scenario === 'api-cookie-changed') {
       const stopAPI = cleanup.watchAPI(api);
       await api.fetch(origin + '/api/health');

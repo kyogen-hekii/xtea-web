@@ -1,7 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { returnRoutingFixture } from '../fixtures/return-routing';
 import { executionFixture } from '../fixtures/execution';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 for (const target of ['menu', 'root'] as const) {
   test(
@@ -29,7 +29,7 @@ for (const target of ['menu', 'root'] as const) {
         ).ok(),
       ).toBe(true);
       await page.goto('/#/projects/' + project.id + '/run');
-      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       let dialog = page.getByRole('dialog', { name: '複数の行を選択' });
       await expect(dialog).toBeVisible();
       await reloadSettled(page);
@@ -53,7 +53,7 @@ for (const target of ['menu', 'root'] as const) {
           .filter({ has: page.locator('strong', { hasText: f.root.name }) })
           .click();
       }
-      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       await dialog.getByRole('button', { name: '指定を解除して戻る', exact: true }).click();
       await expect(page.getByRole('status')).toContainText('指定を解除して戻りました');
       if (target === 'menu')

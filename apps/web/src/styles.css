@@ -78,6 +78,51 @@ h3 {
 svg {
   flex-shrink: 0;
 }
+.auth-layout {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.auth-panel {
+  width: min(100%, 450px);
+  display: grid;
+  gap: 18px;
+  padding: 36px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 14px 42px #26342f0d;
+}
+.auth-panel p {
+  line-height: 1.7;
+}
+.auth-help {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.auth-user {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auth-logout {
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .auth-panel {
+    padding: 25px;
+  }
+  .auth-user,
+  .topbar .build-badge {
+    display: none;
+  }
+  .auth-logout {
+    margin-left: auto;
+  }
+}
 .app-shell {
   display: flex;
   min-height: 100dvh;

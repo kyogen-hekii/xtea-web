@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { ProjectStore, SCRIPT_SYNTAX_BODY_LIMIT, SCRIPT_SYNTAX_MAX_TEXT } from '@xtea/storage';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 import { sessionFixture } from '../../../tests/fixtures/session';
 
 function fixture() {

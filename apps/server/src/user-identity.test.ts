@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { runtimePreloadFixture } from '../../../tests/fixtures/runtime-preload';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 test('an HTTP runtime cookie, tab, headers and invocation parameters do not supply a user identity', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-user-api-'));
   try {
-    // Production currently uses this unbound store. This test does not claim
-    // that the endpoint itself is authenticated or access-controlled.
+    // The endpoint is owner-protected, but authenticated user attributes are
+    // still not injected into runtime scripts (that work remains in CP2).
     const store = new ProjectStore(root);
     const app = createApp(store, ['http://localhost']);
     const f = runtimePreloadFixture();
@@ -24,8 +24,12 @@ test('an HTTP runtime cookie, tab, headers and invocation parameters do not supp
       cookie: 'xtea-runtime=' + randomUUID(),
       'x-xtea-tab': randomUUID(),
       'x-xtea-user': 'alice',
+      origin: 'http://localhost',
       'content-type': 'application/json',
     };
+    const anonymous = await app.rawRequest('/api/auth/session', { headers });
+    expect((await anonymous.json()).authenticated).toBe(false);
+    expect((await app.rawRequest(base, { headers })).status).toBe(401);
     expect((await app.request(base, { headers })).status).toBe(200);
     const response = await app.request(base + '/ROOT/start', {
       method: 'POST',

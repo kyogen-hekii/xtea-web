@@ -10,7 +10,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('Editor persists composite detail numbering and browser copy/repeat leaves the source intact', async ({
   page,
@@ -55,6 +55,7 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
     .filter({ has: page.getByRole('cell', { name: '原本', exact: true }) })
     .getByRole('button', { name: '複写', exact: true })
     .click();
+  await settled(page);
   let dialog = page.getByRole('dialog', { name: f.form.name + 'を複写', exact: true });
   await expect(dialog.getByLabel('行番号', { exact: true })).toHaveValue('');
   await expect(dialog.getByLabel('行番号', { exact: true })).toBeDisabled();
@@ -63,10 +64,12 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
   await dialog.getByLabel('名称', { exact: true }).fill('複写した行');
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await settled(page);
   const choice = page.getByRole('dialog', { name: '続けて登録', exact: true });
   await expect(choice).toBeVisible();
   await reloadSettled(page);
   await choice.getByRole('button', { name: '続けて登録', exact: true }).click();
+  await settled(page);
   dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await expect(dialog.getByLabel('行番号', { exact: true })).toHaveValue('');
   await expect(dialog.getByLabel('名称', { exact: true })).toHaveValue('複写した行');
@@ -131,6 +134,7 @@ for (const type of ['XF110', 'XF310'] as const)
       await form.getByLabel('コード', { exact: true }).fill('NEW');
       await form.getByLabel('プロジェクト名', { exact: true }).fill('inserted header');
       await form.getByRole('button', { name: '保存する', exact: true }).click();
+      await settled(page);
       // Common child waits deny competing HTTP runtime requests. Inspect durable rows
       // from a separate, read-only connection, not the running execution's connection.
       const read = () => {
@@ -266,6 +270,7 @@ for (const type of ['XF290', 'XF390'] as const)
       await form.getByLabel('コード', { exact: true }).fill('NEW');
       await form.getByLabel('プロジェクト名', { exact: true }).fill('inserted header');
       await form.getByRole('button', { name: '保存する', exact: true }).click();
+      await settled(page);
       const read = () => {
         const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
         try {
@@ -289,6 +294,7 @@ for (const type of ['XF290', 'XF390'] as const)
       );
       await checkpoint.getByRole('button', { name: 'Resume report', exact: true }).click();
       let result = await (await replied).json();
+      await settled(page);
       if (['99', 'error', 'commitError', 'renderError'].includes(outcome)) {
         const notice = page.getByRole('dialog', { name: '登録後の処理', exact: true });
         await expect(notice).toContainText('登録は完了');
@@ -399,6 +405,7 @@ for (const afterInsert of [false, true]) {
       let dialog = page.getByRole('dialog');
       await dialog.getByLabel('名称', { exact: true }).fill('保存する記録');
       await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+      await settled(page);
       if (afterInsert) {
         dialog = page.getByRole('dialog', { name: f.child.name, exact: true });
         await expect(dialog.getByLabel('名称', { exact: true })).toHaveValue('保存する記録');
@@ -411,6 +418,7 @@ for (const afterInsert of [false, true]) {
         await expect(choice).toContainText('登録しました。');
         await reloadSettled(page);
         await choice.getByRole('button', { name: '続けて登録', exact: true }).click();
+        await settled(page);
         dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
         await expect(dialog.getByLabel('名称', { exact: true })).toHaveValue('保存する記録');
         await expect(dialog.getByLabel('番号', { exact: true })).toHaveValue('');

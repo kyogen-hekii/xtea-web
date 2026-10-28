@@ -214,6 +214,7 @@ test('native definitions open header tabs from a list, edit a child and retain p
   await page.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('cell', { name: '明細画面から更新', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '作業を追加', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('dialog').getByLabel('所属コード', { exact: true })).toHaveValue('A');
   await page.getByRole('dialog').getByLabel('作業番号', { exact: true }).fill('2');
   await page.getByRole('dialog').getByLabel('作業名', { exact: true }).fill('新しい作業');

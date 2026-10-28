@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { initialListingFixture } from '../fixtures/initial-listing';
+import { startAndSettle } from './support/settle';
 
 test('held unresolved USER_ATTRIBUTE default remains visible and recovers from manual input', async ({
   page,
@@ -25,7 +26,7 @@ test('held unresolved USER_ATTRIBUTE default remains visible and recovers from m
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByText(/利用者の選択・認証/)).toBeVisible();
   await expect(dialog.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();

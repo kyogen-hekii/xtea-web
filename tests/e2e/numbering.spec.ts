@@ -1,7 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { numberingFixture } from '../fixtures/numbering';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('numbering settings persist and a form assigns numbers only when saved, including copy and failure', async ({
   page,
@@ -103,5 +103,6 @@ test('numbering settings persist and a form assigns numbers only when saved, inc
   await expect(page.getByRole('cell', { name: 'P1', exact: true })).toBeVisible();
   await reloadSettled(page);
   await page.getByRole('button', { name: /BrowserNumbers_Edit/ }).click();
+  await settled(page);
   await expect(page.getByRole('cell', { name: 'P1', exact: true })).toBeVisible();
 });

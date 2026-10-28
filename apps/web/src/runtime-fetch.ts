@@ -1,4 +1,10 @@
-import { trackResponse } from './activity';
+import {
+  currentAuthenticationRevision,
+  holdActivity,
+  notifyAuthenticationRequired,
+  sameOriginReadInit,
+  trackResponse,
+} from './activity';
 
 /** A reload keeps its tab owner; a copied/opener sessionStorage must acquire a new one.
  * Web Locks prevent two live documents from claiming the same stored identity. */
@@ -39,7 +45,62 @@ export function initializeRuntimeTab(): Promise<string> {
 }
 
 /** All runtime requests, including downloads and unload cancellation, use this seam. */
-export const runtimeFetch: typeof fetch = (input, init) => trackResponse(deliver(input, init));
+export const runtimeFetch: typeof fetch = async (input, init) => {
+  const response = await trackResponse(deliver(input, sameOriginReadInit(input, init)));
+  notifyAuthenticationRequired(response, input);
+  if (response.status === 404 && typeof window !== 'undefined') {
+    try {
+      const url = new URL(
+        input instanceof Request ? input.url : String(input),
+        window.location.href,
+      );
+      if (
+        url.origin === window.location.origin &&
+        /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/.test(url.pathname)
+      )
+        await confirmRetainedAuthentication(
+          init?.signal ?? (input instanceof Request ? input.signal : undefined),
+        );
+    } catch {
+      // A malformed URL or unavailable auth proof must not reinterpret a 404.
+    }
+  }
+  return response;
+};
+
+/** A 404 can mean a foreign/missing run OR revoked auth. Preserve it unless the
+ * authoritative same-origin session check explicitly says signed out. */
+async function confirmRetainedAuthentication(signal?: AbortSignal) {
+  const revision = currentAuthenticationRevision();
+  const release = holdActivity();
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, 5_000);
+  try {
+    const response = await fetch(
+      '/api/auth/session',
+      sameOriginReadInit('/api/auth/session', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+      }),
+    );
+    if (
+      response.ok &&
+      (await response.json()).authenticated === false &&
+      currentAuthenticationRevision() === revision
+    )
+      window.dispatchEvent(new Event('xtea-auth-required'));
+  } catch {
+    // Offline, aborted, malformed and non-OK probes do not prove auth expiry.
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+    release();
+  }
+}
 
 async function deliver(...[input, init]: Parameters<typeof fetch>): Promise<Response> {
   if (typeof input === 'string' && !input.includes('/execute')) return fetch(input, init);

@@ -6,7 +6,7 @@ import { newFunction } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { resolve, join } from 'node:path';
-import { reloadSettled, settled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('nested child commit survives parent browser cancel and reload; uncommitted work does not', async ({
   page,
@@ -46,7 +46,7 @@ test('nested child commit survives parent browser cancel and reload; uncommitted
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: '後続処理' });
   await expect(dialog).toBeVisible();
   const rows = () => {
@@ -341,6 +341,7 @@ for (const type of ['XF110', 'XF310'] as const)
     await editor
       .getByRole('button', { name: type === 'XF110' ? '更新' : 'まとめて保存', exact: true })
       .click();
+    await settled(page);
     let parent = page.getByRole('dialog', { name: '保存後の親', exact: true });
     await expect(parent).toBeVisible();
     const checkpoint = observe();

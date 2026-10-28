@@ -84,6 +84,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
     .filter({ hasText: 'B計画' })
     .getByRole('button', { name: 'この行を選択' })
     .click();
+  await settled(page);
   dialog = page.getByRole('dialog', { name: '作業編集', exact: true });
   await expect(dialog.getByLabel('作業名', { exact: true })).toHaveValue('B計画');
   await expect(dialog.getByLabel('費用', { exact: true })).toHaveValue('999999999999999999.99');

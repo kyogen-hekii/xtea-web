@@ -7,7 +7,7 @@ import {
   importLegacyFiles,
 } from '@xtea/legacy-import';
 import { recordExecutionFixture } from '../fixtures/record-execution';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, startAndSettle } from './support/settle';
 
 for (const imported of [false, true])
   test(`${imported ? 'imported' : 'Web'} BYTEA file controls retain hidden companion, bytes and retry across browser restoration`, async ({
@@ -73,7 +73,7 @@ for (const imported of [false, true])
     });
     expect(seed.ok(), await seed.text()).toBe(true);
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
     await expect(dialog.getByLabel('添付の状態', { exact: true })).toHaveText('未設定');
     await chooseFiles(dialog.getByLabel('添付を選択', { exact: true }), {

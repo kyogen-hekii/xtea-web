@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Response } from '@playwright/test';
 import { executionFixture } from '../fixtures/execution';
-import { timerServer } from './support/timer-server';
+import { loginOwner } from './support/owner-auth';
+import { timerOwner, timerServer } from './support/timer-server';
 import {
   focusOn,
   pressFocused,
@@ -13,8 +14,19 @@ import {
 test.use({ timezoneId: 'America/New_York' });
 const option = 'REPEAT(00:00,23:59,2)';
 async function openTimer(page: Page, origin: string, suffix: string, script: string) {
+  // An isolated timer server has its own owner; requests to it must carry its own Origin.
+  const owner = timerOwner(origin);
+  if (owner) {
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: origin });
+    await loginOwner(page.request, origin, owner.id, owner.password);
+  }
+  const headers = { Origin: origin };
   await page.goto(origin);
-  const created = await page.request.post(origin + '/api/projects', { data: { name: suffix } });
+  const created = await page.request.post(origin + '/api/projects', {
+    headers,
+    data: { name: suffix },
+  });
   expect(created.ok(), await created.text()).toBe(true);
   const project = (await created.json()).project.id as string;
   const model = executionFixture(suffix);
@@ -23,10 +35,12 @@ async function openTimer(page: Page, origin: string, suffix: string, script: str
   model.root.scripts[0]!.text = script.replaceAll('$TABLE', model.table.id);
   const base = `${origin}/api/projects/${project}`;
   const saved = await page.request.put(base + '/application', {
+    headers,
     data: { revision: 0, definition: model.definition },
   });
   expect(saved.ok(), await saved.text()).toBe(true);
   const applied = await page.request.post(base + '/application/apply', {
+    headers,
     data: { revision: 1, documentId: model.document.id },
   });
   expect(applied.ok(), await applied.text()).toBe(true);
@@ -44,7 +58,7 @@ async function recover(page: Page, base: string, id: string) {
   const tab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
   expect(tab).toBeTruthy();
   const result = await page.request.get(`${base}/execute/runs/${id}`, {
-    headers: { 'X-Xtea-Tab': tab! },
+    headers: { 'X-Xtea-Tab': tab!, Origin: new URL(base).origin },
   });
   expect(result.ok(), await result.text()).toBe(true);
   return result.json();

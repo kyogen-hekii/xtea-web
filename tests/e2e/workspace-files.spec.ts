@@ -1,6 +1,6 @@
 import { expect, test, type Page } from './support/runtime-test';
 import { workspaceFilesFixture, workspaceBytes } from '../fixtures/workspace-files';
-import { chooseFiles, reloadSettled, settled } from './support/settle';
+import { chooseFiles, reloadSettled, settled, startAndSettle } from './support/settle';
 
 async function prepare(page: Page, imported = false, script?: string) {
   const { project } = await (
@@ -51,7 +51,7 @@ for (const imported of [false, true])
     const { base, f } = await prepare(page, imported),
       errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const dialog = chooser(page);
     await expect(dialog.getByLabel('ファイルのパス')).toHaveValue('in/payload');
     await expect(
@@ -169,7 +169,7 @@ test('chooser lists only matching basename extensions while typed bare and leadi
       ).ok(),
     ).toBe(true);
   }
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = chooser(page),
     input = dialog.getByLabel('ファイルのパス');
   const visible = [
@@ -217,7 +217,7 @@ test('stale chooser content rejects without consuming continuation; cancelling i
   page,
 }) => {
   const { base } = await prepare(page);
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = chooser(page);
   await expect(dialog).toBeVisible();
   const run = (await (await page.request.get(base + '/execute')).json()).execution;

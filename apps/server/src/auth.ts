@@ -1,0 +1,375 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { bodyLimit } from 'hono/body-limit';
+import { setCookie } from 'hono/cookie';
+import { z } from 'zod';
+import {
+  OwnerIdentityCache,
+  sameOwnerRevision,
+  verifyOwnerForSession,
+  type OwnerRevision,
+} from './owner-credentials';
+
+export const AUTH_COOKIE = 'xtea-auth';
+const absoluteLifetime = 12 * 60 * 60 * 1000;
+const idleLifetime = 30 * 60 * 1000;
+const attemptWindow = 60 * 1000;
+const loginSchema = z.object({ id: z.string().max(256), password: z.string().max(1024) }).strict();
+const message = 'IDまたはパスワードを確認してください。';
+
+type Session = OwnerRevision & { created: number; lastSeen: number };
+export type AuthPrincipal = {
+  role: 'owner';
+  id: string;
+  generation: number;
+  /** Server-side ownership key; never returned to a browser. */
+  sessionKey: string;
+};
+export type AuthEnvironment = {
+  Variables: { principal: AuthPrincipal; admissionComplete: boolean };
+};
+
+class AuthLimitError extends Error {}
+const digest = (token: string) => createHash('sha256').update(token, 'ascii').digest('hex');
+
+/** Accept one canonical opaque token only; duplicate auth cookies are ambiguous. */
+export function authCookie(header: string | undefined): string | undefined {
+  const values = (header ?? '')
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(AUTH_COOKIE + '='))
+    .map((part) => part.slice(AUTH_COOKIE.length + 1));
+  if (values.length !== 1 || !/^[A-Za-z0-9_-]{43}$/.test(values[0]!)) return undefined;
+  const token = values[0]!;
+  return Buffer.from(token, 'base64url').toString('base64url') === token ? token : undefined;
+}
+
+/** In-memory sessions intentionally do not survive a server restart. */
+export class OwnerSessions {
+  private readonly sessions = new Map<string, Session>();
+  private attempts: number[] = [];
+  private active = 0;
+  private readonly revocations = new Set<Promise<void>>();
+  private revocationFailed = false;
+  private readonly identity: OwnerIdentityCache;
+  constructor(
+    readonly root: string,
+    private readonly options: {
+      now?: () => number;
+      maxConcurrent?: number;
+      maxAttempts?: number;
+      maxSessions?: number;
+      onRevoke?: (sessionKey: string) => void | Promise<void>;
+      identityCache?: OwnerIdentityCache;
+    } = {},
+  ) {
+    if (options.identityCache && options.identityCache.root !== root)
+      throw Error('Owner identity cache root mismatch.');
+    this.identity = options.identityCache ?? new OwnerIdentityCache(root);
+  }
+  private now() {
+    return (this.options.now ?? Date.now)();
+  }
+  private revoke(key: string) {
+    if (!this.sessions.delete(key) || !this.options.onRevoke) return;
+    let work: Promise<void>;
+    try {
+      // The callback installs its admission barrier synchronously before it drains work.
+      work = Promise.resolve(this.options.onRevoke(key));
+    } catch {
+      this.revocationFailed = true;
+      return;
+    }
+    this.revocations.add(work);
+    void work.then(
+      () => this.revocations.delete(work),
+      () => {
+        this.revocations.delete(work);
+        this.revocationFailed = true;
+      },
+    );
+  }
+  /** Do not issue or admit work until earlier owner revocations have drained. */
+  async waitForRevocations() {
+    while (this.revocations.size) await Promise.allSettled(this.revocations);
+    if (this.revocationFailed) throw Error('Owner session cleanup failed.');
+  }
+  private expired(session: Session, now: number) {
+    return (
+      now < session.lastSeen ||
+      now - session.lastSeen >= idleLifetime ||
+      now - session.created >= absoluteLifetime
+    );
+  }
+  async login(id: string, password: string): Promise<string | undefined> {
+    const now = this.now();
+    this.attempts = this.attempts.filter((time) => time <= now && now - time < attemptWindow);
+    if (
+      this.active >= (this.options.maxConcurrent ?? 2) ||
+      this.attempts.length >= (this.options.maxAttempts ?? 60)
+    )
+      throw new AuthLimitError();
+    this.attempts.push(now);
+    this.active++;
+    let verified: Awaited<ReturnType<typeof verifyOwnerForSession>>;
+    try {
+      verified = await verifyOwnerForSession(this.root, id, password);
+    } finally {
+      this.active--;
+    }
+    if (!verified) return undefined;
+    // Recovery can race the scrypt operation. Each later request also rechecks
+    // the generation, so a just-recovered credential cannot keep a session alive.
+    const current = this.identity.current();
+    if (!sameOwnerRevision(current, verified)) return undefined;
+    const nowAfterVerify = this.now();
+    for (const [key, session] of this.sessions)
+      if (this.expired(session, nowAfterVerify) || !sameOwnerRevision(session, current))
+        this.revoke(key);
+    await this.waitForRevocations();
+    const afterDrain = this.identity.current();
+    if (!sameOwnerRevision(afterDrain, verified)) return undefined;
+    const issued = this.now();
+    if (this.sessions.size >= (this.options.maxSessions ?? 1000)) throw new AuthLimitError();
+    let token: string, key: string;
+    do {
+      token = randomBytes(32).toString('base64url');
+      key = digest(token);
+    } while (this.sessions.has(key));
+    this.sessions.set(key, { ...verified, created: issued, lastSeen: issued });
+    return token;
+  }
+  private currentSession(key: string, session: Session, touch: boolean): boolean {
+    const now = this.now();
+    if (this.expired(session, now)) {
+      this.revoke(key);
+      return false;
+    }
+    try {
+      if (!sameOwnerRevision(this.identity.current(), session)) {
+        this.revoke(key);
+        return false;
+      }
+    } catch {
+      // Corrupt/unavailable credential data never authenticates an old session.
+      this.revoke(key);
+      return false;
+    }
+    if (touch) session.lastSeen = now;
+    return true;
+  }
+  resolve(token: string | undefined, touch = true): AuthPrincipal | undefined {
+    if (!token || authCookie(AUTH_COOKIE + '=' + token) !== token) return undefined;
+    const key = digest(token);
+    const session = this.sessions.get(key);
+    if (!session || !this.currentSession(key, session, touch)) return undefined;
+    return { role: 'owner', id: session.id, generation: session.generation, sessionKey: key };
+  }
+  /** Revalidate an already resolved principal after an asynchronous request body.
+   * This never reparses the cookie or extends the idle deadline. */
+  isCurrent(principal: AuthPrincipal | undefined): boolean {
+    if (!principal || principal.role !== 'owner') return false;
+    const session = this.sessions.get(principal.sessionKey);
+    return !!(
+      session &&
+      session.id === principal.id &&
+      session.generation === principal.generation &&
+      this.currentSession(principal.sessionKey, session, false)
+    );
+  }
+  logout(token: string | undefined) {
+    if (token && authCookie(AUTH_COOKIE + '=' + token) === token) this.revoke(digest(token));
+  }
+}
+
+function allowedOrigin(
+  url: string,
+  origin: string | undefined,
+  fetchSite: string | undefined,
+  allowed: string[],
+) {
+  if (
+    !origin ||
+    !allowed.includes(origin) ||
+    (fetchSite !== undefined && !['same-origin', 'none'].includes(fetchSite))
+  )
+    return false;
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
+function isMutation(method: string) {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(method);
+}
+
+/** Reads may initialize sessions, run LoginScript or migrate storage. Browser
+ * Fetch Metadata or a non-simple request header proves the caller is same-origin;
+ * cross-origin browsers cannot set the latter without a permitted CORS preflight. */
+function allowedRead(
+  url: string,
+  origin: string | undefined,
+  fetchSite: string | undefined,
+  marker: string | undefined,
+  allowed: string[],
+) {
+  if (fetchSite !== undefined && !['same-origin', 'none'].includes(fetchSite)) return false;
+  try {
+    if (!allowed.includes(new URL(url).origin)) return false;
+  } catch {
+    return false;
+  }
+  if (origin) return allowedOrigin(url, origin, fetchSite, allowed);
+  return fetchSite === 'same-origin' || marker === '1';
+}
+const runPath = /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/;
+export const unauthenticatedStatus = (path: string) => (runPath.test(path) ? 404 : 401);
+
+/** Recheck a staged mutation after its request body has been parsed. */
+export function requireCurrentOwner(c: Context<AuthEnvironment>, sessions: OwnerSessions) {
+  const principal = c.get('principal');
+  if (!sessions.isCurrent(principal)) throw new HTTPException(401);
+  return principal.sessionKey;
+}
+
+/** Default-deny admission for every API route; the public exceptions are explicit. */
+export function admission(
+  sessions: OwnerSessions,
+  origins: string[],
+): MiddlewareHandler<AuthEnvironment> {
+  return async (c, next) => {
+    const path = c.req.path,
+      method = c.req.method;
+    if (method === 'GET' && path === '/api/health') return next();
+    const publicLogin = method === 'POST' && path === '/api/auth/login';
+    const publicRoute = (method === 'GET' && path === '/api/auth/session') || publicLogin;
+    const token = authCookie(c.req.header('cookie'));
+    const requestOrigin = c.req.header('origin');
+    const fetchSite = c.req.header('sec-fetch-site');
+    const originAllowed = isMutation(method)
+      ? allowedOrigin(c.req.url, requestOrigin, fetchSite, origins)
+      : allowedRead(c.req.url, requestOrigin, fetchSite, c.req.header('x-xtea-request'), origins);
+    try {
+      // Drain earlier revocations before resolving; do not admit a principal
+      // resolved before an asynchronous cleanup or recovery completed.
+      await sessions.waitForRevocations();
+      // A login issues its own token and does not need the previous cookie.
+      const principal = publicLogin ? undefined : sessions.resolve(token, originAllowed);
+      if (!principal && !publicLogin) await sessions.waitForRevocations();
+      if (!publicRoute && !principal)
+        return c.json({ error: '認証が必要です。' }, runPath.test(path) ? 404 : 401);
+      if (!originAllowed)
+        return c.json({ error: '別のサイトからのアクセスは許可されていません。' }, 403);
+      if (principal) c.set('principal', principal);
+      c.set('admissionComplete', true);
+    } catch {
+      return c.json(
+        { error: '認証セッションを終了できません。サーバーの状態を確認してください。' },
+        503,
+      );
+    }
+    await next();
+  };
+}
+
+/** Owner setup and recovery remain local CLI operations, never HTTP routes. */
+export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
+  const routes = new Hono<AuthEnvironment>();
+  const limit = bodyLimit({
+    maxSize: 4096,
+    onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
+  });
+  routes.use('/api/auth/*', async (c, next) => {
+    const endpoint =
+      (c.req.method === 'GET' && c.req.path === '/api/auth/session') ||
+      (c.req.method === 'POST' &&
+        (c.req.path === '/api/auth/login' || c.req.path === '/api/auth/logout'));
+    if (!endpoint) return next();
+    c.header('Cache-Control', 'no-store');
+    if (
+      isMutation(c.req.method) &&
+      !allowedOrigin(c.req.url, c.req.header('origin'), c.req.header('sec-fetch-site'), origins)
+    )
+      return c.json({ error: '別のサイトからのアクセスは許可されていません。' }, 403);
+    if (
+      isMutation(c.req.method) &&
+      c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json'
+    )
+      return c.json({ error: 'JSON形式で送信してください。' }, 415);
+    await next();
+  });
+  return routes
+    .post('/api/auth/login', limit, async (c) => {
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: message }, 400);
+      }
+      const input = loginSchema.safeParse(body);
+      if (!input.success) return c.json({ error: message }, 401);
+      try {
+        const token = await sessions.login(input.data.id, input.data.password);
+        if (!token) return c.json({ error: message }, 401);
+        const principal = sessions.resolve(token);
+        if (!principal) return c.json({ error: message }, 401);
+        setCookie(c, AUTH_COOKIE, token, {
+          httpOnly: true,
+          sameSite: 'Strict',
+          secure: new URL(c.req.url).protocol === 'https:',
+          path: '/',
+          maxAge: absoluteLifetime / 1000,
+        });
+        return c.json({
+          authenticated: true as const,
+          user: { id: principal.id, role: principal.role },
+          protection: 'enforced' as const,
+        });
+      } catch (error) {
+        return c.json(
+          { error: '認証を完了できません。' },
+          error instanceof AuthLimitError ? 429 : 503,
+        );
+      }
+    })
+    .get('/api/auth/session', async (c) => {
+      const admitted = c.get('admissionComplete');
+      const principal = admitted
+        ? c.get('principal')
+        : sessions.resolve(authCookie(c.req.header('cookie')));
+      if (!admitted) {
+        try {
+          await sessions.waitForRevocations();
+        } catch {
+          return c.json({ error: '認証セッションを終了できません。' }, 503);
+        }
+      }
+      return c.json(
+        principal
+          ? {
+              authenticated: true as const,
+              user: { id: principal.id, role: principal.role },
+              protection: 'enforced' as const,
+            }
+          : { authenticated: false as const, protection: 'enforced' as const },
+      );
+    })
+    .post('/api/auth/logout', limit, async (c) => {
+      sessions.logout(authCookie(c.req.header('cookie')));
+      setCookie(c, AUTH_COOKIE, '', {
+        httpOnly: true,
+        sameSite: 'Strict',
+        secure: new URL(c.req.url).protocol === 'https:',
+        path: '/',
+        maxAge: 0,
+      });
+      try {
+        await sessions.waitForRevocations();
+      } catch {
+        return c.json({ error: '認証セッションを終了できません。' }, 503);
+      }
+      return c.json({ authenticated: false as const, protection: 'enforced' as const });
+    });
+}

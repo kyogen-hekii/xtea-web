@@ -28,7 +28,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { pressKey, reloadSettled } from './support/settle';
+import { pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const [prefix, distinct] of [
   ['BrowserOptions', false],
@@ -59,7 +59,7 @@ for (const [prefix, distinct] of [
         ).ok(),
       ).toBe(true);
       await page.goto('/#/projects/' + project.id + '/run');
-      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       let dialog = page.getByRole('dialog', { name: 'Ordered options', exact: true });
       let options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
       await expect(options).toHaveText(['Same', 'Same', 'Tail']);
@@ -130,6 +130,7 @@ for (const [prefix, distinct] of [
       await expect(options.nth(0)).toBeFocused();
       // Window-close returns -1 to the waiting script, not execution cancellation.
       await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+      await settled(page);
       dialog = page.getByRole('dialog', { name: 'Empty options', exact: true });
       await expect(dialog.getByText('選択肢がありません。')).toBeVisible();
       await pressKey(dialog, 'Escape');
@@ -175,10 +176,12 @@ test('mouse choice and cancel button return numeric values; leaving the run disc
   await dialog.getByRole('button', { name: 'Tail', exact: true }).click();
   await expect(dialog.getByRole('group', { name: '選択肢' }).getByRole('button')).toHaveCount(4);
   await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await settled(page);
   dialog = page.getByRole('dialog', { name: 'Wide options', exact: true });
   await expect(dialog).toBeVisible();
   const active = await (await page.request.get(base + '/execute')).json();
   await dialog.getByRole('button', { name: 'Same', exact: true }).nth(0).click();
+  await settled(page);
   dialog = page.getByRole('dialog', { name: 'Empty options', exact: true });
   await expect(dialog.getByRole('button', { name: 'キャンセル', exact: true })).toBeFocused();
   await pressKey(dialog.getByRole('button', { name: 'キャンセル', exact: true }), 'Enter');
@@ -198,7 +201,7 @@ test('mouse choice and cancel button return numeric values; leaving the run disc
     data: { revision: 1, documentId: f.document.id },
   });
   await page.goto('/#/projects/' + other.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(page.getByRole('dialog', { name: 'Ordered options', exact: true })).toBeVisible();
   const waiting = await (await page.request.get(otherBase + '/execute')).json();
   await page.request.delete(otherBase + '/execute/runs/' + waiting.execution.id, { data: {} });
@@ -498,6 +501,7 @@ for (const alternate of [false, true])
         .getByRole('dialog', { name: '見出し削除の確認', exact: true })
         .getByRole('button', { name: '削除する', exact: true })
         .click();
+      await settled(page);
       for (const title of optionDeleteTitles) {
         const dialog = page.getByRole('dialog', { name: title, exact: true });
         await expect(dialog).toBeVisible();

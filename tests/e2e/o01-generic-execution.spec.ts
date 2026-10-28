@@ -9,7 +9,7 @@ import { openDatabase } from '../../packages/storage/src/sqlite';
 import { businessSnapshot } from './support/business-snapshot';
 import { test, expect } from './support/runtime-test';
 import { authoredCalendar, importedLoans, journeyApplication } from './support/o01-applications';
-import { chooseFiles, pressKey, reloadSettled, settled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const imported of [false, true]) {
   test(`O01 ${imported ? 'imported composite loans' : 'authored single-key calendar'}: shared edit/validate/save/reload/apply/execute with rejection, cancel and conflicts`, async ({
@@ -414,7 +414,7 @@ for (const imported of [false, true]) {
     ).toBe('Journey saved line');
     const output = async () => {
       await runtime.getByRole('button', { name: new RegExp(f.output.id) }).click();
-      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       const dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
       await expect(dialog.getByText('Journey saved header', { exact: true })).toBeVisible();
       let pending = page.waitForEvent('download');

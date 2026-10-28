@@ -2,7 +2,7 @@ import { expect, test, type Page } from './support/runtime-test';
 import { newDocument, newTable, type ApplicationDefinition } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, startAndSettle } from './support/settle';
 
 async function create(page: Page, name = 'Launch settings') {
   const { project } = await (await page.request.post('/api/projects', { data: { name } })).json();
@@ -212,7 +212,7 @@ test('waiting execution and uncommitted writes survive design navigation; apply 
   await page.goto(`/#/projects/${id}/editor`);
   await importWeb(page, f.definition);
   await apply(page);
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: 'Transition input', exact: true });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Pending text').fill('typed but not submitted');
@@ -383,7 +383,7 @@ test('version-check delay and failure suspend a waiting modal; safe recheck pres
   await page.goto(`/#/projects/${id}/editor`);
   await importWeb(page, f.definition);
   await apply(page);
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.locator('dialog');
   await expect(page.getByRole('dialog', { name: 'Version check input' })).toBeVisible();
   await dialog.getByLabel('Retained text').fill('unsent before verification');

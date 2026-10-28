@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
-import { pressKey, reloadHeld, reloadSettled, settled } from './support/settle';
+import { pressKey, reloadHeld, reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('common XF300 retains search and tab through child save, browser recovery and mobile layout', async ({
   page,
@@ -42,7 +42,7 @@ test('common XF300 retains search and tab through child save, browser recovery a
     },
   });
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('visible task', { exact: true })).toBeVisible();
   await expect(header.getByRole('button', { name: '子の追加処理', exact: true })).toBeDisabled();
@@ -113,7 +113,7 @@ test('common XF300 retains search and tab through child save, browser recovery a
     .locator('.runner-layout')
     .getByRole('button', { name: new RegExp(m.root.id) })
     .click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(header.getByRole('button', { name: '子の追加処理', exact: true })).toBeEnabled();
   await header.getByRole('button', { name: '終了する', exact: true }).click();
   await expect(header).toHaveCount(0);
@@ -212,7 +212,7 @@ test('detail rows call their function and checked rows return to the caller', as
     });
   }
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('row task', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '行の処理を開く', exact: true }).first().click();

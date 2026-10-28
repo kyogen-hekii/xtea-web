@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 test('definition-driven Evaluator runs from browser with range, preview, conflict and commit', async ({
   page,
@@ -124,7 +124,7 @@ for (const outcome of ['preview', 'save', 'lateFailure'] as const)
       ).ok(),
     ).toBe(true);
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     await expect(page.getByRole('dialog', { name: 'Atomic evaluator wait' })).toBeVisible();
     await reloadSettled(page);
     await page

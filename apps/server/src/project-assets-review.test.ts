@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 import { PortableAssetTransfers } from './portable-asset-transfers';
 
 const roots: string[] = [];

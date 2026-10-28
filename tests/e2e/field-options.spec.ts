@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { fieldOptionsFixture } from '../fixtures/field-options';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('designers set code and fixed choices; forms store codes, exact decimals and empty false while filters show names', async ({
   page,
@@ -132,7 +132,7 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
     await choicesReady;
     await route.continue();
   });
-  await page.getByRole('button', { name: /BrowserChoices_List/ }).click();
+  await startAndSettle(page.getByRole('button', { name: /BrowserChoices_List/ }));
   await expect(page.getByRole('combobox', { name: '検索条件 確認済み' })).toBeEnabled();
   await page.getByRole('button', { name: '検索', exact: true }).click();
   // Metadata remains usable even while the separate, explicitly requested list read is pending.
@@ -155,5 +155,6 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
   await restored.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(restored).toHaveCount(0);
   await page.getByRole('button', { name: /BrowserChoices_Edit/ }).click();
+  await settled(page);
   await expect(page.getByRole('cell', { name: '受付', exact: true })).toBeVisible();
 });

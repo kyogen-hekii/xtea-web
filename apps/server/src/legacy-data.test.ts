@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 import { dataFixture, definitionInput, encodeData } from '../../../tests/fixtures/legacy/data';
 
 const json = (body: unknown) => ({

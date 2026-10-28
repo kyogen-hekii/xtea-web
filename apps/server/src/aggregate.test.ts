@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { ProjectStore } from '@xtea/storage';
 import type { AggregateWrite, AppAggregate } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 const json = (body: unknown, cookie: string, method = 'POST') => ({
   method,

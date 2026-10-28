@@ -10,7 +10,7 @@ import {
   authoredApplyDefinition,
   importedApplyXml,
 } from '../../../tests/fixtures/application-apply';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 const json = (data: unknown, method = 'POST') => ({
   method,

@@ -10,7 +10,7 @@ import {
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { headerDetailFixture } from '../fixtures/header-detail';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('S02 review XF310: phase veto survives clearing; normal AS/AU retain detail bindings through CHECK, reload and save', async ({
   page,
@@ -109,6 +109,7 @@ test('S02 review XF310: phase veto survives clearing; normal AS/AU retain detail
   );
   await page.getByRole('button', { name: /2026 \/ A \/ before/ }).click();
   const run = await (await started).json();
+  await settled(page);
   const row = page.getByRole('region', { name: '明細行 2' });
   // Initial AS requests AR,BU together; both authored scripts run in order.
   await expect(row.getByLabel('作業名', { exact: true })).toHaveValue('write summary');
@@ -238,6 +239,7 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
   );
   await page.getByRole('button', { name: /2026 \/ A \/ before/ }).click();
   const run = await (await started).json();
+  await settled(page);
   const first = page.getByRole('region', { name: '明細行 1' });
   const second = page.getByRole('region', { name: '明細行 2' });
   await expect(first.getByLabel('作業番号', { exact: true })).toHaveValue('2');
@@ -355,6 +357,7 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
   );
   await page.getByRole('button', { name: /2026 \/ A \/ before/ }).click();
   const run = await (await started).json();
+  await settled(page);
   const first = page.getByRole('region', { name: '明細行 1', exact: true });
   await expect(first.getByLabel('作業名', { exact: true })).toHaveValue('before row');
   await page.getByRole('button', { name: '行を追加', exact: true }).click();
@@ -532,7 +535,7 @@ test('imported multi-event rule and held rule survive apply; read and update con
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByLabel('実行状態', { exact: true })).toHaveValue('read=1; checks=1');
   await dialog.getByLabel('件名', { exact: true }).fill('saved');
@@ -761,6 +764,7 @@ for (const missing of [false, true])
     const bdReply = response(0);
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
     const bd = await (await bdReply).json();
+    await settled(page);
     await expect(page.getByRole('dialog', { name: 'BD event wait', exact: true })).toBeVisible();
     await reloadSettled(page);
     const adReply = response(0);

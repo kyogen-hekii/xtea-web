@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 import { runtimePreloadFixture } from '../../../tests/fixtures/runtime-preload';
 
 test('C7–C12 HTTP menu preparation reports diagnostics without executing; ordinary caller and skipped preload remain compatible', async () => {

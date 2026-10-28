@@ -9,7 +9,7 @@ import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail
 import { legacyHeaderDetailXml } from '../../../tests/fixtures/header-detail-report-legacy';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 test.each([false, true])(
   'XF390 API (legacy=%s) publishes a real PDF only through private completed-run downloads, replay and missing-row returns',

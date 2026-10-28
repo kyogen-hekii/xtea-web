@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
-import { focusOn, pressKey, reloadSettled, settled } from './support/settle';
+import { focusOn, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed = true) {
   const { project } = await (
@@ -163,7 +163,7 @@ test('Editor persists all three modes; keyboard assistance and code/label select
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
   await page.getByRole('button', { name: /候補の一覧.*BrowserPrompt_List/ }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
   const required = dialog.getByLabel('検索条件 必須選択', { exact: true });
   await expect(required.locator('option')).toHaveText(['beta', 'alpha', 'beta']);
@@ -223,6 +223,7 @@ test('Editor persists all three modes; keyboard assistance and code/label select
   );
   await expect(dialog.getByRole('cell', { name: '3', exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'この行を選択', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '候補の記録編集', exact: true });
   await expect(child.getByLabel('自由入力', { exact: true })).toHaveValue('Alpha');
   await child
@@ -284,7 +285,7 @@ test('empty required KUBUN is safe and disabled; optional blank remains availabl
   const { base, project } = await install(page, f, false);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: /候補の一覧.*EmptyPrompt_List/ }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
   await expect(dialog.getByLabel('検索条件 任意の空候補')).toBeEnabled();
   await expect(dialog.getByLabel('検索条件 任意の空候補').locator('option')).toHaveText([

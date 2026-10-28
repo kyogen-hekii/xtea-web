@@ -9,7 +9,7 @@ import {
   importLegacyFiles,
 } from '@xtea/legacy-import';
 import { batchFixture } from '../fixtures/batch-list';
-import { chooseFiles, reloadSettled, settled } from './support/settle';
+import { chooseFiles, reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const imported of [false, true])
   test(`${imported ? 'imported' : 'Web'} XF110 native BYTEA row upload retains old bytes, reselect identity, retry and hidden type field`, async ({
@@ -107,7 +107,7 @@ for (const imported of [false, true])
       db.close();
     }
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+    await startAndSettle(page.getByRole('button', { name: new RegExp(f.batch.id) }));
     const dialog = page.getByRole('dialog', { name: f.batch.name, exact: true });
     await expect(dialog.getByRole('cell', { name: '<bin>', exact: true })).toBeVisible();
     await expect(dialog.getByRole('cell', { name: 'QVFJPQ==', exact: true })).toHaveCount(0);

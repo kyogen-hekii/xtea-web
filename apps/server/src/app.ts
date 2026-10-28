@@ -32,6 +32,13 @@ import { LegacyImportError } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
 import {
+  admission,
+  OwnerSessions,
+  ownerAuthRoutes,
+  unauthenticatedStatus,
+  type AuthEnvironment,
+} from './auth';
+import {
   ProjectStore,
   StorageError,
   checkScriptSyntax,
@@ -56,7 +63,23 @@ function jsonBody<T extends z.ZodType>(schema: T) {
 }
 
 export function createApp(store: ProjectStore, allowedOrigins: string[]) {
-  const app = new Hono<{ Variables: { runtimeClient: string } }>();
+  const app = new Hono<{ Variables: AuthEnvironment['Variables'] & { runtimeClient: string } }>();
+  const revokers: ((owner: string) => void)[] = [];
+  const ownerSessions = new OwnerSessions(store.root, {
+    onRevoke: async (key) => {
+      // Install the runtime barrier before awaiting and attempt every cleanup.
+      const work: Promise<unknown>[] = [store.revokeAuthenticatedSession(key)];
+      for (const revoke of revokers) {
+        try {
+          revoke(key);
+        } catch (error) {
+          work.push(Promise.reject(error));
+        }
+      }
+      if ((await Promise.allSettled(work)).some((result) => result.status === 'rejected'))
+        throw Error('Owner session cleanup failed.');
+    },
+  });
   // v1 API clients may omit a token only for the plan already delivered in the
   // save response. Never regenerate a fresh implicit plan at apply time. UI and
   // restart-safe clients use the explicit token from GET plan.
@@ -93,6 +116,10 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     c.header('Cache-Control', 'no-store');
     await next();
   });
+  // All API routes, including sub-apps and unknown paths, pass this boundary
+  // before runtime cookies, request bodies or project stores are touched.
+  const admit = admission(ownerSessions, allowedOrigins);
+  app.use('/api/*', admit);
   const standardLimit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
@@ -111,8 +138,8 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     const tab = c.req.header('X-Xtea-Tab');
     if (tab !== undefined && !z.uuid().safeParse(tab).success)
       return c.json({ error: 'タブの識別子が不正です。再読み込みしてください。' }, 422);
-    // Legacy API callers without a tab retain their cookie-only namespace.
-    c.set('runtimeClient', tab ? `xtea-tab:${tab}:${client}` : client);
+    const namespace = `xtea-auth:${c.get('principal').sessionKey}:`;
+    c.set('runtimeClient', namespace + (tab ? `xtea-tab:${tab}:${client}` : client));
     await next();
   });
   const importLimit = bodyLimit({
@@ -167,6 +194,30 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
                 ? syntaxLimit(c, next)
                 : standardLimit(c, next),
   );
+  app.use('/api/*', async (c, next) => {
+    if (
+      !['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) ||
+      c.req.path.startsWith('/api/auth/')
+    )
+      return next();
+    // A request admitted before logout may still be uploading. Consume its
+    // bounded body, then recheck before validation or any control-plane write.
+    if (c.req.raw.body) await c.req.text();
+    try {
+      await ownerSessions.waitForRevocations();
+    } catch {
+      return c.json({ error: '認証セッションを終了できません。' }, 503);
+    }
+    if (!ownerSessions.isCurrent(c.get('principal'))) {
+      try {
+        await ownerSessions.waitForRevocations();
+      } catch {
+        return c.json({ error: '認証セッションを終了できません。' }, 503);
+      }
+      return c.json({ error: '認証が必要です。' }, unauthenticatedStatus(c.req.path));
+    }
+    return next();
+  });
   app.onError((error, c) => {
     if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
     if (error instanceof HTTPException)
@@ -207,10 +258,18 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     },
   );
   // Assets have a separate typed client to keep Hono's combined route type bounded.
-  app.route('/', projectAssetRoutes(store));
-  app.route('/', projectBackupRoutes(store));
-  // The merged value exposes the syntax route on the main web client.
-  const appWithSyntax = app.route('/', scriptSyntaxApp);
+  app.route(
+    '/',
+    projectAssetRoutes(store, ownerSessions, (callback) => revokers.push(callback)),
+  );
+  app.route(
+    '/',
+    projectBackupRoutes(store, ownerSessions, (callback) => revokers.push(callback)),
+  );
+  // These routes share the same session service as the default-deny boundary.
+  const appWithAuth = app.route('/', ownerAuthRoutes(ownerSessions, allowedOrigins));
+  // The merged value exposes both small sub-apps on the main web client.
+  const appWithSyntax = appWithAuth.route('/', scriptSyntaxApp);
   return appWithSyntax
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))
     .get('/api/projects', (c) => c.json(store.list()))

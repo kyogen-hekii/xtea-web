@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { filterHistoryFixture } from '../fixtures/filter-history';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 test('normal filter defaults stay typed and tab-local; held invocation overrides, search and reload retain the current values', async ({
   page,
@@ -50,27 +50,35 @@ test('normal filter defaults stay typed and tab-local; held invocation overrides
       ).ok(),
     ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: new RegExp(f.list.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.list.id) }));
   await expect(page.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('A');
   await expect(page.getByLabel('検索条件 数値', { exact: true })).toHaveValue('0');
   await expect(page.getByLabel('検索条件 確認', { exact: true })).toHaveValue('v:1'); // the select encodes false code N by index
   const second = await context.newPage();
   await second.goto('/#/projects/' + project.id + '/run');
-  // The same client resumes the existing direct XF100 invocation on another browser tab.
-  await expect(second.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('A');
+  // A distinct tab cannot adopt the first tab's retained list or writer.
+  await expect(second.getByRole('alert')).toContainText('処理の実行・入力待ち');
   await page.getByLabel('検索条件 メモ', { exact: true }).fill('B');
-  await expect(second.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('A');
   await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'b', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'yes', exact: true })).toHaveCount(0);
-  await second.close();
   await page
     .getByRole('dialog', { name: f.list.name })
     .getByRole('button', { name: '閉じて戻る', exact: true })
     .click();
   await expect(page.getByRole('dialog', { name: f.list.name })).toHaveCount(0);
+  // After the first writer exits, this independent session keeps its own A default.
+  await second.getByRole('button', { name: '起動を再試行', exact: true }).click();
+  await startAndSettle(second.getByRole('button', { name: new RegExp(f.list.id) }));
+  await expect(second.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('A');
+  await second
+    .getByRole('dialog', { name: f.list.name })
+    .getByRole('button', { name: '閉じて戻る', exact: true })
+    .click();
+  await expect(second.getByRole('dialog', { name: f.list.name })).toHaveCount(0);
+  await second.close();
   await page.getByRole('button', { name: new RegExp(f.start.id) }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   let dialog = page.getByRole('dialog', { name: f.list.name });
   await expect(dialog.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('B');
   await expect(dialog.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();
@@ -108,7 +116,7 @@ test('unbound user defaults stay visible and recoverable, and cookies never beco
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.list.name });
   await expect(dialog.getByText(/利用者の選択・認証/)).toBeVisible();
   await dialog.getByLabel('検索条件 メモ', { exact: true }).fill('MANUAL');
@@ -127,7 +135,7 @@ test('unbound user defaults stay visible and recoverable, and cookies never beco
     data: { stepId: run.pending.stepId, query: { filters: '{"0":"STALE"}' } },
   });
   expect(stale.status()).toBe(409);
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(
     page.getByRole('dialog', { name: f.list.name }).getByLabel('検索条件 メモ', { exact: true }),
   ).toHaveValue('');

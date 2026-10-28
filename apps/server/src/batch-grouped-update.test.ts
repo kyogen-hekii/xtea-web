@@ -11,7 +11,7 @@ import {
 } from '../../../tests/fixtures/batch-grouping';
 import { openDatabase } from '../../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 for (const prefix of ['HttpGrouped', 'OtherGrouped'])
   for (const followCode of ['off', '00', '99'])

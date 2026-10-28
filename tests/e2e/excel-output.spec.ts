@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { excelOutputFixture } from '../fixtures/excel-output';
 import { readXlsx } from '../fixtures/read-xlsx';
 import { nativeExcelOutputFixture } from '../fixtures/native-excel-output';
-import { pressKey } from './support/settle';
+import { pressKey, startAndSettle } from './support/settle';
 
 async function setup(
   page: Page,
@@ -335,7 +335,7 @@ test('a structurally unrelated imported catalog exports visible column order, cu
       ).ok(),
     ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: '取込定義', exact: true });
   await expect(dialog.getByText('0001', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Archive.CODE', exact: true }).click();

@@ -9,7 +9,7 @@ import {
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const imported of [false, true])
   test(`${imported ? 'imported' : 'Web'} native BYTEA list, header and detail show companion labels rather than raw Base64, including after recovery`, async ({
@@ -118,7 +118,7 @@ for (const imported of [false, true])
     }
     await page.goto('/#/projects/' + project.id + '/run');
     await page.getByRole('button', { name: /プロジェクト一覧.*BinaryDisplay_LIST/ }).click();
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     await expect(page.getByRole('cell', { name: '<bin>', exact: true })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'CQ==', exact: true })).toHaveCount(0);
     await page
@@ -126,6 +126,7 @@ for (const imported of [false, true])
       .filter({ hasText: 'before' })
       .getByRole('button', { name: 'この行を選択', exact: true })
       .click();
+    await settled(page);
     await expect(
       page.getByRole('heading', { name: 'プロジェクトの詳細', exact: true }),
     ).toBeVisible();

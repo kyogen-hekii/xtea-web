@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { newField } from '@xtea/model';
+import { startAndSettle } from './support/settle';
 
 test('definition-driven SQL TableOperator read gates browser workflow for differently named applications', async ({
   page,
@@ -50,7 +51,7 @@ test('definition-driven SQL TableOperator read gates browser workflow for differ
       ).ok(),
     ).toBe(true);
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     await expect(
       page.getByRole('dialog', { name: f.selection.name }).getByRole('cell', { name: 'row4' }),
     ).toBeVisible();

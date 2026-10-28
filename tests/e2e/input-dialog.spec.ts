@@ -17,7 +17,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { pressKey, reloadHeld, reloadSettled } from './support/settle';
+import { pressKey, reloadHeld, reloadSettled, settled, startAndSettle } from './support/settle';
 
 async function prepare(page: Page, definition: ReturnType<typeof inputPromptFixture>) {
   const { project } = await (
@@ -42,7 +42,7 @@ test('RV-S03-09: Decimal 6/7/8/9 caller fallback and setter zero survive InputDi
   page,
 }) => {
   await prepare(page, inputDialogDecimalFallbackFixture('BrowserDecimalFallback').definition);
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: 'Decimal fallback', exact: true });
   for (const scale of [6, 7, 8, 9])
     await expect(dialog.getByLabel('Scale ' + scale, { exact: true })).toHaveValue(
@@ -70,7 +70,7 @@ for (const prefix of ['TypedBrowser', 'Other_Definitions_39']) {
     page.on('pageerror', (error) => errors.push(error.message));
     await prepare(page, inputDialogFixture(prefix).definition);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     let dialog = page.getByRole('dialog', { name: 'Typed input', exact: true });
     await expect(dialog.getByLabel('Code', { exact: true })).toBeFocused();
     await expect(dialog.getByLabel('Code', { exact: true })).toHaveValue('abcd');
@@ -128,6 +128,7 @@ for (const prefix of ['TypedBrowser', 'Other_Definitions_39']) {
     await dialog.getByLabel('Code', { exact: true }).fill('edit');
     await dialog.getByLabel('Note', { exact: true }).fill('multiple\nlines');
     await dialog.getByRole('button', { name: '確定', exact: true }).click();
+    await settled(page);
     const repeat = page.getByRole('dialog', { name: 'Repeat input', exact: true });
     await expect(repeat.getByLabel('Amount', { exact: true })).toHaveValue('0.00');
     await expect(repeat.getByLabel('Code', { exact: true })).toHaveValue('edit');
@@ -324,6 +325,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         expect(snapshot()).toEqual(before);
         await dialog.getByLabel('Rule code', { exact: true }).fill('parent draft');
         await dialog.getByRole('button', { name: 'Rule codeを検索して選択' }).click();
+        await settled(page);
         const prompt = page.getByRole('dialog', { name: 'Atomic prompt', exact: true });
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
           'parent draft',
@@ -334,6 +336,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         await dialog.getByRole('button', { name: 'Rule codeを検索して選択' }).click();
         await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
         await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
+        await settled(page);
         const nested = page.getByRole('dialog', { name: 'Nested retained input', exact: true });
         await expect(nested.getByLabel('Nested value')).toHaveValue('nested draft');
         await reloadSettled(page);
@@ -563,6 +566,7 @@ for (const phase of ['BD', 'AD'])
       const dialog = page.getByRole('dialog', { name: 'Delete ' + phase + ' input', exact: true });
       await dialog.getByLabel('Delete code', { exact: true }).fill(operation);
       await dialog.getByRole('button', { name: 'Delete codeを検索して選択' }).click();
+      await settled(page);
       const prompt = page.getByRole('dialog', { name: 'Delete input prompt', exact: true });
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(operation);
       await reloadSettled(page);
@@ -642,6 +646,7 @@ for (const owner of ['atomic', 'preview'] as const)
       const message = owner === 'atomic' ? 'Atomic Before mutation wait' : 'Preview parent message';
       await parent.getByLabel('Rule code', { exact: true }).fill(menu ? 'menu' : 'accepted draft');
       await parent.getByRole('button', { name: 'Rule codeを検索して選択' }).click();
+      await settled(page);
       const child = page.getByRole('dialog', { name: 'Normal cancel child', exact: true });
       await expect(child.getByLabel('Cancel value')).toHaveValue(menu ? 'menu' : 'accepted draft');
       await reloadSettled(page);
@@ -665,6 +670,7 @@ for (const owner of ['atomic', 'preview'] as const)
         await reloadSettled(page);
         await expect(parent.locator('.input-dialog-message')).toHaveText(message);
         await parent.getByRole('button', { name: '確定', exact: true }).click();
+        await settled(page);
         if (owner === 'atomic') {
           const after = page.getByRole('dialog', { name: 'After mutation input', exact: true });
           // The preceding click can resolve before its reply. Observe the new offer first,
@@ -707,6 +713,7 @@ test('RV-S23-03: exact Long GET survives cancel, reload, re-PUT and original can
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const parent = page.getByRole('dialog', { name: 'Long parent', exact: true });
   await parent.getByRole('button', { name: 'Long triggerを検索して選択' }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: 'Long child', exact: true });
   await expect(child.getByLabel('Long child value')).toHaveValue('9007199254740993');
   await reloadSettled(page);
@@ -722,11 +729,13 @@ test('RV-S23-03: exact Long GET survives cancel, reload, re-PUT and original can
   await reloadSettled(page);
   await expect(parent.getByLabel('Long choice', { exact: true })).toHaveValue('1');
   await parent.getByRole('button', { name: 'Long triggerを検索して選択' }).click();
+  await settled(page);
   await expect(child.getByLabel('Long child value')).toHaveValue('9007199254740995');
   await reloadSettled(page);
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('Long choice', { exact: true })).toHaveValue('1');
   await parent.getByRole('button', { name: '確定', exact: true }).click();
+  await settled(page);
   const repeat = page.getByRole('dialog', { name: 'Long repeat', exact: true });
   await expect(repeat.getByLabel('Long choice', { exact: true })).toHaveValue('1');
   await reloadSettled(page);
@@ -751,6 +760,7 @@ test('RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore 
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const parent = page.getByRole('dialog', { name: 'Object parent', exact: true });
   await parent.getByRole('button', { name: 'Object triggerを検索して選択' }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: 'Object child', exact: true });
   await expect(child.getByLabel('Object child code')).toHaveValue('7');
   await reloadSettled(page);
@@ -763,6 +773,7 @@ test('RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore 
   await reloadSettled(page);
   await expect(parent.getByLabel('Object choice')).toHaveValue('1');
   await parent.getByRole('button', { name: 'Object triggerを検索して選択' }).click();
+  await settled(page);
   await expect(child.getByLabel('Object child code')).toHaveValue('8');
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('Object choice')).toHaveValue('1');
@@ -994,6 +1005,7 @@ for (const index of [0, 4])
       });
       await dialog.getByLabel('Report code', { exact: true }).fill(operation);
       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
+      await settled(page);
       const prompt = page.getByRole('dialog', { name: 'Report input prompt', exact: true });
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(operation);
       await reloadSettled(page);
@@ -1211,6 +1223,7 @@ test('S23 XF390 nested detail InputDialog cancellation after reload rolls back p
     .getByRole('dialog', { name: 'Report input prompt', exact: true })
     .getByRole('button', { name: 'Prompt valueを検索して選択' })
     .click();
+  await settled(page);
   await expect(
     page.getByRole('dialog', { name: 'Report nested input', exact: true }),
   ).toBeVisible();
@@ -1242,6 +1255,7 @@ test('XF290 nested InputDialog execution cancellation after reload rolls back al
     .getByRole('dialog', { name: 'Report input prompt', exact: true })
     .getByRole('button', { name: 'Prompt valueを検索して選択' })
     .click();
+  await settled(page);
   await expect(
     page.getByRole('dialog', { name: 'Report nested input', exact: true }),
   ).toBeVisible();

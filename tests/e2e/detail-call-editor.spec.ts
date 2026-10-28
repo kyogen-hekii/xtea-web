@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { detailCallEditorFixture } from '../fixtures/detail-call-editor';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, startAndSettle } from './support/settle';
 
 const CALL_BOX = '明細行の選択時の動作';
 const TARGET = '明細から開く機能ID';
@@ -92,7 +92,7 @@ test('editor-set row call keeps keys, columns and additional parms through save,
 
   // まず既定(KEYS)のまま、既存の共通実行で子呼出を通す。
   await page.goto('/#/projects/' + projectId + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('row task', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '行の処理を開く', exact: true }).click();
@@ -130,7 +130,7 @@ test('editor-set row call keeps keys, columns and additional parms through save,
   await page.getByRole('button', { name: new RegExp(m.header.id) }).click();
   await call.getByRole('textbox', { name: '追加の固定パラメータ' }).fill('FROM:DRAFT');
   await page.getByRole('link', { name: 'アプリを実行' }).click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(header.getByText('row task', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '行の処理を開く', exact: true }).click();
   await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();

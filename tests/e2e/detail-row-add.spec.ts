@@ -7,7 +7,7 @@ import {
   type Route,
 } from './support/runtime-test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 async function setup(
   page: Page,
@@ -130,6 +130,7 @@ for (const alternate of [false, true])
     const { model, base } = await setup(page, alternate);
     await page.getByLabel('見出し名', { exact: true }).fill('保持する見出し');
     await page.getByRole('button', { name: '候補から行を追加' }).click();
+    await settled(page);
     const dialog = page.getByRole('dialog', { name: '行追加候補' });
     await expect(dialog.getByRole('checkbox')).toHaveCount(3);
     await dialog.getByRole('checkbox').nth(0).check();
@@ -154,6 +155,7 @@ for (const alternate of [false, true])
     expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(2);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: '候補から行を追加' }).click();
+    await settled(page);
     await expect(dialog).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -167,6 +169,7 @@ test('external-add waits use the parent common execution, restore edits and reje
   const { model, base } = await setup(page, false, true);
   await page.getByLabel('見出し名', { exact: true }).fill('子の待機中も保持');
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '外部追加の確認' });
   await expect(child).toBeVisible();
   const cancelled = await runState(page, base);
@@ -181,6 +184,7 @@ test('external-add waits use the parent common execution, restore edits and reje
     ).status(),
   ).toBe(409);
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+  await settled(page);
   await expect(child).toBeVisible();
   const held = await runState(page, base);
   expect(held.id).toBe(cancelled.id); // Not a second unowned invocation.
@@ -297,6 +301,7 @@ test('RV-R21-02 accepted row versions survive child-wait reload and preserve the
   const version = held.pending.dialog.snapshot.rowAddition.added[0].version;
   expect(version).toBeGreaterThan(0);
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '外部追加の確認' });
   await expect(child).toBeVisible();
   await reloadSettled(page);

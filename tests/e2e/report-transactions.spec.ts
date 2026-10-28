@@ -7,7 +7,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 for (const kind of transactionReportKinds)
   for (const mode of ['child-retry', 'missing-01', 'handled-99'] as const)
@@ -155,6 +155,7 @@ for (const kind of transactionReportKinds)
         const editor = page.getByRole('dialog', { name: f.parent.name, exact: true });
         await editor.getByLabel('プロジェクト名', { exact: true }).fill('fail');
         await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+        await settled(page);
         const form = page
           .getByRole('dialog')
           .filter({ has: page.getByLabel('Code', { exact: true }) });
@@ -164,6 +165,7 @@ for (const kind of transactionReportKinds)
         await form.getByLabel('Code', { exact: true }).fill('CHILD');
         await form.getByLabel('Label', { exact: true }).fill('saved child');
         await form.getByRole('button', { name: '保存する', exact: true }).click();
+        await settled(page);
         const wait = page.getByRole('dialog', { name: 'Report after child', exact: true });
         await expect(wait).toBeVisible();
         const childCheckpoint = observe();
@@ -193,6 +195,7 @@ for (const kind of transactionReportKinds)
         const editor = page.getByRole('dialog', { name: f.parent.name, exact: true });
         await editor.getByLabel('プロジェクト名', { exact: true }).fill('handled');
         await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+        await settled(page);
         const handled = page.getByRole('dialog', { name: 'Handled report 99', exact: true });
         await expect(handled).toBeVisible();
         expect(observe()).toEqual(before);

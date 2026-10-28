@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { newFunction } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 for (const child of [false, true]) {
   test(`RV-03 HTTP ${child ? 'common child' : 'ordinary'}: disabled numbered UPDATE rejects direct save with 422 and keeps the same pending offer`, async () => {

@@ -89,12 +89,48 @@ test('a tracked request stays pending until its body arrives, without consuming 
   const { releaseBoot, trackedFetch } = await import('./activity');
   releaseBoot();
   const response = await trackedFetch('/api/projects', { method: 'GET' });
-  expect(fetcher).toHaveBeenCalledWith('/api/projects', { method: 'GET' });
+  expect(fetcher.mock.calls[0]![0]).toBe('/api/projects');
+  expect(fetcher.mock.calls[0]![1]?.method).toBe('GET');
+  expect(new Headers(fetcher.mock.calls[0]![1]?.headers).get('X-Xtea-Request')).toBe('1');
   expect(pending()).toBe('1');
   const json = response.json();
   finish();
   expect(await json).toEqual({ ok: true });
   await vi.waitFor(() => expect(pending()).toBe('0'));
+});
+
+test('same-origin API reads carry the custom proof without altering foreign URLs or mutations', async () => {
+  const { sameOriginReadInit } = await import('./activity');
+  const request = new Request(location.origin + '/api/projects', {
+    headers: { 'X-Existing': 'kept' },
+  });
+  const result = sameOriginReadInit(request, { headers: { 'X-Extra': 'also kept' } });
+  expect(new Headers(result?.headers).get('X-Xtea-Request')).toBe('1');
+  expect(new Headers(result?.headers).get('X-Existing')).toBe('kept');
+  expect(new Headers(result?.headers).get('X-Extra')).toBe('also kept');
+  const mutation = { method: 'POST' };
+  expect(sameOriginReadInit('/api/projects', mutation)).toBe(mutation);
+  expect(sameOriginReadInit('https://foreign.example/api/projects')).toBeUndefined();
+  expect(sameOriginReadInit('/assets/example')).toBeUndefined();
+});
+
+test('only a same-origin protected 401 signals that authentication is required', async () => {
+  const handler = vi.fn();
+  window.addEventListener('xtea-auth-required', handler);
+  try {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => new Response(null, { status: 401 })),
+    );
+    const { trackedFetch } = await import('./activity');
+    await trackedFetch('/api/projects');
+    await trackedFetch('/api/auth/login', { method: 'POST' });
+    await trackedFetch('/api/auth/logout', { method: 'POST' });
+    await trackedFetch('https://other.example/api/projects');
+    expect(handler).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener('xtea-auth-required', handler);
+  }
 });
 
 test('failed and bodiless requests release immediately', async () => {

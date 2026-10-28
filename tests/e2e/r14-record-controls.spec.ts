@@ -26,7 +26,7 @@ import {
   recordReportControlsFixture,
   recordReportControlSeeds,
 } from '../fixtures/r14-record-report';
-import { pressKey, reloadSettled, settled } from './support/settle';
+import { pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const legacy of [false, true])
   for (const caller of [false, true])
@@ -286,7 +286,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   const started = page.waitForResponse((response) =>
     response.url().endsWith('/' + f.root.id + '/start'),
   );
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const initial = await (await started).json();
   const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await expect(dialog.getByRole('tab')).toHaveText(['状態と候補', '日付と数値', '補足', '連絡先']);
@@ -310,6 +310,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await expect(dialog.getByLabel('複数行', { exact: true })).toHaveAttribute('rows', '4');
   await dialog.getByLabel('件名', { exact: true }).fill('wait');
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await settled(page);
   const input = page.getByRole('dialog', { name: '入力を確認', exact: true });
   await expect(input.getByLabel('確認入力', { exact: true })).toBeVisible();
   await reloadSettled(page);
@@ -330,6 +331,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await dialog.getByLabel('郵便番号', { exact: true }).fill('1234567');
   await dialog.getByLabel('リンク', { exact: true }).fill('https://example.org/');
   await dialog.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
+  await settled(page);
   const prompt = page.getByRole('dialog', { name: '候補を検索', exact: true });
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(3);
   await reloadSettled(page);
@@ -477,7 +479,7 @@ test('hidden-tab required validation reaches the server, reveals the error tab a
   });
   expect(seeded.ok(), await seeded.text()).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await expect(dialog.getByLabel('正確な金額', { exact: true })).toBeDisabled();
   await dialog.getByLabel('件名', { exact: true }).fill('accepted');
@@ -680,6 +682,7 @@ for (const type of ['XF110', 'XF310'] as const)
     for (const outcome of ['default', '99', '10', '00']) {
       await parent.getByLabel('検索入力', { exact: true }).fill(outcome);
       await parent.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
+      await settled(page);
       await expect(child).toBeVisible();
       await reloadSettled(page);
       await expect(child).toBeVisible();
@@ -964,6 +967,7 @@ test('RV-04 browser/API: NoUpdate prompt and list remain available but normal/ke
   await f.parent
     .getByRole('button', { name: '更新不可プロンプトを検索して選択', exact: true })
     .click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
   await expect(child).toBeVisible();
   await reloadSettled(page);
@@ -996,6 +1000,7 @@ test('RV-05 browser/API: editable virtual helper survives tabs/prompt/check/retr
   await f.parent
     .getByRole('button', { name: '更新不可プロンプトを検索して選択', exact: true })
     .click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
   await expect(child).toBeVisible();
   await reloadSettled(page);
@@ -1137,6 +1142,7 @@ test('RV-06 browser/API: KUBUN prompt displays readonly descriptions and exchang
     );
   expect((await f.current()).pending.dialog.values[f.s + 'CALL']).toBe('before');
   await f.parent.getByRole('button', { name: '区分プロンプトを検索して選択', exact: true }).click();
+  await settled(page);
   const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
   await expect(child.getByLabel('返却値', { exact: true })).toHaveValue('B'); // PUT is code A, not its description.
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -1288,6 +1294,7 @@ test('IMAGE shared assets preserve filename, protected previews, tabs and drafts
   await expect(photo).toHaveValue('first.png');
   await dialog.getByLabel('複数行', { exact: true }).fill('retained image draft');
   await dialog.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
+  await settled(page);
   const wait = page.getByRole('dialog', { name: 'Report image confirmation', exact: true });
   await expect(wait).toBeVisible();
   await reloadSettled(page);

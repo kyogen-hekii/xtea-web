@@ -1,7 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { filterHistoryFixture } from '../fixtures/filter-history';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('the editor saves fixed header/detail conditions; applying them scopes the runtime and clearing restores rows', async ({
   page,
@@ -74,6 +74,7 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
   await runtimeInquiry.click();
   await expect(page.locator('.header-picker .reference-option')).toHaveCount(1);
   await page.locator('.header-picker .reference-option').first().click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: 'プロジェクトの詳細', exact: true });
   await expect(header.getByRole('cell', { name: 'A作業2', exact: true })).toBeVisible();
   await expect(header.getByRole('cell', { name: 'A作業1', exact: true })).toHaveCount(0);

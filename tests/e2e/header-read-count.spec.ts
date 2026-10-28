@@ -102,6 +102,7 @@ test('native count dialog resumes once after reload; stop/all/restart preserve p
   await settled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '残りをすべて読む', exact: true }).click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByRole('cell', { name: 'A row 1', exact: true })).toBeVisible();
   await expect(header.getByRole('cell', { name: 'A row 3', exact: true })).toBeVisible();
@@ -166,6 +167,7 @@ test('ordinary XF300 key selection enters the retained read lifecycle and reload
   await reloadSettled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '読取を終了', exact: true }).click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByRole('cell', { name: 'A row 1', exact: true })).toBeVisible();
   await header.getByRole('button', { name: '終了する', exact: true }).click();
@@ -192,6 +194,7 @@ test('RV-06 tied column resort retains definition tie-breakers in display and ch
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const read = page.getByRole('dialog', { name: '明細の追加読取', exact: true });
   await read.getByRole('button', { name: '残りをすべて読む', exact: true }).click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   const rows = header
     .getByRole('row')
@@ -254,6 +257,7 @@ test('RV-07 delayed HTTP read replay returns the original serialized snapshot wi
   await reloadSettled(page);
   await expect(read.getByRole('status')).toHaveText('3行読取・3件選択');
   await read.getByRole('button', { name: '読取を終了', exact: true }).click();
+  await settled(page);
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByRole('cell', { name: 'A row 3', exact: true })).toBeVisible();
   const replayAfterListing = await page.request.post(firstReply.url(), { data: savedInput });

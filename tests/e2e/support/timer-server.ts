@@ -1,14 +1,22 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { ProjectStore } from '@xtea/storage';
 import { createApp } from '../../../apps/server/src/app';
+import { localOwner } from './owner-auth';
+
+const owners = new Map<string, { id: string; password: string }>();
+/** The isolated owner of a running timer server, so a test can log in through the real API. */
+export const timerOwner = (origin: string) => owners.get(origin);
 
 /** Isolated production HTTP/UI with an injectable server clock; port 0 avoids gate/server collisions. */
 export async function timerServer() {
-  const root = mkdtempSync(join(tmpdir(), 'xtea-e2e-timer-'));
+  mkdirSync(resolve('.scratch'), { recursive: true });
+  const root = mkdtempSync(join(resolve('.scratch'), 'xtea-e2e-timer-'));
+  const owner = { id: 'timer-owner', password: randomBytes(32).toString('base64url') };
+  await localOwner(root, 'setup', owner.id, owner.password);
   const previousZone = process.env.TZ;
   process.env.TZ = 'UTC';
   let now = Date.parse('2028-07-15T12:00:10.010Z');
@@ -24,6 +32,7 @@ export async function timerServer() {
   if (!address || typeof address === 'string') throw new Error('Timer test server has no TCP port');
   const origin = `http://127.0.0.1:${address.port}`;
   app = createApp(store, [origin]);
+  owners.set(origin, owner);
   const web = resolve('dist/web');
   app.get('/assets/*', serveStatic({ root: web }));
   app.get('/favicon.svg', serveStatic({ path: join(web, 'favicon.svg') }));
@@ -40,6 +49,7 @@ export async function timerServer() {
       });
       await store.closeExecutions();
       await closed;
+      owners.delete(origin);
       rmSync(root, { recursive: true, force: true });
       if (previousZone === undefined) delete process.env.TZ;
       else process.env.TZ = previousZone;

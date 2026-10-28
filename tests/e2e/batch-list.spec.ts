@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { batchFixture } from '../fixtures/batch-list';
-import { focusOn, pressFocused, reloadSettled } from './support/settle';
+import { focusOn, pressFocused, reloadSettled, startAndSettle } from './support/settle';
 
 for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
   test(
@@ -38,7 +38,7 @@ for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
       ).json();
       expect(seeded.status, seeded.error).toBe('completed');
       await page.goto('/#/projects/' + project.id + '/run');
-      await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+      await startAndSettle(page.getByRole('button', { name: new RegExp(f.batch.id) }));
       let dialog = page.getByRole('dialog', { name: f.batch.name });
       await expect(dialog.getByRole('button', { name: '選択した対象を編集' })).toBeDisabled();
       await dialog.getByRole('textbox', { name: '検索条件 分類名' }).fill('Alpha');
@@ -130,7 +130,7 @@ test('XF110 editor save/reload and apply agree with runtime initial listing/read
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.batch.id) }));
   const dialog = page.getByRole('dialog', { name: f.batch.name });
   await expect(dialog.getByRole('checkbox', { name: /\d行を選択/ })).toHaveCount(1);
   await dialog.getByRole('button', { name: '続きを読む' }).click();

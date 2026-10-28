@@ -11,7 +11,7 @@ import {
   headerDetailReferenceEditorFixture,
   referenceReportTrace,
 } from '../fixtures/header-detail-reference-editor';
-import { chooseFiles, reloadSettled, typeKeys } from './support/settle';
+import { chooseFiles, reloadSettled, startAndSettle, typeKeys } from './support/settle';
 
 async function typeComposite(control: Locator, text: string) {
   const separator = text.indexOf(';');
@@ -299,7 +299,7 @@ for (const imported of [false, true])
       STATE: 'active',
     });
     await create(entry!.id + '_Edit', { ID: 'one', TENANT: 'N', CODE: 'A' });
-    await page.getByRole('button', { name: new RegExp(prefix + '_Browse.*XF100') }).click();
+    await startAndSettle(page.getByRole('button', { name: new RegExp(prefix + '_Browse.*XF100') }));
     await expect(page.getByRole('cell', { name: 'arrived', exact: true })).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: '閉じる', exact: true }).click();
     // The very same UI-edited graph drives XF290, not an independently assembled report join.

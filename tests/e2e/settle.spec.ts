@@ -2,7 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test, expect, type Page } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
-import { chooseFiles, pressKey, reloadSettled, settled } from './support/settle';
+import { multiRowFixture } from '../fixtures/multi-row';
+import { chooseFiles, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 async function startedSelection(page: Page, name: string) {
   const f = initialListingFixture(name, 3);
@@ -37,6 +38,89 @@ async function startedSelection(page: Page, name: string) {
   expect(reads.count).toBe(1);
   return { base, dialog, reads };
 }
+
+test('startAndSettle waits for both a delayed parent start and its child list query', async ({
+  page,
+}) => {
+  const f = multiRowFixture('StartSettle', 2);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '子一覧待機' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  let sawStart!: () => void, releaseStart!: () => void;
+  let sawQuery!: () => void, releaseQuery!: () => void;
+  const startObserved = new Promise<void>((resolve) => (sawStart = resolve));
+  const startHeld = new Promise<void>((resolve) => (releaseStart = resolve));
+  const queryObserved = new Promise<void>((resolve) => (sawQuery = resolve));
+  const queryHeld = new Promise<void>((resolve) => (releaseQuery = resolve));
+  await page.route(
+    '**/execute/*/start',
+    async (route) => {
+      const response = await route.fetch();
+      sawStart();
+      await startHeld;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.route(
+    '**/execute/runs/*/reply',
+    async (route) => {
+      if (route.request().postDataJSON().action !== 'selectionQuery') return route.fallback();
+      const response = await route.fetch();
+      sawQuery();
+      await queryHeld;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  let finished = false;
+  const launched = startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  void launched.then(
+    () => (finished = true),
+    () => (finished = true),
+  );
+  try {
+    await startObserved;
+    expect(finished).toBe(false);
+    expect(await page.getByRole('checkbox', { name: '行を選択 1', exact: true }).isVisible()).toBe(
+      false,
+    );
+    // The real response is held, so this is not an idle/vacuous wait: a normal
+    // visibility assertion would have timed out before we release it.
+    await delay(5_200);
+    expect(finished).toBe(false);
+    releaseStart();
+    await queryObserved;
+    expect(finished).toBe(false);
+    releaseQuery();
+    await launched;
+    // This non-retrying probe proves the child really rendered, not just that the
+    // start response arrived before its debounce and retained query began.
+    expect(await page.getByRole('checkbox', { name: '行を選択 1', exact: true }).isVisible()).toBe(
+      true,
+    );
+  } finally {
+    releaseStart();
+    releaseQuery();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+});
 
 test('reloadSettled covers delayed bootstrap and run recovery that finish after the load event', async ({
   page,

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
-import { createApp } from './app';
+import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 const xml = `<System Name="Restore"><DataType ID="D" Name="Code" Type="VARCHAR" Size="20" Decimal="0"/>
 <Table ID="P" Name="Parent"><TableField ID="A" Name="Parent code" DataTypeID="D"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="A"/></TableKey></Table>
