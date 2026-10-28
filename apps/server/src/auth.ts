@@ -17,6 +17,7 @@ const idleLifetime = 30 * 60 * 1000;
 const attemptWindow = 60 * 1000;
 const loginSchema = z.object({ id: z.string().max(256), password: z.string().max(1024) }).strict();
 const message = 'IDまたはパスワードを確認してください。';
+const developmentOwnerId = 'dev-owner';
 
 type Session = OwnerRevision & { created: number; lastSeen: number };
 export type AuthPrincipal = {
@@ -53,6 +54,7 @@ export class OwnerSessions {
   private readonly revocations = new Set<Promise<void>>();
   private revocationFailed = false;
   private readonly identity: OwnerIdentityCache;
+  private readonly devOwner?: AuthPrincipal;
   constructor(
     readonly root: string,
     private readonly options: {
@@ -62,11 +64,22 @@ export class OwnerSessions {
       maxSessions?: number;
       onRevoke?: (sessionKey: string) => void | Promise<void>;
       identityCache?: OwnerIdentityCache;
+      devSkipLogin?: boolean;
     } = {},
   ) {
     if (options.identityCache && options.identityCache.root !== root)
       throw Error('Owner identity cache root mismatch.');
     this.identity = options.identityCache ?? new OwnerIdentityCache(root);
+    if (options.devSkipLogin)
+      this.devOwner = {
+        role: 'owner',
+        id: developmentOwnerId,
+        generation: 1,
+        sessionKey: randomBytes(32).toString('hex'),
+      };
+  }
+  get devSkipLogin() {
+    return this.devOwner !== undefined;
   }
   private now() {
     return (this.options.now ?? Date.now)();
@@ -103,6 +116,7 @@ export class OwnerSessions {
     );
   }
   async login(id: string, password: string): Promise<string | undefined> {
+    if (this.devOwner) return undefined; // Never read credentials in development mode.
     const now = this.now();
     this.attempts = this.attempts.filter((time) => time <= now && now - time < attemptWindow);
     if (
@@ -160,6 +174,7 @@ export class OwnerSessions {
     return true;
   }
   resolve(token: string | undefined, touch = true): AuthPrincipal | undefined {
+    if (this.devOwner) return { ...this.devOwner };
     if (!token || authCookie(AUTH_COOKIE + '=' + token) !== token) return undefined;
     const key = digest(token);
     const session = this.sessions.get(key);
@@ -170,6 +185,12 @@ export class OwnerSessions {
    * This never reparses the cookie or extends the idle deadline. */
   isCurrent(principal: AuthPrincipal | undefined): boolean {
     if (!principal || principal.role !== 'owner') return false;
+    if (this.devOwner)
+      return (
+        principal.id === this.devOwner.id &&
+        principal.generation === this.devOwner.generation &&
+        principal.sessionKey === this.devOwner.sessionKey
+      );
     const session = this.sessions.get(principal.sessionKey);
     return !!(
       session &&
@@ -256,7 +277,8 @@ export function admission(
       // resolved before an asynchronous cleanup or recovery completed.
       await sessions.waitForRevocations();
       // A login issues its own token and does not need the previous cookie.
-      const principal = publicLogin ? undefined : sessions.resolve(token, originAllowed);
+      const principal =
+        publicLogin && !sessions.devSkipLogin ? undefined : sessions.resolve(token, originAllowed);
       if (!principal && !publicLogin) await sessions.waitForRevocations();
       if (!publicRoute && !principal)
         return c.json({ error: '認証が必要です。' }, runPath.test(path) ? 404 : 401);
@@ -277,6 +299,12 @@ export function admission(
 /** Owner setup and recovery remain local CLI operations, never HTTP routes. */
 export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
   const routes = new Hono<AuthEnvironment>();
+  const developmentStatus = () => ({
+    authenticated: true as const,
+    user: { id: developmentOwnerId, role: 'owner' as const },
+    protection: 'development' as const,
+    devSkipLogin: true as const,
+  });
   const limit = bodyLimit({
     maxSize: 4096,
     onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
@@ -308,6 +336,7 @@ export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
       } catch {
         return c.json({ error: message }, 400);
       }
+      if (sessions.devSkipLogin) return c.json(developmentStatus());
       const input = loginSchema.safeParse(body);
       if (!input.success) return c.json({ error: message }, 401);
       try {
@@ -346,6 +375,7 @@ export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
           return c.json({ error: '認証セッションを終了できません。' }, 503);
         }
       }
+      if (principal && sessions.devSkipLogin) return c.json(developmentStatus());
       return c.json(
         principal
           ? {
@@ -357,6 +387,7 @@ export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
       );
     })
     .post('/api/auth/logout', limit, async (c) => {
+      if (sessions.devSkipLogin) return c.json(developmentStatus());
       sessions.logout(authCookie(c.req.header('cookie')));
       setCookie(c, AUTH_COOKIE, '', {
         httpOnly: true,

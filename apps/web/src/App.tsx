@@ -23,7 +23,7 @@ function useRoute() {
 type AuthState =
   | { kind: 'loading' }
   | { kind: 'signed-out' }
-  | { kind: 'ready'; id: string }
+  | { kind: 'ready'; id: string; devSkipLogin: boolean }
   | { kind: 'error'; message: string };
 
 export function App() {
@@ -44,7 +44,11 @@ export function App() {
           data.user?.role === 'owner' &&
           typeof data.user.id === 'string'
         )
-          return { kind: 'ready', id: data.user.id } as const;
+          return {
+            kind: 'ready',
+            id: data.user.id,
+            devSkipLogin: data.devSkipLogin === true,
+          } as const;
         throw Error('認証状態を確認できません。');
       })
       .then((state) => {
@@ -107,7 +111,9 @@ export function App() {
       </main>
     );
   if (auth.kind === 'signed-out')
-    return <OwnerLogin onLogin={(id) => setAuth({ kind: 'ready', id })} />;
+    return (
+      <OwnerLogin onLogin={(id, devSkipLogin) => setAuth({ kind: 'ready', id, devSkipLogin })} />
+    );
   return (
     <div className="app-shell">
       <a
@@ -150,19 +156,26 @@ export function App() {
         </div>
       </aside>
       <div className="main-shell">
+        {auth.devSkipLogin && (
+          <div role="status" className="dev-login-banner">
+            開発モード: ログインを省略しています
+          </div>
+        )}
         <header className="topbar">
           <span>ワークスペース</span>
           <span className="topbar-separator">/</span>
           <span>{route.id ? 'プロジェクト' : 'ホーム'}</span>
           <span className="build-badge">開発プレビュー</span>
           <span className="auth-user">所有者: {auth.id}</span>
-          <button
-            className="text-button auth-logout"
-            disabled={loggingOut}
-            onClick={() => void logout()}
-          >
-            ログアウト
-          </button>
+          {!auth.devSkipLogin && (
+            <button
+              className="text-button auth-logout"
+              disabled={loggingOut}
+              onClick={() => void logout()}
+            >
+              ログアウト
+            </button>
+          )}
         </header>
         <main id="main" tabIndex={-1}>
           {route.id ? (
@@ -176,7 +189,7 @@ export function App() {
   );
 }
 
-function OwnerLogin({ onLogin }: { onLogin: (id: string) => void }) {
+function OwnerLogin({ onLogin }: { onLogin: (id: string, devSkipLogin: boolean) => void }) {
   const [id, setId] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -201,7 +214,7 @@ function OwnerLogin({ onLogin }: { onLogin: (id: string) => void }) {
         throw Error(data.error ?? 'ログインできません。');
       setPassword('');
       authenticationChanged();
-      onLogin(data.user.id);
+      onLogin(data.user.id, data.devSkipLogin === true);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'ログインできません。');
     } finally {

@@ -219,6 +219,15 @@ svg {
   margin-left: 224px;
   width: calc(100% - 224px);
 }
+.dev-login-banner {
+  padding: 10px 22px;
+  border-bottom: 1px solid #d9b856;
+  background: #fff1c8;
+  color: #533900;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .topbar {
   height: 70px;
   border-bottom: 1px solid var(--border);

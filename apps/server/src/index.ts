@@ -7,10 +7,10 @@ const ownerMode = args[0] === 'owner';
 try {
   if (ownerMode) {
     await runOwnerCommand(args.slice(1), process.env.XTEA_DATA_DIR ?? defaultDataDirectory());
-  } else if (args.length) {
-    throw new Error('使い方: 引数なしで起動、または owner setup / owner recover');
+  } else if (args.length > 1 || (args.length === 1 && args[0] !== '--dev-skip-login')) {
+    throw new Error('使い方: 引数なし、--dev-skip-login、または owner setup / owner recover');
   } else {
-    const { close, ready } = startServer();
+    const { close, ready } = startServer({ devSkipLogin: args[0] === '--dev-skip-login' });
     let stopping = false;
     const shutdown = () => {
       if (stopping) return;

@@ -62,10 +62,15 @@ function jsonBody<T extends z.ZodType>(schema: T) {
   });
 }
 
-export function createApp(store: ProjectStore, allowedOrigins: string[]) {
+export function createApp(
+  store: ProjectStore,
+  allowedOrigins: string[],
+  options: { devSkipLogin?: boolean } = {},
+) {
   const app = new Hono<{ Variables: AuthEnvironment['Variables'] & { runtimeClient: string } }>();
   const revokers: ((owner: string) => void)[] = [];
   const ownerSessions = new OwnerSessions(store.root, {
+    devSkipLogin: options.devSkipLogin,
     onRevoke: async (key) => {
       // Install the runtime barrier before awaiting and attempt every cleanup.
       const work: Promise<unknown>[] = [store.revokeAuthenticatedSession(key)];

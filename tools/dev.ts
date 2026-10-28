@@ -1,7 +1,10 @@
 import { createServer, type ViteDevServer } from 'vite';
 import { startServer } from '../apps/server/src/start';
 
-const api = startServer({ development: true });
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== '--dev-skip-login'))
+  throw new Error('使い方: npm run dev または npm run dev:nologin');
+const api = startServer({ development: true, devSkipLogin: args[0] === '--dev-skip-login' });
 let web: ViteDevServer | undefined;
 let stopping = false;
 const shutdown = async () => {

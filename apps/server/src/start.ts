@@ -23,7 +23,21 @@ export function defaultDataDirectory(): string {
   );
 }
 
-export function startServer(options: { development?: boolean; webRoot?: string } = {}) {
+export function startServer(
+  options: {
+    development?: boolean;
+    webRoot?: string;
+    devSkipLogin?: boolean;
+    hostname?: string;
+  } = {},
+) {
+  const hostname = options.hostname ?? '127.0.0.1';
+  const devSkipLogin = options.devSkipLogin === true || process.env.XTEA_DEV_SKIP_LOGIN === '1';
+  // Keep this separate from the current loopback-only restriction: a future
+  // remote transport must still refuse the explicit development bypass.
+  if (devSkipLogin && hostname !== '127.0.0.1')
+    throw new Error('開発ログイン省略は127.0.0.1のループバック接続でのみ利用できます。');
+  if (hostname !== '127.0.0.1') throw new Error('現在は127.0.0.1でのみ待ち受けできます。');
   const port = Number(process.env.XTEA_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('XTEA_PORTには1〜65535の整数を指定してください。');
@@ -31,7 +45,7 @@ export function startServer(options: { development?: boolean; webRoot?: string }
   if (options.development) origins.push('http://127.0.0.1:5173', 'http://localhost:5173');
   const root = process.env.XTEA_DATA_DIR ?? defaultDataDirectory();
   const store = new ProjectStore(root);
-  const app = createApp(store, origins);
+  const app = createApp(store, origins, { devSkipLogin });
   if (!options.development) {
     const webRoot = options.webRoot ?? fileURLToPath(new URL('../web/', import.meta.url));
     if (!existsSync(join(webRoot, 'index.html')))
@@ -46,7 +60,9 @@ export function startServer(options: { development?: boolean; webRoot?: string }
     resolveReady = resolve;
     rejectReady = reject;
   });
-  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
+  const server = serve({ fetch: app.fetch, hostname, port }, () => {
+    if (devSkipLogin)
+      console.warn('警告: 開発モードでログインを省略しています。このPCでのみ使用してください。');
     console.log('X-TEA Web: http://127.0.0.1:' + port);
     console.log('データ保存先: ' + root);
     resolveReady();
