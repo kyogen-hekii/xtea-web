@@ -172,6 +172,69 @@ export class FunctionAuthority {
     }
   }
 
+  /** Host-only presentation scope. The authenticated grant and the applied
+   * document/preparation must still refer to the same revision and bytes. It is
+   * not a wire DTO and never authorizes a function or a retained continuation. */
+  presentationScope(principal: RuntimePrincipal, project: string, client: string) {
+    try {
+      const scope = this.scope({ principal, project, client });
+      if (!scope) return undefined;
+      const preparation = this.dependencies.prepare(project, principal.id, scope.grant);
+      const current = this.scope({ principal, project, client });
+      if (
+        !current ||
+        current.revision !== scope.revision ||
+        current.definitionTag !== scope.definitionTag ||
+        current.grant !== scope.grant ||
+        preparation.revision !== scope.revision ||
+        preparation.definitionTag !== scope.definitionTag
+      )
+        return undefined;
+      return {
+        document: scope.document,
+        revision: scope.revision,
+        definitionTag: scope.definitionTag,
+        menuGrant: scope.grant,
+        preload: structuredClone(preparation.preload),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Names of actual live frames only. A caller cannot request a child by ID;
+   * no frame identity or delegation token is returned in the presentation. */
+  presentationFrames(
+    principal: RuntimePrincipal,
+    project: string,
+    client: string,
+    runId: string,
+  ): string[] | undefined {
+    try {
+      const root = this.openRoot(principal, project, client, runId);
+      const frame = root && this.frames.get(root);
+      const run = this.dependencies.run(project, runId, client);
+      const scope = this.scope({ principal, project, client });
+      if (
+        !frame ||
+        !run ||
+        !scope ||
+        !this.validFrame(frame) ||
+        run.revision !== scope.revision ||
+        run.definitionTag !== scope.definitionTag ||
+        !run.frames.every(
+          (item, index) =>
+            item.depth === index &&
+            scope.document.functions.filter((fn) => fn.id === item.functionId).length === 1,
+        )
+      )
+        return undefined;
+      return run.frames.map((item) => item.functionId);
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Only a real, still-live, directly authorized root can anchor a run. */
   openRoot(
     principal: RuntimePrincipal,

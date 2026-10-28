@@ -23,6 +23,7 @@ import {
   editorSystemOf,
   contentPath,
   assetIdentity,
+  assetReference,
   resolveAsset,
   assetDiagnostics,
   portableAssetsSchema,
@@ -591,6 +592,21 @@ export class ProjectStore {
     if (this.runningProjects.has(id))
       return readCommittedAssetSnapshot(join(this.directory(id), 'data.sqlite3'));
     return this.withApplication(id, (db) => readAssets(db));
+  }
+  /** Host-only category read for an independently authorized runtime frame.
+   * The returned candidates are never the owner inventory or its metadata DTO. */
+  runtimeImageAssets(id: string, folder: string) {
+    const { assets } = this.readProjectAssets(id);
+    return assets.flatMap((asset) => {
+      if (asset.kind !== 'image') return [];
+      // Preserve the scalar reference accepted by IMAGE fields; a CURRENT-rooted
+      // spelling makes image assets outside the configured folder selectable.
+      const name = assetReference(asset.path, assets, folder) ?? `<CURRENT>/${asset.path}`;
+      const resolved = resolveAsset(name, assets, folder);
+      return resolved.status === 'resolved' && resolved.path === asset.path
+        ? [{ name, asset }]
+        : [];
+    });
   }
   assets(id: string) {
     const inventory = assetInventoryOf(this.readProjectAssets(id));
@@ -1236,6 +1252,26 @@ export class ProjectStore {
       frames,
     };
   }
+  /** Host-only ownership metadata for live and retained runs, including the
+   * same expiry/session rule as output downloads. No frame IDs or result data. */
+  authorizationRetainedRun(id: string, executionId: string, client: string) {
+    try {
+      this.execution(id, executionId, client);
+      const entry = this.executions.get(executionId)!;
+      if (entry.finishedAt && this.sessions.get(client + ':' + id)?.id !== entry.active.session.id)
+        return undefined;
+      return {
+        functionId: entry.execution.state.functionId,
+        revision: entry.active.revision,
+        definitionTag: createHash('sha256')
+          .update(JSON.stringify(entry.active.document))
+          .digest('hex'),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Revoke every runtime namespace belonging to one server-authenticated session. */
   async revokeAuthenticatedSession(sessionKey: string) {
     if (!/^[0-9a-f]{64}$/.test(sessionKey)) throw new Error('Invalid auth session key.');

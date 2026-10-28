@@ -4336,6 +4336,21 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Server-scoped grant decisions and opaque retained-run delegation; no verbatim Java."
     },
+    "apps/server/src/runtime-presentation.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Allowlisted runtime presentation derived from authorized menus and live frames; no verbatim Java."
+    },
+    "apps/server/src/runtime-execution-presentation.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Explicit retained execution and dialog presentation boundary; no verbatim Java."
+    },
+    "apps/server/src/runtime-presentation-service.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Separately scoped runtime presentation, help and image references; no verbatim Java."
+    },
     "apps/server/src/runtime-auth.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],

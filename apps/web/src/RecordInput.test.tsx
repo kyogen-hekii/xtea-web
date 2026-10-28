@@ -108,6 +108,48 @@ test('RV-06 KUBUN prompt is a readonly description, never a client-editable code
   expect(input.value).toBe('');
 });
 
+test.each([
+  ['VARCHAR', 'IMAGE', 'TEXTAREA'],
+  ['CHAR', 'URL,IMAGE', 'INPUT'],
+] as const)('IMAGE metadata on %s/%s renders %s, not an IMAGE control', (type, options, tag) => {
+  const imageField = { ...newField('PHOTO', 'Photo'), type, attributes: { TypeOptions: options } };
+  const view = render(
+    <RecordInput
+      field={imageField}
+      item={{ ...item, options: '' }}
+      value="one.png"
+      props={{ 'aria-label': 'Photo' }}
+      onChange={() => {}}
+    />,
+  );
+  expect(view.getByRole('textbox').tagName).toBe(tag);
+  expect(view.queryByRole('button', { name: /画像を選択/ })).toBeNull();
+  expect(view.container.querySelector('.record-image')).toBeNull();
+});
+
+test('an IMAGE field with runtime choices is rendered as a choice; list display remains text', () => {
+  const imageField = {
+    ...newField('PHOTO', 'Photo'),
+    type: 'CHAR',
+    attributes: { TypeOptions: 'IMAGE' },
+  };
+  const view = render(
+    <RecordInput
+      field={imageField}
+      item={{ ...item, options: '' }}
+      value="one.png"
+      choices={{ kind: 'values', items: [{ value: 'one.png', label: 'One' }] }}
+      props={{ 'aria-label': 'Photo' }}
+      onChange={() => {}}
+    />,
+  );
+  expect(view.getByRole('combobox')).toBeTruthy();
+  expect(view.container.querySelector('.record-image')).toBeNull();
+  view.rerender(<FieldDisplay field={imageField} value="one.png" />);
+  expect(view.container.textContent).toBe('one.png');
+  expect(view.container.querySelector('img')).toBeNull();
+});
+
 test('ordinary KUBUN keeps its choice select, while VALUES does not override PROMPT_CALL text dispatch', () => {
   const onChange = vi.fn();
   const props = { 'aria-label': '区分' };

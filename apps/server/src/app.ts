@@ -35,6 +35,10 @@ import { projectUserRoutes } from './project-user-routes';
 import { RuntimeSessions } from './runtime-auth';
 import { FunctionAuthority } from './function-authorization';
 import {
+  RuntimePresentationService,
+  runtimePresentationRoutes,
+} from './runtime-presentation-service';
+import {
   admission,
   OwnerSessions,
   ownerAuthRoutes,
@@ -329,8 +333,9 @@ export function createApp(
     '/',
     projectBackupRoutes(store, ownerSessions, (callback) => revokers.push(callback)),
   );
-  // User administration is owner-only; runtime users are denied at admission.
+  // User administration and safe runtime routes remain owner-only at admission.
   app.route('/', projectUserRoutes(store, ownerSessions));
+  app.route('/', runtimePresentationRoutes(new RuntimePresentationService(store, functions)));
   // These routes share the same session service as the default-deny boundary.
   const appWithAuth = app.route(
     '/',

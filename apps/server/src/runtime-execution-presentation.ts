@@ -1,0 +1,529 @@
+import { z } from 'zod';
+import {
+  scriptParametersSchema,
+  type ExecutionState,
+  type ModelDocument,
+  type ModelFunction,
+} from '@xtea/model';
+import { StorageError } from '@xtea/storage';
+import { credentialSource, runtimeDisplayText } from './runtime-presentation';
+
+/**
+ * A retained execution is not a wire DTO: future runtime fields may contain VM,
+ * script or connection state. These schemas explicitly project every envelope,
+ * dialog and nested structural object. Zod's object projection strips unknown
+ * properties; only declared business maps/JSON values keep dynamic keys.
+ *
+ * Credential filtering is meaningful only for maps whose field source and table
+ * are known. Script parameter/result JSON is not such a map. CP3 must guard
+ * arbitrary SQL, aliases and script-generated output; runtime admission remains
+ * closed for configured legacy UserTable applications until then.
+ */
+export function runtimeExecutionPresentation(
+  state: ExecutionState,
+  document: ModelDocument,
+  secrets: readonly string[] = [],
+): ExecutionState {
+  const text = z.string().transform((value) => runtimeDisplayText(value, secrets));
+  const str = z.string();
+  const bool = z.boolean();
+  const num = z.number();
+  const fail = () => new StorageError('実行状態を安全に表示できません。', 409);
+  // Zod intentionally discards own __proto__ keys to prevent prototype pollution.
+  // Such a key is valid JSON, so silently accepting the resulting partial business
+  // map would corrupt replies. Refuse it explicitly at dynamic-data boundaries.
+  const assertDynamicKeys = (input: unknown, seen = new Set<object>()) => {
+    if (!input || typeof input !== 'object') return;
+    if (seen.has(input) || Object.hasOwn(input, '__proto__')) throw fail();
+    seen.add(input);
+    for (const value of Object.values(input)) assertDynamicKeys(value, seen);
+    seen.delete(input);
+  };
+  const json = z.unknown().transform((input) => {
+    assertDynamicKeys(input);
+    return z.json().parse(input);
+  });
+  const parameters = z.unknown().transform((input) => {
+    assertDynamicKeys(input);
+    return scriptParametersSchema.parse(input);
+  });
+  const dynamicRecord = <T>(schema: z.ZodType<T>) =>
+    z.unknown().transform((input) => {
+      if (input && typeof input === 'object' && Object.hasOwn(input, '__proto__')) throw fail();
+      return z.record(str, schema).parse(input);
+    });
+
+  // Only sources resolved to the configured table are legacy credentials.
+  // Unrelated business tables may have PASSWORD, SALT, DIGEST or TXPASSWORD.
+  const isCredential = (table: string | undefined, source: string) =>
+    credentialSource(document, table, source);
+  const functionOf = (id: string): ModelFunction | undefined => {
+    const found = document.functions.filter((fn) => fn.id === id);
+    if (document.attributes.UserTable && found.length !== 1) throw fail();
+    return found.length === 1 ? found[0] : undefined;
+  };
+  const map = <T>(schema: z.ZodType<T>, table?: string) =>
+    dynamicRecord(schema).transform((value) => {
+      // Do not return a partial row, selection key or control map: those keys
+      // drive subsequent replies. A credential-bearing source makes this entire
+      // snapshot unrepresentable, not a successful but broken projection.
+      if (Object.keys(value).some((key) => isCredential(table, key))) throw fail();
+      return value;
+    });
+  const values = (table?: string) => map(z.string().nullable(), table);
+  const selected = (table?: string) => z.object({ key: values(table), revision: str });
+  const item = z.object({ value: str, label: text });
+  const choices = (table?: string) =>
+    map(z.object({ kind: z.enum(['values', 'kubun', 'boolean']), items: z.array(item) }), table);
+  const promptLists = dynamicRecord(
+    z.object({
+      mode: z.enum(['assist', 'optional', 'required', 'boolean']),
+      source: z.enum(['records', 'values', 'kubun', 'boolean']),
+      items: z.array(item),
+    }),
+  );
+  const fieldState = z.object({
+    color: str,
+    enabled: bool,
+    editable: bool,
+    error: text,
+    warning: text,
+    invalid: bool,
+    valueList: z.array(str).nullable(),
+  });
+  const record = (table?: string) =>
+    z.object({
+      key: values(table),
+      revision: str,
+      values: values(table),
+      displayValues: values(table).optional(),
+      replyValues: values(table).optional(),
+      replyReadNulls: z
+        .array(str)
+        .transform((ids) => {
+          if (ids.some((id) => isCredential(table, id))) throw fail();
+          return ids;
+        })
+        .optional(),
+      selectionKeys: values(table).optional(),
+      fieldChoices: choices(table).optional(),
+      fieldStates: map(fieldState, table).optional(),
+    });
+  const metadata = (table?: string) => ({
+    filterDefaults: values(table).optional(),
+    fieldChoices: choices(table).optional(),
+    filterPromptLists: promptLists.optional(),
+  });
+  const page = (table?: string) =>
+    z.object({
+      records: z.array(record(table)),
+      total: num,
+      offset: num,
+      limit: num,
+      ...metadata(table),
+      readCount: num.optional(),
+      hasMore: bool.optional(),
+    });
+  const query = (table?: string) => {
+    // Serialized filter/parameter maps are protocol strings: never rewrite them.
+    // If a known credential source is present, explicitly refuse this snapshot.
+    const opaqueMap = str.superRefine((value, ctx) => {
+      if (!document.attributes.UserTable) return;
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          Object.keys(parsed).some((key) => isCredential(table, key))
+        )
+          ctx.addIssue({ code: 'custom', message: 'unsafe source' });
+      } catch (error) {
+        if (error instanceof StorageError) throw error;
+      }
+    });
+    return z.object({
+      search: str.optional(),
+      offset: num.optional(),
+      sort: str.optional(),
+      direction: z.enum(['asc', 'desc']).optional(),
+      reverseOrder: z.union([bool, z.enum(['true', 'false'])]).optional(),
+      filters: opaqueMap.optional(),
+      parameters: opaqueMap.optional(),
+      more: z.union([bool, z.enum(['true', 'false'])]).optional(),
+      refresh: str.optional(),
+      remember: z.union([bool, z.enum(['true', 'false'])]).optional(),
+    });
+  };
+  const button = z.object({
+    id: str,
+    caption: text,
+    action: str.optional(),
+    number: str.optional(),
+    enabled: bool,
+    reason: text.optional(),
+  });
+  const prompter = z.object({
+    functionId: str,
+    sendFrom: str,
+    sendTo: str,
+    receiveFrom: str,
+    receiveTo: str,
+  });
+  const field = z
+    .object({
+      key: str,
+      parmID: str.optional(),
+      prompt: prompter.optional(),
+      caption: text,
+      type: z.enum([
+        'ALPHA',
+        'KANJI',
+        'TEXTAREA',
+        'ZEROFILL',
+        'NUMERIC',
+        'DATE',
+        'LISTBOX',
+        'CHECKBOX',
+        'PASSWORD',
+      ]),
+      area: num,
+      editable: bool,
+      size: num,
+      decimal: num,
+      value: json,
+      comment: text,
+      items: z.array(z.object({ label: text, value: json })),
+      itemIndex: num.optional(),
+      promptDiagnostic: text.optional(),
+    })
+    .transform((value) =>
+      value.type === 'PASSWORD'
+        ? {
+            ...value,
+            value: '',
+            items: [],
+            ...(value.itemIndex === undefined ? {} : { itemIndex: -1 }),
+          }
+        : value,
+    );
+  const common = { title: text, message: text, options: z.array(text), fields: z.array(field) };
+  const control = z.object({
+    invalid: bool.optional(),
+    editable: bool,
+    selectable: bool,
+    enabled: bool,
+    visible: bool.optional(),
+    warning: text,
+    error: text,
+    color: str,
+  });
+  const lists = (table?: string) =>
+    map(z.array(z.object({ label: text, key: values(table) })), table);
+  const captionMap = (table?: string) => map(text, table);
+  const editableMap = (table?: string) => map(bool, table);
+  const write = (header?: string, detail?: string) =>
+    z.object({
+      offerRevision: str.optional(),
+      definitionRevision: num,
+      key: values(header),
+      revision: str,
+      header: values(header),
+      headerBinaryInputs: z.array(str).optional(),
+      rows: z.array(
+        z.object({
+          operation: z.enum(['create', 'update', 'delete']),
+          values: values(detail),
+          key: values(detail).optional(),
+          revision: str.optional(),
+          rowId: str.optional(),
+          binaryInputs: z.array(str).optional(),
+        }),
+      ),
+    });
+  const draft = (header?: string, detail?: string) =>
+    write(header, detail).pick({ header: true, rows: true });
+
+  const pending = state.pending;
+  let dialog: ExecutionState['pending'] | undefined;
+  try {
+    if (pending) {
+      const raw = pending.dialog;
+      const fn = 'functionId' in raw ? functionOf(raw.functionId) : functionOf(state.functionId);
+      const table = fn?.table;
+      const detail = fn?.details[0]?.table;
+      let projected: unknown;
+      switch (raw.kind) {
+        case 'option':
+        case 'input':
+          projected = z
+            .object({
+              kind: z.enum(['option', 'input']),
+              ...common,
+              width: num.optional(),
+              messageHeight: num.optional(),
+            })
+            .parse(raw);
+          break;
+        case 'checklist':
+          projected = z
+            .object({
+              kind: z.literal('checklist'),
+              ...common,
+              width: num.optional(),
+              rows: z.array(z.object({ key: str, label: text, selected: bool })),
+            })
+            .parse(raw);
+          break;
+        case 'workspaceFile':
+          projected = z
+            .object({
+              kind: z.literal('workspaceFile'),
+              ...common,
+              directory: str,
+              extensions: z.array(str),
+              initial: str,
+              files: z.array(z.object({ path: str, size: num, sha256: str })),
+            })
+            .parse(raw);
+          break;
+        case 'timerConsole':
+          projected = z
+            .object({ kind: z.literal('timerConsole'), ...common, executed: bool })
+            .parse(raw);
+          break;
+        case 'selection':
+          projected = z
+            .object({
+              kind: z.literal('selection'),
+              functionId: str,
+              referenceId: str.optional(),
+              rowMode: z.enum(['none', 'single', 'multiple', 'detail']).optional(),
+              multiple: bool.optional(),
+              allowNull: bool.optional(),
+              buttons: z.array(button).optional(),
+              actionError: text.optional(),
+              selected: z.array(selected(table)).optional(),
+              page: page(table).optional(),
+              lastQuery: query(table).optional(),
+              filterDraft: values(table).optional(),
+              metadata: z.object({ ...metadata(table), diagnostic: text.optional() }).optional(),
+              ...common,
+              parameters: values(table),
+            })
+            .parse(raw);
+          break;
+        case 'record':
+          projected = z
+            .object({
+              kind: z.literal('record'),
+              functionId: str,
+              ...common,
+              messageKind: z.enum(['error', 'success']),
+              mode: z.enum(['DISPLAY', 'EDIT', 'ADD', 'COPY']),
+              values: values(table),
+              controls: map(control, table),
+              choices: choices(table),
+              actions: z.array(z.enum(['edit', 'copy', 'delete', 'check', 'save', 'call'])),
+              buttons: z.array(button),
+              buttonsWritable: bool.optional(),
+              tabs: z.array(z.object({ id: str, caption: text, enabled: bool })).optional(),
+              tab: str.optional(),
+              recordLists: lists(table).optional(),
+              captions: captionMap(table).optional(),
+            })
+            .parse(raw);
+          break;
+        case 'headerRead': {
+          const rowTable = fn?.details.find((item) => item.id === raw.tab)?.table ?? detail;
+          projected = z
+            .object({
+              kind: z.literal('headerRead'),
+              functionId: str,
+              tab: str,
+              ...common,
+              page: page(rowTable),
+              nextRow: num,
+              countUnit: num,
+            })
+            .parse(raw);
+          break;
+        }
+        case 'header': {
+          const rowTable = fn?.details.find((item) => item.id === raw.tab)?.table ?? detail;
+          projected = z
+            .object({
+              kind: z.literal('header'),
+              functionId: str,
+              ...common,
+              header: record(table),
+              tabs: z.array(z.object({ id: str, name: text, enabled: bool })),
+              tab: str,
+              rowMode: z.enum(['none', 'return', 'call']),
+              checkedKeys: z.array(str),
+              query: query(rowTable),
+              page: page(rowTable).optional(),
+              buttons: z.array(button),
+            })
+            .parse(raw);
+          break;
+        }
+        case 'batch': {
+          const batchTable = fn?.attributes.BatchTable;
+          const batch = z.object({
+            values: values(batchTable),
+            editable: editableMap(batchTable),
+            captions: captionMap(batchTable),
+            fieldStates: map(fieldState, batchTable).optional(),
+            lists: lists(batchTable).optional(),
+            followUp: z.object({ caption: text, selected: bool }).optional(),
+            choices: choices(batchTable),
+          });
+          projected = z
+            .object({
+              kind: z.literal('batch'),
+              functionId: str,
+              stage: z.enum(['main', 'edit']),
+              ...common,
+              parameters: values(table),
+              filters: values(table),
+              query: query(table).optional(),
+              sort: z.object({ source: str, direction: z.enum(['asc', 'desc']) }).optional(),
+              page: page(table).optional(),
+              selected: z.array(selected(table)),
+              rows: z.array(record(table)),
+              editOffset: num,
+              editable: z.array(editableMap(table)),
+              lists: z.array(lists(table)),
+              choices: choices(table),
+              metadata: z.object({ ...metadata(table), diagnostic: text.optional() }),
+              buttons: z.array(button),
+              dependencies: z.array(str),
+              batch: batch.optional(),
+            })
+            .parse(raw);
+          break;
+        }
+        case 'aggregate': {
+          const rowTable =
+            fn?.details.find((item) => item.id === raw.snapshot.detailId)?.table ?? detail;
+          const candidateTable = fn?.addRowList?.table;
+          const addition = z.object({
+            draft: draft(table, rowTable).optional(),
+            offerId: str.optional(),
+            candidates: z.array(record(candidateTable)).optional(),
+            page: page(candidateTable).optional(),
+            added: z
+              .array(
+                z.object({
+                  rowId: str,
+                  version: num,
+                  values: values(rowTable),
+                  offer: record(rowTable),
+                }),
+              )
+              .optional(),
+            headerOffer: record(table).optional(),
+            child: z
+              .unknown()
+              .transform((value) =>
+                runtimeExecutionPresentation(value as ExecutionState, document, secrets),
+              )
+              .optional(),
+          });
+          const snapshot = z.object({
+            offerRevision: str.optional(),
+            previews: dynamicRecord(record(rowTable)).optional(),
+            previewVersions: dynamicRecord(num).optional(),
+            rowAddition: addition.optional(),
+            header: record(table),
+            detailId: str,
+            rows: z.array(record(rowTable)),
+            revision: str,
+            definitionRevision: num,
+          });
+          projected = z
+            .object({
+              kind: z.literal('aggregate'),
+              functionId: str,
+              ...common,
+              snapshot,
+              operations: z
+                .object({ save: bool, check: bool, add: bool, remove: bool, delete: bool })
+                .optional(),
+              buttons: z.array(button).optional(),
+              input: write(table, rowTable).optional(),
+              previews: dynamicRecord(record(rowTable)),
+              previewIntent: z.object({ rowId: str, version: num }).optional(),
+              choices: z.object({
+                // applicationFieldOptions also supplies the applied revision;
+                // it is present on the real wire even though AggregateDialog's
+                // narrower type currently mentions only header/details.
+                revision: num.optional(),
+                header: choices(table),
+                details: dynamicRecord(choices(rowTable)),
+              }),
+            })
+            .parse(raw);
+          break;
+        }
+        default:
+          // New protocol variants must be reviewed and explicitly projected.
+          throw fail();
+      }
+      dialog = {
+        stepId: str.parse(pending.stepId),
+        dialog: projected as NonNullable<ExecutionState['pending']>['dialog'],
+      };
+    }
+    const ownerTable = state.aggregateOwner && functionOf(state.aggregateOwner.functionId)?.table;
+    const rootTable = (state.aggregateKey && functionOf(state.functionId)?.table) || undefined;
+    const envelope = z
+      .object({
+        aggregateOwner: z.object({ functionId: str, key: values(ownerTable) }).optional(),
+        aggregateKey: values(rootTable).optional(),
+        id: str,
+        functionId: str,
+        status: z.enum(['running', 'waiting', 'completed', 'failed', 'cancelled']),
+        sequence: num.optional(),
+        commits: num,
+        logs: z.array(text),
+        console: z
+          .object({
+            title: text,
+            mode: z.enum(['console', 'now', 'schedule']),
+            timeZone: str,
+            schedule: z
+              .object({
+                time: str,
+                repeat: bool,
+                runNow: bool,
+                runOnOffDays: bool,
+                armed: bool,
+                generation: num,
+                target: num.optional(),
+                serverNow: num,
+              })
+              .optional(),
+            lines: z.array(text),
+            omitted: num,
+            processOmitted: num.optional(),
+            executed: bool,
+          })
+          .optional(),
+        suspendedTimers: z.array(z.object({ title: text, generation: num })).optional(),
+        error: text.optional(),
+        result: parameters.optional(),
+        outputs: z
+          .array(z.object({ id: str, name: str, mime: z.literal('application/pdf'), size: num }))
+          .optional(),
+      })
+      .parse(state);
+    return { ...envelope, ...(dialog ? { pending: dialog } : {}) };
+  } catch (error) {
+    if (error instanceof StorageError) throw error;
+    if (error instanceof z.ZodError || error instanceof TypeError || error instanceof RangeError)
+      throw fail();
+    throw error;
+  }
+}
