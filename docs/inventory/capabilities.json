@@ -3674,12 +3674,20 @@
       "id": "I04",
       "area": "入出力・連携",
       "title": "主DB・読取専用サブDB",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P13",
       "acceptance": "異なる表の接続先を解決し副DBへの書込を防ぐ",
-      "remaining": "主DBと読取専用の別SQLiteファイルの副DBについて、表ごとの接続先の解決と副DBへの書込み拒否が未実装（open、D2(a)（2026-10-28決定、docs/milestones/m1-decisions.md））。外部DBサーバーのアダプターと取引境界はM1後（D2）。",
+      "remaining": "Checkpoint 1028b integrated (docs/review/reports/I04-e40cd28e.md): local CLI binding of read-only SQLite sub-DB snapshots (no HTTP binding), owner-only read-only status, backup/restore validation, read-only attachment, routed reads for generated/raw operator and Evaluator, references, prompt lists, XF100/XF200/XF110/XF300 and XF290/XF390 reports, apply without sub-DB DDL, and write refusal before numbering/history/counters (D2(a), decided 2026-10-28, docs/milestones/m1-decisions.md). Open (checkpoint, continuing): XF310 remote owners and mixed-owner writes, general PhysicalID mapping, remaining guarded reference/delete consumers and control/write preflights, broader retained/rebind coverage; a temporary fail-closed guard refuses these paths until routed. External DB servers, shared transactions, recovery and DDL: after M1 (D2). Mac and packaged-CLI operation unverified.",
       "sources": ["driver/help/System.HTML", "driver/help/Table.HTML"],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "docs/review/reports/I04-e40cd28e.md",
+        "docs/tasks/I04.md",
+        "packages/storage/src/subdb.ts",
+        "tools/subdb.ts",
+        "apps/web/src/SubDbStatus.tsx",
+        "tests/e2e/subdb-binding.spec.ts",
+        "tests/e2e/subdb-apply.spec.ts"
+      ],
       "verification": {
         "status": "pending",
         "relatedTests": [],
