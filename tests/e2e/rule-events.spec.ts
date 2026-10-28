@@ -343,12 +343,14 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
       })
     ).ok(),
   ).toBe(true);
-  const storedRows = async () =>
-    (
-      await (
-        await page.request.get(base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records')
-      ).json()
-    ).records;
+  const storedRows = async () => {
+    // A refused read must fail with its reason, not as an undefined record list.
+    const response = await page.request.get(
+      base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records',
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).records;
+  };
   const baseline = await storedRows();
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(fn.id) }).click();
@@ -389,6 +391,8 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
   await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
   const done = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
   expect(done.status, done.error).toBe('completed');
+  // The completed run's follow-up requests settle before reading the stored rows.
+  await settled(page);
   const saved = await storedRows();
   expect(saved).toHaveLength(2);
   expect(
