@@ -1,14 +1,19 @@
-import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { afterEach, expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { newField } from '@xtea/model';
 import { promptListFixture } from '../../../tests/fixtures/prompt-list';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { filterPromptLists } from './application-prompt-list';
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 function setup(configure: (fixture: ReturnType<typeof promptListFixture>) => void = () => {}) {
   const f = promptListFixture('Edges');
@@ -31,6 +36,7 @@ function setup(configure: (fixture: ReturnType<typeof promptListFixture>) => voi
   });
   configure(f);
   const dir = mkdtempSync(join(tmpdir(), 'xtea-prompt-edges-'));
+  roots.push(dir);
   const store = new ProjectStore(dir);
   const id = store.create({ name: 'edge cases' }).id;
   store.saveApplication(id, 0, f.definition);
@@ -42,9 +48,11 @@ function setup(configure: (fixture: ReturnType<typeof promptListFixture>) => voi
       physical(f.codes.id) +
       ' (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)',
   );
-  code.run('STATE'.padEnd(16), 'X'.padEnd(8), ' first ', 1);
-  code.run('STATE'.padEnd(16), 'X'.padEnd(8), ' second ', 2);
-  code.run('STATE'.padEnd(16), null, null, 3);
+  transaction(db, () => {
+    code.run('STATE'.padEnd(16), 'X'.padEnd(8), ' first ', 1);
+    code.run('STATE'.padEnd(16), 'X'.padEnd(8), ' second ', 2);
+    code.run('STATE'.padEnd(16), null, null, 3);
+  });
   return { ...f, db, store, id, physical };
 }
 
@@ -105,7 +113,9 @@ test('assist DISTINCT is before trim; reference duplicates survive, ambiguous al
     const insert = f.db.prepare(
       'INSERT INTO ' + f.physical(f.lookup.id) + ' (ID,TITLE) VALUES (?,?)',
     );
-    for (let index = 0; index < 1001; index++) insert.run(index, 'item' + index);
+    transaction(f.db, () => {
+      for (let index = 0; index < 1001; index++) insert.run(index, 'item' + index);
+    });
     expect(() => f.store.applicationFieldOptions(f.id, f.list.id)).toThrow('1000');
     f.list.filters[3]!.source = f.rows.id + '.TERM';
     expect(() => filterPromptLists(f.db, f.document, f.rows, f.list)).toThrow('参照項目');
@@ -144,8 +154,10 @@ test.each(['boolean', 'assist'] as const)(
           f.physical(f.codes.id) +
           ' (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)',
       );
-      for (let index = 4; index <= 1004; index++)
-        addCode.run('STATE'.padEnd(16), String(index).padEnd(8), 'unused', index);
+      transaction(f.db, () => {
+        for (let index = 4; index <= 1004; index++)
+          addCode.run('STATE'.padEnd(16), String(index).padEnd(8), 'unused', index);
+      });
       f.db
         .prepare('INSERT INTO ' + f.physical(f.header.id) + ' (ID) VALUES (?)')
         .run('H'.padEnd(8));

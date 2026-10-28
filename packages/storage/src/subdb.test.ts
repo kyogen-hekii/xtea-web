@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { newDocument, newField, newTable, type ProjectBackup } from '@xtea/model';
 import { ProjectStore } from './index';
+import { transaction } from './sqlite';
 import { physicalTable } from './application-store';
 import {
   attachSubDb,
@@ -465,10 +466,12 @@ test('managed attachment reuse rejects spoofed schemas and the SQLite attachment
     }
     const main = new DatabaseSync(mainPath);
     try {
-      for (let index = 0; index < 10; index++)
-        main
-          .prepare('INSERT INTO xtea_subdb_bindings VALUES (?,?,?,?)')
-          .run(f.document.id, 'OTHER_' + index, binding.sha256, binding.size);
+      transaction(main, () => {
+        for (let index = 0; index < 10; index++)
+          main
+            .prepare('INSERT INTO xtea_subdb_bindings VALUES (?,?,?,?)')
+            .run(f.document.id, 'OTHER_' + index, binding.sha256, binding.size);
+      });
       const first = ensureSubDb(main, directory, f.document.id, 'REMOTE');
       expect(ensureSubDb(main, directory, f.document.id, 'REMOTE').schema).toBe(first.schema);
       for (let index = 0; index < 9; index++)

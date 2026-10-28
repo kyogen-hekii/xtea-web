@@ -14,7 +14,7 @@ import {
   scriptTargetProblems,
 } from '@xtea/model';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession, runtimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
@@ -1080,18 +1080,20 @@ test('Evaluator FLOAT reads use source binary32 arithmetic across the seven-digi
     table.fields.push({ ...newField('AMOUNT', '金額'), type: 'DECIMAL', size: 24, scale: 3 });
   });
   try {
-    for (const [id, amount] of [
-      ['A', '123456.7'],
-      ['B', '123456.75'], // eight digits, exact in binary32
-      ['C', '123456.751'], // same magnitude, NOT preserved by Float.parseFloat
-      ['D', '999999999999999999.99'],
-    ] as const)
-      db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,AMOUNT) VALUES (?,?,?,?)').run(
-        id.padEnd(8),
-        1,
-        'numeric',
-        amount,
-      );
+    transaction(db, () => {
+      for (const [id, amount] of [
+        ['A', '123456.7'],
+        ['B', '123456.75'], // eight digits, exact in binary32
+        ['C', '123456.751'], // same magnitude, NOT preserved by Float.parseFloat
+        ['D', '999999999999999999.99'],
+      ] as const)
+        db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,AMOUNT) VALUES (?,?,?,?)').run(
+          id.padEnd(8),
+          1,
+          'numeric',
+          amount,
+        );
+    });
     db.exec('BEGIN IMMEDIATE');
     const values = run(`
       const values=[];
@@ -1265,21 +1267,23 @@ for (const type of ['CHAR', 'INTEGER'] as const)
     });
     try {
       const key = type === 'CHAR' ? 'X'.padEnd(8) : 7;
-      f.db
-        .prepare(
-          'INSERT INTO ' +
-            quote(physicalTable(f.db, f.document.id, 'NullTarget')) +
-            ' (ID,NAME) VALUES (?,?)',
-        )
-        .run(key, 'Found');
-      for (const [id, owner] of [
-        ['A', key],
-        ['B', null],
-        ['C', key],
-      ] as const)
+      transaction(f.db, () => {
         f.db
-          .prepare('INSERT INTO ' + f.physical + ' (ID,QUANTITY,LABEL,OWNER) VALUES (?,?,?,?)')
-          .run(id.padEnd(8), 1, 'row', owner);
+          .prepare(
+            'INSERT INTO ' +
+              quote(physicalTable(f.db, f.document.id, 'NullTarget')) +
+              ' (ID,NAME) VALUES (?,?)',
+          )
+          .run(key, 'Found');
+        for (const [id, owner] of [
+          ['A', key],
+          ['B', null],
+          ['C', key],
+        ] as const)
+          f.db
+            .prepare('INSERT INTO ' + f.physical + ' (ID,QUANTITY,LABEL,OWNER) VALUES (?,?,?,?)')
+            .run(id.padEnd(8), 1, 'row', owner);
+      });
       const before = f.rows();
       expect(before[1]!.OWNER).toBeNull();
       f.db.exec('BEGIN IMMEDIATE');
@@ -1646,17 +1650,22 @@ test('S08 paired Evaluator select, reference and executable diagnostics ignore o
   });
   const lookup = quote(physicalTable(db, document.id, 'PairLookup'));
   try {
-    for (const [id, quantity, label] of [
-      ['A', 1, 'first'],
-      ['B', 2, 'second'],
-    ] as const)
-      db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
-        id.padEnd(8),
-        quantity,
-        label,
+    transaction(db, () => {
+      for (const [id, quantity, label] of [
+        ['A', 1, 'first'],
+        ['B', 2, 'second'],
+      ] as const)
+        db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
+          id.padEnd(8),
+          quantity,
+          label,
+        );
+      db.prepare('INSERT INTO ' + lookup + ' (ID,NAME) VALUES (?,?)').run(
+        'A'.padEnd(8),
+        'inactive',
       );
-    db.prepare('INSERT INTO ' + lookup + ' (ID,NAME) VALUES (?,?)').run('A'.padEnd(8), 'inactive');
-    db.prepare('INSERT INTO ' + lookup + ' (ID,NAME) VALUES (?,?)').run('B'.padEnd(8), 'blocked');
+      db.prepare('INSERT INTO ' + lookup + ' (ID,NAME) VALUES (?,?)').run('B'.padEnd(8), 'blocked');
+    });
     db.exec('BEGIN IMMEDIATE');
     const script = `
       ev.setValueOf('PairRows_ID','A');
@@ -1736,15 +1745,17 @@ test('stale snapshots, duplicate keys and retained clear predicates cannot overw
 
 test('both addKeyValue overloads invalidate an already selected cursor and its write target', () => {
   const { db, physical, run } = setup('CursorReset');
-  for (const [id, quantity] of [
-    ['A', 1],
-    ['B', 2],
-  ] as const)
-    db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
-      id.padEnd(8),
-      quantity,
-      id,
-    );
+  transaction(db, () => {
+    for (const [id, quantity] of [
+      ['A', 1],
+      ['B', 2],
+    ] as const)
+      db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
+        id.padEnd(8),
+        quantity,
+        id,
+      );
+  });
   try {
     db.exec('BEGIN IMMEDIATE');
     for (const key of ["ev.addKeyValue('ID','B');", "ev.addKeyValue('','ID','B','');"])

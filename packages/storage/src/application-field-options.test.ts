@@ -1,11 +1,11 @@
-import { test, expect } from 'vitest';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { afterEach, test, expect } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fieldOptionsFixture } from '../../../tests/fixtures/field-options';
 import { newField } from '@xtea/model';
 import { ProjectStore } from './index';
-import { openDatabase, endTransaction } from './sqlite';
+import { openDatabase, endTransaction, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   fieldChoices,
@@ -15,8 +15,14 @@ import {
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 function setup(prefix = 'Choices') {
   const root = mkdtempSync(join(tmpdir(), 'xtea-choices-'));
+  roots.push(root);
   const store = new ProjectStore(root);
   const id = store.create({ name: '候補の検証' }).id;
   const model = fieldOptionsFixture(prefix);
@@ -28,12 +34,14 @@ function setup(prefix = 'Choices') {
   const insert = db.prepare(
     'INSERT INTO ' + codes + ' (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)',
   );
-  for (const [id, value, label, order] of [
-    ['STATUS', 'Z', ' 最後 ', 20],
-    ['STATUS', 'A', ' 受付 ', 10],
-    ['OTHER', 'A', '別区分', 1],
-  ] as const)
-    insert.run(id.padEnd(16), value.padEnd(8), label, order);
+  transaction(db, () => {
+    for (const [id, value, label, order] of [
+      ['STATUS', 'Z', ' 最後 ', 20],
+      ['STATUS', 'A', ' 受付 ', 10],
+      ['OTHER', 'A', '別区分', 1],
+    ] as const)
+      insert.run(id.padEnd(16), value.padEnd(8), label, order);
+  });
   const values = {
     ID: 'A',
     STATE: 'A',

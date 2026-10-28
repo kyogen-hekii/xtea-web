@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { newFunction, type ExecutionState, type BatchDialog } from '@xtea/model';
 import { filterGroupsFixture } from '../../../tests/fixtures/filter-groups';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { RuleExecution } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
@@ -26,26 +26,28 @@ function setup(prefix: string, configure: (f: ReturnType<typeof filterGroupsFixt
   const db = openDatabase(join(store.root, id, 'data.sqlite3'));
   const rows = quote(physicalTable(db, prefix, f.table.id));
   const parents = quote(physicalTable(db, prefix, f.header.id));
-  for (const owner of ['A', 'B']) {
-    db.prepare('INSERT INTO ' + parents + ' (TENANT,CODE,TITLE) VALUES (?,?,?)').run(
-      2026,
-      owner.padEnd(8),
-      owner === 'A' ? 'Alpha Plan' : 'Other Plan',
-    );
-    const insert = db.prepare(
-      'INSERT INTO ' + rows + ' (YEAR,OWNER,SEQ,LABEL,COST,DAY,STAMP) VALUES (?,?,?,?,?,?,?)',
-    );
-    for (let seq = 0; seq <= 65; seq++)
-      insert.run(
+  transaction(db, () => {
+    for (const owner of ['A', 'B']) {
+      db.prepare('INSERT INTO ' + parents + ' (TENANT,CODE,TITLE) VALUES (?,?,?)').run(
         2026,
         owner.padEnd(8),
-        seq,
-        'row' + seq,
-        seq % 2 ? '-1.00' : '0.00',
-        '2028-02-29',
-        '2028-02-29 12:30:00',
+        owner === 'A' ? 'Alpha Plan' : 'Other Plan',
       );
-  }
+      const insert = db.prepare(
+        'INSERT INTO ' + rows + ' (YEAR,OWNER,SEQ,LABEL,COST,DAY,STAMP) VALUES (?,?,?,?,?,?,?)',
+      );
+      for (let seq = 0; seq <= 65; seq++)
+        insert.run(
+          2026,
+          owner.padEnd(8),
+          seq,
+          'row' + seq,
+          seq % 2 ? '-1.00' : '0.00',
+          '2028-02-29',
+          '2028-02-29 12:30:00',
+        );
+    }
+  });
   const ordinary = (offset = 0) => store.applicationList(id, f.list.id, { offset });
   const start = (parameters: Record<string, string> = {}) =>
     store.startExecution(

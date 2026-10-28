@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { newDocument, newField, newTable, type ModelTable } from '@xtea/model';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
@@ -137,13 +137,15 @@ function setup(prefix = 'AttachedEval') {
     ActiveWhere: 'FLAG=0',
     RangeKey: ';',
   };
-  db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
-    JSON.stringify(definition),
-  );
-  const binding = db.prepare(
-    'UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?',
-  );
-  for (const item of [rows, lookup]) binding.run(JSON.stringify(item), document.id, item.id);
+  transaction(db, () => {
+    db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+      JSON.stringify(definition),
+    );
+    const binding = db.prepare(
+      'UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?',
+    );
+    for (const item of [rows, lookup]) binding.run(JSON.stringify(item), document.id, item.id);
+  });
   const session = newRuntimeSession(db, document, 1);
   bindSession(db, session, document);
   const run = (text: string) => {

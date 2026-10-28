@@ -9,7 +9,7 @@ import {
 } from '@xtea/legacy-import';
 import { importedReferenceEditorFixture } from '../../../tests/fixtures/reference-editor';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { activeApplication, physicalTable, quoteIdentifier as quote } from './application-store';
 
 test('RV-04: BASE-format stored active/draft imports normalize native Order without rewriting history or business data', () => {
@@ -50,22 +50,24 @@ test('RV-04: BASE-format stored active/draft imports normalize native Order with
   try {
     // Materialize the actual BASE storage contract: no migration marker/key IDs,
     // imported references in XML physical order. No current save path can create this shape.
-    for (const revision of [1, 2]) {
-      const legacy = JSON.parse(
-        String(
-          db
-            .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
-            .get(revision)!.definition,
-        ),
-      );
-      delete legacy.referenceOrderVersion;
-      for (const table of legacy.documents[0].tables) for (const key of table.keys) delete key.id;
-      legacy.documents[0].tables[0].references.reverse();
-      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=?').run(
-        JSON.stringify(legacy),
-        revision,
-      );
-    }
+    transaction(db, () => {
+      for (const revision of [1, 2]) {
+        const legacy = JSON.parse(
+          String(
+            db
+              .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
+              .get(revision)!.definition,
+          ),
+        );
+        delete legacy.referenceOrderVersion;
+        for (const table of legacy.documents[0].tables) for (const key of table.keys) delete key.id;
+        legacy.documents[0].tables[0].references.reverse();
+        db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=?').run(
+          JSON.stringify(legacy),
+          revision,
+        );
+      }
+    });
     const history = () =>
       db.prepare('SELECT * FROM xtea_definition_versions ORDER BY revision').all();
     const records = () =>

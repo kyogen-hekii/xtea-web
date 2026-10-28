@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { moveReference, reportDefinition, reportReadTable } from '@xtea/model';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { subDbPath } from './subdb';
 import {
@@ -165,12 +165,12 @@ test('I04 chained composite references resolve successive sub-DBs and preserve f
   f.installLegacyActive(); // Synthetic runtime metadata, not migration/apply evidence.
   const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
   try {
-    for (const table of [f.catalog, f.destination])
-      db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
-        JSON.stringify(table),
-        f.document.id,
-        table.id,
-      );
+    transaction(db, () => {
+      for (const table of [f.catalog, f.destination])
+        db.prepare(
+          'UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?',
+        ).run(JSON.stringify(table), f.document.id, table.id);
+    });
     const state = await f.run();
     expect(state.status, state.error).toBe('completed');
     expect(state.result?.REGION).toBe('east');

@@ -572,19 +572,21 @@ test('numeric RANGE frames use exact DECIMAL distance, peers, partitions and dir
 test('decimal RANGE matches native SQLite NULL peer/rank semantics across directions, placements, frames and exclusions', () => {
   const { db, run, table, physical, insert } = fixture('NULL_RANGE_MATRIX');
   try {
-    insert.run(6, 'C    ', '1.00', null, null);
-    insert.run(7, 'C    ', '1.00', null, null);
     const update = db.prepare(`UPDATE ${physical} SET A=? WHERE ID=?`);
-    for (const [id, value] of [
-      [1, null],
-      [2, '-0.5'],
-      [3, '0.5'],
-      [4, '0.5'],
-      [5, null],
-      [6, '1.0'],
-      [7, null],
-    ] as const)
-      update.run(value, id);
+    transaction(db, () => {
+      insert.run(6, 'C    ', '1.00', null, null);
+      insert.run(7, 'C    ', '1.00', null, null);
+      for (const [id, value] of [
+        [1, null],
+        [2, '-0.5'],
+        [3, '0.5'],
+        [4, '0.5'],
+        [5, null],
+        [6, '1.0'],
+        [7, null],
+      ] as const)
+        update.run(value, id);
+    });
     // All non-NULL values and offsets are exactly representable in binary64.
     // The native REAL window is the oracle only for this small differential
     // matrix; the preceding guest test checks 20-digit DECIMAL precision.

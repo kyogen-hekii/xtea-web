@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { newField, type BatchDialog, type ExecutionState } from '@xtea/model';
 import { floatingFilterFixture } from '../../../tests/fixtures/filter-floating';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { normalizeFieldValue } from './application-record-values';
 import { bindQueryValue } from './application-sql';
@@ -77,26 +77,28 @@ for (const type of types) {
       const db = openDatabase(join(store.root, id, 'data.sqlite3'));
       const rows = quote(physicalTable(db, f.document.id, f.table.id));
       const parents = quote(physicalTable(db, f.document.id, f.header.id));
-      for (const parent of ['A', 'B']) {
-        db.prepare('INSERT INTO ' + parents + ' (TENANT,CODE,TITLE) VALUES (?,?,?)').run(
-          2026,
-          parent.padEnd(8),
-          parent === 'A' ? 'Alpha Plan' : 'Other Plan',
-        );
-        const insert = db.prepare(
-          'INSERT INTO ' + rows + ' (YEAR,OWNER,SEQ,LABEL,COST,DAY,STAMP) VALUES (?,?,?,?,?,?,?)',
-        );
-        for (let seq = 0; seq <= 65; seq++)
-          insert.run(
+      transaction(db, () => {
+        for (const parent of ['A', 'B']) {
+          db.prepare('INSERT INTO ' + parents + ' (TENANT,CODE,TITLE) VALUES (?,?,?)').run(
             2026,
             parent.padEnd(8),
-            seq,
-            'row' + seq,
-            '-1.25',
-            '2028-02-29',
-            '2028-02-29 12:30:00',
+            parent === 'A' ? 'Alpha Plan' : 'Other Plan',
           );
-      }
+          const insert = db.prepare(
+            'INSERT INTO ' + rows + ' (YEAR,OWNER,SEQ,LABEL,COST,DAY,STAMP) VALUES (?,?,?,?,?,?,?)',
+          );
+          for (let seq = 0; seq <= 65; seq++)
+            insert.run(
+              2026,
+              parent.padEnd(8),
+              seq,
+              'row' + seq,
+              '-1.25',
+              '2028-02-29',
+              '2028-02-29 12:30:00',
+            );
+        }
+      });
       const snapshot = () => ({
         rows: db.prepare('SELECT * FROM ' + rows + ' ORDER BY OWNER,SEQ').all(),
         history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),

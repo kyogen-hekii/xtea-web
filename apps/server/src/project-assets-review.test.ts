@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 import { PortableAssetTransfers } from './portable-asset-transfers';
+import { transaction } from '../../../packages/storage/src/sqlite';
 
 const roots: string[] = [];
 function fixtureRoot(prefix: string) {
@@ -32,12 +33,14 @@ test('RV-I07-01: 102 legacy files can be migrated, restored, edited and progress
   db.exec(
     'CREATE TABLE xtea_content (path TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL) STRICT',
   );
-  for (let i = 0; i < 102; i++)
-    db.prepare('INSERT INTO xtea_content VALUES(?,?,?)').run(
-      `file${i}.html`,
-      'text/html',
-      Buffer.from(`<b>${i}</b>`),
-    );
+  transaction(db, () => {
+    for (let i = 0; i < 102; i++)
+      db.prepare('INSERT INTO xtea_content VALUES(?,?,?)').run(
+        `file${i}.html`,
+        'text/html',
+        Buffer.from(`<b>${i}</b>`),
+      );
+  });
   db.close();
   const app = createApp(store, ['http://localhost']),
     url = `/api/projects/${source}/assets`;
@@ -97,12 +100,14 @@ test('RV-I07-05: legacy legal identities remain manageable and portable without 
   db.exec(
     'CREATE TABLE xtea_content (path TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL) STRICT',
   );
-  for (const path of paths)
-    db.prepare('INSERT INTO xtea_content VALUES(?,?,?)').run(
-      path,
-      'text/html',
-      Buffer.from(`<b>${path}</b>`),
-    );
+  transaction(db, () => {
+    for (const path of paths)
+      db.prepare('INSERT INTO xtea_content VALUES(?,?,?)').run(
+        path,
+        'text/html',
+        Buffer.from(`<b>${path}</b>`),
+      );
+  });
   db.close();
   const definition = store.application(source).definition;
   definition.documents[0]!.attributes.Attachment = 'con.html';
@@ -405,8 +410,10 @@ test('RV-I07-01: migrated byte overage remains portable and may shrink without f
     'CREATE TABLE xtea_content (path TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL) STRICT',
   );
   const bytes = Buffer.alloc(1024 * 1024, 65);
-  for (let i = 0; i < 34; i++)
-    db.prepare('INSERT INTO xtea_content VALUES(?,?,?)').run(`file${i}.html`, 'text/html', bytes);
+  transaction(db, () => {
+    for (let i = 0; i < 34; i++)
+      db.prepare('INSERT INTO xtea_content VALUES(?,?,?)').run(`file${i}.html`, 'text/html', bytes);
+  });
   db.close();
   const app = createApp(store, ['http://localhost']),
     url = `/api/projects/${source}/assets`;

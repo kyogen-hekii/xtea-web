@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newDocument, newTable, newField, newFunction } from '@xtea/model';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
 const types = ['CHAR', 'VARCHAR', 'INTEGER', 'BIGINT', 'DECIMAL', 'DATE', 'TIME', 'TIMESTAMP'];
@@ -333,14 +333,16 @@ test('reference columns distinguish a NULL row, a missing row and a rule assignm
     const owners = quote(physicalTable(db, document.id, owner.id));
     db.prepare('INSERT INTO ' + owners + ' (ID,LABEL,AMOUNT) VALUES (?,?,?)').run('P', null, null);
     const insert = db.prepare('INSERT INTO ' + rows + ' (ID,OWNER) VALUES (?,?)');
-    for (const [key, reference] of [
-      ['A', 'P'],
-      ['B', 'missing'],
-      ['C', 'missing'],
-      ['D', 'P'],
-      ['E', null],
-    ])
-      insert.run(key!, reference ?? null);
+    transaction(db, () => {
+      for (const [key, reference] of [
+        ['A', 'P'],
+        ['B', 'missing'],
+        ['C', 'missing'],
+        ['D', 'P'],
+        ['E', null],
+      ])
+        insert.run(key!, reference ?? null);
+    });
     const before = db.prepare('SELECT * FROM ' + rows + ' ORDER BY ID').all();
     const page = store.applicationList(id, fn.id, {});
     expect(

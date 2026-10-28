@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { newDocument, newField, newFunction, newTable, type ModelDocument } from '@xtea/model';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { RuleExecution } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
@@ -333,16 +333,18 @@ test('XF300 retains header BYTEA identity and isolates native detail placeholder
   });
   const db = openDatabase(join(store.root, project, 'data.sqlite3'));
   try {
-    for (const [table, id, ext, type] of [
-      [header, 'HBIN', 'HEXT', 'bin'],
-      [task, 'TBIN', 'TEXTTYPE', 'png'],
-      [note, 'NBIN', 'NEXTTYPE', 'txt'],
-    ] as const) {
-      const name = quoteIdentifier(physicalTable(db, document.id, table.id));
-      db.prepare(
-        'UPDATE ' + name + ' SET ' + quoteIdentifier(id) + '=?, ' + quoteIdentifier(ext) + '=?',
-      ).run(Buffer.from([9]), type);
-    }
+    transaction(db, () => {
+      for (const [table, id, ext, type] of [
+        [header, 'HBIN', 'HEXT', 'bin'],
+        [task, 'TBIN', 'TEXTTYPE', 'png'],
+        [note, 'NBIN', 'NEXTTYPE', 'txt'],
+      ] as const) {
+        const name = quoteIdentifier(physicalTable(db, document.id, table.id));
+        db.prepare(
+          'UPDATE ' + name + ' SET ' + quoteIdentifier(id) + '=?, ' + quoteIdentifier(ext) + '=?',
+        ).run(Buffer.from([9]), type);
+      }
+    });
   } finally {
     db.close();
   }

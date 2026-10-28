@@ -9,6 +9,7 @@ import { promptListFixture } from '../../../tests/fixtures/prompt-list';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { batchGroupingFixture } from '../../../tests/fixtures/batch-grouping';
 import { ProjectStore } from './index';
+import { transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { subDbPath } from './subdb';
 
@@ -394,17 +395,19 @@ test('a main XF310 can list and select a remote addition source with FixedWhere 
     'CREATE TABLE source_add(YEAR INTEGER NOT NULL,ACCOUNT TEXT NOT NULL,CODE TEXT NOT NULL,VER INTEGER NOT NULL,NAME TEXT,STATE TEXT,QTY TEXT,PRIVATE TEXT,PRIMARY KEY(YEAR,ACCOUNT,CODE,VER))',
   );
   const insert = remote.prepare('INSERT INTO source_add VALUES(?,?,?,?,?,?,?,?)');
-  for (let i = 0; i < 4; i++)
-    insert.run(
-      2026,
-      'A'.padEnd(8),
-      ('P' + i).padEnd(8),
-      i + 1,
-      'Snapshot ' + i,
-      i === 3 ? 'N' : 'Y',
-      '12.50',
-      'hidden',
-    );
+  transaction(remote, () => {
+    for (let i = 0; i < 4; i++)
+      insert.run(
+        2026,
+        'A'.padEnd(8),
+        ('P' + i).padEnd(8),
+        i + 1,
+        'Snapshot ' + i,
+        i === 3 ? 'N' : 'Y',
+        '12.50',
+        'hidden',
+      );
+  });
   remote.close();
   f.source.attributes = {
     DB: 'SOURCE',

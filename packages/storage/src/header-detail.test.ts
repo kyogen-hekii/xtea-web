@@ -12,7 +12,7 @@ import {
 } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
 function setup(prefix = 'PLAN', rows = 2) {
@@ -226,14 +226,16 @@ test('older saved versions gain detail metadata without losing the active/draft 
   draft.documents[0]!.functions[1]!.name = '未適用の編集';
   store.saveApplication(id, 1, draft);
   const db = openDatabase(join(root, id, 'data.sqlite3'));
-  for (const revision of [1, 2]) {
-    const raw = revision === 1 ? active : draft;
-    for (const fn of raw.documents[0]!.functions) Reflect.deleteProperty(fn, 'details');
-    db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=?').run(
-      JSON.stringify(raw),
-      revision,
-    );
-  }
+  transaction(db, () => {
+    for (const revision of [1, 2]) {
+      const raw = revision === 1 ? active : draft;
+      for (const fn of raw.documents[0]!.functions) Reflect.deleteProperty(fn, 'details');
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=?').run(
+        JSON.stringify(raw),
+        revision,
+      );
+    }
+  });
   db.close();
   const migrated = store.application(id);
   expect(migrated.activeRevision).toBe(3);

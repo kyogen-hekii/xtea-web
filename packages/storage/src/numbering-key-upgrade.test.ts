@@ -49,6 +49,7 @@ function oldProducer(suffix: string, pending: boolean) {
   // Do not call any new recovery code while constructing this v1 input.
   const log = new DatabaseSync(path + '.numbers');
   const events = log.prepare('SELECT * FROM events ORDER BY sequence').all();
+  log.exec('BEGIN');
   for (const event of events) {
     const target = JSON.parse(String(event.target));
     delete target.keyVersion;
@@ -58,9 +59,11 @@ function oldProducer(suffix: string, pending: boolean) {
       .run(JSON.stringify(target), event.sequence!);
     event.target = JSON.stringify(target);
   }
+  log.exec('COMMIT');
   log.close();
   const raw = new DatabaseSync(path);
   if (!pending) {
+    raw.exec('BEGIN');
     raw.exec('DELETE FROM xtea_app_versions');
     for (const row of versions)
       raw
@@ -74,6 +77,7 @@ function oldProducer(suffix: string, pending: boolean) {
         )
         .run(target.document, target.table, target.recordKey, event.id!);
     }
+    raw.exec('COMMIT');
   }
   const sourceVersions = raw
     .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
