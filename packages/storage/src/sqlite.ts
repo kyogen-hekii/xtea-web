@@ -13,6 +13,14 @@ import {
   fsyncSync,
 } from 'node:fs';
 import { recoverNumbering } from './numbering-journal';
+import {
+  callSQLiteHelper,
+  retainSQLitePending,
+  sweepRetainedSQLitePending,
+  SQLiteHelperExitUnconfirmed,
+} from './sqlite-helper';
+export { retainSQLitePending, sweepRetainedSQLitePending } from './sqlite-helper';
+export { SQLiteHelperExitUnconfirmed } from './sqlite-helper';
 
 export function openDatabase(path: string, readOnly = false): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly, timeout: 5000, enableForeignKeyConstraints: true });
@@ -66,6 +74,25 @@ export function transaction<T>(db: DatabaseSync, operation: () => T): T {
  * synchronous owner retain that lock. Unlike VACUUM INTO this preserves schema
  * counters and rowids, so unchanged restore/export round trips remain identical. */
 export function copySQLiteSnapshotSync(from: string, to: string) {
+  const persistent = callSQLiteHelper('backup', { from, to });
+  if (persistent.kind === 'reply') {
+    let result: { ok?: boolean; error?: string };
+    try {
+      result = JSON.parse(persistent.body) as typeof result;
+    } catch {
+      throw new Error('SQLite backup helper returned an invalid response.');
+    }
+    if (result.error !== undefined) throw new Error(result.error);
+    if (result.ok) return;
+    throw new Error('SQLite backup helper returned an invalid response.');
+  }
+  if (persistent.kind === 'failed') {
+    if (!persistent.childExitConfirmed)
+      throw new SQLiteHelperExitUnconfirmed(persistent.message, persistent.childPid);
+    throw new Error(persistent.message);
+  }
+  if (persistent.kind !== 'fallback') throw new Error('SQLite backup helper failed.');
+  // The child cannot have started the copy before the owner receives its ack.
   execFileSync(
     process.execPath,
     [
@@ -98,9 +125,12 @@ export function backupCheckpointSync(
     throw new Error('Checkpoint requires a saved DB and its writer transaction.');
   if (existsSync(destination)) throw new Error('Checkpoint destination already exists.');
   mkdirSync(dirname(destination), { recursive: true });
-  const pending = mkdtempSync(join(dirname(dirname(destination)), '.pending-checkpoint-'));
+  const parent = dirname(dirname(destination));
+  sweepRetainedSQLitePending(parent);
+  const pending = mkdtempSync(join(parent, '.pending-checkpoint-'));
   const main = join(pending, 'data.sqlite3');
   let journal: DatabaseSync | undefined;
+  let cleanupPending = true;
   try {
     if (existsSync(source + '.numbers')) {
       journal = new DatabaseSync(source + '.numbers', { timeout: 5000 });
@@ -143,10 +173,17 @@ export function backupCheckpointSync(
       }
     }
     renameSync(pending, destination);
+  } catch (error) {
+    if (error instanceof SQLiteHelperExitUnconfirmed) {
+      cleanupPending = false;
+      retainSQLitePending(error, pending);
+    }
+    throw error;
   } finally {
     if (journal?.isTransaction) journal.exec('ROLLBACK');
     journal?.close();
-    rmSync(pending, { recursive: true, force: true });
+    // Never race cleanup against a child whose OS exit could not be confirmed.
+    if (cleanupPending) rmSync(pending, { recursive: true, force: true });
   }
 }
 

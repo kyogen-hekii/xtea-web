@@ -1,0 +1,794 @@
+import {
+  MessageChannel,
+  receiveMessageOnPort,
+  Worker,
+  type MessagePort,
+} from 'node:worker_threads';
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, toNamespacedPath } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { operatorReadSource } from './application-operator-child';
+
+// The child has a separate input/watchdog thread: unlike its main thread it can
+// observe EOF and kill the process even while synchronous SQLite is blocked.
+// Using stdin as the lifeline also works when the proxy Worker or owner exits.
+const guardSource = `
+const { parentPort, workerData } = require('node:worker_threads');
+const { createReadStream } = require('node:fs');
+const { createInterface } = require('node:readline');
+function stop() { try { process.kill(process.pid, 'SIGKILL'); } catch { process.exit(1); } }
+setTimeout(() => {
+  const input = createReadStream(null, { fd: 0, autoClose: false });
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  input.on('error', stop);
+  lines.on('close', stop);
+  lines.on('line', line => parentPort.postMessage({ line }));
+  parentPort.postMessage({ ready: true });
+}, workerData.delay);
+`;
+
+// Both sources are embedded, not resolved relative to a TS file or the bundle.
+// A (ack) follows request and snapshot decoding, before SQL prepare/execute;
+// D marks completed result production. Subsequent transfer is outside the budget.
+function childSource() {
+  // sqlite.ts also uses this transport. Resolve the read program lazily, after
+  // its SQL dependencies and the storage modules have completed initialization.
+  return `
+${operatorReadSource}
+const { Worker } = require('node:worker_threads');
+const guard = new Worker(${JSON.stringify(guardSource)}, {
+  eval: true, workerData: { delay: Number(process.argv[1]) || 0 }
+});
+let busy = false;
+let continueBackup;
+guard.on('error', () => process.exit(1));
+guard.on('message', async message => {
+  if (message.ready) { process.stdout.write('H\\n'); return; }
+  if (busy && message.line === 'G' && continueBackup) { continueBackup(); return; }
+  if (busy) { process.exit(1); return; }
+  busy = true;
+  let input;
+  try { input = JSON.parse(message.line); } catch { process.exit(1); return; }
+  let acknowledged = false;
+  function acknowledge() {
+    if (!acknowledged) {
+      acknowledged = true;
+      process.stdout.write('A' + process.hrtime.bigint() + '\\n');
+    }
+  }
+  let result;
+  try {
+    if (input.kind === 'read') result = operatorRead(input.data, acknowledge);
+    else if (input.kind === 'backup') {
+      // No destination is touched until the blocked owner receives the ack and
+      // explicitly permits execution. Pre-ack failure is therefore safe to retry.
+      acknowledge();
+      await new Promise(resolve => { continueBackup = resolve; });
+      continueBackup = undefined;
+      const reader = new DatabaseSync(input.data.from, { readOnly: true, timeout: 5000 });
+      try {
+        // Check the source can be read before backup creates the destination.
+        // This uses the same read-only connection and existing SQLite timeout.
+        reader.prepare('PRAGMA schema_version').get();
+        const backup = require('node:sqlite').backup;
+        if (input.testSlowBackup) {
+          let announced = false;
+          const wait = new Int32Array(new SharedArrayBuffer(4));
+          await backup(reader, input.data.to, { rate: 1, progress: () => {
+            if (!announced) { announced = true; process.stdout.write('B\\n'); }
+            Atomics.wait(wait, 0, 0, 1000);
+          } });
+        } else await backup(reader, input.data.to);
+      } finally { reader.close(); }
+      result = { ok: true };
+    } else throw new Error('Unknown SQLite helper request');
+  } catch (error) {
+    acknowledge();
+    result = { error: input.kind === 'backup' && error instanceof Error ? error.message : String(error) };
+  }
+  const output = JSON.stringify(result);
+  const completed = process.hrtime.bigint();
+  process.stdout.write('D' + completed + '\\n');
+  if (Buffer.byteLength(output) > 24000000) process.stdout.write('O\\n');
+  else process.stdout.write('R' + output + '\\n');
+  busy = false;
+});
+`;
+}
+
+// The proxy owns asynchronous pipes while the caller is in Atomics.wait. It
+// never does SQLite work itself. The 24 MB bound is enforced before buffering a
+// complete reply. The caller distinguishes pre-ack failure from an acknowledged
+// backup failure, which must never be retried.
+const proxySource = `
+const { workerData } = require('node:worker_threads');
+const { spawn } = require('node:child_process');
+const port = workerData.port;
+const signal = new Int32Array(workerData.signal);
+function emit(message) {
+  port.postMessage(message);
+  Atomics.add(signal, 0, 1);
+  Atomics.notify(signal, 0);
+}
+let failed = false;
+let silentExit = false;
+let raceReap = false;
+let fault;
+function fail(exited = false) {
+  if (failed) return;
+  failed = true;
+  emit({ type: 'failure', exited });
+}
+process.on('uncaughtException', () => fail());
+process.on('unhandledRejection', () => fail());
+process.on('exit', () => { if (!silentExit) fail(); });
+// The owner watches this independently of replies, even during an async backup.
+Atomics.add(signal, 1, 1);
+const heartbeat = setInterval(() => Atomics.add(signal, 1, 1), workerData.heartbeatMs);
+heartbeat.unref();
+const child = spawn(workerData.execPath, ['--no-warnings', '-e', workerData.source, String(workerData.delay)], {
+  stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+});
+child.unref();
+child.on('error', () => fail());
+child.on('exit', () => {
+  if (raceReap) {
+    // Test-only ordering: failure is already queued, and exit precedes owner handling.
+    Atomics.store(signal, 2, 1);
+    Atomics.notify(signal, 2);
+  }
+  if (failed) emit({ type: 'exit' }); else fail(true);
+});
+child.stdin.on('error', () => fail());
+child.stdout.on('error', () => fail());
+child.stderr.on('error', () => fail());
+child.stderr.resume();
+if (child.pid) emit({ type: 'spawn', pid: child.pid });
+let ready = false;
+let request;
+let killOnAck = false;
+function send() {
+  if (ready && request !== undefined && !failed) {
+    const value = request;
+    request = undefined;
+    killOnAck = value.killOnAck;
+    fault = value.fault;
+    if (fault === 'before-ack') { silentExit = true; process.exit(1); }
+    if (fault === 'failure-reap') {
+      failed = true;
+      raceReap = true;
+      port.postMessage({ type: 'failure', exited: false });
+      try { child.kill('SIGKILL'); } catch {}
+      return;
+    }
+    child.stdin.write(value.body + '\\n');
+  }
+}
+port.on('message', message => {
+  if (message.type === 'stop') {
+    // Only this ChildProcess handle may signal the child. Node will not signal
+    // a recycled PID after its handle has observed exit.
+    try { child.kill('SIGKILL'); } catch {}
+    if (child.exitCode !== null || child.signalCode !== null) emit({ type: 'exit' });
+  } else if (message.type === 'abandon') {
+    silentExit = true;
+    process.exit(1);
+  } else if (message.type === 'continue') {
+    if (!failed) child.stdin.write('G\\n');
+    if (fault === 'pause-proxy') {
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(pause, 0, 0, 12000);
+    }
+  } else { request = message; send(); }
+});
+let parts = [];
+let length = 0;
+function line(buffer) {
+  const type = String.fromCharCode(buffer[0]);
+  const body = buffer.subarray(1).toString('utf8');
+  if (type === 'H') { ready = true; send(); }
+  else if (type === 'A') {
+    emit({ type: 'ack', at: body });
+    if (fault === 'read-after-ack') { silentExit = true; process.exit(1); }
+    if (killOnAck) { killOnAck = false; try { child.kill('SIGKILL'); } catch {} }
+  }
+  else if (type === 'B' && fault === 'during-backup') { silentExit = true; process.exit(1); }
+  else if (type === 'D') emit({ type: 'done', at: body });
+  else if (type === 'R') emit({ type: 'result', body });
+  else fail();
+}
+child.stdout.on('data', chunk => {
+  let start = 0;
+  for (;;) {
+    const end = chunk.indexOf(10, start);
+    const piece = chunk.subarray(start, end < 0 ? chunk.length : end);
+    parts.push(piece);
+    length += piece.length;
+    if (length > 24000001) { try { child.kill('SIGKILL'); } catch {} fail(); return; }
+    if (end < 0) break;
+    line(Buffer.concat(parts, length));
+    parts = [];
+    length = 0;
+    start = end + 1;
+    if (start === chunk.length) break;
+  }
+});
+`;
+
+// This is a liveness bound for startup, transfer, or a lost proxy, NOT an SQL
+// execution budget. Once a backup acknowledges, it has no execution deadline.
+const LIVENESS_NS = 30_000_000_000n;
+const READ_BUDGET_NS = 2_000_000_000n;
+// A proxy pulses every 250 ms. After a backup ack, a 10 s stall only triggers a
+// child-existence check; it is never a backup execution or scheduling budget.
+const HEARTBEAT_MS = 250;
+const PROXY_LIVENESS_NS = 10_000_000_000n;
+// Detect a lost proxy before a read's 2 s deadline, so it uses the existing
+// side-effect-free fallback instead of incorrectly reporting a SQL timeout.
+const READ_PROXY_LIVENESS_NS = 1_500_000_000n;
+const STOP_REQUEST_MS = 200;
+const CHILD_EXIT_WAIT_MS = 5_000;
+type Client = { worker: Worker; port: MessagePort; signal: Int32Array; pid?: number };
+type HelperMessage = { type: string; pid?: number; at?: string; body?: string; exited?: boolean };
+type HelperResult =
+  | { kind: 'reply'; body: string }
+  | { kind: 'fallback' }
+  | { kind: 'deadline' }
+  | { kind: 'failed'; message: string; childExitConfirmed: boolean; childPid?: number };
+
+/** The child did not exit within the bounded wait. Private copy directories
+ * must not be removed while it may still be writing into them. */
+export class SQLiteHelperExitUnconfirmed extends Error {
+  constructor(
+    message: string,
+    readonly childPid?: number,
+  ) {
+    super(message);
+  }
+}
+// Each importing JS thread owns its helper. It permits only one request at a
+// time in that thread; separate worker_threads do not share module instances.
+let client: Client | undefined;
+let inFlight = false;
+let readinessDelay = 0;
+let forcedFallbacks = 0;
+let killOnAckOnce = false;
+let faultOnce:
+  | 'before-ack'
+  | 'read-after-ack'
+  | 'before-go'
+  | 'during-backup'
+  | 'pause-proxy'
+  | 'failure-reap'
+  | undefined;
+let forceUnconfirmedOnce = false;
+let lastDisposeConfirmed = false;
+let reclaimProbe: ((pid: number) => boolean) | undefined;
+let raceOrderObserved = false;
+let testAckObserved = false;
+let starts = 0;
+let fallbacks = 0;
+// These are paths created by this process, never advertised backup paths.
+// Unknown or reused PIDs remain retained rather than risking a live writer.
+type DirectoryIdentity = { dev: bigint; ino: bigint };
+type RetainedPending = {
+  childPid: number | undefined;
+  identity?: DirectoryIdentity;
+  markerId?: string;
+};
+type ReclaimHook = (path: string, tombstone: string, mode: 'sweep' | 'process') => void;
+const retainedPending = new Map<string, RetainedPending>();
+let beforeReclaimClaim: ReclaimHook | undefined;
+let afterReclaimVerification: ReclaimHook | undefined;
+const RETAINED_MARKER = '.xtea-retained.json';
+const RETAINED_CLAIM = /^\.xtea-retained-claim-(\d+)-[0-9a-f-]{36}\.json$/;
+const PRIVATE_COPY_NAME = /^(?:\.pending-checkpoint-|\.backup-export-|\.subdb-)[A-Za-z0-9]{6}$/;
+const positivePid = (pid: unknown): pid is number =>
+  typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0;
+
+export function retainSQLitePending(error: SQLiteHelperExitUnconfirmed, path: string) {
+  // Record the directory identity before persisting the marker, so the
+  // in-process fast path remains safe even if the marker cannot be written.
+  const pending: RetainedPending = { childPid: error.childPid };
+  try {
+    pending.identity = directoryIdentity(toNamespacedPath(path));
+  } catch {
+    /* retain without identity */
+  }
+  retainedPending.set(path, pending);
+  if (!positivePid(error.childPid)) {
+    error.message += ' Retained-copy marker unavailable: missing child PID.';
+    return;
+  }
+  const marker = toNamespacedPath(join(path, RETAINED_MARKER));
+  let created = false;
+  try {
+    const markerId = randomUUID();
+    const fd = openSync(marker, 'wx', 0o600);
+    created = true;
+    try {
+      writeFileSync(
+        fd,
+        JSON.stringify({
+          format: 'xtea-retained-copy',
+          version: 1,
+          ownerPid: process.pid,
+          childPid: error.childPid,
+          retentionId: markerId,
+        }) + '\n',
+      );
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    pending.markerId = markerId;
+  } catch (cause) {
+    if (created) {
+      try {
+        rmSync(marker, { force: true });
+      } catch {
+        /* retain the private directory */
+      }
+    }
+    error.message += ' Retained-copy marker could not be written: ' + String(cause);
+  }
+}
+
+function definitelyMissing(path: string) {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+function directoryIdentity(path: string): DirectoryIdentity | undefined {
+  const info = lstatSync(path, { bigint: true });
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Not a private directory');
+  // Some filesystems do not report an inode; a unique retained marker is then
+  // required for the in-process identity check.
+  return info.ino === 0n ? undefined : { dev: info.dev, ino: info.ino };
+}
+function sameIdentity(expected: DirectoryIdentity, actual: DirectoryIdentity | undefined) {
+  return actual !== undefined && expected.dev === actual.dev && expected.ino === actual.ino;
+}
+function readRetainedMarker(marker: string) {
+  const info = lstatSync(marker);
+  if (!info.isFile() || info.isSymbolicLink() || info.size > 1024) return undefined;
+  const bytes = readFileSync(marker);
+  const value = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
+  if (
+    value.format !== 'xtea-retained-copy' ||
+    value.version !== 1 ||
+    !positivePid(value.ownerPid) ||
+    !positivePid(value.childPid)
+  )
+    return undefined;
+  return { bytes, ownerPid: value.ownerPid, childPid: value.childPid, markerId: value.retentionId };
+}
+
+// The random suffix is deliberately outside PRIVATE_COPY_NAME, so neither a
+// later sweep nor another helper can claim a quarantine. Never rename back: a
+// check-then-rename could overwrite a newly created file or directory.
+function claimAndRemove(
+  path: string,
+  mode: 'sweep' | 'process',
+  matches: (tombstone: string) => boolean,
+) {
+  let tombstone: string;
+  try {
+    tombstone = path + '.xtea-quarantine-' + randomUUID();
+    const before = beforeReclaimClaim;
+    beforeReclaimClaim = undefined;
+    before?.(path, tombstone, mode);
+    renameSync(path, tombstone);
+  } catch {
+    return false;
+  }
+  try {
+    if (!matches(tombstone)) throw new Error('identity or liveness mismatch');
+    const after = afterReclaimVerification;
+    afterReclaimVerification = undefined;
+    after?.(path, tombstone, mode);
+    // The test hook also checks that a replacement between validation and
+    // deletion is not mistaken for the directory just claimed.
+    if (!matches(tombstone)) throw new Error('identity or liveness changed');
+  } catch (error) {
+    console.warn(
+      '[sqlite-helper] Retained copy quarantined at ' + tombstone + ': ' + String(error),
+    );
+    return true;
+  }
+  try {
+    rmSync(tombstone, { recursive: true, force: true });
+  } catch (error) {
+    console.warn(
+      '[sqlite-helper] Retained copy cleanup failed at ' + tombstone + ': ' + String(error),
+    );
+  }
+  return true;
+}
+
+/** Only marked, known private siblings can be removed. Both PID probes must
+ * confirm death; an unmarked/in-flight directory or a reused PID is kept. */
+export function sweepRetainedSQLitePending(parent: string) {
+  let entries;
+  try {
+    entries = readdirSync(toNamespacedPath(parent), { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !PRIVATE_COPY_NAME.test(entry.name)) continue;
+    const path = toNamespacedPath(join(parent, entry.name));
+    try {
+      const identity = directoryIdentity(path);
+      // Without a stable inode, a copied legacy marker alone cannot establish
+      // that the directory renamed later is the one inspected here.
+      if (!identity) continue;
+      // Even a private-looking name is protected if it is a published checkpoint.
+      if (!definitelyMissing(join(path, 'checkpoint.json'))) continue;
+      const markers = readdirSync(path).filter(
+        (name) => name === RETAINED_MARKER || RETAINED_CLAIM.test(name),
+      );
+      if (markers.length !== 1) continue;
+      const markerName = markers[0]!;
+      const previousClaim = RETAINED_CLAIM.exec(markerName);
+      const previousPid = previousClaim ? Number(previousClaim[1]) : undefined;
+      if (previousClaim && (!positivePid(previousPid) || !reclaimGone(previousPid))) continue;
+      const marker = readRetainedMarker(join(path, markerName));
+      if (!marker || !reclaimGone(marker.ownerPid) || !reclaimGone(marker.childPid)) continue;
+      claimAndRemove(path, 'sweep', (tombstone) => {
+        const currentIdentity = directoryIdentity(tombstone);
+        if (!sameIdentity(identity, currentIdentity)) return false;
+        if (!definitelyMissing(join(tombstone, 'checkpoint.json'))) return false;
+        const current = readRetainedMarker(join(tombstone, markerName));
+        return (
+          !!current &&
+          current.bytes.equals(marker.bytes) &&
+          reclaimGone(current.ownerPid) &&
+          reclaimGone(current.childPid) &&
+          (previousPid === undefined || reclaimGone(previousPid))
+        );
+      });
+    } catch {
+      // Missing/malformed markers and transient filesystem failures are kept.
+    }
+  }
+}
+function reclaimRetainedPending() {
+  for (const [path, pending] of retainedPending) {
+    if (!reclaimGone(pending.childPid) || (!pending.identity && !pending.markerId)) continue;
+    const namespaced = toNamespacedPath(path);
+    const claimed = claimAndRemove(namespaced, 'process', (tombstone) => {
+      const currentIdentity = directoryIdentity(tombstone);
+      if (pending.identity && !sameIdentity(pending.identity, currentIdentity)) return false;
+      if (!definitelyMissing(join(tombstone, 'checkpoint.json'))) return false;
+      if (pending.markerId) {
+        const marker = readRetainedMarker(join(tombstone, RETAINED_MARKER));
+        if (
+          !marker ||
+          marker.markerId !== pending.markerId ||
+          marker.ownerPid !== process.pid ||
+          marker.childPid !== pending.childPid
+        )
+          return false;
+      }
+      return reclaimGone(pending.childPid);
+    });
+    if (claimed) retainedPending.delete(path);
+  }
+}
+
+function startClient(): Client {
+  const { port1, port2 } = new MessageChannel();
+  const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 3));
+  const worker = new Worker(proxySource, {
+    eval: true,
+    workerData: {
+      port: port2,
+      signal: signal.buffer,
+      source: childSource(),
+      execPath: process.execPath,
+      delay: readinessDelay,
+      heartbeatMs: HEARTBEAT_MS,
+    },
+    transferList: [port2],
+  });
+  // A late Worker error must not become an unhandled event in the owner.
+  worker.on('error', () => {});
+  worker.unref();
+  port1.unref();
+  starts++;
+  return { worker, port: port1, signal };
+}
+
+/** Stop through the proxy's ChildProcess handle; the owner never signals a PID.
+ * If the proxy cannot respond, terminate it so its closed pipe trips the child's
+ * watchdog. The numeric PID is used only for a bounded best-effort existence
+ * probe. A backup caller must retain its private files if exit is unconfirmed. */
+function dispose(value: Client, alreadyExited = false): boolean {
+  if (client === value) client = undefined;
+  const forceUnconfirmed = forceUnconfirmedOnce;
+  forceUnconfirmedOnce = false;
+  let exited = alreadyExited;
+  if (!exited) {
+    try {
+      value.port.postMessage({ type: 'stop' });
+    } catch {
+      /* proxy unavailable */
+    }
+    const until = process.hrtime.bigint() + BigInt(STOP_REQUEST_MS) * 1_000_000n;
+    while (!exited && process.hrtime.bigint() < until) {
+      const sequence = Atomics.load(value.signal, 0);
+      let received;
+      while ((received = receiveMessageOnPort(value.port))) {
+        const message = received.message as HelperMessage;
+        if (message.type === 'spawn') value.pid = message.pid;
+        else if (message.type === 'exit' || (message.type === 'failure' && message.exited))
+          exited = true;
+      }
+      if (!exited) Atomics.wait(value.signal, 0, sequence, 20);
+    }
+  }
+  value.port.close();
+  void value.worker.terminate();
+  if (!exited && value.pid) {
+    const until = process.hrtime.bigint() + BigInt(CHILD_EXIT_WAIT_MS) * 1_000_000n;
+    while (process.hrtime.bigint() < until) {
+      try {
+        // Signal 0 only probes existence; it never sends a signal to this PID.
+        process.kill(value.pid, 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+          exited = true;
+          break;
+        }
+      }
+      Atomics.wait(value.signal, 0, Atomics.load(value.signal, 0), 25);
+    }
+  }
+  reclaimRetainedPending();
+  lastDisposeConfirmed = exited;
+  return !forceUnconfirmed && (exited || value.pid === undefined);
+}
+
+/** Only ESRCH confirms a child is gone. Permission errors and PID reuse must
+ * conservatively keep a potentially live writer's backup pending. */
+function childGone(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
+// Test injection applies only to retained-copy reclamation, never to the
+// helper's live-backup protocol or disposal.
+function reclaimGone(pid: number | undefined) {
+  return positivePid(pid) && (reclaimProbe ? reclaimProbe(pid) : childGone(pid));
+}
+
+/** Internal synchronous transport. A failure is deliberately distinguished from
+ * a completed operation error so callers can use their unchanged one-shot path. */
+export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): HelperResult {
+  if (inFlight) throw new Error('SQLite helper does not permit re-entrant requests.');
+  inFlight = true;
+  try {
+    reclaimRetainedPending();
+    if (forcedFallbacks > 0) {
+      forcedFallbacks--;
+      fallbacks++;
+      return { kind: 'fallback' };
+    }
+    let value: Client;
+    try {
+      value = client ?? (client = startClient());
+    } catch {
+      fallbacks++;
+      return { kind: 'fallback' };
+    }
+    let deadline: bigint | undefined;
+    let acknowledged = false;
+    let finished = false;
+    let liveness = process.hrtime.bigint() + LIVENESS_NS;
+    let heartbeat = Atomics.load(value.signal, 1);
+    let heartbeatAt = process.hrtime.bigint();
+    let backupPipeFailure = false;
+    const fault = faultOnce;
+    faultOnce = undefined;
+    const failed = (exited = false): HelperResult => {
+      const childExitConfirmed = dispose(value, exited);
+      if (kind === 'backup' && acknowledged)
+        return {
+          kind: 'failed',
+          message: 'SQLite backup helper exited after acknowledgment.',
+          childExitConfirmed,
+          childPid: value.pid,
+        };
+      fallbacks++;
+      return { kind: 'fallback' };
+    };
+    try {
+      value.port.postMessage({
+        body: JSON.stringify({ kind, data, testSlowBackup: fault === 'during-backup' }),
+        killOnAck: killOnAckOnce,
+        fault,
+      });
+      killOnAckOnce = false;
+      if (fault === 'failure-reap') {
+        // Test hook: the proxy queues failure, reaps the child, then releases us.
+        const until = process.hrtime.bigint() + PROXY_LIVENESS_NS;
+        while (!Atomics.load(value.signal, 2) && process.hrtime.bigint() < until)
+          Atomics.wait(value.signal, 2, 0, 250);
+        raceOrderObserved = Atomics.load(value.signal, 2) === 1;
+      }
+      for (;;) {
+        const sequence = Atomics.load(value.signal, 0);
+        let received;
+        while ((received = receiveMessageOnPort(value.port))) {
+          const message = received.message as HelperMessage;
+          if (message.type === 'spawn') value.pid = message.pid;
+          else if (message.type === 'failure') {
+            // A pipe error is not proof that an acknowledged backup's child died.
+            if (kind === 'backup' && acknowledged && !message.exited) {
+              backupPipeFailure = true;
+              continue;
+            }
+            // An observed exit is already reaped; never signal a possibly reused PID.
+            return failed(message.exited);
+          } else if (message.type === 'exit' && kind === 'backup' && acknowledged) {
+            return failed(true);
+          } else if (message.type === 'ack' && !acknowledged && message.at) {
+            acknowledged = true;
+            if (fault === 'read-after-ack') testAckObserved = true;
+            if (kind === 'read') deadline = BigInt(message.at) + READ_BUDGET_NS;
+            else value.port.postMessage({ type: fault === 'before-go' ? 'abandon' : 'continue' });
+          } else if (message.type === 'done' && acknowledged && !finished && message.at) {
+            if (deadline !== undefined && BigInt(message.at) > deadline) {
+              dispose(value);
+              return { kind: 'deadline' };
+            }
+            finished = true;
+            liveness = process.hrtime.bigint() + LIVENESS_NS;
+          } else if (message.type === 'result' && finished && message.body !== undefined) {
+            return { kind: 'reply', body: message.body };
+          } else {
+            if (kind === 'backup' && acknowledged) backupPipeFailure = true;
+            else return failed();
+          }
+        }
+        const now = process.hrtime.bigint();
+        const currentHeartbeat = Atomics.load(value.signal, 1);
+        if (currentHeartbeat !== heartbeat) {
+          heartbeat = currentHeartbeat;
+          heartbeatAt = now;
+        } else if (
+          now - heartbeatAt >=
+          (kind === 'read' && acknowledged && !finished
+            ? READ_PROXY_LIVENESS_NS
+            : PROXY_LIVENESS_NS)
+        ) {
+          if (kind === 'backup' && acknowledged) {
+            // A stalled proxy can be healthy but unscheduled. A recycled PID can
+            // only make this probe conservatively report alive and keep waiting.
+            if (childGone(value.pid)) return failed(true);
+          } else return failed();
+        }
+        // There is no backup deadline after acknowledgement, even after result
+        // production. Probe after a pipe error too, but keep waiting while alive.
+        if (kind === 'backup' && acknowledged && backupPipeFailure && childGone(value.pid))
+          return failed(true);
+        const remaining =
+          kind === 'backup' && acknowledged
+            ? PROXY_LIVENESS_NS
+            : (deadline !== undefined && !finished ? deadline : liveness) - now;
+        if (remaining <= 0n) {
+          if (deadline !== undefined && !finished) {
+            dispose(value);
+            return { kind: 'deadline' };
+          }
+          return failed();
+        }
+        Atomics.wait(
+          value.signal,
+          0,
+          sequence,
+          Math.min(HEARTBEAT_MS, Number((remaining + 999_999n) / 1_000_000n)),
+        );
+      }
+    } catch {
+      if (kind === 'backup' && acknowledged) {
+        // Do not turn a transport exception into an inferred backup failure.
+        // If its PID was reused, this safely waits rather than deleting a writer.
+        while (!childGone(value.pid))
+          Atomics.wait(value.signal, 0, Atomics.load(value.signal, 0), HEARTBEAT_MS);
+        return failed(true);
+      }
+      return failed();
+    }
+  } finally {
+    inFlight = false;
+  }
+}
+
+/** Explicit internal test hook, not a product configuration surface. */
+export const __sqliteHelperTest = {
+  pid: () => client?.pid,
+  lastDisposeConfirmed: () => lastDisposeConfirmed,
+  setReclaimProbe: (probe: ((pid: number) => boolean) | undefined) => {
+    reclaimProbe = probe;
+  },
+  beforeReclaimClaimOnce: (hook: ReclaimHook) => {
+    beforeReclaimClaim = hook;
+  },
+  afterReclaimVerificationOnce: (hook: ReclaimHook) => {
+    afterReclaimVerification = hook;
+  },
+  reset: () => {
+    if (client) dispose(client);
+    reclaimRetainedPending();
+    reclaimProbe = undefined;
+    beforeReclaimClaim = undefined;
+    afterReclaimVerification = undefined;
+    readinessDelay = 0;
+    forcedFallbacks = 0;
+    killOnAckOnce = false;
+    faultOnce = undefined;
+    forceUnconfirmedOnce = false;
+    raceOrderObserved = false;
+    testAckObserved = false;
+  },
+  delayReadiness: (ms: number) => {
+    if (client) dispose(client);
+    readinessDelay = ms;
+  },
+  fallbackOnce: () => {
+    forcedFallbacks = 1;
+  },
+  fallbackFor: (count: number) => {
+    forcedFallbacks = count;
+  },
+  killOnAckOnce: () => {
+    killOnAckOnce = true;
+  },
+  loseProxyBeforeAckOnce: () => {
+    faultOnce = 'before-ack';
+  },
+  loseProxyAfterReadAckOnce: () => {
+    testAckObserved = false;
+    faultOnce = 'read-after-ack';
+  },
+  testAckObserved: () => testAckObserved,
+  loseProxyBeforeGoOnce: () => {
+    faultOnce = 'before-go';
+  },
+  loseProxyDuringBackupOnce: () => {
+    faultOnce = 'during-backup';
+  },
+  pauseProxyDuringBackupOnce: () => {
+    faultOnce = 'pause-proxy';
+  },
+  failureThenReapOnce: () => {
+    raceOrderObserved = false;
+    faultOnce = 'failure-reap';
+  },
+  raceOrderObserved: () => raceOrderObserved,
+  forceExitUnconfirmedOnce: () => {
+    forceUnconfirmedOnce = true;
+  },
+  counts: () => ({ starts, fallbacks }),
+};

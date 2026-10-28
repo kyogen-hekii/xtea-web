@@ -6460,6 +6460,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-operator-child.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored isolated SQLite read adapter, extracted from application-operator-isolate.ts."
+    },
     "packages/storage/src/application-operator-isolate.ts": {
       "classification": "ported",
       "originals": [
@@ -6828,6 +6833,11 @@
       "classification": "ported",
       "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],
       "change": "Project TypeScript reference-read adapter selects the target table's main or read-only project snapshot connection. No verbatim Java."
+    },
+    "packages/storage/src/sqlite-helper.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored persistent SQLite helper and synchronous process-boundary transport."
     },
     "packages/storage/src/sqlite.ts": {
       "classification": "ported",

@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   writeFileSync,
   existsSync,
   utimesSync,
+  rmSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -15,8 +17,10 @@ import { expect, test, vi } from 'vitest';
 import { newDocument, type ProjectBackup } from '@xtea/model';
 import { exportRuntimeFunctionsXml } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
-import { ProjectRestores } from './project-backup';
+import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { openDatabase, endTransaction } from './sqlite';
+import { __sqliteHelperTest as helper } from './sqlite-helper';
+import { runBoundedOperatorRead } from './application-operator-isolate';
 import { physicalTable } from './application-store';
 import { getNextNumber } from './application-numbering';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
@@ -25,6 +29,73 @@ import { inspectReportGraphics } from '../../../tests/fixtures/report-graphics-i
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 
 const root = () => mkdtempSync(join(tmpdir(), 'xtea-backup-'));
+
+test('export creation sweeps only marked dead-owner siblings before checkpoint creation', () => {
+  const directory = root();
+  const store = new ProjectStore(directory);
+  const id = store.create({ name: 'Export recovery' }).id;
+  const project = join(directory, id);
+  const dead = 1_900_000_001;
+  helper.setReclaimProbe((pid) => pid === dead);
+  const stale = mkdtempSync(join(project, '.subdb-'));
+  const inFlight = mkdtempSync(join(project, '.backup-export-'));
+  const advertised = join(project, 'backups', 'published');
+  mkdirSync(advertised, { recursive: true });
+  writeFileSync(join(advertised, 'checkpoint.json'), 'published');
+  writeFileSync(
+    join(stale, '.xtea-retained.json'),
+    JSON.stringify({
+      format: 'xtea-retained-copy',
+      version: 1,
+      ownerPid: dead,
+      childPid: dead,
+    }),
+  );
+  const writer = new DatabaseSync(join(project, 'data.sqlite3'));
+  try {
+    expect(() => captureProjectBackup(project, writer, store.application(id).definition)).toThrow(
+      'Checkpoint requires a saved DB and its writer transaction.',
+    );
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(inFlight)).toBe(true);
+    expect(readFileSync(join(advertised, 'checkpoint.json'), 'utf8')).toBe('published');
+  } finally {
+    writer.close();
+    helper.reset();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('unconfirmed helper exit keeps export and checkpoint directories private', () => {
+  const directory = root();
+  const store = new ProjectStore(directory);
+  const id = store.create({ name: 'Unconfirmed backup' }).id;
+  try {
+    helper.killOnAckOnce();
+    helper.forceExitUnconfirmedOnce();
+    expect(() => store.exportBackup(id)).toThrow(
+      'SQLite backup helper exited after acknowledgment.',
+    );
+    const names = readdirSync(join(directory, id));
+    expect(names.filter((name) => name.startsWith('.pending-checkpoint-'))).toHaveLength(1);
+    expect(names.filter((name) => name.startsWith('.backup-export-'))).toHaveLength(1);
+    expect(store.application(id)).toBeDefined();
+    const probe = new DatabaseSync(':memory:');
+    try {
+      probe.exec('CREATE TABLE probe(n INTEGER)');
+      expect(runBoundedOperatorRead(probe, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    } finally {
+      probe.close();
+    }
+    const reclaimed = readdirSync(join(directory, id));
+    expect(reclaimed.filter((name) => name.startsWith('.pending-checkpoint-'))).toEqual([]);
+    expect(reclaimed.filter((name) => name.startsWith('.backup-export-'))).toEqual([]);
+    expect(store.application(id)).toBeDefined();
+  } finally {
+    helper.reset();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 const bytes = (bundle: ProjectBackup) => Buffer.from(JSON.stringify(bundle));
 function replace(bundle: ProjectBackup, path: string, value: Buffer) {
   const file = bundle.files.find((f) => f.path === path)!;
@@ -101,6 +172,12 @@ for (const mode of ['DELETE', 'WAL'])
       state = store.application(id);
     const bundle = store.exportBackup(id),
       target = new ProjectStore(root());
+    // Compare both the main database and numbering journal with the unchanged
+    // one-shot online-backup path before performing the existing restore checks.
+    helper.fallbackFor(2);
+    const oneShot = store.exportBackup(id);
+    expect(bundle.files).toEqual(oneShot.files);
+    expect(bundle.assets).toEqual(oneShot.assets);
     expect(bundle.files.map((f) => f.path)).toContain('data.sqlite3.numbers');
     const preview = target.previewBackup(bytes(bundle));
     expect(preview).toMatchObject({ revisions: 2, assets: 3, numbering: true, migrations: [] });

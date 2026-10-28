@@ -26,7 +26,14 @@ import {
   type ProjectBackup,
   type Project,
 } from '@xtea/model';
-import { backupCheckpointSync, copySQLiteSnapshotSync, openDatabase } from './sqlite';
+import {
+  backupCheckpointSync,
+  copySQLiteSnapshotSync,
+  openDatabase,
+  retainSQLitePending,
+  sweepRetainedSQLitePending,
+  SQLiteHelperExitUnconfirmed,
+} from './sqlite';
 import { readAssets, validateAssets } from './project-assets';
 import { StorageError } from './errors';
 import { validateWorkspaceDatabase } from './workspace-files';
@@ -151,7 +158,9 @@ export function captureProjectBackup(
   writer: DatabaseSync,
   initial: ApplicationDefinition,
 ): ProjectBackup {
+  sweepRetainedSQLitePending(directory);
   const temporary = mkdtempSync(join(directory, '.backup-export-'));
+  let cleanupTemporary = true;
   try {
     const checkpoint = join(temporary, 'checkpoint');
     backupCheckpointSync(writer, checkpoint, (db) => {
@@ -209,8 +218,14 @@ export function captureProjectBackup(
     } finally {
       db.close();
     }
+  } catch (error) {
+    if (error instanceof SQLiteHelperExitUnconfirmed) {
+      cleanupTemporary = false;
+      retainSQLitePending(error, temporary);
+    }
+    throw error;
   } finally {
-    rmSync(temporary, { recursive: true, force: true });
+    if (cleanupTemporary) rmSync(temporary, { recursive: true, force: true });
   }
 }
 

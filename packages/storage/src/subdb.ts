@@ -25,7 +25,12 @@ import {
   type ModelTable,
 } from '@xtea/model';
 import { pathToFileURL } from 'node:url';
-import { copySQLiteSnapshotSync } from './sqlite';
+import {
+  copySQLiteSnapshotSync,
+  retainSQLitePending,
+  sweepRetainedSQLitePending,
+  SQLiteHelperExitUnconfirmed,
+} from './sqlite';
 import { StorageError } from './errors';
 import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
 
@@ -182,13 +187,19 @@ export function bindSubDb(
   if (!source || !existsSync(source) || !lstatSync(source).isFile() || lstatSync(source).size < 100)
     return fail('読取元のSQLiteファイルがありません。');
   if (!existsSync(join(directory, 'data.sqlite3'))) return fail('プロジェクトのDBがありません。');
+  sweepRetainedSQLitePending(directory);
   const pending = mkdtempSync(join(directory, '.subdb-'));
   const snapshot = join(pending, 'snapshot.sqlite3');
+  let cleanupPending = true;
   try {
     try {
       copySQLiteSnapshotSync(toNamespacedPath(source), toNamespacedPath(snapshot));
       validateSubDbSQLite(snapshot);
     } catch (error) {
+      if (error instanceof SQLiteHelperExitUnconfirmed) {
+        cleanupPending = false;
+        retainSQLitePending(error, pending);
+      }
       return fail('読取元をSQLiteとして取り込めません: ' + String(error));
     }
     const { sha256, size } = fileDigest(snapshot);
@@ -236,7 +247,7 @@ export function bindSubDb(
       }
     }
   } finally {
-    rmSync(pending, { recursive: true, force: true });
+    if (cleanupPending) rmSync(pending, { recursive: true, force: true });
   }
 }
 

@@ -1,19 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { numberKey } from './application-sql';
-import {
-  parseExactDecimal,
-  formatExactDecimal,
-  exactDecimalOperation,
-  exactDecimalIs,
-  exactDecimalScalarExtreme,
-  exactDecimalCanonical,
-  exactDecimalRound,
-  exactDecimalKey,
-  registerExactDecimalFunctions,
-  exactRangeEvaluate,
-  registerExactRangeFunctions,
-} from './application-decimal';
+import { oneShotOperatorSource } from './application-operator-child';
+import { callSQLiteHelper } from './sqlite-helper';
 
 // node:sqlite DatabaseSync does not expose sqlite3_progress_handler or
 // sqlite3_interrupt. Worker.terminate() cannot interrupt a blocked SQLite call
@@ -21,68 +9,6 @@ import {
 // The main snapshot includes uncommitted changes. An owner may explicitly supply
 // already-attached managed schemas; the child receives their serialized bytes,
 // never host paths, and executes only a fixed, already-authorized SELECT.
-const childSource = `
-const { DatabaseSync, constants } = require('node:sqlite');
-${numberKey.toString()}
-const MAX_DIGITS = 2048;
-const MAX_SCALE = 256;
-${parseExactDecimal.toString()}
-${formatExactDecimal.toString()}
-${exactDecimalOperation.toString()}
-${exactDecimalIs.toString()}
-${exactDecimalScalarExtreme.toString()}
-${exactDecimalCanonical.toString()}
-${exactDecimalRound.toString()}
-${exactDecimalKey.toString()}
-${exactRangeEvaluate.toString()}
-${registerExactDecimalFunctions.toString()}
-${registerExactRangeFunctions.toString()}
-try {
-  const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-  const db = new DatabaseSync(':memory:');
-  db.deserialize(Buffer.from(input.snapshot, 'base64'));
-  for (const item of input.attachments) {
-    if (!/^xtea_sub_[a-f0-9]{24}$/.test(item.schema)) throw new Error('Invalid sub-DB schema');
-    db.prepare('ATTACH DATABASE ? AS "' + item.schema + '"').run(':memory:');
-    db.deserialize(Buffer.from(item.snapshot, 'base64'), { dbName: item.schema });
-  }
-  db.function('xtea_number_key', { deterministic: true }, (value, scale) =>
-    value === null ? null : numberKey(String(value), Number(scale)));
-  db.function('xtea_upper', { deterministic: true }, (value) =>
-    value === null ? null : String(value).toUpperCase());
-  registerExactDecimalFunctions(db);
-  registerExactRangeFunctions(db);
-  const schemas = new Set(['main', ...input.attachments.map(item => item.schema)]);
-  db.setAuthorizer((code, arg1, arg2, schema) => {
-    if (code === constants.SQLITE_SELECT || code === constants.SQLITE_RECURSIVE || code === constants.SQLITE_FUNCTION)
-      return constants.SQLITE_OK;
-    if (code === constants.SQLITE_READ && (schema === null || schemas.has(schema))) return constants.SQLITE_OK;
-    return constants.SQLITE_DENY;
-  });
-  const stmt = db.prepare(input.sql);
-  stmt.setReadBigInts(true);
-  const params = input.params.map(item => item.kind === 'bigint' ? BigInt(item.value)
-    : item.kind === 'bytes' ? Buffer.from(item.value, 'base64') : item.value);
-  const columns = stmt.columns();
-  if (new Set(columns.map(c => c.name.toLowerCase())).size !== columns.length)
-    throw new Error('TableOperator SQL: 同名の取得列には別名を指定してください。');
-  const rows = [];
-  let bytes = 0;
-  for (const row of stmt.iterate(...params)) {
-    const wire = Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
-      value === null ? null : value instanceof Uint8Array
-        ? Buffer.from(value).toString('base64') : String(value)]));
-    bytes += Object.values(wire).reduce((size, value) => size + (value == null ? 0 : value.length), 0);
-    if (rows.length >= 100000 || bytes > 16000000)
-      throw new Error('TableOperatorの結果がVM転送のリソース制限を超えました。');
-    rows.push(wire);
-  }
-  process.stdout.write(JSON.stringify({ rows }));
-} catch (error) {
-  process.stdout.write(JSON.stringify({ error: String(error) }));
-  process.exitCode = 1;
-}
-`;
 
 /** sqlite3_deserialize cannot open a WAL-mode image without a journal. The
  * serialized pager is self-contained; switch only the in-memory copy's header
@@ -141,24 +67,37 @@ export function runBoundedOperatorRead(
   });
   if (total > 128_000_000)
     throw new Error('TableOperator SQL: DBスナップショットのリソース制限を超えました。');
-  const child = spawnSync(process.execPath, ['-e', childSource], {
-    input: JSON.stringify({
-      sql,
-      snapshot: Buffer.from(snapshot).toString('base64'),
-      attachments,
-      params: params.map((value) =>
-        typeof value === 'bigint'
-          ? { kind: 'bigint', value: String(value) }
-          : ArrayBuffer.isView(value)
-            ? {
-                kind: 'bytes',
-                value: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString(
-                  'base64',
-                ),
-              }
-            : { kind: 'primitive', value },
-      ),
-    }),
+  const input = {
+    sql,
+    snapshot: Buffer.from(snapshot).toString('base64'),
+    attachments,
+    params: params.map((value) =>
+      typeof value === 'bigint'
+        ? { kind: 'bigint', value: String(value) }
+        : ArrayBuffer.isView(value)
+          ? {
+              kind: 'bytes',
+              value: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString(
+                'base64',
+              ),
+            }
+          : { kind: 'primitive', value },
+    ),
+  };
+  const persistent = callSQLiteHelper('read', input);
+  if (persistent.kind === 'deadline')
+    throw new Error('TableOperator SQL: SQLite実行時間の上限を超えました。');
+  if (persistent.kind === 'reply') {
+    const result = JSON.parse(persistent.body) as {
+      rows?: Record<string, string | null>[];
+      error?: string;
+    };
+    if (result.error) throw new Error(result.error);
+    if (!result.rows) throw new Error('TableOperator SQL: SQLite隔離実行が異常終了しました。');
+    return result.rows;
+  }
+  const child = spawnSync(process.execPath, ['-e', oneShotOperatorSource], {
+    input: JSON.stringify(input),
     encoding: 'utf8',
     timeout: 2_000,
     maxBuffer: 24_000_000,

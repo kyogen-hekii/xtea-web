@@ -17,6 +17,7 @@ import {
   unbindSubDb,
 } from './subdb';
 import { runBoundedOperatorRead } from './application-operator-isolate';
+import { __sqliteHelperTest as helper } from './sqlite-helper';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { withOperatorReadAuthorization } from './application-operator-sql';
 import { bindSession, newRuntimeSession } from './application-session';
@@ -53,6 +54,52 @@ function fixture() {
   };
 }
 const serialize = (bundle: ProjectBackup) => Buffer.from(JSON.stringify(bundle));
+
+test('sub-DB copy creation sweeps marked dead-owner siblings without touching in-flight copies', () => {
+  const f = fixture();
+  try {
+    const directory = join(f.store.root, f.project.id);
+    const dead = 1_900_000_001;
+    helper.setReclaimProbe((pid) => pid === dead);
+    const stale = mkdtempSync(join(directory, '.pending-checkpoint-'));
+    const inFlight = mkdtempSync(join(directory, '.backup-export-'));
+    writeFileSync(
+      join(stale, '.xtea-retained.json'),
+      JSON.stringify({
+        format: 'xtea-retained-copy',
+        version: 1,
+        ownerPid: dead,
+        childPid: dead,
+      }),
+    );
+    expect(f.store.bindSubDb(f.project.id, 'REMOTE', f.source)).toBeDefined();
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(inFlight)).toBe(true);
+  } finally {
+    helper.reset();
+    f.close();
+  }
+});
+
+test('unconfirmed helper exit retains the private sub-DB copy without publishing a binding', () => {
+  const f = fixture();
+  try {
+    helper.killOnAckOnce();
+    helper.forceExitUnconfirmedOnce();
+    expect(() => f.store.bindSubDb(f.project.id, 'REMOTE', f.source)).toThrow(/読取元をSQLite/);
+    const directory = join(f.store.root, f.project.id);
+    expect(readdirSync(directory).filter((name) => name.startsWith('.subdb-'))).toHaveLength(1);
+    expect(f.store.subDbs(f.project.id)[0]!.status).toBe('unsupported');
+    expect(runBoundedOperatorRead(f.writer, 'SELECT count(*) AS n FROM records')).toEqual([
+      { n: '1' },
+    ]);
+    expect(readdirSync(directory).filter((name) => name.startsWith('.subdb-'))).toEqual([]);
+    expect(f.store.subDbs(f.project.id)[0]!.status).toBe('unsupported');
+  } finally {
+    helper.reset();
+    f.close();
+  }
+});
 
 test('local binding snapshots committed WAL, preserves JDBC metadata, and isolates projects with the same ID', () => {
   const f = fixture();

@@ -15,6 +15,7 @@ import {
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
+import { __sqliteHelperTest as helper } from './sqlite-helper';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import { reserveNumber, type NumberTarget } from './numbering-journal';
 
@@ -536,8 +537,12 @@ test('RV04: numbered checkpoint holds both locks, removes partial copies, and re
         return copy(file, args, options);
       });
     try {
+      // This regression deliberately instruments the unchanged one-shot copy.
+      // Persistent-child crash cleanup and locking are covered separately.
+      helper.fallbackFor(2);
       expect(() => f.apply()).toThrow('injected journal copy failure');
     } finally {
+      helper.reset();
       copySpy.mockRestore();
     }
     expect(checkedLocks).toBe(true);
