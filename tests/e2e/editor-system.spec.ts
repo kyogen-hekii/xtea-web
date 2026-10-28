@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { newFunction, newTable, systemFields } from '@xtea/model';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 test('system settings and subsystem structure survive save/reload; rejected changes remain drafts', async ({
   page,
@@ -271,6 +271,7 @@ test('imported xeaf edits through the same inspector without changing unknown na
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill('Native E04');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: 'Native E04', level: 1 })).toBeVisible();
   const id = new URL(page.url()).hash.match(/projects\/([^/]+)/)?.[1];
   expect(id).toBeTruthy();

@@ -2,7 +2,7 @@ import { expect, test, type Page } from './support/runtime-test';
 import { newDocument, newTable, type ApplicationDefinition } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
-import { chooseFiles, reloadSettled, startAndSettle } from './support/settle';
+import { chooseFiles, reloadSettled, settled, startAndSettle } from './support/settle';
 
 async function create(page: Page, name = 'Launch settings') {
   const { project } = await (await page.request.post('/api/projects', { data: { name } })).json();
@@ -107,6 +107,7 @@ test('native imports preserve unsupported and unknown launch settings through UI
     .getByRole('textbox', { name: 'プロジェクト名 必須', exact: true })
     .fill('Native launch');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: 'Native launch', level: 1 })).toBeVisible();
   const id = new URL(page.url()).hash.match(/projects\/([^/]+)/)![1];
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();

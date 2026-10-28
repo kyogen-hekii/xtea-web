@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { applicationSchema, newDocument, newField, newTable } from '@xtea/model';
 import { exportNativeDefinitionsXml, exportNativeDefinitionTree } from '@xtea/legacy-import';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 async function link(page: Page, from: string, to: string, title = 'テーブルの関連を追加') {
   const start = page.locator(`.react-flow__node[data-id="${from}"] .react-flow__handle-right`);
@@ -105,6 +105,7 @@ test('imported design: existing conditional relationship and unknown source attr
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('関連取込');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: '関連取込', level: 1 })).toBeVisible();
   const before = (await state(page)).relationships;
   expect(before[0].attributes).toMatchObject({ ExistWhen1: 'conditional', Extra: 'retained' });
@@ -163,6 +164,7 @@ test('composite design: reverse drags draw all semantic terminals; invalid/dupli
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('複合関連');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: '複合関連', level: 1 })).toBeVisible();
   const originalTables = (await state(page)).tables;
   await page.getByRole('button', { name: 'Fit View' }).click();
@@ -256,6 +258,7 @@ test('inconsistent and incomplete native relationships stay visible and unchange
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('不完全な関連');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: '不完全な関連', level: 1 })).toBeVisible();
   const before = (await state(page)).relationships;
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
@@ -305,6 +308,7 @@ test('M10-RV-03: native XML to Web JSON to a fresh project saves, reloads and ex
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('M10 JSON source');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: 'M10 JSON source', level: 1 })).toBeVisible();
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();

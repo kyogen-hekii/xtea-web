@@ -110,6 +110,7 @@ test('imported design model: shows SortKey order without applying a database and
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   // 設計専用モデルなので「実行に適用」は不要。このままModelerで開ける。
@@ -191,6 +192,7 @@ test('imported runtime definition: Order follows the array while unknown SortKey
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   const initialKeys = (

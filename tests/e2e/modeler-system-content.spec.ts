@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 /**
  * M02 システム説明・版・用語とルール・外部資料。モーダル内の入力はaria-labelで、
@@ -131,6 +131,7 @@ test('imported design file: projects system attributes and SortKey-ordered terms
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
 

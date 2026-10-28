@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 const widthInput = (page: Page) =>
   page.getByRole('spinbutton', { name: 'この図のボックス幅 (px)' });
@@ -27,6 +27,7 @@ test('imported per-diagram width renders, validates, persists separately and rem
   const name = '図の幅 ' + Date.now();
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   await expect(box(page)).toHaveCSS('width', '600px');

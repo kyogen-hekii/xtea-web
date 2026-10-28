@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 async function open(page: Page) {
   await page.getByRole('button', { name: '共有データタイプ', exact: true }).click();
@@ -168,6 +168,7 @@ async function importDesign(page: Page, xml: string, name: string) {
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 

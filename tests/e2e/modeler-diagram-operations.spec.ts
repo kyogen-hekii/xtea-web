@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { chooseFiles, focusOn, pressFocused, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, reloadSettled, settled } from './support/settle';
 
 const xml = `<?xml version="1.0"?><System Name="Operations">
 <Table ID="T" Name="First"><TableField ID="1" Name="ID"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table>
@@ -23,6 +23,7 @@ test('diagram-local multi-move, undo, endpoints, hidden-edge restore and automat
   const name = '図操作 ' + Date.now();
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   const url = '/api/projects/' + id + '/application';
@@ -265,6 +266,7 @@ test('new M10 relationship appears only in the active imported diagram; editing 
   const name = '新規関連の図 ' + Date.now();
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   await page.getByRole('button', { name: 'Fit View' }).click();

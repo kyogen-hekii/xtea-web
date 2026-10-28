@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 /**
  * M09 キーID・一覧順・構成順・昇降。操作は役割とaria-labelに対して行い、待機は
@@ -143,6 +143,7 @@ test('imported design: native key order, direction and unknown attributes surviv
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   await page.locator('.table-selector button').filter({ hasText: '部門' }).click();

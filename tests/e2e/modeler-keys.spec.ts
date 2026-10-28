@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 const block = (page: Page, type: string) =>
   page
@@ -44,6 +44,7 @@ async function imported(page: Page) {
     .getByRole('textbox', { name: 'プロジェクト名 必須', exact: true })
     .fill('M09 Whole keys');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: 'M09 Whole keys', level: 1 })).toBeVisible();
   await page.locator('.table-selector button').filter({ hasText: 'Alpha' }).click();
   const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;

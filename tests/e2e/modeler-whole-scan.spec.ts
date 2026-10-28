@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { modelerScanScopes, newDetail, newFunction, newTable } from '@xtea/model';
-import { chooseFiles, pressFocused, pressKey, reloadSettled } from './support/settle';
+import { chooseFiles, pressFocused, pressKey, reloadSettled, settled } from './support/settle';
 
 async function create(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -166,6 +166,7 @@ test('imported projected table/field metadata replaces safely and reloads withou
   });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('投影属性');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('heading', { name: '投影属性', level: 1 })).toBeVisible();
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   const before = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
