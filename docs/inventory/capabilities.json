@@ -1481,9 +1481,10 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "予約・反復実行を開始中断し結果とエラーを記録する",
-      "remaining": "Checkpoint 1028a integrated: timer/console definition parsing and validation against XF000.java (time, LIST, REPEAT, exact Java binary32 interval, server-zone DST, date-only day-off), native round trip, and the immediate CONSOLE/NOW console (Start/Exit, output, result/error, rollback of an uncommitted tail, no transaction held while idle). Open (checkpoint, continuing): scheduled and repeated execution, retained VM between ticks, Stop/restart, owner lease and recovery, nested calls and returns, and the remaining cases in docs/tasks/R02.md; scheduled expressions are refused explicitly until then. Durable logs belong to O04 and progress to S25 (both outside M1). Native differences (Q1–Q5) are recorded in docs/tasks/R02.md. Original GUI/Mac comparison unverified. Evidence: docs/review/reports/R02-93aa2ef8.md.",
+      "remaining": "Checkpoints 1028a integrated: timer/console definitions and validation against XF000.java (time, LIST, REPEAT, exact Java binary32 interval, server-zone DST, date-only day-off), native round trip, the immediate CONSOLE/NOW console, and scheduled/repeated ticks driven by the open console tab with server-side owner/generation/target/due/heartbeat validation, serial ticks without replay, the retained instance/Maps/VM between ticks, Stop/restart fencing, no transaction held between ticks (Q4), the Web abort contract (Q5) and bounded retained replies/logs/artifacts. Open (checkpoint, continuing): recovery and nested ownership, owner lease and shutdown, nested calls and returns, and the remaining cases in docs/tasks/R02.md. Durable logs belong to O04 and progress to S25 (both outside M1). Native differences (Q1–Q5) are recorded in docs/tasks/R02.md. Original GUI/Mac comparison unverified. Evidence: docs/review/reports/R02-75243a9b.md; docs/review/reports/R02-93aa2ef8.md.",
       "sources": ["driver/help/Function000.HTML"],
       "implementationEvidence": [
+        "docs/review/reports/R02-75243a9b.md",
         "docs/review/reports/R02-93aa2ef8.md",
         "docs/tasks/R02.md",
         "packages/model/src/timer.ts",
