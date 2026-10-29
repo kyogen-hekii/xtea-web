@@ -13,6 +13,7 @@ import {
   aggregateNumberingDeleteXml,
 } from '../fixtures/aggregate-numbering-delete';
 import { reloadSettled, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 for (const alternate of [false, true])
   for (const nonempty of [false, true])
@@ -382,12 +383,14 @@ for (const imported of [false, true]) {
     await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
     await expect(editor).toHaveCount(0);
-    const remaining = await (await page.request.get(base + '/execute/HeaderEdit/records')).json();
+    const remaining = await readRecords(page, base + '/execute/HeaderEdit/records', {
+      settle: true,
+    });
     expect(remaining.total).toBe(1);
     expect(remaining.records[0].key).toEqual(f.otherKey);
-    const remainingLines = await (
-      await page.request.get(base + '/execute/LineEdit/records')
-    ).json();
+    const remainingLines = await readRecords(page, base + '/execute/LineEdit/records', {
+      settle: true,
+    });
     expect(remainingLines.total).toBe(1);
     expect(remainingLines.records[0].key).toEqual({ ...f.rowLinks(f.otherKey), [f.number]: '1' });
   });

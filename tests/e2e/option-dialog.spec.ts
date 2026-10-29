@@ -1,6 +1,7 @@
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
+import { readRecords } from './support/read-records';
 import { optionOwnerFixture } from '../fixtures/option-owners';
 import {
   optionHeaderReportFixture,
@@ -145,9 +146,9 @@ for (const [prefix, distinct] of [
         COUNT: 4,
       });
       expect(finished.commits).toBe(1);
-      const rows = await (
-        await page.request.get(base + '/execute/' + prefix + '_List/records')
-      ).json();
+      const rows = await readRecords(page, base + '/execute/' + prefix + '_List/records', {
+        settle: true,
+      });
       expect(rows.total).toBe(1);
       expect(
         (await (await page.request.get(base + '/execute')).json()).session.attributes.OptionRuns,
@@ -206,9 +207,9 @@ test('mouse choice and cancel button return numeric values; leaving the run disc
   await expect(page.getByRole('dialog', { name: 'Ordered options', exact: true })).toBeVisible();
   const waiting = await (await page.request.get(otherBase + '/execute')).json();
   await page.request.delete(otherBase + '/execute/runs/' + waiting.execution.id, { data: {} });
-  const rows = await (
-    await page.request.get(otherBase + '/execute/MouseOptions_List/records')
-  ).json();
+  const rows = await readRecords(page, otherBase + '/execute/MouseOptions_List/records', {
+    settle: true,
+  });
   expect(rows.total).toBe(0);
 });
 
@@ -306,9 +307,9 @@ for (const type of ['XF110', 'XF310'] as const)
           (await (await page.request.get(base + '/execute')).json()).execution;
         const sideRows = async () =>
           (
-            await (
-              await page.request.get(base + '/execute/' + f.effectsList.id + '/records')
-            ).json()
+            await readRecords(page, base + '/execute/' + f.effectsList.id + '/records', {
+              settle: true,
+            })
           ).total;
         const replyURL = base + '/execute/runs/' + started.id + '/reply';
         const titles =

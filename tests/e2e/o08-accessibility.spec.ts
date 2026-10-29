@@ -6,6 +6,7 @@ import { batchFixture } from '../fixtures/batch-list';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { reportFixture } from '../fixtures/report-pdf';
 import { headerDetailReportFixture } from '../fixtures/header-detail-report';
+import { readRecords } from './support/read-records';
 import { inputDialogFixture } from '../fixtures/input-dialog';
 import {
   exportRuntimeFunctionsXml,
@@ -162,9 +163,13 @@ for (const width of [1440, 390]) {
     await operate(record.getByRole('button', { name: '保存する', exact: true }));
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
-    const rows = await (
-      await page.request.get(base + '/execute/' + list.id + '/records?search=Accessible')
-    ).json();
+    const rows = await readRecords(
+      page,
+      base + '/execute/' + list.id + '/records?search=Accessible',
+      {
+        settle: true,
+      },
+    );
     expect(rows.total).toBe(1);
   });
 

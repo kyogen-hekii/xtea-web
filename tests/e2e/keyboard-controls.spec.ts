@@ -12,6 +12,7 @@ import { excelOutputFixture } from '../fixtures/excel-output';
 import { certificateReportFixture } from '../fixtures/certificate-report';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { reportKeyboardFixture } from './support/report-keyboard';
+import { readRecords } from './support/read-records';
 import { newFunction } from '@xtea/model';
 import type { ApplicationDefinition } from '@xtea/model';
 import { join } from 'node:path';
@@ -108,11 +109,11 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await pressKey(number, 'Escape'); // independent of disabled EDIT/save
   await expect(dialog).toHaveCount(0);
-  const rows = await (
-    await page.request.get(
-      base + '/execute/' + f.document.functions.find((fn) => fn.type === 'XF100')!.id + '/records',
-    )
-  ).json();
+  const rows = await readRecords(
+    page,
+    base + '/execute/' + f.document.functions.find((fn) => fn.type === 'XF100')!.id + '/records',
+    { settle: true },
+  );
   expect(rows.total).toBe(1);
 });
 
@@ -707,7 +708,7 @@ for (const nested of [false, true])
     expect(nested ? completed.result.CHILD_CODE : completed.result.RETURN_CODE).toBe('30');
     expect(deleteSources).toEqual(['3', '3', '3', '3']); // Click, aliases and reload all send the final slot.
     expect(
-      (await (await page.request.get(base + '/execute/HeaderEdit/records')).json()).total,
+      (await readRecords(page, base + '/execute/HeaderEdit/records', { settle: true })).total,
     ).toBe(0);
     expect(
       (

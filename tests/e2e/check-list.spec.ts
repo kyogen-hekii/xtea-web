@@ -1,6 +1,7 @@
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { checkListFixture } from '../fixtures/check-list';
+import { readRecords } from './support/read-records';
 import {
   checkListReportFixture,
   checkListReportStages,
@@ -78,9 +79,9 @@ test('checklist restores initial choices after reload, keeps filtered choices an
   await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
   await settled(page);
   await expect(page.getByRole('status')).toContainText('2件を保存しました');
-  const records = await (
-    await page.request.get(base + '/execute/BrowserChecks_List/records')
-  ).json();
+  const records = await readRecords(page, base + '/execute/BrowserChecks_List/records', {
+    settle: true,
+  });
   expect(records.total).toBe(2);
   expect(
     records.records
@@ -95,7 +96,7 @@ test('checklist restores initial choices after reload, keeps filtered choices an
   await settled(page);
   await expect(page.getByRole('status')).toContainText('選択を取り消しました');
   expect(
-    (await (await page.request.get(base + '/execute/BrowserChecks_List/records')).json()).total,
+    (await readRecords(page, base + '/execute/BrowserChecks_List/records', { settle: true })).total,
   ).toBe(2);
   expect(errors).toEqual([]);
 });
@@ -166,7 +167,7 @@ for (const type of ['XF100', 'XF200'] as const) {
     await expect(page.getByRole('status')).toContainText('retained owner complete');
     const list = f.document.functions.find((fn) => fn.type === 'XF200')!;
     expect(
-      (await (await page.request.get(base + '/execute/' + list.id + '/records')).json()).total,
+      (await readRecords(page, base + '/execute/' + list.id + '/records', { settle: true })).total,
     ).toBe(type === 'XF100' ? 1 : 0); // Normal list close commits; record cancel rolls back.
   });
 }
@@ -616,7 +617,7 @@ for (const type of ['XF110', 'XF310'] as const) {
         .fill('draft');
     }
     const effects = async () =>
-      await (await page.request.get(base + '/execute/' + f.effectsList.id + '/records')).json();
+      await readRecords(page, base + '/execute/' + f.effectsList.id + '/records', { settle: true });
     // Read a noninteractive list of effects through an ordinary function definition.
     const ownerRecord = async () =>
       await (

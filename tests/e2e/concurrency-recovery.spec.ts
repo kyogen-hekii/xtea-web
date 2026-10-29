@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { localOwner, loginOwner } from './support/owner-auth';
+import { readRecords } from './support/read-records';
 
 async function setup(page: Page, prefix: string) {
   const f = concurrencyRecoveryFixture(prefix);
@@ -113,10 +114,13 @@ test('same-cookie and copied tabs cannot adopt another live owner; reload recove
   await reloadSettled(page);
   await expect(page.getByText(/前の処理は終了または期限切れです/)).toBeVisible();
   await expect(wait).toHaveCount(0);
-  const rows = await tabRequest(page, base + '/execute/' + f.child.id + '/records');
-  expect(rows.data.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual([
-    'committed',
-  ]);
+  const rows = await readRecords(page, base + '/execute/' + f.child.id + '/records', {
+    settle: true,
+    headers: {
+      'X-Xtea-Tab': (await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab')))!,
+    },
+  });
+  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['committed']);
   await copied.close();
   await other.close();
 });

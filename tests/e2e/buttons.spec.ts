@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { buttonsFixture } from '../fixtures/buttons';
 import { pressKey, reloadSettled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('numbered buttons survive editor save and reload; restrictions follow number through copy and slot changes', async ({
   page,
@@ -47,7 +48,9 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: '.scratch/buttons-record-mobile.png', fullPage: true });
   await dialog.getByRole('button', { name: '終了する', exact: true }).click();
-  const rows = await (await page.request.get(base + '/execute/BrowserButtons_List/records')).json();
+  const rows = await readRecords(page, base + '/execute/BrowserButtons_List/records', {
+    settle: true,
+  });
   expect(rows.total).toBe(1);
   await page.goto('/#/projects/' + project.id + '/editor');
   await page.getByRole('button', { name: new RegExp(model.form.id) }).click();
@@ -110,9 +113,9 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
   await expect(dialog.getByLabel('数量', { exact: true })).toHaveValue('2');
   await dialog.getByRole('button', { name: '修正へ', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const saved = await (
-    await page.request.get(base + '/execute/BrowserButtons_List/records')
-  ).json();
+  const saved = await readRecords(page, base + '/execute/BrowserButtons_List/records', {
+    settle: true,
+  });
   expect(saved.records[0].values['BrowserButtons_Rows.NOTE']).toBe('番号変更後の保存');
   expect(errors).toEqual([]);
 });

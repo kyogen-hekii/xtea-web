@@ -9,6 +9,7 @@ import {
 import { executionFixture } from '../fixtures/execution';
 import { settled } from './support/settle';
 import { RuntimeSessionCleanup } from './support/runtime-session-cleanup';
+import { readRecords } from './support/read-records';
 import { ownerStatePath } from './support/owner-auth';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -172,11 +173,13 @@ test('the next test sees cancelled work, rolled-back rows and fresh identities f
     expect(response.ok()).toBe(true);
     expect((await response.json()).session.id).not.toBe(owner.session);
   }
-  const rows = await (
-    await request.get(previous.base + '/execute/' + previous.list + '/records', {
+  const rows = await readRecords(
+    request,
+    previous.base + '/execute/' + previous.list + '/records',
+    {
       headers: headers(previous.owners[0]!),
-    })
-  ).json();
+    },
+  );
   expect(rows.total).toBe(0);
 });
 
@@ -315,8 +318,7 @@ for (const preacquired of [false, true])
       ).toBe(foreign.session.id);
       const list = f.document.functions.find((fn) => fn.type === 'XF100')!.id;
       expect(
-        (await (await observer.get(f.base + '/execute/' + list + '/records', { headers })).json())
-          .total,
+        (await readRecords(observer, f.base + '/execute/' + list + '/records', { headers })).total,
       ).toBe(0);
     } finally {
       stopBrowser();
@@ -415,8 +417,7 @@ for (const close of ['page', 'context'] as const)
       expect(after.session.id).not.toBe(before.session.id);
       const list = f.document.functions.find((fn) => fn.type === 'XF100')!.id;
       expect(
-        (await (await observer.get(f.base + '/execute/' + list + '/records', { headers })).json())
-          .total,
+        (await readRecords(observer, f.base + '/execute/' + list + '/records', { headers })).total,
       ).toBe(0);
     } finally {
       releaseHeaders();

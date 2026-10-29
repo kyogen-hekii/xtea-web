@@ -2,6 +2,7 @@ import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 import { newField, newFunction, newTable, type ApplicationDefinition } from '@xtea/model';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -139,9 +140,9 @@ test('I04 Evaluator reads a remote primary across a retained wait and cancels on
     expect((await cancelled.json()).status).toBe('cancelled');
     await reloadSettled(page);
     await settled(page);
-    const result = await (
-      await page.request.get(base + '/execute/' + journalList.id + '/records')
-    ).json();
+    const result = await readRecords(page, base + '/execute/' + journalList.id + '/records', {
+      settle: true,
+    });
     expect(result.total).toBe(0);
     const inspect = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
     try {
@@ -287,9 +288,13 @@ for (const outcome of ['preview', 'save', 'lateFailure'] as const)
       .getByRole('button', { name: 'Continue atomic write', exact: true })
       .click();
     await expect(page.getByRole('status')).toContainText(`Atomic evaluator ${outcome} finished`);
-    const result = await (
-      await page.request.get(base + '/execute/' + fixture.document.id + '_List/records')
-    ).json();
+    const result = await readRecords(
+      page,
+      base + '/execute/' + fixture.document.id + '_List/records',
+      {
+        settle: true,
+      },
+    );
     expect(result.total).toBe(outcome === 'save' ? 2 : 0);
     if (outcome === 'save')
       expect(result.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1', '2']);

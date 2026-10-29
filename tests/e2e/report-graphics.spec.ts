@@ -9,6 +9,7 @@ import {
   reportBarcodeCases,
 } from '../fixtures/report-graphics';
 import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
+import { readRecords } from './support/read-records';
 
 test('normal server XF290 composes formatting/assets/geometry/styles, six decoded barcodes and secure browser download', async ({
   page,
@@ -196,8 +197,6 @@ test('missing/foreign assets and malformed barcode never deliver a PDF or commit
     expect(state.status, JSON.stringify(state)).toBe('failed');
     expect(state.outputs).toBeUndefined();
     expect(state.commits).toBe(0);
-    expect(
-      (await (await page.request.get(base + '/execute/Graphics_List/records')).json()).total,
-    ).toBe(0);
+    expect((await readRecords(page, base + '/execute/Graphics_List/records')).total).toBe(0);
   }
 });

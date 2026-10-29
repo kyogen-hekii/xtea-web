@@ -5,6 +5,7 @@ import { PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { portableReportAssetsFixture } from '../fixtures/portable-report-assets';
 import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
 import { chooseFiles, reloadSettled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('I07 portable XF390 fonts/images/attachment references survive UI package import/reload and feed the real PDF consumer', async ({
   page,
@@ -170,8 +171,6 @@ test('I07 XF390 consumer rejects missing/foreign assets and unsafe paths without
     expect(state.error).toMatch(/PDF/);
     expect(state.outputs).toBeUndefined();
     expect(state.commits).toBe(0);
-    expect(
-      (await (await page.request.get(base + '/execute/Portable_List/records')).json()).total,
-    ).toBe(0);
+    expect((await readRecords(page, base + '/execute/Portable_List/records')).total).toBe(0);
   }
 });

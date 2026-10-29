@@ -19,3 +19,18 @@ export function businessSnapshot(id: string, document: string, tables: string[])
     db.close();
   }
 }
+
+/** Committed rows for just the named business tables, without audit or versions. */
+export function committedRows(id: string, document: string, tables: string[]) {
+  const db = openDatabase(resolve(e2eDataRoot(), id, 'data.sqlite3'), true);
+  try {
+    return tables.map((table) => ({
+      table,
+      rows: db
+        .prepare('SELECT * FROM ' + q(physicalTable(db, document, table)) + ' ORDER BY rowid')
+        .all(),
+    }));
+  } finally {
+    db.close();
+  }
+}

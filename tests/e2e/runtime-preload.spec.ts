@@ -2,6 +2,7 @@ import { expect, test, type Page } from './support/runtime-test';
 import type { ApplicationState } from '@xtea/model';
 import { runtimePreloadFixture } from '../fixtures/runtime-preload';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 async function saveDefinition(page: Page, base: string, revision: number) {
   // A click only starts the PUT. Under parallel runtime work its response may
@@ -54,9 +55,9 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   await expect(preload).toContainText('メニュー権限は未対応');
   let active = await (await page.request.get(base + '/execute')).json();
   expect(active.session.attributes.PreloadEffect).toBeUndefined();
-  expect((await (await page.request.get(base + '/execute/LIST/records')).json()).records).toEqual(
-    [],
-  );
+  expect(
+    (await readRecords(page, base + '/execute/LIST/records', { settle: true })).records,
+  ).toEqual([]);
   await page.getByLabel('実行メニュー').selectOption('MAIN');
   await page
     .locator('.runner-layout .function-browser > button')
@@ -69,14 +70,14 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   await settled(page);
   active = await (await page.request.get(base + '/execute')).json();
   expect(active.session.attributes.PreloadEffect).toBe('first');
-  const rows = await (await page.request.get(base + '/execute/LIST/records')).json();
+  const rows = await readRecords(page, base + '/execute/LIST/records', { settle: true });
   expect(
     rows.records.map((record: { values: Record<string, string> }) => record.values['ROWS.ID']),
   ).toEqual(['first']);
   await reloadSettled(page);
   await expect(preload.locator('summary')).toHaveText('定義の事前準備: 3件');
   expect(
-    (await (await page.request.get(base + '/execute/LIST/records')).json()).records,
+    (await readRecords(page, base + '/execute/LIST/records', { settle: true })).records,
   ).toHaveLength(1);
 
   // Edit the prepared script via the canonical JSON Editor import, save and reload.
@@ -114,7 +115,7 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
     (await (await page.request.get(base + '/execute')).json()).session.attributes.PreloadEffect,
   ).toBe('second');
   expect(
-    (await (await page.request.get(base + '/execute/LIST/records')).json()).records,
+    (await readRecords(page, base + '/execute/LIST/records', { settle: true })).records,
   ).toHaveLength(2);
 
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();

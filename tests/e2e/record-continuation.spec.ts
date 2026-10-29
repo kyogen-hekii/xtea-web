@@ -12,6 +12,7 @@ import {
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
 import { reloadSettled, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('Editor persists composite detail numbering and browser copy/repeat leaves the source intact', async ({
   page,
@@ -77,7 +78,9 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
   await dialog.getByLabel('名称', { exact: true }).fill('連続した行');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await choice.getByRole('button', { name: '終了する', exact: true }).click();
-  const data = await (await page.request.get(base + '/execute/' + f.form.id + '/records')).json();
+  const data = await readRecords(page, base + '/execute/' + f.form.id + '/records', {
+    settle: true,
+  });
   expect(
     data.records.map((row: { values: Record<string, string> }) => [
       row.values[f.table.id + '.LINE'],
@@ -435,9 +438,9 @@ for (const afterInsert of [false, true]) {
         await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
         await expect(page.getByRole('status')).toContainText('登録処理は取り消されました。');
       }
-      const data = await (
-        await page.request.get(base + '/execute/' + f.form.id + '/records')
-      ).json();
+      const data = await readRecords(page, base + '/execute/' + f.form.id + '/records', {
+        settle: true,
+      });
       expect(data.records).toHaveLength(1);
       expect(data.records[0].values[f.table.id + '.LABEL']).toBe('保存する記録');
       expect(errors).toEqual([]);

@@ -6,6 +6,7 @@ import {
 } from '../fixtures/instance-state';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('dynamic script bindings and field identity survive input, child, reload and parent cancel', async ({
   page,
@@ -70,9 +71,9 @@ test('dynamic script bindings and field identity survive input, child, reload an
   const parent = page.getByRole('dialog', { name: '親のメモ' });
   await expect(parent.getByLabel('呼出の状態')).toHaveValue('dynamic / 11 / 1');
   await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  const records = await (
-    await page.request.get(base + '/execute/' + f.form.id + '/records')
-  ).json();
+  const records = await readRecords(page, base + '/execute/' + f.form.id + '/records', {
+    settle: true,
+  });
   expect(records.records[0].values[f.table.id + '.LABEL']).toBe('保存前');
 });
 

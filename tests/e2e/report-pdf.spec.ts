@@ -5,6 +5,7 @@ import { reportFixture } from '../fixtures/report-pdf';
 import { certificateReportFixture } from '../fixtures/certificate-report';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { readRecords } from './support/read-records';
 
 for (const prefix of ['Dispatch', 'Certificate']) {
   test(`${prefix}: common caller generates downloadable PDF from uncommitted record and references, including narrow browser`, async ({
@@ -61,9 +62,9 @@ for (const prefix of ['Dispatch', 'Certificate']) {
     } finally {
       await foreign.close();
     }
-    const rows = await (
-      await page.request.get(base + '/execute/' + prefix + '_List/records')
-    ).json();
+    const rows = await readRecords(page, base + '/execute/' + prefix + '_List/records', {
+      settle: true,
+    });
     expect(rows.records).toHaveLength(1);
     const missing = await (
       await page.request.post(base + '/execute/' + f.report.id + '/start', {
@@ -179,6 +180,6 @@ test('missing report fonts and unconnected graphics fail explicitly without outp
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('PDFフォント');
   await expect(page.getByRole('link', { name: 'PDFをダウンロード' })).toHaveCount(0);
-  const rows = await (await page.request.get(base + '/execute/Failure_List/records')).json();
+  const rows = await readRecords(page, base + '/execute/Failure_List/records', { settle: true });
   expect(rows.records).toEqual([]);
 });

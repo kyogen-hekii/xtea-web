@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { newDocument } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { businessSnapshot } from './support/business-snapshot';
+import { readRecords } from './support/read-records';
 import { test, expect } from './support/runtime-test';
 import { authoredCalendar, importedLoans, journeyApplication } from './support/o01-applications';
 import { chooseFiles, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
@@ -143,7 +144,7 @@ for (const imported of [false, true]) {
     await form.getByRole('button', { name: '保存する', exact: true }).click();
     await expect(form).toHaveCount(0);
     const records = async () =>
-      (await (await page.request.get(base + '/execute/' + formId + '/records')).json()).records;
+      (await readRecords(page, base + '/execute/' + formId + '/records', { settle: true })).records;
     const original = (await records())[0];
     expect(original.key).toEqual(imported ? { BORROWER: 'R-01', SEQ: '7' } : { DAY: '2028-02-29' });
     if (imported) {

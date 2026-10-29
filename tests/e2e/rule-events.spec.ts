@@ -12,6 +12,7 @@ import { recordExecutionFixture } from '../fixtures/record-execution';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('S02 review XF310: phase veto survives clearing; normal AS/AU retain detail bindings through CHECK, reload and save', async ({
   page,
@@ -250,12 +251,12 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
   await first.getByRole('button', { name: '行を削除', exact: true }).click();
   await page.getByRole('button', { name: '入力を確認', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'まだ保存していません' })).toBeVisible();
-  const storedRows = async () => {
-    // A refused read must fail with its reason, not as an undefined record list.
-    const response = await page.request.get(base + '/execute/EventOrderBrowser_TASK_EDIT/records');
-    expect(response.ok(), await response.text()).toBe(true);
-    return (await response.json()).records;
-  };
+  const storedRows = async () =>
+    (
+      await readRecords(page, base + '/execute/EventOrderBrowser_TASK_EDIT/records', {
+        settle: true,
+      })
+    ).records;
   await settled(page);
   expect(await storedRows()).toHaveLength(2); // CHECK never deletes.
   await reloadSettled(page);
@@ -348,14 +349,9 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
       })
     ).ok(),
   ).toBe(true);
-  const storedRows = async () => {
-    // A refused read must fail with its reason, not as an undefined record list.
-    const response = await page.request.get(
-      base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records',
-    );
-    expect(response.ok(), await response.text()).toBe(true);
-    return (await response.json()).records;
-  };
+  const storedRows = async (settle = false) =>
+    (await readRecords(page, base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records', { settle }))
+      .records;
   const baseline = await storedRows();
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(fn.id) }).click();
@@ -389,7 +385,7 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
   await expect(first.getByLabel('費用', { exact: true })).toHaveValue('7.00');
   // Current-row CHECK offers normalized scale; the staged new preview keeps its setter text.
   await expect(added.getByLabel('費用', { exact: true })).toHaveValue('7');
-  expect(await storedRows()).toEqual(baseline);
+  expect(await storedRows(true)).toEqual(baseline);
   await reloadSettled(page);
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue('changed');
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
@@ -398,7 +394,7 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
   expect(done.status, done.error).toBe('completed');
   // The completed run's follow-up requests settle before reading the stored rows.
   await settled(page);
-  const saved = await storedRows();
+  const saved = await storedRows(true);
   expect(saved).toHaveLength(2);
   expect(
     saved.map(
@@ -476,9 +472,9 @@ test('XF110 batch BC stage veto blocks CHECK/UPDATE after terminal clearing; cor
   await expect(dialog).not.toContainText('phase veto');
   await dialog.getByRole('button', { name: '更新', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const listed = await (
-    await page.request.get(base + '/execute/' + f.list.id + '/records?offset=0')
-  ).json();
+  const listed = await readRecords(page, base + '/execute/' + f.list.id + '/records?offset=0', {
+    settle: true,
+  });
   expect(
     listed.records.every(
       (row: { values: Record<string, string | null> }) =>

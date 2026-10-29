@@ -16,6 +16,7 @@ import { promptFixture } from '../fixtures/prompt';
 import { batchFixture } from '../fixtures/batch-list';
 import { ownerCollisionFixture } from '../fixtures/owner-collision';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 async function prepare(
   page: import('@playwright/test').Page,
@@ -859,6 +860,6 @@ test('record to script to InputDialog to list restores the same parent draft, an
   await expect(parent.getByLabel('作業名', { exact: true })).toHaveValue('A title');
   await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
   expect(
-    (await (await page.request.get(f.base + '/execute/Record_TASK_EDIT/records')).json()).total,
+    (await readRecords(page, f.base + '/execute/Record_TASK_EDIT/records', { settle: true })).total,
   ).toBe(0);
 });

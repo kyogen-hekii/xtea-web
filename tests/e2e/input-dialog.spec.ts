@@ -1,6 +1,7 @@
 import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from './support/runtime-test';
 import { prepareHeaderDetailInput } from './support/input390';
+import { readRecords } from './support/read-records';
 import { inputDialogFixture, inputDialogDecimalFallbackFixture } from '../fixtures/input-dialog';
 import { inputPromptFixture } from '../fixtures/prompt-exchange';
 import { inputDialogCallerFixture } from '../fixtures/input-dialog-callers';
@@ -260,8 +261,11 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         ).toBe(true);
     }
     const effects = async () =>
-      (await (await page.request.get(base + '/execute/' + f.effectsList.id + '/records')).json())
-        .records;
+      (
+        await readRecords(page, base + '/execute/' + f.effectsList.id + '/records', {
+          settle: true,
+        })
+      ).records;
     const business = async () =>
       kind === 'XF110'
         ? (

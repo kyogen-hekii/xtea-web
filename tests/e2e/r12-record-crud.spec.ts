@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { r12CrudFixture } from '../fixtures/r12-record-crud';
 import { reloadSettled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, query/edit, check, delete no/reload/yes', async ({
   page,
@@ -34,7 +35,8 @@ test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, quer
     ).ok(),
   ).toBe(true);
   const rows = async () =>
-    (await (await page.request.get(base + '/execute/' + f.form.id + '/records')).json()).records;
+    (await readRecords(page, base + '/execute/' + f.form.id + '/records', { settle: true }))
+      .records;
   const held = async () =>
     expect((await page.request.get(base + '/execute/' + f.form.id + '/records')).status()).toBe(
       409,

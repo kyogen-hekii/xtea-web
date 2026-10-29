@@ -7,6 +7,7 @@ import {
 } from '../fixtures/batch-grouping';
 import { newField } from '@xtea/model';
 import { reloadSettled, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
   test(
@@ -122,9 +123,9 @@ for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
       // contract. The integration gate adds grouped UPDATE/follow-up end-to-end assertions.
       await dialog.getByRole('button', { name: '閉じて戻る' }).click();
       await expect(dialog).toHaveCount(0);
-      const listed = await (
-        await page.request.get(base + '/execute/' + f.list.id + '/records?offset=0')
-      ).json();
+      const listed = await readRecords(page, base + '/execute/' + f.list.id + '/records?offset=0', {
+        settle: true,
+      });
       expect(
         listed.records.every(
           (row: { values: Record<string, string | null> }) =>
@@ -191,7 +192,7 @@ for (const followUp of [false, true])
     await settled(page);
     await expect(dialog.getByRole('status')).toContainText('全行');
     const listed = () =>
-      page.request.get(base + '/execute/' + f.list.id + '/records?offset=0').then((r) => r.json());
+      readRecords(page, base + '/execute/' + f.list.id + '/records?offset=0', { settle: true });
     // A suspended batch retains its shared transaction, so read storage after EXIT.
     await dialog.getByRole('button', { name: '閉じて戻る' }).click();
     await expect(dialog).toHaveCount(0);
@@ -232,9 +233,13 @@ for (const followUp of [false, true])
         .map((r: { values: Record<string, string | null> }) => r.values[f.table.id + '.BATCH_ID'])
         .sort(),
     ).toEqual(['100', '100', '101']);
-    const batches = await (
-      await page.request.get(base + '/execute/' + f.headerForm.id + '/records?offset=0')
-    ).json();
+    const batches = await readRecords(
+      page,
+      base + '/execute/' + f.headerForm.id + '/records?offset=0',
+      {
+        settle: true,
+      },
+    );
     expect(batches.total).toBe(2);
     expect(
       batches.records.every(
@@ -272,8 +277,8 @@ test('RV-R14-12: detail KeyFields do not hide independent batch choices; selecti
     })
   ).json();
   expect(seed.status, seed.error).toBe('completed');
-  const stored = async (fn: string) =>
-    (await (await page.request.get(base + '/execute/' + fn + '/records?offset=0')).json())
+  const stored = async (fn: string, settle = false) =>
+    (await readRecords(page, base + '/execute/' + fn + '/records?offset=0', { settle }))
       .records as { values: Record<string, string | null> }[];
   const before = await stored(f.list.id);
   expect(await stored(f.headerForm.id)).toEqual([]);
@@ -303,19 +308,19 @@ test('RV-R14-12: detail KeyFields do not hide independent batch choices; selecti
   await open();
   await dialog.getByRole('button', { name: '閉じて戻る' }).click();
   await expect(dialog).toHaveCount(0);
-  expect(await stored(f.list.id)).toEqual(before);
-  expect(await stored(f.headerForm.id)).toEqual([]);
+  expect(await stored(f.list.id, true)).toEqual(before);
+  expect(await stored(f.headerForm.id, true)).toEqual([]);
   await reloadSettled(page);
   await open();
   await dialog.getByRole('button', { name: '更新', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const batches = await stored(f.headerForm.id);
+  const batches = await stored(f.headerForm.id, true);
   expect(batches).toHaveLength(1);
   expect(batches[0]!.values).toMatchObject({
     [f.header.id + '.BID']: '100',
     [f.header.id + '.ALT']: 'B',
   });
-  const after = await stored(f.list.id);
+  const after = await stored(f.list.id, true);
   expect(after.map((row) => row.values[f.table.id + '.ALT'])).toEqual(
     before.map((row) => row.values[f.table.id + '.ALT']),
   );

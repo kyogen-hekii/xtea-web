@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 import { newField, newTable } from '@xtea/model';
 
 test('I04 real-applied calendar and system-variant controls read snapshots but cannot write them', async ({
@@ -188,9 +189,9 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Applied remote: snapshot row');
     await settled(page);
-    const rows = await (
-      await page.request.get(base + '/execute/' + f.document.id + '_List/records')
-    ).json();
+    const rows = await readRecords(page, base + '/execute/' + f.document.id + '_List/records', {
+      settle: true,
+    });
     expect(rows.records[0].values[f.table.id + '.NOTE']).toBe('snapshot row');
     const denied = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
       data: { definitionRevision: 1, values: { ID: '2', COUNT: '4', NOTE: 'denied' } },
@@ -218,9 +219,9 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
     const before = readFileSync(snapshot);
     expect(() => bind(bad)).toThrow();
     expect(readFileSync(snapshot)).toEqual(before);
-    const still = await (
-      await page.request.get(base + '/execute/' + f.document.id + '_List/records')
-    ).json();
+    const still = await readRecords(page, base + '/execute/' + f.document.id + '_List/records', {
+      settle: true,
+    });
     expect(still.records[0].values[f.table.id + '.NOTE']).toBe('snapshot row');
     const archive = await (await page.request.get(base + '/backup')).body();
     const upload = await (
@@ -245,11 +246,11 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
     });
     expect(restoredResponse.ok(), await restoredResponse.text()).toBe(true);
     const restored = (await restoredResponse.json()).project;
-    const restoredRows = await (
-      await page.request.get(
-        '/api/projects/' + restored.id + '/execute/' + f.document.id + '_List/records',
-      )
-    ).json();
+    const restoredRows = await readRecords(
+      page,
+      '/api/projects/' + restored.id + '/execute/' + f.document.id + '_List/records',
+      { settle: true },
+    );
     expect(restoredRows.records[0].values[f.table.id + '.NOTE']).toBe('snapshot row');
     expect(readFileSync(snapshot)).toEqual(before);
   } finally {

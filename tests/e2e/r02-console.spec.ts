@@ -1,6 +1,7 @@
 import { expect, test, type Page } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { focusOn, pressKey, reloadSettled, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 async function project(
   page: Page,
@@ -81,11 +82,11 @@ for (const [mode, configured] of [
     await expect(f.console.getByText('コンソールを終了しました。')).toBeVisible();
     const exited = await (await page.request.get(`${f.base}/execute/runs/${runId}`)).json();
     expect(exited.result.RETURN_CODE).toBe(mode === 'CONSOLE' ? '01' : '00');
-    const noRows = await (
-      await page.request.get(
-        `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-      )
-    ).json();
+    const noRows = await readRecords(
+      page,
+      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+      { settle: true },
+    );
     expect(noRows.records).toEqual([]);
     await f.console.getByRole('button', { name: '新しいコンソールを開く', exact: true }).click();
     await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
@@ -102,11 +103,11 @@ for (const [mode, configured] of [
     const done = await (await page.request.get(`${f.base}/execute/runs/${executedId}`)).json();
     expect(done.result.RETURN_CODE).toBe('00');
     expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
-    const rows = await (
-      await page.request.get(
-        `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-      )
-    ).json();
+    const rows = await readRecords(
+      page,
+      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+      { settle: true },
+    );
     expect(rows.records).toHaveLength(1);
   });
 }
@@ -547,11 +548,11 @@ test('R02 C4.2 partial: cancelWithMessage aborts the immediate tick and prevents
   );
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
   await expect(f.console.getByRole('alert')).toContainText('stop now');
-  const rows = await (
-    await page.request.get(
-      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-    )
-  ).json();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
   expect(rows.records).toEqual([]);
 });
 
@@ -570,11 +571,11 @@ test('R02 C4.3 partial: a thrown immediate tick records the error and retains a 
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
   await expect(f.console.getByRole('alert')).toContainText('visible tick error');
   await expect(f.console.getByRole('log')).toContainText('visible tick error');
-  const rows = await (
-    await page.request.get(
-      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-    )
-  ).json();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
   expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
 });
 
@@ -592,10 +593,10 @@ test('R02 C4.3/C5.3: an uncommitted tick is rolled back and its error stays visi
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
   await expect(f.console.getByRole('alert')).toContainText('未確定');
   await expect(f.console.getByRole('log')).toContainText('未確定');
-  const rows = await (
-    await page.request.get(
-      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-    )
-  ).json();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
   expect(rows.records).toEqual([]);
 });

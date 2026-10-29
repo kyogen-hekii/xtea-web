@@ -1,0 +1,668 @@
+[
+  {
+    "spec": "tests/e2e/aggregate-numbering-delete.spec.ts",
+    "line": 127,
+    "grepPrefix": "R22 Web composite-key",
+    "title": "R22 Web composite-key invoices: author/save/reload numbering, CHECK, save and header confirmation/cancel/delete"
+  },
+  {
+    "spec": "tests/e2e/application-apply.spec.ts",
+    "line": 393,
+    "grepPrefix": "review: invalid",
+    "title": "review: invalid first publication stays inactive; additive and metadata-only widening preserve external CHECK and working audit"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 53,
+    "grepPrefix": "XF290 header Maps instance/zero",
+    "title": "XF290 header Maps instance/zero preserve nested continuation, reload/replay and output/transaction contracts"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 53,
+    "grepPrefix": "XF290 header Maps instance/error",
+    "title": "XF290 header Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 254,
+    "grepPrefix": "XF290 nested failed report instance",
+    "title": "XF290 nested failed report instance returns a live99 Map and continues after browser reload/replay"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 628,
+    "grepPrefix": "header DELETE instance/zero",
+    "title": "header DELETE instance/zero retains live Maps through BD/child/AD browser reloads and replay"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 962,
+    "grepPrefix": "live Map state survives",
+    "title": "live Map state survives header ADD, reload and reply replay without changing parent data"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1057,
+    "grepPrefix": "XF200 CALL copies",
+    "title": "XF200 CALL copies arguments, preserves explicit empty message, rereads child writes and rolls them back on close"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1130,
+    "grepPrefix": "RV-01 XF100 malformed",
+    "title": "RV-01 XF100 malformed close rolls back parent/read writes after reload and reply replay"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1195,
+    "grepPrefix": "XF110 retained nested",
+    "title": "XF110 retained nested Map return survives reload/close/replay with numeric zero and parent state"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1195,
+    "grepPrefix": "XF310 retained nested",
+    "title": "XF310 retained nested Map return survives reload/close/replay with numeric zero and parent state"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1279,
+    "grepPrefix": "retained XF310 CALL_TO_ADD 00",
+    "title": "retained XF310 CALL_TO_ADD 00 maps only declared arguments/returns and keeps parent after reload/replay"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1369,
+    "grepPrefix": "RV-04/05 SubList zero",
+    "title": "RV-04/05 SubList zero cancellation after reload preserves code and conditional parent checkpoint"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1369,
+    "grepPrefix": "RV-04/05 SubList 99",
+    "title": "RV-04/05 SubList 99 cancellation after reload preserves code and conditional parent checkpoint"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1469,
+    "grepPrefix": "RV-07 main API-time Map mutation and keep",
+    "title": "RV-07 main API-time Map mutation and keep final code survive reload/replay"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1594,
+    "grepPrefix": "RV-06 XF200 diagnostic stays separate from absent",
+    "title": "RV-06 XF200 diagnostic stays separate from absent return message across rule wait/reload/replay"
+  },
+  {
+    "spec": "tests/e2e/batch-grouping.spec.ts",
+    "line": 13,
+    "grepPrefix": "BatchGroupsBrowser:",
+    "title": "BatchGroupsBrowser: batch definition authoring, composite initialization, inputs/follow-up restore and child prompt waits"
+  },
+  {
+    "spec": "tests/e2e/batch-grouping.spec.ts",
+    "line": 139,
+    "grepPrefix": "integrated grouped",
+    "title": "integrated grouped UPDATE: generated records and actual follow-up off"
+  },
+  {
+    "spec": "tests/e2e/batch-grouping.spec.ts",
+    "line": 139,
+    "grepPrefix": "integrated grouped",
+    "title": "integrated grouped UPDATE: generated records and actual follow-up waits/reload"
+  },
+  {
+    "spec": "tests/e2e/batch-grouping.spec.ts",
+    "line": 252,
+    "grepPrefix": "RV-R14-12: detail",
+    "title": "RV-R14-12: detail KeyFields do not hide independent batch choices; selection/reload/cancel and UPDATE preserve the right keys"
+  },
+  {
+    "spec": "tests/e2e/buttons.spec.ts",
+    "line": 6,
+    "grepPrefix": "numbered buttons",
+    "title": "numbered buttons survive editor save and reload; restrictions follow number through copy and slot changes"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 490,
+    "grepPrefix": "ordinary record button CALL",
+    "title": "ordinary record button CALL suspends input and grandchild, reloads, and retains draft, mode and VM without replay"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 533,
+    "grepPrefix": "ordinary child save",
+    "title": "ordinary child save and explicit commit survive parent cancel; 99 and exceptions discard only uncommitted work"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 620,
+    "grepPrefix": "ordinary XF100 read rules use the same retained stack",
+    "title": "ordinary XF100 read rules use the same retained stack, with input/child recovery and page recovery"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 741,
+    "grepPrefix": "ordinary XF310 CALL_TO_ADD MENU/00",
+    "title": "ordinary XF310 CALL_TO_ADD MENU/00 closes after any mapped BC wait and preserves child commits"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 782,
+    "grepPrefix": "ordinary XF310 CALL_TO_ADD restores",
+    "title": "ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and explicit child commit survives parent stop"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 1357,
+    "grepPrefix": "RV-04: ordinary XF310 row-input",
+    "title": "RV-04: ordinary XF310 row-input cancellation after browser reload closes the owner, preserving the saved child"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 33,
+    "grepPrefix": "checklist restores",
+    "title": "checklist restores initial choices after reload, keeps filtered choices and saves once"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 105,
+    "grepPrefix": "checklist resumes",
+    "title": "checklist resumes the retained XF100 field owner after reload"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 105,
+    "grepPrefix": "checklist resumes",
+    "title": "checklist resumes the retained XF200 field owner after reload"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 549,
+    "grepPrefix": "XF110 common owner",
+    "title": "XF110 common owner checklist before/after atomic writes restores choices, CHECK draft and saves once"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 549,
+    "grepPrefix": "XF310 common owner",
+    "title": "XF310 common owner checklist before/after atomic writes restores choices, CHECK draft and saves once"
+  },
+  {
+    "spec": "tests/e2e/concurrency-recovery.spec.ts",
+    "line": 64,
+    "grepPrefix": "same-cookie and",
+    "title": "same-cookie and copied tabs cannot adopt another live owner; reload recovers without replaying commits"
+  },
+  {
+    "spec": "tests/e2e/execution.spec.ts",
+    "line": 6,
+    "grepPrefix": "launcher resumes",
+    "title": "launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once"
+  },
+  {
+    "spec": "tests/e2e/execution.spec.ts",
+    "line": 82,
+    "grepPrefix": "a script opens a",
+    "title": "a script opens a searchable function, resumes from the selected row and updates two tables"
+  },
+  {
+    "spec": "tests/e2e/execution.spec.ts",
+    "line": 139,
+    "grepPrefix": "cancelling a launcher",
+    "title": "cancelling a launcher dialog leaves its provisional records unpublished"
+  },
+  {
+    "spec": "tests/e2e/field-options.spec.ts",
+    "line": 6,
+    "grepPrefix": "designers set code",
+    "title": "designers set code and fixed choices; forms store codes, exact decimals and empty false while filters show names"
+  },
+  {
+    "spec": "tests/e2e/field-values.spec.ts",
+    "line": 16,
+    "grepPrefix": "RV-S03-B2 sorted",
+    "title": "RV-S03-B2 sorted buffer null: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites"
+  },
+  {
+    "spec": "tests/e2e/field-values.spec.ts",
+    "line": 16,
+    "grepPrefix": "RV-S03-B2 sorted",
+    "title": "RV-S03-B2 sorted buffer values: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites"
+  },
+  {
+    "spec": "tests/e2e/field-values.spec.ts",
+    "line": 81,
+    "grepPrefix": "XF390 typed NULL/current-old",
+    "title": "XF390 typed NULL/current-old fields and independent sorted blocks survive header, detail and child browser restoration into real PDF"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 236,
+    "grepPrefix": "XF000: atomic InputDialog",
+    "title": "XF000: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 236,
+    "grepPrefix": "XF110: atomic InputDialog",
+    "title": "XF110: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 236,
+    "grepPrefix": "XF310: atomic InputDialog",
+    "title": "XF310: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore"
+  },
+  {
+    "spec": "tests/e2e/instance-state.spec.ts",
+    "line": 11,
+    "grepPrefix": "dynamic script bindings",
+    "title": "dynamic script bindings and field identity survive input, child, reload and parent cancel"
+  },
+  {
+    "spec": "tests/e2e/keyboard-controls.spec.ts",
+    "line": 52,
+    "grepPrefix": "XF200 exact definition",
+    "title": "XF200 exact definition keys, disabled operations, modifier/repeat/IME guards, check and reload focus"
+  },
+  {
+    "spec": "tests/e2e/keyboard-controls.spec.ts",
+    "line": 505,
+    "grepPrefix": "R22 ordinary composite-key:",
+    "title": "R22 ordinary composite-key: DELETE aliases, dynamic guards, numbering waits and focus"
+  },
+  {
+    "spec": "tests/e2e/keyboard-controls.spec.ts",
+    "line": 505,
+    "grepPrefix": "R22 nested date-key:",
+    "title": "R22 nested date-key: DELETE aliases, dynamic guards, numbering waits and focus"
+  },
+  {
+    "spec": "tests/e2e/multi-row.spec.ts",
+    "line": 9,
+    "grepPrefix": "a Web-created record",
+    "title": "a Web-created record prompt closes RETURN_ROWS to its caller without exchanging code-10 columns"
+  },
+  {
+    "spec": "tests/e2e/multi-row.spec.ts",
+    "line": 95,
+    "grepPrefix": "XF100 filter exchanges",
+    "title": "XF100 filter exchanges code 10 immediately; aggregate field prompt preserves its draft"
+  },
+  {
+    "spec": "tests/e2e/o01-generic-execution.spec.ts",
+    "line": 17,
+    "grepPrefix": "O01 authored single-key",
+    "title": "O01 authored single-key calendar: shared edit/validate/save/reload/apply/execute with rejection, cancel and conflicts"
+  },
+  {
+    "spec": "tests/e2e/o01-generic-execution.spec.ts",
+    "line": 17,
+    "grepPrefix": "O01 imported composite",
+    "title": "O01 imported composite loans: shared edit/validate/save/reload/apply/execute with rejection, cancel and conflicts"
+  },
+  {
+    "spec": "tests/e2e/o08-accessibility.spec.ts",
+    "line": 133,
+    "grepPrefix": "O08 1440: XF100",
+    "title": "O08 1440: XF100 paginated long rows and XF200 primary edit/save"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 39,
+    "grepPrefix": "ordered duplicate options, keyboard, width, reload, repeated request and cancel: BrowserOptions",
+    "title": "ordered duplicate options, keyboard, width, reload, repeated request and cancel: BrowserOptions"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 161,
+    "grepPrefix": "mouse choice and",
+    "title": "mouse choice and cancel button return numeric values; leaving the run discards provisional writes"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 219,
+    "grepPrefix": "resumed XF110 ordinary options: check",
+    "title": "resumed XF110 ordinary options: check"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 219,
+    "grepPrefix": "resumed XF310 ordinary options: save",
+    "title": "resumed XF310 ordinary options: save"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 219,
+    "grepPrefix": "resumed XF110 atomic/common child options: save",
+    "title": "resumed XF110 atomic/common child options: save"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 219,
+    "grepPrefix": "resumed XF310 atomic/common child options: cancel",
+    "title": "resumed XF310 atomic/common child options: cancel"
+  },
+  {
+    "spec": "tests/e2e/project-assets-report.spec.ts",
+    "line": 110,
+    "grepPrefix": "I07 XF390 consumer",
+    "title": "I07 XF390 consumer rejects missing/foreign assets and unsafe paths without PDF or caller commit"
+  },
+  {
+    "spec": "tests/e2e/prompt-exchange.spec.ts",
+    "line": 796,
+    "grepPrefix": "record to script",
+    "title": "record to script to InputDialog to list restores the same parent draft, and a prompt exception remains recoverable"
+  },
+  {
+    "spec": "tests/e2e/r02-console.spec.ts",
+    "line": 54,
+    "grepPrefix": "R02 C2.2/C2.3/C2.23:",
+    "title": "R02 C2.2/C2.3/C2.23: CONSOLE menu waits for Start and handles pre-start Exit"
+  },
+  {
+    "spec": "tests/e2e/r02-console.spec.ts",
+    "line": 54,
+    "grepPrefix": "R02 C2.2/C2.3/C2.23:",
+    "title": "R02 C2.2/C2.3/C2.23: CONSOLE configured waits for Start and handles pre-start Exit"
+  },
+  {
+    "spec": "tests/e2e/r02-console.spec.ts",
+    "line": 54,
+    "grepPrefix": "R02 C2.2/C2.3/C2.23:",
+    "title": "R02 C2.2/C2.3/C2.23: NOW configured waits for Start and handles pre-start Exit"
+  },
+  {
+    "spec": "tests/e2e/r02-console.spec.ts",
+    "line": 537,
+    "grepPrefix": "R02 C4.2 partial:",
+    "title": "R02 C4.2 partial: cancelWithMessage aborts the immediate tick and prevents the following commit"
+  },
+  {
+    "spec": "tests/e2e/r02-console.spec.ts",
+    "line": 559,
+    "grepPrefix": "R02 C4.3 partial:",
+    "title": "R02 C4.3 partial: a thrown immediate tick records the error and retains a committed prefix"
+  },
+  {
+    "spec": "tests/e2e/r02-console.spec.ts",
+    "line": 582,
+    "grepPrefix": "R02 C4.3/C5.3: an",
+    "title": "R02 C4.3/C5.3: an uncommitted tick is rolled back and its error stays visible"
+  },
+  {
+    "spec": "tests/e2e/r12-record-crud.spec.ts",
+    "line": 6,
+    "grepPrefix": "R12 retained browser",
+    "title": "R12 retained browser CRUD: add/cancel, correct rule and scale errors, query/edit, check, delete no/reload/yes"
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 627,
+    "grepPrefix": "FOR BIT DATA Base64",
+    "title": "FOR BIT DATA Base64 inputs remain editable and use shared validation before byte-exact save"
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 846,
+    "grepPrefix": "R13 shared numbering:",
+    "title": "R13 shared numbering: XF200 COPY and repeated ADD retain tab scalar drafts through protected edits, error-tab validation, check and reload"
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 1575,
+    "grepPrefix": "native imported",
+    "title": "native imported tab fields and unknown attributes survive editor changes, persistence and the same record UI"
+  },
+  {
+    "spec": "tests/e2e/read-records.spec.ts",
+    "line": 11,
+    "grepPrefix": "records reads support",
+    "title": "records reads support API-only contexts and report the response text on failure"
+  },
+  {
+    "spec": "tests/e2e/read-records.spec.ts",
+    "line": 25,
+    "grepPrefix": "settled records",
+    "title": "settled records reads wait for published page activity and preserve headers"
+  },
+  {
+    "spec": "tests/e2e/record-continuation.spec.ts",
+    "line": 17,
+    "grepPrefix": "Editor persists",
+    "title": "Editor persists composite detail numbering and browser copy/repeat leaves the source intact"
+  },
+  {
+    "spec": "tests/e2e/record-continuation.spec.ts",
+    "line": 346,
+    "grepPrefix": "continuous registration",
+    "title": "continuous registration survives reload and preserves the saved row when the next input is cancelled"
+  },
+  {
+    "spec": "tests/e2e/record-continuation.spec.ts",
+    "line": 346,
+    "grepPrefix": "insertion opens",
+    "title": "insertion opens the configured child after commit, then returns to the list"
+  },
+  {
+    "spec": "tests/e2e/record-prompt.spec.ts",
+    "line": 7,
+    "grepPrefix": "ordinary forms resume",
+    "title": "ordinary forms resume a prompt after reload, retain exact draft values and return to the filtered list"
+  },
+  {
+    "spec": "tests/e2e/record-rule-call.spec.ts",
+    "line": 6,
+    "grepPrefix": "a form rule waits",
+    "title": "a form rule waits for input and a child screen, survives reload and resumes the parent once"
+  },
+  {
+    "spec": "tests/e2e/report-field-values.spec.ts",
+    "line": 9,
+    "grepPrefix": "RV-S03-05–08: internal",
+    "title": "RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survive reload into PDF while DB text stays raw"
+  },
+  {
+    "spec": "tests/e2e/report-field-values.spec.ts",
+    "line": 69,
+    "grepPrefix": "RV-S03-02: a declared",
+    "title": "RV-S03-02: a declared active-reference numeric NULL fails without a PDF or caller writes"
+  },
+  {
+    "spec": "tests/e2e/report-field-values.spec.ts",
+    "line": 113,
+    "grepPrefix": "RV-INT-01 XF290",
+    "title": "RV-INT-01 XF290 typed physical/reference: existing key getter with unused primary NULL succeeds through reload, input and child waits into actual PDF"
+  },
+  {
+    "spec": "tests/e2e/report-field-values.spec.ts",
+    "line": 113,
+    "grepPrefix": "RV-INT-01 XF290",
+    "title": "RV-INT-01 XF290 renamed missing-reference: existing key getter with unused primary NULL succeeds through reload, input and child waits into actual PDF"
+  },
+  {
+    "spec": "tests/e2e/report-graphics.spec.ts",
+    "line": 175,
+    "grepPrefix": "missing/foreign",
+    "title": "missing/foreign assets and malformed barcode never deliver a PDF or commit the caller"
+  },
+  {
+    "spec": "tests/e2e/report-pdf.spec.ts",
+    "line": 11,
+    "grepPrefix": "Dispatch: common",
+    "title": "Dispatch: common caller generates downloadable PDF from uncommitted record and references, including narrow browser"
+  },
+  {
+    "spec": "tests/e2e/report-pdf.spec.ts",
+    "line": 164,
+    "grepPrefix": "missing report fonts",
+    "title": "missing report fonts and unconnected graphics fail explicitly without output or committed caller rows"
+  },
+  {
+    "spec": "tests/e2e/return-routing.spec.ts",
+    "line": 8,
+    "grepPrefix": "nested selection returns",
+    "title": "nested selection returns to menu after reload; NULL is a distinct action"
+  },
+  {
+    "spec": "tests/e2e/return-routing.spec.ts",
+    "line": 8,
+    "grepPrefix": "nested selection returns",
+    "title": "nested selection returns to root after reload; NULL is a distinct action"
+  },
+  {
+    "spec": "tests/e2e/return-routing.spec.ts",
+    "line": 71,
+    "grepPrefix": "a form launched",
+    "title": "a form launched from the ordinary list returns to MENU only after it closes"
+  },
+  {
+    "spec": "tests/e2e/rule-events.spec.ts",
+    "line": 140,
+    "grepPrefix": "S02 review-2 XF310:",
+    "title": "S02 review-2 XF310: computed display order preserves initial AS read tail; BD temporary reference miss permits CHECK/save"
+  },
+  {
+    "spec": "tests/e2e/rule-events.spec.ts",
+    "line": 275,
+    "grepPrefix": "S02-B34-RV02 XF310:",
+    "title": "S02-B34-RV02 XF310: BU and previewed BC initialize optional references before CHECK/save, not stale calculations"
+  },
+  {
+    "spec": "tests/e2e/rule-events.spec.ts",
+    "line": 406,
+    "grepPrefix": "XF110 batch BC stage",
+    "title": "XF110 batch BC stage veto blocks CHECK/UPDATE after terminal clearing; correction survives reload and saves"
+  },
+  {
+    "spec": "tests/e2e/runtime-preload.spec.ts",
+    "line": 24,
+    "grepPrefix": "E05 C7–C12 menu",
+    "title": "E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launch/child, draft/reload/apply and SKIP_PRELOAD stay compatible"
+  },
+  {
+    "spec": "tests/e2e/runtime-session-cleanup.spec.ts",
+    "line": 76,
+    "grepPrefix": "test-owned API and",
+    "title": "test-owned API and browser sessions deliberately outlive the body, with an uncommitted waiting invocation"
+  },
+  {
+    "spec": "tests/e2e/runtime-session-cleanup.spec.ts",
+    "line": 157,
+    "grepPrefix": "the next test sees",
+    "title": "the next test sees cancelled work, rolled-back rows and fresh identities for all previous owners"
+  },
+  {
+    "spec": "tests/e2e/runtime-session-cleanup.spec.ts",
+    "line": 247,
+    "grepPrefix": "a routed start whose",
+    "title": "a routed start whose waiting reply is lost cancels and rolls back pending SQL (prior session: false)"
+  },
+  {
+    "spec": "tests/e2e/runtime-session-cleanup.spec.ts",
+    "line": 247,
+    "grepPrefix": "a routed start whose",
+    "title": "a routed start whose waiting reply is lost cancels and rolls back pending SQL (prior session: true)"
+  },
+  {
+    "spec": "tests/e2e/runtime-session-cleanup.spec.ts",
+    "line": 338,
+    "grepPrefix": "closed page during",
+    "title": "closed page during pending header observation still recovers the exact waiting owner and rolls back"
+  },
+  {
+    "spec": "tests/e2e/runtime-session-cleanup.spec.ts",
+    "line": 338,
+    "grepPrefix": "closed context during",
+    "title": "closed context during pending header observation still recovers the exact waiting owner and rolls back"
+  },
+  {
+    "spec": "tests/e2e/subdb-apply.spec.ts",
+    "line": 105,
+    "grepPrefix": "I04 applies a real",
+    "title": "I04 applies a real sub-DB definition, rejects incompatible schema and rebinding, and restores a working backup"
+  },
+  {
+    "spec": "tests/e2e/table-evaluator.spec.ts",
+    "line": 13,
+    "grepPrefix": "I04 Evaluator reads",
+    "title": "I04 Evaluator reads a remote primary across a retained wait and cancels only the main transaction"
+  },
+  {
+    "spec": "tests/e2e/table-evaluator.spec.ts",
+    "line": 223,
+    "grepPrefix": "Evaluator rule suspends into child VM after reload: save",
+    "title": "Evaluator rule suspends into child VM after reload: save"
+  },
+  {
+    "spec": "tests/e2e/table-evaluator.spec.ts",
+    "line": 223,
+    "grepPrefix": "Evaluator rule suspends into child VM after reload: lateFailure",
+    "title": "Evaluator rule suspends into child VM after reload: lateFailure"
+  },
+  {
+    "spec": "tests/e2e/workspace-files.spec.ts",
+    "line": 49,
+    "grepPrefix": "workspace chooser overloads, nested VM, reload, replay and byte effects (Web-created)",
+    "title": "workspace chooser overloads, nested VM, reload, replay and byte effects (Web-created)"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 53,
+    "grepPrefix": "XF390-modern detail Maps instance/zero preserve",
+    "title": "XF390-modern detail Maps instance/zero preserve nested continuation, reload/replay and output/transaction contracts"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 53,
+    "grepPrefix": "XF390-legacy header Maps session/error",
+    "title": "XF390-legacy header Maps session/error preserve nested continuation, reload/replay and output/transaction contracts"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 53,
+    "grepPrefix": "XF390-legacy detail Maps session/zero preserve",
+    "title": "XF390-legacy detail Maps session/zero preserve nested continuation, reload/replay and output/transaction contracts"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 254,
+    "grepPrefix": "XF390-legacy nested failed report session",
+    "title": "XF390-legacy nested failed report session returns a live99 Map and continues after browser reload/replay"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 1594,
+    "grepPrefix": "RV-06 XF200 diagnostic stays separate from text",
+    "title": "RV-06 XF200 diagnostic stays separate from text return message across rule wait/reload/replay"
+  },
+  {
+    "spec": "tests/e2e/read-records.spec.ts",
+    "line": 54,
+    "grepPrefix": "committed rows resolve named tables in rowid order",
+    "title": "committed rows resolve named tables in rowid order without audit, versions or pending writes"
+  },
+  {
+    "spec": "tests/e2e/header-detail.spec.ts",
+    "line": 7,
+    "grepPrefix": "batch editor saves header/detail changes atomically",
+    "title": "batch editor saves header/detail changes atomically and retains every input on a concurrent child edit"
+  },
+  {
+    "spec": "tests/e2e/header-detail.spec.ts",
+    "line": 265,
+    "grepPrefix": "common child XF310 shows later-rule failure",
+    "title": "common child XF310 shows later-rule failure, retains drafts across browser restoration, CHECKs and retries an atomic removal/update"
+  },
+  {
+    "spec": "tests/e2e/o01-generic-execution.spec.ts",
+    "line": 206,
+    "grepPrefix": "O01 authored workshop:",
+    "title": "O01 authored workshop: numbered registration → batch/header-detail/call → PDF/Excel → whole restore"
+  }
+]

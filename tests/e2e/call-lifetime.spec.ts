@@ -3,6 +3,7 @@ import { test, expect, type Page } from './support/runtime-test';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { delayNextReportBootstrap, reloadReportWait } from './support/report-lifetime';
+import { readRecords } from './support/read-records';
 import type { TransactionReportKind } from '../fixtures/report-transactions';
 import type { ExecutionState } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -478,9 +479,9 @@ async function setup(
     ).toBeVisible();
   };
   const rows = async () => {
-    const data = await (
-      await page.request.get(base + '/execute/' + f.child.id + '/records')
-    ).json();
+    const data = await readRecords(page, base + '/execute/' + f.child.id + '/records', {
+      settle: true,
+    });
     return data.records.map((row: { key: { ID: string } }) => row.key.ID).sort();
   };
   return { f, base, open, rows };
@@ -554,9 +555,9 @@ test('ordinary child save and explicit commit survive parent cancel; 99 and exce
     await expect(parent).toBeHidden();
   }
   expect(await rows()).toEqual(['before-committed-error', 'before-normal', 'durable-child']);
-  const records = await (
-    await page.request.get(base + '/execute/' + f.form.id + '/records')
-  ).json();
+  const records = await readRecords(page, base + '/execute/' + f.form.id + '/records', {
+    settle: true,
+  });
   expect(records.records[0].values[f.table.id + '.LABEL']).toBe('保存前');
 });
 
@@ -772,9 +773,9 @@ for (const code of ['00', '99', 'missing'])
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('status')).toHaveText('更新処理は取り消されました。');
     expect(await logs()).toEqual(['before']);
-    const records = await (
-      await page.request.get(base + '/execute/' + f.header.id + '_CRUD/records')
-    ).json();
+    const records = await readRecords(page, base + '/execute/' + f.header.id + '_CRUD/records', {
+      settle: true,
+    });
     expect(records.records[0].values[f.header.id + '.TITLE']).toBe('before');
   });
 
@@ -824,9 +825,9 @@ test('ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and
   expect((await (await stopped).json()).status).toBe('cancelled');
   await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
   expect(await logs()).toEqual(['before']);
-  const records = await (
-    await page.request.get(base + '/execute/' + f.header.id + '_CRUD/records')
-  ).json();
+  const records = await readRecords(page, base + '/execute/' + f.header.id + '_CRUD/records', {
+    settle: true,
+  });
   expect(records.records[0].values[f.header.id + '.TITLE']).toBe('before');
 });
 
@@ -1400,13 +1401,13 @@ for (const path of ['row-input', 'row-call', 'reload'] as const)
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '見出しを開く', exact: true })).toBeVisible();
     expect(await logs()).toEqual(['durable']);
-    const headers = await (
-      await page.request.get(base + '/execute/' + f.header.id + '_CRUD/records')
-    ).json();
+    const headers = await readRecords(page, base + '/execute/' + f.header.id + '_CRUD/records', {
+      settle: true,
+    });
     expect(headers.records[0].values[f.header.id + '.TITLE']).toBe('before');
-    const details = await (
-      await page.request.get(base + '/execute/' + f.detail.id + '_CRUD/records')
-    ).json();
+    const details = await readRecords(page, base + '/execute/' + f.detail.id + '_CRUD/records', {
+      settle: true,
+    });
     expect(details.records).toEqual([]);
     const reopened = page.waitForResponse(
       (response) =>

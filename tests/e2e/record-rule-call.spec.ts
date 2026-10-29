@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
 import { reloadHeld, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('a form rule waits for input and a child screen, survives reload and resumes the parent once', async ({
   page,
@@ -82,11 +83,13 @@ test('a form rule waits for input and a child screen, survives reload and resume
   await parent.getByRole('button', { name: '保存する', exact: true }).click();
   await settled(page);
   await expect(page.getByRole('status')).toContainText('データは正常に更新されました。');
-  const records = await (
-    await page.request.get(base + '/execute/' + f.form.id + '/records')
-  ).json();
+  const records = await readRecords(page, base + '/execute/' + f.form.id + '/records', {
+    settle: true,
+  });
   expect(records.records[0].values[f.table.id + '.LABEL']).toBe('子から戻って保存');
-  const log = await (await page.request.get(base + '/execute/' + f.child.id + '/records')).json();
+  const log = await readRecords(page, base + '/execute/' + f.child.id + '/records', {
+    settle: true,
+  });
   expect(log.records.map((r: { key: { ID: string } }) => r.key.ID).sort()).toEqual([
     'AFTER',
     'BEFORE',

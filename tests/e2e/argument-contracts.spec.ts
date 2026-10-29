@@ -23,7 +23,9 @@ import {
   configureReportDetailArguments,
 } from '../fixtures/report-arguments';
 import { transactionReportKinds } from '../fixtures/report-transactions';
-import { reloadSettled, startAndSettle } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
+import { committedRows } from './support/business-snapshot';
 
 for (const kind of transactionReportKinds) {
   for (const placement of kind === 'XF290' ? ['header'] : ['header', 'detail'])
@@ -92,9 +94,10 @@ for (const kind of transactionReportKinds) {
                 })
               ).ok(),
             ).toBe(true);
-          const rowsUrl = base + '/execute/' + f.prefix + '_Edit/records';
+          const rows = () => committedRows(project.id, f.document.id, [f.table.id]);
           const notesUrl = base + '/execute/' + f.prefix + '_PartyEdit/records';
-          const before = (await (await page.request.get(rowsUrl)).json()).records;
+          const before = rows();
+          expect(before[0]!.rows).toHaveLength(1);
           const sessionBefore = (await (await page.request.get(base + '/execute')).json()).session
             .attributes;
           let state = await (
@@ -234,15 +237,17 @@ for (const kind of transactionReportKinds) {
             expect(state.outputs ?? []).toEqual([]);
           }
           const committed = success && outcome !== 'string99';
-          expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before);
-          expect((await (await page.request.get(notesUrl)).json()).records).toHaveLength(
+          await settled(page);
+          expect(rows()).toEqual(before);
+          expect((await readRecords(page, notesUrl, { settle: true })).records).toHaveLength(
             committed ? 1 : 0,
           );
           expect(
             (await (await page.request.get(base + '/execute')).json()).session.attributes,
           ).toEqual(committed ? { ...sessionBefore, reportMap: 'pending' } : sessionBefore);
           await reloadSettled(page);
-          expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before);
+          await settled(page);
+          expect(rows()).toEqual(before);
         });
 
   for (const invocation of ['instance', 'session'] as const)
@@ -279,8 +284,9 @@ for (const kind of transactionReportKinds) {
           })
         ).ok(),
       ).toBe(true);
-      const rowsUrl = base + '/execute/' + f.prefix + '_Edit/records';
-      const before = (await (await page.request.get(rowsUrl)).json()).records;
+      const rows = () => committedRows(project.id, f.document.id, [f.table.id]);
+      const before = rows();
+      expect(before[0]!.rows).toHaveLength(1);
       let state = await (
         await page.request.post(base + '/execute/' + f.report.id + '/start', {
           data: {
@@ -321,9 +327,12 @@ for (const kind of transactionReportKinds) {
       expect(state.result.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
       expect(state.commits).toBe(1);
       expect(state.outputs).toHaveLength(1);
-      expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before);
+      await settled(page);
+      expect(rows()).toEqual(before);
       const notes = (
-        await (await page.request.get(base + '/execute/' + f.prefix + '_PartyEdit/records')).json()
+        await readRecords(page, base + '/execute/' + f.prefix + '_PartyEdit/records', {
+          settle: true,
+        })
       ).records;
       expect(notes).toHaveLength(1);
       expect(notes[0].values[f.lookup.id + '.CODE']).toBe('AFTER');
@@ -668,7 +677,7 @@ for (const invocation of ['instance', 'session'] as const)
           ).json(),
         ).toEqual(state);
       }
-      const after = await (await page.request.get(rowsUrl)).json();
+      const after = await readRecords(page, rowsUrl, { settle: true });
       const terminalSuccess = [
         'lateKeys',
         'late99',
@@ -737,7 +746,7 @@ for (const invocation of ['instance', 'session'] as const)
         (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
       ).toEqual(terminalSuccess ? { ...sessionBefore, DELETE_PENDING: 'pending' } : sessionBefore);
       await reloadSettled(page);
-      expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(after.records);
+      expect((await readRecords(page, rowsUrl, { settle: true })).records).toEqual(after.records);
     });
 
 for (const invocation of ['instance', 'session'] as const)
@@ -990,7 +999,9 @@ test('live Map state survives header ADD, reload and reply replay without changi
     data: reply.request().postDataJSON(),
   });
   expect(await replay.json()).toEqual(state);
-  const rows = await (await page.request.get(f.base + '/execute/' + f.list.id + '/records')).json();
+  const rows = await readRecords(page, f.base + '/execute/' + f.list.id + '/records', {
+    settle: true,
+  });
   expect(rows.records).toHaveLength(1);
   expect(rows.records[0].values[f.table.id + '.TITLE']).toBe('parent');
   expect(errors).toEqual([]);
@@ -1109,7 +1120,9 @@ test('XF200 CALL copies arguments, preserves explicit empty message, rereads chi
     RETURN_CODE: '20',
   });
   expect(state.commits).toBe(0);
-  const rows = await (await page.request.get(f.base + '/execute/' + f.list.id + '/records')).json();
+  const rows = await readRecords(page, f.base + '/execute/' + f.list.id + '/records', {
+    settle: true,
+  });
   expect(rows.records[0].values[f.table.id + '.TITLE']).toBe('parent');
 });
 
@@ -1138,7 +1151,7 @@ for (const type of ['XF100', 'XF300'] as const)
     // read-rule screen (which would itself execute another write on a normal records GET).
     // The same table's XF200 list API is a rule-free reader.
     const durableUrl = f.base + '/execute/' + f.edit.id + '/records';
-    const before = await (await page.request.get(durableUrl)).json();
+    const before = await readRecords(page, durableUrl);
     expect(before.records).toHaveLength(1);
     const beforeSession = (await (await page.request.get(f.base + '/execute')).json()).session
       .attributes;
@@ -1171,7 +1184,7 @@ for (const type of ['XF100', 'XF300'] as const)
       data: response.request().postDataJSON(),
     });
     expect(await replay.json()).toEqual(state);
-    const after = await (await page.request.get(durableUrl)).json();
+    const after = await readRecords(page, durableUrl, { settle: true });
     expect(after.records).toEqual(before.records);
     expect((await (await page.request.get(f.base + '/execute')).json()).session.attributes).toEqual(
       beforeSession,
@@ -1186,7 +1199,7 @@ for (const type of ['XF110', 'XF310'] as const)
     const fn = type === 'XF110' ? f.batch : f.aggregate;
     const root = type === 'XF110' ? f.root : f.aggregateRoot;
     const rowsUrl = f.base + '/execute/' + f.headerEdit.id + '/records';
-    const before = await (await page.request.get(rowsUrl)).json();
+    const before = await readRecords(page, rowsUrl);
     let state = await (
       await page.request.post(f.base + '/execute/' + root.id + '/start', {
         data: {
@@ -1259,7 +1272,7 @@ for (const type of ['XF110', 'XF310'] as const)
         })
       ).json(),
     ).toEqual(done);
-    expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before.records);
+    expect((await readRecords(page, rowsUrl, { settle: true })).records).toEqual(before.records);
   });
 
 for (const code of ['00', '10'])
@@ -1346,9 +1359,9 @@ for (const code of ['00', '10'])
       RETURN_CODE: '21',
     });
     expect(done.commits).toBe(0);
-    const rows = await (
-      await page.request.get(f.base + '/execute/' + f.headerEdit.id + '/records')
-    ).json();
+    const rows = await readRecords(page, f.base + '/execute/' + f.headerEdit.id + '/records', {
+      settle: true,
+    });
     expect(rows.records[0].values[f.aggregate.table + '.TITLE']).toBe('parent');
   });
 
@@ -1382,7 +1395,7 @@ for (const code of ['zero', '99', 'missing', 'null'] as const)
       ];
     });
     const rowsUrl = f.base + '/execute/' + f.headerEdit.id + '/records';
-    const before = await (await page.request.get(rowsUrl)).json();
+    const before = await readRecords(page, rowsUrl);
     const beforeSession = (await (await page.request.get(f.base + '/execute')).json()).session
       .attributes;
     let state = await (
@@ -1430,7 +1443,7 @@ for (const code of ['zero', '99', 'missing', 'null'] as const)
     if (code === 'missing' || code === 'null') expect(done.error).toContain('RETURN_CODE');
     else expect(done.result.RETURN_CODE).toBe(code === 'zero' ? 0 : '99');
     expect(done.commits).toBe(code === 'zero' ? 1 : 0);
-    const after = await (await page.request.get(rowsUrl)).json();
+    const after = await readRecords(page, rowsUrl, { settle: true });
     const afterSession = (await (await page.request.get(f.base + '/execute')).json()).session
       .attributes;
     if (code === 'zero') {
@@ -1446,7 +1459,7 @@ for (const code of ['zero', '99', 'missing', 'null'] as const)
         await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', { data: sent })
       ).json(),
     ).toEqual(done);
-    expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(after.records);
+    expect((await readRecords(page, rowsUrl, { settle: true })).records).toEqual(after.records);
   });
 
 for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
@@ -1465,7 +1478,7 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
         },
       );
       const rowsUrl = f.base + '/execute/' + f.headerEdit.id + '/records';
-      const before = await (await page.request.get(rowsUrl)).json();
+      const before = await readRecords(page, rowsUrl);
       const beforeSession = (await (await page.request.get(f.base + '/execute')).json()).session
         .attributes;
       let state = await (
@@ -1555,7 +1568,7 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
       });
       expect(done.logs).toContain('timing diagnostic');
       expect(done.commits).toBe(contract.finalCode === '99' ? 0 : 1);
-      const after = await (await page.request.get(rowsUrl)).json();
+      const after = await readRecords(page, rowsUrl, { settle: true });
       const afterSession = (await (await page.request.get(f.base + '/execute')).json()).session
         .attributes;
       if (contract.finalCode === '99') {
@@ -1573,7 +1586,7 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
           })
         ).json(),
       ).toEqual(done);
-      expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(after.records);
+      expect((await readRecords(page, rowsUrl, { settle: true })).records).toEqual(after.records);
     });
   }
 
@@ -1599,9 +1612,9 @@ for (const existing of ['absent', 'text'] as const)
         ),
       ];
     });
-    const before = await (
-      await page.request.get(f.base + '/execute/' + f.headerEdit.id + '/records')
-    ).json();
+    const rows = () => committedRows(f.project.id, f.document.id, [f.headerEdit.table]);
+    const before = rows();
+    expect(before[0]!.rows).toHaveLength(1);
     const state = await (
       await page.request.post(f.base + '/execute/' + f.root.id + '/start', {
         data: {
@@ -1633,8 +1646,6 @@ for (const existing of ['absent', 'text'] as const)
         await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', { data: sent })
       ).json(),
     ).toEqual(done);
-    expect(
-      (await (await page.request.get(f.base + '/execute/' + f.headerEdit.id + '/records')).json())
-        .records,
-    ).toEqual(before.records);
+    await settled(page);
+    expect(rows()).toEqual(before);
   });

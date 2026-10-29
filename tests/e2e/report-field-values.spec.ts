@@ -4,6 +4,7 @@ import { reportFieldValuesFixture } from '../fixtures/report-field-values';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { reportComponentBoundariesFixture } from '../fixtures/report-component-boundaries';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survive reload into PDF while DB text stays raw', async ({
   page,
@@ -50,16 +51,18 @@ test('RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survi
   expect(pdf.text).toContain('KEY=123-4000 LINK=765-4000 / Reference party');
   expect(pdf.text).toContain('DIAL=1000.0 ZIP=100-0.00');
   expect(pdf.text).toContain('NUMBER=0.0000001 / 0.0-0000 SUFFIX=1000.0 / 100-0.00');
-  const rows = await (await page.request.get(base + '/execute/' + prefix + '_List/records')).json();
+  const rows = await readRecords(page, base + '/execute/' + prefix + '_List/records', {
+    settle: true,
+  });
   expect(rows.records[0].values).toMatchObject({
     [f.table.id + '.KEY']: '123-4000',
     [f.table.id + '.LOOKUP']: '7654',
     [f.table.id + '.DIAL']: '1E3',
     [f.table.id + '.ZIP']: '1E3',
   });
-  const targets = await (
-    await page.request.get(base + '/execute/' + prefix + '_PartyList/records')
-  ).json();
+  const targets = await readRecords(page, base + '/execute/' + prefix + '_PartyList/records', {
+    settle: true,
+  });
   expect(targets.records[0].values[f.lookup.id + '.CODE']).toBe('765-4000');
 });
 
@@ -100,9 +103,9 @@ test('RV-S03-02: a declared active-reference numeric NULL fails without a PDF or
   expect(state.outputs).toBeUndefined();
   await expect(page.getByRole('alert')).toContainText('UNUSED_REF');
   await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
-  const rows = await (
-    await page.request.get(base + '/execute/DeclaredNullBrowser_List/records')
-  ).json();
+  const rows = await readRecords(page, base + '/execute/DeclaredNullBrowser_List/records', {
+    settle: true,
+  });
   expect(rows.records).toEqual([]);
 });
 
@@ -161,9 +164,9 @@ for (const missing of [false, true])
     expect(pdf.text.includes('Reference party')).toBe(!missing);
     expect(pdf.text).toContain('ZIP=123-4000 DIAL=03-123');
     expect(pdf.text).toContain('H7=1.2 H8=1.2 H9=1.2');
-    const rows = await (
-      await page.request.get(base + '/execute/' + prefix + '_List/records')
-    ).json();
+    const rows = await readRecords(page, base + '/execute/' + prefix + '_List/records', {
+      settle: true,
+    });
     expect(rows.records[0].values).toMatchObject({
       [f.table.id + '.COUNT']: '9007199254740993',
       [f.table.id + '.EXACT']: '999999999999999999.99',

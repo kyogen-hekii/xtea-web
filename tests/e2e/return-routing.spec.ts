@@ -2,6 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { returnRoutingFixture } from '../fixtures/return-routing';
 import { executionFixture } from '../fixtures/execution';
 import { reloadSettled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 for (const target of ['menu', 'root'] as const) {
   test(
@@ -58,9 +59,9 @@ for (const target of ['menu', 'root'] as const) {
       await expect(page.getByRole('status')).toContainText('指定を解除して戻りました');
       if (target === 'menu')
         await expect(page.getByRole('heading', { name: '機能を選択してください' })).toBeVisible();
-      const rows = await (
-        await page.request.get(base + '/execute/' + f.selection.id + '/records')
-      ).json();
+      const rows = await readRecords(page, base + '/execute/' + f.selection.id + '/records', {
+        settle: true,
+      });
       expect(rows.total).toBe(3);
       expect(errors).toEqual([]);
     },
@@ -115,6 +116,6 @@ test('a form launched from the ordinary list returns to MENU only after it close
     .filter({ has: page.locator('strong', { hasText: form.name }) })
     .click();
   await expect(page.getByRole('button', { name: '新規登録', exact: true })).toBeVisible();
-  const rows = await (await page.request.get(base + '/execute/' + form.id + '/records')).json();
+  const rows = await readRecords(page, base + '/execute/' + form.id + '/records', { settle: true });
   expect(rows.total).toBe(0);
 });

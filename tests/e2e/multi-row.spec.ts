@@ -4,6 +4,7 @@ import { newFunction } from '@xtea/model';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { promptFixture } from '../fixtures/prompt';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('a Web-created record prompt closes RETURN_ROWS to its caller without exchanging code-10 columns', async ({
   page,
@@ -85,7 +86,9 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
   await prompt.getByRole('button', { name: '空値を返す' }).click();
   await expect(record.getByLabel('作業名', { exact: true })).toHaveValue('draft'); // KEYS NULL leaves TITLE alone
   await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  const saved = await (await page.request.get(base + '/execute/Selected_TASK_EDIT/records')).json();
+  const saved = await readRecords(page, base + '/execute/Selected_TASK_EDIT/records', {
+    settle: true,
+  });
   expect(saved.records).toHaveLength(0);
 });
 
@@ -193,9 +196,9 @@ test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserv
   await prompt.getByRole('button', { name: '行を返す', exact: true }).click();
   await expect(prompt).toHaveCount(0);
   await expect(row.getByLabel('作業名', { exact: true })).toHaveValue('draft');
-  const saved = await (
-    await page.request.get(base + '/execute/LegacyRows_TASK_EDIT/records')
-  ).json();
+  const saved = await readRecords(page, base + '/execute/LegacyRows_TASK_EDIT/records', {
+    settle: true,
+  });
   expect(saved.records[0].values['LegacyRows_TASK.LABEL']).toBe('draft');
 });
 

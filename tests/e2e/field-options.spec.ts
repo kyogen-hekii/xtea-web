@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { fieldOptionsFixture } from '../fixtures/field-options';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('designers set code and fixed choices; forms store codes, exact decimals and empty false while filters show names', async ({
   page,
@@ -104,9 +105,9 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
   await dialog.getByLabel('金額', { exact: true }).selectOption({ label: '1.5' });
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('cell', { name: '最後', exact: true })).toBeVisible();
-  const result = await (
-    await page.request.get(base + '/execute/BrowserChoices_Edit/records')
-  ).json();
+  const result = await readRecords(page, base + '/execute/BrowserChoices_Edit/records', {
+    settle: true,
+  });
   expect(
     result.records.map((row: { values: Record<string, string> }) => [
       row.values[model.table.id + '.STATE'],

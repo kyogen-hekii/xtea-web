@@ -1,6 +1,7 @@
 import { expect, test, type Page } from './support/runtime-test';
 import { workspaceFilesFixture, workspaceBytes } from '../fixtures/workspace-files';
 import { chooseFiles, reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 async function prepare(page: Page, imported = false, script?: string) {
   const { project } = await (
@@ -129,14 +130,11 @@ for (const imported of [false, true])
     expect(await bytes.body()).toEqual(workspaceBytes);
     expect(bytes.headers()['content-type']).toBe('application/octet-stream');
     expect(bytes.headers()['content-security-policy']).toContain('sandbox');
-    const rows = await (
-      await page.request.get(
-        base +
-          '/execute/' +
-          f.document.functions.find((fn) => fn.type === 'XF100')!.id +
-          '/records',
-      )
-    ).json();
+    const rows = await readRecords(
+      page,
+      base + '/execute/' + f.document.functions.find((fn) => fn.type === 'XF100')!.id + '/records',
+      { settle: true },
+    );
     expect(rows.total).toBe(0);
     expect(errors).toEqual([]);
   });

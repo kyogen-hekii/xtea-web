@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { inspectPdf } from '../fixtures/pdf-inspection';
+import { readRecords } from './support/read-records';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -699,7 +700,9 @@ test('FOR BIT DATA Base64 inputs remain editable and use shared validation befor
     await expect(dialog.getByLabel(field.id, { exact: true })).toHaveValue(field.value);
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const saved = await (await page.request.get(base + '/execute/' + f.form.id + '/records')).json();
+  const saved = await readRecords(page, base + '/execute/' + f.form.id + '/records', {
+    settle: true,
+  });
   expect(saved.records[0].values).toMatchObject(
     Object.fromEntries(fields.map((field) => [f.table.id + '.' + field.id, field.value])),
   );
@@ -948,8 +951,9 @@ test('R13 shared numbering: XF200 COPY and repeated ADD retain tab scalar drafts
   await expect(parent).toHaveCount(0);
   const saved = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
   expect(saved.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: '3' });
-  const rows = (await (await page.request.get(base + '/execute/' + f.form.id + '/records')).json())
-    .records;
+  const rows = (
+    await readRecords(page, base + '/execute/' + f.form.id + '/records', { settle: true })
+  ).records;
   expect(
     rows.map((row: { values: Record<string, string> }) => [
       row.values[f.table.id + '.GROUP'],
@@ -1661,7 +1665,7 @@ test('native imported tab fields and unknown attributes survive editor changes, 
   ).toBeVisible();
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const records = await (await page.request.get(base + '/execute/FORM/records')).json();
+  const records = await readRecords(page, base + '/execute/FORM/records', { settle: true });
   expect(records.records[0].values).toMatchObject({
     'Any.MONTH': '202701',
     'Any.NOTE': '保存するメモ',

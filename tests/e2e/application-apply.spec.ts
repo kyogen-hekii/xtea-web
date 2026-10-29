@@ -7,6 +7,7 @@ import { authoredApplyDefinition, importedApplyXml } from '../fixtures/applicati
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier as q } from '../../packages/storage/src/application-store';
 import { chooseFiles, reloadSettled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 function database(id: string) {
   return openDatabase(join(e2eDataRoot(), id, 'data.sqlite3'));
@@ -465,7 +466,7 @@ test('review: invalid first publication stays inactive; additive and metadata-on
   } finally {
     db.close();
   }
-  const record = (await (await page.request.get(base + '/execute/ENTRY_EDIT/records')).json())
+  const record = (await readRecords(page, base + '/execute/ENTRY_EDIT/records', { settle: true }))
     .records[0];
   expect(
     (
@@ -518,8 +519,9 @@ test('review: invalid first publication stays inactive; additive and metadata-on
   } finally {
     db.close();
   }
-  const wideRecord = (await (await page.request.get(base + '/execute/ENTRY_EDIT/records')).json())
-    .records[0];
+  const wideRecord = (
+    await readRecords(page, base + '/execute/ENTRY_EDIT/records', { settle: true })
+  ).records[0];
   expect(
     (
       await page.request.put(base + '/execute/ENTRY_EDIT/records', {

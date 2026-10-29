@@ -2,6 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { newField } from '@xtea/model';
 import { promptFixture } from '../fixtures/prompt';
 import { reloadSettled, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('ordinary forms resume a prompt after reload, retain exact draft values and return to the filtered list', async ({
   page,
@@ -114,7 +115,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
   await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(page.getByLabel('レコードを検索', { exact: true })).toHaveValue('B計画');
   await expect(page.getByRole('cell', { name: 'B計画', exact: true }).first()).toBeVisible();
-  const saved = await (await page.request.get(base + '/execute/Flow_TASK_EDIT/records')).json();
+  const saved = await readRecords(page, base + '/execute/Flow_TASK_EDIT/records', { settle: true });
   expect(saved.records[0].values['Flow_TASK.COST']).toBe('999999999999999999.99');
   expect(errors).toEqual([]);
 });

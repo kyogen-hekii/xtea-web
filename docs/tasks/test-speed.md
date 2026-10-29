@@ -83,6 +83,115 @@ npm run gate -- --focused --spec tests/e2e/data-root.spec.ts --spec tests/e2e/ap
 
 **Existing unit-reuse limitation:** on a clean checkout, `unitFingerprint` returned ineligible (`unsupported or unavailable unit inputs`). A direct `assertBrowserInputBoundary` check of `playwright.config.ts` alone rejected both base `2f8547e2` and this task's config as `unit dependency on browser-only input`: the base already referenced the omitted owner setup. This task keeps the prescribed fail-closed guard, so quick unit reuse is not available under that existing config boundary; it does not make an unsupported reuse claim. The coordinator may address that separate tooling limitation only with an explicitly revised and tested input contract.
 
+## TF1: checked, settled E2E records reads
+
+The browser-only `readRecords` helper checks a single GET before parsing, includes the response status and text in failure diagnostics, and can settle the page first. API-only callers can pass their request context without settling. The migration is scoped to previously unchecked records reads and the two `rule-events` wrappers; existing explicit status assertions and intentionally refused reads stay intact.
+
+### TF1 change → consumer → test impact
+
+Searched direct records GETs (including nested expressions and query strings), URL aliases, `storedRows`/other wrappers, browser-side fetch, API contexts and explicit response assertions in `tests/e2e` and its support. Below, `name:line` identifies a test registration in `tests/e2e/name.spec.ts`; for a shared wrapper, all distinct direct calling registrations are named. Exact variant selection and local results follow below. No production or shared unit-input code changes.
+
+| Changed surface | Direct consumers / operations | Exact spec/case evidence | Exclusion / risk |
+| --- | --- | --- | --- |
+| Checked JSON, optional idle boundary, request headers and API-only context | Shared helper and all migrated consumers | `read-records` both cases: API-only success, non-OK response text, settled page and headers | No retry; raw expected failures remain direct. |
+| UI save/delete and two original failures | XF310 CHECK/save and post-run row maps; header/delete and batch query strings | `rule-events:140,275,406`; `aggregate-numbering-delete:127` | Both reported failures are included; parameter variants share these sites. |
+| Map/report/record continuations and URL aliases | Baseline API reads, replies, replay, reload, DELETE-held 409 and durable list observations | `argument-contracts:53,254,628,962,1057,1130,1195,1279,1369,1469,1594` | Coordinator decision replaces the three vacuous before/after checks at registrations 53, 254 and 1594 with committed business rows; remaining outcome matrix awaits full gate. |
+| `committedRows` sibling; unchanged `businessSnapshot` | Committed named business tables only, rowid order, quoted physical names, uncommitted isolation; existing snapshot callers in header/detail and O01 | `read-records`: committed rows/audit/version helper case; `argument-contracts` XF290 zero/error and nested failure, modern/legacy XF390 detail/header, session invocation and both XF200 diagnostic variants; `header-detail:7,265`; `o01-generic-execution:17,206` | Existing `businessSnapshot` is unchanged; its callers still include audit and versions. Full variant matrices remain for integration. |
+| Batch/checkbox/button/call wrappers | CHECK/exit/update, optional UI vs API setup, nested callers and retained owner cancellation | `batch-grouping:13,139,252`; `buttons:6`; `call-lifetime:490,533,620,741,782,1357`; `check-list:33,105,549`; `option-dialog:39,161,219` | Variant-specific follow-up and ordinary/atomic cases should be sampled; other variants await full. |
+| Tab identity, session lifecycle and timers | Explicit tab header; API-only cleanup observer with closed page/context; console exit and failed tick | `concurrency-recovery:64`; `runtime-session-cleanup:76,157,247,338`; `r02-console:54,537,559,582` | Cleanup's first two cases must run together in file order. No settle on closed/API-only observer. |
+| Record, prompt, selection, keyboard and accessibility UI | Save/cancel, reread, URL query, typed inputs, deferred key/focus restoration | `execution:6,82,139`; `field-options:6`; `input-dialog:236`; `instance-state:11`; `keyboard-controls:52,505`; `multi-row:9,95`; `o01-generic-execution:17`; `o08-accessibility:133`; `prompt-exchange:796`; `r12-record-crud:6`; `r14-record-controls:627,846,1575`; `record-continuation:17,346`; `record-prompt:7`; `record-rule-call:6`; `return-routing:8,71` | Includes existing holds and cancellations; unaffected UI controls remain for full regression. |
+| Report/PDF, external assets and active application | Report completion/failure, API-only refusal to render, applying/widening definitions | `field-values:16,81`; `report-field-values:9,69,113`; `report-graphics:175`; `report-pdf:11,164`; `project-assets-report:110`; `application-apply:393` | API-only cases do not wait for an unvisited page; report variants share call sites. |
+| Preload, sub-DB, evaluator and workspace | Runtime menu, database binding/restore, evaluator post-cancel and chooser outputs | `runtime-preload:24`; `subdb-apply:105`; `table-evaluator:13,223`; `workspace-files:49` | Sub-DB uses a project-specific backup/restore, not the catalog-wide exclusive backup spec. |
+
+The shared migration necessarily exceeds the approximate ten-spec review guideline: changing only a subset leaves other unchecked readers with the same masked 409 failure. Report this wide review scope; focused success is not integration authorization.
+
+### Deliberately non-OK records reads (unchanged)
+
+- `argument-contracts.spec.ts` header DELETE retained owner: 409 (`rowsUrl`).
+- `option-dialog.spec.ts` retained common-owner effects list: 409.
+- `r12-record-crud.spec.ts` retained form `held()` reads: 409.
+- `table-evaluator-report.spec.ts` retained report work/list reads: 409 with error-body assertion.
+- `filter-groups.spec.ts` invalid filter index and non-finite filters: 422 (the latter is looped).
+- `prompt-list.spec.ts` required/foreign/invented filters: 422.
+
+`detail-row-add.spec.ts` already checks `response.ok()` in its pre-existing poll and is left structurally unchanged. Other pre-existing successful records reads that explicitly check status/`ok()` before consuming JSON remain unchanged; this task does not delete their assertions. The new helper diagnostic test also intentionally checks a non-OK response.
+
+### TF1 focused selection and handoff
+
+[`tf1-focused-cases.json`](tf1-focused-cases.json) records each selected title, registration line, spec and a distinguishing grep prefix, one or more cases per changed direct-read registration. The first two cleanup cases are both selected and must stay in file order. The remaining parameter variants and other pre-existing already-checked reads await the full gate. On Windows/Node 24.19, the revised Playwright `--list` selected exactly **111 cases in 38 specs**, matching the current inventory by spec, title and registration line with no extras or omissions. Local browser commands ran sequentially with at most two workers and a fresh port/root; this is not independent review or a gate verdict.
+
+**Earlier checkpoint `ba334adf`: 98 distinct selected cases passed, three failed and one was not run** from its 102-case inventory. The two reported S02 cases passed. `npm run build`, `npm run check` and `git diff --check` passed; check retained the existing unused-`DatabaseSync` and unsafe-`finally` warnings. The initial six-spec group stopped at the first failure (one pass, one failure, one interrupted, 23 not run); its remainder subsequently ran once without retries (22 passes, two failures). Groups 2–6 passed **16, 15, 10, 12, 11** respectively; the three-file risk group passed **11**, including the two helper cases. A separate `call-lifetime:620` wrapper consumer passed **1** case. The interrupted aggregate case and the already-passed application case both passed in the remainder. Results are in `.scratch/tf1-{risk,group-1,group-1-remainder,group-2,group-3,group-4,group-5,group-6,wrapper}.json`.
+
+**Earlier blocking findings exposed by the new status check:**
+
+- `argument-contracts:52` baseline `ReportArguments_Edit/records` returns 422 (`before [BR/]`: `report reserved argument consumption`). Its selected `zero` case fails; the `error` variant uses the same baseline and was not run after the first failure.
+- `argument-contracts:250` baseline returns 422 (`nestedFailure [AR/AR()]`: TableOperator write requires a transaction).
+- `argument-contracts:1588` baseline returns 422 (`rule [AR/]`: dialog is unavailable in this execution context).
+
+These were API-only baseline reads, not UI-settling races. Previously `.json().records` was unchecked and could compare `undefined` to `undefined`; the status check exposed the refusals. The coordinator decided to observe the seeded target table directly using `committedRows(projectId, documentId, tables)`, not `/records` or `/picker`. This sibling of `businessSnapshot` reads named tables in rowid order through a separate read-only SQLite connection, with no audit or versions: the tests legitimately commit other data. Each affected baseline now asserts the seeded row count before comparing committed rows after the operation. All other expectations remain unchanged; the pre-existing settled boundaries are retained. Local verification of this decision is recorded below. Independent review and fresh full integration remain pending.
+
+The earlier checkpoint's local commands used the following selections, one command at a time; the risk group was run first, followed by groups 1–6, then the group-1 remainder. The group-1 failure was not retried; the remainder excluded both variants of that registration. The later wrapper audit added `call-lifetime:620` to that inventory and ran it separately, so exclude it when reproducing the original group 1.
+
+```powershell
+# Shared setup per command; all paths are under this checkout.
+$cases = (git show ba334adf:docs/tasks/tf1-focused-cases.json | Out-String) | ConvertFrom-Json
+$risk = @('tests/e2e/rule-events.spec.ts','tests/e2e/r02-console.spec.ts','tests/e2e/read-records.spec.ts')
+$all = @($cases | Where-Object { $_.spec -notin $risk } | ForEach-Object { $_.spec } | Select-Object -Unique)
+# Risk: $files = $risk; $chosen = @($cases | Where-Object { $_.spec -in $files }); $name = 'risk'
+# Groups: set $group = 1..6, one invocation at a time:
+$files = @($all | Select-Object -Skip (6 * ($group - 1)) -First 6)
+$chosen = @($cases | Where-Object { $_.spec -in $files }); $name = "group-$group"
+if ($group -eq 1) { $chosen = @($chosen | Where-Object { $_.line -ne 620 -or $_.spec -ne 'tests/e2e/call-lifetime.spec.ts' }) }
+# Remainder instead uses group 1 files and the same exclusions plus:
+# $chosen = @($chosen | Where-Object { $_.title -notlike 'XF290 header Maps instance/*' }); $name = 'group-1-remainder'
+$grep = @($chosen | ForEach-Object { [regex]::Escape($_.grepPrefix) } | Select-Object -Unique) -join '|'
+$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$listener.Start(); $env:XTEA_E2E_PORT = "$($listener.LocalEndpoint.Port)"; $listener.Stop()
+$env:XTEA_BROWSER_CHANNEL = 'msedge'
+Remove-Item Env:XTEA_E2E_DATA_DIR,Env:XTEA_E2E_RUN_ROOT,Env:XTEA_E2E_RUN_OWNER_PID -ErrorAction SilentlyContinue
+$env:PLAYWRIGHT_JSON_OUTPUT_FILE = ".scratch/tf1-$name.json"
+node node_modules/@playwright/test/cli.js test @files --grep $grep --workers=2 --retries=0 --forbid-only --max-failures=1 --reporter=list,json --output ".scratch/tf1-$name-artifacts"
+# For group-1-remainder the same command omitted --max-failures=1.
+# Separately, with the same fresh-port/environment setup:
+$env:PLAYWRIGHT_JSON_OUTPUT_FILE = '.scratch/tf1-wrapper.json'
+node node_modules/@playwright/test/cli.js test tests/e2e/call-lifetime.spec.ts --grep 'ordinary XF100 read rules use the same retained stack' --workers=2 --retries=0 --forbid-only --max-failures=1 --reporter=list,json --output .scratch/tf1-wrapper-artifacts
+```
+
+
+### TF1 committed-row decision local checks
+
+On Windows/Node 24.19, with a fresh port/root per command and no retries, the helper spec passed **3** cases, including quoted physical identifiers, two named tables, rowid order, exclusion of audit/version-only changes, visibility of committed vs pending writes, and the unchanged `businessSnapshot` audit/version behavior. The four formerly blocked/omitted XF290 and XF200 cases all passed with a one-row baseline and real before/after equality. Five additional modern/legacy XF390 detail/header, session and alternate XF200 cases passed; no changed business rows were observed. Existing `businessSnapshot` consumers passed **5** cases in `header-detail` and `o01-generic-execution`. All four reports contain exactly one passing attempt per case, no skipped cases or report errors: `.scratch/tf1-committed-{helper,arguments,variants}.json` and `.scratch/tf1-snapshot-consumers.json`. These 17 cases are local checks, not a gate verdict or independent review.
+
+With the same fresh-port/Edge environment shown above, the four sequential browser commands were:
+
+```powershell
+$env:PLAYWRIGHT_JSON_OUTPUT_FILE = '.scratch/tf1-committed-helper.json'
+node node_modules/@playwright/test/cli.js test tests/e2e/read-records.spec.ts --workers=2 --retries=0 --forbid-only --max-failures=1 --reporter=list,json --output .scratch/tf1-committed-helper-artifacts
+$env:PLAYWRIGHT_JSON_OUTPUT_FILE = '.scratch/tf1-committed-arguments.json'
+node node_modules/@playwright/test/cli.js test tests/e2e/argument-contracts.spec.ts --grep 'XF290 header Maps instance/(zero|error) |XF290 nested failed report instance |RV-06 XF200 diagnostic stays separate from absent ' --workers=2 --retries=0 --forbid-only --max-failures=1 --reporter=list,json --output .scratch/tf1-committed-arguments-artifacts
+$env:PLAYWRIGHT_JSON_OUTPUT_FILE = '.scratch/tf1-committed-variants.json'
+node node_modules/@playwright/test/cli.js test tests/e2e/argument-contracts.spec.ts --grep 'XF390-modern detail Maps instance/zero |XF390-legacy (header Maps session/error |detail Maps session/zero |nested failed report session )|RV-06 XF200 diagnostic stays separate from text ' --workers=2 --retries=0 --forbid-only --max-failures=1 --reporter=list,json --output .scratch/tf1-committed-variants-artifacts
+$env:PLAYWRIGHT_JSON_OUTPUT_FILE = '.scratch/tf1-snapshot-consumers.json'
+node node_modules/@playwright/test/cli.js test tests/e2e/header-detail.spec.ts tests/e2e/o01-generic-execution.spec.ts --grep 'batch editor saves header/detail changes atomically|common child XF310 shows later-rule failure|O01 (authored single-key calendar|imported composite loans|authored workshop)' --workers=2 --retries=0 --forbid-only --max-failures=1 --reporter=list,json --output .scratch/tf1-snapshot-consumers-artifacts
+```
+
+`npm run check` passed with the two existing lint warnings; `git diff --check` passed. No gate was run. The former 422 blocker is resolved for these cases; the full outcome matrix, independent review, and the focused and fresh full integration gates remain pending.
+
+**Exact focused gate command for the coordinator (not run by this worker):**
+
+```powershell
+$env:XTEA_TEST_WORKERS = '2'
+Remove-Item Env:XTEA_E2E_DATA_DIR,Env:XTEA_E2E_RUN_ROOT,Env:XTEA_E2E_RUN_OWNER_PID -ErrorAction SilentlyContinue
+$cases = Get-Content docs/tasks/tf1-focused-cases.json -Raw -Encoding UTF8 | ConvertFrom-Json
+$specs = @($cases | ForEach-Object { $_.spec } | Select-Object -Unique)
+$specArgs = @(foreach ($spec in $specs) { '--spec'; $spec })
+$grep = @($cases | ForEach-Object { [regex]::Escape($_.grepPrefix) } | Select-Object -Unique) -join '|'
+npm run gate -- --focused @specArgs --grep $grep --reason 'TF1 checked records diagnostics and UI idle boundaries, committed business-row snapshots without audit/versions, existing snapshot consumers, tab/owner headers and retained-owner refusals'
+```
+
+The focused gate uses one browser worker, so the ordered cleanup pair remains together. This scope is review-only and unusually wide; a fresh full integration gate and independent review remain pending.
+
+
 ## Goal and rules
 
 - Bring the unit stage on a quiet machine from about 740 s toward 350–450 s, and remove timeouts that are caused only by machine load.

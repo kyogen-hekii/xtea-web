@@ -10,6 +10,7 @@ import {
   tinyReportDecimal,
 } from '../fixtures/header-detail-report-field-values-review';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { readRecords } from './support/read-records';
 
 for (const mode of ['null', 'values'] as const)
   test(`RV-S03-B2 sorted buffer ${mode}: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites`, async ({
@@ -61,11 +62,13 @@ for (const mode of ['null', 'values'] as const)
       expect(pdf.text).toContain('9,007,199,254,740,994');
     }
     const rows = (
-      await (
-        await page.request.get(
-          base + '/execute/' + f.lines.id.replace('_Lines', '_LinesList') + '/records',
-        )
-      ).json()
+      await readRecords(
+        page,
+        base + '/execute/' + f.lines.id.replace('_Lines', '_LinesList') + '/records',
+        {
+          settle: true,
+        },
+      )
     ).records;
     if (mode === 'null') expect(rows).toEqual([]);
     else {
@@ -129,7 +132,9 @@ test('XF390 typed NULL/current-old fields and independent sorted blocks survive 
     expect(pdf.text).toContain(value);
   expect(pdf.text.indexOf('Row 3')).toBeLessThan(pdf.text.indexOf('Row 1'));
   const rows = (
-    await (await page.request.get(base + '/execute/Browser390Values_LinesList/records')).json()
+    await readRecords(page, base + '/execute/Browser390Values_LinesList/records', {
+      settle: true,
+    })
   ).records;
   expect(rows[0].values[f.lines.id + '.QTY']).toBeNull();
   expect(rows[0].values[f.lines.id + '.PRICE']).toBeNull();

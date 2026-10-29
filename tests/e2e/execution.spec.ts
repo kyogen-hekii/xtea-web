@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture, selectionExecutionFixture } from '../fixtures/execution';
 import { reloadSettled, settled } from './support/settle';
+import { readRecords } from './support/read-records';
 
 test('launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once', async ({
   page,
@@ -65,7 +66,9 @@ test('launcher resumes nested dialogs after reload, keeps invalid input and comm
     .toBe(true);
   await dialog.getByRole('button', { name: '確定', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('対話処理が完了しました');
-  const result = await (await page.request.get(base + '/execute/BrowserFlow_List/records')).json();
+  const result = await readRecords(page, base + '/execute/BrowserFlow_List/records', {
+    settle: true,
+  });
   expect(result.total).toBe(1);
   expect(result.records[0].values).toMatchObject({
     'BrowserFlow_Rows.COUNT': '7',
@@ -123,9 +126,9 @@ test('a script opens a searchable function, resumes from the selected row and up
   await input.getByLabel('変更後の数量').fill('8');
   await input.getByRole('button', { name: '確定', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('対象と処理結果を保存しました');
-  const result = await (
-    await page.request.get(base + '/execute/BrowserSelection_Results/records')
-  ).json();
+  const result = await readRecords(page, base + '/execute/BrowserSelection_Results/records', {
+    settle: true,
+  });
   expect(result.total).toBe(1);
   expect(result.records[0].values).toMatchObject({
     'BrowserSelection_Receipts.COUNT': '8',
@@ -155,6 +158,6 @@ test('cancelling a launcher dialog leaves its provisional records unpublished', 
     .click();
   await expect(page.getByRole('alert')).toContainText('登録を取り消しました');
   expect(
-    (await (await page.request.get(base + '/execute/CancelFlow_List/records')).json()).total,
+    (await readRecords(page, base + '/execute/CancelFlow_List/records', { settle: true })).total,
   ).toBe(0);
 });
