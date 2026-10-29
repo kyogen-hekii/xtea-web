@@ -250,10 +250,14 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
   await first.getByRole('button', { name: '行を削除', exact: true }).click();
   await page.getByRole('button', { name: '入力を確認', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'まだ保存していません' })).toBeVisible();
-  const checkedRows = await (
-    await page.request.get(base + '/execute/EventOrderBrowser_TASK_EDIT/records')
-  ).json();
-  expect(checkedRows.records).toHaveLength(2); // CHECK never deletes.
+  const storedRows = async () => {
+    // A refused read must fail with its reason, not as an undefined record list.
+    const response = await page.request.get(base + '/execute/EventOrderBrowser_TASK_EDIT/records');
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).records;
+  };
+  await settled(page);
+  expect(await storedRows()).toHaveLength(2); // CHECK never deletes.
   await reloadSettled(page);
   await expect(first).toContainText('削除予定');
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
@@ -261,10 +265,10 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
   const done = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
   expect(done.status, done.error).toBe('completed');
   expect(done.result).toMatchObject({ RETURN_CODE: '20', DELETED: true, BOUND: true });
-  const savedRows = await (
-    await page.request.get(base + '/execute/EventOrderBrowser_TASK_EDIT/records')
-  ).json();
-  expect(savedRows.records.map((row: { key: { SEQ: string } }) => row.key.SEQ)).toEqual(['1']);
+  // The completed run's follow-up requests settle before reading the stored rows.
+  await settled(page);
+  const savedRows = await storedRows();
+  expect(savedRows.map((row: { key: { SEQ: string } }) => row.key.SEQ)).toEqual(['1']);
 });
 
 test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references before CHECK/save, not stale calculations', async ({
