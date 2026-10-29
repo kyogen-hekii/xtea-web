@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { ProjectStore } from '@xtea/storage';
 import { createApp } from './app';
+import { RuntimeSessions } from './runtime-auth';
 
 export function defaultDataDirectory(): string {
   if (process.platform === 'win32')
@@ -44,12 +45,14 @@ export function startServer(
   const origins = ['http://127.0.0.1:' + port, 'http://localhost:' + port];
   if (options.development) origins.push('http://127.0.0.1:5173', 'http://localhost:5173');
   const root = process.env.XTEA_DATA_DIR ?? defaultDataDirectory();
+  const webRoot = options.webRoot ?? fileURLToPath(new URL('../web/', import.meta.url));
+  if (!options.development && !existsSync(join(webRoot, 'index.html')))
+    throw new Error('画面のビルドがありません。先に npm run build を実行してください。');
   const store = new ProjectStore(root);
-  const app = createApp(store, origins, { devSkipLogin });
+  const runtimeSessions = new RuntimeSessions(store);
+  void runtimeSessions.prepareRecoveryAtStartup();
+  const app = createApp(store, origins, { devSkipLogin, runtimeSessions });
   if (!options.development) {
-    const webRoot = options.webRoot ?? fileURLToPath(new URL('../web/', import.meta.url));
-    if (!existsSync(join(webRoot, 'index.html')))
-      throw new Error('画面のビルドがありません。先に npm run build を実行してください。');
     app.get('/assets/*', serveStatic({ root: webRoot }));
     app.get('/favicon.svg', serveStatic({ path: join(webRoot, 'favicon.svg') }));
     app.get('/', serveStatic({ path: join(webRoot, 'index.html') }));
@@ -93,6 +96,7 @@ export function startServer(
     });
     await store.closeExecutions();
     await closed;
+    runtimeSessions.closeRecovery();
   };
   return { server, close, ready };
 }

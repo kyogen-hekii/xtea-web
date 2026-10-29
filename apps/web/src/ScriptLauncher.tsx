@@ -1,4 +1,12 @@
-import { runtimeFetch } from './runtime-fetch';
+import {
+  assertRuntimeFetchActive,
+  awaitRuntimeOperation,
+  captureRuntimeAcknowledgement,
+  runtimeFetch,
+  runtimeMarkerKey,
+  runtimeStartMarker,
+  runtimeStartNotDispatched,
+} from './runtime-fetch';
 import { activityTimeout } from './activity';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
@@ -37,6 +45,7 @@ import {
   ExecutionOutputContext,
   ExecutionStartGuardContext,
   useExecutionStartGuard,
+  useRetirementGeneration,
 } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 import { recoverTerminalAggregateChild } from './aggregate-child-recovery';
@@ -126,6 +135,8 @@ export function ScriptLauncher({
   onFinished,
   onClose,
   onStartResolved,
+  onStartFailed,
+  runtimeRetirementOwnedByParent = false,
 }: {
   id: string;
   fn: ModelFunction;
@@ -141,6 +152,9 @@ export function ScriptLauncher({
   onFinished?: (state: ExecutionState) => void;
   onClose?: () => void;
   onStartResolved?: (state: ExecutionState) => void;
+  onStartFailed?: () => void;
+  /** The restored runtime aggregate owns this initial detached child run. */
+  runtimeRetirementOwnedByParent?: boolean;
 }) {
   const autoConsole = autoOpenConsole && fn.type === 'XF000' && !!fn.attributes.TimerOption;
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
@@ -166,26 +180,73 @@ export function ScriptLauncher({
   const [metadata, setMetadata] = useState<{ key: string; error?: string }>();
   const [metadataRetry, setMetadataRetry] = useState(0);
   const shellStartGuard = useContext(ExecutionStartGuardContext);
-  const localStartGuard = useExecutionStartGuard();
+  const localStartGuard = useExecutionStartGuard(renderScope.role === 'runtime');
   // An owner never uses a reservation, even if a runtime guard is inherited.
   const startGuard =
     renderScope.role === 'runtime' ? (shellStartGuard ?? localStartGuard) : undefined;
+  const fetcher =
+    renderScope.role === 'runtime' ? (renderScope.fetch ?? runtimeFetch) : runtimeFetch;
   const startOwner = useRef({}).current;
   const uncertainStart = startGuard?.phase === 'uncertain' && startGuard.owner === startOwner;
   const startBlocked = !!startGuard && startGuard.phase !== 'idle';
   const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
-  const departedCancellations = useRef(new Set<string>());
+  const retirement = startGuard?.retirement ?? localStartGuard.retirement;
+  const retirementGeneration = useRetirementGeneration(retirement);
+  const startAttempt = useRef<
+    { controller: AbortController; done: Promise<void>; dispatched: boolean } | undefined
+  >(undefined);
+  const unresolvedStart = useRef(false);
+  // Owner cleanup retains the existing fire-and-forget behavior. Runtime
+  // cleanup is instead registered synchronously with the shell barrier below.
   function cancelDeparted(runId: string) {
-    if (startGuard) {
-      if (departedCancellations.current.has(runId)) return;
-      departedCancellations.current.add(runId);
-    }
     void runtimeFetch(base + '/runs/' + runId, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
       keepalive: true,
     }).catch(() => undefined);
+  }
+  async function retireRuntime(signal: AbortSignal) {
+    if (mounted.current) return; // StrictMode replay is not a departure.
+    startGuard?.detach(startOwner);
+    const attempt = startAttempt.current;
+    if (attempt) {
+      try {
+        await awaitRuntimeOperation(attempt.done, signal);
+      } catch (error) {
+        if (attempt.dispatched) unresolvedStart.current = true;
+        attempt.controller.abort();
+        throw error;
+      }
+    }
+    if (signal.aborted) throw Error('処理を終了できませんでした。');
+    // An unknown start cannot be treated as a disposed run just because it
+    // never returned an ID. Recovery/re-authentication is required instead.
+    if (unresolvedStart.current) throw Error('前の起動結果を復元して終了してください。');
+    const run = current.current;
+    if (!run || !['waiting', 'running'].includes(run.status)) return;
+    const response = await awaitRuntimeOperation(
+      fetcher(base + '/runs/' + encodeURIComponent(run.id), {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal,
+      }),
+      signal,
+    );
+    if (signal.aborted) throw Error('処理を終了できませんでした。');
+    const result: unknown = await awaitRuntimeOperation(response.json(), signal);
+    if (signal.aborted) throw Error('処理を終了できませんでした。');
+    if (
+      !response.ok ||
+      !result ||
+      typeof result !== 'object' ||
+      !('id' in result) ||
+      result.id !== run.id ||
+      !('status' in result) ||
+      !['completed', 'failed', 'cancelled'].includes(String(result.status))
+    )
+      throw Error('前の処理の終了を確認できませんでした。');
   }
   async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
     if (!startGuard) {
@@ -207,34 +268,117 @@ export function ScriptLauncher({
       return data;
     }
     const isStart = method === 'POST' && path.endsWith('/start');
-    if (isStart && !startGuard.begin(startOwner)) throw Error('前の起動結果を確認してください。');
+    if (isStart && !startGuard.begin(startOwner)) {
+      onStartFailed?.();
+      throw Error('前の起動結果を確認してください。');
+    }
+    let finish: (() => void) | undefined;
+    const attempt = isStart
+      ? {
+          controller: new AbortController(),
+          done: new Promise<void>((resolve) => (finish = resolve)),
+          dispatched: false,
+        }
+      : undefined;
+    if (attempt) startAttempt.current = attempt;
+    const signal = attempt?.controller.signal;
+    const requestId =
+      body && typeof body === 'object' && 'requestId' in body ? body.requestId : undefined;
+    let previous: string | null = null;
+    let definitelyNotDispatched = false;
     try {
-      const response = await runtimeFetch(base + path, {
+      if (attempt) {
+        if (!retirement) throw Error('前の処理を安全に終了できません。');
+        await awaitRuntimeOperation(retirement.wait(), signal);
+        retirement.ensureActive();
+        assertRuntimeFetchActive(fetcher);
+        if (signal?.aborted || !mounted.current) throw Error('起動は送信されませんでした。');
+        try {
+          previous = sessionStorage.getItem(runtimeMarkerKey(id, fetcher));
+        } catch {
+          // The transport will fail closed if required storage is unavailable.
+        }
+        attempt.dispatched = true;
+      }
+      const operation = fetcher(base + path, {
         method,
         headers: { 'Content-Type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(signal ? { signal } : {}),
       });
-      const data = await response.json();
+      const response = attempt ? await awaitRuntimeOperation(operation, signal) : await operation;
+      if (signal?.aborted) throw Error('通信を中止しました。');
+      if (attempt)
+        definitelyNotDispatched = await awaitRuntimeOperation(
+          runtimeStartNotDispatched(response, requestId),
+          signal,
+        );
+      if (signal?.aborted) throw Error('通信を中止しました。');
+      const data = attempt
+        ? await awaitRuntimeOperation(response.json(), signal)
+        : await response.json();
+      if (signal?.aborted) throw Error('通信を中止しました。');
+      assertRuntimeFetchActive(fetcher);
       if (!response.ok) {
-        if (response.status === 409) {
-          const recovered = await recoverTerminalAggregateChild(base, path, current.current);
+        if (!isStart && response.status === 409) {
+          const recovered = await recoverTerminalAggregateChild(
+            base,
+            path,
+            current.current,
+            fetcher,
+          );
+          assertRuntimeFetchActive(fetcher);
           if (recovered) return recovered;
         }
         throw new Error(data.error ?? '処理を実行できませんでした。');
       }
-      if (isStart) {
+      if (attempt) {
         if (!validStartResponse(data, fn.id)) throw Error('起動結果を確認できません。');
-        // A replaced launcher must not install its late run into a new shell.
-        // receive() will cancel a live late response after unmount instead.
+        // Retirement must see the real run before the start promise settles,
+        // even when this launcher has already departed.
+        current.current = data;
+        unresolvedStart.current = false;
         if (mounted.current) onStartResolved?.(data);
         startGuard.complete(startOwner);
       }
       return data;
     } catch (error) {
-      // A runtime start may have committed even when an error response or its
-      // body was received; only explicit acknowledgement unlocks it.
-      if (isStart) startGuard.uncertain(startOwner);
+      if (attempt) {
+        let remaining: string | null | undefined;
+        if (definitelyNotDispatched) {
+          try {
+            remaining = sessionStorage.getItem(runtimeMarkerKey(id, fetcher));
+          } catch {
+            // An unavailable marker cannot prove earlier work was resolved.
+          }
+        }
+        if (!attempt.dispatched || (definitelyNotDispatched && remaining === null)) {
+          unresolvedStart.current = false;
+          startGuard.complete(startOwner);
+        } else {
+          unresolvedStart.current = true;
+          retirement?.markStartUncertain(startOwner, retirementGeneration);
+          const marker = definitelyNotDispatched
+            ? previous
+            : typeof requestId === 'string'
+              ? runtimeStartMarker(requestId)
+              : null;
+          // A matching refusal says nothing about a different marker that
+          // appeared in the meantime; only its original owner may clear it.
+          const acknowledge =
+            definitelyNotDispatched && remaining !== previous
+              ? () => false
+              : captureRuntimeAcknowledgement(id, marker, fetcher);
+          startGuard.uncertain(startOwner, acknowledge);
+        }
+        if (mounted.current) onStartFailed?.();
+      }
       throw error;
+    } finally {
+      if (attempt) {
+        if (startAttempt.current === attempt) startAttempt.current = undefined;
+        finish?.();
+      }
     }
   }
   function receive(next: ExecutionState, restoreDraft = false) {
@@ -286,7 +430,7 @@ export function ScriptLauncher({
     }
     current.current = next;
     if (!mounted.current) {
-      if (['waiting', 'running'].includes(next.status)) cancelDeparted(next.id);
+      if (!startGuard && ['waiting', 'running'].includes(next.status)) cancelDeparted(next.id);
       return;
     }
     recordBinaryReads.cancel();
@@ -338,7 +482,11 @@ export function ScriptLauncher({
         parameters,
       }).then(async (state) => {
         current.current = state;
-        if (initialAction && state.pending?.dialog.kind === 'record')
+        if (
+          initialAction &&
+          (!startGuard || mounted.current) &&
+          state.pending?.dialog.kind === 'record'
+        )
           return request('/runs/' + state.id + '/reply', 'POST', {
             stepId: state.pending.stepId,
             action: initialAction,
@@ -365,13 +513,41 @@ export function ScriptLauncher({
       mounted.current = false;
       outputRequest.current?.abort();
       const run = current.current;
-      // React StrictMode immediately mounts again; only a real departure detaches
-      // the shared reservation and cancels a live run.
-      activityTimeout(() => {
-        if (mounted.current) return;
-        if (startGuard && shellStartGuard) startGuard.detach(startOwner);
-        if (run && ['waiting', 'running'].includes(run.status)) cancelDeparted(run.id);
-      }, 0);
+      const managedByParent =
+        !!startGuard &&
+        runtimeRetirementOwnedByParent &&
+        !startAttempt.current &&
+        (!run || run.id === initialState?.id);
+      if (managedByParent) {
+        // The restored aggregate registers one retirement for this child;
+        // a duplicate DELETE could turn confirmed disposal into a false 404.
+        activityTimeout(() => {
+          if (!mounted.current) startGuard.detach(startOwner);
+        }, 0);
+      } else if (startGuard && retirement) {
+        // Detachment is independent of disposal: even a closed or timed-out
+        // barrier must leave an uncertain reservation visible to the shell.
+        activityTimeout(() => {
+          if (!mounted.current) startGuard.detach(startOwner);
+        }, 0);
+        // Registration is synchronous: the next launcher must see its
+        // predecessor even before the deferred StrictMode check runs.
+        try {
+          retirement.retire(retireRuntime, {
+            generation: retirementGeneration,
+            canEndSession: () => !unresolvedStart.current && !startAttempt.current,
+          });
+        } catch {
+          // A closed authentication lifetime must not start more work.
+          startGuard.detach(startOwner);
+        }
+      } else {
+        // Preserve the owner path's existing asynchronous cleanup.
+        activityTimeout(() => {
+          if (mounted.current) return;
+          if (run && ['waiting', 'running'].includes(run.status)) cancelDeparted(run.id);
+        }, 0);
+      }
     };
     // One mounted launcher owns this run. Switching functions ends it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -404,6 +580,7 @@ export function ScriptLauncher({
         base + '/runs/' + run.id + '/output/excel',
         { ...input, stepId: run.pending.stepId },
         controller.signal,
+        fetcher,
       );
       if (mounted.current)
         setOutputMessage('Excelファイルを出力しました。' + (warning ? ' ' + warning : ''));
@@ -505,12 +682,13 @@ export function ScriptLauncher({
       if (inFlight) return;
       inFlight = true;
       try {
-        const response = await runtimeFetch(base + '/runs/' + runId + '/timer/heartbeat', {
+        const response = await fetcher(base + '/runs/' + runId + '/timer/heartbeat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ generation }),
         });
         await response.arrayBuffer();
+        assertRuntimeFetchActive(fetcher);
         // A concurrent Stop or tick legitimately changes the generation/step. A
         // terminal owner, however, must be shown rather than silently left armed.
         if (response.status === 409) {
@@ -699,12 +877,13 @@ export function ScriptLauncher({
           if (mounted.current) setBusy(false);
         }
       }
-      const response = await runtimeFetch(base + '/runs/' + state?.id + '/query', {
+      const response = await fetcher(base + '/runs/' + state?.id + '/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stepId: pending?.stepId, query }),
       });
       const data = await response.json();
+      assertRuntimeFetchActive(fetcher);
       if (!response.ok) throw new Error(data.error ?? '候補を読み込めませんでした。');
       const queriedSelection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
       const queriedFunction = document.functions.find(

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { newFunction, type ProjectAsset } from '@xtea/model';
@@ -8,12 +8,14 @@ import { recordImagesFixture } from '../../../tests/fixtures/r14-record-images';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { RuntimePresentationService } from './runtime-presentation-service';
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 function scratch() {
   mkdirSync(resolve('.scratch'), { recursive: true });

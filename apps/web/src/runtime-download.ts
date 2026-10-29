@@ -1,4 +1,9 @@
-import { runtimeFetch } from './runtime-fetch';
+import {
+  assertRuntimeFetchActive,
+  awaitRuntimeOperation,
+  runtimeFetch,
+  runtimeFetchSignal,
+} from './runtime-fetch';
 import { errorMessage } from './api';
 
 /** Shared authenticated POST delivery seam for runtime outputs (Excel/PDF). No path navigation. */
@@ -6,19 +11,27 @@ export async function downloadRuntimeFile(
   url: string,
   input: unknown,
   signal?: AbortSignal,
+  fetcher: typeof fetch = runtimeFetch,
 ): Promise<string> {
-  const response = await runtimeFetch(url, {
+  const lifetime = runtimeFetchSignal(fetcher);
+  const combined = lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal);
+  const response = await fetcher(url, {
     method: input === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json' },
     ...(input === undefined ? {} : { body: JSON.stringify(input) }),
-    signal,
+    signal: combined,
   });
+  assertRuntimeFetchActive(fetcher);
   if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
+    const body = response.json().catch(() => ({}));
+    const data = lifetime ? await awaitRuntimeOperation(body, combined) : await body;
+    assertRuntimeFetchActive(fetcher);
     throw new Error(data.error ?? 'ファイルを出力できませんでした。');
   }
-  const blob = await response.blob();
-  if (signal?.aborted) throw new Error('出力を中止しました。');
+  const body = response.blob();
+  const blob = lifetime ? await awaitRuntimeOperation(body, combined) : await body;
+  assertRuntimeFetchActive(fetcher);
+  if (combined?.aborted) throw new Error('出力を中止しました。');
   const disposition = response.headers.get('Content-Disposition') ?? '';
   let filename = /filename="([^"]+)"/i.exec(disposition)?.[1] ?? 'Output.xlsx';
   try {
@@ -39,6 +52,7 @@ export async function downloadRuntimeFile(
     link.href = objectUrl;
     link.download = filename;
     document.body.append(link);
+    assertRuntimeFetchActive(fetcher);
     link.click();
   } finally {
     link.remove();

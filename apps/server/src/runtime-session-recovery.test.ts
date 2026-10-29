@@ -1,0 +1,2418 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import {
+  chmodSync,
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { expect, test, vi } from 'vitest';
+import { ProjectStore } from '@xtea/storage';
+import { executionFixture } from '../../../tests/fixtures/execution';
+import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { createApp } from './app';
+import { createStrongCredential, setupOwner } from './owner-credentials';
+import { ProjectUsers } from './project-users';
+import {
+  recoveryStorage,
+  runtimeHostStorage,
+  RuntimeHostLock,
+  RuntimeSessions,
+} from './runtime-auth';
+
+const origin = 'http://localhost';
+const password = 'private password';
+const headers = (cookie: string, lifetime?: string) => ({
+  origin,
+  cookie,
+  'content-type': 'application/json',
+  ...(lifetime ? { 'x-xtea-runtime-lifetime': lifetime } : {}),
+});
+const post = (body: unknown, cookie = '', lifetime?: string) => ({
+  method: 'POST',
+  headers: headers(cookie, lifetime),
+  body: JSON.stringify(body),
+});
+async function fixture() {
+  mkdirSync(resolve('.scratch'), { recursive: true });
+  const root = mkdtempSync(join(resolve('.scratch'), 's12-session-recovery-'));
+  const store = new ProjectStore(root);
+  await setupOwner(root, 'owner', 'owner secret');
+  const f = executionFixture('SessionRecovery');
+  f.root.scripts[0]!.text = `
+    var write=instance.createTableOperator('Insert','${f.table.id}');
+    write.setValueOf('ID',1);write.setValueOf('COUNT',1);write.execute();instance.commit();
+    var input=session.getInputDialog();input.request('Recovery wait');
+    var tail=instance.createTableOperator('Insert','${f.table.id}');
+    tail.setValueOf('ID',2);tail.setValueOf('COUNT',2);tail.execute();
+  `;
+  const project = store.create({ name: 'Recovery' }).id;
+  const other = store.create({ name: 'Other project' }).id;
+  for (const id of [project, other]) {
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+  }
+  const users = new ProjectUsers(root);
+  for (const [p, id] of [
+    [project, 'alice'],
+    [project, 'bob'],
+    [other, 'alice'],
+  ] as const)
+    users.create(
+      p,
+      {
+        id,
+        name: id,
+        employeeNumber: '',
+        email: '',
+        enabled: true,
+        validFrom: '2020-01-01T00:00:00.000Z',
+        validUntil: null,
+        menuGrant: 'ALL',
+      },
+      await createStrongCredential(password),
+    );
+  const runtimeSessions = new RuntimeSessions(store);
+  const app = createApp(store, [origin], { runtimeSessions });
+  async function login(id: string, p = project) {
+    const response = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: p, id, password }),
+    );
+    expect(response.status).toBe(200);
+    return {
+      cookie: response.headers.get('set-cookie')!.split(';')[0]!,
+      lifetime: (await response.json()).runtimeLifetime as string,
+    };
+  }
+  async function request(
+    client: { cookie: string; lifetime: string },
+    op: string,
+    data: unknown,
+    p = project,
+  ) {
+    return app.request(
+      `${origin}/api/projects/${p}/execute/session-recovery/${op}`,
+      post(
+        op === 'intent'
+          ? { functionId: f.root.id, ...(data as object) }
+          : op === 'marker'
+            ? data
+            : op === 'confirm'
+              ? {
+                  attemptId: (data as { attemptId: string }).attemptId,
+                  runId: (data as { runId: string }).runId,
+                }
+              : { attemptId: (data as { attemptId: string }).attemptId },
+        client.cookie,
+        client.lifetime,
+      ),
+    );
+  }
+  return { root, store, app, runtimeSessions, users, project, other, f, login, request };
+}
+
+async function close(h: Awaited<ReturnType<typeof fixture>>) {
+  await h.store.closeExecutions();
+  h.runtimeSessions.closeRecovery();
+  vi.restoreAllMocks();
+  rmSync(h.root, { recursive: true, force: true });
+}
+
+test('recovery is attempt- and principal-bound; the caller may inspect but not end itself or another user', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    const intentResponse = await h.request(old, 'intent', { requestId: randomUUID() });
+    expect(intentResponse.status).toBe(200);
+    expect(intentResponse.headers.get('set-cookie')).toBeNull();
+    const intent = await intentResponse.json();
+    expect(intent.lifetime).toBe(old.lifetime);
+    expect((await (await h.request(old, 'check', intent)).json()).status).toBe('current');
+    expect((await (await h.request(old, 'end', intent)).json()).status).toBe('current');
+    const current = await h.login('alice');
+    const bob = await h.login('bob');
+    const crossProject = await h.login('alice', h.other);
+    expect((await (await h.request(current, 'check', intent)).json()).status).toBe('alive');
+    for (const client of [bob, crossProject]) {
+      const targetProject = client === bob ? h.project : h.other;
+      const check = await h.request(client, 'check', intent, targetProject);
+      const end = await h.request(client, 'end', intent, targetProject);
+      expect(check.status).toBe(404);
+      expect(end.status).toBe(404);
+      expect(await check.json()).toEqual(await end.json());
+    }
+    const changed = { ...intent, attemptId: randomUUID() };
+    expect((await h.request(current, 'check', changed)).status).toBe(404);
+    expect((await h.request(current, 'end', changed)).status).toBe(404);
+    const forged = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/session-recovery/end`,
+      post(
+        { attemptId: intent.attemptId, lifetime: 'A'.repeat(22) },
+        current.cookie,
+        current.lifetime,
+      ),
+    );
+    expect(forged.status).toBe(422); // Client-supplied authority fields are rejected.
+    expect((await (await h.request(current, 'check', intent)).json()).status).toBe('alive');
+    expect(
+      (await h.app.request(origin + '/api/auth/session', { headers: headers(bob.cookie) })).status,
+    ).toBe(200);
+    const owner = await loginOwner(h.app, 'owner', 'owner secret');
+    const ownerDenied = await h.request({ cookie: owner.cookie, lifetime: '' }, 'end', intent);
+    expect(ownerDenied.status).toBe(404);
+    expect(ownerDenied.headers.get('set-cookie')).toBeNull();
+    expect((await (await h.request(current, 'check', intent)).json()).status).toBe('alive');
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('only the caller’s durable row blocks starts; stale cookies are ignored', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    const created = await h.request(old, 'intent', { requestId: randomUUID() });
+    expect(created.headers.get('set-cookie')).toBeNull();
+    const intent = await created.json();
+    const stale = { ...old, cookie: old.cookie + '; xtea-recovery-deadbeef=stale' };
+    expect((await (await h.request(stale, 'marker', {})).json()).marker).toEqual(intent);
+    const bob = await h.login('bob');
+    expect(
+      (
+        await (
+          await h.request(
+            { ...bob, cookie: bob.cookie + '; xtea-recovery-deadbeef=stale' },
+            'marker',
+            {},
+          )
+        ).json()
+      ).marker,
+    ).toBeNull();
+    const start = vi.spyOn(h.store, 'startExecution');
+    const blocked = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      post(
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        stale.cookie,
+        stale.lifetime,
+      ),
+    );
+    expect(blocked.status).toBe(409);
+    expect(blocked.headers.get('set-cookie')).toBeNull();
+    expect(start).not.toHaveBeenCalled();
+    const current = await h.login('alice');
+    expect(
+      (await h.request(current, 'acknowledge', { ...intent, attemptId: randomUUID() })).status,
+    ).toBe(404);
+    expect((await h.request(bob, 'acknowledge', intent)).status).toBe(404);
+    expect(await (await h.request(current, 'acknowledge', intent)).json()).toEqual({
+      acknowledged: true,
+      attemptId: intent.attemptId,
+    });
+    expect(await (await h.request(current, 'marker', {})).json()).toMatchObject({
+      marker: intent,
+      acknowledged: true,
+    });
+    expect(
+      (
+        await h.app.request(
+          `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+          post(
+            { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+            current.cookie,
+            current.lifetime,
+          ),
+        )
+      ).status,
+    ).toBe(409);
+    expect((await h.request(current, 'end', { ...intent, attemptId: randomUUID() })).status).toBe(
+      404,
+    );
+    expect((await (await h.request(current, 'marker', {})).json()).marker).toEqual(intent);
+    const result = await h.request(current, 'end', intent);
+    expect((await result.json()).status).toBe('ended');
+    expect(result.headers.get('set-cookie')).toBeNull();
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('two data roots with the same project and user ignore each other’s attempts and old cookies', async () => {
+  const a = await fixture();
+  const root = mkdtempSync(join(resolve('.scratch'), 's12-other-root-'));
+  const bStore = new ProjectStore(root);
+  const bSessions = new RuntimeSessions(bStore);
+  try {
+    cpSync(join(a.root, a.project), join(root, a.project), { recursive: true });
+    cpSync(join(a.root, '.xtea-project-users.sqlite3'), join(root, '.xtea-project-users.sqlite3'));
+    await setupOwner(root, 'other-owner', 'other password');
+    const aUser = await a.login('alice');
+    const intent = await (await a.request(aUser, 'intent', { requestId: randomUUID() })).json();
+    const b = createApp(bStore, [origin], { runtimeSessions: bSessions });
+    const login = await b.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: a.project, id: 'alice', password }),
+    );
+    expect(login.status).toBe(200);
+    const oldShadowName =
+      'xtea-recovery-' +
+      createHash('sha256')
+        .update(JSON.stringify([a.project, 'alice']))
+        .digest('hex')
+        .slice(0, 32);
+    const cookie =
+      login.headers.get('set-cookie')!.split(';')[0]! + '; ' + oldShadowName + '=old-root';
+    const lifetime = (await login.json()).runtimeLifetime;
+    const marker = await b.request(
+      `${origin}/api/projects/${a.project}/execute/session-recovery/marker`,
+      post({}, cookie, lifetime),
+    );
+    expect((await marker.json()).marker).toBeNull();
+    const started = await b.request(
+      `${origin}/api/projects/${a.project}/execute/${a.f.root.id}/start`,
+      post({ requestId: randomUUID(), definitionRevision: 1, parameters: {} }, cookie, lifetime),
+    );
+    expect(started.status, await started.text()).toBe(200);
+    expect((await (await a.request(aUser, 'marker', {})).json()).marker).toEqual(intent);
+  } finally {
+    await bStore.closeExecutions();
+    bSessions.closeRecovery();
+    rmSync(root, { recursive: true, force: true });
+    await close(a);
+  }
+}, 30000);
+
+test('an abandoned pre-publication temp is retained and needs proof before first admission', async () => {
+  const h = await fixture();
+  try {
+    const abandoned = join(h.root, `.xtea-runtime-intents.${randomUUID()}.tmp`);
+    writeFileSync(abandoned, 'interrupted schema initialization');
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(503);
+    const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    const status = await (
+      await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(status.state).toBe('blocked');
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    const alice = await h.login('alice');
+    expect((await (await h.request(alice, 'marker', {})).json()).marker).toBeNull();
+    const result = await h.request(alice, 'intent', { requestId: randomUUID() });
+    expect(result.status).toBe(200);
+    expect(lstatSync(abandoned).isFile()).toBe(true);
+    expect((await (await h.request(alice, 'marker', {})).json()).marker.attemptId).toBe(
+      (await result.json()).attemptId,
+    );
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('failure between schema creation and publication leaves no partial registry or dispatch', async () => {
+  const h = await fixture();
+  const restartedStore = new ProjectStore(h.root);
+  const restarted = new RuntimeSessions(restartedStore);
+  try {
+    const link = vi.spyOn(recoveryStorage, 'link').mockImplementationOnce(() => {
+      throw Error('injected publication interruption');
+    });
+    const failed = await h.app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    expect(failed.status).toBe(503);
+    expect(
+      lstatSync(join(h.root, '.xtea-runtime-intents.sqlite3'), { throwIfNoEntry: false }),
+    ).toBeUndefined();
+    link.mockRestore();
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(503);
+    h.runtimeSessions.closeRecovery(); // No dispatch happened; simulate a fresh server.
+    await restarted.prepareRecoveryAtStartup();
+    const app = createApp(restartedStore, [origin], { runtimeSessions: restarted });
+    const login = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await login.json()).runtimeLifetime;
+    expect(
+      (
+        await (
+          await app.request(
+            `${origin}/api/projects/${h.project}/execute/session-recovery/marker`,
+            post({}, cookie, lifetime),
+          )
+        ).json()
+      ).marker,
+    ).toBeNull();
+    expect(
+      (
+        await app.request(
+          `${origin}/api/projects/${h.project}/execute/session-recovery/intent`,
+          post({ requestId: randomUUID(), functionId: h.f.root.id }, cookie, lifetime),
+        )
+      ).status,
+    ).toBe(200);
+  } finally {
+    await restartedStore.closeExecutions();
+    restarted.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('a durable intent admits its exact detached dispatch once, even with all browser copies removed', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    const url = `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/aggregate/add`;
+    const body = {
+      action: 'call',
+      button: 0,
+      key: {},
+      revision: 'a'.repeat(64),
+      draft: { header: {}, rows: [] },
+    };
+    const noIntent = await h.app.request(url, post(body, old.cookie, old.lifetime));
+    expect(noIntent.status).toBe(409);
+    const created = await h.request(old, 'intent', { requestId: randomUUID() });
+    const intent = await created.json();
+    const missingHeader = await h.app.request(url, post(body, old.cookie, old.lifetime));
+    expect(missingHeader.status).toBe(409);
+    expect(missingHeader.headers.get('set-cookie')).toBeNull();
+    const request = () => ({
+      ...post(body, old.cookie, old.lifetime),
+      headers: {
+        ...headers(old.cookie, old.lifetime),
+        'x-xtea-detached-request': intent.attemptId,
+      },
+    });
+    const first = await h.app.request(url, request());
+    // This fixture's root is not an aggregate. The business call can fail,
+    // but the admission claim must already be durable and cannot be replayed.
+    expect(first.status).toBeGreaterThanOrEqual(400);
+    const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), { readOnly: true });
+    expect(db.prepare('SELECT state,child_id FROM detached_intents').get()).toMatchObject({
+      state: 'claimed',
+      child_id: null,
+    });
+    db.close();
+    const second = await h.app.request(url, request());
+    expect(second.status).toBe(409);
+    expect((await (await h.request(old, 'marker', {})).json()).marker).toEqual(intent);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('detected damaged registry blocks every principal until restart', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    await h.request(old, 'intent', { requestId: randomUUID() });
+    const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'));
+    db.prepare("UPDATE detached_intents SET intent = 'damaged'").run();
+    db.close();
+    // Bob has no row: a damaged different row must not masquerade as a safe
+    // empty registry and clear his browser marker.
+    const bob = await h.login('bob');
+    expect((await h.request(bob, 'marker', {})).status).toBe(503);
+    expect((await h.request(old, 'marker', {})).status).toBe(503);
+    const blocked = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      post(
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        old.cookie,
+        old.lifetime,
+      ),
+    );
+    expect(blocked.status).toBe(503);
+    expect((await blocked.json()).error).toContain('管理者がサーバーを再起動');
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('logout revokes a session but withholds recovery confirmation when the registry is damaged', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    await h.request(old, 'intent', { requestId: randomUUID() });
+    const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'));
+    db.prepare("UPDATE detached_intents SET intent = 'damaged'").run();
+    db.close();
+    const response = await h.app.request(
+      origin + '/api/auth/logout',
+      post({}, old.cookie, old.lifetime),
+    );
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toContain('管理者がサーバーを再起動');
+    expect(
+      (
+        await (
+          await h.app.request(origin + '/api/auth/session', { headers: headers(old.cookie) })
+        ).json()
+      ).authenticated,
+    ).toBe(false);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('a missing observed registry fails closed without regenerating it while running', async () => {
+  const h = await fixture();
+  const fresh = new RuntimeSessions(h.store);
+  try {
+    const old = await h.login('alice');
+    const created = await h.request(old, 'intent', { requestId: randomUUID() });
+    const intent = await created.json();
+    const path = join(h.root, '.xtea-runtime-intents.sqlite3');
+    renameSync(path, path + '.held');
+    expect((await h.request(old, 'marker', {})).status).toBe(503);
+    expect(lstatSync(path, { throwIfNoEntry: false })).toBeUndefined();
+    renameSync(path + '.held', path);
+    expect((await h.request(old, 'marker', {})).status).toBe(503);
+    h.runtimeSessions.closeRecovery(); // No child was dispatched.
+    await fresh.prepareRecoveryAtStartup();
+    const app = createApp(h.store, [origin], { runtimeSessions: fresh });
+    const login = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await login.json()).runtimeLifetime;
+    expect(
+      (
+        await (
+          await app.request(
+            `${origin}/api/projects/${h.project}/execute/session-recovery/marker`,
+            post({}, cookie, lifetime),
+          )
+        ).json()
+      ).marker,
+    ).toEqual(intent);
+  } finally {
+    fresh.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('confirmation cannot clear the registry using an unrelated owned run', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    const start = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      post(
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        old.cookie,
+        old.lifetime,
+      ),
+    );
+    expect(start.status).toBe(200);
+    const executionCookie = start.headers.get('set-cookie')!.split(';')[0]!;
+    const run = await start.json();
+    expect(run.status).toBe('waiting');
+    const created = await h.request(old, 'intent', { requestId: randomUUID() });
+    const intent = await created.json();
+    const client = { ...old, cookie: [old.cookie, executionCookie].join('; ') };
+    const forged = await h.request(client, 'confirm', { ...intent, runId: run.id });
+    expect(forged.status).toBe(404);
+    expect(forged.headers.get('set-cookie')).toBeNull();
+    expect((await (await h.request(client, 'marker', {})).json()).marker).toEqual(intent);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('ending the old session publishes no ended evidence until its real revocation drain completes', async () => {
+  const h = await fixture();
+  let release!: () => void, observed!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const entered = new Promise<void>((resolve) => (observed = resolve));
+  try {
+    const old = await h.login('alice');
+    const start = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      post(
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        old.cookie,
+        old.lifetime,
+      ),
+    );
+    expect(start.status).toBe(200);
+    expect(await start.json()).toMatchObject({ status: 'waiting', commits: 1 });
+    const intent = await (await h.request(old, 'intent', { requestId: randomUUID() })).json();
+    const rows = () =>
+      h.store
+        .applicationList(
+          h.project,
+          h.f.document.functions.find((fn) => fn.type === 'XF100')!.id,
+          {},
+        )
+        .records.map((row) => Number(row.key.ID));
+    const current = await h.login('alice');
+    const bob = await h.login('bob');
+    const revoke = h.store.revokeAuthenticatedSession.bind(h.store);
+    const spy = vi.spyOn(h.store, 'revokeAuthenticatedSession').mockImplementation(async (key) => {
+      const actual = revoke(key);
+      observed();
+      await actual;
+      await held;
+    });
+    let settled = false;
+    const ending = h.request(current, 'end', intent).then((response) => {
+      settled = true;
+      return response;
+    });
+    await entered;
+    await new Promise<void>((resolve) => setTimeout(resolve, 40));
+    expect(settled).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(1);
+    release();
+    const response = await ending;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: 'ended', attemptId: intent.attemptId });
+    const checked = await h.request(current, 'check', intent);
+    expect(checked.status).toBe(404);
+    expect((await (await h.request(current, 'marker', {})).json()).marker).toBeNull();
+    expect(rows()).toEqual([1]); // Explicit checkpoint survives; the uncommitted tail never runs.
+    const oldStatus = await h.app.request(origin + '/api/auth/session', {
+      headers: headers(old.cookie),
+    });
+    expect((await oldStatus.json()).authenticated).toBe(false);
+    const bobStatus = await h.app.request(origin + '/api/auth/session', {
+      headers: headers(bob.cookie),
+    });
+    expect((await bobStatus.json()).user.id).toBe('bob');
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+    await close(h);
+  }
+}, 30000);
+
+test('caller revocation during the old drain suppresses ended evidence', async () => {
+  const h = await fixture();
+  let release!: () => void, observed!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const entered = new Promise<void>((resolve) => (observed = resolve));
+  try {
+    const old = await h.login('alice');
+    const intent = await (await h.request(old, 'intent', { requestId: randomUUID() })).json();
+    const current = await h.login('alice');
+    const revoke = h.store.revokeAuthenticatedSession.bind(h.store);
+    vi.spyOn(h.store, 'revokeAuthenticatedSession').mockImplementation(async (key) => {
+      const work = revoke(key);
+      observed();
+      await work;
+      await held;
+    });
+    const ending = h.request(current, 'end', intent);
+    await entered;
+    const account = h.users.list(h.project).find((user) => user.id === 'alice')!;
+    const { revision, ...profile } = account;
+    h.users.edit(h.project, { ...profile, enabled: false }, revision);
+    release();
+    const response = await ending;
+    expect(response.status).toBe(401);
+    expect(await response.json()).not.toHaveProperty('status', 'ended');
+  } finally {
+    release();
+    await close(h);
+  }
+}, 30000);
+
+test('a failed old-session drain returns no ended evidence', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    const intent = await (await h.request(old, 'intent', { requestId: randomUUID() })).json();
+    const current = await h.login('alice');
+    vi.spyOn(h.store, 'revokeAuthenticatedSession').mockRejectedValue(
+      Error('injected drain failure'),
+    );
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await h.request(current, 'end', intent);
+    expect(response.status).toBe(503);
+    expect(await response.json()).not.toHaveProperty('status', 'ended');
+    error.mockRestore();
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('concurrent servers on one root have exactly one runtime holder and two working owners', async () => {
+  const h = await fixture();
+  const secondRuntime = new RuntimeSessions(h.store);
+  try {
+    const second = createApp(h.store, [origin], { runtimeSessions: secondRuntime });
+    const login = (app: typeof h.app) =>
+      app.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+    const responses = await Promise.all([login(h.app), login(second)]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 503]);
+    for (const app of [h.app, second]) {
+      const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+      expect((await app.request(origin + '/api/projects', { headers: owner.headers })).status).toBe(
+        200,
+      );
+    }
+  } finally {
+    secondRuntime.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('a second host stays owner-accessible and enables runtime only after restart', async () => {
+  const h = await fixture();
+  const blocked = new RuntimeSessions(h.store);
+  const restarted = new RuntimeSessions(h.store);
+  try {
+    await h.login('alice');
+    const second = createApp(h.store, [origin], { runtimeSessions: blocked });
+    const owner = await loginOwner(second, 'owner', 'owner secret', origin);
+    expect(
+      (await second.request(origin + '/api/projects', { headers: owner.headers })).status,
+    ).toBe(200);
+    const login = () =>
+      second.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+    const denied = await login();
+    expect(denied.status).toBe(503);
+    expect((await denied.json()).error).toMatch(new RegExp(`PID ${process.pid}.*起動`));
+    h.runtimeSessions.closeRecovery(); // No execution was dispatched.
+    expect((await login()).status).toBe(503); // Failure stays disabled until restart.
+    blocked.closeRecovery();
+    const after = createApp(h.store, [origin], { runtimeSessions: restarted });
+    expect(
+      (
+        await after.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(200);
+  } finally {
+    blocked.closeRecovery();
+    restarted.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('a previous host resolves all of its users despite a still-live reused PID', async () => {
+  const h = await fixture();
+  const successor = new RuntimeSessions(h.store);
+  try {
+    const oldAlice = await h.login('alice');
+    const oldBob = await h.login('bob');
+    const aliceIntent = await (
+      await h.request(oldAlice, 'intent', { requestId: randomUUID() })
+    ).json();
+    const bobIntent = await (await h.request(oldBob, 'intent', { requestId: randomUUID() })).json();
+    expect(aliceIntent.processId).toBe(process.pid);
+    h.runtimeSessions.closeRecovery(); // No child dispatched; the PID stays alive as a reuse surrogate.
+    const second = createApp(h.store, [origin], { runtimeSessions: successor });
+    for (const [id, intent] of [
+      ['alice', aliceIntent],
+      ['bob', bobIntent],
+    ] as const) {
+      const login = await second.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id, password }),
+      );
+      expect(login.status).toBe(200);
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+      const lifetime = (await login.json()).runtimeLifetime;
+      const check = await second.request(
+        `${origin}/api/projects/${h.project}/execute/session-recovery/check`,
+        post({ attemptId: intent.attemptId }, cookie, lifetime),
+      );
+      expect((await check.json()).status).toBe('ended');
+    }
+  } finally {
+    successor.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('a live foreign host blocks runtime admission until a restart after it dies', async () => {
+  const h = await fixture();
+  let next: RuntimeSessions | undefined;
+  const portProbe = createServer();
+  await new Promise<void>((done) => portProbe.listen(0, '127.0.0.1', done));
+  const address = portProbe.address();
+  if (!address || typeof address === 'string') throw Error('No test port');
+  const port = address.port;
+  await new Promise<void>((done) => portProbe.close(() => done()));
+  const url = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [resolve('dist/server/index.mjs')], {
+    env: { ...process.env, XTEA_DATA_DIR: h.root, XTEA_PORT: String(port) },
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  try {
+    await vi.waitFor(async () => expect((await fetch(url + '/api/health')).status).toBe(200), {
+      timeout: 15_000,
+      interval: 100,
+    });
+    const login = await fetch(url + '/api/auth/runtime/login', {
+      method: 'POST',
+      headers: { origin: url, 'content-type': 'application/json' },
+      body: JSON.stringify({ project: h.project, id: 'alice', password }),
+    });
+    expect(login.status).toBe(200);
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await login.json()).runtimeLifetime;
+    const remotePost = (body: unknown) => ({
+      method: 'POST',
+      headers: {
+        origin: url,
+        cookie,
+        'content-type': 'application/json',
+        'x-xtea-runtime-lifetime': lifetime,
+      },
+      body: JSON.stringify(body),
+    });
+    const start = await fetch(
+      `${url}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      remotePost({ requestId: randomUUID(), definitionRevision: 1, parameters: {} }),
+    );
+    expect(start.status).toBe(200);
+    expect(await start.json()).toMatchObject({ status: 'waiting', commits: 1 });
+    const requested = await fetch(
+      `${url}/api/projects/${h.project}/execute/session-recovery/intent`,
+      remotePost({ requestId: randomUUID(), functionId: h.f.root.id }),
+    );
+    expect(requested.status).toBe(200);
+    const intent = await requested.json();
+    expect(intent.processId).toBe(child.pid);
+    const blocked = await h.app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    expect(blocked.status).toBe(503);
+    expect((await blocked.json()).error).toContain('PID ' + child.pid);
+    expect(
+      (await (await fetch(url + '/api/auth/session', { headers: { origin: url, cookie } })).json())
+        .user.id,
+    ).toBe('alice');
+    const exited = once(child, 'exit');
+    child.kill('SIGKILL');
+    await exited;
+    next = new RuntimeSessions(h.store);
+    const restarted = createApp(h.store, [origin], { runtimeSessions: next });
+    const loginAfter = await restarted.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    expect(loginAfter.status).toBe(200);
+    const cookieAfter = loginAfter.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetimeAfter = (await loginAfter.json()).runtimeLifetime;
+    const check = await restarted.request(
+      `${origin}/api/projects/${h.project}/execute/session-recovery/check`,
+      post({ attemptId: intent.attemptId }, cookieAfter, lifetimeAfter),
+    );
+    expect((await check.json()).status).toBe('ended');
+    const marker = await restarted.request(
+      `${origin}/api/projects/${h.project}/execute/session-recovery/marker`,
+      post({}, cookieAfter, lifetimeAfter),
+    );
+    expect((await marker.json()).marker).toBeNull();
+    const list = h.store.applicationList(
+      h.project,
+      h.f.document.functions.find((fn) => fn.type === 'XF100')!.id,
+      {},
+    );
+    expect(list.records.map((row) => Number(row.key.ID))).toEqual([1]);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const done = once(child, 'exit');
+      child.kill('SIGKILL');
+      await done;
+    }
+    next?.closeRecovery();
+    await close(h);
+  }
+}, 45000);
+
+test('a same-inode stopped record proves succession and permits damaged-registry quarantine', async () => {
+  const h = await fixture();
+  const broken = Buffer.from('half-created registry');
+  const path = join(h.root, '.xtea-runtime-intents.sqlite3');
+  const next = new RuntimeSessions(h.store);
+  try {
+    await h.runtimeSessions.prepareRecoveryAtStartup();
+    h.runtimeSessions.closeRecovery();
+    writeFileSync(path, broken);
+    await next.prepareRecoveryAtStartup();
+    const backups = readdirSync(h.root).filter((name) =>
+      name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+    );
+    expect(backups).toHaveLength(1);
+    expect(readFileSync(join(h.root, backups[0]!))).toEqual(broken);
+    const app = createApp(h.store, [origin], { runtimeSessions: next });
+    const login = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await login.json()).runtimeLifetime;
+    const marker = await app.request(
+      `${origin}/api/projects/${h.project}/execute/session-recovery/marker`,
+      post({}, cookie, lifetime),
+    );
+    expect(await marker.json()).toEqual({ marker: null, acknowledged: false });
+    expect(
+      (
+        await app.request(
+          `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+          post(
+            { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+            cookie,
+            lifetime,
+          ),
+        )
+      ).status,
+    ).toBe(200);
+  } finally {
+    await h.store.closeExecutions();
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('startup detects malformed registry rows and preserves the original database before resetting', async () => {
+  const h = await fixture();
+  const next = new RuntimeSessions(h.store);
+  try {
+    const user = await h.login('alice');
+    const intent = await (await h.request(user, 'intent', { requestId: randomUUID() })).json();
+    const path = join(h.root, '.xtea-runtime-intents.sqlite3');
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE detached_intents SET intent = 'damaged'").run();
+    db.close();
+    h.runtimeSessions.closeRecovery(); // No dispatch was made.
+    await next.prepareRecoveryAtStartup();
+    const backup = readdirSync(h.root).find((name) =>
+      name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+    );
+    expect(backup).toBeTruthy();
+    const preserved = new DatabaseSync(join(h.root, backup!), { readOnly: true });
+    try {
+      expect(preserved.prepare('SELECT intent FROM detached_intents').get()?.intent).toBe(
+        'damaged',
+      );
+    } finally {
+      preserved.close();
+    }
+    const app = createApp(h.store, [origin], { runtimeSessions: next });
+    const login = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await login.json()).runtimeLifetime;
+    expect(
+      (
+        await (
+          await app.request(
+            `${origin}/api/projects/${h.project}/execute/session-recovery/marker`,
+            post({}, cookie, lifetime),
+          )
+        ).json()
+      ).marker,
+    ).toBeNull();
+    expect(intent.attemptId).toBeTruthy(); // The old attempt was not replayed.
+  } finally {
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('startup preserves damaged SQLite sidecars rather than attaching them to a fresh registry', async () => {
+  const h = await fixture();
+  const next = new RuntimeSessions(h.store);
+  const file = '.xtea-runtime-intents.sqlite3';
+  try {
+    await h.runtimeSessions.prepareRecoveryAtStartup();
+    h.runtimeSessions.closeRecovery();
+    for (const part of ['', '-journal', '-wal', '-shm'])
+      writeFileSync(join(h.root, file + part), 'broken' + part);
+    await next.prepareRecoveryAtStartup();
+    const backups = readdirSync(h.root).filter((name) => name.includes('.damaged-'));
+    expect(backups).toHaveLength(4);
+    for (const part of ['', '-journal', '-wal', '-shm']) {
+      const saved = backups.find((name) => name.startsWith(file + part + '.damaged-'));
+      expect(saved).toBeTruthy();
+      expect(readFileSync(join(h.root, saved!), 'utf8')).toBe('broken' + part);
+    }
+  } finally {
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+(process.platform === 'win32' ? test : test.skip)(
+  'registry damage that cannot be moved stays owner-attestable until its ACL is repaired',
+  async () => {
+    const h = await fixture();
+    const next = new RuntimeSessions(h.store);
+    const registryPath = join(h.root, '.xtea-runtime-intents.sqlite3');
+    const bytes = Buffer.from('corrupt registry retained');
+    let account = '';
+    let denied = false;
+    try {
+      await h.runtimeSessions.prepareRecoveryAtStartup();
+      h.runtimeSessions.closeRecovery();
+      writeFileSync(registryPath, bytes);
+      const original = lstatSync(registryPath, { bigint: true });
+      const identity = spawnSync('whoami.exe', [], { encoding: 'utf8', windowsHide: true });
+      expect(identity.status).toBe(0);
+      account = identity.stdout.trim();
+      const acl = spawnSync('icacls.exe', [registryPath, '/deny', `${account}:(D)`], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      expect(acl.status, acl.stderr).toBe(0);
+      denied = true;
+      writeFileSync(join(h.root, 'writable-probe'), 'root is writable');
+      const app = createApp(h.store, [origin], { runtimeSessions: next });
+      const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+      const blocked = await (
+        await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+      ).json();
+      expect(blocked.state).toBe('blocked');
+      const held = lstatSync(registryPath, { bigint: true });
+      expect([held.dev, held.ino, held.size]).toEqual([original.dev, original.ino, original.size]);
+      expect(
+        readdirSync(h.root).some((name) =>
+          name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+        ),
+      ).toBe(false);
+      expect(
+        (
+          await app.request(
+            origin + '/api/owner/runtime-host/attest',
+            post({ revision: blocked.revision, confirm: true }, owner.cookie),
+          )
+        ).status,
+      ).toBe(409);
+      const restored = spawnSync('icacls.exe', [registryPath, '/remove:d', account], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      expect(restored.status, restored.stderr).toBe(0);
+      denied = false;
+      expect(readFileSync(registryPath)).toEqual(bytes);
+      const retry = await (
+        await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+      ).json();
+      expect(retry.state).toBe('blocked');
+      expect(
+        (
+          await app.request(
+            origin + '/api/owner/runtime-host/attest',
+            post({ revision: retry.revision, confirm: true }, owner.cookie),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await app.request(
+            origin + '/api/auth/runtime/login',
+            post({ project: h.project, id: 'alice', password }),
+          )
+        ).status,
+      ).toBe(200);
+      const saved = readdirSync(h.root).find((name) =>
+        name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+      )!;
+      expect(readFileSync(join(h.root, saved))).toEqual(bytes);
+    } finally {
+      if (denied) {
+        const restored = spawnSync('icacls.exe', [registryPath, '/remove:d', account], {
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+        expect(restored.status, restored.stderr).toBe(0);
+      }
+      next.closeRecovery();
+      await close(h);
+    }
+  },
+  30000,
+);
+
+test('a busy host-evidence registry stays owner-attestable and is never quarantined as damage', async () => {
+  const h = await fixture();
+  const next = new RuntimeSessions(h.store);
+  const registryPath = join(h.root, '.xtea-runtime-intents.sqlite3');
+  let busy: DatabaseSync | undefined;
+  try {
+    await h.runtimeSessions.prepareRecoveryAtStartup();
+    h.runtimeSessions.closeRecovery();
+    const original = readFileSync(registryPath);
+    busy = new DatabaseSync(registryPath);
+    busy.exec('BEGIN EXCLUSIVE');
+    const app = createApp(h.store, [origin], { runtimeSessions: next });
+    const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+    const status = await (
+      await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(status.state).toBe('blocked');
+    expect(
+      (
+        await app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(503);
+    expect(
+      (
+        await app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(409);
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-intents.sqlite3.damaged-')),
+    ).toBe(false);
+    busy.exec('ROLLBACK');
+    busy.close();
+    busy = undefined;
+    expect(readFileSync(registryPath)).toEqual(original);
+    const retry = await (
+      await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(retry.state).toBe('blocked');
+    expect(
+      (
+        await app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: retry.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-intents.sqlite3.damaged-')),
+    ).toBe(false);
+  } finally {
+    if (busy?.isTransaction) busy.exec('ROLLBACK');
+    busy?.close();
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('a valid shared registry is preserved when another live server starts', async () => {
+  const h = await fixture();
+  const next = new RuntimeSessions(h.store);
+  try {
+    const old = await h.login('alice');
+    const intent = await (await h.request(old, 'intent', { requestId: randomUUID() })).json();
+    const before = readFileSync(join(h.root, '.xtea-runtime-intents.sqlite3'));
+    await next.prepareRecoveryAtStartup();
+    expect(readFileSync(join(h.root, '.xtea-runtime-intents.sqlite3'))).toEqual(before);
+    expect(
+      readdirSync(h.root).filter((name) =>
+        name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+      ),
+    ).toHaveLength(0);
+    expect((await (await h.request(old, 'marker', {})).json()).marker.attemptId).toBe(
+      intent.attemptId,
+    );
+  } finally {
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('startup cannot rotate a damaged registry while a foreign lock is held', async () => {
+  const h = await fixture();
+  const foreign = await RuntimeHostLock.acquire(h.root);
+  foreign.writeRecord({
+    generation: randomUUID(),
+    processId: process.pid,
+    startedAt: Date.now(),
+    state: 'admitting',
+  });
+  foreign.writeHolder(Date.now());
+  let foreignOpen = true;
+  const blocked = new RuntimeSessions(h.store);
+  const later = new RuntimeSessions(h.store);
+  const path = join(h.root, '.xtea-runtime-intents.sqlite3');
+  const broken = Buffer.from('damaged registry with foreign owner');
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    writeFileSync(path, broken);
+    await blocked.prepareRecoveryAtStartup();
+    expect(log.mock.calls.some(([message]) => String(message).includes('PID ' + process.pid))).toBe(
+      true,
+    );
+    expect(readFileSync(path)).toEqual(broken);
+    expect(
+      readdirSync(h.root).filter((name) =>
+        name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+      ),
+    ).toHaveLength(0);
+    const app = createApp(h.store, [origin], { runtimeSessions: blocked });
+    const login = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    expect(login.status).toBe(503);
+    foreign.close();
+    foreignOpen = false;
+    // Still blocked in this process; an administrator must restart it.
+    expect(
+      (
+        await app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(503);
+    blocked.closeRecovery();
+    await later.prepareRecoveryAtStartup();
+    const backups = readdirSync(h.root).filter((name) =>
+      name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+    );
+    expect(backups).toHaveLength(1);
+    expect(readFileSync(join(h.root, backups[0]!))).toEqual(broken);
+  } finally {
+    if (foreignOpen) foreign.close();
+    blocked.closeRecovery();
+    later.closeRecovery();
+    log.mockRestore();
+    await close(h);
+  }
+}, 30000);
+
+test('runtime users and development bypass cannot inspect or attest host succession', async () => {
+  const h = await fixture();
+  try {
+    const alice = await h.login('alice');
+    expect(
+      (
+        await h.app.request(origin + '/api/owner/runtime-host', {
+          headers: headers(alice.cookie, alice.lifetime),
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: randomUUID(), confirm: true }, alice.cookie, alice.lifetime),
+        )
+      ).status,
+    ).toBe(403);
+    const dev = createApp(h.store, [origin], {
+      devSkipLogin: true,
+      runtimeSessions: h.runtimeSessions,
+    });
+    expect(
+      (await dev.request(origin + '/api/owner/runtime-host', { headers: { origin } })).status,
+    ).toBe(403);
+    expect(
+      (
+        await dev.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: randomUUID(), confirm: true }),
+        )
+      ).status,
+    ).toBe(403);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('owner attestation is required before moving an unusable lock and quarantining a damaged registry', async () => {
+  const h = await fixture();
+  const lockPath = join(h.root, '.xtea-runtime-host.lock');
+  const registry = join(h.root, '.xtea-runtime-intents.sqlite3');
+  try {
+    mkdirSync(lockPath);
+    writeFileSync(join(lockPath, 'retained'), 'lock bytes');
+    writeFileSync(registry, 'damaged registry');
+    const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    const statusPath = origin + '/api/owner/runtime-host';
+    const attestPath = statusPath + '/attest';
+    const status = await h.app.request(statusPath, { headers: owner.headers });
+    expect(status.status).toBe(200);
+    const blocked = await status.json();
+    expect(blocked.state).toBe('blocked');
+    expect(blocked.message).toContain('保存結果が重複');
+    expect(readFileSync(join(lockPath, 'retained'), 'utf8')).toBe('lock bytes');
+    expect(readFileSync(registry, 'utf8')).toBe('damaged registry');
+    expect(
+      (await h.app.request(attestPath, post({ revision: blocked.revision, confirm: true }))).status,
+    ).toBe(401);
+    expect(
+      (
+        await h.app.request(
+          attestPath,
+          post({ revision: randomUUID(), confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await h.app.request(
+          attestPath,
+          post({ revision: blocked.revision, confirm: false }, owner.cookie),
+        )
+      ).status,
+    ).toBe(422);
+    const crossOrigin = await h.app.request(attestPath, {
+      ...post({ revision: blocked.revision, confirm: true }, owner.cookie),
+      headers: { ...headers(owner.cookie), origin: 'https://other.example' },
+    });
+    expect(crossOrigin.status).toBe(403);
+    expect(readFileSync(join(lockPath, 'retained'), 'utf8')).toBe('lock bytes');
+    const before = Date.now();
+    expect(
+      (
+        await h.app.request(
+          attestPath,
+          post({ revision: blocked.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    const files = readdirSync(h.root);
+    const savedLock = files.find((name) => name.startsWith('.xtea-runtime-host.lock.damaged-'))!;
+    expect(readFileSync(join(h.root, savedLock, 'retained'), 'utf8')).toBe('lock bytes');
+    const savedRegistry = files.find((name) =>
+      name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+    )!;
+    expect(readFileSync(join(h.root, savedRegistry), 'utf8')).toBe('damaged registry');
+    const db = new DatabaseSync(registry, { readOnly: true });
+    try {
+      const audit = db
+        .prepare('SELECT attested_by,attested_at FROM runtime_hosts ORDER BY sequence DESC LIMIT 1')
+        .get();
+      expect(audit?.attested_by).toBe('owner');
+      expect(Number(audit?.attested_at)).toBeGreaterThanOrEqual(before);
+    } finally {
+      db.close();
+    }
+    expect((await (await h.app.request(statusPath, { headers: owner.headers })).json()).state).toBe(
+      'ready',
+    );
+    const alice = await h.login('alice');
+    expect((await (await h.request(alice, 'marker', {})).json()).marker).toBeNull();
+    expect(
+      (
+        await h.app.request(
+          attestPath,
+          post({ revision: blocked.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(409);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+(process.platform !== 'win32' && process.getuid?.() === 0 ? test.skip : test)(
+  'an unreadable evidence inventory remains owner-attestable when the root is writable',
+  async () => {
+    const h = await fixture();
+    let account = '';
+    let denied = false;
+    try {
+      const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+      if (process.platform === 'win32') {
+        const identity = spawnSync('whoami.exe', [], { encoding: 'utf8', windowsHide: true });
+        expect(identity.status).toBe(0);
+        account = identity.stdout.trim();
+        const acl = spawnSync('icacls.exe', [h.root, '/deny', `${account}:(RD)`], {
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+        expect(acl.status, acl.stderr).toBe(0);
+      } else chmodSync(h.root, 0o300);
+      denied = true;
+      expect(() => readdirSync(h.root)).toThrow();
+      writeFileSync(join(h.root, 'writable-probe'), 'root remains writable');
+      const status = await (
+        await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+      ).json();
+      expect(status.state).toBe('blocked');
+      expect(
+        (
+          await h.app.request(
+            origin + '/api/auth/runtime/login',
+            post({ project: h.project, id: 'alice', password }),
+          )
+        ).status,
+      ).toBe(503);
+      expect(
+        (
+          await h.app.request(
+            origin + '/api/owner/runtime-host/attest',
+            post({ revision: status.revision, confirm: true }, owner.cookie),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await h.app.request(
+            origin + '/api/auth/runtime/login',
+            post({ project: h.project, id: 'alice', password }),
+          )
+        ).status,
+      ).toBe(200);
+    } finally {
+      if (denied) {
+        if (process.platform === 'win32') {
+          const restored = spawnSync('icacls.exe', [h.root, '/remove:d', account], {
+            encoding: 'utf8',
+            windowsHide: true,
+          });
+          expect(restored.status, restored.stderr).toBe(0);
+        } else chmodSync(h.root, 0o700);
+      }
+      await close(h);
+    }
+  },
+  30000,
+);
+
+test('a lock acquisition I/O error after the path is found remains owner-attestable', async () => {
+  const h = await fixture();
+  const path = join(h.root, '.xtea-runtime-host.lock');
+  try {
+    const db = new DatabaseSync(path);
+    db.exec('CREATE TABLE retained(value TEXT)');
+    db.close();
+    const bytes = readFileSync(path);
+    const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    const exec = DatabaseSync.prototype.exec;
+    const fail = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (
+      this: DatabaseSync,
+      sql,
+    ) {
+      if (sql === 'PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE')
+        throw Object.assign(Error('simulated SQLite I/O failure'), { errcode: 10 });
+      return exec.call(this, sql);
+    });
+    const status = await (
+      await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    fail.mockRestore();
+    expect(status.state).toBe('blocked');
+    expect(readFileSync(path)).toEqual(bytes);
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-host.lock.damaged-')),
+    ).toBe(false);
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    const saved = readdirSync(h.root).find((name) =>
+      name.startsWith('.xtea-runtime-host.lock.damaged-'),
+    )!;
+    expect(readFileSync(join(h.root, saved))).toEqual(bytes);
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(200);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+(process.platform === 'win32' ? test : test.skip)(
+  'an unreadable lock file on a writable root remains owner-attestable',
+  async () => {
+    const h = await fixture();
+    const path = join(h.root, '.xtea-runtime-host.lock');
+    const bytes = Buffer.from('unreadable lock evidence');
+    let account = '';
+    let denied = false;
+    try {
+      writeFileSync(path, bytes);
+      const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+      const identity = spawnSync('whoami.exe', [], { encoding: 'utf8', windowsHide: true });
+      expect(identity.status).toBe(0);
+      account = identity.stdout.trim();
+      const acl = spawnSync('icacls.exe', [path, '/deny', `${account}:(R)`], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      expect(acl.status, acl.stderr).toBe(0);
+      denied = true;
+      expect(() => readFileSync(path)).toThrow();
+      writeFileSync(join(h.root, 'writable-probe'), 'root is writable');
+      const status = await (
+        await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+      ).json();
+      expect(status.state).toBe('blocked');
+      expect(
+        readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-host.lock.damaged-')),
+      ).toBe(false);
+      const restored = spawnSync('icacls.exe', [path, '/remove:d', account], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      expect(restored.status, restored.stderr).toBe(0);
+      denied = false;
+      expect(readFileSync(path)).toEqual(bytes);
+      expect(
+        (
+          await h.app.request(
+            origin + '/api/owner/runtime-host/attest',
+            post({ revision: status.revision, confirm: true }, owner.cookie),
+          )
+        ).status,
+      ).toBe(200);
+      const saved = readdirSync(h.root).find((name) =>
+        name.startsWith('.xtea-runtime-host.lock.damaged-'),
+      )!;
+      expect(readFileSync(join(h.root, saved))).toEqual(bytes);
+      expect(
+        (
+          await h.app.request(
+            origin + '/api/auth/runtime/login',
+            post({ project: h.project, id: 'alice', password }),
+          )
+        ).status,
+      ).toBe(200);
+    } finally {
+      if (denied) {
+        const restored = spawnSync('icacls.exe', [path, '/remove:d', account], {
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+        expect(restored.status, restored.stderr).toBe(0);
+      }
+      await close(h);
+    }
+  },
+  30000,
+);
+
+test('a native registry host-schema read error cannot supply P2 and requires owner attestation', async () => {
+  const h = await fixture();
+  const next = new RuntimeSessions(h.store);
+  const registryPath = join(h.root, '.xtea-runtime-intents.sqlite3');
+  const lockPath = join(h.root, '.xtea-runtime-host.lock');
+  try {
+    await h.runtimeSessions.prepareRecoveryAtStartup();
+    h.runtimeSessions.closeRecovery();
+    const bytes = readFileSync(registryPath);
+    const at = bytes.indexOf(Buffer.from('CREATE TABLE runtime_hosts'));
+    expect(at).toBeGreaterThanOrEqual(0);
+    bytes[at + 'CREATE TABL'.length] = 'X'.charCodeAt(0);
+    writeFileSync(registryPath, bytes);
+    const probe = new DatabaseSync(registryPath, { readOnly: true });
+    try {
+      expect(() => probe.prepare('SELECT * FROM sqlite_schema').all()).toThrow(
+        /malformed database schema/i,
+      );
+    } finally {
+      probe.close();
+    }
+    rmSync(lockPath); // Simulate an absent predecessor inode, not a manual repair.
+    const app = createApp(h.store, [origin], { runtimeSessions: next });
+    const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+    const status = await (
+      await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(status.state).toBe('blocked');
+    expect(readFileSync(registryPath)).toEqual(bytes);
+    expect(
+      (
+        await app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(503);
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-intents.sqlite3.damaged-')),
+    ).toBe(false);
+    expect(
+      (
+        await app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    const saved = readdirSync(h.root).find((name) =>
+      name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+    )!;
+    expect(readFileSync(join(h.root, saved))).toEqual(bytes);
+    expect(
+      (
+        await app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(200);
+  } finally {
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('an invalid holder sidecar cannot establish a first run, but owner attestation can recover', async () => {
+  const h = await fixture();
+  const info = join(h.root, '.xtea-runtime-host.json');
+  try {
+    writeFileSync(info, '{bad sidecar');
+    const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    const status = await (
+      await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(status.state).toBe('blocked');
+    expect(readFileSync(info, 'utf8')).toBe('{bad sidecar');
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(503);
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(200);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test('a native SQLite lock-schema read error remains blocked across restart until owner attestation', async () => {
+  const h = await fixture();
+  const next = new RuntimeSessions(h.store);
+  const lockPath = join(h.root, '.xtea-runtime-host.lock');
+  try {
+    const db = new DatabaseSync(lockPath);
+    db.exec('CREATE TABLE host_record(singleton INTEGER PRIMARY KEY, payload TEXT)');
+    db.close();
+    // Corrupt the actual schema b-tree SQL, retaining a valid SQLite header so
+    // BEGIN EXCLUSIVE succeeds but the native sqlite_schema read fails.
+    const bytes = readFileSync(lockPath);
+    const at = bytes.indexOf(Buffer.from('CREATE TABLE host_record'));
+    expect(at).toBeGreaterThanOrEqual(0);
+    bytes[at + 'CREATE TABL'.length] = 'X'.charCodeAt(0);
+    writeFileSync(lockPath, bytes);
+    const probe = new DatabaseSync(lockPath);
+    try {
+      probe.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE');
+      expect(() => probe.prepare('SELECT * FROM sqlite_schema').all()).toThrow(
+        /malformed database schema/i,
+      );
+      probe.exec('ROLLBACK');
+    } finally {
+      probe.close();
+    }
+    const firstOwner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    const first = await (
+      await h.app.request(origin + '/api/owner/runtime-host', { headers: firstOwner.headers })
+    ).json();
+    expect(first.state).toBe('blocked');
+    expect(readFileSync(lockPath)).toEqual(bytes);
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-host.lock.damaged-')),
+    ).toBe(false);
+    h.runtimeSessions.closeRecovery();
+    const app = createApp(h.store, [origin], { runtimeSessions: next });
+    const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+    const blocked = await (
+      await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(blocked.state).toBe('blocked');
+    expect(
+      (
+        await app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(503);
+    expect(readFileSync(lockPath)).toEqual(bytes);
+    const when = Date.now();
+    expect(
+      (
+        await app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: blocked.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    const saved = readdirSync(h.root).find((name) =>
+      name.startsWith('.xtea-runtime-host.lock.damaged-'),
+    )!;
+    expect(readFileSync(join(h.root, saved))).toEqual(bytes);
+    expect(
+      (
+        await app.request(
+          origin + '/api/auth/runtime/login',
+          post({ project: h.project, id: 'alice', password }),
+        )
+      ).status,
+    ).toBe(200);
+    const registry = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), {
+      readOnly: true,
+    });
+    try {
+      const audit = registry
+        .prepare('SELECT attested_by,attested_at FROM runtime_hosts ORDER BY sequence DESC LIMIT 1')
+        .get()!;
+      expect(audit.attested_by).toBe('owner');
+      expect(audit.attested_at).toBeGreaterThanOrEqual(when);
+    } finally {
+      registry.close();
+    }
+  } finally {
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('owner attestation preserves a held SQLite file with an unknown lock schema', async () => {
+  const h = await fixture();
+  const lockPath = join(h.root, '.xtea-runtime-host.lock');
+  try {
+    const original = new DatabaseSync(lockPath);
+    original.exec(
+      "CREATE TABLE foreign_content(value TEXT); INSERT INTO foreign_content VALUES ('keep me')",
+    );
+    original.close();
+    const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    const status = await (
+      await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(status.state).toBe('blocked');
+    expect(
+      (
+        await h.app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    const saved = readdirSync(h.root).find((name) =>
+      name.startsWith('.xtea-runtime-host.lock.damaged-'),
+    )!;
+    const restored = new DatabaseSync(join(h.root, saved), { readOnly: true });
+    expect(restored.prepare('SELECT value FROM foreign_content').get()?.value).toBe('keep me');
+    restored.close();
+    expect((await h.login('alice')).cookie).toBeTruthy();
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+(process.platform === 'win32' ? test : test.skip)(
+  'Windows refuses an attested rename when another handle races to hold the old inode',
+  async () => {
+    const h = await fixture();
+    const lockPath = join(h.root, '.xtea-runtime-host.lock');
+    let competing: DatabaseSync | undefined;
+    let spy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      const original = new DatabaseSync(lockPath);
+      original.exec('CREATE TABLE foreign_content(value TEXT)');
+      original.close();
+      const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+      const status = await (
+        await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+      ).json();
+      const close = RuntimeHostLock.prototype.close;
+      spy = vi.spyOn(RuntimeHostLock.prototype, 'close').mockImplementation(function (
+        this: RuntimeHostLock,
+      ) {
+        close.call(this);
+        competing = new DatabaseSync(lockPath, { timeout: 0 });
+        competing.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE');
+      });
+      const response = await h.app.request(
+        origin + '/api/owner/runtime-host/attest',
+        post({ revision: status.revision, confirm: true }, owner.cookie),
+      );
+      spy.mockRestore();
+      spy = undefined;
+      expect(response.status).toBe(409);
+      expect(
+        readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-host.lock.damaged-')),
+      ).toBe(false);
+      expect(
+        (
+          await (
+            await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+          ).json()
+        ).state,
+      ).toBe('blocked');
+    } finally {
+      spy?.mockRestore();
+      if (competing?.isTransaction) competing.exec('ROLLBACK');
+      competing?.close();
+      await close(h);
+    }
+  },
+  30000,
+);
+
+test('owner revocation while attestation acquires a replacement lock cannot authorize quarantine', async () => {
+  const h = await fixture();
+  const lockPath = join(h.root, '.xtea-runtime-host.lock');
+  const registry = join(h.root, '.xtea-runtime-intents.sqlite3');
+  let release!: () => void, begun!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const started = new Promise<void>((resolve) => (begun = resolve));
+  try {
+    mkdirSync(lockPath);
+    writeFileSync(registry, 'damaged registry');
+    const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    const status = await (
+      await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    const acquire = RuntimeHostLock.acquire.bind(RuntimeHostLock);
+    const spy = vi.spyOn(RuntimeHostLock, 'acquire').mockImplementation(async (...args) => {
+      begun();
+      await held;
+      return acquire(...args);
+    });
+    const pending = h.app.request(
+      origin + '/api/owner/runtime-host/attest',
+      post({ revision: status.revision, confirm: true }, owner.cookie),
+    );
+    await started;
+    expect((await h.app.request(origin + '/api/auth/logout', post({}, owner.cookie))).status).toBe(
+      200,
+    );
+    release();
+    expect((await pending).status).toBe(409);
+    spy.mockRestore();
+    expect(readFileSync(registry, 'utf8')).toBe('damaged registry');
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-intents.sqlite3.damaged-')),
+    ).toBe(false);
+    const secondOwner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    expect(
+      (
+        await (
+          await h.app.request(origin + '/api/owner/runtime-host', { headers: secondOwner.headers })
+        ).json()
+      ).state,
+    ).toBe('blocked');
+  } finally {
+    release?.();
+    await close(h);
+  }
+}, 30000);
+
+test('owner attestation releases a replaced-lock block and records the decision even without P2', async () => {
+  const h = await fixture();
+  const nextStore = new ProjectStore(h.root);
+  const next = new RuntimeSessions(nextStore);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let release!: () => void, begun!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const started = new Promise<void>((resolve) => (begun = resolve));
+  let pathSpy: ReturnType<typeof vi.spyOn> | undefined;
+  try {
+    const alice = await h.login('alice');
+    const start = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      post(
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        alice.cookie,
+        alice.lifetime,
+      ),
+    );
+    expect((await start.json()).status).toBe('waiting');
+    const intent = await (await h.request(alice, 'intent', { requestId: randomUUID() })).json();
+    const revoke = h.store.revokeAuthenticatedSession.bind(h.store);
+    vi.spyOn(h.store, 'revokeAuthenticatedSession').mockImplementation(async (key) => {
+      begun();
+      await held;
+      return revoke(key);
+    });
+    pathSpy = vi
+      .spyOn(runtimeHostStorage, 'lockPath')
+      .mockReturnValue(join(h.root, '.xtea-runtime-host-replacement.lock'));
+    const app = createApp(nextStore, [origin], { runtimeSessions: next });
+    const denied = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    expect(denied.status).toBe(503);
+    expect((await denied.json()).error).toContain('所有者画面');
+    await started;
+    // The administrator actually stops/drains the previous host, but its fence
+    // publication is deliberately stalled to exercise P3 independently.
+    await h.store.closeExecutions();
+    h.runtimeSessions.closeRecovery();
+    const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+    const status = await (
+      await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(status.state).toBe('blocked');
+    expect(status.message).toContain('PID ' + process.pid);
+    expect(status.message).toContain('保存結果が重複');
+    const before = Date.now();
+    expect(
+      (
+        await app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    const login = await app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    expect(login.status).toBe(200);
+    const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), { readOnly: true });
+    try {
+      const audit = db
+        .prepare('SELECT attested_by,attested_at FROM runtime_hosts ORDER BY sequence DESC LIMIT 1')
+        .get();
+      expect(audit?.attested_by).toBe('owner');
+      expect(Number(audit?.attested_at)).toBeGreaterThanOrEqual(before);
+    } finally {
+      db.close();
+    }
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await login.json()).runtimeLifetime;
+    const check = await app.request(
+      `${origin}/api/projects/${h.project}/execute/session-recovery/check`,
+      post({ attemptId: intent.attemptId }, cookie, lifetime),
+    );
+    expect((await check.json()).status).toBe('ended');
+  } finally {
+    release?.();
+    await h.runtimeSessions.waitForRevocations();
+    await nextStore.closeExecutions();
+    next.closeRecovery();
+    pathSpy?.mockRestore();
+    log.mockRestore();
+    await close(h);
+  }
+}, 30000);
+
+test('a failed lock-loss drain never publishes fenced proof', async () => {
+  const h = await fixture();
+  const nextStore = new ProjectStore(h.root);
+  const next = new RuntimeSessions(nextStore);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let pathSpy: ReturnType<typeof vi.spyOn> | undefined;
+  try {
+    const alice = await h.login('alice');
+    const intent = await (await h.request(alice, 'intent', { requestId: randomUUID() })).json();
+    vi.spyOn(h.store, 'revokeAuthenticatedSession').mockRejectedValue(Error('drain failed'));
+    pathSpy = vi
+      .spyOn(runtimeHostStorage, 'lockPath')
+      .mockReturnValue(join(h.root, '.xtea-runtime-host-replacement.lock'));
+    const app = createApp(nextStore, [origin], { runtimeSessions: next });
+    const login = () =>
+      app.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+    expect((await login()).status).toBe(503);
+    await vi.waitFor(() =>
+      expect(h.runtimeSessions.resolve(alice.cookie.slice('xtea-auth='.length))).toBeUndefined(),
+    );
+    await expect(h.runtimeSessions.waitForRevocations()).rejects.toThrow('cleanup failed');
+    await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+    expect((await login()).status).toBe(503);
+    const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), { readOnly: true });
+    expect(
+      db.prepare('SELECT state FROM runtime_hosts WHERE generation=?').get(intent.instance)?.state,
+    ).toBe('admitting');
+    db.close();
+  } finally {
+    await nextStore.closeExecutions();
+    next.closeRecovery();
+    pathSpy?.mockRestore();
+    log.mockRestore();
+    await close(h);
+  }
+}, 30000);
+
+test('a replaced lock and damaged registry cannot establish P2 and require owner attestation', async () => {
+  const h = await fixture();
+  const nextStore = new ProjectStore(h.root);
+  const next = new RuntimeSessions(nextStore);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let pathSpy: ReturnType<typeof vi.spyOn> | undefined;
+  const registry = join(h.root, '.xtea-runtime-intents.sqlite3');
+  try {
+    const alice = await h.login('alice');
+    expect((await h.request(alice, 'intent', { requestId: randomUUID() })).status).toBe(200);
+    writeFileSync(registry, 'damaged while the old host is running');
+    pathSpy = vi
+      .spyOn(runtimeHostStorage, 'lockPath')
+      .mockReturnValue(join(h.root, '.xtea-runtime-host-replacement.lock'));
+    const app = createApp(nextStore, [origin], { runtimeSessions: next });
+    const login = () =>
+      app.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+    expect((await login()).status).toBe(503);
+    await vi.waitFor(() =>
+      expect(h.runtimeSessions.resolve(alice.cookie.slice('xtea-auth='.length))).toBeUndefined(),
+    );
+    await h.runtimeSessions.waitForRevocations();
+    await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+    expect((await login()).status).toBe(503);
+    expect(readFileSync(registry, 'utf8')).toBe('damaged while the old host is running');
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-intents.sqlite3.damaged-')),
+    ).toBe(false);
+    h.runtimeSessions.closeRecovery(); // The previous host was stopped before attestation.
+    const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+    const status = await (
+      await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(status.state).toBe('blocked');
+    expect(
+      (
+        await app.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: status.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(200);
+    expect((await login()).status).toBe(200);
+    const saved = readdirSync(h.root).find((name) =>
+      name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+    )!;
+    expect(readFileSync(join(h.root, saved), 'utf8')).toBe('damaged while the old host is running');
+  } finally {
+    await nextStore.closeExecutions();
+    next.closeRecovery();
+    pathSpy?.mockRestore();
+    log.mockRestore();
+    await close(h);
+  }
+}, 30000);
+
+test('a replaced host stays blocked past the old cooldown until the predecessor actually drains and fences', async () => {
+  const h = await fixture();
+  const nextStore = new ProjectStore(h.root);
+  const next = new RuntimeSessions(nextStore);
+  const inheritedStore = new ProjectStore(h.root);
+  const inherited = new RuntimeSessions(inheritedStore);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let registryBusy: DatabaseSync | undefined;
+  let release!: () => void, begun!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const started = new Promise<void>((resolve) => (begun = resolve));
+  let pathSpy: ReturnType<typeof vi.spyOn> | undefined;
+  try {
+    const alice = await h.login('alice');
+    const start = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      post(
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        alice.cookie,
+        alice.lifetime,
+      ),
+    );
+    expect((await start.json()).status).toBe('waiting');
+    const intent = await (await h.request(alice, 'intent', { requestId: randomUUID() })).json();
+    const revoke = h.store.revokeAuthenticatedSession.bind(h.store);
+    vi.spyOn(h.store, 'revokeAuthenticatedSession').mockImplementation(async (key) => {
+      begun();
+      await held;
+      return revoke(key);
+    });
+    // Two distinct lock paths emulate POSIX unlink/replacement on Windows while
+    // the original lock and its live child remain held.
+    pathSpy = vi
+      .spyOn(runtimeHostStorage, 'lockPath')
+      .mockReturnValue(join(h.root, '.xtea-runtime-host-replacement.lock'));
+    const app = createApp(nextStore, [origin], { runtimeSessions: next });
+    const login = () =>
+      app.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+    expect((await login()).status).toBe(503);
+    await started;
+    await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+    expect((await login()).status).toBe(503);
+    const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), { readOnly: true });
+    expect(
+      db.prepare('SELECT state FROM runtime_hosts WHERE generation=?').get(intent.instance)?.state,
+    ).toBe('admitting');
+    db.close();
+    // Restart the blocked successor on the same inode: it must inherit A's
+    // block, not treat B's released OS lock as proof that A stopped.
+    next.closeRecovery();
+    const inheritedApp = createApp(inheritedStore, [origin], { runtimeSessions: inherited });
+    const inheritedLogin = () =>
+      inheritedApp.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+    expect((await inheritedLogin()).status).toBe(503);
+    const owner = await loginOwner(inheritedApp, 'owner', 'owner secret', origin);
+    const stale = await (
+      await inheritedApp.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+    ).json();
+    expect(stale.state).toBe('blocked');
+    registryBusy = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'));
+    registryBusy.exec('BEGIN IMMEDIATE');
+    release();
+    await h.runtimeSessions.waitForRevocations();
+    await new Promise<void>((resolve) => setTimeout(resolve, 1_200));
+    expect((await inheritedLogin()).status).toBe(503);
+    registryBusy.exec('ROLLBACK');
+    registryBusy.close();
+    registryBusy = undefined;
+    let accepted!: Response;
+    await vi.waitFor(
+      async () => {
+        accepted = await inheritedLogin();
+        expect(accepted.status).toBe(200);
+      },
+      { timeout: 5_000, interval: 100 },
+    );
+    expect(
+      (
+        await inheritedApp.request(
+          origin + '/api/owner/runtime-host/attest',
+          post({ revision: stale.revision, confirm: true }, owner.cookie),
+        )
+      ).status,
+    ).toBe(409);
+    const cookie = accepted.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await accepted.json()).runtimeLifetime;
+    const check = await inheritedApp.request(
+      `${origin}/api/projects/${h.project}/execute/session-recovery/check`,
+      post({ attemptId: intent.attemptId }, cookie, lifetime),
+    );
+    expect((await check.json()).status).toBe('ended');
+  } finally {
+    release?.();
+    if (registryBusy?.isTransaction) registryBusy.exec('ROLLBACK');
+    registryBusy?.close();
+    await inheritedStore.closeExecutions();
+    inherited.closeRecovery();
+    await nextStore.closeExecutions();
+    next.closeRecovery();
+    pathSpy?.mockRestore();
+    log.mockRestore();
+    await close(h);
+  }
+}, 30000);
+
+test('periodic host-lock loss revokes every runtime session and drains a live execution', async () => {
+  const h = await fixture();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const alice = await h.login('alice');
+    const bob = await h.login('bob');
+    const start = await h.app.request(
+      `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+      post(
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        alice.cookie,
+        alice.lifetime,
+      ),
+    );
+    expect(start.status).toBe(200);
+    expect(await start.json()).toMatchObject({ status: 'waiting', commits: 1 });
+    const revocations = vi.spyOn(h.store, 'revokeAuthenticatedSession');
+    const intact = vi.spyOn(RuntimeHostLock.prototype, 'intact').mockReturnValue(false);
+    // No request performs the check: the monitor must independently fence both sessions.
+    await vi.waitFor(() => expect(revocations).toHaveBeenCalledTimes(2), {
+      timeout: 3_000,
+      interval: 50,
+    });
+    await h.runtimeSessions.waitForRevocations();
+    for (const client of [alice, bob])
+      expect(
+        (
+          await (
+            await h.app.request(origin + '/api/auth/session', { headers: headers(client.cookie) })
+          ).json()
+        ).authenticated,
+      ).toBe(false);
+    const login = await h.app.request(
+      origin + '/api/auth/runtime/login',
+      post({ project: h.project, id: 'alice', password }),
+    );
+    expect(login.status).toBe(503);
+    expect((await login.json()).error).toContain('管理者がサーバーを再起動');
+    expect((await h.request(alice, 'intent', { requestId: randomUUID() })).status).toBe(401);
+    const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
+    expect((await h.app.request(origin + '/api/projects', { headers: owner.headers })).status).toBe(
+      200,
+    );
+    const list = h.store.applicationList(
+      h.project,
+      h.f.document.functions.find((fn) => fn.type === 'XF100')!.id,
+      {},
+    );
+    expect(list.records.map((row) => Number(row.key.ID))).toEqual([1]);
+    intact.mockRestore();
+  } finally {
+    log.mockRestore();
+    await close(h);
+  }
+}, 30000);
+
+test('an intent detects host loss before issuance without waiting for the monitor', async () => {
+  const h = await fixture();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const alice = await h.login('alice');
+    const token = alice.cookie.slice('xtea-auth='.length);
+    const principal = h.runtimeSessions.resolve(token)!;
+    const intact = vi.spyOn(RuntimeHostLock.prototype, 'intact').mockReturnValue(false);
+    expect(
+      h.runtimeSessions.detachedRecoveryIntent(principal, randomUUID(), h.f.root.id),
+    ).toBeUndefined();
+    await h.runtimeSessions.waitForRevocations();
+    const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), { readOnly: true });
+    try {
+      expect(db.prepare('SELECT count(*) AS n FROM detached_intents').get()?.n).toBe(0);
+    } finally {
+      db.close();
+    }
+    expect(h.runtimeSessions.resolve(token)).toBeUndefined();
+    intact.mockRestore();
+  } finally {
+    log.mockRestore();
+    await close(h);
+  }
+}, 30000);
+
+(process.platform === 'win32' ? test.skip : test)(
+  'an unlinked live POSIX host and damaged registry stay blocked until owner attestation',
+  async () => {
+    const h = await fixture();
+    const nextStore = new ProjectStore(h.root);
+    const next = new RuntimeSessions(nextStore);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const old = await h.login('alice');
+      const start = await h.app.request(
+        `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/start`,
+        post(
+          { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+          old.cookie,
+          old.lifetime,
+        ),
+      );
+      expect((await start.json()).status).toBe('waiting');
+      expect((await h.request(old, 'intent', { requestId: randomUUID() })).status).toBe(200);
+      writeFileSync(join(h.root, '.xtea-runtime-intents.sqlite3'), 'damaged');
+      rmSync(join(h.root, '.xtea-runtime-host.lock')); // POSIX unlinks the still-held inode.
+      const preparing = next.prepareRecoveryAtStartup();
+      await new Promise<void>((resolve) => setTimeout(resolve, 250));
+      expect(
+        readdirSync(h.root).some((name) =>
+          name.startsWith('.xtea-runtime-intents.sqlite3.damaged-'),
+        ),
+      ).toBe(false);
+      await vi.waitFor(
+        () =>
+          expect(h.runtimeSessions.resolve(old.cookie.slice('xtea-auth='.length))).toBeUndefined(),
+        { timeout: 2_000, interval: 50 },
+      );
+      await h.runtimeSessions.waitForRevocations();
+      await preparing;
+      const app = createApp(nextStore, [origin], { runtimeSessions: next });
+      expect(
+        (
+          await app.request(
+            origin + '/api/auth/runtime/login',
+            post({ project: h.project, id: 'alice', password }),
+          )
+        ).status,
+      ).toBe(503);
+      expect(readFileSync(join(h.root, '.xtea-runtime-intents.sqlite3'), 'utf8')).toBe('damaged');
+      const owner = await loginOwner(app, 'owner', 'owner secret', origin);
+      const status = await (
+        await app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
+      ).json();
+      expect(status.state).toBe('blocked');
+      expect(
+        (
+          await app.request(
+            origin + '/api/owner/runtime-host/attest',
+            post({ revision: status.revision, confirm: true }, owner.cookie),
+          )
+        ).status,
+      ).toBe(200);
+      const login = await app.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+      expect(login.status).toBe(200);
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+      const lifetime = (await login.json()).runtimeLifetime;
+      const marker = await app.request(
+        `${origin}/api/projects/${h.project}/execute/session-recovery/marker`,
+        post({}, cookie, lifetime),
+      );
+      expect((await marker.json()).marker).toBeNull();
+      const list = nextStore.applicationList(
+        h.project,
+        h.f.document.functions.find((fn) => fn.type === 'XF100')!.id,
+        {},
+      );
+      expect(list.records.map((row) => Number(row.key.ID))).toEqual([1]);
+    } finally {
+      await nextStore.closeExecutions();
+      next.closeRecovery();
+      log.mockRestore();
+      await close(h);
+    }
+  },
+  30000,
+);
+
+test('a damaged registry without matching lock proof stays blocked, even after arbitrary time', async () => {
+  const h = await fixture();
+  const next = new RuntimeSessions(h.store);
+  const path = join(h.root, '.xtea-runtime-intents.sqlite3');
+  try {
+    writeFileSync(path, 'damaged-before-start');
+    const app = createApp(h.store, [origin], { runtimeSessions: next });
+    const login = () =>
+      app.request(
+        origin + '/api/auth/runtime/login',
+        post({ project: h.project, id: 'alice', password }),
+      );
+    expect((await login()).status).toBe(503);
+    await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+    expect((await login()).status).toBe(503);
+    expect(readFileSync(path, 'utf8')).toBe('damaged-before-start');
+    expect(
+      readdirSync(h.root).some((name) => name.startsWith('.xtea-runtime-intents.sqlite3.damaged-')),
+    ).toBe(false);
+  } finally {
+    next.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('a half-created registry is damaged and never overwritten while the server runs', async () => {
+  const h = await fixture();
+  try {
+    const old = await h.login('alice');
+    const path = join(h.root, '.xtea-runtime-intents.sqlite3');
+    writeFileSync(path, Buffer.from('partial'));
+    expect((await h.request(old, 'marker', {})).status).toBe(503);
+    expect((await h.request(old, 'intent', { requestId: randomUUID() })).status).toBe(503);
+    expect(
+      (await h.app.request(origin + '/api/auth/session', { headers: headers(old.cookie) })).status,
+    ).toBe(200);
+  } finally {
+    await close(h);
+  }
+}, 30000);
+
+test.each(['disable', 'reset'] as const)(
+  'already revoked %s session resolves after re-login without ending the new session',
+  async (mode) => {
+    const h = await fixture();
+    try {
+      const old = await h.login('alice');
+      const intent = await (await h.request(old, 'intent', { requestId: randomUUID() })).json();
+      const current = h.users.list(h.project).find((user) => user.id === 'alice')!;
+      if (mode === 'disable') {
+        const { revision, ...profile } = current;
+        const disabled = h.users.edit(h.project, { ...profile, enabled: false }, revision);
+        const { revision: disabledRevision, ...disabledProfile } = disabled;
+        h.users.edit(h.project, { ...disabledProfile, enabled: true }, disabledRevision);
+      } else
+        h.users.reset(h.project, 'alice', current.revision, await createStrongCredential(password));
+      const next = await h.login('alice');
+      const checked = await h.request(next, 'check', intent);
+      expect(checked.status).toBe(200);
+      expect((await checked.json()).status).toBe('ended');
+      expect(
+        (
+          await (
+            await h.app.request(origin + '/api/auth/session', { headers: headers(next.cookie) })
+          ).json()
+        ).user.id,
+      ).toBe('alice');
+    } finally {
+      await close(h);
+    }
+  },
+  30000,
+);

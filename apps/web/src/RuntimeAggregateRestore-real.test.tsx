@@ -3,11 +3,12 @@ import { createRequire } from 'node:module';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { aggregateAdditionSchema } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { FunctionAuthority } from '../../server/src/function-authorization';
 import { createStrongCredential } from '../../server/src/owner-credentials';
 import { ProjectUsers } from '../../server/src/project-users';
@@ -16,13 +17,15 @@ import { RuntimePresentationService } from '../../server/src/runtime-presentatio
 import { RuntimeApplicationRunner } from './RuntimeApplicationRunner';
 import { lostRuntime, runtimeFetch } from './runtime-fetch';
 
-vi.mock('./runtime-fetch', () => ({
+vi.mock('./runtime-fetch', async (original) => ({
+  ...(await original<typeof import('./runtime-fetch')>()),
   runtimeFetch: vi.fn(),
   lostRuntime: vi.fn().mockResolvedValue(false),
 }));
 const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
   JSDOM: new (html: string, options: { url: string }) => { window: Window & typeof globalThis };
 };
+const rmSync = runtimeRootRemover();
 const fetcher = vi.mocked(runtimeFetch);
 afterEach(() => {
   cleanup();
@@ -45,6 +48,7 @@ test.each([
       'window',
       'document',
       'navigator',
+      'sessionStorage',
       'HTMLElement',
       'HTMLInputElement',
       'HTMLButtonElement',
@@ -191,7 +195,7 @@ test.each([
         const acknowledgement = await view.findByRole('button', {
           name: '保存状況を確認して新規実行を許可',
         });
-        expect(lostRuntime).toHaveBeenCalledWith(id, false);
+        expect(lostRuntime).toHaveBeenCalledWith(id, false, runtimeFetch);
         expect(
           (view.getByRole('combobox', { name: '実行メニュー' }) as HTMLSelectElement).disabled,
         ).toBe(true);
@@ -225,7 +229,9 @@ test.each([
     } finally {
       await act(async () => {
         cleanup();
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        // Runtime guard cleanup uses a deferred timer; drain that timer before
+        // disposing this test's manually installed DOM.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       });
       await store.closeExecutions();
       rmSync(root, { recursive: true, force: true });

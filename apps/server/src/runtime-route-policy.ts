@@ -1,13 +1,19 @@
+import type { MiddlewareHandler } from 'hono';
 import { z } from 'zod';
+import type { AuthEnvironment, AuthPrincipal } from './auth';
 
-/** A route classification is not authorization. In particular, function grants,
- * retained ownership, safe response projection, the post-body principal check and
- * asset scope must all be enforced before admission may use this policy. */
+/** The allowlist is an additional boundary, not a grant. Function authority,
+ * retained ownership, projection, post-body checks and asset scope remain
+ * independently required after production runtime project admission. */
 export type RuntimeProjectRoute =
   | { kind: 'presentation'; operation: string }
   | { kind: 'function'; functionId: string; operation: string }
   | { kind: 'retained'; runId: string; operation: string }
-  | { kind: 'session'; operation: 'end' };
+  | { kind: 'session'; operation: 'end' }
+  | {
+      kind: 'recovery';
+      operation: 'intent' | 'marker' | 'confirm' | 'acknowledge' | 'check' | 'end';
+    };
 
 const presentation = new Set([
   'presentation',
@@ -56,8 +62,8 @@ function segment(raw: string | undefined) {
   }
 }
 
-/** Closed-admission preparation for the exact API matrix. `project` comes only
- * from the authenticated principal; URL segments are selectors, never grants. */
+/** Classify the exact raw URL pathname. `project` comes only from the
+ * authenticated principal; URL segments are selectors, never grants. */
 export function classifyRuntimeProjectRoute(
   method: string,
   path: string,
@@ -75,6 +81,18 @@ export function classifyRuntimeProjectRoute(
   const raw = tail.join('/');
   if (method === 'GET' && presentation.has(raw)) return { kind: 'presentation', operation: raw };
   if (method === 'DELETE' && raw === 'session') return { kind: 'session', operation: 'end' };
+  if (
+    method === 'POST' &&
+    tail.length === 2 &&
+    tail[0] === 'session-recovery' &&
+    (tail[1] === 'intent' ||
+      tail[1] === 'marker' ||
+      tail[1] === 'confirm' ||
+      tail[1] === 'acknowledge' ||
+      tail[1] === 'check' ||
+      tail[1] === 'end')
+  )
+    return { kind: 'recovery', operation: tail[1] };
   if (tail[0] === 'runs' && tail.length >= 2) {
     const runId = segment(tail[1]);
     if (runId && uuid(runId)) {
@@ -102,4 +120,37 @@ export function classifyRuntimeProjectRoute(
   )
     return { kind: 'function', functionId, operation: tail[1]! + '/:id' };
   return undefined;
+}
+
+/** Hono decodes static route words before matching. Use the raw pathname for
+ * policy so encoded static words cannot turn an unknown operation into a safe
+ * one, and use Hono's decoded path only to mask retained-run denials as 404. */
+export function runtimeProjectAllowlist(): MiddlewareHandler<AuthEnvironment> {
+  return async (c, next) => {
+    const principal = c.get('principal');
+    if (!principal || principal.role !== 'runtime') return next();
+    const path = new URL(c.req.url).pathname;
+    const method = c.req.method;
+    const ownAccount =
+      (method === 'GET' && path === '/api/auth/session') ||
+      (method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/password'));
+    if (ownAccount || classifyRuntimeProjectRoute(method, path, principal.project)) return next();
+    const retained = /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/.test(c.req.path);
+    return c.json({ error: 'この操作は許可されていません。' }, retained ? 404 : 403);
+  };
+}
+
+/** The reserved `runs` route also matches an ordinary function ID of `runs`.
+ * Only classify actual direct method/path pairs as direct; a run selector is
+ * never itself authority. No delegation token or caller-supplied parent is used. */
+export function isRuntimeDirectRoute(
+  principal: AuthPrincipal,
+  method: string,
+  url: string,
+): boolean {
+  return (
+    principal.role === 'runtime' &&
+    classifyRuntimeProjectRoute(method, new URL(url).pathname, principal.project)?.kind ===
+      'function'
+  );
 }

@@ -97,6 +97,53 @@ svg {
 .auth-panel p {
   line-height: 1.7;
 }
+.runtime-user-shell {
+  min-height: 100dvh;
+}
+.runtime-user-main {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 30px 32px;
+}
+.runtime-account {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 16px 32px;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+}
+.runtime-account > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.runtime-account h1 {
+  font-size: 18px;
+}
+.runtime-account-settings {
+  position: relative;
+}
+.runtime-account-settings > summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.runtime-account-settings > .auth-panel {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: calc(100% + 12px);
+  width: min(450px, 85vw);
+}
+@media (max-width: 600px) {
+  .runtime-account {
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+  .runtime-user-main {
+    padding: 20px 16px;
+  }
+}
 .auth-help {
   color: var(--muted);
   font-size: 12px;

@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { authenticationChanged, trackedFetch } from './activity';
 import { Notice } from './components';
+import { validRuntimeLifetime } from './runtime-fetch';
 
-type RuntimeIdentity = { id: string; project: string };
+type RuntimeIdentity = { id: string; project: string; lifetime: string };
 export function RuntimeLogin({
   project,
   onLogin,
@@ -33,11 +34,12 @@ export function RuntimeLogin({
         data.authenticated !== true ||
         data.user?.role !== 'runtime' ||
         typeof data.user.id !== 'string' ||
-        typeof data.user.project !== 'string'
+        typeof data.user.project !== 'string' ||
+        !validRuntimeLifetime(data.runtimeLifetime)
       )
         throw Error(data.error ?? 'ログインできません。');
       authenticationChanged();
-      onLogin({ id: data.user.id, project: data.user.project });
+      onLogin({ id: data.user.id, project: data.user.project, lifetime: data.runtimeLifetime });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'ログインできません。');
     } finally {
@@ -93,10 +95,12 @@ export function RuntimeLogin({
 
 export function RuntimeAccount({
   identity,
+  loggingOut = false,
   onLogout,
   onChanged,
 }: {
   identity: RuntimeIdentity;
+  loggingOut?: boolean;
   onLogout: () => void;
   onChanged: () => void;
 }) {
@@ -129,55 +133,59 @@ export function RuntimeAccount({
     }
   }
   return (
-    <main className="auth-layout" id="main">
-      <section className="auth-panel" aria-labelledby="runtime-account-heading">
+    <header className="runtime-account" aria-labelledby="runtime-account-heading">
+      <div>
         <p className="eyebrow">X-TEA WEB</p>
         <h1 id="runtime-account-heading">利用者: {identity.id}</h1>
         <p>プロジェクトID: {identity.project}</p>
-        <p>実行機能とデータへのアクセスは現在準備中です。</p>
-        <p>新しいパスワードは5文字以上にしてください。</p>
-        {error && <Notice>{error}</Notice>}
-        <form aria-label="パスワード変更" onSubmit={(event) => void change(event)}>
-          <fieldset className="form-fields" disabled={busy}>
-            <label>
-              現在のパスワード
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrent(e.target.value)}
-              />
-            </label>
-            <label>
-              新しいパスワード
-              <input
-                type="password"
-                autoComplete="new-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
-            <label>
-              新しいパスワード（確認）
-              <input
-                type="password"
-                autoComplete="new-password"
-                required
-                value={confirmation}
-                onChange={(e) => setConfirmation(e.target.value)}
-              />
-            </label>
-            <button className="button primary" type="submit">
-              パスワードを変更
-            </button>
-          </fieldset>
-        </form>
-        <button className="text-button" disabled={busy} onClick={onLogout}>
-          ログアウト
-        </button>
-      </section>
-    </main>
+      </div>
+      <details className="runtime-account-settings">
+        <summary>アカウント設定</summary>
+        <section className="auth-panel">
+          <p>新しいパスワードは5文字以上にしてください。</p>
+          {error && <Notice>{error}</Notice>}
+          <form aria-label="パスワード変更" onSubmit={(event) => void change(event)}>
+            <fieldset className="form-fields" disabled={busy || loggingOut}>
+              <label>
+                現在のパスワード
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrent(e.target.value)}
+                />
+              </label>
+              <label>
+                新しいパスワード
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+              <label>
+                新しいパスワード（確認）
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                />
+              </label>
+              <button className="button primary" type="submit">
+                パスワードを変更
+              </button>
+            </fieldset>
+          </form>
+        </section>
+      </details>
+      <button className="text-button" disabled={busy || loggingOut} onClick={onLogout}>
+        ログアウト
+      </button>
+    </header>
   );
 }

@@ -23,8 +23,8 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
-const control = (current?: RuntimeHelpMenu) => (
-  <RuntimeRenderScopeContext.Provider value={{ role: 'runtime' }}>
+const control = (current?: RuntimeHelpMenu, scoped?: typeof fetch) => (
+  <RuntimeRenderScopeContext.Provider value={{ role: 'runtime', fetch: scoped }}>
     <RuntimeMenuHelp menu={current} runtime />
   </RuntimeRenderScopeContext.Provider>
 );
@@ -48,6 +48,16 @@ test('runtime project help resolves only by granted menu ID and uses the scoped 
     '/api/projects/one/execute/presentation/help/download?menu=MAIN',
   );
   expect(String(download.mock.calls[0]![0])).not.toContain('/assets');
+});
+
+test('runtime help resolves and downloads through its originating bound transport', async () => {
+  const scoped = vi.fn<typeof fetch>(async () => Response.json({ status: 'available' }));
+  download.mockResolvedValue('');
+  const view = render(control(menu, scoped));
+  fireEvent.click(await view.findByRole('link'));
+  expect(scoped).toHaveBeenCalledOnce();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(download.mock.calls[0]![3]).toBe(scoped);
 });
 
 test('late/denied help cannot authorize a different menu or project and aborts an old download', async () => {

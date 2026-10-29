@@ -23,6 +23,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  sessionStorage.clear();
 });
 function fixture() {
   const document = newDocument('runtime', 'd', 'Application');
@@ -312,6 +313,104 @@ test.each([401, 403, 409, 422])(
     fireEvent.click(acknowledgement);
     expect(start.disabled).toBe(false);
     expect(starts).toBe(1);
+  },
+);
+
+test.each(['matching refusal', 'wrong request', 'unmarked projection'])(
+  'runtime treats only a request-matched pre-dispatch refusal as definite (%s)',
+  async (kind) => {
+    const f = fixture();
+    let starts = 0;
+    let requestId = '';
+    fetcher.mockImplementation(async (input, init) => {
+      if (!String(input).endsWith('/start')) return Response.json({});
+      starts++;
+      requestId = JSON.parse(String(init?.body)).requestId;
+      if (kind !== 'matching refusal')
+        sessionStorage.setItem('xtea-live-run:project', 'pending:' + requestId);
+      return Response.json(
+        kind === 'unmarked projection'
+          ? { error: 'projection failed after dispatch' }
+          : {
+              error: 'definition changed',
+              start: {
+                requestId: kind === 'wrong request' ? crypto.randomUUID() : requestId,
+                disposition: 'not-dispatched',
+              },
+            },
+        { status: 409 },
+      );
+    });
+    const view = render(
+      <RuntimeRenderScopeContext.Provider value={{ role: 'runtime' }}>
+        <ScriptLauncher
+          id="project"
+          fn={f.fn}
+          document={f.document}
+          definitionRevision={1}
+          autoStart
+        />
+      </RuntimeRenderScopeContext.Provider>,
+    );
+    await view.findByText(
+      kind === 'unmarked projection' ? 'projection failed after dispatch' : 'definition changed',
+    );
+    const start = view.getByRole('button', { name: '処理を開始' }) as HTMLButtonElement;
+    if (kind === 'matching refusal') {
+      expect(start.disabled).toBe(false);
+      expect(view.queryByRole('button', { name: '保存状況を確認して新規実行を許可' })).toBeNull();
+    } else {
+      const acknowledge = view.getByRole('button', { name: '保存状況を確認して新規実行を許可' });
+      expect(start.disabled).toBe(true);
+      sessionStorage.setItem('xtea-live-run:project', 'pending:newer');
+      fireEvent.click(acknowledge);
+      expect(start.disabled).toBe(true);
+      expect(sessionStorage.getItem('xtea-live-run:project')).toBe('pending:newer');
+      sessionStorage.setItem('xtea-live-run:project', 'pending:' + requestId);
+      fireEvent.click(acknowledge);
+      expect(start.disabled).toBe(false);
+      expect(sessionStorage.getItem('xtea-live-run:project')).toBeNull();
+    }
+    expect(starts).toBe(1);
+  },
+);
+
+test.each(['earlier', 'newer'] as const)(
+  'a matching refusal cannot erase a separate %s unresolved marker',
+  async (marker) => {
+    const f = fixture();
+    if (marker === 'earlier') sessionStorage.setItem('xtea-live-run:project', 'pending:earlier');
+    fetcher.mockImplementation(async (_input, init) => {
+      const requestId = JSON.parse(String(init?.body)).requestId;
+      if (marker === 'newer') sessionStorage.setItem('xtea-live-run:project', 'pending:newer');
+      return Response.json(
+        { error: 'definition changed', start: { requestId, disposition: 'not-dispatched' } },
+        { status: 409 },
+      );
+    });
+    const view = render(
+      <RuntimeRenderScopeContext.Provider value={{ role: 'runtime' }}>
+        <ScriptLauncher
+          id="project"
+          fn={f.fn}
+          document={f.document}
+          definitionRevision={1}
+          autoStart
+        />
+      </RuntimeRenderScopeContext.Provider>,
+    );
+    const acknowledge = await view.findByRole('button', {
+      name: '保存状況を確認して新規実行を許可',
+    });
+    const start = view.getByRole('button', { name: '処理を開始' }) as HTMLButtonElement;
+    fireEvent.click(acknowledge);
+    if (marker === 'earlier') {
+      expect(sessionStorage.getItem('xtea-live-run:project')).toBeNull();
+      expect(start.disabled).toBe(false);
+    } else {
+      expect(sessionStorage.getItem('xtea-live-run:project')).toBe('pending:newer');
+      expect(start.disabled).toBe(true);
+    }
   },
 );
 

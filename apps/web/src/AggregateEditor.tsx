@@ -28,7 +28,7 @@ import {
   type AggregateAdditionInput,
   type AggregateAdditionState,
 } from '@xtea/model';
-import { api, readResponse, errorMessage } from './api';
+import { useApi, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
@@ -39,6 +39,7 @@ import { runtimeKeyDown, RuntimeHelp, useRuntimeScreenFocus } from './runtime-co
 import { AggregateRowAdditions } from './AggregateRowAdditions';
 import './record-controls.css';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
+import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const rowSelectionKey = (row: DraftRow) =>
@@ -56,6 +57,7 @@ export function AggregateEditor({
   fn,
   headerKey,
   retained,
+  onChildStarting,
   onChildStarted,
   onChildFinished,
   binaryReads: suppliedBinaryReads,
@@ -64,6 +66,7 @@ export function AggregateEditor({
   document: ModelDocument;
   fn: ModelFunction;
   headerKey: RecordValues;
+  onChildStarting?: () => void;
   onChildStarted?: () => void;
   onChildFinished?: (message?: string) => void;
   binaryReads?: BinaryReadTracker;
@@ -85,7 +88,9 @@ export function AggregateEditor({
     ) => Promise<AggregateDialog | undefined>;
   };
 }) {
+  const api = useApi();
   const navigation = useContext(RuntimeNavigationContext);
+  const runtimeScope = useContext(RuntimeRenderScopeContext).role === 'runtime';
   const localBinaryReads = useBinaryReadTracker();
   const binaryReads = suppliedBinaryReads ?? localBinaryReads;
   const [snapshot, setSnapshot] = useState<AppAggregate | undefined>(retained?.dialog.snapshot);
@@ -271,6 +276,7 @@ export function AggregateEditor({
         target &&
         !target.closest('dialog')?.querySelector('[data-runtime-prompt]') &&
         !target.closest('[data-aggregate-row-add]') &&
+        !(runtimeScope && target.closest('[data-runtime-detached-recovery]')) &&
         !root.current?.contains(target) &&
         !window.confirm('保存していない一括編集があります。破棄して移動しますか？')
       ) {
@@ -284,7 +290,7 @@ export function AggregateEditor({
       window.removeEventListener('beforeunload', unload);
       window.document.removeEventListener('click', navigate, true);
     };
-  }, [dirty, id, navigation]);
+  }, [dirty, id, navigation, runtimeScope]);
   if (!table || !detail) return <Notice>一括編集には明細テーブルを1つ定義してください。</Notice>;
   const mapping = detailKeyMapping(headerTable, table, detail);
   const linked = mapping.map((pair) => pair.detail);
@@ -757,6 +763,7 @@ export function AggregateEditor({
         buttons={retained?.dialog.buttons}
         buttonKeys={buttonKeys}
         onPending={setAdding}
+        onChildStarting={onChildStarting}
         onChildStarted={onChildStarted}
         onChildFinished={onChildFinished}
         onChildRecover={

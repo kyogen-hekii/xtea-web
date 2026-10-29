@@ -6,6 +6,8 @@ export const RuntimeNavigationContext = createContext<
       visible: boolean;
       suspended?: boolean;
       edit?: () => void;
+      /** Runtime-user shell can explicitly retire the live invocation before switching. */
+      exitRuntime?: () => void;
     }
   | undefined
 >(undefined);

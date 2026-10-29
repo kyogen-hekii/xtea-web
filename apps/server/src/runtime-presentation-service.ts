@@ -21,6 +21,7 @@ import {
 import { ProjectStore, StorageError } from '@xtea/storage';
 import type { AuthEnvironment, AuthPrincipal } from './auth';
 import { FunctionAuthority } from './function-authorization';
+import { isRuntimeDirectRoute } from './runtime-route-policy';
 import {
   definitionSecrets,
   runtimeDisplayText,
@@ -156,6 +157,14 @@ export function hasImageScreen(document: ModelDocument, fn: ModelFunction, dialo
     );
   }
   return false;
+}
+
+/** Only this specific attempt was refused before calling the execution store.
+ * This does not attest to any earlier attempt with the same request ID. */
+export class RuntimeStartNotDispatched extends Error {
+  constructor(readonly requestId: string) {
+    super('実行定義が変更されています。再読み込みしてください。');
+  }
 }
 
 /** Internal service, separate from owner application/assets/workspace routes.
@@ -653,13 +662,20 @@ export class RuntimePresentationService {
       !this.sameRetained(before, after)
     )
       throw missing();
-    if (
-      principal.role === 'runtime' &&
-      state.pending?.dialog &&
-      'functionId' in state.pending.dialog
-    ) {
-      const frames = this.authority.presentationFrames(principal, project, client, runId);
-      if (!frames?.includes(state.pending.dialog.functionId)) throw missing();
+    if (principal.role === 'runtime') {
+      // A replayed reply can be a legitimate cached result for a prior step,
+      // but it is not authority to present a screen after the run has advanced.
+      // Compare with the owning server run after the awaited operation.
+      if (
+        state.sequence !== after.run.sequence ||
+        state.status !== after.run.status ||
+        state.pending?.stepId !== after.run.pendingStep
+      )
+        throw missing();
+      if (state.pending?.dialog && 'functionId' in state.pending.dialog) {
+        const frames = this.authority.presentationFrames(principal, project, client, runId);
+        if (frames?.at(-1) !== state.pending.dialog.functionId) throw missing();
+      }
     }
     return runtimeExecutionPresentation(state, before.document, definitionSecrets(before.document));
   }
@@ -689,6 +705,10 @@ export class RuntimePresentationService {
       throw missing();
     const scope = this.authority.presentationScope(principal, project, client);
     if (!scope || scope.document.attributes.UserTable) throw missing();
+    // The scope lookup is read-only; in particular, no runtime session or
+    // LoginScript has opened. No other 4xx is evidence of non-dispatch.
+    if (input.definitionRevision !== scope.revision)
+      throw new RuntimeStartNotDispatched(input.requestId);
     const state = await this.store.startExecution(project, functionId, input, client);
     const before = this.retainedScope(principal, project, client, state.id);
     if (
@@ -1128,16 +1148,18 @@ export function runtimePresentationRoutes(service: RuntimePresentationService) {
     .get('/api/projects/:id/execute/presentation', (c) =>
       c.json(service.view(c.get('principal'), c.req.param('id'), c.get('runtimeClient'))),
     )
-    .get('/api/projects/:id/execute/runs/:executionId/presentation', async (c) =>
-      c.json(
+    .get('/api/projects/:id/execute/runs/:executionId/presentation', async (c, next) => {
+      const principal = c.get('principal');
+      if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
+      return c.json(
         await service.retained(
-          c.get('principal'),
+          principal,
           c.req.param('id'),
           c.get('runtimeClient'),
           c.req.param('executionId'),
         ),
-      ),
-    )
+      );
+    })
     .get('/api/projects/:id/execute/runs/:executionId/presentation/outputs/:outputId', (c) => {
       const output = service.output(
         c.get('principal'),

@@ -1,6 +1,6 @@
 import { useEffect, useState, type SelectHTMLAttributes } from 'react';
 import type { FieldChoices, FieldChoiceMap, RecordValues, PromptListMap } from '@xtea/model';
-import { api, errorMessage, readResponse } from './api';
+import { useApi, errorMessage, readResponse } from './api';
 
 export function useFieldChoices(
   id: string,
@@ -9,6 +9,7 @@ export function useFieldChoices(
   enabled = true,
   parameters?: RecordValues,
 ) {
+  const api = useApi();
   const parameterKey = parameters === undefined ? '' : JSON.stringify(parameters);
   const [value, setValue] = useState<{
     revision: number;
@@ -42,7 +43,7 @@ export function useFieldChoices(
     return () => {
       live = false;
     };
-  }, [id, functionId, refresh, enabled, parameterKey]);
+  }, [id, functionId, refresh, enabled, parameterKey, api]);
   return { value, error };
 }
 

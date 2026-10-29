@@ -163,6 +163,35 @@ for (const alternate of [false, true])
     await dialog.getByRole('button', { name: '追加を取り消す' }).click();
   });
 
+test('owner aggregate navigation still guards an external button bearing the runtime recovery attribute', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByLabel('見出し名', { exact: true }).fill('未保存の所有者入力');
+  await page.evaluate(() => {
+    const panel = document.createElement('div');
+    panel.setAttribute('data-runtime-detached-recovery', '');
+    panel.style.cssText = 'position:fixed;top:20px;right:20px;z-index:2147483647';
+    const button = document.createElement('button');
+    button.textContent = 'External recovery-shaped control';
+    button.addEventListener('click', () => {
+      button.textContent = 'clicked';
+    });
+    panel.append(button);
+    document.body.append(panel);
+  });
+  const confirmed = page.waitForEvent('dialog');
+  const click = page.getByRole('button', { name: 'External recovery-shaped control' }).click();
+  const dialog = await confirmed;
+  expect(dialog.message()).toContain('保存していない一括編集');
+  await dialog.dismiss();
+  await click;
+  await expect(
+    page.getByRole('button', { name: 'External recovery-shaped control' }),
+  ).toBeVisible();
+  await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('未保存の所有者入力');
+});
+
 test('external-add waits use the parent common execution, restore edits and reject forged/replayed steps', async ({
   page,
 }) => {

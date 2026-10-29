@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { Hono } from 'hono';
@@ -7,14 +7,16 @@ import { aggregateAdditionSchema, newFunction } from '@xtea/model';
 import { ProjectStore, StorageError } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { RuntimePresentationService } from './runtime-presentation-service';
-import { runtimeErrorHandler, runtimeResponseGuard } from './app';
+import { runtimeErrorHandler, runtimeLifetimeGuard, runtimeResponseGuard } from './app';
 import { OwnerSessions, type AuthEnvironment, type AuthPrincipal } from './auth';
 
+const rmSync = runtimeRootRemover();
 function scratch() {
   mkdirSync(resolve('.scratch'), { recursive: true });
   return mkdtempSync(join(resolve('.scratch'), 's12-direct-ref-'));
@@ -121,6 +123,81 @@ async function fixture() {
     },
   };
 }
+
+test('a real runtime start can commit before its return projection fails with 409', async () => {
+  const root = scratch();
+  const store = new ProjectStore(root);
+  try {
+    const f = executionFixture('StartProjectionFailure');
+    f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.root.id] }];
+    f.root.scripts[0]!.text = `
+      var write=instance.createTableOperator('Insert','${f.table.id}');
+      write.setValueOf('ID',1);write.setValueOf('COUNT',2);write.execute();instance.commit();
+    `;
+    const id = store.create({ name: 'Start projection failure' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    new ProjectUsers(root).create(
+      id,
+      profile('alice'),
+      await createStrongCredential('correct password'),
+    );
+    const sessions = new RuntimeSessions(store);
+    store.registerAuthenticatedIdentity((key) => {
+      const identity = sessions.identityBySessionKey(key);
+      return identity && { role: 'runtime', ...identity };
+    });
+    const alice = sessions.resolve((await sessions.login(id, 'alice', 'correct password'))!)!;
+    const client = clientOf(alice.sessionKey);
+    const authority = new FunctionAuthority({
+      identity: (key) => sessions.authorizationBySessionKey(key),
+      applied: (project) => store.authorizationDefinition(project),
+      prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
+      run: (project, run, tab) => store.authorizationRun(project, run, tab),
+    });
+    store.registerExecutionFrameObserver((context) =>
+      authority.observeFrames(alice, context.project, context.client, context.executionId),
+    );
+    const service = new RuntimePresentationService(store, authority);
+    // Inject an unrepresentable dynamic result only after the real engine has
+    // completed its committing start. The real projector must then reject it.
+    const start = store.startExecution.bind(store);
+    vi.spyOn(store, 'startExecution').mockImplementation(async (...args) => {
+      const state = await start(...args);
+      return {
+        ...state,
+        result: { ...state.result, DATA: Object.fromEntries([['__proto__', 'business']]) },
+      };
+    });
+    const requestId = randomUUID();
+    await expect(
+      service.start(alice, id, client, f.root.id, {
+        requestId,
+        definitionRevision: 1,
+        parameters: {},
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    const entries = [
+      ...(
+        Reflect.get(store, 'executions') as Map<
+          string,
+          {
+            execution: { snapshot: () => { commits: number; status: string } };
+          }
+        >
+      ).values(),
+    ];
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.execution.snapshot()).toMatchObject({ commits: 1, status: 'completed' });
+    const list = f.document.functions.find((fn) => fn.type === 'XF100')!;
+    expect(
+      store.applicationList(id, list.id, {}, 'owner').records.map((row) => row.key.ID),
+    ).toEqual(['1']);
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
 
 test('two different applications isolate the same user ID, grants, service operations and revocations', async () => {
   const h = await fixture();
@@ -268,6 +345,92 @@ for (const retained of [false, true])
       rmSync(h.root, { recursive: true, force: true });
     }
   }, 30000);
+
+test('the runtime lifetime fence rejects a stale shell even when the shared cookie now names the same user', async () => {
+  const h = await fixture();
+  try {
+    const firstToken = (await h.sessions.login(h.id, 'alice', 'correct password'))!;
+    const secondToken = (await h.sessions.login(h.id, 'alice', 'correct password'))!;
+    const first = h.sessions.resolve(firstToken)!;
+    const second = h.sessions.resolve(secondToken)!;
+    const firstLifetime = h.sessions.sessionLifetime(first)!;
+    const secondLifetime = h.sessions.sessionLifetime(second)!;
+    expect(firstLifetime).not.toBe(secondLifetime);
+    let principal: AuthPrincipal = first;
+    let reached = 0;
+    const app = new Hono<AuthEnvironment>();
+    app.use('*', async (c, next) => {
+      c.set('principal', principal);
+      await next();
+    });
+    app.use('/api/projects/*', runtimeLifetimeGuard(h.sessions));
+    app.all('/api/projects/*', (c) => {
+      reached++;
+      c.header('Set-Cookie', 'downstream=1');
+      return c.json({ reached: true });
+    });
+    const path = `http://localhost/api/projects/${h.id}/execute/${h.list.id}/start`;
+    const request = (lifetime?: string, url = path) =>
+      app.request(url, {
+        method: 'POST',
+        headers: lifetime === undefined ? {} : { 'x-xtea-runtime-lifetime': lifetime },
+      });
+    for (const value of [undefined, '', 'invalid', secondLifetime]) {
+      const denied = await request(value);
+      expect(denied.status).toBe(401);
+      expect(denied.headers.get('set-cookie')).toBeNull();
+    }
+    expect(reached).toBe(0);
+    expect((await request(firstLifetime)).status).toBe(200);
+    principal = second; // Same user/project, but a different authenticated lifetime.
+    const old = await request(firstLifetime);
+    expect(old.status).toBe(401);
+    expect(old.headers.get('set-cookie')).toBeNull();
+    const runPath = `http://localhost/api/projects/${h.id}/execute/runs/${randomUUID()}`;
+    expect((await request(firstLifetime, runPath)).status).toBe(404);
+    expect((await request(secondLifetime)).status).toBe(200);
+    h.sessions.logout(secondToken);
+    await h.sessions.waitForRevocations();
+    expect(h.sessions.sessionLifetime(second)).toBeUndefined();
+    expect((await request(secondLifetime)).status).toBe(401);
+    expect(reached).toBe(2);
+    principal = new OwnerSessions(h.root, { devSkipLogin: true }).resolve(undefined)!;
+    expect((await request()).status).toBe(200);
+  } finally {
+    await h.store.closeExecutions();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+}, 30000);
+
+test('revocation response replacement strips the pre-dispatch start disposition', async () => {
+  const h = await fixture();
+  try {
+    const owners = new OwnerSessions(h.root, { devSkipLogin: true });
+    const app = new Hono<AuthEnvironment>();
+    let revoke = false;
+    const requestId = randomUUID();
+    app.use('*', async (c, next) => {
+      c.set('principal', h.alice);
+      await next();
+    });
+    app.use('/api/*', runtimeResponseGuard(owners, h.sessions));
+    app.post('*', (c) => {
+      if (revoke) h.users.edit(h.id, profile('alice', ''), 1);
+      return c.json({ error: 'stale', start: { requestId, disposition: 'not-dispatched' } }, 409);
+    });
+    const path = `http://localhost/api/projects/${h.id}/execute/${h.list.id}/start`;
+    const valid = await app.request(path, { method: 'POST' });
+    expect((await valid.json()).start).toEqual({ requestId, disposition: 'not-dispatched' });
+    revoke = true;
+    const replaced = await app.request(path, { method: 'POST' });
+    expect(replaced.status).toBe(401);
+    expect(await replaced.json()).not.toHaveProperty('start');
+    await h.sessions.waitForRevocations();
+  } finally {
+    await h.store.closeExecutions();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+}, 30000);
 
 test('direct aggregate snapshot, candidate, preview, borrowed child, CHECK and SAVE preserve owned projected state', async () => {
   const h = await fixture();

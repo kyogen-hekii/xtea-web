@@ -262,6 +262,11 @@ export function Modal({
             入力を保持して編集へ
           </button>
         )}
+        {navigation?.exitRuntime && (
+          <button className="text-button" disabled={busy} onClick={navigation.exitRuntime}>
+            処理を終了して機能を選択
+          </button>
+        )}
         <button
           className="icon-button"
           aria-label="閉じる"

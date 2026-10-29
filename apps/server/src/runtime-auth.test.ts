@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, copyFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, copyFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vite-plus/test';
@@ -13,11 +13,14 @@ import { ProjectStore } from '@xtea/storage';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import * as credentials from './owner-credentials';
 import { ProjectUsers, PROJECT_USERS_FILE } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
+import { classifyRuntimeProjectRoute } from './runtime-route-policy';
 
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 function root() {
   mkdirSync(resolve('.scratch'), { recursive: true });
@@ -81,6 +84,77 @@ async function seed(
 ) {
   return users.create(project, user, await credentials.createStrongCredential(password));
 }
+
+test('RV-S12-CP2C2B2-01: an old runtime label cannot dispatch under a real owner cookie', async () => {
+  const directory = root();
+  const store = new ProjectStore(directory);
+  try {
+    await credentials.setupOwner(directory, 'owner', 'owner secret');
+    const { id, f } = await project(store);
+    await seed(new ProjectUsers(directory), id);
+    const app = createApp(store, [origin]);
+    const runtimeLogin = await app.request(
+      origin + '/api/auth/runtime/login',
+      json({ project: id, id: 'alice', password: 'private password' }),
+    );
+    expect(runtimeLogin.status).toBe(200);
+    const oldLifetime = (await runtimeLogin.json()).runtimeLifetime as string;
+    const owner = await loginOwner(app, 'owner', 'owner secret');
+    const start = vi.spyOn(store, 'startExecution');
+    const before = readFileSync(join(directory, id, 'data.sqlite3'));
+    const path = `${origin}/api/projects/${id}/execute/${f.root.id}/start`;
+    const body = { requestId: randomUUID(), definitionRevision: 1, parameters: {} };
+    for (const label of [oldLifetime, '']) {
+      const refused = await app.request(path, {
+        ...json(body, owner.cookie),
+        headers: {
+          origin,
+          cookie: owner.cookie,
+          'content-type': 'application/json',
+          'x-xtea-runtime-lifetime': label,
+        },
+      });
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('set-cookie')).toBeNull();
+      expect(start).not.toHaveBeenCalled();
+      expect(readFileSync(join(directory, id, 'data.sqlite3'))).toEqual(before);
+    }
+    const create = vi.spyOn(store, 'create');
+    const list = vi.spyOn(store, 'list');
+    for (const [method, target] of [
+      ['GET', '/api/projects'],
+      ['POST', '/api/projects'],
+      ['GET', '/api/auth/session'],
+    ] as const) {
+      const refused = await app.request(origin + target, {
+        method,
+        headers: {
+          origin,
+          cookie: owner.cookie,
+          'content-type': 'application/json',
+          'x-xtea-runtime-lifetime': oldLifetime,
+        },
+        ...(method === 'POST' ? { body: JSON.stringify({ name: 'must not exist' }) } : {}),
+      });
+      expect(refused.status, method + ' ' + target).toBe(401);
+      expect(refused.headers.get('set-cookie')).toBeNull();
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    // Ordinary owner traffic, including the existing start path, is unchanged.
+    expect(
+      (await app.request(origin + '/api/projects', { headers: { origin, cookie: owner.cookie } }))
+        .status,
+    ).toBe(200);
+    const allowed = await app.request(path, json(body, owner.cookie));
+    expect(allowed.status).toBe(200);
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally {
+    await store.closeExecutions();
+    vi.restoreAllMocks();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 30000);
 
 test('password minimum follows Java UTF-16 length without imposing it on the current password', () => {
   expect(newProjectPasswordSchema.safeParse('1234').success).toBe(false);
@@ -267,13 +341,14 @@ test('a disable during scrypt and a logout during password change cannot create 
   }
 });
 
-test('a runtime cookie is confined to auth/session, password and logout; every registered data route denies before allocation', async () => {
+test('runtime authentication confines control-plane routes and requires a lifetime before scoped allocation', async () => {
   const directory = root();
   try {
     await credentials.setupOwner(directory, 'owner', 'owner secret');
     const store = new ProjectStore(directory),
       { id } = await project(store),
-      app = createApp(store, [origin]);
+      runtimeSessions = new RuntimeSessions(store),
+      app = createApp(store, [origin], { runtimeSessions });
     const owner = await loginOwner(app, 'owner', 'owner secret');
     const create = await app.request(
       `${origin}/api/projects/${id}/users`,
@@ -304,6 +379,10 @@ test('a runtime cookie is confined to auth/session, password and logout; every r
     const logged = await userLogin('private password');
     expect(logged.status).toBe(200);
     const cookie = logged.headers.get('set-cookie')!.split(';')[0]!;
+    const loginBody = await logged.json();
+    const lifetime = loginBody.runtimeLifetime as string;
+    expect(lifetime).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(cookie).not.toContain(lifetime);
     expect(readFileSync(join(directory, id, 'data.sqlite3'))).toEqual(businessBeforeLogin);
     expect((Reflect.get(store, 'sessions') as Map<unknown, unknown>).size).toBe(0);
     expect(logged.headers.get('set-cookie')).toContain('HttpOnly');
@@ -314,6 +393,7 @@ test('a runtime cookie is confined to auth/session, password and logout; every r
     expect(status).toEqual({
       authenticated: true,
       user: { id: 'alice', role: 'runtime', project: id },
+      runtimeLifetime: lifetime,
       protection: 'enforced',
     });
     expect(JSON.stringify(status)).not.toMatch(/verifier|salt|private password|employeeNumber/);
@@ -353,7 +433,7 @@ test('a runtime cookie is confined to auth/session, password and logout; every r
         })
       ).status,
     ).toBe(403);
-    const secure = createApp(store, ['https://localhost']);
+    const secure = createApp(store, ['https://localhost'], { runtimeSessions });
     const secureLogin = await secure.request('https://localhost/api/auth/runtime/login', {
       ...json({ project: id, id: 'alice', password: 'private password' }),
       headers: { origin: 'https://localhost', 'content-type': 'application/json' },
@@ -405,9 +485,9 @@ test('a runtime cookie is confined to auth/session, password and logout; every r
         },
         ...(['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? { body: '{}' } : {}),
       });
-      expect(response.status, method + ' ' + path).toBe(
-        /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/.test(path) ? 404 : 403,
-      );
+      const retained = /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/.test(path);
+      const scoped = classifyRuntimeProjectRoute(method, path, id);
+      expect(response.status, method + ' ' + path).toBe(retained ? 404 : scoped ? 401 : 403);
       expect(response.headers.get('set-cookie')).toBeNull();
     }
     expect(
@@ -421,6 +501,20 @@ test('a runtime cookie is confined to auth/session, password and logout; every r
     const second = await userLogin('private password');
     expect(second.status).toBe(200);
     const secondCookie = second.headers.get('set-cookie')!.split(';')[0]!;
+    const secondLifetime = (await second.json()).runtimeLifetime;
+    expect(secondLifetime).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(secondLifetime).not.toBe(lifetime);
+    const secondStatus = await (
+      await app.request(origin + '/api/auth/session', { headers: { origin, cookie: secondCookie } })
+    ).json();
+    expect(secondStatus.runtimeLifetime).toBe(secondLifetime);
+    expect(
+      (
+        await (
+          await app.request(origin + '/api/auth/session', { headers: { origin, cookie } })
+        ).json()
+      ).runtimeLifetime,
+    ).toBe(lifetime);
     const tooShort = await app.request(
       origin + '/api/auth/password',
       json({ currentPassword: 'private password', password: '1234', confirmation: '1234' }, cookie),

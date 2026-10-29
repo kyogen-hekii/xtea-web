@@ -5,7 +5,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { projectLoginSchema, userPasswordChangeSchema } from '@xtea/model';
-import { RuntimeSessions, type RuntimePrincipal } from './runtime-auth';
+import { RuntimeHostError, RuntimeSessions, type RuntimePrincipal } from './runtime-auth';
+import { classifyRuntimeProjectRoute } from './runtime-route-policy';
 import {
   OwnerIdentityCache,
   sameOwnerRevision,
@@ -345,18 +346,18 @@ export function admission(
         return c.json({ error: '認証が必要です。' }, runPath.test(path) ? 404 : 401);
       if (!originAllowed)
         return c.json({ error: '別のサイトからのアクセスは許可されていません。' }, 403);
-      // Until menu grants and safe DTOs are enforced, runtime users have no data/control-plane access.
+      // Runtime principals reach only their own account and the exact scoped
+      // project execution routes. The downstream allowlist, lifetime, grant,
+      // retained-owner and response guards remain independent requirements.
       if (
         principal?.role === 'runtime' &&
         !(
           (method === 'GET' && path === '/api/auth/session') ||
-          (method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/password'))
+          (method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/password')) ||
+          classifyRuntimeProjectRoute(method, new URL(c.req.url).pathname, principal.project)
         )
       )
-        return c.json(
-          { error: '利用者の実行機能はまだ利用できません。' },
-          runPath.test(path) ? 404 : 403,
-        );
+        return c.json({ error: 'この操作は許可されていません。' }, runPath.test(path) ? 404 : 403);
       if (principal) c.set('principal', principal);
       c.set('admissionComplete', true);
     } catch {
@@ -453,10 +454,17 @@ export function ownerAuthRoutes(
       }
       const input = projectLoginSchema.safeParse(body);
       if (!input.success) return c.json({ error: message }, 401);
-      const token = await runtime.login(input.data.project, input.data.id, input.data.password);
+      let token: string | undefined;
+      try {
+        token = await runtime.login(input.data.project, input.data.id, input.data.password);
+      } catch (error) {
+        if (error instanceof RuntimeHostError) return c.json({ error: error.message }, 503);
+        throw error;
+      }
       if (!token) return c.json({ error: message }, 401);
       const principal = runtime.resolve(token);
-      if (!principal) return c.json({ error: message }, 401);
+      const lifetime = principal && runtime.sessionLifetime(principal);
+      if (!principal || !lifetime) return c.json({ error: message }, 401);
       setCookie(c, AUTH_COOKIE, token, {
         httpOnly: true,
         sameSite: 'Strict',
@@ -467,6 +475,7 @@ export function ownerAuthRoutes(
       return c.json({
         authenticated: true as const,
         user: { id: principal.id, role: principal.role, project: principal.project },
+        runtimeLifetime: lifetime,
         protection: 'enforced' as const,
       });
     })
@@ -483,12 +492,17 @@ export function ownerAuthRoutes(
         }
       }
       if (principal && sessions.devSkipLogin) return c.json(developmentStatus());
-      if (principal?.role === 'runtime')
+      if (principal?.role === 'runtime') {
+        const lifetime = runtime?.sessionLifetime(principal);
+        if (!lifetime)
+          return c.json({ authenticated: false as const, protection: 'enforced' as const });
         return c.json({
           authenticated: true as const,
           user: { id: principal.id, role: principal.role, project: principal.project },
+          runtimeLifetime: lifetime,
           protection: 'enforced' as const,
         });
+      }
       return c.json(
         principal
           ? {
@@ -529,6 +543,19 @@ export function ownerAuthRoutes(
     .post('/api/auth/logout', limit, async (c) => {
       if (sessions.devSkipLogin) return c.json(developmentStatus());
       const token = authCookie(c.req.header('cookie'));
+      const principal = c.get('principal');
+      let clearRecord: ReturnType<RuntimeSessions['detachedRecoveryRecord']>;
+      let registryReadable = true;
+      try {
+        if (principal?.role === 'runtime' && runtime) {
+          const record = runtime.detachedRecoveryRecord(principal);
+          if (record?.intent.lifetime === runtime.sessionLifetime(principal)) clearRecord = record;
+        }
+      } catch {
+        // Revoke the session, but do not tell the client that recovery was
+        // confirmed while the durable registry cannot be inspected.
+        registryReadable = false;
+      }
       runtime?.logout(token);
       sessions.logout(token);
       setCookie(c, AUTH_COOKIE, '', {
@@ -541,6 +568,17 @@ export function ownerAuthRoutes(
       try {
         await sessions.waitForRevocations();
         if (c.get('principal')?.role === 'runtime') await runtime?.waitForRevocations();
+      } catch {
+        return c.json({ error: '認証セッションを終了できません。' }, 503);
+      }
+      if (!registryReadable)
+        return c.json(
+          { error: '復旧データを確認できません。管理者がサーバーを再起動してください。' },
+          503,
+        );
+      try {
+        if (clearRecord && principal?.role === 'runtime')
+          runtime?.clearDetachedRecovery(principal, clearRecord.intent);
       } catch {
         return c.json({ error: '認証セッションを終了できません。' }, 503);
       }

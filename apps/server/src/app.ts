@@ -1,4 +1,4 @@
-import { Hono, type ErrorHandler, type MiddlewareHandler } from 'hono';
+import { Hono, type Context, type ErrorHandler, type MiddlewareHandler } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
@@ -32,11 +32,21 @@ import { LegacyImportError } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
-import { RuntimeSessions } from './runtime-auth';
+import {
+  RuntimeRecoveryStorageError,
+  RuntimeSessions,
+  type DetachedRecoveryIntent,
+} from './runtime-auth';
 import { FunctionAuthority } from './function-authorization';
+import {
+  classifyRuntimeProjectRoute,
+  isRuntimeDirectRoute,
+  runtimeProjectAllowlist,
+} from './runtime-route-policy';
 import { definitionSecrets, runtimeDisplayText } from './runtime-presentation';
 import {
   RuntimePresentationService,
+  RuntimeStartNotDispatched,
   runtimePresentationRoutes,
 } from './runtime-presentation-service';
 import {
@@ -71,14 +81,27 @@ function jsonBody<T extends z.ZodType>(schema: T) {
   });
 }
 
-/** Pre-cookie ownership guard. The same middleware is exercised with real
- * runtime principals in host tests while production admission stays closed. */
+/** A retained validator must not consume a direct function's differently shaped
+ * body when Hono matches both paths. The direct route still validates its own
+ * body, and the paired retained handler also falls through for that same path. */
+function retainedJsonBody<T extends z.ZodType>(schema: T) {
+  const validator = jsonBody(schema);
+  const middleware: typeof validator = (c, next) => {
+    // This validator runs only after admission populates the principal;
+    // zValidator's generic environment does not carry application variables.
+    const principal = (c as unknown as Context<ApplicationEnvironment>).get('principal');
+    return isRuntimeDirectRoute(principal, c.req.method, c.req.url) ? next() : validator(c, next);
+  };
+  return middleware;
+}
+
+/** Pre-cookie ownership guard for an authenticated runtime principal. */
 export function runtimeRetainedGuard(
   service: RuntimePresentationService,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const principal = c.get('principal');
-    if (principal.role === 'runtime') {
+    if (principal.role === 'runtime' && !isRuntimeDirectRoute(principal, c.req.method, c.req.url)) {
       const cookie = getCookie(c, 'xtea-runtime');
       const tab = c.req.header('X-Xtea-Tab');
       if (
@@ -97,6 +120,32 @@ export function runtimeRetainedGuard(
       );
     }
     return next();
+  };
+}
+
+/** A stale shell may survive a different tab changing the shared auth cookie.
+ * Compare a non-credential lifetime label only after authenticating the cookie;
+ * the label can never create a principal, a grant or a retained run. */
+export function runtimeLifetimeGuard(runtime: RuntimeSessions): MiddlewareHandler<AuthEnvironment> {
+  return async (c, next) => {
+    const principal = c.get('principal');
+    const supplied = c.req.header('x-xtea-runtime-lifetime');
+    if (
+      supplied === undefined &&
+      (principal?.role !== 'runtime' || !c.req.path.startsWith('/api/projects/'))
+    )
+      return next();
+    if (principal?.role === 'runtime') {
+      const lifetime = runtime.sessionLifetime(principal);
+      if (lifetime && supplied === lifetime) return next();
+    }
+    // A stale runtime shell can also carry its old label after another tab has
+    // replaced the shared cookie with an owner cookie. Never dispatch that
+    // request as the owner; only ordinary, unlabelled owner traffic may pass.
+    return c.json(
+      { error: '認証セッションが変更されました。再ログインしてください。' },
+      unauthenticatedStatus(c.req.path),
+    );
   };
 }
 
@@ -144,6 +193,8 @@ export function runtimeErrorHandler(
     if (principal?.role === 'runtime') {
       if (error instanceof HTTPException)
         return c.json({ error: 'リクエストの形式を確認してください。' }, error.status);
+      if (error instanceof RuntimeRecoveryStorageError)
+        return c.json({ error: error.message }, 503);
       if (error instanceof StorageError) {
         try {
           const scope = authority.presentationScope(
@@ -186,7 +237,7 @@ export function runtimeErrorHandler(
 export function createApp(
   store: ProjectStore,
   allowedOrigins: string[],
-  options: { devSkipLogin?: boolean } = {},
+  options: { devSkipLogin?: boolean; runtimeSessions?: RuntimeSessions } = {},
 ) {
   const app = new Hono<ApplicationEnvironment>();
   const revokers: ((owner: string) => void)[] = [];
@@ -206,7 +257,7 @@ export function createApp(
         throw Error('Owner session cleanup failed.');
     },
   });
-  const runtimeSessions = new RuntimeSessions(store);
+  const runtimeSessions = options.runtimeSessions ?? new RuntimeSessions(store);
   const functions = new FunctionAuthority({
     identity: (key) => runtimeSessions.authorizationBySessionKey(key),
     applied: (project) => store.authorizationDefinition(project),
@@ -220,8 +271,7 @@ export function createApp(
     if (ownerSessions.resolveSessionKey(key)) return { role: 'owner' };
     return undefined;
   });
-  // Frame delegation is host-managed even though runtime-user HTTP admission
-  // remains closed until the complete route/UI/ownership protections land.
+  // Frame delegation is host-managed; a client-supplied parent is never authority.
   store.registerExecutionFrameObserver(({ project, client, executionId }) => {
     const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
     const principal = key && runtimeSessions.authorizationBySessionKey(key)?.principal;
@@ -268,6 +318,12 @@ export function createApp(
   // before runtime cookies, request bodies or project stores are touched.
   const admit = admission(ownerSessions, allowedOrigins, runtimeSessions);
   app.use('/api/*', admit);
+  // Defense in depth: runtime admission and this independent middleware both
+  // enforce the exact project-route allowlist before any allocation.
+  app.use('/api/*', runtimeProjectAllowlist());
+  // A supplied runtime label must never be accepted under an owner cookie on
+  // any API path, including project creation or other control-plane routes.
+  app.use('/api/*', runtimeLifetimeGuard(runtimeSessions));
   app.use('/api/*', runtimeResponseGuard(ownerSessions, runtimeSessions));
   // Authorize each direct function before allocating a runtime cookie, reading
   // business data, running LoginScript, parsing bodies or emitting outputs.
@@ -299,20 +355,31 @@ export function createApp(
           client =
             `xtea-auth:${principal.sessionKey}:` + (tab ? `xtea-tab:${tab}:${cookie}` : cookie);
       }
+      // Child calls use the owning run's retained reply, never an HTTP-provided
+      // delegation token or parent. A direct route needs its own menu grant.
       if (
-        !functions.authorize(
-          principal,
-          c.req.param('id'),
-          c.req.param('functionId'),
-          client,
-          c.req.header('x-xtea-delegation'),
-        )
+        (principal.role === 'runtime' && c.req.header('x-xtea-delegation') !== undefined) ||
+        !functions.authorize(principal, c.req.param('id'), c.req.param('functionId'), client)
       )
         return c.json({ error: 'この機能の実行は許可されていません。' }, 403);
+      if (principal.role === 'runtime' && c.req.method === 'POST') {
+        const record = runtimeSessions.detachedRecoveryRecord(principal);
+        if (record && suffix === 'start')
+          return c.json({ error: '前のセッションを確認してください。' }, 409);
+        if (record && suffix === 'aggregate/add') {
+          const intent = record.intent;
+          if (
+            intent.functionId !== c.req.param('functionId') ||
+            runtimeSessions.sessionLifetime(principal) !== intent.lifetime ||
+            c.req.header('X-Xtea-Detached-Request') !== intent.attemptId
+          )
+            return c.json({ error: '前のセッションを確認してください。' }, 409);
+        }
+      }
       return next();
     });
   // The runtime cookie is not an identity. Prove exact tab ownership before
-  // allocating/replacing it; runtime admission is still closed.
+  // allocating/replacing it.
   const retainedGuard = runtimeRetainedGuard(runtimePresentation);
   app.use('/api/projects/:id/execute/runs/:executionId', retainedGuard);
   app.use('/api/projects/:id/execute/runs/:executionId/*', retainedGuard);
@@ -321,6 +388,29 @@ export function createApp(
     onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
   });
   app.use('/api/projects/:id/execute/*', async (c, next) => {
+    const principal = c.get('principal');
+    const recoveryProject = principal.role === 'runtime' ? principal.project : c.req.param('id');
+    const classified = classifyRuntimeProjectRoute(
+      c.req.method,
+      new URL(c.req.url).pathname,
+      recoveryProject,
+    );
+    if (classified?.kind === 'recovery') {
+      if (classified.operation !== 'confirm' || principal.role !== 'runtime') return next();
+      const cookie = getCookie(c, 'xtea-runtime');
+      const tab = c.req.header('X-Xtea-Tab');
+      if (
+        !cookie ||
+        !z.uuid().safeParse(cookie).success ||
+        (tab !== undefined && !z.uuid().safeParse(tab).success)
+      )
+        return c.json({ error: '前の処理を確認できません。' }, 404);
+      c.set(
+        'runtimeClient',
+        `xtea-auth:${principal.sessionKey}:` + (tab ? `xtea-tab:${tab}:${cookie}` : cookie),
+      );
+      return next(); // Never allocate a cookie when confirming an existing run.
+    }
     let client = getCookie(c, 'xtea-runtime');
     if (!client || !z.uuid().safeParse(client).success) {
       client = randomUUID();
@@ -440,7 +530,156 @@ export function createApp(
     '/',
     projectBackupRoutes(store, ownerSessions, (callback) => revokers.push(callback)),
   );
-  // User administration and safe runtime routes remain owner-only at admission.
+  // Only a real, currently authenticated owner can attest a predecessor's
+  // death. The revision binds the confirmation to the displayed blocked state.
+  const ownerHostRecovery = new Hono<ApplicationEnvironment>()
+    .get('/api/owner/runtime-host', async (c) => {
+      const principal = c.get('principal');
+      if (
+        principal.role !== 'owner' ||
+        ownerSessions.devSkipLogin ||
+        !ownerSessions.isCurrent(principal)
+      )
+        return c.json({ error: '認証が必要です。' }, 403);
+      c.header('Cache-Control', 'no-store');
+      return c.json(await runtimeSessions.ownerRecoveryStatus());
+    })
+    .post(
+      '/api/owner/runtime-host/attest',
+      jsonBody(z.object({ revision: z.uuid(), confirm: z.literal(true) }).strict()),
+      async (c) => {
+        const principal = c.get('principal');
+        if (
+          principal.role !== 'owner' ||
+          ownerSessions.devSkipLogin ||
+          !ownerSessions.isCurrent(principal)
+        )
+          return c.json({ error: '認証が必要です。' }, 403);
+        const ok = await runtimeSessions.attestStopped(
+          c.req.valid('json').revision,
+          principal.id,
+          () => ownerSessions.isCurrent(principal),
+        );
+        if (!ok)
+          return c.json(
+            { error: 'サーバーの状態が変わりました。停止状況を再確認してください。' },
+            409,
+          );
+        return c.json({ confirmed: true as const });
+      },
+    );
+  app.route('/', ownerHostRecovery);
+  // Recovery reads only the authenticated principal's durable registry row.
+  // An opaque client attempt ID selects that row; it is never authority.
+  const intentBody = z
+    .object({ requestId: z.uuid(), functionId: z.string().min(1).max(128) })
+    .strict();
+  const recoveryBody = z.object({ attemptId: z.uuid() }).strict();
+  const unavailable = { error: '前のセッションを確認できません。' };
+  const recovery = new Hono<ApplicationEnvironment>()
+    .post('/api/projects/:id/execute/session-recovery/intent', jsonBody(intentBody), (c) => {
+      const principal = c.get('principal');
+      if (principal.role !== 'runtime' || principal.project !== c.req.param('id'))
+        return c.json(unavailable, 404);
+      const input = c.req.valid('json');
+      if (runtimeSessions.detachedRecoveryRecord(principal))
+        return c.json({ error: '前のセッションを確認してください。' }, 409);
+      if (!functions.authorize(principal, principal.project, input.functionId, ''))
+        return c.json(unavailable, 404);
+      const intent = runtimeSessions.detachedRecoveryIntent(
+        principal,
+        input.requestId,
+        input.functionId,
+      );
+      if (!intent) return c.json({ error: '前のセッションを確認してください。' }, 409);
+      return c.json(intent);
+    })
+    .post(
+      '/api/projects/:id/execute/session-recovery/marker',
+      jsonBody(z.object({}).strict()),
+      (c) => {
+        const principal = c.get('principal');
+        if (principal.role !== 'runtime' || principal.project !== c.req.param('id'))
+          return c.json(unavailable, 404);
+        const record = runtimeSessions.detachedRecoveryRecord(principal);
+        return c.json({
+          marker: record?.intent ?? null,
+          acknowledged: record?.acknowledged ?? false,
+        });
+      },
+    )
+    .post(
+      '/api/projects/:id/execute/session-recovery/confirm',
+      jsonBody(recoveryBody.extend({ runId: z.uuid() })),
+      (c) => {
+        const principal = c.get('principal');
+        if (principal.role !== 'runtime' || principal.project !== c.req.param('id'))
+          return c.json(unavailable, 404);
+        const { runId, attemptId } = c.req.valid('json');
+        const record = runtimeSessions.detachedRecoveryRecord(principal);
+        if (
+          !record ||
+          record.intent.attemptId !== attemptId ||
+          !['child', 'run'].includes(record.state) ||
+          record.childId !== runId ||
+          runtimeSessions.sessionLifetime(principal) !== record.intent.lifetime
+        )
+          return c.json(unavailable, 404);
+        const run = store.authorizationRetainedRun(
+          principal.project,
+          runId,
+          c.get('runtimeClient'),
+        );
+        if (!run || !run.aggregateOwned || run.authorityRoot !== record.intent.functionId)
+          return c.json(unavailable, 404);
+        if (!runtimeSessions.clearDetachedRecovery(principal, record.intent))
+          return c.json(unavailable, 409);
+        return c.json({
+          confirmed: true as const,
+          attemptId,
+          runId,
+        });
+      },
+    )
+    .post('/api/projects/:id/execute/session-recovery/acknowledge', jsonBody(recoveryBody), (c) => {
+      const principal = c.get('principal');
+      if (principal.role !== 'runtime' || principal.project !== c.req.param('id'))
+        return c.json(unavailable, 404);
+      const { attemptId } = c.req.valid('json');
+      const record = runtimeSessions.detachedRecoveryRecord(principal);
+      if (
+        !record ||
+        record.intent.attemptId !== attemptId ||
+        !runtimeSessions.acknowledgeDetachedRecovery(principal, record.intent)
+      )
+        return c.json(unavailable, 404);
+      return c.json({ acknowledged: true as const, attemptId });
+    })
+    .post('/api/projects/:id/execute/session-recovery/check', jsonBody(recoveryBody), async (c) => {
+      const principal = c.get('principal');
+      if (principal.role !== 'runtime' || principal.project !== c.req.param('id'))
+        return c.json(unavailable, 404);
+      const { attemptId } = c.req.valid('json');
+      const record = runtimeSessions.detachedRecoveryRecord(principal);
+      if (!record || record.intent.attemptId !== attemptId) return c.json(unavailable, 404);
+      const status = await runtimeSessions.recoverDetached(principal, attemptId, false);
+      if (status === 'ended' && !runtimeSessions.clearDetachedRecovery(principal, record.intent))
+        return c.json(unavailable, 409);
+      return status ? c.json({ status, attemptId }) : c.json(unavailable, 404);
+    })
+    .post('/api/projects/:id/execute/session-recovery/end', jsonBody(recoveryBody), async (c) => {
+      const principal = c.get('principal');
+      if (principal.role !== 'runtime' || principal.project !== c.req.param('id'))
+        return c.json(unavailable, 404);
+      const { attemptId } = c.req.valid('json');
+      const record = runtimeSessions.detachedRecoveryRecord(principal);
+      if (!record || record.intent.attemptId !== attemptId) return c.json(unavailable, 404);
+      const status = await runtimeSessions.recoverDetached(principal, attemptId, true);
+      if (status === 'ended' && !runtimeSessions.clearDetachedRecovery(principal, record.intent))
+        return c.json(unavailable, 409);
+      return status ? c.json({ status, attemptId }) : c.json(unavailable, 404);
+    });
+  app.route('/', recovery);
   app.route('/', projectUserRoutes(store, ownerSessions));
   app.route('/', runtimePresentationRoutes(runtimePresentation));
   // These routes share the same session service as the default-deny boundary.
@@ -534,21 +773,36 @@ export function createApp(
       jsonBody(startExecutionSchema),
       async (c) => {
         const principal = c.get('principal');
-        return c.json(
-          principal.role === 'runtime'
-            ? await runtimePresentation.start(
+        if (principal.role === 'runtime') {
+          try {
+            return c.json(
+              await runtimePresentation.start(
                 principal,
                 c.req.param('id'),
                 c.get('runtimeClient'),
                 c.req.param('functionId'),
                 c.req.valid('json'),
-              )
-            : await store.startExecution(
-                c.req.param('id'),
-                c.req.param('functionId'),
-                c.req.valid('json'),
-                c.get('runtimeClient'),
               ),
+            );
+          } catch (error) {
+            if (error instanceof RuntimeStartNotDispatched)
+              return c.json(
+                {
+                  error: error.message,
+                  start: { requestId: error.requestId, disposition: 'not-dispatched' as const },
+                },
+                409,
+              );
+            throw error;
+          }
+        }
+        return c.json(
+          await store.startExecution(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+          ),
         );
       },
     )
@@ -567,8 +821,12 @@ export function createApp(
       c.header('Content-Length', String(output.bytes.length));
       return c.body(new Uint8Array(output.bytes).buffer);
     })
-    .get('/api/projects/:id/execute/runs/:executionId', async (c) => {
+    .get('/api/projects/:id/execute/runs/:executionId', async (c, next) => {
       const principal = c.get('principal');
+      // Static `runs` also matches a direct function with that exact ID. Let
+      // its function route handle the request rather than interpreting its
+      // operation name as a retained run selector.
+      if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
       return c.json(
         principal.role === 'runtime'
           ? (
@@ -588,9 +846,10 @@ export function createApp(
     })
     .post(
       '/api/projects/:id/execute/runs/:executionId/reply',
-      jsonBody(executionReplySchema),
-      async (c) => {
+      retainedJsonBody(executionReplySchema),
+      async (c, next) => {
         const principal = c.get('principal');
+        if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
         return c.json(
           principal.role === 'runtime'
             ? await runtimePresentation.reply(
@@ -692,10 +951,11 @@ export function createApp(
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/query',
-      jsonBody(executionQuerySchema),
-      (c) => {
-        const { stepId, query } = c.req.valid('json');
+      retainedJsonBody(executionQuerySchema),
+      (c, next) => {
         const principal = c.get('principal');
+        if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
+        const { stepId, query } = c.req.valid('json');
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.query(
@@ -718,9 +978,10 @@ export function createApp(
     )
     .delete(
       '/api/projects/:id/execute/runs/:executionId',
-      jsonBody(z.object({}).strict()),
-      async (c) => {
+      retainedJsonBody(z.object({}).strict()),
+      async (c, next) => {
         const principal = c.get('principal');
+        if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
         return c.json(
           principal.role === 'runtime'
             ? await runtimePresentation.cancel(
@@ -803,7 +1064,24 @@ export function createApp(
       jsonBody(aggregateAdditionSchema),
       async (c) => {
         const principal = c.get('principal');
-        return c.json(
+        let claimed: DetachedRecoveryIntent | undefined;
+        if (principal.role === 'runtime') {
+          const record = runtimeSessions.detachedRecoveryRecord(principal);
+          if (!record && c.req.valid('json').action === 'call')
+            return c.json({ error: '子処理の起動状況を確認してください。' }, 409);
+          if (record) {
+            if (
+              c.req.valid('json').action !== 'call' ||
+              c.req.header('X-Xtea-Detached-Request') !== record.intent.attemptId ||
+              record.intent.functionId !== c.req.param('functionId') ||
+              runtimeSessions.sessionLifetime(principal) !== record.intent.lifetime ||
+              !runtimeSessions.claimDetachedRecovery(principal, record.intent)
+            )
+              return c.json({ error: '前のセッションを確認してください。' }, 409);
+            claimed = record.intent;
+          }
+        }
+        const result =
           principal.role === 'runtime'
             ? await runtimePresentation.aggregateAddition(
                 principal,
@@ -817,8 +1095,20 @@ export function createApp(
                 c.req.param('functionId'),
                 c.req.valid('json'),
                 c.get('runtimeClient'),
-              ),
-        );
+              );
+        if (
+          claimed &&
+          principal.role === 'runtime' &&
+          result.child?.id &&
+          !runtimeSessions.recordDetachedChild(
+            principal,
+            claimed,
+            result.child.id,
+            !['running', 'waiting'].includes(result.child.status),
+          )
+        )
+          throw new StorageError('子処理の起動状況を確認できません。', 503);
+        return c.json(result);
       },
     )
     .post(

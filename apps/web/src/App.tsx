@@ -1,9 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { authenticationChanged, trackedFetch } from './activity';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { authenticationChanged, sameOriginReadInit, trackedFetch, trackResponse } from './activity';
 import { Icon, Loading, Notice } from './components';
 import { Projects } from './Projects';
 import { ProjectWorkspace, type ProjectSection } from './ProjectWorkspace';
 import { RuntimeAccount, RuntimeLogin } from './RuntimeAuth';
+import { RuntimeApplicationRunner, RuntimeExecutionProvider } from './RuntimeApplicationRunner';
+import {
+  clearDetachedRuntimeStartAfterLogout,
+  setRuntimeLifetime,
+  validRuntimeLifetime,
+} from './runtime-fetch';
 
 function useRoute() {
   const [hash, setHash] = useState(window.location.hash);
@@ -25,7 +31,7 @@ type AuthState =
   | { kind: 'loading' }
   | { kind: 'signed-out' }
   | { kind: 'ready'; id: string; devSkipLogin: boolean }
-  | { kind: 'runtime'; id: string; project: string }
+  | { kind: 'runtime'; id: string; project: string; lifetime: string }
   | { kind: 'error'; message: string };
 
 export function App() {
@@ -36,6 +42,7 @@ export function App() {
   const [loggingOut, setLoggingOut] = useState(false);
   useEffect(() => {
     let active = true;
+    setRuntimeLifetime(undefined);
     setAuth({ kind: 'loading' });
     void trackedFetch('/api/auth/session')
       .then(async (response) => {
@@ -46,9 +53,15 @@ export function App() {
           data.authenticated === true &&
           data.user?.role === 'runtime' &&
           typeof data.user.id === 'string' &&
-          typeof data.user.project === 'string'
+          typeof data.user.project === 'string' &&
+          validRuntimeLifetime(data.runtimeLifetime)
         )
-          return { kind: 'runtime', id: data.user.id, project: data.user.project } as const;
+          return {
+            kind: 'runtime',
+            id: data.user.id,
+            project: data.user.project,
+            lifetime: data.runtimeLifetime,
+          } as const;
         if (
           data.authenticated === true &&
           data.user?.role === 'owner' &&
@@ -63,7 +76,10 @@ export function App() {
       })
       .then((state) => {
         if (active) {
-          if (state.kind === 'runtime') setLoginMode('runtime');
+          if (state.kind === 'runtime') {
+            setRuntimeLifetime(state.lifetime, { id: state.id, project: state.project });
+            setLoginMode('runtime');
+          }
           setAuth(state);
         }
       })
@@ -80,6 +96,7 @@ export function App() {
   }, [retry]);
   useEffect(() => {
     const expired = () => {
+      setRuntimeLifetime(undefined);
       authenticationChanged();
       setAuth({ kind: 'signed-out' });
     };
@@ -87,20 +104,46 @@ export function App() {
     return () => window.removeEventListener('xtea-auth-required', expired);
   }, []);
   async function logout() {
+    const runtime = auth.kind === 'runtime' ? auth : undefined;
+    // Stop old runtime work before waiting for logout or a shared-cookie change.
+    setRuntimeLifetime(undefined);
     setLoggingOut(true);
+    let recoveryUnavailable = false;
     try {
       const response = await trackedFetch('/api/auth/logout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(runtime ? { 'X-Xtea-Runtime-Lifetime': runtime.lifetime } : {}),
+        },
         body: '{}',
       });
-      if (!response.ok && response.status !== 401) throw Error('ログアウトを完了できません。');
+      if (!response.ok && response.status !== 401) {
+        recoveryUnavailable = !!runtime && response.status === 503;
+        throw Error('ログアウトを完了できません。');
+      }
+      if (response.ok && runtime) {
+        try {
+          const result: unknown = await response.json();
+          if (
+            result &&
+            typeof result === 'object' &&
+            'authenticated' in result &&
+            result.authenticated === false
+          )
+            clearDetachedRuntimeStartAfterLogout(runtime.project, runtime.id, runtime.lifetime);
+        } catch {
+          // An unconfirmed response cannot clear an unknown start.
+        }
+      }
       authenticationChanged();
       setAuth({ kind: 'signed-out' });
     } catch {
       setAuth({
         kind: 'error',
-        message: 'ログアウトを完了できません。サーバーの状態を確認してください。',
+        message: recoveryUnavailable
+          ? '復旧データを確認できません。管理者がサーバーを再起動してから、もう一度確認してください。'
+          : 'ログアウトを完了できません。サーバーの状態を確認してください。',
       });
     } finally {
       setLoggingOut(false);
@@ -128,7 +171,10 @@ export function App() {
       <RuntimeLogin
         project={route.id}
         onBack={() => setLoginMode('owner')}
-        onLogin={({ id, project }) => setAuth({ kind: 'runtime', id, project })}
+        onLogin={({ id, project, lifetime }) => {
+          setRuntimeLifetime(lifetime, { id, project });
+          setAuth({ kind: 'runtime', id, project, lifetime });
+        }}
       />
     ) : (
       <OwnerLogin
@@ -138,17 +184,29 @@ export function App() {
     );
   if (auth.kind === 'runtime')
     return (
-      <RuntimeAccount
-        identity={auth}
-        onLogout={() => {
-          setLoginMode('runtime');
-          void logout();
-        }}
-        onChanged={() => {
-          setLoginMode('runtime');
-          setAuth({ kind: 'signed-out' });
-        }}
-      />
+      <RuntimeExecutionProvider
+        lifetime={auth.lifetime}
+        identity={{ id: auth.id, project: auth.project }}
+      >
+        <div className="runtime-user-shell">
+          <RuntimeAccount
+            identity={auth}
+            loggingOut={loggingOut}
+            onLogout={() => {
+              setLoginMode('runtime');
+              void logout();
+            }}
+            onChanged={() => {
+              setRuntimeLifetime(undefined);
+              setLoginMode('runtime');
+              setAuth({ kind: 'signed-out' });
+            }}
+          />
+          <main id="main" tabIndex={-1} className="runtime-user-main">
+            <RuntimeApplicationRunner id={auth.project} />
+          </main>
+        </div>
+      </RuntimeExecutionProvider>
     );
   return (
     <div className="app-shell">
@@ -214,6 +272,7 @@ export function App() {
           )}
         </header>
         <main id="main" tabIndex={-1}>
+          {!auth.devSkipLogin && <OwnerHostRecovery />}
           {route.id ? (
             <ProjectWorkspace key={route.id} id={route.id} section={route.section} />
           ) : (
@@ -222,6 +281,105 @@ export function App() {
         </main>
       </div>
     </div>
+  );
+}
+
+type OwnerHostStatus =
+  | { state: 'blocked'; revision: string; message: string }
+  | { state: 'unavailable'; message: string }
+  | { state: 'ready' };
+function OwnerHostRecovery() {
+  const [status, setStatus] = useState<OwnerHostStatus>();
+  const [refresh, setRefresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const version = useRef(0);
+  useEffect(() => {
+    let active = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const expected = ++version.current;
+    // A stale owner-only response must not expire a later runtime login.
+    void trackResponse(
+      fetch('/api/owner/runtime-host', sameOriginReadInit('/api/owner/runtime-host')),
+    )
+      .then(async (response) => {
+        if (!response.ok) throw Error('状態を確認できません。');
+        const value: unknown = await response.json();
+        if (!value || typeof value !== 'object' || !('state' in value))
+          throw Error('状態を確認できません。');
+        if (
+          value.state === 'blocked' &&
+          'revision' in value &&
+          typeof value.revision === 'string' &&
+          'message' in value &&
+          typeof value.message === 'string'
+        ) {
+          if (active && expected === version.current)
+            setStatus({ state: 'blocked', revision: value.revision, message: value.message });
+        } else if (value.state === 'ready') {
+          if (active && expected === version.current) setStatus({ state: 'ready' });
+        } else if (
+          value.state === 'unavailable' &&
+          'message' in value &&
+          typeof value.message === 'string'
+        ) {
+          if (active && expected === version.current)
+            setStatus({ state: 'unavailable', message: value.message });
+        } else throw Error('状態を確認できません。');
+      })
+      .catch(() => {
+        // Retry quietly; never block normal owner work or expire its session.
+        if (active && expected === version.current)
+          retryTimer = setTimeout(() => {
+            if (active && expected === version.current) setRefresh((value) => value + 1);
+          }, 1_000);
+      });
+    return () => {
+      active = false;
+      clearTimeout(retryTimer);
+    };
+  }, [refresh]);
+  useEffect(() => {
+    if (status?.state !== 'blocked') return;
+    const timer = setTimeout(() => setRefresh((value) => value + 1), 1_000);
+    return () => clearTimeout(timer);
+  }, [status]);
+  if (status?.state === 'unavailable') return <Notice>{status.message}</Notice>;
+  if (status?.state !== 'blocked') return null;
+  const attest = async () => {
+    if (busy || !window.confirm(status.message)) return;
+    version.current++;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await trackResponse(
+        fetch('/api/owner/runtime-host/attest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ revision: status.revision, confirm: true }),
+        }),
+      );
+      const result = await response.json();
+      if (!response.ok || result.confirmed !== true)
+        throw Error(result.error ?? '停止確認を記録できません。');
+      // Discard status reads that began while confirmation was in flight.
+      version.current++;
+      setStatus({ state: 'ready' });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '停止確認を記録できません。');
+      setRefresh((value) => value + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Notice>
+      <p>{status.message}</p>
+      {error && <p>{error}</p>}
+      <button className="button secondary" disabled={busy} onClick={() => void attest()}>
+        以前のサーバーの停止を確認して続行
+      </button>
+    </Notice>
   );
 }
 

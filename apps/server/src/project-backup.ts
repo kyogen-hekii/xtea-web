@@ -29,19 +29,39 @@ export class BackupUploads {
     private readonly now = () => Date.now(),
   ) {
     this.directory = join(store.root, '.backup-uploads');
-    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-    this.sweep();
+    try {
+      mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+      this.sweep();
+    } catch (error) {
+      // Read-only roots must still permit owner login and read operations.
+      if (!['EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw error;
+    }
   }
   private sweep() {
     for (const [id, transfer] of this.transfers)
       if (this.now() - transfer.touched > idle) this.cancel(id, transfer.owner);
-    for (const name of readdirSync(this.directory)) {
+    let names: string[];
+    try {
+      names = readdirSync(this.directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const name of names) {
       if (!/^[a-f\d-]{36}\.json$/.test(name)) continue;
       const file = join(this.directory, name);
       if (this.now() - statSync(file).mtimeMs > idle) rmSync(file, { force: true });
     }
   }
   start(size: number, owner?: string) {
+    try {
+      mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      if (['EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw new StorageError('復元の転送先に書き込めません。保存先を確認してください', 503);
+      throw error;
+    }
     this.sweep();
     if (this.transfers.size >= 4)
       throw new StorageError('復元の転送を完了または取り消してください', 409);

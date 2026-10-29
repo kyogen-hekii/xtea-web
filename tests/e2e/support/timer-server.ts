@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { ProjectStore } from '@xtea/storage';
 import { createApp } from '../../../apps/server/src/app';
+import { RuntimeSessions } from '../../../apps/server/src/runtime-auth';
 import { localOwner } from './owner-auth';
 
 const owners = new Map<string, { id: string; password: string }>();
@@ -21,6 +22,7 @@ export async function timerServer() {
   process.env.TZ = 'UTC';
   let now = Date.parse('2028-07-15T12:00:10.010Z');
   const store = new ProjectStore(root, undefined, {}, () => now);
+  const runtimeSessions = new RuntimeSessions(store);
   let app!: ReturnType<typeof createApp>;
   const server = serve({ fetch: (request) => app.fetch(request), hostname: '127.0.0.1', port: 0 });
   if ('keepAliveTimeout' in server) server.keepAliveTimeout = 10 * 60_000;
@@ -31,7 +33,7 @@ export async function timerServer() {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Timer test server has no TCP port');
   const origin = `http://127.0.0.1:${address.port}`;
-  app = createApp(store, [origin]);
+  app = createApp(store, [origin], { runtimeSessions });
   owners.set(origin, owner);
   const web = resolve('dist/web');
   app.get('/assets/*', serveStatic({ root: web }));
@@ -49,6 +51,7 @@ export async function timerServer() {
       });
       await store.closeExecutions();
       await closed;
+      runtimeSessions.closeRecovery();
       owners.delete(origin);
       rmSync(root, { recursive: true, force: true });
       if (previousZone === undefined) delete process.env.TZ;

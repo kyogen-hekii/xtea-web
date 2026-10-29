@@ -6,6 +6,7 @@ import type { AppAggregate, ExecutionState, ModelDocument } from '@xtea/model';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { AggregateRowAdditions } from './AggregateRowAdditions';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+import { bindRuntimeFetch, setRuntimeLifetime } from './runtime-fetch';
 
 vi.mock('./ScriptLauncher', () => ({
   ScriptLauncher: ({
@@ -26,7 +27,47 @@ vi.mock('./ScriptLauncher', () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  setRuntimeLifetime(undefined);
 });
+
+test.each(['owner', 'new runtime'] as const)(
+  'detached aggregate operations cannot use %s after their originating runtime lifetime ends',
+  async (next) => {
+    const f = rowAdditionFixture('BoundAggregate');
+    const snapshot: AppAggregate = {
+      header: { key: f.key, revision: 'header', values: {} },
+      detailId: f.edit.details[0]!.id,
+      rows: [],
+      revision: 'a'.repeat(64),
+      definitionRevision: 1,
+    };
+    const network = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', network);
+    setRuntimeLifetime('A'.repeat(22));
+    const scoped = bindRuntimeFetch('A'.repeat(22));
+    const view = render(
+      <RuntimeRenderScopeContext.Provider value={{ role: 'runtime', fetch: scoped }}>
+        <AggregateRowAdditions
+          id="project"
+          document={f.document}
+          fn={f.edit}
+          snapshot={snapshot}
+          headerKey={f.key}
+          draft={{ header: f.key, rows: [] }}
+          disabled={false}
+          onApply={() => {}}
+          onPending={() => {}}
+        />
+      </RuntimeRenderScopeContext.Provider>,
+    );
+    setRuntimeLifetime(undefined);
+    if (next === 'new runtime') setRuntimeLifetime('B'.repeat(22));
+    fireEvent.click(view.getByRole('button', { name: '外部から行を追加' }));
+    await view.findByRole('alert');
+    expect(network).not.toHaveBeenCalled();
+  },
+);
 
 test('borrowed child stays blocked until live metadata arrives and a failed finish cannot discard it', async () => {
   const f = rowAdditionFixture('ScopedAdd');

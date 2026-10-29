@@ -1371,10 +1371,16 @@ export class ProjectStore {
         if (!live?.aggregateOwner || live.aggregateOwner.functionId !== entry.authorityRoot)
           return undefined;
       }
+      // Host-only current response identity. A cached reply may describe an
+      // earlier step even while this same owned run remains live.
+      const current = entry.execution.snapshot();
       return {
         functionId: entry.execution.state.functionId,
         authorityRoot: entry.authorityRoot,
         aggregateOwned: entry.aggregateOwned,
+        sequence: current.sequence,
+        status: current.status,
+        pendingStep: current.pending?.stepId,
         revision: entry.active.revision,
         definitionTag: createHash('sha256')
           .update(JSON.stringify(entry.active.document))

@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -14,10 +13,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import * as credentials from './owner-credentials';
 import { PROJECT_USERS_FILE } from './project-users';
 
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 function root() {
   mkdirSync(resolve('.scratch'), { recursive: true });

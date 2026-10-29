@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { executionFixture } from '../fixtures/execution';
 import { reloadSettled } from './support/settle';
 
-test('project user can authenticate and change password but cannot access any project data yet', async ({
+test('project user can authenticate, run granted menus and change password without owner access', async ({
   page,
   browser,
   baseURL,
@@ -54,7 +54,12 @@ test('project user can authenticate and change password but cannot access any pr
     await user.getByLabel('パスワード', { exact: true }).fill('first password');
     await user.getByRole('button', { name: 'ログイン', exact: true }).click();
     await expect(user.getByRole('heading', { name: '利用者: alice' })).toBeVisible();
-    await expect(user.getByText('実行機能とデータへのアクセスは現在準備中です。')).toBeVisible();
+    await expect(user.getByRole('combobox', { name: '実行メニュー' })).toBeVisible();
+    await user.getByRole('button', { name: new RegExp(fixture.root.name) }).click();
+    const choice = user.getByRole('dialog', { name: '処理の選択' });
+    await expect(choice).toBeVisible();
+    await choice.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(choice).toHaveCount(0);
     await expect(user.getByRole('button', { name: '新規プロジェクト', exact: true })).toHaveCount(
       0,
     );
@@ -67,18 +72,20 @@ test('project user can authenticate and change password but cannot access any pr
     ).toBe(404);
     await reloadSettled(user);
     await expect(user.getByRole('heading', { name: '利用者: alice' })).toBeVisible();
-    const form = user.getByRole('form', { name: 'パスワード変更' });
+    await user.getByText('アカウント設定').click();
+    const settings = user.locator('.runtime-account-settings');
+    const form = settings.getByRole('form', { name: 'パスワード変更' });
     await form.getByLabel('現在のパスワード').fill('wrong');
     await form.getByLabel('新しいパスワード', { exact: true }).fill('second password');
     await form.getByLabel('新しいパスワード（確認）').fill('second password');
     await form.getByRole('button', { name: 'パスワードを変更' }).click();
-    await expect(user.getByRole('alert')).toContainText('IDまたはパスワード');
+    await expect(settings.getByRole('alert')).toContainText('IDまたはパスワード');
     await expect(user.getByRole('heading', { name: '利用者: alice' })).toBeVisible();
     await form.getByLabel('現在のパスワード').fill('first password');
     await form.getByLabel('新しいパスワード', { exact: true }).fill('1234');
     await form.getByLabel('新しいパスワード（確認）').fill('1234');
     await form.getByRole('button', { name: 'パスワードを変更' }).click();
-    await expect(user.getByRole('alert')).toContainText('5文字以上');
+    await expect(settings.getByRole('alert')).toContainText('5文字以上');
     await expect(user.getByRole('heading', { name: '利用者: alice' })).toBeVisible();
     expect((await (await page.request.get(base + '/users')).json()).users[0].revision).toBe(1);
     await form.getByLabel('現在のパスワード').fill('first password');

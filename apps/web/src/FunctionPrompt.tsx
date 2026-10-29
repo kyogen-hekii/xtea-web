@@ -29,7 +29,7 @@ import {
   type ScriptParameters,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
-import { api, readResponse, errorMessage } from './api';
+import { useApi, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
 import { ScreenTable } from './ScreenLayout';
@@ -66,6 +66,7 @@ export function PromptButton({
   /** A retained owning runtime invokes through its existing common stack. */
   onInvoke?: () => void;
 }) {
+  const api = useApi();
   const depth = useContext(PromptDepth);
   const runtime = useContext(RuntimeRenderScopeContext).role === 'runtime';
   const [opened, setOpened] = useState<{
@@ -240,6 +241,7 @@ export function FunctionPrompt({
   externalError?: string;
   outputNotice?: ReactNode;
 }) {
+  const api = useApi();
   const parameterKey = JSON.stringify(parameters);
   const rowMode = xf100SelectionMode(fn);
   const multiple = rowMode === 'multiple';

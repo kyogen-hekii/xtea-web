@@ -1,6 +1,11 @@
 import { useEffect, useState, type InputHTMLAttributes } from 'react';
 import { errorMessage, readResponse } from './api';
-import { runtimeFetch } from './runtime-fetch';
+import { useRuntimeFetch } from './RuntimeRenderScope';
+import {
+  assertRuntimeFetchActive,
+  awaitRuntimeOperation,
+  runtimeFetchSignal,
+} from './runtime-fetch';
 
 const raster = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 type ImageItem = { name: string; preview: string };
@@ -41,6 +46,7 @@ export function ScopedRecordImageInput({
   props: InputHTMLAttributes<HTMLInputElement>;
   onChange: (value: string) => void;
 }) {
+  const fetcher = useRuntimeFetch();
   const scopeKey = JSON.stringify([projectId, runId]);
   const previewKey = JSON.stringify([scopeKey, value]);
   const [loaded, setLoaded] = useState<{ key: string; images: ImageItem[] }>();
@@ -65,8 +71,10 @@ export function ScopedRecordImageInput({
       const base = `/api/projects/${encodeURIComponent(projectId)}/execute/presentation/images`;
       const scope = `run=${encodeURIComponent(runId)}`;
       const result: unknown = await readResponse(
-        await runtimeFetch(`${base}?${scope}`, { signal: controller.signal }),
+        await fetcher(`${base}?${scope}`, { signal: controller.signal }),
       );
+      assertRuntimeFetchActive(fetcher);
+      if (controller.signal.aborted) return;
       if (
         !result ||
         typeof result !== 'object' ||
@@ -94,22 +102,30 @@ export function ScopedRecordImageInput({
         return;
       }
       const resolution: unknown = await readResponse(
-        await runtimeFetch(`${base}/resolve?${scope}&reference=${encodeURIComponent(value)}`, {
+        await fetcher(`${base}/resolve?${scope}&reference=${encodeURIComponent(value)}`, {
           signal: controller.signal,
         }),
       );
+      assertRuntimeFetchActive(fetcher);
+      if (controller.signal.aborted) return;
       if (!resolution || typeof resolution !== 'object' || !('preview' in resolution))
         throw Error('画像の参照を確認できません。');
       const path = previewPath(resolution.preview, projectId, runId);
-      const response = await runtimeFetch(path, { signal: controller.signal });
+      const response = await fetcher(path, { signal: controller.signal });
+      assertRuntimeFetchActive(fetcher);
+      if (controller.signal.aborted) return;
       if (!response.ok) {
         await readResponse(response);
         return;
       }
       const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
       if (!raster.has(mime)) throw Error('プレビュー対応画像ではありません（PNG/JPEG/GIF/WebP）。');
-      const bytes = await response.arrayBuffer();
-      if (!current) return;
+      const lifetime = runtimeFetchSignal(fetcher);
+      const signal = lifetime ? AbortSignal.any([lifetime, controller.signal]) : controller.signal;
+      const body = response.arrayBuffer();
+      const bytes = lifetime ? await awaitRuntimeOperation(body, signal) : await body;
+      assertRuntimeFetchActive(fetcher);
+      if (!current || signal.aborted) return;
       objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
       setPreview({ key: previewKey, url: objectUrl });
       setMessage('');
@@ -121,7 +137,7 @@ export function ScopedRecordImageInput({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [projectId, runId, scopeKey, previewKey, value, retry]);
+  }, [projectId, runId, scopeKey, previewKey, value, retry, fetcher]);
 
   const names = images?.map((image) => image.name) ?? [];
   return (

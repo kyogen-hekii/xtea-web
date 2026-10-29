@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { Hono } from 'hono';
 import { aggregateAdditionSchema, newFunction } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
+import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
@@ -15,6 +17,7 @@ import { RuntimePresentationService } from './runtime-presentation-service';
 import { runtimeRetainedGuard } from './app';
 import type { AuthEnvironment } from './auth';
 
+const rmSync = runtimeRootRemover();
 function scratch() {
   mkdirSync(resolve('.scratch'), { recursive: true });
   return mkdtempSync(join(resolve('.scratch'), 's12-frame-lifecycle-'));
@@ -512,6 +515,143 @@ test('a live run selector authorizes only the actual top child, never an asserte
   }
 }, 30000);
 
+test('ordinary row navigation uses the real retained root, child and grandchild rather than a supplied parent', async () => {
+  const root = scratch();
+  const store = new ProjectStore(root);
+  try {
+    const definition = headerDetailFixture('GrantedNavigation');
+    const document = definition.documents[0]!;
+    const list = document.functions[0]!,
+      header = document.functions[1]!,
+      edit = document.functions[2]!;
+    list.attributes.InitialListing = 'T';
+    document.menus = [{ id: 'MAIN', name: 'List only', functions: [list.id] }];
+    const id = store.create({ name: 'Retained navigation' }).id;
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, document.id);
+    store.writeApplicationRecord(id, edit.id, 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'visible row' },
+    });
+    const users = new ProjectUsers(root);
+    users.create(id, profile('alice', 'MAIN'), await createStrongCredential('correct password'));
+    users.create(id, profile('bob', 'MAIN'), await createStrongCredential('correct password'));
+    const sessions = new RuntimeSessions(store);
+    store.registerAuthenticatedIdentity((key) => {
+      const identity = sessions.identityBySessionKey(key);
+      return identity && { role: 'runtime', ...identity };
+    });
+    const aliceToken = (await sessions.login(id, 'alice', 'correct password'))!;
+    const bobToken = (await sessions.login(id, 'bob', 'correct password'))!;
+    const alice = sessions.resolve(aliceToken)!,
+      bob = sessions.resolve(bobToken)!;
+    const client = clientOf(alice.sessionKey),
+      other = clientOf(bob.sessionKey);
+    const authority = new FunctionAuthority({
+      identity: (key) => sessions.authorizationBySessionKey(key),
+      applied: (project) => store.authorizationDefinition(project),
+      prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
+      run: (project, run, tab) => store.authorizationRun(project, run, tab),
+    });
+    store.registerExecutionFrameObserver((context) =>
+      authority.observeFrames(alice, context.project, context.client, context.executionId),
+    );
+    const service = new RuntimePresentationService(store, authority);
+    expect(service.view(alice, id, client).functions.map((fn) => fn.id)).toEqual([list.id]);
+    const starts = vi.spyOn(store, 'startExecution');
+    const input = { requestId: randomUUID(), definitionRevision: 1, parameters: {} };
+    await expect(service.start(alice, id, client, header.id, input)).rejects.toThrow();
+    await expect(service.start(alice, id, client, edit.id, input)).rejects.toThrow();
+    expect(starts).not.toHaveBeenCalled();
+    let state = await service.start(alice, id, client, list.id, input);
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.pending?.dialog.kind).toBe('selection');
+    const listStep = state.pending!.stepId;
+    const page = service.query(alice, id, client, state.id, listStep, {});
+    const row = page.records[0]!;
+    expect(row.values[document.tables[0]!.id + '.TITLE']).toBe('visible row');
+    const request = {
+      stepId: listStep,
+      cancel: false,
+      values: {},
+      selection: { key: row.key, revision: row.revision },
+    };
+    await expect(service.reply(bob, id, other, state.id, request)).rejects.toThrow();
+    await expect(
+      service.reply(alice, id, clientOf(alice.sessionKey), state.id, request),
+    ).rejects.toThrow();
+    await expect(service.reply(alice, randomUUID(), client, state.id, request)).rejects.toThrow();
+    await expect(
+      service.reply(alice, id, client, state.id, {
+        ...request,
+        selection: { key: { TENANT: '2026', CODE: 'forged' }, revision: row.revision },
+      }),
+    ).rejects.toThrow();
+    expect(authority.authorize(alice, id, header.id, client)).toBe(false);
+    state = await service.reply(alice, id, client, state.id, request);
+    expect(state.pending?.dialog.kind, state.error).toBe('header');
+    if (state.pending?.dialog.kind !== 'header') throw Error('header expected');
+    expect(state.pending.dialog.functionId).toBe(header.id);
+    expect(authority.authorizeRunSelection(alice, id, header.id, client, state.id)).toBe(true);
+    expect(authority.authorizeRunSelection(alice, id, edit.id, client, state.id)).toBe(false);
+    expect(service.view(alice, id, client).functions.map((fn) => [fn.id, fn.access])).toEqual([
+      [list.id, 'direct'],
+      [header.id, 'child'],
+    ]);
+    const action = state.pending.dialog.buttons!.find((button) => button.action === 'HEADER')!;
+    expect(action).toBeTruthy();
+    const headerStep = state.pending.stepId;
+    state = await service.reply(alice, id, client, state.id, {
+      stepId: headerStep,
+      cancel: false,
+      values: {},
+      action: 'headerButton',
+      source: action.id,
+    });
+    expect(state.pending?.dialog.kind, state.error).toBe('record');
+    if (state.pending?.dialog.kind !== 'record') throw Error('record expected');
+    expect(state.pending.dialog.functionId).toBe(edit.id);
+    expect(authority.authorize(alice, id, edit.id, client)).toBe(false);
+    expect(authority.authorizeRunSelection(alice, id, edit.id, client, state.id)).toBe(true);
+    expect(authority.authorizeRunSelection(alice, id, header.id, client, state.id)).toBe(false);
+    expect(service.view(alice, id, client).functions.map((fn) => [fn.id, fn.access])).toEqual([
+      [list.id, 'direct'],
+      [header.id, 'child'],
+      [edit.id, 'child'],
+    ]);
+    const run = state.id;
+    state = await service.reply(alice, id, client, run, {
+      stepId: state.pending.stepId,
+      cancel: true,
+      values: {},
+    });
+    expect(state.pending?.dialog.kind, state.error).toBe('header');
+    expect(authority.authorizeRunSelection(alice, id, edit.id, client, run)).toBe(false);
+    expect(service.view(alice, id, client).functions.some((fn) => fn.id === edit.id)).toBe(false);
+    state = await service.reply(alice, id, client, run, {
+      stepId: state.pending!.stepId,
+      cancel: true,
+      values: {},
+    });
+    expect(state.pending?.dialog.kind, state.error).toBe('selection');
+    expect(authority.authorizeRunSelection(alice, id, header.id, client, run)).toBe(false);
+    expect(() => service.query(alice, id, client, run, listStep, {})).toThrow();
+    users.edit(id, profile('alice', ''), 1);
+    await expect(
+      service.reply(alice, id, client, run, {
+        stepId: state.pending!.stepId,
+        cancel: true,
+        values: {},
+      }),
+    ).rejects.toThrow();
+    await sessions.waitForRevocations();
+    expect(authority.authorizeRunSelection(alice, id, header.id, client, run)).toBe(false);
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
+
 test('forged lifecycle events and a direct private launch cannot manufacture a child grant', async () => {
   const h = await fixture();
   try {
@@ -730,6 +870,182 @@ for (const end of ['cancel', 'revocation'] as const)
         expect(authority.activeChildToken(alice, id, client, child.id, f.child.id)).toBeUndefined();
         await sessions.waitForRevocations();
         expect((Reflect.get(store, 'aggregateFrames') as Map<unknown, unknown>).size).toBe(0);
+      }
+      expect(authority.authorize(alice, id, f.child.id, client, token)).toBe(false);
+      expect((Reflect.get(authority, 'tokens') as Map<unknown, unknown>).size).toBe(0);
+      expect((Reflect.get(authority, 'managed') as Map<unknown, unknown>).size).toBe(0);
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30000);
+
+for (const end of ['resume', 'cancel', 'revoke'] as const)
+  test(`a non-direct retained aggregate and its CALL_TO_ADD child keep the real root authority on ${end}`, async () => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    try {
+      const f = rowAdditionFixture('NestedAggregate');
+      const launcher = newFunction('NestedAggregate_LAUNCH', f.header, 'XF000');
+      launcher.table = '';
+      launcher.scripts = [
+        {
+          id: 'launch',
+          name: '',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `instance.parmMap.put('YEAR','2026');instance.parmMap.put('ACCOUNT','A');instance.callFunction('${f.edit.id}');instance.returnMap.put('PARENT_RESUMED','yes');`,
+        },
+      ];
+      f.child.scripts[0]!.text =
+        "var input=session.getInputDialog();input.addField('Answer','KANJI');input.request('Nested child');" +
+        f.child.scripts[0]!.text;
+      f.document.functions.unshift(launcher);
+      f.document.menus = [
+        { id: 'ROOT', name: 'Root', functions: [launcher.id] },
+        { id: 'PRIVATE', name: 'Private', functions: [f.edit.id, f.child.id] },
+      ];
+      const id = store.create({ name: 'Nested aggregate' }).id;
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      store.writeApplicationRecord(id, f.header.id + '_CRUD', 'create', {
+        definitionRevision: 1,
+        values: { ...f.key, TITLE: 'before' },
+      });
+      const users = new ProjectUsers(root);
+      users.create(id, profile('alice'), await createStrongCredential('correct password'));
+      users.create(id, profile('bob'), await createStrongCredential('correct password'));
+      const sessions = new RuntimeSessions(store);
+      store.registerAuthenticatedIdentity((key) => {
+        const identity = sessions.identityBySessionKey(key);
+        return identity && { role: 'runtime', ...identity };
+      });
+      const alice = sessions.resolve((await sessions.login(id, 'alice', 'correct password'))!)!;
+      const bob = sessions.resolve((await sessions.login(id, 'bob', 'correct password'))!)!;
+      const client = clientOf(alice.sessionKey),
+        other = clientOf(bob.sessionKey);
+      const authority = new FunctionAuthority({
+        identity: (key) => sessions.authorizationBySessionKey(key),
+        applied: (project) => store.authorizationDefinition(project),
+        prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
+        run: (project, run, tab) => store.authorizationRun(project, run, tab),
+      });
+      store.registerExecutionFrameObserver((context) =>
+        context.client === client
+          ? authority.observeFrames(alice, context.project, context.client, context.executionId)
+          : undefined,
+      );
+      const service = new RuntimePresentationService(store, authority);
+      const start = {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      };
+      await expect(service.start(alice, id, client, f.edit.id, start)).rejects.toThrow();
+      await expect(service.start(alice, id, client, f.child.id, start)).rejects.toThrow();
+      let state = await service.start(alice, id, client, launcher.id, start);
+      expect(state.pending?.dialog.kind, state.error).toBe('aggregate');
+      if (state.pending?.dialog.kind !== 'aggregate') throw Error('aggregate expected');
+      const step = state.pending.stepId;
+      const revision = state.pending.dialog.snapshot.revision;
+      expect(service.view(alice, id, client).functions.map((fn) => [fn.id, fn.access])).toEqual([
+        [launcher.id, 'direct'],
+        [f.edit.id, 'child'],
+      ]);
+      expect(authority.authorizeRunSelection(alice, id, f.edit.id, client, state.id)).toBe(true);
+      expect(authority.authorizeRunSelection(alice, id, f.child.id, client, state.id)).toBe(false);
+      await expect(service.retained(bob, id, other, state.id)).rejects.toThrow();
+      await expect(
+        service.retained(alice, id, clientOf(alice.sessionKey), state.id),
+      ).rejects.toThrow();
+      const call = {
+        stepId: step,
+        cancel: false,
+        values: {},
+        action: 'aggregateAddition' as const,
+        aggregateAddition: {
+          key: f.key,
+          revision,
+          action: 'call' as const,
+          button: 0,
+          draft: { header: { ...f.key, TITLE: 'staged' }, rows: [] },
+        },
+      };
+      await expect(
+        service.reply(alice, id, client, state.id, {
+          ...call,
+          aggregateAddition: {
+            ...call.aggregateAddition,
+            key: { ...f.key, ACCOUNT: 'forged' },
+          },
+        }),
+      ).rejects.toThrow();
+      state = await service.reply(alice, id, client, state.id, call);
+      expect(state.pending?.dialog.kind, state.error).toBe('input');
+      const token = authority.activeChildToken(alice, id, client, state.id, f.child.id)!;
+      expect(token).toBeTruthy();
+      expect(authority.authorize(alice, id, f.child.id, client)).toBe(false);
+      expect(authority.authorizeRunSelection(alice, id, f.child.id, client, state.id)).toBe(true);
+      expect(authority.authorizeRunSelection(alice, id, f.edit.id, client, state.id)).toBe(false);
+      expect(authority.authorizeRunSelection(alice, id, f.child.id, other, state.id)).toBe(false);
+      expect(JSON.stringify(service.view(alice, id, client))).not.toContain(token);
+      // Identical old-step retries are idempotent; a changed payload is refused.
+      const retry = await service.reply(alice, id, client, state.id, call);
+      expect(retry.pending?.stepId).toBe(state.pending?.stepId);
+      await expect(
+        service.reply(alice, id, client, state.id, { ...call, cancel: true }),
+      ).rejects.toThrow();
+      if (end === 'resume') {
+        const firstChildReply = {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+        };
+        state = await service.reply(alice, id, client, state.id, firstChildReply);
+        expect(state.pending?.dialog.kind, state.error).toBe('aggregate');
+        if (state.pending?.dialog.kind !== 'aggregate') throw Error('aggregate expected');
+        expect(state.pending.dialog.input?.header.TITLE).toBe('staged');
+        expect(state.pending.dialog.input?.rows).toHaveLength(2);
+        expect(authority.authorize(alice, id, f.child.id, client, token)).toBe(false);
+        const secondCall = {
+          ...call,
+          stepId: state.pending.stepId,
+          aggregateAddition: {
+            ...call.aggregateAddition,
+            draft: {
+              header: state.pending.dialog.input!.header,
+              rows: state.pending.dialog.input!.rows,
+            },
+          },
+        };
+        state = await service.reply(alice, id, client, state.id, secondCall);
+        expect(state.pending?.dialog.kind, state.error).toBe('input');
+        // The first cached child reply describes the old aggregate step, not the
+        // current top child. Do not project that stale ancestor as a live screen.
+        await expect(service.reply(alice, id, client, state.id, firstChildReply)).rejects.toThrow();
+        await expect(service.reply(alice, id, client, state.id, call)).rejects.toThrow();
+        state = await service.reply(alice, id, client, state.id, {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+        });
+        expect(state.pending?.dialog.kind, state.error).toBe('aggregate');
+        state = await service.reply(alice, id, client, state.id, {
+          stepId: state.pending!.stepId,
+          cancel: true,
+          values: {},
+        });
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result?.PARENT_RESUMED).toBe('yes');
+      } else if (end === 'cancel') {
+        state = await service.cancel(alice, id, client, state.id);
+        expect(state.status).toBe('cancelled');
+      } else {
+        users.edit(id, profile('alice', ''), 1);
+        expect(authority.authorize(alice, id, f.child.id, client, token)).toBe(false);
+        await sessions.waitForRevocations();
+        await expect(service.retained(alice, id, client, state.id)).rejects.toThrow();
       }
       expect(authority.authorize(alice, id, f.child.id, client, token)).toBe(false);
       expect((Reflect.get(authority, 'tokens') as Map<unknown, unknown>).size).toBe(0);

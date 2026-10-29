@@ -3,13 +3,15 @@ import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { runtimePresentation } from '../../server/src/runtime-presentation';
 import { RuntimeApplicationRunner } from './RuntimeApplicationRunner';
 import { ApplicationRunner } from './ApplicationRunner';
 import { lostRuntime, runtimeFetch } from './runtime-fetch';
 import { ExecutionStartGuardContext, useExecutionStartGuard } from './ExecutionReturnContext';
 
-vi.mock('./runtime-fetch', () => ({
+vi.mock('./runtime-fetch', async (original) => ({
+  ...(await original<typeof import('./runtime-fetch')>()),
   runtimeFetch: vi.fn(),
   lostRuntime: vi.fn().mockResolvedValue(false),
 }));
@@ -18,6 +20,895 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.mocked(lostRuntime).mockReset().mockResolvedValue(false);
+  sessionStorage.clear();
+});
+
+test('runtime recovery checks, explicitly ends and releases only the matching detached barrier', async () => {
+  const f = executionFixture('RecoveryRunner');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const intent = {
+    attemptId: crypto.randomUUID(),
+    lifetime: 'A'.repeat(22),
+    requestId: crypto.randomUUID(),
+    functionId: f.root.id,
+    instance: crypto.randomUUID(),
+    processId: 1,
+    startedAt: Date.now(),
+  };
+  sessionStorage.setItem('xtea-detached-start:project', JSON.stringify(intent));
+  let finish!: (response: Response) => void;
+  let starts = 0;
+  fetcher.mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith('/presentation')) return Response.json(projection);
+    if (path.endsWith('/session-recovery/check'))
+      return Response.json({ status: 'alive', ...intent });
+    if (path.endsWith('/session-recovery/end'))
+      return new Promise<Response>((resolve) => (finish = resolve));
+    if (path.endsWith('/start')) {
+      starts++;
+      return Response.json({
+        id: 'new',
+        functionId: f.root.id,
+        status: 'completed',
+        commits: 0,
+        logs: [],
+      });
+    }
+    throw Error('unexpected ' + path);
+  });
+  function Persistent({ version }: { version: number }) {
+    const guard = useExecutionStartGuard(true);
+    return (
+      <ExecutionStartGuardContext.Provider value={guard}>
+        <RuntimeApplicationRunner key={version} id="project" />
+      </ExecutionStartGuardContext.Provider>
+    );
+  }
+  const view = render(<Persistent version={1} />);
+  await view.findByRole('button', { name: '前のセッションを確認' });
+  view.rerender(<Persistent version={2} />); // The same marker must not duplicate an unreleasable blocker.
+  await view.findByRole('button', { name: new RegExp(f.root.name) });
+  const check = await view.findByRole('button', { name: '前のセッションを確認' });
+  await waitFor(() => expect((check as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(check);
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(([input]) => String(input).endsWith('/session-recovery/check')),
+    ).toBe(true),
+  );
+  fireEvent.click(await view.findByRole('button', { name: '前のセッションを終了' }));
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  expect(starts).toBe(0);
+  expect(
+    (view.getByRole('button', { name: new RegExp(f.root.name) }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  await act(async () => finish(Response.json({ status: 'ended', attemptId: intent.attemptId })));
+  await waitFor(() =>
+    expect(view.queryByRole('button', { name: '前のセッションを確認' })).toBeNull(),
+  );
+  fireEvent.click(view.getByRole('button', { name: new RegExp(f.root.name) }));
+  await waitFor(() => expect(starts).toBe(1));
+  expect(sessionStorage.getItem('xtea-detached-start:project')).toBeNull();
+});
+
+test('a damaged local marker is repaired from the authenticated registry before check and start', async () => {
+  const f = executionFixture('RecoveryMalformed');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const intent = {
+    attemptId: crypto.randomUUID(),
+    lifetime: 'A'.repeat(22),
+    requestId: crypto.randomUUID(),
+    functionId: f.root.id,
+    instance: crypto.randomUUID(),
+    processId: 1,
+    startedAt: Date.now(),
+  };
+  const key = 'xtea-detached-start:project:alice';
+  sessionStorage.setItem(key, 'malformed');
+  let saved = true,
+    starts = 0;
+  const scoped = Object.assign(
+    vi.fn<typeof fetch>(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/session-recovery/marker'))
+        return Response.json({ marker: saved ? intent : null, acknowledged: false });
+      if (path.endsWith('/session-recovery/check'))
+        return Response.json({ status: 'alive', attemptId: intent.attemptId });
+      if (path.endsWith('/session-recovery/end')) {
+        saved = false;
+        return Response.json({ status: 'ended', attemptId: intent.attemptId });
+      }
+      if (path.endsWith('/presentation')) return Response.json(projection);
+      if (path.endsWith('/start')) {
+        starts++;
+        return Response.json({
+          id: 'new',
+          functionId: f.root.id,
+          status: 'completed',
+          commits: 0,
+          logs: [],
+        });
+      }
+      throw Error('unexpected ' + path);
+    }),
+    { runtimeIdentity: { id: 'alice', project: 'project' } },
+  );
+  function Persistent() {
+    const guard = useExecutionStartGuard(true);
+    return (
+      <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+        <RuntimeApplicationRunner id="project" />
+      </ExecutionStartGuardContext.Provider>
+    );
+  }
+  const view = render(<Persistent />);
+  await view.findByRole('button', { name: '前のセッションを確認' });
+  await waitFor(() => expect(sessionStorage.getItem(key)).toBe(JSON.stringify(intent)));
+  await view.findByRole('button', { name: new RegExp(f.root.name) });
+  const check = view.getByRole('button', { name: '前のセッションを確認' });
+  await waitFor(() => expect((check as HTMLButtonElement).disabled).toBe(false));
+  expect(starts).toBe(0);
+  fireEvent.click(check);
+  fireEvent.click(await view.findByRole('button', { name: '前のセッションを終了' }));
+  await waitFor(() =>
+    expect(view.queryByRole('button', { name: '前のセッションを確認' })).toBeNull(),
+  );
+  fireEvent.click(view.getByRole('button', { name: new RegExp(f.root.name) }));
+  await waitFor(() => expect(starts).toBe(1));
+});
+
+test('a damaged marker remains blocked during a registry error and provides a retry after restart', async () => {
+  const f = executionFixture('RecoveryRestartPrompt');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const intent = {
+    attemptId: crypto.randomUUID(),
+    lifetime: 'A'.repeat(22),
+    requestId: crypto.randomUUID(),
+    functionId: f.root.id,
+    instance: crypto.randomUUID(),
+    processId: 1,
+    startedAt: Date.now(),
+  };
+  const key = 'xtea-detached-start:project:alice';
+  sessionStorage.setItem(key, 'damaged');
+  let repaired = false;
+  const scoped = Object.assign(
+    vi.fn<typeof fetch>(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/session-recovery/marker'))
+        return repaired
+          ? Response.json({ marker: intent, acknowledged: false })
+          : Response.json({}, { status: 503 });
+      if (path.endsWith('/session-recovery/check'))
+        return Response.json({ status: 'alive', attemptId: intent.attemptId });
+      return Response.json(projection);
+    }),
+    { runtimeIdentity: { id: 'alice', project: 'project' } },
+  );
+  function Persistent() {
+    const guard = useExecutionStartGuard(true);
+    return (
+      <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+        <RuntimeApplicationRunner id="project" />
+      </ExecutionStartGuardContext.Provider>
+    );
+  }
+  const view = render(<Persistent />);
+  await view.findByText(/管理者がサーバーを再起動/);
+  expect(sessionStorage.getItem(key)).toBe('damaged');
+  const check = view.getByRole('button', { name: '前のセッションを確認' }) as HTMLButtonElement;
+  await waitFor(() => expect(check.disabled).toBe(false));
+  repaired = true;
+  fireEvent.click(check);
+  await view.findByText('前のセッションが実行中です。終了すると、その未保存の処理は破棄されます。');
+  expect(JSON.parse(sessionStorage.getItem(key)!).attemptId).toBe(intent.attemptId);
+});
+
+test('an End click for an older attempt never ends a newly observed registry row', async () => {
+  const f = executionFixture('RecoveryChangedAttempt');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const first = {
+    attemptId: crypto.randomUUID(),
+    lifetime: 'A'.repeat(22),
+    requestId: crypto.randomUUID(),
+    functionId: f.root.id,
+    instance: crypto.randomUUID(),
+    processId: 1,
+    startedAt: Date.now(),
+  };
+  const newer = { ...first, attemptId: crypto.randomUUID() };
+  let current = first,
+    ends = 0;
+  const scoped = Object.assign(
+    vi.fn<typeof fetch>(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/session-recovery/marker'))
+        return Response.json({ marker: current, acknowledged: false });
+      if (path.endsWith('/session-recovery/check'))
+        return Response.json({ status: 'alive', attemptId: current.attemptId });
+      if (path.endsWith('/session-recovery/end')) {
+        ends++;
+        return Response.json({ status: 'ended', attemptId: current.attemptId });
+      }
+      return Response.json(projection);
+    }),
+    { runtimeIdentity: { id: 'alice', project: 'project' } },
+  );
+  function Persistent() {
+    const guard = useExecutionStartGuard(true);
+    return (
+      <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+        <RuntimeApplicationRunner id="project" />
+      </ExecutionStartGuardContext.Provider>
+    );
+  }
+  const view = render(<Persistent />);
+  await view.findByRole('button', { name: new RegExp(f.root.name) });
+  fireEvent.click(view.getByRole('button', { name: '前のセッションを確認' }));
+  const end = await view.findByRole('button', { name: '前のセッションを終了' });
+  current = newer;
+  fireEvent.click(end);
+  await view.findByText('前の処理が変わりました。「前のセッションを確認」を押してください。');
+  expect(ends).toBe(0);
+  expect(JSON.parse(sessionStorage.getItem('xtea-detached-start:project:alice')!).attemptId).toBe(
+    newer.attemptId,
+  );
+});
+
+test('an intact empty registry clears a stale marker and displays a one-time nonblocking warning', async () => {
+  const f = executionFixture('RecoveryEmpty');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const key = 'xtea-detached-start:project:alice';
+  sessionStorage.setItem(key, 'damaged or from a different root');
+  const scoped = Object.assign(
+    vi.fn<typeof fetch>(async (input) =>
+      String(input).endsWith('/session-recovery/marker')
+        ? Response.json({ marker: null, acknowledged: false })
+        : Response.json(projection),
+    ),
+    { runtimeIdentity: { id: 'alice', project: 'project' } },
+  );
+  function Persistent() {
+    const guard = useExecutionStartGuard(true);
+    return (
+      <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+        <RuntimeApplicationRunner id="project" />
+      </ExecutionStartGuardContext.Provider>
+    );
+  }
+  const view = render(<Persistent />);
+  const warning = '前の子処理の結果は不明です。保存済みデータを確認してから実行してください。';
+  await view.findByText(warning);
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(
+    ((await view.findByRole('button', { name: new RegExp(f.root.name) })) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+  view.unmount();
+  const fresh = render(<Persistent />);
+  await fresh.findByRole('button', { name: new RegExp(f.root.name) });
+  expect(fresh.queryByText(warning)).toBeNull();
+});
+
+test.each(['new intent', 'registry error'] as const)(
+  'retrying presentation hides an old empty-registry notice during %s',
+  async (outcome) => {
+    const f = executionFixture('RecoveryEmptyThenIntent');
+    f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+    const projection = runtimePresentation(
+      f.document,
+      1,
+      { role: 'runtime', menuGrant: 'MAIN' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    const intent = {
+      attemptId: crypto.randomUUID(),
+      lifetime: 'A'.repeat(22),
+      requestId: crypto.randomUUID(),
+      functionId: f.root.id,
+      instance: crypto.randomUUID(),
+      processId: 1,
+      startedAt: Date.now(),
+    };
+    const key = 'xtea-detached-start:project:alice';
+    sessionStorage.setItem(key, 'old marker');
+    let marker: typeof intent | null = null,
+      presentations = 0;
+    let releaseMarker!: (response: Response) => void;
+    const scoped = Object.assign(
+      vi.fn<typeof fetch>(async (input) => {
+        const path = String(input);
+        if (path.endsWith('/session-recovery/marker'))
+          return marker
+            ? new Promise<Response>((resolve) => (releaseMarker = resolve))
+            : Response.json({ marker: null, acknowledged: false });
+        if (path.endsWith('/presentation'))
+          return ++presentations === 1
+            ? Response.json({ error: 'presentation failed' }, { status: 409 })
+            : Response.json(projection);
+        throw Error('unexpected ' + path);
+      }),
+      { runtimeIdentity: { id: 'alice', project: 'project' } },
+    );
+    let barrier: ReturnType<typeof useExecutionStartGuard>['retirement'];
+    function Persistent() {
+      const guard = useExecutionStartGuard(true);
+      barrier = guard.retirement;
+      return (
+        <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+          <RuntimeApplicationRunner id="project" />
+        </ExecutionStartGuardContext.Provider>
+      );
+    }
+    const view = render(<Persistent />);
+    const warning = '前の子処理の結果は不明です。保存済みデータを確認してから実行してください。';
+    await view.findByText('presentation failed');
+    expect(view.getByText(warning)).toBeTruthy();
+    expect(sessionStorage.getItem(key)).toBeNull();
+    marker = intent; // Another tab created an unresolved row.
+    fireEvent.click(view.getByRole('button', { name: '起動を再試行' }));
+    await waitFor(() => expect(releaseMarker).toBeTypeOf('function'));
+    expect(view.queryByText(warning)).toBeNull();
+    await act(async () =>
+      releaseMarker(
+        outcome === 'new intent'
+          ? Response.json({ marker: intent, acknowledged: false })
+          : Response.json({}, { status: 503 }),
+      ),
+    );
+    if (outcome === 'new intent') {
+      await view.findByRole('button', { name: '前のセッションを確認' });
+      await view.findByRole('button', { name: new RegExp(f.root.name) });
+      expect(sessionStorage.getItem(key)).toBe(JSON.stringify(intent));
+      await expect(barrier!.wait()).rejects.toThrow('前のセッションを確認して終了してください');
+    } else {
+      await view.findByText(/管理者がサーバーを再起動/);
+      expect(sessionStorage.getItem(key)).toBeNull();
+    }
+    expect(view.queryByText(warning)).toBeNull();
+  },
+);
+
+test.each([true, false])(
+  'acknowledgement re-sync preserves unrelated notices while hiding the empty-registry notice (stale=%s)',
+  async (stale) => {
+    const f = executionFixture('RecoveryEmptyThenAck');
+    f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+    const projection = runtimePresentation(
+      f.document,
+      1,
+      { role: 'runtime', menuGrant: 'MAIN' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    const intent = {
+      attemptId: crypto.randomUUID(),
+      lifetime: 'A'.repeat(22),
+      requestId: crypto.randomUUID(),
+      functionId: f.root.id,
+      instance: crypto.randomUUID(),
+      processId: 1,
+      startedAt: Date.now(),
+    };
+    if (stale) sessionStorage.setItem('xtea-detached-start:project:alice', 'old marker');
+    let marker: typeof intent | null = null,
+      acknowledgements = 0;
+    vi.mocked(lostRuntime).mockResolvedValueOnce(true);
+    const scoped = Object.assign(
+      vi.fn<typeof fetch>(async (input) => {
+        const path = String(input);
+        if (path.endsWith('/session-recovery/marker'))
+          return Response.json({ marker, acknowledged: false });
+        if (path.endsWith('/session-recovery/acknowledge')) acknowledgements++;
+        if (path.endsWith('/presentation')) return Response.json(projection);
+        throw Error('unexpected ' + path);
+      }),
+      { runtimeIdentity: { id: 'alice', project: 'project' } },
+    );
+    function Persistent() {
+      const guard = useExecutionStartGuard(true);
+      return (
+        <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+          <RuntimeApplicationRunner id="project" />
+        </ExecutionStartGuardContext.Provider>
+      );
+    }
+    const view = render(<Persistent />);
+    const warning = stale
+      ? '前の子処理の結果は不明です。保存済みデータを確認してから実行してください。'
+      : '前の処理を復元できません。保存済みデータを確認してから再実行してください。';
+    await view.findByText(warning);
+    const acknowledge = await view.findByRole('button', {
+      name: '保存状況を確認して新規実行を許可',
+    });
+    marker = intent;
+    fireEvent.click(acknowledge);
+    await view.findByRole('button', { name: '前のセッションを確認' });
+    await view.findByText(/前の処理が変わりました/);
+    if (stale) expect(view.queryByText(warning)).toBeNull();
+    else expect(view.getByText(warning)).toBeTruthy();
+    expect(acknowledgements).toBe(0);
+  },
+);
+
+test('a lost end reply retains the empty-registry warning through the required presentation retry', async () => {
+  const f = executionFixture('RecoveryLostEndNotice');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const intent = {
+    attemptId: crypto.randomUUID(),
+    lifetime: 'A'.repeat(22),
+    requestId: crypto.randomUUID(),
+    functionId: f.root.id,
+    instance: crypto.randomUUID(),
+    processId: 1,
+    startedAt: Date.now(),
+  };
+  let marker: typeof intent | null = intent;
+  sessionStorage.setItem('xtea-detached-start:project:alice', JSON.stringify(intent));
+  const scoped = Object.assign(
+    vi.fn<typeof fetch>(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/session-recovery/marker'))
+        return Response.json({ marker, acknowledged: false });
+      if (path.endsWith('/session-recovery/check'))
+        return Response.json({ status: 'alive', attemptId: intent.attemptId });
+      if (path.endsWith('/session-recovery/end')) {
+        marker = null;
+        throw Error('lost end reply');
+      }
+      if (path.endsWith('/presentation'))
+        return Response.json({ error: 'presentation failed' }, { status: 409 });
+      throw Error('unexpected ' + path);
+    }),
+    { runtimeIdentity: { id: 'alice', project: 'project' } },
+  );
+  function Persistent() {
+    const guard = useExecutionStartGuard(true);
+    return (
+      <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+        <RuntimeApplicationRunner id="project" />
+      </ExecutionStartGuardContext.Provider>
+    );
+  }
+  const view = render(<Persistent />);
+  await view.findByText('presentation failed');
+  const check = view.getByRole('button', { name: '前のセッションを確認' });
+  await waitFor(() => expect((check as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(check);
+  fireEvent.click(await view.findByRole('button', { name: '前のセッションを終了' }));
+  await view.findByText('lost end reply');
+  fireEvent.click(check);
+  await waitFor(() =>
+    expect(view.queryByRole('button', { name: '前のセッションを確認' })).toBeNull(),
+  );
+  await view.findByText(
+    '前の子処理の結果は不明です。保存済みデータを確認してから実行してください。',
+  );
+  expect(sessionStorage.getItem('xtea-detached-start:project:alice')).toBeNull();
+});
+
+test('StrictMode discards a superseded empty-registry reply before clearing a stale marker', async () => {
+  const f = executionFixture('RecoveryStrictMarker');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const key = 'xtea-detached-start:project:alice';
+  sessionStorage.setItem(key, 'stale');
+  const pending: ((response: Response) => void)[] = [];
+  const scoped = Object.assign(
+    vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/session-recovery/marker'))
+        return new Promise<Response>((resolve) => pending.push(resolve));
+      return Response.json(projection);
+    }),
+    { runtimeIdentity: { id: 'alice', project: 'project' } },
+  );
+  function Persistent() {
+    const guard = useExecutionStartGuard(true);
+    return (
+      <ExecutionStartGuardContext.Provider value={{ ...guard, fetch: scoped }}>
+        <RuntimeApplicationRunner id="project" />
+      </ExecutionStartGuardContext.Provider>
+    );
+  }
+  const view = render(
+    <StrictMode>
+      <Persistent />
+    </StrictMode>,
+  );
+  await waitFor(() => expect(pending.length).toBe(2));
+  await act(async () => pending[0]!(Response.json({ marker: null, acknowledged: false })));
+  expect(sessionStorage.getItem(key)).toBe('stale');
+  await act(async () => pending[1]!(Response.json({ marker: null, acknowledged: false })));
+  await view.findByText(
+    '前の子処理の結果は不明です。保存済みデータを確認してから実行してください。',
+  );
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(
+    ((await view.findByRole('button', { name: new RegExp(f.root.name) })) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+});
+
+test('runtime recovery remains available when a live predecessor blocks presentation loading', async () => {
+  const f = executionFixture('RecoveryWithoutPresentation');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const intent = {
+    attemptId: crypto.randomUUID(),
+    lifetime: 'A'.repeat(22),
+    requestId: crypto.randomUUID(),
+    functionId: f.root.id,
+    instance: crypto.randomUUID(),
+    processId: 1,
+    startedAt: Date.now(),
+  };
+  sessionStorage.setItem('xtea-detached-start:project', JSON.stringify(intent));
+  let ended = false;
+  fetcher.mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith('/presentation'))
+      return ended
+        ? Response.json(projection)
+        : Response.json({ error: 'old run active' }, { status: 409 });
+    if (path.endsWith('/session-recovery/check'))
+      return Response.json({ status: 'alive', ...intent });
+    if (path.endsWith('/session-recovery/end')) {
+      ended = true;
+      return Response.json({
+        status: 'ended',
+        attemptId: intent.attemptId,
+      });
+    }
+    throw Error('unexpected ' + path);
+  });
+  const view = render(<RuntimeApplicationRunner id="project" />);
+  await view.findByText('old run active');
+  fireEvent.click(view.getByRole('button', { name: '前のセッションを確認' }));
+  fireEvent.click(await view.findByRole('button', { name: '前のセッションを終了' }));
+  await view.findByRole('button', { name: new RegExp(f.root.name) });
+  expect(sessionStorage.getItem('xtea-detached-start:project')).toBeNull();
+});
+
+test('runtime menu switching waits for the departing live run to be disposed', async () => {
+  const f = executionFixture('RuntimeSwitch');
+  const other = { ...structuredClone(f.root), id: 'second', name: 'Second function' };
+  f.document.functions.push(other);
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id, other.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  const run = {
+    id: '11111111-1111-4111-8111-111111111111',
+    functionId: f.root.id,
+    status: 'waiting',
+    commits: 0,
+    logs: [],
+    pending: {
+      stepId: '22222222-2222-4222-8222-222222222222',
+      dialog: { kind: 'input', title: 'Waiting', message: '', options: [], fields: [] },
+    },
+  };
+  let confirm!: (response: Response) => void;
+  const order: string[] = [];
+  fetcher.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith('/presentation')) return Response.json(projection);
+    if (path.endsWith(`/${f.root.id}/start`)) {
+      order.push('first start');
+      return Response.json(run);
+    }
+    if (init?.method === 'DELETE') {
+      order.push('dispose');
+      return new Promise<Response>((resolve) => (confirm = resolve));
+    }
+    if (path.endsWith('/second/start')) {
+      order.push('second start');
+      return Response.json({
+        ...run,
+        id: 'next',
+        functionId: other.id,
+        status: 'completed',
+        pending: undefined,
+      });
+    }
+    throw Error('unexpected ' + path);
+  });
+  const view = render(<RuntimeApplicationRunner id="project" />);
+  fireEvent.click(await view.findByRole('button', { name: new RegExp(f.root.name) }));
+  fireEvent.click(await view.findByRole('button', { name: '処理を終了して機能を選択' }));
+  fireEvent.click(view.getByRole('button', { name: /Second function/ }));
+  await waitFor(() => expect(order).toEqual(['first start', 'dispose']));
+  await act(async () => confirm(Response.json({ id: run.id, status: 'cancelled' })));
+  await waitFor(() => expect(order).toEqual(['first start', 'dispose', 'second start']));
+});
+
+test('runtime XF200 picker does not install a stale response after another function is selected', async () => {
+  const f = executionFixture('RuntimeRecordPickerRace');
+  const edit = f.document.functions.find((fn) => fn.type === 'XF200')!;
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [edit.id, f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  let release!: (response: Response) => void;
+  let pickerSignal: AbortSignal | undefined;
+  let starts = 0;
+  fetcher.mockImplementation(async (input, init) => {
+    const path = input instanceof Request ? input.url : String(input);
+    if (path.endsWith('/presentation')) return Response.json(projection);
+    if (path.includes('/picker')) {
+      pickerSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    }
+    if (path.endsWith('/start')) {
+      starts++;
+      return Response.json({
+        id: '11111111-1111-4111-8111-111111111111',
+        functionId: f.root.id,
+        status: 'completed',
+        commits: 0,
+        logs: [],
+        result: {},
+      });
+    }
+    throw Error('unexpected request ' + path);
+  });
+  const view = render(<RuntimeApplicationRunner id="project" />);
+  fireEvent.click(await view.findByRole('button', { name: new RegExp(edit.name) }));
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  expect((view.getByRole('combobox', { name: '実行メニュー' }) as HTMLSelectElement).disabled).toBe(
+    false,
+  );
+  fireEvent.click(view.getByRole('button', { name: new RegExp(f.root.name) }));
+  await waitFor(() => expect(starts).toBe(1));
+  expect(pickerSignal?.aborted).toBe(true);
+  await act(async () =>
+    release(
+      Response.json({
+        records: [
+          { key: { ID: '7' }, revision: 'r', values: { [f.table.id + '.NOTE']: 'stale row' } },
+        ],
+        total: 1,
+        offset: 0,
+        limit: 50,
+      }),
+    ),
+  );
+  expect(view.queryByText('stale row')).toBeNull();
+  expect(view.queryByRole('button', { name: '新規登録' })).toBeNull();
+});
+
+test.each(['XF200', 'XF300'] as const)(
+  'runtime %s picker stops its request while the shell has an uncertain start',
+  async (type) => {
+    const definition = headerDetailFixture('RuntimePickerGuard');
+    const document = definition.documents[0]!;
+    const fn = document.functions.find((item) => item.type === type)!;
+    document.menus = [{ id: 'MAIN', name: 'Granted', functions: [fn.id] }];
+    const projection = runtimePresentation(
+      document,
+      1,
+      { role: 'runtime', menuGrant: 'MAIN' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    let signal: AbortSignal | undefined;
+    let release!: (response: Response) => void;
+    let picks = 0,
+      starts = 0;
+    fetcher.mockImplementation(async (input, init) => {
+      const path = input instanceof Request ? input.url : String(input);
+      if (path.endsWith('/presentation')) return Response.json(projection);
+      if (path.includes('/picker')) {
+        picks++;
+        if (picks === 1) {
+          signal = init?.signal ?? undefined;
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        return Response.json({ records: [], total: 0, offset: 0, limit: 50 });
+      }
+      if (path.endsWith('/start')) starts++;
+      throw Error('unexpected request ' + path);
+    });
+    const owner = {};
+    function Harness() {
+      const guard = useExecutionStartGuard();
+      return (
+        <ExecutionStartGuardContext.Provider value={guard}>
+          <button
+            onClick={() => {
+              guard.begin(owner);
+              guard.uncertain(owner);
+            }}
+          >
+            reserve
+          </button>
+          <button onClick={() => guard.acknowledge(owner)}>acknowledge</button>
+          <RuntimeApplicationRunner id="project" />
+        </ExecutionStartGuardContext.Provider>
+      );
+    }
+    const view = render(<Harness />);
+    fireEvent.click(await view.findByRole('button', { name: new RegExp(fn.name) }));
+    await waitFor(() => expect(picks).toBe(1));
+    fireEvent.click(view.getByRole('button', { name: 'reserve' }));
+    expect(signal?.aborted).toBe(true);
+    expect(view.queryByLabelText(type === 'XF200' ? 'レコードを検索' : '見出しを検索')).toBeNull();
+    await act(async () =>
+      release(
+        Response.json({
+          records: [{ key: { ID: '7' }, revision: 'r', values: { ID: 'stale' } }],
+          total: 1,
+          offset: 0,
+          limit: 50,
+        }),
+      ),
+    );
+    expect(view.queryByText('stale')).toBeNull();
+    expect(picks).toBe(1);
+    expect(starts).toBe(0);
+    fireEvent.click(view.getByRole('button', { name: 'acknowledge' }));
+    await waitFor(() => expect(picks).toBe(2));
+    expect(starts).toBe(0);
+  },
+);
+
+test.each(['XF200', 'XF300'] as const)(
+  'runtime %s root launch failure remains visible after returning to its picker',
+  async (type) => {
+    const definition = headerDetailFixture('RuntimePickerFailure');
+    const document = definition.documents[0]!;
+    const fn = document.functions.find((item) => item.type === type)!;
+    document.menus = [{ id: 'MAIN', name: 'Granted', functions: [fn.id] }];
+    const projection = runtimePresentation(
+      document,
+      1,
+      { role: 'runtime', menuGrant: 'MAIN' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    fetcher.mockImplementation(async (input) => {
+      const path = input instanceof Request ? input.url : String(input);
+      if (path.endsWith('/presentation')) return Response.json(projection);
+      if (path.includes('/picker') || path.includes('/records'))
+        return Response.json({ records: [], total: 0, offset: 0, limit: 50 });
+      if (path.endsWith('/start'))
+        return Response.json({
+          id: '11111111-1111-4111-8111-111111111111',
+          functionId: fn.id,
+          status: 'failed',
+          commits: 0,
+          logs: [],
+          error: 'projected failure',
+        });
+      throw Error('unexpected request ' + path);
+    });
+    const view = render(<RuntimeApplicationRunner id="project" />);
+    fireEvent.click(await view.findByRole('button', { name: new RegExp(fn.name) }));
+    if (type === 'XF200') fireEvent.click(view.getByRole('button', { name: '新規登録' }));
+    else {
+      fireEvent.change(view.getByLabelText('見出しキー TENANT'), { target: { value: '2026' } });
+      fireEvent.change(view.getByLabelText('見出しキー CODE'), { target: { value: 'A' } });
+      fireEvent.click(view.getByRole('button', { name: '見出しを開く' }));
+    }
+    expect((await view.findByRole('alert')).textContent).toContain('projected failure');
+    await view.findByRole('button', { name: type === 'XF200' ? '新規登録' : '見出しを開く' });
+    expect(
+      (view.getByRole('combobox', { name: '実行メニュー' }) as HTMLSelectElement).disabled,
+    ).toBe(false);
+  },
+);
+
+test('runtime XF300 picker holds an uncertain start until acknowledgement without replay', async () => {
+  const definition = headerDetailFixture('RuntimeHeaderLost');
+  const document = definition.documents[0]!;
+  const header = document.functions[1]!;
+  document.menus = [{ id: 'MAIN', name: 'Granted', functions: [header.id] }];
+  const projection = runtimePresentation(
+    document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  let lose!: (error: Error) => void;
+  let starts = 0;
+  const bodies: unknown[] = [];
+  fetcher.mockImplementation(async (input, init) => {
+    const path = input instanceof Request ? input.url : String(input);
+    if (path.endsWith('/presentation')) return Response.json(projection);
+    if (path.includes('/picker'))
+      return Response.json({ records: [], total: 0, offset: 0, limit: 50 });
+    if (path.endsWith('/start')) {
+      bodies.push(JSON.parse(String(init?.body)));
+      if (++starts === 1)
+        return new Promise<Response>((_resolve, reject) => {
+          lose = reject;
+        });
+      return Response.json({
+        id: '11111111-1111-4111-8111-111111111111',
+        functionId: header.id,
+        status: 'completed',
+        commits: 0,
+        logs: [],
+        result: {},
+      });
+    }
+    throw Error('unexpected request ' + path);
+  });
+  const view = render(
+    <StrictMode>
+      <RuntimeApplicationRunner id="project" />
+    </StrictMode>,
+  );
+  fireEvent.click(await view.findByRole('button', { name: new RegExp(header.name) }));
+  fireEvent.change(view.getByLabelText('見出しキー TENANT'), { target: { value: '2026' } });
+  fireEvent.change(view.getByLabelText('見出しキー CODE'), { target: { value: 'A' } });
+  fireEvent.click(view.getByRole('button', { name: '見出しを開く' }));
+  await waitFor(() => expect(starts).toBe(1));
+  expect(bodies[0]).toMatchObject({ parameters: { TENANT: '2026', CODE: 'A' } });
+  const menu = view.getByRole('combobox', { name: '実行メニュー' }) as HTMLSelectElement;
+  const close = view.getByRole('button', { name: 'セッションを終了' }) as HTMLButtonElement;
+  expect(menu.disabled).toBe(true);
+  expect(close.disabled).toBe(true);
+  await act(async () => lose(Error('response lost')));
+  const acknowledge = await view.findByRole('button', { name: '保存状況を確認して新規実行を許可' });
+  expect(menu.disabled).toBe(true);
+  expect(close.disabled).toBe(true);
+  fireEvent.click(acknowledge);
+  expect(starts).toBe(1);
+  fireEvent.click(view.getByRole('button', { name: '処理を開始' }));
+  await waitFor(() => expect(starts).toBe(2));
+  await view.findByRole('button', { name: '見出しを開く' });
+  await waitFor(() => expect(menu.disabled).toBe(false));
+  expect(close.disabled).toBe(false);
+  expect(fetcher.mock.calls.every(([input]) => !String(input).includes('/application'))).toBe(true);
 });
 
 test('runtime reload keeps an uncertain prior start blocked until acknowledgement', async () => {
@@ -41,11 +932,11 @@ test('runtime reload keeps an uncertain prior start blocked until acknowledgemen
   fireEvent.click(menu);
   expect(fetcher.mock.calls.every(([path]) => !String(path).endsWith('/start'))).toBe(true);
   fireEvent.click(acknowledge);
-  expect(menu.disabled).toBe(false);
+  await waitFor(() => expect(menu.disabled).toBe(false));
 });
 
 function PersistentRuntime({ id, revision }: { id?: string; revision: number }) {
-  const guard = useExecutionStartGuard();
+  const guard = useExecutionStartGuard(true);
   return (
     <ExecutionStartGuardContext.Provider value={guard}>
       {id && <RuntimeApplicationRunner key={`${id}:${revision}`} id={id} />}
@@ -219,9 +1110,11 @@ test('StrictMode retains one mounted runtime recovery acknowledgement', async ()
   expect(view.getAllByRole('button', { name: '保存状況を確認して新規実行を許可' })).toHaveLength(1);
   expect(view.queryByText(/起動の結果を確認できません/)).toBeNull();
   fireEvent.click(view.getByRole('button', { name: '保存状況を確認して新規実行を許可' }));
-  expect(
-    (view.getByRole('button', { name: new RegExp(f.root.name) }) as HTMLButtonElement).disabled,
-  ).toBe(false);
+  await waitFor(() =>
+    expect(
+      (view.getByRole('button', { name: new RegExp(f.root.name) }) as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
 });
 
 test('owner reload warns about a prior start without blocking a manual launch', async () => {
@@ -399,7 +1292,7 @@ test('runtime failed project navigation still exposes the detached-start acknowl
   expect(await view.findByRole('button', { name: '起動を再試行' })).toBeTruthy();
 });
 
-test('runtime session-close race leaves a visible acknowledgement for an orphaned start', async () => {
+test('runtime session-close reservation blocks concurrent starts until the end is confirmed', async () => {
   const f = executionFixture('RuntimeCloseRace');
   f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
   const projection = runtimePresentation(
@@ -409,7 +1302,6 @@ test('runtime session-close race leaves a visible acknowledgement for an orphane
     { skipped: false, requested: [], prepared: [], diagnostics: [] },
   );
   let finishSession!: (response: Response) => void;
-  let lose!: (error: Error) => void;
   let starts = 0;
   fetcher.mockImplementation(async (input, init) => {
     const path = String(input);
@@ -420,29 +1312,48 @@ test('runtime session-close race leaves a visible acknowledgement for an orphane
       });
     if (path.endsWith('/start')) {
       starts++;
-      return new Promise<Response>((_, reject) => {
-        lose = reject;
+      return Response.json({
+        id: 'new-run',
+        functionId: f.root.id,
+        status: 'completed',
+        commits: 0,
+        logs: [],
       });
     }
     return Response.json({});
   });
   const view = render(<RuntimeApplicationRunner id="project" />);
-  const menu = await view.findByRole('button', { name: new RegExp(f.root.name) });
+  const menu = (await view.findByRole('button', {
+    name: new RegExp(f.root.name),
+  })) as HTMLButtonElement;
   fireEvent.click(view.getByRole('button', { name: 'セッションを終了' }));
   await waitFor(() => expect(finishSession).toBeTypeOf('function'));
+  expect(menu.disabled).toBe(true);
   fireEvent.click(menu);
-  await waitFor(() => expect(starts).toBe(1));
-  await act(async () => {
-    finishSession(Response.json({}));
-  });
+  expect(starts).toBe(0);
+  await act(async () => finishSession(Response.json({ ended: true })));
   await view.findByText('セッションを終了しました');
-  lose(Error('start response lost'));
-  const acknowledge = await view.findByRole('button', { name: '保存状況を確認して新規実行を許可' });
-  const reopen = view.getByRole('button', { name: 'アプリを開く' }) as HTMLButtonElement;
-  expect(reopen.disabled).toBe(true);
-  fireEvent.click(acknowledge);
-  expect(reopen.disabled).toBe(false);
-  expect(starts).toBe(1);
+  fireEvent.click(view.getByRole('button', { name: 'アプリを開く' }));
+  fireEvent.click(await view.findByRole('button', { name: new RegExp(f.root.name) }));
+  await waitFor(() => expect(starts).toBe(1));
+});
+
+test('runtime session-close requires an affirmative server end response', async () => {
+  const f = executionFixture('RuntimeCloseUnconfirmed');
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+  const projection = runtimePresentation(
+    f.document,
+    1,
+    { role: 'runtime', menuGrant: 'MAIN' },
+    { skipped: false, requested: [], prepared: [], diagnostics: [] },
+  );
+  fetcher.mockImplementation(async (input) =>
+    String(input).endsWith('/presentation') ? Response.json(projection) : Response.json({}),
+  );
+  const view = render(<RuntimeApplicationRunner id="project" />);
+  fireEvent.click(await view.findByRole('button', { name: 'セッションを終了' }));
+  await view.findByText('セッションの終了を確認できませんでした。');
+  expect(view.queryByText('セッションを終了しました')).toBeNull();
 });
 
 test('a completed runtime launcher cannot remount through the menu while restart is pending or uncertain', async () => {

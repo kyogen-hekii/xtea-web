@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { safeMenuHelpUrl } from '@xtea/model';
 import { errorMessage, readResponse } from './api';
 import { downloadRuntimeFile } from './runtime-download';
-import { runtimeFetch } from './runtime-fetch';
+import { assertRuntimeFetchActive } from './runtime-fetch';
+import { useRuntimeFetch } from './RuntimeRenderScope';
 import type { RuntimeHelpMenu } from './RuntimeMenuHelp';
 
 type Result =
@@ -19,6 +20,7 @@ export function ScopedRuntimeMenuHelp({
   menu?: RuntimeHelpMenu;
   runtime?: boolean;
 }) {
+  const fetcher = useRuntimeFetch();
   const id = menu?.menuId,
     project = menu?.projectId,
     help = menu?.help;
@@ -39,9 +41,10 @@ export function ScopedRuntimeMenuHelp({
       };
     }
     const url = `/api/projects/${encodeURIComponent(project)}/execute/presentation/help?menu=${encodeURIComponent(id)}`;
-    void runtimeFetch(url, { signal: controller.signal })
+    void fetcher(url, { signal: controller.signal })
       .then(readResponse)
       .then((data: unknown) => {
+        assertRuntimeFetchActive(fetcher);
         if (controller.signal.aborted) return;
         if (!data || typeof data !== 'object' || !('status' in data))
           throw Error('ヘルプを確認できません。');
@@ -70,7 +73,7 @@ export function ScopedRuntimeMenuHelp({
       controller.abort();
       downloads.current?.abort();
     };
-  }, [key, project, id, helpKind, helpUrl]);
+  }, [key, project, id, helpKind, helpUrl, fetcher]);
   const result = resolved?.key === key ? resolved.result : undefined;
   const label = `${runtime ? 'F1 ' : ''}${menu?.name ?? ''} のヘルプ`;
   if (result?.kind === 'external')
@@ -100,7 +103,7 @@ export function ScopedRuntimeMenuHelp({
             const controller = new AbortController();
             downloads.current = controller;
             setDownloadError('');
-            void downloadRuntimeFile(url, undefined, controller.signal).catch((error) => {
+            void downloadRuntimeFile(url, undefined, controller.signal, fetcher).catch((error) => {
               if (!controller.signal.aborted) setDownloadError(errorMessage(error));
             });
           }}

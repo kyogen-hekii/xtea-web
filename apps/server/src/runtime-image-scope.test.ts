@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
@@ -17,6 +17,7 @@ import { ProjectStore } from '@xtea/storage';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential, setupOwner } from './owner-credentials';
@@ -24,6 +25,7 @@ import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { hasImageScreen, RuntimePresentationService } from './runtime-presentation-service';
 
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 const clientOf = (key: string) => `xtea-auth:${key}:xtea-tab:${randomUUID()}:${randomUUID()}`;
 const profile = (id: string, menuGrant = 'M') => ({

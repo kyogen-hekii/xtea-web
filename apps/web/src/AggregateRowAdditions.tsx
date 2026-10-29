@@ -20,11 +20,11 @@ import {
   screenColumnGrid,
   screenItemLayout,
 } from '@xtea/model';
-import { api, errorMessage, readResponse } from './api';
+import { useApi, errorMessage, readResponse } from './api';
 import { Modal, Notice } from './components';
 import { ScriptLauncher } from './ScriptLauncher';
 import { MetadataFilters } from './MetadataFilters';
-import { ExecutionReturnContext } from './ExecutionReturnContext';
+import { ExecutionReturnContext, useRuntimeDetachedAggregate } from './ExecutionReturnContext';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 
 function childOutcomeMessage(
@@ -47,6 +47,7 @@ export function AggregateRowAdditions({
   disabled,
   onApply,
   onPending,
+  onChildStarting,
   onChildStarted,
   onChildFinished,
   onChildRecover,
@@ -63,6 +64,7 @@ export function AggregateRowAdditions({
   disabled: boolean;
   onApply: (state: AggregateAdditionState) => void;
   onPending: (pending: boolean) => void;
+  onChildStarting?: () => void;
   onChildStarted?: () => void;
   onChildFinished?: (message?: string) => void;
   onChildRecover?: () => Promise<AggregateAdditionState>;
@@ -70,7 +72,16 @@ export function AggregateRowAdditions({
   buttons?: HeaderDialog['buttons'];
   buttonKeys?: Record<string, string>;
 }) {
+  const api = useApi();
   const renderScope = useContext(RuntimeRenderScopeContext);
+  const detached = useRuntimeDetachedAggregate({
+    enabled: renderScope.role === 'runtime' && !retainedRequest,
+    project: id,
+    functionId: fn.id,
+    key: headerKey,
+    onChildStarting,
+    onChildStarted,
+  });
   const [state, setState] = useState<AggregateAdditionState>({});
   const [childMetadata, setChildMetadata] = useState<{ key: string; error?: string }>();
   const [childRetry, setChildRetry] = useState(0);
@@ -85,6 +96,7 @@ export function AggregateRowAdditions({
   const freshChild = useRef<string | undefined>(undefined);
   const opener = useRef<HTMLElement | undefined>(undefined);
   useEffect(() => {
+    detached.observe(snapshot?.rowAddition?.child);
     setState(snapshot?.rowAddition ?? {});
     if (!snapshot?.rowAddition?.draft) setError('');
   }, [snapshot?.revision, snapshot?.rowAddition]);
@@ -161,32 +173,48 @@ export function AggregateRowAdditions({
         key: headerKey,
         revision: snapshot.revision,
       } as AggregateAdditionInput;
-      const next = retainedRequest
-        ? await retainedRequest(input)
-        : await readResponse(
-            await route.$post({
-              param: { id, functionId: fn.id },
-              json: {
-                ...operation,
-                key: headerKey,
-                revision: snapshot.revision,
-              } as AggregateAdditionInput,
-            }),
-          );
-      if (!next) return;
+      const guardedCall =
+        renderScope.role === 'runtime' && !retainedRequest && operation.action === 'call';
+      const next = guardedCall
+        ? await detached.start(async (signal, attemptId) =>
+            readResponse(
+              await route.$post(
+                { param: { id, functionId: fn.id }, json: input },
+                {
+                  init: {
+                    signal,
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-Xtea-Detached-Request': attemptId,
+                    },
+                  },
+                },
+              ),
+            ),
+          )
+        : retainedRequest
+          ? await retainedRequest(input)
+          : await readResponse(
+              await route.$post({ param: { id, functionId: fn.id }, json: input }),
+            );
+      if (!next || (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()))
+        return;
       if (next.child && renderScope.role === 'runtime') {
         if (operation.action === 'call') freshChild.current = next.child.id;
-        onChildStarted?.();
+        if (!guardedCall) onChildStarted?.();
         setChildMetadata(undefined);
       }
+      if (renderScope.role === 'runtime' && !retainedRequest) detached.observe(next.child);
       setState(next);
       if (next.added?.length) onApply(next);
       return next;
     } catch (cause) {
-      setError(errorMessage(cause));
-      if (operation.action === 'cancel') setState({ draft: state.draft });
+      if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) {
+        setError(errorMessage(cause));
+        if (operation.action === 'cancel') setState({ draft: state.draft });
+      }
     } finally {
-      setBusy(false);
+      if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) setBusy(false);
     }
   }
   const send = request;
@@ -194,6 +222,10 @@ export function AggregateRowAdditions({
     if (!state.child || finishing.current) return;
     finishing.current = true;
     const next = await send({ action: 'finish', executionId: state.child.id });
+    if (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()) {
+      finishing.current = false;
+      return;
+    }
     if (!next && renderScope.role === 'runtime') {
       setFinishRetry(true);
       setFinishVerified(false);
@@ -218,6 +250,8 @@ export function AggregateRowAdditions({
     try {
       // This is a read-only owner-frame restore, not another finish/replay.
       const recovered = await onChildRecover();
+      if (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()) return;
+      if (renderScope.role === 'runtime' && !retainedRequest) detached.observe(recovered.child);
       setState(recovered);
       if (recovered.added?.length) onApply(recovered);
       if (!recovered.child) {
@@ -229,9 +263,10 @@ export function AggregateRowAdditions({
         setFinishVerified(['completed', 'failed', 'cancelled'].includes(recovered.child.status));
       }
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted())
+        setError(errorMessage(cause));
     } finally {
-      setBusy(false);
+      if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) setBusy(false);
     }
   }
   const list = fn.addRowList;
@@ -312,6 +347,26 @@ export function AggregateRowAdditions({
         ))}
       </div>
       {error && !state.offerId && <Notice>{error}</Notice>}
+      {detached.uncertain && (
+        <div role="alert">
+          <p>
+            子処理の起動結果を確認できません。保存状況を確認し、画面を再読み込みして「前のセッションを確認」を押してください。自動再実行はしません。
+          </p>
+          <button
+            className="button secondary"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void detached
+                .acknowledge()
+                .catch((cause: unknown) => setError(errorMessage(cause)))
+                .finally(() => setBusy(false));
+            }}
+          >
+            保存状況を確認して新規実行を許可
+          </button>
+        </div>
+      )}
       {finishRetry && state.child && (
         <span>
           <button className="button secondary" disabled={busy} onClick={() => void recoverChild()}>
@@ -520,7 +575,11 @@ export function AggregateRowAdditions({
                 definitionRevision={snapshot!.definitionRevision}
                 initialState={state.child}
                 embedded
-                onFinished={(next) => void finish(childOutcomeMessage(next))}
+                runtimeRetirementOwnedByParent={renderScope.role === 'runtime' && !retainedRequest}
+                onFinished={(next) => {
+                  if (renderScope.role === 'runtime' && !retainedRequest) detached.observe(next);
+                  void finish(childOutcomeMessage(next));
+                }}
                 onClose={() => void finish()}
               />
             </ExecutionReturnContext.Provider>

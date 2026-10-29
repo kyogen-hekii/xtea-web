@@ -37,8 +37,15 @@ export class PortableAssetTransfers {
     private readonly now = () => Date.now(),
   ) {
     this.directory = join(store.root, '.asset-imports');
-    mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-    this.sweep();
+    try {
+      mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+      this.sweep();
+    } catch (error) {
+      // A read-only data root must still serve the owner. Staging is checked
+      // again when an import is actually requested.
+      if (!['EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw error;
+    }
   }
   private discard(transfer: Transfer) {
     this.transfers.delete(transfer.id);
@@ -49,7 +56,14 @@ export class PortableAssetTransfers {
       if (this.now() - transfer.touched > IDLE_MS) this.discard(transfer);
     // Interrupted/restarted imports have no resumable identity. Reclaim their
     // expired staging files too; filenames can only be generated UUIDs.
-    for (const file of readdirSync(this.directory)) {
+    let files: string[];
+    try {
+      files = readdirSync(this.directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const file of files) {
       if (!/^[a-f\d-]{36}\.json$/.test(file)) continue;
       const path = join(this.directory, file);
       if (this.now() - statSync(path).mtimeMs > IDLE_MS) rmSync(path, { force: true });
@@ -60,6 +74,13 @@ export class PortableAssetTransfers {
     input: { size: number; revision: number; definitionRevision: number },
     owner?: string,
   ) {
+    try {
+      mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      if (['EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw new StorageError('ファイル取込先に書き込めません。保存先を確認してください', 503);
+      throw error;
+    }
     this.sweep();
     const state = this.store.assets(project);
     if (input.revision !== state.revision || input.definitionRevision !== state.definitionRevision)

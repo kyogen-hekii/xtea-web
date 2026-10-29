@@ -66,6 +66,34 @@ test('changing a mounted owner to a different guard detaches only its previous r
   expect(second.result.current.phase).toBe('idle');
 });
 
+test('acknowledgement is owner-bound and cannot unlock a newer marker', () => {
+  const guard = renderHook(() => useExecutionStartGuard());
+  const owner = {};
+  let marker = 'old';
+  let calls = 0;
+  act(() => {
+    expect(guard.result.current.begin(owner)).toBe(true);
+    guard.result.current.uncertain(owner, () => {
+      calls++;
+      if (marker !== 'old') return false;
+      marker = '';
+      return true;
+    });
+  });
+  marker = 'new';
+  act(() => guard.result.current.acknowledge({}));
+  expect(calls).toBe(0);
+  act(() => guard.result.current.acknowledge(owner));
+  expect(guard.result.current.phase).toBe('uncertain');
+  expect(marker).toBe('new');
+  marker = 'old';
+  act(() => guard.result.current.acknowledge(owner));
+  expect(guard.result.current.phase).toBe('idle');
+  expect(marker).toBe('');
+  act(() => guard.result.current.acknowledge(owner));
+  expect(calls).toBe(2);
+});
+
 test('late cleanup of an old recovery owner cannot detach or clear a new reservation', async () => {
   const guard = renderHook(() => useExecutionStartGuard());
   const child = renderHook(() => useExecutionRecoveryOwner(guard.result.current));

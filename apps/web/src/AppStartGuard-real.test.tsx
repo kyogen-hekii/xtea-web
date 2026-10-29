@@ -9,7 +9,8 @@ import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { App } from './App';
 import { lostRuntime, runtimeFetch } from './runtime-fetch';
 
-vi.mock('./runtime-fetch', () => ({
+vi.mock('./runtime-fetch', async (original) => ({
+  ...(await original<typeof import('./runtime-fetch')>()),
   runtimeFetch: vi.fn(),
   lostRuntime: vi.fn().mockResolvedValue(false),
 }));

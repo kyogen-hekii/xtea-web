@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { newField } from '@xtea/model';
 import { RecordInput } from './RecordInput';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
-import { runtimeFetch } from './runtime-fetch';
+import { bindRuntimeFetch, runtimeFetch, setRuntimeLifetime } from './runtime-fetch';
 
 vi.mock('./runtime-fetch', async (original) => ({
   ...(await original<typeof import('./runtime-fetch')>()),
@@ -21,10 +21,17 @@ const field = { ...newField('PHOTO', '写真'), type: 'CHAR', attributes: { Type
 const item = { source: 'T.PHOTO', caption: '写真', visible: true, options: 'ROWS(3)' };
 afterEach(() => {
   cleanup();
+  window.dispatchEvent(new Event('pagehide'));
+  setRuntimeLifetime(undefined);
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
-function setup(value: string | null = 'one.png', runId: string | null = run, disabled = false) {
+function setup(
+  value: string | null = 'one.png',
+  runId: string | null = run,
+  disabled = false,
+  scoped?: typeof fetch,
+) {
   const create = vi.fn((_blob: Blob) => 'blob:scoped');
   const revoke = vi.fn();
   vi.stubGlobal(
@@ -36,7 +43,9 @@ function setup(value: string | null = 'one.png', runId: string | null = run, dis
   );
   const onChange = vi.fn();
   const control = (nextRun = runId, nextValue = value, locked = disabled) => (
-    <RuntimeRenderScopeContext.Provider value={{ role: 'runtime', runId: nextRun ?? undefined }}>
+    <RuntimeRenderScopeContext.Provider
+      value={{ role: 'runtime', runId: nextRun ?? undefined, fetch: scoped }}
+    >
       <RecordInput
         field={field}
         item={item}
@@ -66,6 +75,34 @@ function normal() {
     });
   });
 }
+
+test('a delayed IMAGE resolution cannot fetch a preview or create an object URL after logout', async () => {
+  vi.stubGlobal('navigator', {
+    locks: { request: vi.fn(async (_name, _options, callback) => callback({})) },
+  });
+  let release!: (response: Response) => void;
+  let entered!: () => void;
+  const seen = new Promise<void>((resolve) => (entered = resolve));
+  const network = vi.fn<typeof fetch>(async (input) => {
+    if (String(input).includes('/resolve?')) {
+      entered();
+      return new Promise<Response>((resolve) => (release = resolve));
+    }
+    return Response.json({ images: [{ name: 'one.png', preview: preview() }] });
+  });
+  vi.stubGlobal('fetch', network);
+  setRuntimeLifetime('A'.repeat(22));
+  const view = setup('one.png', run, false, bindRuntimeFetch('A'.repeat(22)));
+  await seen;
+  setRuntimeLifetime(undefined);
+  setRuntimeLifetime('B'.repeat(22));
+  await act(async () => release(Response.json({ preview: preview() })));
+  await act(async () => await new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(network.mock.calls.some(([input]) => String(input).includes('/download?'))).toBe(false);
+  expect(view.create).not.toHaveBeenCalled();
+  expect(view.queryByRole('img')).toBeNull();
+});
 
 test('runtime IMAGE only calls frame-scoped inventory, resolution and preview; selection keeps scalar value', async () => {
   normal();

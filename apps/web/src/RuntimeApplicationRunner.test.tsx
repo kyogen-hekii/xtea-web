@@ -10,7 +10,8 @@ import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 import { runtimeFetch } from './runtime-fetch';
 import { RuntimeApplicationRunner } from './RuntimeApplicationRunner';
 
-vi.mock('./runtime-fetch', () => ({
+vi.mock('./runtime-fetch', async (original) => ({
+  ...(await original<typeof import('./runtime-fetch')>()),
   runtimeFetch: vi.fn(),
   lostRuntime: vi.fn().mockResolvedValue(false),
 }));

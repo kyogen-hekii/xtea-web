@@ -1,17 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { FunctionPreparation, newFunction } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 function scratch() {
   mkdirSync(resolve('.scratch'), { recursive: true });
@@ -304,7 +306,7 @@ test('a live delegation fails closed on grant, account, applied revision or prep
   expect(authority.authorize(principal, 'project', f.child.id, client, child.token)).toBe(false);
 });
 
-test('runtime-user admission still rejects every function route before the authorizer or storage', async () => {
+test('missing lifetime and ungranted runtime functions deny every direct route before storage', async () => {
   const root = scratch();
   const store = new ProjectStore(root);
   const spy = vi.spyOn(FunctionAuthority.prototype, 'authorize');
@@ -328,6 +330,7 @@ test('runtime-user admission still rejects every function route before the autho
     });
     expect(response.status).toBe(200);
     const cookie = response.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await response.json()).runtimeLifetime as string;
     const before = readFileSync(join(root, project, 'data.sqlite3'));
     const routes = app.routes.filter(
       (route) => route.method !== 'ALL' && route.path.includes('/:functionId/'),
@@ -339,23 +342,28 @@ test('runtime-user admission still rejects every function route before the autho
     for (const route of direct) {
       const path = route.path
         .replace(':id', project)
-        .replace(':functionId', f.root.id)
+        .replace(':functionId', f.child.id)
         .replace(':detailId', 'detail')
         .replace(':referenceId', 'reference');
-      const denied = await app.request(origin + path, {
+      const input = {
         method: route.method,
-        headers: {
-          origin,
-          cookie,
-          'content-type': 'application/json',
-          'x-xtea-delegation': randomUUID(),
-        },
+        headers: { origin, cookie, 'content-type': 'application/json' },
         ...(['POST', 'PUT', 'DELETE'].includes(route.method) ? { body: '{}' } : {}),
+      };
+      const count = spy.mock.calls.length;
+      const noLifetime = await app.request(origin + path, input);
+      expect(noLifetime.status, `${route.method} ${route.path}`).toBe(401);
+      expect(noLifetime.headers.get('set-cookie')).toBeNull();
+      expect(spy).toHaveBeenCalledTimes(count);
+      const denied = await app.request(origin + path, {
+        ...input,
+        headers: { ...input.headers, 'x-xtea-runtime-lifetime': lifetime },
       });
       expect(denied.status, `${route.method} ${route.path}`).toBe(403);
       expect(denied.headers.get('set-cookie')).toBeNull();
+      expect(spy).toHaveBeenCalledTimes(count + 1);
     }
-    expect(spy).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledTimes(15);
     expect((Reflect.get(store, 'sessions') as Map<unknown, unknown>).size).toBe(0);
     expect(readFileSync(join(root, project, 'data.sqlite3'))).toEqual(before);
   } finally {

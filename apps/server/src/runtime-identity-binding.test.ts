@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { newFunction } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { filterHistoryFixture } from '../../../tests/fixtures/filter-history';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { setupOwner } from './owner-credentials';
+import { RuntimeSessions } from './runtime-auth';
 
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 const json = (data: unknown, cookie = '', method = 'POST') => ({
   method,
@@ -52,7 +55,8 @@ test('HTTP-authenticated project identity feeds login, rules, nested scripts and
       EmployeeNo: 'x',
       EmailAddress: 'wrong@example.test',
     }));
-    const app = createApp(store, [origin]);
+    const sessions = new RuntimeSessions(store);
+    const app = createApp(store, [origin], { runtimeSessions: sessions });
     const owner = await loginOwner(app, 'owner', 'owner password');
     const f = filterHistoryFixture('BoundUser');
     f.document.scripts = [
@@ -285,6 +289,8 @@ test('HTTP-authenticated project identity feeds login, rules, nested scripts and
     expect(() => active(a, aBob.client)).toThrow('認証セッション');
     expect(active(b, bAlice.client).attributes).toMatchObject(pairs('Login', expectedB));
     expect(remembered(a, again.client)).toBe('A');
+    await store.closeExecutions();
+    sessions.closeRecovery();
     const restarted = new ProjectStore(root, () => ({ ID: 'forged' }));
     const restartedApp = createApp(restarted, [origin]);
     expect(() => restarted.activeApplication(a, again.client)).toThrow('認証セッション');

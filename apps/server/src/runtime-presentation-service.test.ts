@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { newFunction, type ProjectAsset } from '@xtea/model';
@@ -7,12 +7,14 @@ import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { RuntimePresentationService } from './runtime-presentation-service';
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 function scratch() {
   mkdirSync(resolve('.scratch'), { recursive: true });
@@ -97,7 +99,7 @@ async function serviceFixture() {
   users.create(id, profile('alice', 'FIRST'), await createStrongCredential('password alice'));
   users.create(id, profile('bob', 'SECOND'), await createStrongCredential('password bob'));
   const sessions = new RuntimeSessions(store);
-  store.registerAuthenticatedIdentity((key) => {
+  const detachIdentity = store.registerAuthenticatedIdentity((key) => {
     const runtime = sessions.identityBySessionKey(key);
     return runtime && { role: 'runtime', ...runtime };
   });
@@ -123,6 +125,7 @@ async function serviceFixture() {
     id,
     users,
     sessions,
+    detachIdentity,
     aliceToken,
     bobToken,
     alice,
@@ -382,11 +385,12 @@ test('a legacy UserTable projection is withheld before runtime opening until a c
   }
 }, 30000);
 
-test('new safe routes serve owners separately while actual runtime admission denies every route before allocation', async () => {
+test('runtime safe routes require their authenticated lifetime while owners retain separate presentation behavior', async () => {
   const h = await serviceFixture();
   try {
     await setupOwner(h.root, 'owner', 'owner password');
-    const app = createApp(h.store, [origin]);
+    h.detachIdentity(); // The app supplies the same host's trusted identity adapter.
+    const app = createApp(h.store, [origin], { runtimeSessions: h.sessions });
     const { cookie: owner } = await loginOwner(app, 'owner', 'owner password');
     const login = await app.request(origin + '/api/auth/runtime/login', {
       method: 'POST',
@@ -395,6 +399,7 @@ test('new safe routes serve owners separately while actual runtime admission den
     });
     expect(login.status).toBe(200);
     const runtime = login.headers.get('set-cookie')!.split(';')[0]!;
+    const lifetime = (await login.json()).runtimeLifetime as string;
     const base = `/api/projects/${h.id}/execute/presentation`;
     const run = `/api/projects/${h.id}/execute/runs/${randomUUID()}/presentation`;
     const paths = [
@@ -410,12 +415,17 @@ test('new safe routes serve owners separately while actual runtime admission den
     for (const path of paths) {
       const retained = path.startsWith(`/api/projects/${h.id}/execute/runs/`);
       const denied = await app.request(origin + path, { headers: { origin, cookie: runtime } });
-      expect(denied.status, path).toBe(retained ? 404 : 403);
+      expect(denied.status, path).toBe(retained ? 404 : 401);
       expect(denied.headers.get('set-cookie'), path).toBeNull();
       expect((await app.request(origin + path, { headers: { origin } })).status).toBe(
         retained ? 404 : 401,
       );
     }
+    const scoped = await app.request(origin + base, {
+      headers: { origin, cookie: runtime, 'x-xtea-runtime-lifetime': lifetime },
+    });
+    expect(scoped.status, await scoped.clone().text()).toBe(200);
+    expect((await scoped.json()).developerLaunch).toBe(false);
     const projected = await app.request(origin + base, { headers: { origin, cookie: owner } });
     expect(projected.status).toBe(200);
     const json = await projected.json();

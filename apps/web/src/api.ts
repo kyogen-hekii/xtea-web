@@ -1,9 +1,21 @@
 import { hc } from 'hono/client';
+import { useMemo } from 'react';
 import type { AppType } from '@xtea/server/app';
 
 import { runtimeFetch } from './runtime-fetch';
+import { useRuntimeFetch } from './RuntimeRenderScope';
 
 export const api = hc<AppType>('/', { fetch: runtimeFetch });
+
+/** Runtime-rendered shared controls retain their originating shell transport;
+ * owner controls continue to use the original shared Hono client. */
+export function useApi() {
+  const fetcher = useRuntimeFetch();
+  return useMemo(
+    () => (fetcher === runtimeFetch ? api : hc<AppType>('/', { fetch: fetcher })),
+    [fetcher],
+  );
+}
 export class ApiError extends Error {
   constructor(
     message: string,

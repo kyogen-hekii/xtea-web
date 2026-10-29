@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest';
 import { downloadRuntimeFile } from './runtime-download';
+import { bindRuntimeFetch, setRuntimeLifetime } from './runtime-fetch';
 
 afterEach(() => {
+  window.dispatchEvent(new Event('pagehide'));
+  setRuntimeLifetime(undefined);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -51,6 +54,50 @@ test('authenticated POST downloads server bytes/name, reports warnings, removes 
   await vi.runAllTimersAsync();
   expect(mocks.revokeObjectURL).toHaveBeenCalledWith('blob:generated');
 });
+test('a runtime download body cannot be delivered after logout, even if its body ignores abort', async () => {
+  vi.stubGlobal('navigator', {
+    locks: { request: vi.fn(async (_name, _options, callback) => callback({})) },
+  });
+  const NativeURL = URL;
+  const create = vi.fn(() => 'blob:late');
+  vi.stubGlobal(
+    'URL',
+    class extends NativeURL {
+      static createObjectURL = create;
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  let release!: (blob: Blob) => void;
+  let entered!: () => void;
+  const seen = new Promise<void>((resolve) => (entered = resolve));
+  const response = new Response('PDF', { headers: { 'content-type': 'application/pdf' } });
+  vi.spyOn(response, 'blob').mockImplementation(() => {
+    entered();
+    return new Promise<Blob>((resolve) => (release = resolve));
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async () => response),
+  );
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+  setRuntimeLifetime('A'.repeat(22));
+  const pending = downloadRuntimeFile(
+    '/api/projects/project/execute/runs/run/presentation/outputs/output',
+    undefined,
+    undefined,
+    bindRuntimeFetch('A'.repeat(22)),
+  );
+  const refused = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await seen;
+  setRuntimeLifetime(undefined);
+  setRuntimeLifetime('B'.repeat(22));
+  await refused;
+  release(new Blob(['late']));
+  await Promise.resolve();
+  expect(create).not.toHaveBeenCalled();
+  expect(click).not.toHaveBeenCalled();
+});
+
 test('server failure or cancellation produces no artifact; failed click still cleans its URL', async () => {
   const mocks = mockDelivery(new Response(JSON.stringify({ error: '出力失敗' }), { status: 422 }));
   await expect(downloadRuntimeFile('/output', {})).rejects.toThrow('出力失敗');

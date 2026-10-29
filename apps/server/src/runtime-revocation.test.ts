@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Hono } from 'hono';
 import { expect, test, vi } from 'vitest';
 import { newField, newTable, type ExecutionState } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { admission, currentPrincipalAfterBody, OwnerSessions, type AuthEnvironment } from './auth';
 import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 
+const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
 const profile = (id: string) => ({
   id,
