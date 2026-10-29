@@ -263,6 +263,33 @@ export function requireCurrentOwner(c: Context<AuthEnvironment>, sessions: Owner
   return principal.sessionKey;
 }
 
+/** An admitted request body can finish after logout or a grant/disable edit.
+ * Recheck the exact trusted principal after draining that identity's barrier. */
+export async function currentPrincipalAfterBody(
+  sessions: OwnerSessions,
+  runtime: RuntimeSessions | undefined,
+  principal: AuthPrincipal,
+) {
+  await sessions.waitForRevocations();
+  if (principal.role === 'owner') {
+    if (sessions.isCurrent(principal)) return true;
+    await sessions.waitForRevocations();
+    return false;
+  }
+  if (!runtime) return false;
+  await runtime.waitForRevocations();
+  const current = runtime.authorizationBySessionKey(principal.sessionKey)?.principal;
+  if (
+    current?.sessionKey === principal.sessionKey &&
+    current.id === principal.id &&
+    current.project === principal.project &&
+    current.revision === principal.revision
+  )
+    return true;
+  await runtime.waitForRevocations();
+  return false;
+}
+
 /** Default-deny admission for every API route; the public exceptions are explicit. */
 export function admission(
   sessions: OwnerSessions,
@@ -287,11 +314,33 @@ export function admission(
       // resolved before an asynchronous cleanup or recovery completed.
       await sessions.waitForRevocations();
       // A login issues its own token and does not need the previous cookie.
-      const principal =
+      let principal =
         publicLogin && !sessions.devSkipLogin
           ? undefined
           : (sessions.resolve(token, originAllowed) ?? runtime?.resolve(token, originAllowed));
       if (!principal && !publicLogin) await sessions.waitForRevocations();
+      // A failed runtime cleanup must never admit another runtime user, but it
+      // must not lock the owner out of recovery or unrelated owner operations.
+      if (
+        principal?.role === 'runtime' ||
+        (!principal && !!token && !publicLogin) ||
+        (method === 'POST' && path === '/api/auth/runtime/login')
+      ) {
+        await runtime?.waitForRevocations();
+        if (principal?.role === 'runtime') {
+          const current = runtime?.authorizationBySessionKey(principal.sessionKey)?.principal;
+          if (
+            !current ||
+            current.id !== principal.id ||
+            current.project !== principal.project ||
+            current.revision !== principal.revision ||
+            current.sessionKey !== principal.sessionKey
+          ) {
+            principal = undefined;
+            await runtime?.waitForRevocations();
+          }
+        }
+      }
       if (!publicRoute && !principal)
         return c.json({ error: '認証が必要です。' }, runPath.test(path) ? 404 : 401);
       if (!originAllowed)
@@ -491,6 +540,7 @@ export function ownerAuthRoutes(
       });
       try {
         await sessions.waitForRevocations();
+        if (c.get('principal')?.role === 'runtime') await runtime?.waitForRevocations();
       } catch {
         return c.json({ error: '認証セッションを終了できません。' }, 503);
       }

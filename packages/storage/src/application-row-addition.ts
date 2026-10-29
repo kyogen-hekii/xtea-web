@@ -63,6 +63,17 @@ export class AggregateRowAddition {
   pendingReply() {
     return !!this.call && !this.call.consumed;
   }
+  /** Host-only proof that the actual aggregate frame owns this detached child. */
+  ownsExecution(execution: ScriptExecution) {
+    return !!this.call && !this.call.consumed && this.call.execution === execution;
+  }
+  /** Restore hint only; a terminal child never grants a live frame capability. */
+  terminalExecution() {
+    const execution = this.call?.execution;
+    return execution && ['completed', 'cancelled', 'failed'].includes(execution.state.status)
+      ? execution
+      : undefined;
+  }
   observePreview(rowId: string, offer: AggregateAddedRow['offer']) {
     const draft = this.value.draft;
     const row = draft?.rows.find((item) => item.operation === 'create' && item.rowId === rowId);

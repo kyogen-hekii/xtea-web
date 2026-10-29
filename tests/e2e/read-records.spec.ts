@@ -72,6 +72,7 @@ test('committed rows resolve named tables in rowid order without audit, versions
     bind.run('DOC', 'Second', 'physical second', '{"attributes":{}}');
     const tables = ['First', 'Second'];
     const before = committedRows(id, 'DOC', tables);
+    expect(committedRows(id, 'DOC', tables, e2eDataRoot())).toEqual(before);
     expect(before.map((entry) => entry.table)).toEqual(tables);
     expect(before[0]!.rows.map((row) => row.NAME)).toEqual(['z', 'a']);
     expect(before[1]!.rows.map((row) => row.NAME)).toEqual(['other']);

@@ -1,9 +1,11 @@
-import { useEffect, useState, type InputHTMLAttributes } from 'react';
+import { useContext, useEffect, useState, type InputHTMLAttributes } from 'react';
 import { hc } from 'hono/client';
 import { assetReference, resolveAsset } from '@xtea/model';
 import type { projectAssetRoutes } from '../../server/src/project-assets';
 import { trackedFetch } from './activity';
 import { errorMessage, readResponse } from './api';
+import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+import { ScopedRecordImageInput } from './ScopedRecordImageInput';
 
 const route = hc<ReturnType<typeof projectAssetRoutes>>('/', { fetch: trackedFetch }).api.projects[
   ':id'
@@ -17,21 +19,31 @@ const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'
 /** IMAGE is a scalar filename, not a binary upload. Bytes stay in the I07 project
  * namespace. Only raster images are decoded in an img; never navigate to a user URL
  * or display active content from the download endpoint in the application origin. */
-export function RecordImageInput({
-  projectId,
-  folder,
-  rows,
-  value,
-  props,
-  onChange,
-}: {
+type ImageInputProps = {
   projectId?: string;
   folder: string;
   rows: number;
   value: string | null;
   props: InputHTMLAttributes<HTMLInputElement>;
   onChange: (value: string) => void;
-}) {
+};
+export function RecordImageInput(props: ImageInputProps) {
+  const scope = useContext(RuntimeRenderScopeContext);
+  return scope.role === 'runtime' ? (
+    <ScopedRecordImageInput {...props} runId={scope.runId} />
+  ) : (
+    <OwnerRecordImageInput {...props} />
+  );
+}
+
+function OwnerRecordImageInput({
+  projectId,
+  folder,
+  rows,
+  value,
+  props,
+  onChange,
+}: ImageInputProps) {
   const [loaded, setLoaded] = useState<{ projectId: string; data: Inventory }>();
   const inventory = loaded?.projectId === projectId ? loaded?.data : undefined;
   const [preview, setPreview] = useState<{ key: string; url: string }>();

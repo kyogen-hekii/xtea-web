@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import {
   batchFields,
   directlyLaunchableFunctions,
+  newTable,
   nativeBinaryType,
   recordFieldVisible,
   recordInput,
@@ -14,12 +15,26 @@ import {
   type ProjectAsset,
   type ScreenField,
   type ScriptDialog,
+  type ExecutionState,
+  type AppRecord,
 } from '@xtea/model';
 import { ProjectStore, StorageError } from '@xtea/storage';
 import type { AuthEnvironment, AuthPrincipal } from './auth';
 import { FunctionAuthority } from './function-authorization';
-import { definitionSecrets, runtimePresentation, unsafeHelpUrl } from './runtime-presentation';
-import { runtimeExecutionPresentation } from './runtime-execution-presentation';
+import {
+  definitionSecrets,
+  runtimeDisplayText,
+  runtimePresentation,
+  unsafeHelpUrl,
+} from './runtime-presentation';
+import {
+  runtimeAggregateAdditionPresentation,
+  runtimeAggregatePresentation,
+  runtimeAggregatePreviewPresentation,
+  runtimeExecutionPagePresentation,
+  runtimeExecutionPresentation,
+  runtimeFieldOptionsPresentation,
+} from './runtime-execution-presentation';
 
 const tag = (document: ModelDocument) =>
   createHash('sha256').update(JSON.stringify(document)).digest('hex');
@@ -152,6 +167,297 @@ export class RuntimePresentationService {
     private readonly authority: FunctionAuthority,
   ) {}
 
+  private directScope(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+  ) {
+    if (
+      principal.role !== 'runtime' ||
+      !this.authority.authorize(principal, project, functionId, client)
+    )
+      throw missing();
+    const scope = this.authority.presentationScope(principal, project, client);
+    if (!scope || scope.document.attributes.UserTable) throw missing();
+    const functions = scope.document.functions.filter((fn) => fn.id === functionId);
+    if (functions.length !== 1) throw missing();
+    return { ...scope, fn: functions[0]! };
+  }
+
+  private sameDirect(
+    before: ReturnType<RuntimePresentationService['directScope']>,
+    after: ReturnType<RuntimePresentationService['directScope']>,
+  ) {
+    return (
+      before.revision === after.revision &&
+      before.definitionTag === after.definitionTag &&
+      before.menuGrant === after.menuGrant &&
+      before.fn.id === after.fn.id
+    );
+  }
+
+  private directOperation<T>(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    action: (scope: ReturnType<RuntimePresentationService['directScope']>) => T,
+  ) {
+    const before = this.directScope(principal, project, client, functionId);
+    const result = action(before);
+    const after = this.directScope(principal, project, client, functionId);
+    if (!this.sameDirect(before, after)) throw missing();
+    return { result, before };
+  }
+
+  private async directOperationAsync<T>(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    action: (scope: ReturnType<RuntimePresentationService['directScope']>) => Promise<T>,
+  ) {
+    const before = this.directScope(principal, project, client, functionId);
+    const result = await action(before);
+    const after = this.directScope(principal, project, client, functionId);
+    if (!this.sameDirect(before, after)) throw missing();
+    return { result, before };
+  }
+
+  private directRecord(
+    record: AppRecord,
+    before: ReturnType<RuntimePresentationService['directScope']>,
+    table: string,
+  ) {
+    return runtimeExecutionPagePresentation(
+      { records: [record], total: 1, offset: 0, limit: 1 },
+      before.document,
+      table,
+      definitionSecrets(before.document),
+    ).records[0]!;
+  }
+
+  list(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    query: Parameters<ProjectStore['applicationList']>[2],
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      this.store.applicationList(project, functionId, query, client),
+    );
+    return runtimeExecutionPagePresentation(
+      result,
+      before.document,
+      before.fn.table,
+      definitionSecrets(before.document),
+    );
+  }
+
+  picker(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    query: Parameters<ProjectStore['applicationPicker']>[2],
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      this.store.applicationPicker(project, functionId, query, client),
+    );
+    return runtimeExecutionPagePresentation(
+      result,
+      before.document,
+      before.fn.table,
+      definitionSecrets(before.document),
+    );
+  }
+
+  record(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    key: Parameters<ProjectStore['applicationRecord']>[2],
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      this.store.applicationRecord(project, functionId, key, client),
+    );
+    return this.directRecord(result, before, before.fn.table);
+  }
+
+  fieldOptions(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    parameters: string,
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      this.store.applicationFieldOptions(project, functionId, client, parameters),
+    );
+    return runtimeFieldOptionsPresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
+  }
+
+  detail(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    detailId: string,
+    key: Parameters<ProjectStore['applicationDetail']>[3],
+    query: Parameters<ProjectStore['applicationDetail']>[4],
+  ) {
+    let table = '';
+    const { result, before } = this.directOperation(
+      principal,
+      project,
+      client,
+      functionId,
+      (scope) => {
+        const details = scope.fn.details.filter((detail) => detail.id === detailId);
+        if (
+          details.length !== 1 ||
+          scope.document.tables.filter((item) => item.id === details[0]!.table).length !== 1
+        )
+          throw missing();
+        table = details[0]!.table;
+        return this.store.applicationDetail(project, functionId, detailId, key, query, client);
+      },
+    );
+    return runtimeExecutionPagePresentation(
+      result,
+      before.document,
+      table,
+      definitionSecrets(before.document),
+    );
+  }
+
+  writeRecord(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    operation: Parameters<ProjectStore['writeApplicationRecord']>[2],
+    input: Parameters<ProjectStore['writeApplicationRecord']>[3],
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      this.store.writeApplicationRecord(project, functionId, operation, input, client),
+    );
+    return result ? this.directRecord(result, before, before.fn.table) : null;
+  }
+
+  private aggregateChild(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    child: ExecutionState,
+  ) {
+    const before = this.retainedScope(principal, project, client, child.id);
+    if (!before.run.aggregateOwned || before.run.authorityRoot !== functionId) throw missing();
+    return this.projectRetained(principal, project, client, child.id, child, before);
+  }
+
+  aggregate(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    key: Parameters<ProjectStore['applicationAggregate']>[2],
+    restore = false,
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      this.store.applicationAggregate(project, functionId, key, client, restore),
+    );
+    const projected = runtimeAggregatePresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
+    if (result.rowAddition?.child && projected.rowAddition)
+      projected.rowAddition.child = this.aggregateChild(
+        principal,
+        project,
+        client,
+        functionId,
+        result.rowAddition.child,
+      );
+    return projected;
+  }
+
+  aggregatePreview(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    input: Parameters<ProjectStore['previewAggregateRow']>[2],
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      this.store.previewAggregateRow(project, functionId, input, client),
+    );
+    return runtimeAggregatePreviewPresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
+  }
+
+  async aggregateAddition(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    input: Parameters<ProjectStore['aggregateAddition']>[2],
+  ) {
+    const { result, before } = await this.directOperationAsync(
+      principal,
+      project,
+      client,
+      functionId,
+      () => this.store.aggregateAddition(project, functionId, input, client),
+    );
+    const projected = runtimeAggregateAdditionPresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
+    if (result.child)
+      projected.child = this.aggregateChild(principal, project, client, functionId, result.child);
+    return projected;
+  }
+
+  aggregateWrite(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    input: Parameters<ProjectStore['writeApplicationAggregate']>[2],
+    checkOnly: boolean,
+  ) {
+    const { result, before } = this.directOperation(principal, project, client, functionId, () =>
+      checkOnly
+        ? this.store.writeApplicationAggregate(project, functionId, input, client, true)
+        : this.store.writeApplicationAggregate(project, functionId, input, client),
+    );
+    if ('checked' in result) return { checked: true as const };
+    const projected = this.directRecord(
+      { key: result.key, revision: '', values: {} },
+      before,
+      before.fn.table,
+    );
+    return { key: projected.key, updated: true as const };
+  }
+
   private snapshot(principal: AuthPrincipal, project: string, client: string) {
     const scope =
       principal.role === 'runtime'
@@ -174,6 +480,25 @@ export class RuntimePresentationService {
         ? { role: 'runtime' as const, menuGrant: scope!.menuGrant }
         : { role: 'owner' as const };
     let children: string[] = [];
+    let aggregateRestore: ExecutionState['aggregateOwner'];
+    if (!active.execution && principal.role === 'runtime') {
+      const terminal = this.store.terminalAggregateRestore(project, client);
+      if (terminal) {
+        if (terminal.revision !== active.revision || terminal.definitionTag !== tag(document))
+          throw missing();
+        const projected = runtimeExecutionPresentation(
+          terminal.execution,
+          document,
+          definitionSecrets(document),
+        );
+        if (
+          !projected.aggregateOwner ||
+          !this.authority.authorize(principal, project, projected.aggregateOwner.functionId, client)
+        )
+          throw missing();
+        aggregateRestore = projected.aggregateOwner;
+      }
+    }
     if (active.execution) {
       if (principal.role === 'runtime') {
         const frames = this.authority.presentationFrames(
@@ -182,8 +507,17 @@ export class RuntimePresentationService {
           client,
           active.execution.id,
         );
-        if (!frames || frames[0] !== active.execution.functionId) throw missing();
-        children = frames.slice(1);
+        const run = this.store.authorizationRun(project, active.execution.id, client);
+        if (
+          !frames ||
+          !run ||
+          frames[0] !== active.execution.functionId ||
+          !!run.aggregateOwner !== !!active.execution.aggregateOwner ||
+          (run.aggregateOwner &&
+            run.aggregateOwner.functionId !== active.execution.aggregateOwner?.functionId)
+        )
+          throw missing();
+        children = run.aggregateOwner ? frames : frames.slice(1);
       } else {
         const run = this.store.authorizationRun(project, active.execution.id, client);
         if (
@@ -194,7 +528,7 @@ export class RuntimePresentationService {
           run.frames.some((frame, index) => frame.depth !== index)
         )
           throw missing();
-        children = run.frames.slice(1).map((frame) => frame.functionId);
+        children = run.frames.slice(run.aggregateOwner ? 0 : 1).map((frame) => frame.functionId);
       }
     }
     const presentation = runtimePresentation(
@@ -219,6 +553,7 @@ export class RuntimePresentationService {
       scope,
       presentation: {
         ...presentation,
+        ...(aggregateRestore ? { aggregateRestore } : {}),
         ...(active.execution
           ? {
               execution: runtimeExecutionPresentation(
@@ -271,7 +606,7 @@ export class RuntimePresentationService {
           !directlyLaunchableFunctions(applied.document, {
             role: 'runtime',
             menuGrant: scoped!.menuGrant,
-          }).has(run.functionId)))
+          }).has(run.authorityRoot)))
     )
       throw missing();
     return {
@@ -283,19 +618,39 @@ export class RuntimePresentationService {
     };
   }
 
-  /** Own live/replayed reply and output IDs, separately from the owner raw run
-   * API. Recheck the principal, root grant and applied bytes after any wait. */
-  async retained(principal: AuthPrincipal, project: string, client: string, runId: string) {
-    const before = this.retainedScope(principal, project, client, runId);
-    const state = await this.store.awaitExecutionState(project, runId, client);
+  /** For a pre-cookie runtime route guard: a guessed run ID never allocates a
+   * namespace and is not an authority in its own right. */
+  requireRetained(principal: AuthPrincipal, project: string, client: string, runId: string) {
+    this.retainedScope(principal, project, client, runId);
+  }
+
+  private sameRetained(
+    before: ReturnType<RuntimePresentationService['retainedScope']>,
+    after: ReturnType<RuntimePresentationService['retainedScope']>,
+  ) {
+    return (
+      after.run.functionId === before.run.functionId &&
+      after.run.authorityRoot === before.run.authorityRoot &&
+      after.run.aggregateOwned === before.run.aggregateOwned &&
+      after.revision === before.revision &&
+      after.definitionTag === before.definitionTag &&
+      after.grant === before.grant
+    );
+  }
+
+  private projectRetained(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    state: ExecutionState,
+    before: ReturnType<RuntimePresentationService['retainedScope']>,
+  ) {
     const after = this.retainedScope(principal, project, client, runId);
     if (
       state.id !== runId ||
       state.functionId !== before.run.functionId ||
-      after.run.functionId !== before.run.functionId ||
-      after.revision !== before.revision ||
-      after.definitionTag !== before.definitionTag ||
-      after.grant !== before.grant
+      !this.sameRetained(before, after)
     )
       throw missing();
     if (
@@ -306,12 +661,241 @@ export class RuntimePresentationService {
       const frames = this.authority.presentationFrames(principal, project, client, runId);
       if (!frames?.includes(state.pending.dialog.functionId)) throw missing();
     }
+    return runtimeExecutionPresentation(state, before.document, definitionSecrets(before.document));
+  }
+
+  /** Own live/replayed reply and output IDs, separately from the owner raw run
+   * API. Recheck the principal, root grant and applied bytes after any wait. */
+  async retained(principal: AuthPrincipal, project: string, client: string, runId: string) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.awaitExecutionState(project, runId, client);
+    return { execution: this.projectRetained(principal, project, client, runId, state, before) };
+  }
+
+  /** Trusted adapters for eventual runtime routes. These are deliberately not
+   * mounted while admission is closed. Authorization precedes LoginScript and
+   * execution; all returned states use the same explicit projection as retained. */
+  async start(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    input: Parameters<ProjectStore['startExecution']>[2],
+  ) {
+    if (
+      principal.role !== 'runtime' ||
+      !this.authority.authorize(principal, project, functionId, client)
+    )
+      throw missing();
+    const scope = this.authority.presentationScope(principal, project, client);
+    if (!scope || scope.document.attributes.UserTable) throw missing();
+    const state = await this.store.startExecution(project, functionId, input, client);
+    const before = this.retainedScope(principal, project, client, state.id);
+    if (
+      before.run.functionId !== functionId ||
+      before.run.authorityRoot !== functionId ||
+      before.run.aggregateOwned ||
+      before.revision !== scope.revision ||
+      before.definitionTag !== scope.definitionTag ||
+      before.grant !== scope.menuGrant
+    )
+      throw missing();
+    return this.projectRetained(principal, project, client, state.id, state, before);
+  }
+
+  async reply(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    input: Parameters<ProjectStore['replyExecution']>[2],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.replyExecution(project, runId, input, client);
+    return this.projectRetained(principal, project, client, runId, state, before);
+  }
+
+  async cancel(principal: AuthPrincipal, project: string, client: string, runId: string) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.cancelExecution(project, runId, client);
+    return this.projectRetained(principal, project, client, runId, state, before);
+  }
+
+  heartbeat(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    generation: number,
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = this.store.renewTimer(project, runId, generation, client);
+    return this.projectRetained(principal, project, client, runId, state, before);
+  }
+
+  async stopTimer(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    generation: number,
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.stopTimer(project, runId, generation, client);
+    return this.projectRetained(principal, project, client, runId, state, before);
+  }
+
+  /** Reference result metadata previously contained full table definitions and
+   * scripts. Return only rendering/relationship data and explicit record DTOs. */
+  reference(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    referenceId: string,
+    search: string,
+    offset: number,
+  ) {
+    const before = this.directScope(principal, project, client, functionId);
+    const source = before.document.tables.filter((table) => table.id === before.fn.table);
+    const refs =
+      source.length === 1 ? source[0]!.references.filter((ref) => ref.id === referenceId) : [];
+    const targets =
+      refs.length === 1
+        ? before.document.tables.filter((table) => table.id === refs[0]!.target)
+        : [];
+    if (refs.length !== 1 || targets.length !== 1) throw missing();
+    const target = targets[0]!,
+      ref = refs[0]!;
+    const result = this.store.applicationReference(
+      project,
+      functionId,
+      referenceId,
+      search,
+      offset,
+      client,
+    );
+    const after = this.directScope(principal, project, client, functionId);
+    if (
+      !this.sameDirect(before, after) ||
+      result.table.id !== target.id ||
+      result.reference.id !== ref.id
+    )
+      throw missing();
+    const secrets = definitionSecrets(before.document);
+    const text = (value: string) => runtimeDisplayText(value, secrets);
+    const attrs = (source: Record<string, string>, names: readonly string[]) =>
+      Object.fromEntries(
+        names.flatMap((name) => (source[name] === undefined ? [] : [[name, source[name]!]])),
+      );
+    const table = {
+      ...newTable(target.id, text(target.name)),
+      fields: target.fields.map((field) => ({
+        id: field.id,
+        name: text(field.name),
+        description: text(field.description),
+        type: field.type,
+        size: field.size,
+        scale: field.scale,
+        nullable: field.nullable,
+        virtual: field.virtual,
+        attributes: attrs(field.attributes, [
+          'TypeOptions',
+          'ByteaTypeField',
+          'EditCode',
+          'ColumnName',
+        ]),
+      })),
+      keys: target.keys
+        .filter((key) => key.type === 'PK')
+        .map((key) => ({ type: key.type, fields: [...key.fields] })),
+      attributes: attrs(target.attributes, ['DetailRowNumberAuto']),
+    };
+    const reference = {
+      id: ref.id,
+      target: ref.target,
+      alias: ref.alias,
+      fields: [...ref.fields],
+      targetFields: [...ref.targetFields],
+      displayFields: [...ref.displayFields],
+      enforce: ref.enforce,
+      attributes: {},
+    };
+    const page = runtimeExecutionPagePresentation(
+      { records: result.records, total: result.total, offset: result.offset, limit: 50 },
+      before.document,
+      target.id,
+      secrets,
+    );
+    return { table, reference, records: page.records, total: page.total, offset: page.offset };
+  }
+
+  /** Selection queries can execute read rules. Recheck the actual current frame
+   * before dispatch and project the standalone page with the retained schema. */
+  query(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    stepId: string,
+    query: Parameters<ProjectStore['queryExecution']>[3],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = this.store.executionState(project, runId, client);
+    const pending = state.pending;
+    if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
+      throw missing();
+    const dialog = pending.dialog;
+    const functions = before.document.functions.filter((fn) => fn.id === dialog.functionId);
+    if (functions.length !== 1) throw missing();
+    if (principal.role === 'runtime') {
+      const frames = this.authority.presentationFrames(principal, project, client, runId);
+      if (frames?.at(-1) !== dialog.functionId) throw missing();
+    }
+    let table = functions[0]!.table;
+    if (dialog.referenceId) {
+      const source = before.document.tables.filter((item) => item.id === table);
+      const refs =
+        source.length === 1
+          ? source[0]!.references.filter((ref) => ref.id === dialog.referenceId)
+          : [];
+      if (
+        refs.length !== 1 ||
+        before.document.tables.filter((item) => item.id === refs[0]!.target).length !== 1
+      )
+        throw missing();
+      table = refs[0]!.target;
+    }
+    const page = this.store.queryExecution(project, runId, stepId, query, client);
+    const after = this.retainedScope(principal, project, client, runId);
+    if (!this.sameRetained(before, after)) throw missing();
+    return runtimeExecutionPagePresentation(
+      page,
+      before.document,
+      table,
+      definitionSecrets(before.document),
+    );
+  }
+
+  /** Excel remains an owned, current waiting-run operation. Literal scanning is
+   * defense-in-depth only; CP3 is required for encoded or generated secrets. */
+  excel(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    input: Parameters<ProjectStore['outputExecutionExcel']>[2],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const output = this.store.outputExecutionExcel(project, runId, input, client);
+    const after = this.retainedScope(principal, project, client, runId);
+    if (!this.sameRetained(before, after)) throw missing();
+    const secrets = definitionSecrets(before.document);
+    if (containsSecret(Buffer.from(output.bytes), secrets)) throw missing();
     return {
-      execution: runtimeExecutionPresentation(
-        state,
-        before.document,
-        definitionSecrets(before.document),
-      ),
+      bytes: output.bytes,
+      filename: 'Output.xlsx',
+      warnings: output.warnings.map((warning) => runtimeDisplayText(warning, secrets)),
     };
   }
 
@@ -325,13 +909,7 @@ export class RuntimePresentationService {
     const before = this.retainedScope(principal, project, client, runId);
     const output = this.store.executionOutput(project, runId, outputId, client);
     const after = this.retainedScope(principal, project, client, runId);
-    if (
-      after.run.functionId !== before.run.functionId ||
-      after.revision !== before.revision ||
-      after.definitionTag !== before.definitionTag ||
-      after.grant !== before.grant
-    )
-      throw missing();
+    if (!this.sameRetained(before, after)) throw missing();
     const secrets = definitionSecrets(before.document);
     if (containsSecret(Buffer.from(output.bytes), secrets)) throw missing();
     return output;

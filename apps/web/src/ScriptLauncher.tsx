@@ -32,14 +32,50 @@ import { TimerConsole } from './TimerConsole';
 import { ExecutionInputDialog, inputDialogWidth } from './ExecutionInputDialog';
 import { ExecutionBatch } from './ExecutionBatch';
 import { AggregateEditor } from './AggregateEditor';
-import { ExecutionReturnContext, ExecutionOutputContext } from './ExecutionReturnContext';
+import {
+  ExecutionReturnContext,
+  ExecutionOutputContext,
+  ExecutionStartGuardContext,
+  useExecutionStartGuard,
+} from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 import { recoverTerminalAggregateChild } from './aggregate-child-recovery';
 import { downloadRuntimeFile } from './runtime-download';
+import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 import './runtime-output.css';
 import type { ExcelOutputInput } from '@xtea/model';
 
 type InputDraftPending = NonNullable<ExecutionState['pending']>;
+/** A successful HTTP status alone does not prove which invocation ran. */
+function validStartResponse(value: unknown, functionId: string): value is ExecutionState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const state = value as Partial<ExecutionState>;
+  if (
+    typeof state.id !== 'string' ||
+    !state.id ||
+    state.functionId !== functionId ||
+    !['running', 'waiting', 'completed', 'failed', 'cancelled'].includes(state.status ?? '') ||
+    !Number.isInteger(state.commits) ||
+    !Array.isArray(state.logs) ||
+    !state.logs.every((line) => typeof line === 'string')
+  )
+    return false;
+  if (
+    state.pending &&
+    (typeof state.pending.stepId !== 'string' ||
+      !state.pending.stepId ||
+      !state.pending.dialog ||
+      typeof state.pending.dialog.kind !== 'string' ||
+      !Array.isArray(state.pending.dialog.fields))
+  )
+    return false;
+  if (
+    state.console &&
+    (!Array.isArray(state.console.lines) || typeof state.console.title !== 'string')
+  )
+    return false;
+  return true;
+}
 export function inputDraftKey(project: string, run: string, pending: InputDraftPending) {
   return `xtea-input:${project}:${run}:${pending.stepId}`;
 }
@@ -89,6 +125,7 @@ export function ScriptLauncher({
   initialAction,
   onFinished,
   onClose,
+  onStartResolved,
 }: {
   id: string;
   fn: ModelFunction;
@@ -103,6 +140,7 @@ export function ScriptLauncher({
   initialAction?: 'copy';
   onFinished?: (state: ExecutionState) => void;
   onClose?: () => void;
+  onStartResolved?: (state: ExecutionState) => void;
 }) {
   const autoConsole = autoOpenConsole && fn.type === 'XF000' && !!fn.attributes.TimerOption;
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
@@ -124,22 +162,80 @@ export function ScriptLauncher({
   const finished = useRef('');
   const handleReturn = useContext(ExecutionReturnContext);
   const publishOutputs = useContext(ExecutionOutputContext);
+  const renderScope = useContext(RuntimeRenderScopeContext);
+  const [metadata, setMetadata] = useState<{ key: string; error?: string }>();
+  const [metadataRetry, setMetadataRetry] = useState(0);
+  const shellStartGuard = useContext(ExecutionStartGuardContext);
+  const localStartGuard = useExecutionStartGuard();
+  // An owner never uses a reservation, even if a runtime guard is inherited.
+  const startGuard =
+    renderScope.role === 'runtime' ? (shellStartGuard ?? localStartGuard) : undefined;
+  const startOwner = useRef({}).current;
+  const uncertainStart = startGuard?.phase === 'uncertain' && startGuard.owner === startOwner;
+  const startBlocked = !!startGuard && startGuard.phase !== 'idle';
   const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
-  async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
-    const response = await runtimeFetch(base + path, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      if (response.status === 409) {
-        const recovered = await recoverTerminalAggregateChild(base, path, current.current);
-        if (recovered) return recovered;
-      }
-      throw new Error(data.error ?? '処理を実行できませんでした。');
+  const departedCancellations = useRef(new Set<string>());
+  function cancelDeparted(runId: string) {
+    if (startGuard) {
+      if (departedCancellations.current.has(runId)) return;
+      departedCancellations.current.add(runId);
     }
-    return data;
+    void runtimeFetch(base + '/runs/' + runId, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      keepalive: true,
+    }).catch(() => undefined);
+  }
+  async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
+    if (!startGuard) {
+      // Owner path is the pre-CP2C2a request: no reservation, response-shape
+      // validation, acknowledgement or changed error classification.
+      const response = await runtimeFetch(base + path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (response.status === 409) {
+          const recovered = await recoverTerminalAggregateChild(base, path, current.current);
+          if (recovered) return recovered;
+        }
+        throw new Error(data.error ?? '処理を実行できませんでした。');
+      }
+      return data;
+    }
+    const isStart = method === 'POST' && path.endsWith('/start');
+    if (isStart && !startGuard.begin(startOwner)) throw Error('前の起動結果を確認してください。');
+    try {
+      const response = await runtimeFetch(base + path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (response.status === 409) {
+          const recovered = await recoverTerminalAggregateChild(base, path, current.current);
+          if (recovered) return recovered;
+        }
+        throw new Error(data.error ?? '処理を実行できませんでした。');
+      }
+      if (isStart) {
+        if (!validStartResponse(data, fn.id)) throw Error('起動結果を確認できません。');
+        // A replaced launcher must not install its late run into a new shell.
+        // receive() will cancel a live late response after unmount instead.
+        if (mounted.current) onStartResolved?.(data);
+        startGuard.complete(startOwner);
+      }
+      return data;
+    } catch (error) {
+      // A runtime start may have committed even when an error response or its
+      // body was received; only explicit acknowledgement unlocks it.
+      if (isStart) startGuard.uncertain(startOwner);
+      throw error;
+    }
   }
   function receive(next: ExecutionState, restoreDraft = false) {
     const previous = current.current;
@@ -190,13 +286,7 @@ export function ScriptLauncher({
     }
     current.current = next;
     if (!mounted.current) {
-      if (['waiting', 'running'].includes(next.status))
-        void runtimeFetch(base + '/runs/' + next.id, {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: '{}',
-          keepalive: true,
-        }).catch(() => undefined);
+      if (['waiting', 'running'].includes(next.status)) cancelDeparted(next.id);
       return;
     }
     recordBinaryReads.cancel();
@@ -227,7 +317,11 @@ export function ScriptLauncher({
             ...draft?.values,
           },
     );
-    if (['completed', 'cancelled'].includes(next.status) && finished.current !== next.id) {
+    if (
+      (['completed', 'cancelled'].includes(next.status) ||
+        (renderScope.role === 'runtime' && next.status === 'failed')) &&
+      finished.current !== next.id
+    ) {
       finished.current = next.id;
       if (next.status === 'completed' && next.outputs?.length) publishOutputs(next);
       if (!handleReturn(next)) onFinished?.(next);
@@ -271,15 +365,12 @@ export function ScriptLauncher({
       mounted.current = false;
       outputRequest.current?.abort();
       const run = current.current;
-      // React StrictMode immediately mounts again; only a real departure cancels the run.
+      // React StrictMode immediately mounts again; only a real departure detaches
+      // the shared reservation and cancels a live run.
       activityTimeout(() => {
-        if (!mounted.current && run && ['waiting', 'running'].includes(run.status))
-          void runtimeFetch(base + '/runs/' + run.id, {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: '{}',
-            keepalive: true,
-          }).catch(() => undefined);
+        if (mounted.current) return;
+        if (startGuard && shellStartGuard) startGuard.detach(startOwner);
+        if (run && ['waiting', 'running'].includes(run.status)) cancelDeparted(run.id);
       }, 0);
     };
     // One mounted launcher owns this run. Switching functions ends it.
@@ -689,11 +780,63 @@ export function ScriptLauncher({
         selection: { key: row.key, revision: row.revision },
       });
   };
+  const metadataKey =
+    renderScope.role === 'runtime' && running && pending
+      ? JSON.stringify([state?.id, pending.stepId])
+      : '';
+  const metadataRunId = metadataKey ? state!.id : '';
+  const metadataStepId = metadataKey ? pending!.stepId : '';
+  const refreshMetadata = renderScope.role === 'runtime' ? renderScope.refresh : undefined;
+  useEffect(() => {
+    if (!metadataKey) return;
+    let active = true;
+    if (!refreshMetadata) {
+      setMetadata({ key: metadataKey, error: '実行画面の権限を確認できません。' });
+      return;
+    }
+    void refreshMetadata({ runId: metadataRunId, stepId: metadataStepId }).then(
+      () => {
+        if (active) setMetadata({ key: metadataKey });
+      },
+      (error) => {
+        if (active) setMetadata({ key: metadataKey, error: errorMessage(error) });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [metadataKey, metadataRunId, metadataStepId, refreshMetadata, metadataRetry]);
   const outputNotice = outputMessage ? (
     <p role="status" aria-atomic="true" className="success-notice runtime-output-notice">
       {outputMessage}
     </p>
   ) : undefined;
+  if (metadataKey && metadata?.key !== metadataKey)
+    return <div role="status">実行画面を確認しています…</div>;
+  if (metadataKey && metadata?.error)
+    return (
+      <div role="alert">
+        {metadata.error}
+        <button className="button secondary" onClick={() => setMetadataRetry((value) => value + 1)}>
+          実行画面を再確認
+        </button>
+      </div>
+    );
+  const pendingFunction =
+    pending && 'functionId' in pending.dialog ? pending.dialog.functionId : undefined;
+  if (
+    metadataKey &&
+    pendingFunction &&
+    !document.functions.some((item) => item.id === pendingFunction)
+  )
+    return (
+      <div role="alert">
+        実行中の機能を安全に表示できません。
+        <button className="button secondary" onClick={() => setMetadataRetry((value) => value + 1)}>
+          実行画面を再確認
+        </button>
+      </div>
+    );
   if (recoveryError)
     return (
       <Modal title="実行の復元" onClose={() => {}} dismissible={false} busy={busy}>
@@ -717,8 +860,23 @@ export function ScriptLauncher({
         </button>
       </Modal>
     );
+  const startWarning = uncertainStart && (
+    <div role="alert">
+      <p>
+        起動の結果を確認できません。すでに保存された変更を確認してください。自動的に再実行しません。
+      </p>
+      <button
+        className="button secondary"
+        disabled={busy}
+        onClick={() => startGuard?.acknowledge(startOwner)}
+      >
+        保存状況を確認して新規実行を許可
+      </button>
+    </div>
+  );
   const content = (
     <div className="function-runtime script-launcher">
+      {(!embedded || !!state?.console) && startWarning}
       {!embedded && !state?.console && (
         <>
           <div className="section-heading">
@@ -750,7 +908,7 @@ export function ScriptLauncher({
           {!running && (
             <button
               className="button primary"
-              disabled={busy}
+              disabled={busy || startBlocked}
               onClick={() =>
                 void act('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
                   requestId: crypto.randomUUID(),
@@ -776,7 +934,7 @@ export function ScriptLauncher({
       {state?.console && (
         <TimerConsole
           state={state}
-          busy={busy}
+          busy={busy || startBlocked}
           error={error}
           onStart={(input) =>
             state.pending &&
@@ -813,11 +971,20 @@ export function ScriptLauncher({
           }
         />
       )}
-      {embedded && !pending && !state?.console && (error || state?.status === 'failed') && (
-        <Modal title={fn.name} onClose={onClose!}>
-          <Notice>{error || state?.error}</Notice>
-        </Modal>
-      )}
+      {embedded &&
+        !pending &&
+        !state?.console &&
+        (error || state?.status === 'failed' || uncertainStart) &&
+        (startGuard ? (
+          <Modal title={fn.name} onClose={onClose!} dismissible={!uncertainStart} busy={busy}>
+            {(error || state?.error) && <Notice>{error || state?.error}</Notice>}
+            {startWarning}
+          </Modal>
+        ) : (
+          <Modal title={fn.name} onClose={onClose!}>
+            <Notice>{error || state?.error}</Notice>
+          </Modal>
+        ))}
       {pending?.dialog.kind === 'aggregate' &&
         (() => {
           const dialog = pending.dialog;
@@ -1286,27 +1453,31 @@ export function ScriptLauncher({
     </div>
   );
   return (
-    <RuntimeFocusProvider>
-      <RuntimeTimerStopContext.Provider
-        value={
-          timerSchedule?.armed && pending?.dialog.kind !== 'timerConsole'
-            ? () => void stopTimer()
-            : undefined
-        }
-      >
-        <RuntimeAncestorTimerStopContext.Provider
+    <RuntimeRenderScopeContext.Provider
+      value={renderScope.role === 'runtime' ? { ...renderScope, runId: state?.id } : renderScope}
+    >
+      <RuntimeFocusProvider>
+        <RuntimeTimerStopContext.Provider
           value={
-            pending?.dialog.kind !== 'timerConsole'
-              ? (state?.suspendedTimers ?? []).map((timer) => ({
-                  ...timer,
-                  stop: () => void stopTimer(timer.generation),
-                }))
-              : []
+            timerSchedule?.armed && pending?.dialog.kind !== 'timerConsole'
+              ? () => void stopTimer()
+              : undefined
           }
         >
-          {content}
-        </RuntimeAncestorTimerStopContext.Provider>
-      </RuntimeTimerStopContext.Provider>
-    </RuntimeFocusProvider>
+          <RuntimeAncestorTimerStopContext.Provider
+            value={
+              pending?.dialog.kind !== 'timerConsole'
+                ? (state?.suspendedTimers ?? []).map((timer) => ({
+                    ...timer,
+                    stop: () => void stopTimer(timer.generation),
+                  }))
+                : []
+            }
+          >
+            {content}
+          </RuntimeAncestorTimerStopContext.Provider>
+        </RuntimeTimerStopContext.Provider>
+      </RuntimeFocusProvider>
+    </RuntimeRenderScopeContext.Provider>
   );
 }

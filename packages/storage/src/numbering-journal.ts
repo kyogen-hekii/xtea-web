@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { modelTableSchema, unpadChar } from '@xtea/model';
 import { StorageError } from './errors';
+import { authorizeConnection } from './connection-authorization';
 import {
   canonicalNumberTarget,
   numberKeyMigrationDDL,
@@ -441,6 +442,9 @@ export function reserveNumber<T>(
   target: NumberTarget,
   change: (state: NumberState) => { state: NumberState; result: T },
 ): T {
+  // Number reservations commit independently of the main business transaction.
+  // They need the same trusted identity barrier as an ordinary checkpoint.
+  authorizeConnection(db);
   const preview = previews.get(db)?.at(-1);
   if (preview) {
     const key = JSON.stringify(target);
@@ -486,9 +490,13 @@ export function reserveNumber<T>(
         JSON.stringify(next.state),
         new Date().toISOString(),
       );
+    authorizeConnection(db);
     log.exec('COMMIT');
     replay(db, log, opened.id);
-    if (own) db.exec('COMMIT');
+    if (own) {
+      authorizeConnection(db);
+      db.exec('COMMIT');
+    }
     return next.result;
   } catch (error) {
     if (own && db.isTransaction) db.exec('ROLLBACK');

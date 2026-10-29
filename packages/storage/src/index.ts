@@ -75,7 +75,7 @@ import {
   writeApplicationRecord,
   referenceOptions,
 } from './application-runtime';
-import { openDatabase, transaction } from './sqlite';
+import { bindTransactionGuard, openDatabase, transaction } from './sqlite';
 import { bindSubDb, unbindSubDb, subDbBindings, checkSubDbFile, subDbPath } from './subdb';
 import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { StorageError } from './errors';
@@ -96,7 +96,22 @@ import {
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { runtimeLoginAllowed } from './runtime-login-policy';
-import { ScriptExecution, type TimerExecutionLimits } from './application-execution';
+import {
+  ScriptExecution,
+  type ExecutionFrameObserver,
+  type TimerExecutionLimits,
+} from './application-execution';
+export type { ExecutionFrame, ExecutionFrameObserver } from './application-execution';
+
+/** Only trusted host adapters receive lifecycle events. Request bodies, function
+ * definitions and cookies cannot register an observer. */
+export type ExecutionFrameContext = {
+  project: string;
+  client: string;
+  executionId: string;
+  rootFunctionId: string;
+  aggregateOwner?: { functionId: string; key: RecordValues };
+};
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { runtimePreparation, runtimeUserPreparation } from './application-preparation';
 import type { ReportAdapters } from './application-report-text';
@@ -299,6 +314,26 @@ export class ProjectStore {
     this.authenticatedIdentities.add(resolve);
     return () => this.authenticatedIdentities.delete(resolve);
   }
+  private readonly executionFrameObservers = new Set<
+    (context: ExecutionFrameContext) => ExecutionFrameObserver | undefined
+  >();
+  /** Install a host-only observer factory; this never creates an HTTP grant. */
+  registerExecutionFrameObserver(
+    factory: (context: ExecutionFrameContext) => ExecutionFrameObserver | undefined,
+  ) {
+    this.executionFrameObservers.add(factory);
+    return () => this.executionFrameObservers.delete(factory);
+  }
+  private executionFrameObserver(context: ExecutionFrameContext, runtime: boolean) {
+    if (!runtime) return undefined;
+    const observers = [...this.executionFrameObservers].flatMap((factory) => {
+      const observer = factory(context);
+      return observer ? [observer] : [];
+    });
+    if (this.executionFrameObservers.size && observers.length !== 1)
+      throw new StorageError('実行権限を確認できません。', 404);
+    return observers[0];
+  }
   private readonly revokedAuthSessions = new Set<string>();
   private assertRuntimeClient(client: string) {
     const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
@@ -396,6 +431,7 @@ export class ProjectStore {
     {
       project: string;
       client: string;
+      frameId: string;
       frame: AggregateFrame;
       sessionBaseline: RuntimeSession;
       expires: number;
@@ -433,9 +469,11 @@ export class ProjectStore {
       user?: RuntimeUser;
       requestId: string;
       execution: ScriptExecution;
-      first: Promise<ExecutionState>;
       finishedAt?: number;
       fingerprint: string;
+      /** Host-recorded launch anchor, never a request-supplied parent. */
+      authorityRoot: string;
+      aggregateOwned: boolean;
       design: ApplicationState;
       active: {
         document: ModelDocument;
@@ -523,6 +561,24 @@ export class ProjectStore {
   }
   private authenticatedUser(project: string, client: string) {
     return this.authenticatedContext(project, client).user;
+  }
+
+  /** A runtime invocation retains a trusted authentication snapshot, never a
+   * request-supplied user or grant. Recheck it at engine dispatch/checkpoints;
+   * owner/local execution remains on its existing path. This is not a root or
+   * child function authorization decision. */
+  private executionAuthorization(
+    project: string,
+    client: string,
+    expected = this.authenticatedContext(project, client),
+  ) {
+    if (!expected.runtime) return undefined;
+    const snapshot = structuredClone(expected);
+    return () => {
+      const current = this.authenticatedContext(project, client);
+      if (!current.runtime || !isDeepStrictEqual(current, snapshot))
+        throw new StorageError('認証セッションが終了しました。', 401);
+    };
   }
 
   /** Explicitly imported project assets only; no access to arbitrary host paths. */
@@ -977,7 +1033,15 @@ export class ProjectStore {
         const active = this.cachedAppliedApplication(id, activeApplication(db));
         const key = (client ?? this.localClient) + ':' + id;
         const previous = this.sessions.get(key);
-        const identity = this.authenticatedContext(id, client ?? this.localClient);
+        const owner = client ?? this.localClient;
+        const identity = this.authenticatedContext(id, owner);
+        // LoginScript itself may access the legacy credential table. Keep this
+        // closed for runtime identities until CP3 provides the SQL/output guard.
+        if (identity.runtime && active.document.attributes.UserTable)
+          throw new StorageError('実行資料が見つかりません。', 404);
+        const authorize = this.executionAuthorization(id, owner, identity);
+        authorize?.();
+        bindTransactionGuard(db, authorize);
         const user = identity.user;
         const preparation = this.preparationFor(id, active, identity);
         const reusable =
@@ -997,6 +1061,7 @@ export class ProjectStore {
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         if (!reusable) evaluateLoginScript(db, active.document);
         const result = action(db, session, preparation);
+        authorize?.();
         this.sessions.set(key, session);
         return result;
       },
@@ -1032,6 +1097,8 @@ export class ProjectStore {
       );
       if (running) {
         const identity = this.authenticatedContext(id, client ?? this.localClient);
+        if (identity.runtime && running.active.document.attributes.UserTable)
+          throw new StorageError('実行資料が見つかりません。', 404);
         if (!isDeepStrictEqual(running.user, identity.user))
           throw new StorageError('実行中の処理が見つかりません。', 404);
         // The launch snapshot predates child/explicit checkpoints. Expose only
@@ -1088,6 +1155,7 @@ export class ProjectStore {
     this.assertAcceptingWork();
     this.assertRuntimeClient(client);
     this.get(id);
+    const authorize = this.executionAuthorization(id, client);
     const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
     for (const [key, entry] of this.executions) {
       if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.executions.delete(key);
@@ -1154,6 +1222,7 @@ export class ProjectStore {
       throw error;
     }
     this.runningProjects.add(id);
+    let observer: ExecutionFrameObserver | undefined;
     const execution = new ScriptExecution(
       db,
       active.document,
@@ -1184,20 +1253,40 @@ export class ProjectStore {
       this.timerClock,
       this.timerLeaseMs,
       this.timerLimits,
+      authorize,
+      authorize
+        ? {
+            enter: (frame) => observer?.enter(frame),
+            leave: (frame) => observer?.leave(frame),
+          }
+        : undefined,
     );
-    const first = execution.start();
-    this.executions.set(execution.state.id, {
-      project: id,
-      client,
-      user: session.user ? { ...session.user } : undefined,
-      requestId: input.requestId,
-      execution,
-      first,
-      fingerprint,
-      active,
-      design,
-    });
-    return first;
+    try {
+      observer = this.executionFrameObserver(
+        { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },
+        !!authorize,
+      );
+      // Register before start: trusted frame observers must see the real run,
+      // including a child that executes and returns without waiting for input.
+      this.executions.set(execution.state.id, {
+        project: id,
+        client,
+        user: session.user ? { ...session.user } : undefined,
+        requestId: input.requestId,
+        execution,
+        fingerprint,
+        authorityRoot: functionId,
+        aggregateOwned: false,
+        active,
+        design,
+      });
+      return execution.start();
+    } catch (error) {
+      this.executions.delete(execution.state.id);
+      this.runningProjects.delete(id);
+      if (db.isOpen) db.close();
+      throw error;
+    }
   }
   private finishExecution(executionId: string) {
     const entry = this.executions.get(executionId);
@@ -1243,8 +1332,25 @@ export class ProjectStore {
     const frames = entry.execution.authorizationFrames();
     if (frames[0]?.functionId !== entry.execution.state.functionId || frames[0]?.depth !== 0)
       return undefined;
+    const owner = entry.execution.state.aggregateOwner;
+    let aggregateOwner: { functionId: string; frameId: string } | undefined;
+    if (owner) {
+      const parent = this.aggregateFrames.get(
+        this.aggregateFrameKey(id, client, owner.functionId, owner.key),
+      );
+      if (
+        !parent ||
+        parent.expires < Date.now() ||
+        parent.frame.snapshot.definitionRevision !== entry.active.revision ||
+        !isDeepStrictEqual(parent.sessionBaseline.user, entry.user) ||
+        !aggregateRowAddition(parent.frame).ownsExecution(entry.execution)
+      )
+        return undefined;
+      aggregateOwner = { functionId: owner.functionId, frameId: parent.frameId };
+    }
     return {
       functionId: entry.execution.state.functionId,
+      ...(aggregateOwner ? { aggregateOwner } : {}),
       revision: entry.active.revision,
       definitionTag: createHash('sha256')
         .update(JSON.stringify(entry.active.document))
@@ -1260,8 +1366,15 @@ export class ProjectStore {
       const entry = this.executions.get(executionId)!;
       if (entry.finishedAt && this.sessions.get(client + ':' + id)?.id !== entry.active.session.id)
         return undefined;
+      if (entry.aggregateOwned && !entry.finishedAt) {
+        const live = this.authorizationRun(id, executionId, client);
+        if (!live?.aggregateOwner || live.aggregateOwner.functionId !== entry.authorityRoot)
+          return undefined;
+      }
       return {
         functionId: entry.execution.state.functionId,
+        authorityRoot: entry.authorityRoot,
+        aggregateOwned: entry.aggregateOwned,
         revision: entry.active.revision,
         definitionTag: createHash('sha256')
           .update(JSON.stringify(entry.active.document))
@@ -1270,6 +1383,57 @@ export class ProjectStore {
     } catch {
       return undefined;
     }
+  }
+
+  /** A read-only hint to the exact retained aggregate frame after its child
+   * became terminal. This is not a live execution or delegation capability. */
+  terminalAggregateRestore(id: string, client: string) {
+    this.assertRuntimeClient(client);
+    const session = this.sessions.get(client + ':' + id);
+    if (!session) return undefined;
+    const user = this.authenticatedUser(id, client);
+    const candidates: { execution: ExecutionState; revision: number; definitionTag: string }[] = [];
+    for (const [key, parent] of this.aggregateFrames) {
+      if (
+        parent.project !== id ||
+        parent.client !== client ||
+        parent.expires < Date.now() ||
+        parent.sessionBaseline.id !== session.id ||
+        !isDeepStrictEqual(parent.sessionBaseline.user, user)
+      )
+        continue;
+      const execution = aggregateRowAddition(parent.frame).terminalExecution();
+      const owner = execution?.state.aggregateOwner;
+      const run = execution && this.executions.get(execution.state.id);
+      if (
+        !execution ||
+        !owner ||
+        !run ||
+        run.execution !== execution ||
+        !run.aggregateOwned ||
+        run.project !== id ||
+        run.client !== client ||
+        !isDeepStrictEqual(run.user, user) ||
+        run.active.session.id !== session.id ||
+        run.authorityRoot !== owner.functionId ||
+        parent.frame.functionId !== owner.functionId ||
+        key !== this.aggregateFrameKey(id, client, owner.functionId, owner.key) ||
+        run.active.revision !== parent.frame.snapshot.definitionRevision ||
+        !run.finishedAt ||
+        Date.now() - run.finishedAt > 600000
+      )
+        continue;
+      candidates.push({
+        execution: execution.snapshot(),
+        revision: run.active.revision,
+        definitionTag: createHash('sha256')
+          .update(JSON.stringify(run.active.document))
+          .digest('hex'),
+      });
+    }
+    if (candidates.length > 1)
+      throw new StorageError('復元する一括編集画面を特定できません。', 409);
+    return candidates[0];
   }
 
   /** Revoke every runtime namespace belonging to one server-authenticated session. */
@@ -1485,12 +1649,16 @@ export class ProjectStore {
     const sessionBaseline = structuredClone(this.sessions.get(owner + ':' + id)!);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     try {
+      const authorize = this.executionAuthorization(id, owner);
+      authorize?.();
+      bindTransactionGuard(db, authorize);
       // A suspended editor must not mutate the published session before its save.
       bindSession(db, structuredClone(sessionBaseline), active.document, preparation);
       const frame = new AggregateFrame(db, functionId, key);
       this.aggregateFrames.set(frameKey, {
         project: id,
         client: owner,
+        frameId: randomUUID(),
         frame,
         sessionBaseline,
         expires: Date.now() + 600000,
@@ -1575,10 +1743,12 @@ export class ProjectStore {
     if ([...this.executions.values()].filter((run) => !run.finishedAt).length >= 100)
       throw new StorageError('同時に実行できる処理の上限です。', 409);
     const design = this.application(id);
+    const authorize = this.executionAuthorization(id, owner);
     const call = addition.prepareCall(input.button, input.draft);
     const sessionKey = owner + ':' + id;
     if (this.checkLists.get(sessionKey)?.sessionId !== call.session.id)
       this.checkLists.set(sessionKey, { sessionId: call.session.id, dialog: new CheckList() });
+    let observer: ExecutionFrameObserver | undefined;
     const execution = new ScriptExecution(
       entry.frame.db,
       active.document,
@@ -1604,23 +1774,53 @@ export class ProjectStore {
       true,
       this.reportAdapters,
       preparation,
+      undefined,
+      undefined,
+      undefined,
+      authorize,
+      authorize
+        ? {
+            enter: (frame) => observer?.enter(frame),
+            leave: (frame) => observer?.leave(frame),
+          }
+        : undefined,
     );
     execution.state.aggregateOwner = { functionId, key: structuredClone(input.key) };
+    observer = this.executionFrameObserver(
+      {
+        project: id,
+        client: owner,
+        executionId: execution.state.id,
+        rootFunctionId: call.functionId,
+        aggregateOwner: { functionId, key: structuredClone(input.key) },
+      },
+      !!authorize,
+    );
     addition.attach(call.action, execution);
     this.runningProjects.add(id);
     entry.expires = Date.now() + 600000;
-    const first = execution.start();
     this.executions.set(execution.state.id, {
       project: id,
       client: owner,
       user: call.session.user ? { ...call.session.user } : undefined,
       requestId: execution.state.id,
       execution,
-      first,
       fingerprint: call.action,
+      authorityRoot: functionId,
+      aggregateOwned: true,
       active,
       design,
     });
+    let first: Promise<ExecutionState>;
+    try {
+      first = execution.start();
+    } catch (error) {
+      this.executions.delete(execution.state.id);
+      this.runningProjects.delete(id);
+      this.aggregateFrames.delete(key);
+      entry.frame.close();
+      throw error;
+    }
     await first;
     return addition.state();
   }

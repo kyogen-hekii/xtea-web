@@ -14,7 +14,9 @@ import {
   type FieldChoiceMap,
   type PromptListMap,
 } from '@xtea/model';
+import { useContext } from 'react';
 import { PromptButton } from './FunctionPrompt';
+import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 import { ChoiceSelect } from './FieldChoices';
 import { PromptListFilter } from './PromptListFilter';
 import './record-controls.css';
@@ -48,6 +50,7 @@ export function MetadataFilters({
   onPrompt?: (source: string, values: RecordValues) => void;
   onChange: (values: RecordValues) => void;
 }) {
+  const runtime = useContext(RuntimeRenderScopeContext).role === 'runtime';
   if (!fields.length) return null;
   const current = (index: number) => {
     if (Object.hasOwn(values, String(index))) return values[String(index)];
@@ -71,7 +74,7 @@ export function MetadataFilters({
             let promptDiagnostic = '';
             try {
               const call = promptCall(item.options);
-              if (call) recordPromptFunction(document, call);
+              if (call && !runtime) recordPromptFunction(document, call);
             } catch (error) {
               promptDiagnostic = error instanceof Error ? error.message : String(error);
             }

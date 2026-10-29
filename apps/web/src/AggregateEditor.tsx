@@ -56,12 +56,16 @@ export function AggregateEditor({
   fn,
   headerKey,
   retained,
+  onChildStarted,
+  onChildFinished,
   binaryReads: suppliedBinaryReads,
 }: {
   id: string;
   document: ModelDocument;
   fn: ModelFunction;
   headerKey: RecordValues;
+  onChildStarted?: () => void;
+  onChildFinished?: (message?: string) => void;
   binaryReads?: BinaryReadTracker;
   retained?: {
     dialog: AggregateDialog;
@@ -753,6 +757,22 @@ export function AggregateEditor({
         buttons={retained?.dialog.buttons}
         buttonKeys={buttonKeys}
         onPending={setAdding}
+        onChildStarted={onChildStarted}
+        onChildFinished={onChildFinished}
+        onChildRecover={
+          retained
+            ? undefined
+            : async () => {
+                const restored = await readResponse(
+                  await route.$post(
+                    { param, json: headerKey },
+                    { headers: { 'x-xtea-restore': '1' } },
+                  ),
+                );
+                receiveOffer(restored);
+                return restored.rowAddition ?? {};
+              }
+        }
         onApply={(state) => {
           if (!state.draft) return;
           previewGeneration.current++;

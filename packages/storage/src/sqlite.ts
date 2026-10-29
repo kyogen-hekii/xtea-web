@@ -19,8 +19,10 @@ import {
   sweepRetainedSQLitePending,
   SQLiteHelperExitUnconfirmed,
 } from './sqlite-helper';
+import { authorizeConnection } from './connection-authorization';
 export { retainSQLitePending, sweepRetainedSQLitePending } from './sqlite-helper';
 export { SQLiteHelperExitUnconfirmed } from './sqlite-helper';
+export { bindTransactionGuard } from './connection-authorization';
 
 export function openDatabase(path: string, readOnly = false): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly, timeout: 5000, enableForeignKeyConstraints: true });
@@ -45,7 +47,11 @@ export function onTransactionRollback(db: DatabaseSync, restore: () => void) {
 }
 
 export function endTransaction(db: DatabaseSync, commit: boolean) {
-  if (commit) recoverNumbering(db);
+  if (commit) {
+    authorizeConnection(db);
+    recoverNumbering(db);
+    authorizeConnection(db);
+  }
   db.exec(commit ? 'COMMIT' : 'ROLLBACK');
   const callbacks = transactionRollbacks.get(db) ?? [];
   transactionRollbacks.delete(db);

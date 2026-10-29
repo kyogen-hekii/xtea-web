@@ -47,6 +47,8 @@ function same(a: SessionIdentity | undefined, b: SessionIdentity | undefined) {
 export class RuntimeSessions {
   private readonly users: ProjectUsers;
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly revocations = new Set<Promise<void>>();
+  private revocationFailed = false;
   private readonly dummySalt = randomBytes(16);
   private readonly dummyVerifier = randomBytes(32);
   private active = 0;
@@ -56,6 +58,30 @@ export class RuntimeSessions {
     private readonly now: () => number = Date.now,
   ) {
     this.users = new ProjectUsers(store.root);
+  }
+  /** Install the storage barrier synchronously, then drain every owned execution,
+   * tab and aggregate frame. A failed cleanup blocks further admission. */
+  private revoke(key: string) {
+    if (!this.sessions.delete(key)) return;
+    let work: Promise<void>;
+    try {
+      work = Promise.resolve(this.store.revokeAuthenticatedSession(key));
+    } catch {
+      this.revocationFailed = true;
+      return;
+    }
+    this.revocations.add(work);
+    void work.then(
+      () => this.revocations.delete(work),
+      () => {
+        this.revocations.delete(work);
+        this.revocationFailed = true;
+      },
+    );
+  }
+  async waitForRevocations() {
+    while (this.revocations.size) await Promise.allSettled(this.revocations);
+    if (this.revocationFailed) throw Error('Runtime session cleanup failed.');
   }
   private snapshot(project: string, id: string) {
     try {
@@ -103,22 +129,34 @@ export class RuntimeSessions {
             session.snapshot.user.id === id &&
             !same(session.snapshot, current))
         )
-          this.sessions.delete(key);
+          this.revoke(key);
+      await this.waitForRevocations();
+      // Cleanup may have awaited an in-flight VM; a concurrent account change
+      // must not turn an earlier scrypt result into a new session.
+      const afterDrain = this.snapshot(project, id);
+      if (
+        !same(current, afterDrain) ||
+        !afterDrain ||
+        !valid(afterDrain.user, this.now()) ||
+        !this.store.runtimeLoginAllowed(project, id)
+      )
+        return undefined;
       if (this.sessions.size >= 1000) return undefined;
       let token: string, key: string;
       do {
         token = randomBytes(32).toString('base64url');
         key = keyOf(token);
       } while (this.sessions.has(key));
+      const issued = this.now();
       this.sessions.set(key, {
         snapshot: {
-          user: current.user,
-          credentialTag: current.credentialTag,
-          store: current.store,
+          user: afterDrain.user,
+          credentialTag: afterDrain.credentialTag,
+          store: afterDrain.store,
         },
         project,
-        created: now,
-        lastSeen: now,
+        created: issued,
+        lastSeen: issued,
       });
       return token;
     });
@@ -140,7 +178,7 @@ export class RuntimeSessions {
       !current ||
       !valid(current.user, now)
     ) {
-      this.sessions.delete(key);
+      this.revoke(key);
       return undefined;
     }
     if (touch) session.lastSeen = now;
@@ -187,7 +225,7 @@ export class RuntimeSessions {
     return resolved && { principal: resolved.principal, menuGrant: resolved.menuGrant };
   }
   logout(token: string | undefined) {
-    if (token && tokenValid(token)) this.sessions.delete(keyOf(token));
+    if (token && tokenValid(token)) this.revoke(keyOf(token));
   }
   async changePassword(
     token: string | undefined,
@@ -217,7 +255,8 @@ export class RuntimeSessions {
         }
         for (const [key, session] of this.sessions)
           if (session.project === principal.project && session.snapshot.user.id === principal.id)
-            this.sessions.delete(key);
+            this.revoke(key);
+        await this.waitForRevocations();
         return true;
       })) ?? false
     );

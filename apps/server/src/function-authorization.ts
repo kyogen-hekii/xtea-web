@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { directlyLaunchableFunctions, type MenuPreparation, type ModelDocument } from '@xtea/model';
 import type { AuthPrincipal } from './auth';
+import type { ExecutionFrame, ExecutionFrameObserver } from '@xtea/storage';
 import type { RuntimePrincipal } from './runtime-auth';
 
 type Subject = { principal: RuntimePrincipal; project: string; client: string };
@@ -19,6 +20,8 @@ type Dependencies = {
         revision: number;
         definitionTag: string;
         frames: { functionId: string; frameId: string; depth: number }[];
+        /** Present only when a real retained aggregate frame owns the child. */
+        aggregateOwner?: { functionId: string; frameId: string };
       }
     | undefined;
   prepare: (
@@ -27,10 +30,14 @@ type Dependencies = {
     grant: string,
   ) => { revision: number; definitionTag: string; preload: MenuPreparation };
 };
+type ManagedFrame = { frame: ExecutionFrame; handle: object; token?: string };
+type ManagedRun = { subject: Subject; run: string; stack: ManagedFrame[] };
 type Frame = {
   subject: Subject;
   run: string;
   root: string;
+  runRoot: string;
+  aggregateOwner?: { functionId: string; frameId: string };
   revision: number;
   definitionTag: string;
   functionId: string;
@@ -50,6 +57,7 @@ const digest = (token: string) => createHash('sha256').update(token, 'ascii').di
 export class FunctionAuthority {
   private readonly frames = new WeakMap<object, Frame>();
   private readonly tokens = new Map<string, Frame>();
+  private readonly managed = new Map<string, ManagedRun>();
   constructor(private readonly dependencies: Dependencies) {}
 
   private scope(subject: Subject, requireClient = true) {
@@ -108,7 +116,11 @@ export class FunctionAuthority {
     const run = this.dependencies.run(frame.subject.project, frame.run, frame.subject.client);
     return (
       !!run &&
-      run.functionId === frame.root &&
+      run.functionId === frame.runRoot &&
+      (frame.aggregateOwner
+        ? run.aggregateOwner?.functionId === frame.aggregateOwner.functionId &&
+          run.aggregateOwner.frameId === frame.aggregateOwner.frameId
+        : !run.aggregateOwner) &&
       run.revision === frame.revision &&
       run.definitionTag === frame.definitionTag &&
       chain.every((expected, index) => {
@@ -155,6 +167,23 @@ export class FunctionAuthority {
     } catch {
       return false;
     }
+  }
+
+  /** A run selector is not a parent assertion. If present, only the current
+   * server-managed child frame for this exact run/tab may grant the operation;
+   * malformed, stale and foreign selectors never fall back to direct authority. */
+  authorizeRunSelection(
+    principal: AuthPrincipal,
+    project: string,
+    functionId: string,
+    client: string,
+    runId?: string,
+  ): boolean {
+    if (principal.role === 'owner') return true;
+    if (runId === undefined) return this.authorize(principal, project, functionId, client);
+    if (!z.uuid().safeParse(runId).success) return false;
+    const token = this.activeChildToken(principal, project, client, runId, functionId);
+    return !!token && this.authorize(principal, project, functionId, client, token);
   }
 
   /** Host-only; returns a summary only for a freshly validated principal, and
@@ -235,7 +264,8 @@ export class FunctionAuthority {
     }
   }
 
-  /** Only a real, still-live, directly authorized root can anchor a run. */
+  /** Only a live directly granted root, or a child actually owned by a live
+   * directly granted aggregate frame, can anchor a run. */
   openRoot(
     principal: RuntimePrincipal,
     project: string,
@@ -253,13 +283,16 @@ export class FunctionAuthority {
         live.definitionTag !== scope.definitionTag ||
         live.frames[0]?.functionId !== live.functionId ||
         live.frames[0]?.depth !== 0 ||
-        !scope.direct.has(live.functionId)
+        scope.document.functions.filter((fn) => fn.id === live.functionId).length !== 1 ||
+        !scope.direct.has(live.aggregateOwner?.functionId ?? live.functionId)
       )
         return undefined;
       const frame: Frame = {
         subject,
         run,
-        root: live.functionId,
+        root: live.aggregateOwner?.functionId ?? live.functionId,
+        runRoot: live.functionId,
+        ...(live.aggregateOwner ? { aggregateOwner: { ...live.aggregateOwner } } : {}),
         revision: live.revision,
         definitionTag: scope.definitionTag,
         functionId: live.functionId,
@@ -308,14 +341,128 @@ export class FunctionAuthority {
         active: true,
       };
       const handle = Object.freeze({});
-      let token: string, key: string;
-      do {
-        token = randomBytes(32).toString('base64url');
-        key = digest(token);
-      } while (this.tokens.has(key));
+      const token = this.issue(frame);
+      if (!token) return undefined;
       this.frames.set(handle, frame);
-      this.tokens.set(key, frame);
       return { frame: handle, token };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private issue(frame: Frame): string | undefined {
+    if (this.tokens.size >= 1000 || !this.validFrame(frame)) return undefined;
+    let token: string, key: string;
+    do {
+      token = randomBytes(32).toString('base64url');
+      key = digest(token);
+    } while (this.tokens.has(key));
+    this.tokens.set(key, frame);
+    return token;
+  }
+
+  /** Trusted engine-only observer. Each push is validated against the actual
+   * registered run stack, not a client-supplied parent or static call graph.
+   * Child tokens stay server-side; the adapter may retrieve only the live top
+   * frame for an already authenticated project/tab/run. */
+  observeFrames(
+    principal: RuntimePrincipal,
+    project: string,
+    client: string,
+    run: string,
+  ): ExecutionFrameObserver {
+    const subject = { principal: { ...principal }, project, client };
+    const key = JSON.stringify([project, client, run]);
+    const managed: ManagedRun = { subject, run, stack: [] };
+    const dispose = () => {
+      for (const item of managed.stack.toReversed()) this.close(item.handle);
+      managed.stack.length = 0;
+      if (this.managed.get(key) === managed) this.managed.delete(key);
+    };
+    return {
+      enter: (frame) => {
+        try {
+          const live = this.dependencies.run(project, run, client);
+          if (
+            (frame.depth === 0 && this.managed.has(key)) ||
+            frame.depth !== managed.stack.length ||
+            live?.frames.length !== frame.depth + 1 ||
+            live.frames[frame.depth]?.frameId !== frame.frameId ||
+            live.frames[frame.depth]?.functionId !== frame.functionId
+          )
+            throw new Error('実行フレームを確認できません。');
+          if (frame.depth === 0) {
+            const handle = this.openRoot(principal, project, client, run);
+            if (!handle) throw new Error('実行権限を確認できません。');
+            const item: ManagedFrame = { frame: { ...frame }, handle };
+            managed.stack.push(item);
+            this.managed.set(key, managed);
+            // A borrowed aggregate child is the engine's root frame but is not
+            // a direct grant; it receives a token tied to the actual owner.
+            if (live.aggregateOwner) {
+              item.token = this.issue(this.frames.get(handle)!);
+              if (!item.token) throw new Error('子の実行権限を確認できません。');
+            }
+          } else {
+            const parent = managed.stack.at(-1);
+            const issued = parent && this.child(parent.handle, frame.functionId);
+            if (!issued) throw new Error('子の実行権限を確認できません。');
+            managed.stack.push({ frame: { ...frame }, handle: issued.frame, token: issued.token });
+          }
+        } catch (error) {
+          dispose();
+          throw error;
+        }
+      },
+      leave: (frame) => {
+        const current = managed.stack.at(-1);
+        if (
+          !current ||
+          current.frame.frameId !== frame.frameId ||
+          current.frame.functionId !== frame.functionId ||
+          current.frame.depth !== frame.depth
+        ) {
+          // Also handles an enter that failed after the engine pushed its frame.
+          dispose();
+          return;
+        }
+        this.close(current.handle);
+        managed.stack.pop();
+        if (!managed.stack.length) this.managed.delete(key);
+      },
+    };
+  }
+
+  /** Host-only lookup; run ID selects an existing live stack, never grants one. */
+  activeChildToken(
+    principal: RuntimePrincipal,
+    project: string,
+    client: string,
+    run: string,
+    functionId: string,
+  ): string | undefined {
+    const key = JSON.stringify([project, client, run]);
+    const managed = this.managed.get(key);
+    const top = managed?.stack.at(-1);
+    if (
+      !managed ||
+      !top?.token ||
+      top.frame.functionId !== functionId ||
+      managed.subject.principal.sessionKey !== principal.sessionKey ||
+      managed.subject.principal.id !== principal.id ||
+      managed.subject.principal.revision !== principal.revision
+    )
+      return undefined;
+    try {
+      const live = this.dependencies.run(project, run, client);
+      if (
+        !live ||
+        live.frames.length !== managed.stack.length ||
+        live.frames.at(-1)?.frameId !== top.frame.frameId ||
+        !this.authorize(principal, project, functionId, client, top.token)
+      )
+        return undefined;
+      return top.token;
     } catch {
       return undefined;
     }

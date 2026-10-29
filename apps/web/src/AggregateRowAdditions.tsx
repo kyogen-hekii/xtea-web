@@ -1,5 +1,5 @@
 import './AggregateRowAdditions.css';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   AggregateAdditionDraft,
@@ -25,6 +25,17 @@ import { Modal, Notice } from './components';
 import { ScriptLauncher } from './ScriptLauncher';
 import { MetadataFilters } from './MetadataFilters';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
+import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+
+function childOutcomeMessage(
+  child: NonNullable<AggregateAdditionState['child']>,
+): string | undefined {
+  if (child.status === 'cancelled' || child.status === 'failed') return child.error;
+  return child.result?.RETURN_MESSAGE != null &&
+    !['00', '10'].includes(String(child.result.RETURN_CODE))
+    ? listChildMessage(child.result)
+    : undefined;
+}
 
 export function AggregateRowAdditions({
   id,
@@ -36,6 +47,9 @@ export function AggregateRowAdditions({
   disabled,
   onApply,
   onPending,
+  onChildStarted,
+  onChildFinished,
+  onChildRecover,
   retainedRequest,
   buttons,
   buttonKeys = {},
@@ -49,17 +63,26 @@ export function AggregateRowAdditions({
   disabled: boolean;
   onApply: (state: AggregateAdditionState) => void;
   onPending: (pending: boolean) => void;
+  onChildStarted?: () => void;
+  onChildFinished?: (message?: string) => void;
+  onChildRecover?: () => Promise<AggregateAdditionState>;
   retainedRequest?: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
   buttons?: HeaderDialog['buttons'];
   buttonKeys?: Record<string, string>;
 }) {
+  const renderScope = useContext(RuntimeRenderScopeContext);
   const [state, setState] = useState<AggregateAdditionState>({});
+  const [childMetadata, setChildMetadata] = useState<{ key: string; error?: string }>();
+  const [childRetry, setChildRetry] = useState(0);
+  const [finishRetry, setFinishRetry] = useState(false);
+  const [finishVerified, setFinishVerified] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<RecordValues>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const finishing = useRef(false);
+  const freshChild = useRef<string | undefined>(undefined);
   const opener = useRef<HTMLElement | undefined>(undefined);
   useEffect(() => {
     setState(snapshot?.rowAddition ?? {});
@@ -69,6 +92,45 @@ export function AggregateRowAdditions({
     setSelected([]);
     setError('');
   }, [snapshot?.revision, snapshot?.rowAddition?.offerId]);
+  const childId = state.child?.id;
+  const childStatus = state.child?.status;
+  const childStep = state.child?.pending?.stepId;
+  const childKey = JSON.stringify([childId, childStep]);
+  const childLive = childStatus === 'running' || childStatus === 'waiting';
+  const refreshChild = renderScope.role === 'runtime' ? renderScope.refresh : undefined;
+  useEffect(() => {
+    if (!childId || !childLive || renderScope.role !== 'runtime') return;
+    let active = true;
+    if (!refreshChild) {
+      setChildMetadata({ key: childKey, error: '実行画面の権限を確認できません。' });
+      return;
+    }
+    void refreshChild({ runId: childId, ...(childStep ? { stepId: childStep } : {}) }).then(
+      () => {
+        if (active) setChildMetadata({ key: childKey });
+      },
+      (error) => {
+        if (active) setChildMetadata({ key: childKey, error: errorMessage(error) });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [childId, childKey, childLive, childStep, renderScope.role, refreshChild, childRetry]);
+  useEffect(() => {
+    if (renderScope.role !== 'runtime' || !state.child || !childId || childLive || finishRetry)
+      return;
+    // Only a terminal child returned directly by this new call is safe to finish
+    // automatically. A restored child may follow a lost response; verify it
+    // read-only and require an explicit action rather than replaying finish.
+    if (freshChild.current === childId) void finish(childOutcomeMessage(state.child));
+    else {
+      setFinishRetry(true);
+      setFinishVerified(false);
+    }
+    // finish is scoped to the current child and protected by finishing.current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [childId, childLive, finishRetry, renderScope.role]);
   useEffect(() => {
     const pending = busy || !!state.offerId || !!state.child;
     onPending(pending);
@@ -112,6 +174,11 @@ export function AggregateRowAdditions({
             }),
           );
       if (!next) return;
+      if (next.child && renderScope.role === 'runtime') {
+        if (operation.action === 'call') freshChild.current = next.child.id;
+        onChildStarted?.();
+        setChildMetadata(undefined);
+      }
       setState(next);
       if (next.added?.length) onApply(next);
       return next;
@@ -127,9 +194,45 @@ export function AggregateRowAdditions({
     if (!state.child || finishing.current) return;
     finishing.current = true;
     const next = await send({ action: 'finish', executionId: state.child.id });
+    if (!next && renderScope.role === 'runtime') {
+      setFinishRetry(true);
+      setFinishVerified(false);
+      finishing.current = false;
+      return;
+    }
+    setFinishRetry(false);
+    setFinishVerified(false);
     if (next && message) setError(message);
     setState((previous) => ({ ...previous, child: undefined }));
+    freshChild.current = undefined;
+    if (next) onChildFinished?.(message);
     finishing.current = false;
+  }
+  async function recoverChild() {
+    if (!onChildRecover) {
+      setError('子処理の結果を確認できません。画面を再読み込みしてください。');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      // This is a read-only owner-frame restore, not another finish/replay.
+      const recovered = await onChildRecover();
+      setState(recovered);
+      if (recovered.added?.length) onApply(recovered);
+      if (!recovered.child) {
+        freshChild.current = undefined;
+        setFinishRetry(false);
+        setFinishVerified(false);
+        onChildFinished?.();
+      } else {
+        setFinishVerified(['completed', 'failed', 'cancelled'].includes(recovered.child.status));
+      }
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
   }
   const list = fn.addRowList;
   const candidateControls = additionListControls(list?.buttons ?? []);
@@ -209,6 +312,24 @@ export function AggregateRowAdditions({
         ))}
       </div>
       {error && !state.offerId && <Notice>{error}</Notice>}
+      {finishRetry && state.child && (
+        <span>
+          <button className="button secondary" disabled={busy} onClick={() => void recoverChild()}>
+            子処理の結果を再確認
+          </button>
+          {finishVerified && (
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() =>
+                void finish(state.child ? childOutcomeMessage(state.child) : undefined)
+              }
+            >
+              子処理の結果を反映
+            </button>
+          )}
+        </span>
+      )}
       {state.offerId &&
         createPortal(
           <div data-aggregate-row-add>
@@ -362,6 +483,33 @@ export function AggregateRowAdditions({
           window.document.body,
         )}
       {state.child &&
+        renderScope.role === 'runtime' &&
+        childLive &&
+        childMetadata?.key !== childKey && <p role="status">実行中の子機能を確認しています…</p>}
+      {state.child &&
+        (renderScope.role !== 'runtime' || childLive) &&
+        ((renderScope.role === 'runtime' &&
+          childMetadata?.key === childKey &&
+          childMetadata.error) ||
+          ((renderScope.role !== 'runtime' || childMetadata?.key === childKey) &&
+            !document.functions.some((item) => item.id === state.child!.functionId))) && (
+          <div role="alert">
+            <p>{childMetadata?.error ?? '実行中の子機能を安全に表示できません。'}</p>
+            {renderScope.role === 'runtime' && (
+              <button
+                className="button secondary"
+                onClick={() => setChildRetry((value) => value + 1)}
+              >
+                実行画面を再確認
+              </button>
+            )}
+          </div>
+        )}
+      {state.child &&
+        (renderScope.role !== 'runtime' || childLive) &&
+        (renderScope.role !== 'runtime' ||
+          (childMetadata?.key === childKey && !childMetadata.error)) &&
+        document.functions.some((item) => item.id === state.child!.functionId) &&
         createPortal(
           <div data-aggregate-row-add>
             <ExecutionReturnContext.Provider value={() => false}>
@@ -372,16 +520,7 @@ export function AggregateRowAdditions({
                 definitionRevision={snapshot!.definitionRevision}
                 initialState={state.child}
                 embedded
-                onFinished={(next) =>
-                  void finish(
-                    next.status === 'cancelled'
-                      ? next.error
-                      : next.result?.RETURN_MESSAGE != null &&
-                          !['00', '10'].includes(String(next.result.RETURN_CODE))
-                        ? listChildMessage(next.result)
-                        : undefined,
-                  )
-                }
+                onFinished={(next) => void finish(childOutcomeMessage(next))}
                 onClose={() => void finish()}
               />
             </ExecutionReturnContext.Provider>

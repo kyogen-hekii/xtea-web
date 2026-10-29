@@ -77,7 +77,7 @@ import {
   applicationFieldOptions,
   validateAggregateAdditionDraft,
 } from './application-runtime';
-import { endTransaction } from './sqlite';
+import { bindTransactionGuard, endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
@@ -127,6 +127,20 @@ type ConsoleSchedule = NonNullable<NonNullable<ExecutionState['console']>['sched
 type SuspendedConsole = { console: NonNullable<ExecutionState['console']> };
 /** Optional scheduler policy overrides, primarily for deterministic limit tests. */
 export type TimerExecutionLimits = { operations?: number; stepMs?: number; lines?: number };
+/** Host-only lifecycle barriers; these are never request-supplied permissions. */
+export type ExecutionAuthorizationPhase =
+  | 'dispatch'
+  | 'reply'
+  | 'presentation'
+  | 'commit'
+  | 'output'
+  | 'timer';
+/** Host-only live frame events; never serialized into an execution response. */
+export type ExecutionFrame = { functionId: string; frameId: string; depth: number };
+export type ExecutionFrameObserver = {
+  enter: (frame: ExecutionFrame) => void;
+  leave: (frame: ExecutionFrame) => void;
+};
 
 type Boundary = {
   name: string;
@@ -147,8 +161,7 @@ export class ScriptExecution {
   private activeConsoleStep?: string;
   private suspendedConsoles: SuspendedConsole[] = [];
   /** Host-only identities for currently active calls; never included in the wire state. */
-  private readonly activeFunctionFrames: { functionId: string; frameId: string; depth: number }[] =
-    [];
+  private readonly activeFunctionFrames: ExecutionFrame[] = [];
   authorizationFrames() {
     return this.activeFunctionFrames.map((frame) => ({ ...frame }));
   }
@@ -218,6 +231,7 @@ export class ScriptExecution {
   private outputCheckpoint = new Set<string>();
   /** Never expose bytes from a waiting, failed or cancelled invocation. No local temp files. */
   output(id: string) {
+    this.authorize?.('output');
     const output = this.outputs.get(id);
     if (
       this.state.status !== 'completed' ||
@@ -309,6 +323,7 @@ export class ScriptExecution {
   }
 
   outputExcel(input: ExcelOutputInput) {
+    this.authorize?.('output');
     const pending = this.state.pending;
     if (
       this.stopped ||
@@ -739,6 +754,9 @@ export class ScriptExecution {
     private readonly timerClock: () => number = Date.now,
     private readonly timerLeaseMs: number = 300000,
     private readonly timerLimits: TimerExecutionLimits = {},
+    /** Trusted host barrier, absent for owner/local executions. */
+    private readonly authorize?: (phase: ExecutionAuthorizationPhase) => void,
+    private readonly frames?: ExecutionFrameObserver,
   ) {
     // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
     // keep the historical defensive clone, so their later edits cannot alter a run.
@@ -754,6 +772,7 @@ export class ScriptExecution {
       logs: [],
     };
     this.checkpoint = structuredClone(session);
+    if (authorize) bindTransactionGuard(db, () => authorize('commit'));
     bindSession(db, session, this.document, preparation);
   }
 
@@ -791,6 +810,8 @@ export class ScriptExecution {
   }
 
   reply(input: ExecutionReply): Promise<ExecutionState> {
+    // Replayed replies are still subject to the current authenticated identity.
+    this.authorize?.('reply');
     const repeated = this.replies.get(input.stepId);
     if (repeated) {
       if (!isDeepStrictEqual(input, repeated.input))
@@ -1483,6 +1504,7 @@ export class ScriptExecution {
   }
 
   private async dialog(dialog: ScriptDialog, preserveSelection = false) {
+    this.authorize?.('presentation');
     if (!preserveSelection) {
       this.offered.clear();
       this.offeredOrder.clear();
@@ -1727,6 +1749,7 @@ export class ScriptExecution {
   }
   /** Keep a waiting reservation alive only while its owning tab is present. */
   renewTimer(generation: number): ExecutionState {
+    this.authorize?.('timer');
     const schedule = this.state.console?.schedule;
     if (
       !schedule?.armed ||
@@ -1739,6 +1762,7 @@ export class ScriptExecution {
   }
   /** Stop invalidates the generation even if the current tick is suspended in a child. */
   stopTimer(generation: number): Promise<ExecutionState> {
+    this.authorize?.('timer');
     const schedule = this.state.console?.schedule;
     if (!schedule?.armed || schedule.generation !== generation) {
       const ancestor = this.suspendedConsoles.findLast(
@@ -1771,6 +1795,7 @@ export class ScriptExecution {
   }
   private guard() {
     if (this.stopped) throw new Error('処理を中止しました。');
+    this.authorize?.('dispatch');
     const limit = this.state.console?.schedule ? (this.timerLimits.operations ?? 10000) : 10000;
     if (++this.operations > limit) throw new Error('処理のAPI呼出回数が上限を超えました。');
   }
@@ -1794,6 +1819,9 @@ export class ScriptExecution {
     if (this.previewDepth) throw new Error('入力確認中は変更を確定できません。');
     assertTransactionCheckpointAllowed(this.db);
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
+    // No synchronous commit may cross an account/grant revocation observed by
+    // the trusted host; a thrown check unwinds through the normal rollback.
+    this.authorize?.('commit');
     endTransaction(this.db, true);
     this.dirty = false;
     this.state = { ...this.state, sequence: ++this.stateSequence, commits: this.state.commits + 1 };
@@ -3834,13 +3862,21 @@ export class ScriptExecution {
     depth: number,
     transfer?: MapTransfer,
   ) {
+    this.authorize?.('dispatch');
     const frame = { functionId, frameId: randomUUID(), depth };
     this.activeFunctionFrames.push(frame);
     try {
+      // The frame is already registered in the execution before host observers
+      // run; only that authoritative stack can anchor a child delegation.
+      this.frames?.enter({ ...frame });
       return await this.invokeTracked(functionId, parameters, depth, transfer);
     } finally {
-      const index = this.activeFunctionFrames.indexOf(frame);
-      if (index !== -1) this.activeFunctionFrames.splice(index, 1);
+      try {
+        this.frames?.leave({ ...frame });
+      } finally {
+        const index = this.activeFunctionFrames.indexOf(frame);
+        if (index !== -1) this.activeFunctionFrames.splice(index, 1);
+      }
     }
   }
 

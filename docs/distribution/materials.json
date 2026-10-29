@@ -4351,6 +4351,41 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Separately scoped runtime presentation, help and image references; no verbatim Java."
     },
+    "packages/storage/src/connection-authorization.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Trusted connection checkpoint authorization for runtime and numbering; no verbatim Java."
+    },
+    "apps/server/src/runtime-route-policy.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Explicit same-project runtime route classification, not verbatim Java or a distribution approval."
+    },
+    "apps/web/src/RuntimeApplicationRunner.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Grant-scoped web application runner and live presentation refresh; no verbatim Java."
+    },
+    "apps/web/src/runtime-view.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Render-only adapter for authorized presentation metadata; no verbatim Java."
+    },
+    "apps/web/src/RuntimeRenderScope.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Web runtime principal and frame presentation context; no verbatim Java."
+    },
+    "apps/web/src/ScopedRecordImageInput.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFUtility.java"],
+      "change": "Scoped web image selection and inert raster preview; no verbatim Java."
+    },
+    "apps/web/src/ScopedRuntimeMenuHelp.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Grant-scoped web menu-help selection and inert downloads; no verbatim Java."
+    },
     "apps/server/src/runtime-auth.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],

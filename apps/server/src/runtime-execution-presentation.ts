@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import {
   scriptParametersSchema,
+  type AppPage,
+  type AppAggregate,
+  type AggregateAdditionState,
   type ExecutionState,
   type ModelDocument,
   type ModelFunction,
 } from '@xtea/model';
-import { StorageError } from '@xtea/storage';
+import { StorageError, type ProjectStore } from '@xtea/storage';
 import { credentialSource, runtimeDisplayText } from './runtime-presentation';
 
 /**
@@ -24,6 +27,126 @@ export function runtimeExecutionPresentation(
   document: ModelDocument,
   secrets: readonly string[] = [],
 ): ExecutionState {
+  return runtimeProjection(state, document, secrets) as ExecutionState;
+}
+
+/** The same explicit record/page projection applies to a standalone selection
+ * query; it must not bypass the retained dialog's structural boundary. */
+export function runtimeExecutionPagePresentation(
+  value: AppPage,
+  document: ModelDocument,
+  table: string | undefined,
+  secrets: readonly string[] = [],
+): AppPage {
+  return runtimeProjection(undefined, document, secrets, { kind: 'page', value, table }) as AppPage;
+}
+
+/** Reuse the retained aggregate schema for standalone aggregate routes. The
+ * wrapper contains only locally constructed protocol placeholders; the returned
+ * value is the explicitly projected snapshot, never the synthetic envelope. */
+export function runtimeAggregatePresentation(
+  value: AppAggregate,
+  document: ModelDocument,
+  fn: ModelFunction,
+  secrets: readonly string[] = [],
+): AppAggregate {
+  if (
+    fn.type !== 'XF310' ||
+    fn.details.filter((detail) => detail.id === value.detailId).length !== 1
+  )
+    throw new StorageError('実行状態を安全に表示できません。', 409);
+  const state: ExecutionState = {
+    id: 'projection',
+    functionId: fn.id,
+    status: 'waiting',
+    commits: 0,
+    logs: [],
+    pending: {
+      stepId: 'projection',
+      dialog: {
+        kind: 'aggregate',
+        functionId: fn.id,
+        title: '',
+        message: '',
+        options: [],
+        fields: [],
+        snapshot: value,
+        previews: {},
+        choices: { header: {}, details: {} },
+      },
+    },
+  };
+  const projected = runtimeExecutionPresentation(state, document, secrets).pending?.dialog;
+  if (!projected || projected.kind !== 'aggregate')
+    throw new StorageError('実行状態を安全に表示できません。', 409);
+  return projected.snapshot;
+}
+
+export function runtimeAggregateAdditionPresentation(
+  value: AggregateAdditionState,
+  document: ModelDocument,
+  fn: ModelFunction,
+  secrets: readonly string[] = [],
+): AggregateAdditionState {
+  const detail = fn.details[0];
+  if (!detail) throw new StorageError('実行状態を安全に表示できません。', 409);
+  const snapshot: AppAggregate = {
+    header: { key: {}, revision: '', values: {} },
+    detailId: detail.id,
+    rows: [],
+    revision: '',
+    definitionRevision: 0,
+    rowAddition: value,
+  };
+  return runtimeAggregatePresentation(snapshot, document, fn, secrets).rowAddition!;
+}
+
+export function runtimeAggregatePreviewPresentation(
+  value: ReturnType<ProjectStore['previewAggregateRow']>,
+  document: ModelDocument,
+  fn: ModelFunction,
+  secrets: readonly string[] = [],
+): ReturnType<ProjectStore['previewAggregateRow']> {
+  const detail = fn.details[0];
+  if (!detail) throw new StorageError('実行状態を安全に表示できません。', 409);
+  const snapshot: AppAggregate = {
+    header: value.headerOffer,
+    detailId: detail.id,
+    rows: [],
+    revision: '',
+    definitionRevision: 0,
+    previews: { item: value },
+  };
+  const projected = runtimeAggregatePresentation(snapshot, document, fn, secrets);
+  if (!projected.previews?.item) throw new StorageError('実行状態を安全に表示できません。', 409);
+  return { ...projected.previews.item, headerOffer: projected.header };
+}
+
+export function runtimeFieldOptionsPresentation(
+  value: ReturnType<ProjectStore['applicationFieldOptions']>,
+  document: ModelDocument,
+  fn: ModelFunction,
+  secrets: readonly string[] = [],
+): ReturnType<ProjectStore['applicationFieldOptions']> {
+  return runtimeProjection(undefined, document, secrets, {
+    kind: 'fieldOptions',
+    value,
+    fn,
+  }) as ReturnType<ProjectStore['applicationFieldOptions']>;
+}
+
+function runtimeProjection(
+  state: ExecutionState | undefined,
+  document: ModelDocument,
+  secrets: readonly string[],
+  standalone?:
+    | { kind: 'page'; value: AppPage; table: string | undefined }
+    | {
+        kind: 'fieldOptions';
+        value: ReturnType<ProjectStore['applicationFieldOptions']>;
+        fn: ModelFunction;
+      },
+): ExecutionState | AppPage | ReturnType<ProjectStore['applicationFieldOptions']> {
   const text = z.string().transform((value) => runtimeDisplayText(value, secrets));
   const str = z.string();
   const bool = z.boolean();
@@ -124,6 +247,37 @@ export function runtimeExecutionPresentation(
       readCount: num.optional(),
       hasMore: bool.optional(),
     });
+  if (standalone) {
+    try {
+      if (standalone.kind === 'page') return page(standalone.table).parse(standalone.value);
+      const fn = standalone.fn;
+      const detailChoices = dynamicRecord(z.unknown()).transform((items) =>
+        Object.fromEntries(
+          Object.entries(items).map(([id, value]) => {
+            const detail = fn.details.filter((item) => item.id === id);
+            if (detail.length !== 1) throw fail();
+            return [id, choices(detail[0]!.table).parse(value)];
+          }),
+        ),
+      );
+      return z
+        .object({
+          revision: num,
+          header: choices(fn.table),
+          details: detailChoices,
+          filterMetadata: z
+            .object({ ...metadata(fn.table), diagnostic: text.optional() })
+            .optional(),
+        })
+        .parse(standalone.value) as ReturnType<ProjectStore['applicationFieldOptions']>;
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
+      if (error instanceof z.ZodError || error instanceof TypeError || error instanceof RangeError)
+        throw fail();
+      throw error;
+    }
+  }
+  if (!state) throw fail();
   const query = (table?: string) => {
     // Serialized filter/parameter maps are protocol strings: never rewrite them.
     // If a known credential source is present, explicitly refuse this snapshot.

@@ -24,7 +24,12 @@ import {
   sweepRetainedSQLitePending,
   SQLiteHelperExitUnconfirmed,
 } from './sqlite-helper';
-import { backupCheckpointSync, copySQLiteSnapshotSync } from './sqlite';
+import {
+  backupCheckpointSync,
+  bindTransactionGuard,
+  copySQLiteSnapshotSync,
+  endTransaction,
+} from './sqlite';
 
 afterEach(() => helper.reset());
 
@@ -315,6 +320,16 @@ test('reads and online backups share one helper and preserve byte-identical comm
       snapshot.close();
     }
     expect(writer.isTransaction).toBe(true);
+    bindTransactionGuard(writer, () => {
+      throw Error('runtime revoked');
+    });
+    expect(() => endTransaction(writer, true)).toThrow('runtime revoked');
+    expect(writer.isTransaction).toBe(true);
+    endTransaction(writer, false);
+    expect(writer.prepare('SELECT id,value FROM items').all()).toEqual([
+      { id: 1, value: 'committed' },
+    ]);
+    expect(helper.pid()).toBe(pid);
   } finally {
     if (writer.isTransaction) writer.exec('ROLLBACK');
     writer.close();

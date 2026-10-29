@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type ErrorHandler, type MiddlewareHandler } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
@@ -34,6 +34,7 @@ import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
 import { RuntimeSessions } from './runtime-auth';
 import { FunctionAuthority } from './function-authorization';
+import { definitionSecrets, runtimeDisplayText } from './runtime-presentation';
 import {
   RuntimePresentationService,
   runtimePresentationRoutes,
@@ -43,6 +44,7 @@ import {
   OwnerSessions,
   ownerAuthRoutes,
   unauthenticatedStatus,
+  currentPrincipalAfterBody,
   type AuthEnvironment,
 } from './auth';
 import {
@@ -69,12 +71,124 @@ function jsonBody<T extends z.ZodType>(schema: T) {
   });
 }
 
+/** Pre-cookie ownership guard. The same middleware is exercised with real
+ * runtime principals in host tests while production admission stays closed. */
+export function runtimeRetainedGuard(
+  service: RuntimePresentationService,
+): MiddlewareHandler<AuthEnvironment> {
+  return async (c, next) => {
+    const principal = c.get('principal');
+    if (principal.role === 'runtime') {
+      const cookie = getCookie(c, 'xtea-runtime');
+      const tab = c.req.header('X-Xtea-Tab');
+      if (
+        !cookie ||
+        !z.uuid().safeParse(cookie).success ||
+        (tab !== undefined && !z.uuid().safeParse(tab).success)
+      )
+        return c.json({ error: '実行中の処理が見つかりません。' }, 404);
+      const client =
+        `xtea-auth:${principal.sessionKey}:` + (tab ? `xtea-tab:${tab}:${cookie}` : cookie);
+      service.requireRetained(
+        principal,
+        c.req.param('id') ?? '',
+        client,
+        c.req.param('executionId') ?? '',
+      );
+    }
+    return next();
+  };
+}
+
+/** A principal may be revoked while an awaited handler or projection is in
+ * flight. Replace its entire response before delivery; auth endpoints need to
+ * report their own successful logout/password change instead. */
+export function runtimeResponseGuard(
+  sessions: OwnerSessions,
+  runtime: RuntimeSessions,
+): MiddlewareHandler<AuthEnvironment> {
+  return async (c, next) => {
+    await next();
+    const principal = c.get('principal');
+    if (!principal || principal.role !== 'runtime' || c.req.path.startsWith('/api/auth/')) return;
+    const replace = (status: number, error: string) => {
+      // Hono's response setter merges old headers, so clear them before replacing
+      // the response. Never retain a pre-revocation cookie or output metadata.
+      // eslint-disable-next-line unicorn/no-useless-spread -- deletion needs a stable snapshot.
+      for (const name of [...c.res.headers.keys()]) c.res.headers.delete(name);
+      c.res = new Response(JSON.stringify({ error }), {
+        status,
+        headers: { 'Content-Type': 'application/json; charset=UTF-8', 'Cache-Control': 'no-store' },
+      });
+    };
+    try {
+      if (!(await currentPrincipalAfterBody(sessions, runtime, principal)))
+        replace(unauthenticatedStatus(c.req.path), '認証が必要です。');
+    } catch {
+      replace(503, '認証セッションを終了できません。');
+    }
+  };
+}
+
+type ApplicationEnvironment = {
+  Variables: AuthEnvironment['Variables'] & { runtimeClient: string };
+};
+
+/** Owner errors preserve existing detail. A runtime diagnostic is display text,
+ * not an opportunity to reveal applied credentials or arbitrary exception logs. */
+export function runtimeErrorHandler(
+  authority: FunctionAuthority,
+): ErrorHandler<ApplicationEnvironment> {
+  return (error, c) => {
+    const principal = c.get('principal');
+    if (principal?.role === 'runtime') {
+      if (error instanceof HTTPException)
+        return c.json({ error: 'リクエストの形式を確認してください。' }, error.status);
+      if (error instanceof StorageError) {
+        try {
+          const scope = authority.presentationScope(
+            principal,
+            c.req.param('id') ?? '',
+            c.get('runtimeClient') ?? '',
+          );
+          if (scope) {
+            const message = runtimeDisplayText(error.message, definitionSecrets(scope.document));
+            return c.json(
+              { error: message, fields: error.field ? { [error.field]: message } : {} },
+              error.status,
+            );
+          }
+        } catch {
+          // An unprovable scope cannot return a partially redacted diagnostic.
+        }
+        return c.json({ error: '実行を完了できません。', fields: {} }, error.status);
+      }
+      // Never log the exception message: it can contain rule values or secrets.
+      console.error('Runtime operation failed.');
+      return c.json({ error: '実行を完了できません。' }, 500);
+    }
+    if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
+    if (error instanceof HTTPException)
+      return c.json({ error: 'リクエストの形式を確認してください。' }, error.status);
+    if (error instanceof StorageError)
+      return c.json(
+        { error: error.message, fields: error.field ? { [error.field]: error.message } : {} },
+        error.status,
+      );
+    console.error(error);
+    return c.json(
+      { error: '保存データを読み書きできませんでした。サーバーのログを確認してください。' },
+      500,
+    );
+  };
+}
+
 export function createApp(
   store: ProjectStore,
   allowedOrigins: string[],
   options: { devSkipLogin?: boolean } = {},
 ) {
-  const app = new Hono<{ Variables: AuthEnvironment['Variables'] & { runtimeClient: string } }>();
+  const app = new Hono<ApplicationEnvironment>();
   const revokers: ((owner: string) => void)[] = [];
   const ownerSessions = new OwnerSessions(store.root, {
     devSkipLogin: options.devSkipLogin,
@@ -99,11 +213,20 @@ export function createApp(
     run: (project, run, client) => store.authorizationRun(project, run, client),
     prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
   });
+  const runtimePresentation = new RuntimePresentationService(store, functions);
   store.registerAuthenticatedIdentity((key) => {
     const runtime = runtimeSessions.identityBySessionKey(key);
     if (runtime) return { role: 'runtime', ...runtime };
     if (ownerSessions.resolveSessionKey(key)) return { role: 'owner' };
     return undefined;
+  });
+  // Frame delegation is host-managed even though runtime-user HTTP admission
+  // remains closed until the complete route/UI/ownership protections land.
+  store.registerExecutionFrameObserver(({ project, client, executionId }) => {
+    const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
+    const principal = key && runtimeSessions.authorizationBySessionKey(key)?.principal;
+    if (!principal || principal.project !== project) return undefined;
+    return functions.observeFrames(principal, project, client, executionId);
   });
   // v1 API clients may omit a token only for the plan already delivered in the
   // save response. Never regenerate a fresh implicit plan at apply time. UI and
@@ -145,6 +268,7 @@ export function createApp(
   // before runtime cookies, request bodies or project stores are touched.
   const admit = admission(ownerSessions, allowedOrigins, runtimeSessions);
   app.use('/api/*', admit);
+  app.use('/api/*', runtimeResponseGuard(ownerSessions, runtimeSessions));
   // Authorize each direct function before allocating a runtime cookie, reading
   // business data, running LoginScript, parsing bodies or emitting outputs.
   // Retained /runs paths have a separate owner check.
@@ -187,6 +311,11 @@ export function createApp(
         return c.json({ error: 'この機能の実行は許可されていません。' }, 403);
       return next();
     });
+  // The runtime cookie is not an identity. Prove exact tab ownership before
+  // allocating/replacing it; runtime admission is still closed.
+  const retainedGuard = runtimeRetainedGuard(runtimePresentation);
+  app.use('/api/projects/:id/execute/runs/:executionId', retainedGuard);
+  app.use('/api/projects/:id/execute/runs/:executionId/*', retainedGuard);
   const standardLimit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
@@ -271,36 +400,14 @@ export function createApp(
     // bounded body, then recheck before validation or any control-plane write.
     if (c.req.raw.body) await c.req.text();
     try {
-      await ownerSessions.waitForRevocations();
+      if (!(await currentPrincipalAfterBody(ownerSessions, runtimeSessions, c.get('principal'))))
+        return c.json({ error: '認証が必要です。' }, unauthenticatedStatus(c.req.path));
     } catch {
       return c.json({ error: '認証セッションを終了できません。' }, 503);
     }
-    if (!ownerSessions.isCurrent(c.get('principal'))) {
-      try {
-        await ownerSessions.waitForRevocations();
-      } catch {
-        return c.json({ error: '認証セッションを終了できません。' }, 503);
-      }
-      return c.json({ error: '認証が必要です。' }, unauthenticatedStatus(c.req.path));
-    }
     return next();
   });
-  app.onError((error, c) => {
-    if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
-    if (error instanceof HTTPException)
-      return c.json({ error: 'リクエストの形式を確認してください。' }, error.status);
-    if (error instanceof StorageError) {
-      return c.json(
-        { error: error.message, fields: error.field ? { [error.field]: error.message } : {} },
-        error.status,
-      );
-    }
-    console.error(error);
-    return c.json(
-      { error: '保存データを読み書きできませんでした。サーバーのログを確認してください。' },
-      500,
-    );
-  });
+  app.onError(runtimeErrorHandler(functions));
   // Stateless compile-only diagnostic. It never reads the store, opens an execution frame,
   // or evaluates the submitted text: see checkScriptSyntax in @xtea/storage. The sub-app keeps
   // the route out of the formatted chain and still appears on the AppType for the web client.
@@ -335,7 +442,7 @@ export function createApp(
   );
   // User administration and safe runtime routes remain owner-only at admission.
   app.route('/', projectUserRoutes(store, ownerSessions));
-  app.route('/', runtimePresentationRoutes(new RuntimePresentationService(store, functions)));
+  app.route('/', runtimePresentationRoutes(runtimePresentation));
   // These routes share the same session service as the default-deny boundary.
   const appWithAuth = app.route(
     '/',
@@ -416,23 +523,39 @@ export function createApp(
         }),
       );
     })
-    .get('/api/projects/:id/execute', (c) =>
-      c.json(store.activeApplication(c.req.param('id'), c.get('runtimeClient'))),
-    )
+    .get('/api/projects/:id/execute', (c) => {
+      // The raw owner definition/session must never become a runtime DTO.
+      if (c.get('principal').role === 'runtime')
+        throw new StorageError('実行資料が見つかりません。', 404);
+      return c.json(store.activeApplication(c.req.param('id'), c.get('runtimeClient')));
+    })
     .post(
       '/api/projects/:id/execute/:functionId/start',
       jsonBody(startExecutionSchema),
-      async (c) =>
-        c.json(
-          await store.startExecution(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.valid('json'),
-            c.get('runtimeClient'),
-          ),
-        ),
+      async (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? await runtimePresentation.start(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+              )
+            : await store.startExecution(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .get('/api/projects/:id/execute/runs/:executionId/outputs/:outputId', (c) => {
+      // Runtime uses the separately scoped and scanned presentation output.
+      if (c.get('principal').role === 'runtime')
+        throw new StorageError('出力ファイルが見つかりません。', 404);
       const output = store.executionOutput(
         c.req.param('id'),
         c.req.param('executionId'),
@@ -444,64 +567,114 @@ export function createApp(
       c.header('Content-Length', String(output.bytes.length));
       return c.body(new Uint8Array(output.bytes).buffer);
     })
-    .get('/api/projects/:id/execute/runs/:executionId', async (c) =>
-      c.json(
-        await store.awaitExecutionState(
-          c.req.param('id'),
-          c.req.param('executionId'),
-          c.get('runtimeClient'),
-        ),
-      ),
-    )
+    .get('/api/projects/:id/execute/runs/:executionId', async (c) => {
+      const principal = c.get('principal');
+      return c.json(
+        principal.role === 'runtime'
+          ? (
+              await runtimePresentation.retained(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+              )
+            ).execution
+          : await store.awaitExecutionState(
+              c.req.param('id'),
+              c.req.param('executionId'),
+              c.get('runtimeClient'),
+            ),
+      );
+    })
     .post(
       '/api/projects/:id/execute/runs/:executionId/reply',
       jsonBody(executionReplySchema),
-      async (c) =>
-        c.json(
-          await store.replyExecution(
-            c.req.param('id'),
-            c.req.param('executionId'),
-            c.req.valid('json'),
-            c.get('runtimeClient'),
-          ),
-        ),
+      async (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? await runtimePresentation.reply(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+                c.req.valid('json'),
+              )
+            : await store.replyExecution(
+                c.req.param('id'),
+                c.req.param('executionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/timer/heartbeat',
       jsonBody(z.object({ generation: z.number().int().nonnegative() }).strict()),
-      (c) =>
-        c.json(
-          store.renewTimer(
-            c.req.param('id'),
-            c.req.param('executionId'),
-            c.req.valid('json').generation,
-            c.get('runtimeClient'),
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.heartbeat(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+                c.req.valid('json').generation,
+              )
+            : store.renewTimer(
+                c.req.param('id'),
+                c.req.param('executionId'),
+                c.req.valid('json').generation,
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/timer/stop',
       jsonBody(z.object({ generation: z.number().int().nonnegative() }).strict()),
-      async (c) =>
-        c.json(
-          await store.stopTimer(
-            c.req.param('id'),
-            c.req.param('executionId'),
-            c.req.valid('json').generation,
-            c.get('runtimeClient'),
-          ),
-        ),
+      async (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? await runtimePresentation.stopTimer(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+                c.req.valid('json').generation,
+              )
+            : await store.stopTimer(
+                c.req.param('id'),
+                c.req.param('executionId'),
+                c.req.valid('json').generation,
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/output/excel',
       jsonBody(excelOutputSchema),
       (c) => {
-        const output = store.outputExecutionExcel(
-          c.req.param('id'),
-          c.req.param('executionId'),
-          c.req.valid('json'),
-          c.get('runtimeClient'),
-        );
+        const principal = c.get('principal');
+        const output =
+          principal.role === 'runtime'
+            ? runtimePresentation.excel(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+                c.req.valid('json'),
+              )
+            : store.outputExecutionExcel(
+                c.req.param('id'),
+                c.req.param('executionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              );
         c.header(
           'Content-Type',
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -522,44 +695,73 @@ export function createApp(
       jsonBody(executionQuerySchema),
       (c) => {
         const { stepId, query } = c.req.valid('json');
+        const principal = c.get('principal');
         return c.json(
-          store.queryExecution(
-            c.req.param('id'),
-            c.req.param('executionId'),
-            stepId,
-            query,
-            c.get('runtimeClient'),
-          ),
+          principal.role === 'runtime'
+            ? runtimePresentation.query(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+                stepId,
+                query,
+              )
+            : store.queryExecution(
+                c.req.param('id'),
+                c.req.param('executionId'),
+                stepId,
+                query,
+                c.get('runtimeClient'),
+              ),
         );
       },
     )
     .delete(
       '/api/projects/:id/execute/runs/:executionId',
       jsonBody(z.object({}).strict()),
-      async (c) =>
-        c.json(
-          await store.cancelExecution(
-            c.req.param('id'),
-            c.req.param('executionId'),
-            c.get('runtimeClient'),
-          ),
-        ),
+      async (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? await runtimePresentation.cancel(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+              )
+            : await store.cancelExecution(
+                c.req.param('id'),
+                c.req.param('executionId'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), (c) => {
       store.endApplicationSession(c.req.param('id'), c.get('runtimeClient'));
       return c.json({ ended: true as const });
     })
-    .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) =>
-      c.json(
-        store.applicationAggregate(
-          c.req.param('id'),
-          c.req.param('functionId'),
-          c.req.valid('json'),
-          c.get('runtimeClient'),
-          c.req.header('x-xtea-restore') === '1',
-        ),
-      ),
-    )
+    .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
+      const principal = c.get('principal');
+      return c.json(
+        principal.role === 'runtime'
+          ? runtimePresentation.aggregate(
+              principal,
+              c.req.param('id'),
+              c.get('runtimeClient'),
+              c.req.param('functionId'),
+              c.req.valid('json'),
+              c.req.header('x-xtea-restore') === '1',
+            )
+          : store.applicationAggregate(
+              c.req.param('id'),
+              c.req.param('functionId'),
+              c.req.valid('json'),
+              c.get('runtimeClient'),
+              c.req.header('x-xtea-restore') === '1',
+            ),
+      );
+    })
     .post(
       '/api/projects/:id/execute/:functionId/aggregate/row',
       jsonBody(
@@ -576,154 +778,274 @@ export function createApp(
           })
           .strict(),
       ),
-      (c) =>
-        c.json(
-          store.previewAggregateRow(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.valid('json'),
-            c.get('runtimeClient'),
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.aggregatePreview(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+              )
+            : store.previewAggregateRow(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .post(
       '/api/projects/:id/execute/:functionId/aggregate/add',
       jsonBody(aggregateAdditionSchema),
-      async (c) =>
-        c.json(
-          await store.aggregateAddition(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.valid('json'),
-            c.get('runtimeClient'),
-          ),
-        ),
+      async (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? await runtimePresentation.aggregateAddition(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+              )
+            : await store.aggregateAddition(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .post(
       '/api/projects/:id/execute/:functionId/aggregate/check',
       jsonBody(aggregateWriteSchema),
-      (c) =>
-        c.json(
-          store.writeApplicationAggregate(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.valid('json'),
-            c.get('runtimeClient'),
-            true,
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.aggregateWrite(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                true,
+              )
+            : store.writeApplicationAggregate(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+                true,
+              ),
+        );
+      },
     )
-    .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) =>
-      c.json(
-        store.writeApplicationAggregate(
-          c.req.param('id'),
-          c.req.param('functionId'),
-          c.req.valid('json'),
-          c.get('runtimeClient'),
-        ),
-      ),
-    )
+    .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) => {
+      const principal = c.get('principal');
+      return c.json(
+        principal.role === 'runtime'
+          ? runtimePresentation.aggregateWrite(
+              principal,
+              c.req.param('id'),
+              c.get('runtimeClient'),
+              c.req.param('functionId'),
+              c.req.valid('json'),
+              false,
+            )
+          : store.writeApplicationAggregate(
+              c.req.param('id'),
+              c.req.param('functionId'),
+              c.req.valid('json'),
+              c.get('runtimeClient'),
+            ),
+      );
+    })
     .get(
       '/api/projects/:id/execute/:functionId/picker',
       zValidator('query', executeQuerySchema, (result, c) => {
         if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
       }),
-      (c) =>
-        c.json(
-          store.applicationPicker(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.valid('query'),
-            c.get('runtimeClient'),
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.picker(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('query'),
+              )
+            : store.applicationPicker(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('query'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .get(
       '/api/projects/:id/execute/:functionId/records',
       zValidator('query', executeQuerySchema, (result, c) => {
         if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
       }),
-      (c) =>
-        c.json(
-          store.applicationList(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.valid('query'),
-            c.get('runtimeClient'),
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.list(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('query'),
+              )
+            : store.applicationList(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('query'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .get(
       '/api/projects/:id/execute/:functionId/field-options',
       zValidator('query', z.object({ parameters: z.string().max(20000).optional() })),
-      (c) =>
-        c.json(
-          store.applicationFieldOptions(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.get('runtimeClient'),
-            c.req.valid('query').parameters,
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.fieldOptions(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('query').parameters ?? '',
+              )
+            : store.applicationFieldOptions(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.get('runtimeClient'),
+                c.req.valid('query').parameters,
+              ),
+        );
+      },
     )
-    .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) =>
-      c.json(
-        store.applicationRecord(
-          c.req.param('id'),
-          c.req.param('functionId'),
-          c.req.valid('json'),
-          c.get('runtimeClient'),
-        ),
-      ),
-    )
+    .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) => {
+      const principal = c.get('principal');
+      return c.json(
+        principal.role === 'runtime'
+          ? runtimePresentation.record(
+              principal,
+              c.req.param('id'),
+              c.get('runtimeClient'),
+              c.req.param('functionId'),
+              c.req.valid('json'),
+            )
+          : store.applicationRecord(
+              c.req.param('id'),
+              c.req.param('functionId'),
+              c.req.valid('json'),
+              c.get('runtimeClient'),
+            ),
+      );
+    })
     .post(
       '/api/projects/:id/execute/:functionId/details/:detailId',
       jsonBody(detailQuerySchema),
-      (c) =>
-        c.json(
-          store.applicationDetail(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.param('detailId'),
-            c.req.valid('json').key,
-            c.req.valid('json').query,
-            c.get('runtimeClient'),
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.detail(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.param('detailId'),
+                c.req.valid('json').key,
+                c.req.valid('json').query,
+              )
+            : store.applicationDetail(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.param('detailId'),
+                c.req.valid('json').key,
+                c.req.valid('json').query,
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
-    .post('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) =>
-      c.json(
-        {
-          record: store.writeApplicationRecord(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            'create',
-            c.req.valid('json'),
-            c.get('runtimeClient'),
-          ),
-        },
-        201,
-      ),
-    )
-    .put('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) =>
-      c.json({
-        record: store.writeApplicationRecord(
+    .post('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
+      const principal = c.get('principal');
+      const record =
+        principal.role === 'runtime'
+          ? runtimePresentation.writeRecord(
+              principal,
+              c.req.param('id'),
+              c.get('runtimeClient'),
+              c.req.param('functionId'),
+              'create',
+              c.req.valid('json'),
+            )
+          : store.writeApplicationRecord(
+              c.req.param('id'),
+              c.req.param('functionId'),
+              'create',
+              c.req.valid('json'),
+              c.get('runtimeClient'),
+            );
+      return c.json({ record }, 201);
+    })
+    .put('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
+      const principal = c.get('principal');
+      const record =
+        principal.role === 'runtime'
+          ? runtimePresentation.writeRecord(
+              principal,
+              c.req.param('id'),
+              c.get('runtimeClient'),
+              c.req.param('functionId'),
+              'update',
+              c.req.valid('json'),
+            )
+          : store.writeApplicationRecord(
+              c.req.param('id'),
+              c.req.param('functionId'),
+              'update',
+              c.req.valid('json'),
+              c.get('runtimeClient'),
+            );
+      return c.json({ record });
+    })
+    .delete('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
+      const principal = c.get('principal');
+      if (principal.role === 'runtime')
+        runtimePresentation.writeRecord(
+          principal,
+          c.req.param('id'),
+          c.get('runtimeClient'),
+          c.req.param('functionId'),
+          'delete',
+          c.req.valid('json'),
+        );
+      else
+        store.writeApplicationRecord(
           c.req.param('id'),
           c.req.param('functionId'),
-          'update',
+          'delete',
           c.req.valid('json'),
           c.get('runtimeClient'),
-        ),
-      }),
-    )
-    .delete('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
-      store.writeApplicationRecord(
-        c.req.param('id'),
-        c.req.param('functionId'),
-        'delete',
-        c.req.valid('json'),
-        c.get('runtimeClient'),
-      );
+        );
       return c.json({ deleted: true as const });
     })
     .get(
@@ -731,17 +1053,29 @@ export function createApp(
       zValidator('query', executeQuerySchema, (result, c) => {
         if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
       }),
-      (c) =>
-        c.json(
-          store.applicationReference(
-            c.req.param('id'),
-            c.req.param('functionId'),
-            c.req.param('referenceId'),
-            c.req.valid('query').search,
-            c.req.valid('query').offset,
-            c.get('runtimeClient'),
-          ),
-        ),
+      (c) => {
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.reference(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.param('referenceId'),
+                c.req.valid('query').search,
+                c.req.valid('query').offset,
+              )
+            : store.applicationReference(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.param('referenceId'),
+                c.req.valid('query').search,
+                c.req.valid('query').offset,
+                c.get('runtimeClient'),
+              ),
+        );
+      },
     )
     .get('/api/projects/:id/legacy-data', (c) => c.json(store.legacyDataSummary(c.req.param('id'))))
     .post('/api/projects/:id/legacy-data', jsonBody(legacyDataInputSchema), (c) => {

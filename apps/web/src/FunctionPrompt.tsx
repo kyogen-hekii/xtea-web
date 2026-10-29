@@ -38,6 +38,7 @@ import { ScriptLauncher } from './ScriptLauncher';
 import { FieldDisplay } from './FieldPresentation';
 import { runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
 import { RuntimeOutputMenu } from './RuntimeOutputMenu';
+import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 
 const PromptDepth = createContext(0);
 
@@ -66,6 +67,7 @@ export function PromptButton({
   onInvoke?: () => void;
 }) {
   const depth = useContext(PromptDepth);
+  const runtime = useContext(RuntimeRenderScopeContext).role === 'runtime';
   const [opened, setOpened] = useState<{
     call: PromptCall;
     fn: ModelFunction;
@@ -79,8 +81,15 @@ export function PromptButton({
   try {
     call = promptCall(options);
     if (call) {
-      if (onInvoke) recordPromptFunction(document, call);
-      else promptTarget(document, call);
+      if (runtime && !onInvoke)
+        unavailable =
+          '復元した一括編集画面のプロンプト呼出は未対応です。値を直接入力してください。';
+      else if (!runtime) {
+        if (onInvoke) recordPromptFunction(document, call);
+        else promptTarget(document, call);
+      }
+      // Runtime retained prompts dispatch the source/step to the owning VM;
+      // only the server resolves and authorizes the actual child definition.
     }
     if (call && depth >= 8) unavailable = 'プロンプトを同時に開ける上限（8画面）です。';
   } catch (error) {

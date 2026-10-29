@@ -17,7 +17,7 @@ import { newField, newFunction } from '@xtea/model';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
-import { openDatabase, endTransaction, backupDatabase } from './sqlite';
+import { openDatabase, endTransaction, backupDatabase, bindTransactionGuard } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { writeApplicationRecord } from './application-runtime';
@@ -57,6 +57,36 @@ function setup(
       .map((row) => ({ ...row, IDNUMBER: String(row.IDNUMBER).trimEnd() }));
   return { ...model, store, id, path, db, physical, rows };
 }
+
+test('independent numbering journal does not commit when its trusted connection guard is revoked', () => {
+  for (const failureAt of [1, 2]) {
+    const f = setup('GuardedNumbers');
+    const journal = new DatabaseSync(f.path + '.numbers', { readOnly: true });
+    try {
+      const count = () => journal.prepare('SELECT COUNT(*) AS n FROM events').get()!.n;
+      const before = count();
+      let calls = 0;
+      bindTransactionGuard(f.db, () => {
+        if (++calls === failureAt) throw Error('revoked');
+      });
+      f.db.exec('BEGIN IMMEDIATE');
+      expect(() => getNextNumber(f.db, f.document, 'PLAIN')).toThrow('revoked');
+      expect(count()).toBe(before);
+      expect(
+        (f.rows().find((row) => row.IDNUMBER === 'PLAIN') as Record<string, unknown>).NRCURRENT,
+      ).toBe(9);
+      endTransaction(f.db, false);
+      bindTransactionGuard(f.db);
+      expect(getNextNumber(f.db, f.document, 'PLAIN')).toBe('P9');
+      expect(count()).toBe(Number(before) + 1);
+    } finally {
+      journal.close();
+      if (f.db.isTransaction) endTransaction(f.db, false);
+      f.db.close();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  }
+});
 
 test('DB-tagged record and numbering targets fail before scripts, independent reservations, audit and data effects', () => {
   const f = setup('RemoteWrite');

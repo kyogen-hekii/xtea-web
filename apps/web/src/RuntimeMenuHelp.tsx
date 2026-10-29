@@ -1,21 +1,38 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { safeMenuHelpUrl, type AssetResolution } from '@xtea/model';
 import { trackedFetch } from './activity';
 import { errorMessage, readResponse } from './api';
+import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+import { ScopedRuntimeMenuHelp } from './ScopedRuntimeMenuHelp';
 
-export type RuntimeHelpMenu = { name: string; url: string; projectId?: string };
+export type RuntimeHelpMenu = {
+  name: string;
+  url?: string;
+  projectId?: string;
+  menuId?: string;
+  help?: { kind: 'external'; url: string } | { kind: 'project' } | { kind: 'blocked' };
+};
 
 /** Session.browseHelp uses the selected menu, never an inferred function URL.
  * I07 authorizes project-relative references. Its delivery policy is an inert
  * download, NOT same-origin HTML rendering or arbitrary host-file navigation. */
-export function RuntimeMenuHelp({
+export function RuntimeMenuHelp(props: { menu?: RuntimeHelpMenu; runtime?: boolean }) {
+  const scope = useContext(RuntimeRenderScopeContext);
+  return scope.role === 'runtime' ? (
+    <ScopedRuntimeMenuHelp {...props} />
+  ) : (
+    <OwnerRuntimeMenuHelp {...props} />
+  );
+}
+
+function OwnerRuntimeMenuHelp({
   menu,
   runtime = false,
 }: {
   menu?: RuntimeHelpMenu;
   runtime?: boolean;
 }) {
-  const remote = menu && safeMenuHelpUrl(menu.url);
+  const remote = menu?.url && safeMenuHelpUrl(menu.url);
   const projectId = menu?.projectId;
   const reference = menu?.url ?? '';
   const key = JSON.stringify([projectId, reference]);

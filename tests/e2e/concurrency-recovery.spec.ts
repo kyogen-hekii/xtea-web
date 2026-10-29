@@ -6,8 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
+import { committedRows } from './support/business-snapshot';
+import { e2eDataRoot } from './support/data-root';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { localOwner, loginOwner } from './support/owner-auth';
 import { readRecords } from './support/read-records';
@@ -182,7 +182,10 @@ for (const loseResponse of [false, true])
     const port = address.port;
     await new Promise<void>((resolve) => listener.close(() => resolve()));
     mkdirSync(resolve('.scratch'), { recursive: true });
+    // The packaged owner CLI requires an isolated direct scratch child, never
+    // the ER1 run root or a directory nested inside it.
     const root = mkdtempSync(join(resolve('.scratch'), 'xtea-start-recovery-'));
+    expect(resolve(root)).not.toBe(resolve(e2eDataRoot()));
     const origin = 'http://127.0.0.1:' + port;
     const ownerId = 'restart-owner';
     const password = randomBytes(32).toString('base64url');
@@ -255,18 +258,8 @@ for (const loseResponse of [false, true])
           })
         ).ok(),
       ).toBe(true);
-      const count = () => {
-        const db = new DatabaseSync(join(root, project.id, 'data.sqlite3'), { readOnly: true });
-        try {
-          return db
-            .prepare(
-              'SELECT COUNT FROM ' + quoteIdentifier(physicalTable(db, f.document.id, f.table.id)),
-            )
-            .get()!.COUNT;
-        } finally {
-          db.close();
-        }
-      };
+      const count = () =>
+        committedRows(project.id, f.document.id, [f.table.id], root)[0]!.rows[0]!.COUNT;
       let starts = 0;
       page.on('request', (request) => {
         if (request.url().endsWith('/start')) starts++;
@@ -310,8 +303,11 @@ for (const loseResponse of [false, true])
         expect(starts).toBe(1);
         await expect(page.getByText(/前の処理は終了または期限切れです/)).toBeVisible();
         await expect(page.getByRole('button', { name: '処理を開始', exact: true })).toBeEnabled();
+        await expect(
+          page.getByRole('button', { name: '保存状況を確認して新規実行を許可', exact: true }),
+        ).toHaveCount(0);
       }
-      // Only this explicit user decision may create a new request and effect.
+      // As on main, only this explicit start may create a new request and effect.
       await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       await expect(
         page.getByRole('dialog', { name: 'Uncertain startup wait', exact: true }),

@@ -20,9 +20,15 @@ export function businessSnapshot(id: string, document: string, tables: string[])
   }
 }
 
-/** Committed rows for just the named business tables, without audit or versions. */
-export function committedRows(id: string, document: string, tables: string[]) {
-  const db = openDatabase(resolve(e2eDataRoot(), id, 'data.sqlite3'), true);
+/** Committed rows for just the named business tables, without audit or versions.
+ * An independent-server test can supply its own isolated data root. */
+export function committedRows(
+  id: string,
+  document: string,
+  tables: string[],
+  dataRoot = e2eDataRoot(),
+) {
+  const db = openDatabase(resolve(dataRoot, id, 'data.sqlite3'), true);
   try {
     return tables.map((table) => ({
       table,

@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import { newDocument, newField, newFunction, newTable, type ExecutionState } from '@xtea/model';
-import { runtimeExecutionPresentation } from './runtime-execution-presentation';
+import {
+  runtimeExecutionPagePresentation,
+  runtimeExecutionPresentation,
+} from './runtime-execution-presentation';
 
 // The single-character secrets deliberately collide with IDs, keys, business
 // values, field sources, protocol attributes, names and output handles.
@@ -24,7 +27,7 @@ const baseField = {
 };
 const common = { title: 'ZZZ', message: 'ZZZ', options: ['ZZZ'], fields: [baseField] };
 const values = { a: '1', 'a.1': 'a', SALT: '1', DIGEST: 'a', PASSWORD: 'a1', TXPASSWORD: '1' };
-const choice = { a: { kind: 'values', items: [{ value: 'a1', label: 'ZZZ' }] } };
+const choice = { a: { kind: 'values' as const, items: [{ value: 'a1', label: 'ZZZ' }] } };
 const stateField = {
   color: 'a1',
   enabled: true,
@@ -55,11 +58,27 @@ const page = {
   filterDefaults: values,
   fieldChoices: choice,
   filterPromptLists: {
-    '1': { mode: 'optional', source: 'values', items: [{ value: 'a', label: 'ZZZ' }] },
+    '1': {
+      mode: 'optional' as const,
+      source: 'values' as const,
+      items: [{ value: 'a', label: 'ZZZ' }],
+    },
   },
   readCount: 1,
   hasMore: false,
 };
+test('standalone retained pages use the same explicit schema and source-aware credential refusal', () => {
+  const candidate = structuredClone(page);
+  Reflect.set(candidate, 'unknownPageAttribute', 'PRIVATE');
+  Reflect.set(candidate.records[0]!, 'unknownRowAttribute', 'PRIVATE');
+  const projected = runtimeExecutionPagePresentation(candidate, document, undefined, secrets);
+  expect(projected.records[0]!.values).toEqual(values);
+  expect(JSON.stringify(projected)).not.toContain('PRIVATE');
+  const configured = structuredClone(document);
+  configured.attributes.UserTable = 'Users';
+  expect(() => runtimeExecutionPagePresentation(candidate, configured, 'Users', secrets)).toThrow();
+});
+
 const query = {
   search: 'a1',
   offset: 1,
