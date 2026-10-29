@@ -119,7 +119,7 @@ npm exec playwright install chromium
 npm run test:e2e
 ```
 
-`check` はTypeScript strict・Vite+のlint/format、`test` はVitestによる保存/API/起動の検証。E2Eはビルド済みアプリを4318で起動し、`.scratch/e2e-projects` を使う。普段の保存データには触れない。
+`check` はTypeScript strict・Vite+のlint/format、`test` はVitestによる保存/API/起動の検証。E2Eはビルド済みアプリを4318で起動し、Playwright起動ごとに `.scratch/e2e-runs/` 内へ新しい空の保存先を作る。`XTEA_E2E_DATA_DIR` を明示した場合のみその使い捨てディレクトリを使うため、実データを指定しない。旧 `.scratch/e2e-projects` は自動削除せず、必要なら手動で退避する。詳細は [gateの説明](docs/gate.md#browser-data-roots) を参照。
 
 Windowsのインストール済みEdgeを使う場合はChromiumの追加導入を省き、以下でE2Eを実行できる。
 

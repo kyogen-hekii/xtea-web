@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from '@playwright/test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { newField, type ApplicationDefinition } from '@xtea/model';
 import { authoredApplyDefinition, importedApplyXml } from '../fixtures/application-apply';
@@ -8,7 +9,7 @@ import { physicalTable, quoteIdentifier as q } from '../../packages/storage/src/
 import { chooseFiles, reloadSettled } from './support/settle';
 
 function database(id: string) {
-  return openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
+  return openDatabase(join(e2eDataRoot(), id, 'data.sqlite3'));
 }
 function snapshot(id: string) {
   const db = database(id);
@@ -208,7 +209,7 @@ for (const imported of [false, true])
       expect(after.definition.documents[0].tables[0].attributes.Unrecognized).toBe('keep');
     } else expect(after.definition.documents[1]).toEqual(saved.definition.documents[1]);
     expect(
-      readdirSync(join(resolve('.scratch/e2e-projects'), project.id, 'backups'), {
+      readdirSync(join(e2eDataRoot(), project.id, 'backups'), {
         withFileTypes: true,
       }).filter((entry) => entry.isDirectory() && entry.name.startsWith('before-apply-')),
     ).toHaveLength(2);

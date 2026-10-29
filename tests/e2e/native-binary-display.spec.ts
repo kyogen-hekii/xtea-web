@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { newField } from '@xtea/model';
 import {
   applicationFromLegacy,
@@ -107,7 +108,7 @@ for (const imported of [false, true])
         })
       ).ok(),
     ).toBe(true);
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       const h = quoteIdentifier(physicalTable(db, documentId, header.id));
       const d = quoteIdentifier(physicalTable(db, documentId, detail.id));

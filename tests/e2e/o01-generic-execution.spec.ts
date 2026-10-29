@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { exportRuntimeFunctionsXml } from '@xtea/legacy-import';
@@ -542,7 +543,7 @@ test('O01 design-only: UI editing/save/reload retains a model without DB applica
   await expect(page.getByRole('button', { name: '実行に適用', exact: true })).toBeDisabled();
   const state = await (await page.request.get(base + '/application')).json();
   expect(state.activeRevision).toBeNull();
-  const db = openDatabase(resolve('.scratch/e2e-projects', project.id, 'data.sqlite3'));
+  const db = openDatabase(resolve(e2eDataRoot(), project.id, 'data.sqlite3'));
   try {
     expect(
       db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'app_%'").all(),

@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -13,7 +14,7 @@ import {
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { join, resolve } from 'node:path';
+import { join, resolve, toNamespacedPath } from 'node:path';
 import { localOwner, loginTestOwner, testOwnerId, testOwnerPassword } from './support/owner-auth';
 import { sessionFixture } from '../fixtures/session';
 import { executionFixture } from '../fixtures/execution';
@@ -53,9 +54,26 @@ test('isolated owner helper refuses non-scratch and shared test roots', async ()
   await expect(localOwner(resolve('.'), 'recover', 'owner', 'unused')).rejects.toThrow(
     'dedicated direct scratch',
   );
-  await expect(
-    localOwner(resolve('.scratch/e2e-projects'), 'recover', 'owner', 'unused'),
-  ).rejects.toThrow('dedicated direct scratch');
+  await expect(localOwner(e2eDataRoot(), 'recover', 'owner', 'unused')).rejects.toThrow(
+    'dedicated direct scratch',
+  );
+  const ordinarySpelling =
+    process.platform === 'win32' ? e2eDataRoot().replace(/^\\\\\?\\/, '') : e2eDataRoot();
+  await expect(localOwner(ordinarySpelling, 'recover', 'owner', 'unused')).rejects.toThrow(
+    'dedicated direct scratch',
+  );
+  const directRoot = mkdtempSync(join(resolve('.scratch'), 's12-shared-owner-'));
+  const previousRoot = process.env.XTEA_E2E_RUN_ROOT;
+  try {
+    process.env.XTEA_E2E_RUN_ROOT = toNamespacedPath(directRoot);
+    await expect(localOwner(directRoot, 'recover', 'owner', 'unused')).rejects.toThrow(
+      'dedicated direct scratch',
+    );
+  } finally {
+    if (previousRoot === undefined) delete process.env.XTEA_E2E_RUN_ROOT;
+    else process.env.XTEA_E2E_RUN_ROOT = previousRoot;
+    rmSync(directRoot, { recursive: true, force: true });
+  }
   const target = mkdtempSync(join(resolve('.scratch'), 's12-owner-link-'));
   const alias = target + '-alias';
   let linked = false;
@@ -295,8 +313,8 @@ test('RV-S12-CP1C-01: a same-host different-port iframe cannot initialize a numb
         })
       ).status(),
     ).toBe(200);
-    // This is the fixed disposable E2E root, never a user project directory.
-    const file = join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3');
+    // This is the selected disposable E2E root, never a user project directory.
+    const file = join(e2eDataRoot(), project.id, 'data.sqlite3');
     const seed = new DatabaseSync(file);
     const table = quoteIdentifier(physicalTable(seed, f.document.id, f.numbers.id));
     seed

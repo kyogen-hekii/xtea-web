@@ -1,7 +1,8 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   applicationFromLegacy,
   exportRuntimeFunctionsXml,
@@ -88,7 +89,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
       ).ok(),
     ).toBe(true);
     const raw = () => {
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
       try {
         return {
           tables: f.document.tables.map((table) => {

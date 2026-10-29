@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { newField, type ApplicationDefinition } from '@xtea/model';
@@ -96,7 +97,7 @@ for (const imported of [false, true])
       })
     ).json();
     expect(seed.status, seed.error).toBe('completed');
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       const name = quoteIdentifier(physicalTable(db, documentId, table.id));
       db.prepare('UPDATE ' + name + ' SET PAYLOAD=?,EXTENSION=? WHERE ID=1').run(
@@ -139,7 +140,7 @@ for (const imported of [false, true])
     await expect(dialog.getByRole('status').filter({ hasText: '全行' })).toBeVisible();
     await dialog.getByRole('button', { name: '更新', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    const after = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const after = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       const name = quoteIdentifier(physicalTable(after, documentId, table.id));
       const row = after.prepare('SELECT PAYLOAD,EXTENSION FROM ' + name + ' WHERE ID=1').get()!;

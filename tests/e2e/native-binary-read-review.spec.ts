@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { newField } from '@xtea/model';
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
@@ -279,7 +280,7 @@ test('RV-S03-1027-03 XF110 grouped and row reads preserve later edits and gate a
   await expect(dialog.getByRole('status').filter({ hasText: '全行' })).toBeVisible();
   await dialog.getByRole('button', { name: '更新', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+  const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
   try {
     const h = quoteIdentifier(physicalTable(db, f.document.id, f.header.id)),
       d = quoteIdentifier(physicalTable(db, f.document.id, f.table.id));
@@ -392,7 +393,7 @@ test('RV-S03-1027-03 XF310 header and detail file reads merge with concurrent ed
   await reloadSettled(page);
   await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
-  const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+  const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
   try {
     const h = quoteIdentifier(physicalTable(db, document.id, header.id)),
       d = quoteIdentifier(physicalTable(db, document.id, detail.id));
@@ -420,7 +421,7 @@ test('RV-S03-1027-03 XF310 header and detail file reads merge with concurrent ed
   await page.getByRole('button', { name: /プロジェクト一覧.*BinaryAsyncAggregate_LIST/ }).click();
   await expect(editor).toHaveCount(0);
   await release(page, 'held-unmount.bin');
-  const after = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+  const after = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
   try {
     expect(
       after

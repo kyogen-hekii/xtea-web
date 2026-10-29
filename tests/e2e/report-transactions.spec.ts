@@ -1,6 +1,7 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { DatabaseSync } from 'node:sqlite';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { reportTransactionFixture, transactionReportKinds } from '../fixtures/report-transactions';
 import { reportRule } from '../fixtures/report-pdf';
 import {
@@ -122,10 +123,9 @@ for (const kind of transactionReportKinds)
           ).ok(),
         ).toBe(true);
       const observe = () => {
-        const db = new DatabaseSync(
-          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-          { readOnly: true },
-        );
+        const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
+          readOnly: true,
+        });
         try {
           return {
             tables: f.document.tables.map((t) =>

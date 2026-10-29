@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { newField, newFunction, type ApplicationDefinition } from '@xtea/model';
 import {
   applicationFromLegacy,
@@ -88,7 +89,7 @@ for (const imported of [false, true])
       },
     });
     expect(seed.ok(), await seed.text()).toBe(true);
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       const table = quoteIdentifier(physicalTable(db, documentId, f.table.id));
       db.prepare('UPDATE ' + table + ' SET PAYLOAD=?, EXTENSION=?').run(

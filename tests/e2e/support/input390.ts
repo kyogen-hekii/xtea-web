@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './data-root';
 import { expect, type Page } from './runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   inputDialogHeaderDetailReportFixture,
   type InputHeaderDetailDesign,
@@ -52,7 +53,7 @@ export async function prepareHeaderDetailInput(
       ).ok(),
     ).toBe(true);
   const snapshot = () => {
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       return {
         tables: f.document.tables.map((table) =>

@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { resolve } from 'node:path';
 import { ownerIdentity } from '../../../apps/server/src/owner-credentials';
+import { e2eDataRoot } from './data-root';
 import {
   loginTestOwner,
   ownerSecretPath,
@@ -20,11 +21,11 @@ import {
   testOwnerPassword,
 } from './owner-auth';
 
-/** Provision ONLY the fixed disposable test root, then use the same login as a real client. */
+/** Provision ONLY the selected disposable test root, then use the same login as a real client. */
 export default async function ownerAuthSetup(config: FullConfig) {
   const baseURL = config.projects[0]?.use.baseURL;
   if (!baseURL) throw Error('Test owner requires the allocated browser server URL.');
-  const root = resolve('.scratch/e2e-projects');
+  const root = e2eDataRoot();
   const existing = ownerIdentity(root);
   if (existing && existing.id !== testOwnerId)
     throw Error('The disposable E2E root already has a different owner; refusing to replace it.');

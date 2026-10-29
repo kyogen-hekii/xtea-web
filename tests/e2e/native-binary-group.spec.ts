@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { newField, type ApplicationDefinition } from '@xtea/model';
 import {
   applicationFromLegacy,
@@ -116,7 +117,7 @@ for (const imported of [false, true])
     await check();
     await dialog.getByRole('button', { name: '更新', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       const table = quoteIdentifier(physicalTable(db, documentId, f.header.id));
       const rows = db.prepare('SELECT PAYLOAD,EXTENSION FROM ' + table + ' ORDER BY ID').all();

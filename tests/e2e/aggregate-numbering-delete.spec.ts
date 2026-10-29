@@ -1,7 +1,8 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from '@playwright/test';
 import { newField, newFunction } from '@xtea/model';
 import { aggregateCandidateDeleteFixture } from '../fixtures/aggregate-candidate-delete';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -51,7 +52,7 @@ for (const alternate of [false, true])
       for (const row of f.candidates) await create(f.source.id, row);
       if (nonempty) for (const row of f.lines) await create(f.detail.id, row);
       const raw = () => {
-        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
         try {
           return {
             rows: f.document.tables.map((table) =>
@@ -230,7 +231,7 @@ for (const imported of [false, true]) {
       text: `if(${f.line.id}_TEXT.value==='external') { if(String(${f.line.id}_${f.number}.value)!=='10') throw Error('mapped number overwritten'); ${f.line.id}_TEXT.value='番号10'; }`,
     });
     const raw = () => {
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
       try {
         return {
           header: db

@@ -1,0 +1,440 @@
+[
+  {
+    "spec": "tests/e2e/data-root.spec.ts",
+    "line": 11,
+    "title": "controller, owner setup, server and first worker use the same E2E root",
+    "grepPrefix": "controll"
+  },
+  {
+    "spec": "tests/e2e/data-root.spec.ts",
+    "line": 11,
+    "title": "controller, owner setup, server and second worker use the same E2E root",
+    "grepPrefix": "controll"
+  },
+  {
+    "spec": "tests/e2e/auth-session.spec.ts",
+    "line": 53,
+    "title": "isolated owner helper refuses non-scratch and shared test roots",
+    "grepPrefix": "isolated"
+  },
+  {
+    "spec": "tests/e2e/auth-session.spec.ts",
+    "line": 252,
+    "title": "RV-S12-CP1C-01: a same-host different-port iframe cannot initialize a numbered runtime",
+    "grepPrefix": "RV-S12-CP1C-01"
+  },
+  {
+    "spec": "tests/e2e/auth-session.spec.ts",
+    "line": 582,
+    "title": "packaged server revokes owner sessions after local recovery and restart using an isolated scratch root",
+    "grepPrefix": "packaged server "
+  },
+  {
+    "spec": "tests/e2e/application-apply.spec.ts",
+    "line": 54,
+    "title": "authored diary: UI save → inspect → cancel/apply → reload preserves complete values, source metadata and history",
+    "grepPrefix": "authored"
+  },
+  {
+    "spec": "tests/e2e/project-backup.spec.ts",
+    "line": 54,
+    "title": "whole authored project UI download → validation/cancel → new-project restore preserves full DB/revisions/assets; editing and real XF390 font/image consumption after reload",
+    "grepPrefix": "whole au"
+  },
+  {
+    "spec": "tests/e2e/project-backup.spec.ts",
+    "line": 257,
+    "title": "busy input-wait refuses backup, corrupt/staged failures publish nothing, and restored independent numbering never reuses the reserved number",
+    "grepPrefix": "busy inp"
+  },
+  {
+    "spec": "tests/e2e/definition-preview.spec.ts",
+    "line": 100,
+    "title": "imported draft layout, hidden fields, diagnostics and function keys have no DB/session/numbering effects and never change active definitions",
+    "grepPrefix": "imported d"
+  },
+  {
+    "spec": "tests/e2e/project-assets.spec.ts",
+    "line": 139,
+    "title": "migrated legacy identity supports browser metadata, download, portable restore and deletion (RV-I07-05)",
+    "grepPrefix": "migrated"
+  },
+  {
+    "spec": "tests/e2e/o01-generic-execution.spec.ts",
+    "line": 16,
+    "title": "O01 authored single-key calendar: shared edit/validate/save/reload/apply/execute with rejection, cancel and conflicts",
+    "grepPrefix": "O01 auth"
+  },
+  {
+    "spec": "tests/e2e/o01-generic-execution.spec.ts",
+    "line": 205,
+    "title": "O01 authored workshop: numbered registration → batch/header-detail/call → PDF/Excel → whole restore",
+    "grepPrefix": "O01 auth"
+  },
+  {
+    "spec": "tests/e2e/o01-generic-execution.spec.ts",
+    "line": 513,
+    "title": "O01 design-only: UI editing/save/reload retains a model without DB application",
+    "grepPrefix": "O01 desi"
+  },
+  {
+    "spec": "tests/e2e/header-detail.spec.ts",
+    "line": 7,
+    "title": "batch editor saves header/detail changes atomically and retains every input on a concurrent child edit",
+    "grepPrefix": "batch ed"
+  },
+  {
+    "spec": "tests/e2e/header-detail.spec.ts",
+    "line": 265,
+    "title": "common child XF310 shows later-rule failure, retains drafts across browser restoration, CHECKs and retries an atomic removal/update",
+    "grepPrefix": "common child X"
+  },
+  {
+    "spec": "tests/e2e/aggregate-numbering-delete.spec.ts",
+    "line": 19,
+    "title": "RV05 browser composite/integer orders: candidate cancellation retains empty DELETE context",
+    "grepPrefix": "RV05 browser composite/integer orders: candidate cancellation retains e"
+  },
+  {
+    "spec": "tests/e2e/aggregate-numbering-delete.spec.ts",
+    "line": 126,
+    "title": "R22 Web composite-key invoices: author/save/reload numbering, CHECK, save and header confirmation/cancel/delete",
+    "grepPrefix": "R22 Web "
+  },
+  {
+    "spec": "tests/e2e/aggregate-review.spec.ts",
+    "line": 250,
+    "title": "RV-08 ordinary: row-aware header BD veto survives CHECK/save/reload; another row can be removed",
+    "grepPrefix": "RV-08 or"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 151,
+    "title": "R29 ordinary XF290 save: reload at input, nested child and continuation retains the VM and real shared checkpoints",
+    "grepPrefix": "R29 ordinary XF290 s"
+  },
+  {
+    "spec": "tests/e2e/call-lifetime.spec.ts",
+    "line": 1161,
+    "title": "R22 ordinary number-BC: reload at rule/child/return retains VM and cancels only uncommitted effects",
+    "grepPrefix": "R22 ordinary n"
+  },
+  {
+    "spec": "tests/e2e/nested-transactions.spec.ts",
+    "line": 12,
+    "title": "nested child commit survives parent browser cancel and reload; uncommitted work does not",
+    "grepPrefix": "nested child c"
+  },
+  {
+    "spec": "tests/e2e/nested-transactions.spec.ts",
+    "line": 79,
+    "title": "XF310 nested DELETE child checkpoint survives late error, browser reload, stale retry, corrected deletion and parent cancel",
+    "grepPrefix": "XF310 nested D"
+  },
+  {
+    "spec": "tests/e2e/nested-transactions.spec.ts",
+    "line": 228,
+    "title": "XF110 nested CHECK/reload/save checkpoints before parent browser cancel",
+    "grepPrefix": "XF110 ne"
+  },
+  {
+    "spec": "tests/e2e/record-continuation.spec.ts",
+    "line": 95,
+    "title": "XF110 configured successor save: committed insertion, retained child and parent result",
+    "grepPrefix": "XF110 configured successor s"
+  },
+  {
+    "spec": "tests/e2e/record-continuation.spec.ts",
+    "line": 219,
+    "title": "XF290 report successor success: durable insertion, child output/checkpoint and parent 10 in browser",
+    "grepPrefix": "XF290 report successor s"
+  },
+  {
+    "spec": "tests/e2e/record-phase-veto.spec.ts",
+    "line": 15,
+    "title": "RV01 XF200 browser create/cross-phase: input wait/reload/replay, CHECK, veto rollback and retry",
+    "grepPrefix": "RV01 XF200 browser create/c"
+  },
+  {
+    "spec": "tests/e2e/rule-events.spec.ts",
+    "line": 590,
+    "title": "S02 header DELETE found references: veto/correction, ordered references and table/function wildcard targets survive BD/AD waits and reload without replay",
+    "grepPrefix": "S02 header DELETE f"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 373,
+    "title": "XF310 DELETE checklist compound save: BD/AD choices survive reload and shared transactions",
+    "grepPrefix": "XF310 DELETE checklist compound s"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 548,
+    "title": "XF110 common owner checklist before/after atomic writes restores choices, CHECK draft and saves once",
+    "grepPrefix": "XF110 com"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 734,
+    "title": "XF390 checklist Web single ordinary direct finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+    "grepPrefix": "XF390 checklist Web single ordinary direct f"
+  },
+  {
+    "spec": "tests/e2e/check-list.spec.ts",
+    "line": 998,
+    "title": "XF290 checklist Web single ordinary direct finish: BR/AR/child selections survive reload and shared checkpoints",
+    "grepPrefix": "XF290 checklist Web single ordinary d"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 424,
+    "title": "native DELETE options composite invoices direct finish: restore and replay across BD/AD",
+    "grepPrefix": "native DELETE options composite invoices d"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 642,
+    "title": "XF290 options Web single ordinary direct finish: repeat, nested, widths, restore and shared checkpoints",
+    "grepPrefix": "XF290 options Web single ordinary d"
+  },
+  {
+    "spec": "tests/e2e/option-dialog.spec.ts",
+    "line": 902,
+    "title": "XF390 options Web single ordinary direct finish : header/detail repeats, child, widths, restore and shared transactions",
+    "grepPrefix": "XF390 options Web single ordinary d"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 235,
+    "title": "XF000: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore",
+    "grepPrefix": "XF000: a"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 462,
+    "title": "XF310 DELETE compound keys: BD/AD typed nested InputDialog, cancellation/error correction, reload and coherent persistence",
+    "grepPrefix": "XF310 DELETE co"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 598,
+    "title": "RV-S23-01: atomic cancelled prompt returns a normal99 map without an error diagnostic after reload",
+    "grepPrefix": "RV-S23-01: atomic cancelled prompt returns a normal99 map witho"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 836,
+    "title": "XF290 InputDialog Web: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+    "grepPrefix": "XF290 InputDialog W"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 1036,
+    "title": "S23 XF390 Web: typed header/multiple detail bindings, nested prompts, validation, reload/replay and real PDF with child checkpoint",
+    "grepPrefix": "S23 XF390 W"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 1174,
+    "title": "S23 XF390 stage 0 prompt commit: reload restores typed parent and shares checkpoint on decline",
+    "grepPrefix": "S23 XF390 stage 0 prompt c"
+  },
+  {
+    "spec": "tests/e2e/input-dialog.spec.ts",
+    "line": 1210,
+    "title": "S23 XF390 nested detail InputDialog cancellation after reload rolls back pending effects; stale nested reply cannot resume",
+    "grepPrefix": "S23 XF390 n"
+  },
+  {
+    "spec": "tests/e2e/keyboard-controls.spec.ts",
+    "line": 727,
+    "title": "RV-R31-04 ordinary composite-key: REMOVE_ROW selected target, slots, cancel/focus, BD veto and DB effects",
+    "grepPrefix": "RV-R31-04 o"
+  },
+  {
+    "spec": "tests/e2e/native-binary-aggregate.spec.ts",
+    "line": 16,
+    "title": "Web XF310 native BYTEA header and row inputs retain old values and identity across repeated CHECK, reselect and reload",
+    "grepPrefix": "Web XF31"
+  },
+  {
+    "spec": "tests/e2e/native-binary-batch.spec.ts",
+    "line": 16,
+    "title": "Web XF110 native BYTEA row upload retains old bytes, reselect identity, retry and hidden type field",
+    "grepPrefix": "Web XF11"
+  },
+  {
+    "spec": "tests/e2e/native-binary-blob.spec.ts",
+    "line": 11,
+    "title": "BINARY and BLOB file controls store exact bytes and distinguish empty from NULL across recovery",
+    "grepPrefix": "BINARY a"
+  },
+  {
+    "spec": "tests/e2e/native-binary-display.spec.ts",
+    "line": 16,
+    "title": "Web native BYTEA list, header and detail show companion labels rather than raw Base64, including after recovery",
+    "grepPrefix": "Web nati"
+  },
+  {
+    "spec": "tests/e2e/native-binary-group.spec.ts",
+    "line": 16,
+    "title": "Web XF110 grouped batch BYTEA input survives CHECK/reload, reselect and writes each generated batch",
+    "grepPrefix": "Web XF11"
+  },
+  {
+    "spec": "tests/e2e/native-binary-read-review.spec.ts",
+    "line": 188,
+    "title": "RV-S03-1027-03 XF110 grouped and row reads preserve later edits and gate actions until all reads finish",
+    "grepPrefix": "RV-S03-1027-03 XF1"
+  },
+  {
+    "spec": "tests/e2e/native-binary-read-review.spec.ts",
+    "line": 300,
+    "title": "RV-S03-1027-03 XF310 header and detail file reads merge with concurrent edits and gate CHECK/save",
+    "grepPrefix": "RV-S03-1027-03 XF3"
+  },
+  {
+    "spec": "tests/e2e/native-binary-selection.spec.ts",
+    "line": 16,
+    "title": "Web XF100 returns the same native BYTEA column object after browser recovery",
+    "grepPrefix": "Web XF10"
+  },
+  {
+    "spec": "tests/e2e/report-transactions.spec.ts",
+    "line": 15,
+    "title": "XF290 child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+    "grepPrefix": "XF290 chi"
+  },
+  {
+    "spec": "tests/e2e/report-events.spec.ts",
+    "line": 28,
+    "title": "S02 XF290 found: ordered targets, held invalid phases and BR/reference/child/terminal waits survive reload and reply replay",
+    "grepPrefix": "S02 XF290 f"
+  },
+  {
+    "spec": "tests/e2e/header-detail-report-events.spec.ts",
+    "line": 21,
+    "title": "S02 XF390 browser found: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback",
+    "grepPrefix": "S02 XF390 browser f"
+  },
+  {
+    "spec": "tests/e2e/argument-contracts.spec.ts",
+    "line": 434,
+    "title": "RV01 recovered nested call instance/instance/none preserves reload/replay, checkpoints and continuation PDF",
+    "grepPrefix": "RV01 recovered nested call instance/instance/n"
+  },
+  {
+    "spec": "tests/e2e/header-detail-report.spec.ts",
+    "line": 19,
+    "title": "I04 XF390 downloads a PDF with snapshot header/detail and a main reference",
+    "grepPrefix": "I04 XF39"
+  },
+  {
+    "spec": "tests/e2e/subdb-binding.spec.ts",
+    "line": 11,
+    "title": "local WAL snapshot binding is read-only in the browser and survives whole-project restore",
+    "grepPrefix": "local WA"
+  },
+  {
+    "spec": "tests/e2e/subdb-apply.spec.ts",
+    "line": 12,
+    "title": "I04 real-applied calendar and system-variant controls read snapshots but cannot write them",
+    "grepPrefix": "I04 real"
+  },
+  {
+    "spec": "tests/e2e/subdb-apply.spec.ts",
+    "line": 104,
+    "title": "I04 applies a real sub-DB definition, rejects incompatible schema and rebinding, and restores a working backup",
+    "grepPrefix": "I04 appl"
+  },
+  {
+    "spec": "tests/e2e/table-evaluator.spec.ts",
+    "line": 12,
+    "title": "I04 Evaluator reads a remote primary across a retained wait and cancels only the main transaction",
+    "grepPrefix": "I04 Eval"
+  },
+  {
+    "spec": "tests/e2e/table-operator-reads.spec.ts",
+    "line": 12,
+    "title": "generated and raw script operators read a bound WAL snapshot and enforce isolation in a retained browser workflow",
+    "grepPrefix": "generated a"
+  },
+  {
+    "spec": "tests/e2e/prompt-list.spec.ts",
+    "line": 69,
+    "title": "I04 real-applied XF300 header/detail browse snapshots and XF110 refuses the write transition",
+    "grepPrefix": "I04 real"
+  },
+  {
+    "spec": "tests/e2e/prompt-list.spec.ts",
+    "line": 237,
+    "title": "I04 XF100 primary reads and selects bound snapshot rows rather than the retained main shadow",
+    "grepPrefix": "I04 XF10"
+  },
+  {
+    "spec": "tests/e2e/prompt-list.spec.ts",
+    "line": 363,
+    "title": "I04 main XF100 and XF300 prompts and reference cells read a bound sub-DB, not the local shadow",
+    "grepPrefix": "I04 main"
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 36,
+    "title": "R14 XF390 modern Web prompt child preserves controls across 00/cancel01/99, nested child, retry and reload",
+    "grepPrefix": "R14 XF390 modern Web p"
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 220,
+    "title": "I04 R14 real-applied record reference choices come from a sub-DB",
+    "grepPrefix": "I04 R14 "
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 1116,
+    "title": "RV-07 browser/API: virtual required and CHAR-size failures retain drafts/error tabs on reload, then corrected check/save stays nonphysical",
+    "grepPrefix": "RV-07 br"
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 1258,
+    "title": "IMAGE shared assets preserve filename, protected previews, tabs and drafts across selection cancel, XF290 return, retry and reload",
+    "grepPrefix": "IMAGE sh"
+  },
+  {
+    "spec": "tests/e2e/r14-record-controls.spec.ts",
+    "line": 1433,
+    "title": "RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selects/cancels and reloads without committing caller work",
+    "grepPrefix": "RV-08/09"
+  },
+  {
+    "spec": "tests/e2e/concurrency-recovery.spec.ts",
+    "line": 171,
+    "title": "RV-O05-02: configured start survives restart and repeated reload without duplicate effects (lost response=false)",
+    "grepPrefix": "RV-O05-02: configured start survives restart and repeated reload without duplicate effects (lost response=f"
+  },
+  {
+    "spec": "tests/e2e/r02-recovery.spec.ts",
+    "line": 17,
+    "title": "R02 C5.5: a scheduled child reloads in a suspended tick, exits and resumes its retained parent once",
+    "grepPrefix": "R02 C5.5"
+  },
+  {
+    "spec": "tests/e2e/r02-recovery.spec.ts",
+    "line": 320,
+    "title": "R02 C4.10: forced restart loses the timer, preserves committed data and warns instead of configured auto-start",
+    "grepPrefix": "R02 C4.1"
+  },
+  {
+    "spec": "tests/e2e/r02-schedule.spec.ts",
+    "line": 126,
+    "title": "R02 C1.9/C2.4/C2.13: editable validation, tab wake, Stop and restart retain the VM",
+    "grepPrefix": "R02 C1.9"
+  },
+  {
+    "spec": "tests/e2e/r02-nested-console.spec.ts",
+    "line": 9,
+    "title": "R02 C3.9: a Stop overtaking a delayed parent tick adopts the immediate child, then reload and Exit restore the stopped parent",
+    "grepPrefix": "R02 C3.9: a S"
+  }
+]

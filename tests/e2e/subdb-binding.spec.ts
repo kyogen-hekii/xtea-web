@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,7 +61,7 @@ test('local WAL snapshot binding is read-only in the browser and survives whole-
           ...args,
         ],
         {
-          env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+          env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
           encoding: 'utf8',
         },
       );
@@ -96,7 +97,7 @@ test('local WAL snapshot binding is read-only in the browser and survives whole-
     expect(
       (await page.request.post(base + '/subdb', { data: { id: 'LOOKUP', source } })).status(),
     ).toBe(404);
-    const file = new DatabaseSync(join('.scratch/e2e-projects', project.id, bound.file), {
+    const file = new DatabaseSync(join(e2eDataRoot(), project.id, bound.file), {
       readOnly: true,
     });
     try {

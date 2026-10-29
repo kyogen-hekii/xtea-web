@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
@@ -75,11 +76,11 @@ test('I04 Evaluator reads a remote primary across a retained wait and cancels on
         f.document.id,
       ],
       {
-        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
         encoding: 'utf8',
       },
     );
-    const path = join('.scratch/e2e-projects', project.id, 'data.sqlite3');
+    const path = join(e2eDataRoot(), project.id, 'data.sqlite3');
     const db = new DatabaseSync(path);
     let shadow = '',
       snapshot = '';
@@ -97,7 +98,7 @@ test('I04 Evaluator reads a remote primary across a retained wait and cancels on
           .get(f.document.id, table.id)!.physical,
       );
       snapshot = join(
-        '.scratch/e2e-projects',
+        e2eDataRoot(),
         project.id,
         'subdb',
         String(

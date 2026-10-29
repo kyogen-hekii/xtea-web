@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { execFileSync } from 'node:child_process';
@@ -73,12 +74,12 @@ test('I04 real-applied calendar and system-variant controls read snapshots but c
           f.document.id,
         ],
         {
-          env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+          env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
           encoding: 'utf8',
         },
       ),
     );
-    const snapshot = join('.scratch/e2e-projects', project.id, bound.file);
+    const snapshot = join(e2eDataRoot(), project.id, bound.file);
     const bytes = readFileSync(snapshot);
     const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
     const applied = await page.request.post(base + '/application/apply', {
@@ -137,7 +138,7 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
           f.document.id,
         ],
         {
-          env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+          env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
           encoding: 'utf8',
           stdio: 'pipe',
         },
@@ -196,7 +197,7 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
     });
     expect(denied.status()).toBe(422);
     expect(await denied.text()).toContain('READ');
-    const dbPath = join('.scratch/e2e-projects', project.id, 'data.sqlite3');
+    const dbPath = join(e2eDataRoot(), project.id, 'data.sqlite3');
     const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
     let snapshot = '';
     try {
@@ -210,7 +211,7 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
       const hash = db
         .prepare('SELECT sha256 FROM xtea_subdb_bindings WHERE document=? AND id=?')
         .get(f.document.id, 'READ')!.sha256;
-      snapshot = join('.scratch/e2e-projects', project.id, 'subdb', String(hash) + '.sqlite3');
+      snapshot = join(e2eDataRoot(), project.id, 'subdb', String(hash) + '.sqlite3');
     } finally {
       db.close();
     }

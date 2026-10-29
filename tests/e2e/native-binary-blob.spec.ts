@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { newField } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -74,7 +75,7 @@ test('BINARY and BLOB file controls store exact bytes and distinguish empty from
   expect(readFileSync((await (await downloading).path())!)).toEqual(Buffer.from([0, 255, 128]));
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+  const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
   try {
     const name = quoteIdentifier(physicalTable(db, f.document.id, f.table.id));
     const row = db.prepare('SELECT FIXED,BLOBVALUE,typeof(BLOBVALUE) AS KIND FROM ' + name).get()!;

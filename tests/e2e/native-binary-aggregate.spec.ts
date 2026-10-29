@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { newField } from '@xtea/model';
 import {
   applicationFromLegacy,
@@ -134,7 +135,7 @@ for (const imported of [false, true])
         })
       ).ok(),
     ).toBe(true);
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       for (const [table, value] of [
         [header, 1],
@@ -188,9 +189,7 @@ for (const imported of [false, true])
     await expect(
       editor.getByRole('alert').filter({ hasText: 'late binary rollback' }),
     ).toBeVisible();
-    const rolledBack = openDatabase(
-      join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-    );
+    const rolledBack = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       for (const [table, value] of [
         [header, 1],
@@ -212,7 +211,7 @@ for (const imported of [false, true])
     await expect(
       page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
     ).toBeVisible();
-    const after = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const after = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       for (const table of [header, detail]) {
         const name = quoteIdentifier(physicalTable(after, activeDocumentId, table.id));

@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from './support/runtime-test';
 import { prepareHeaderDetailInput } from './support/input390';
 import { inputDialogFixture, inputDialogDecimalFallbackFixture } from '../fixtures/input-dialog';
@@ -11,7 +12,7 @@ import {
   inputLongReviewFixture,
   inputObjectReviewFixture,
 } from '../fixtures/input-dialog-review';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -282,7 +283,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
     // Ordinary API entrypoints deliberately return 409 while an execution owns this project.
     // A separate test-side SQLite connection observes committed data, without running rules.
     const snapshot = () => {
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
+      const db = openDatabase(join(e2eDataRoot(), id, 'data.sqlite3'));
       try {
         return {
           tables: f.document.tables.map((table) =>
@@ -416,7 +417,7 @@ async function prepareDeleteInput(page: Page, alternate = false) {
       ).toBe(true);
   }
   const snapshot = () => {
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), id, 'data.sqlite3'));
     try {
       return {
         tables: f.document.tables.map((table) =>
@@ -608,7 +609,7 @@ for (const owner of ['atomic', 'preview'] as const)
         expect(seeded.status, seeded.error).toBe('completed');
       }
       const snapshot = () => {
-        const db = openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
+        const db = openDatabase(join(e2eDataRoot(), id, 'data.sqlite3'));
         try {
           return {
             tables: f.document.tables.map((t) =>
@@ -804,7 +805,7 @@ async function prepareReportInput(page: Page, alternate = false, preview = false
       ).ok(),
     ).toBe(true);
   const snapshot = () => {
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), id, 'data.sqlite3'));
     try {
       return {
         tables: f.document.tables.map((table) =>

@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
@@ -5,7 +6,7 @@ import { batchFixture } from '../fixtures/batch-list';
 import { newFunction } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { resolve, join } from 'node:path';
+import { join } from 'node:path';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('nested child commit survives parent browser cancel and reload; uncommitted work does not', async ({
@@ -51,7 +52,7 @@ test('nested child commit survives parent browser cancel and reload; uncommitted
   await expect(dialog).toBeVisible();
   const rows = () => {
     // HTTP reads are denied during a write run; inspect via a separate SQLite connection.
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       return db
         .prepare(
@@ -143,7 +144,7 @@ test('XF310 nested DELETE child checkpoint survives late error, browser reload, 
       ).ok(),
     ).toBe(true);
   const observe = () => {
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       return {
         tables: document.tables.map((table) =>
@@ -295,7 +296,7 @@ for (const type of ['XF110', 'XF310'] as const)
       ).toBe(true);
     }
     const observe = () => {
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
       try {
         return {
           rows: db

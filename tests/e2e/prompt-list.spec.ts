@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
 import { focusOn, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
@@ -156,7 +157,7 @@ test('I04 real-applied XF300 header/detail browse snapshots and XF110 refuses th
             f.document.id,
           ],
           {
-            env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+            env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
             encoding: 'utf8',
           },
         ),
@@ -164,7 +165,7 @@ test('I04 real-applied XF300 header/detail browse snapshots and XF110 refuses th
     const bound = bind('HEAD');
     bind('ROWS');
     bind('CODES');
-    const snapshot = join('.scratch/e2e-projects', project.id, bound.file);
+    const snapshot = join(e2eDataRoot(), project.id, bound.file);
     const bytes = readFileSync(snapshot);
     const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
     const applied = await page.request.post(base + '/application/apply', {
@@ -265,11 +266,11 @@ test('I04 XF100 primary reads and selects bound snapshot rows rather than the re
         f.document.id,
       ],
       {
-        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
         encoding: 'utf8',
       },
     );
-    const path = join('.scratch/e2e-projects', project.id, 'data.sqlite3');
+    const path = join(e2eDataRoot(), project.id, 'data.sqlite3');
     const db = new DatabaseSync(path);
     let shadow = '',
       snapshot = '';
@@ -287,7 +288,7 @@ test('I04 XF100 primary reads and selects bound snapshot rows rather than the re
           .get(f.document.id, rows.id)!.physical,
       );
       snapshot = join(
-        '.scratch/e2e-projects',
+        e2eDataRoot(),
         project.id,
         'subdb',
         String(
@@ -388,12 +389,12 @@ test('I04 main XF100 and XF300 prompts and reference cells read a bound sub-DB, 
         f.document.id,
       ],
       {
-        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
         encoding: 'utf8',
       },
     );
     // Runtime-only synthetic pre-I04 metadata; this does not exercise pending migration/apply.
-    const db = new DatabaseSync(join('.scratch/e2e-projects', project.id, 'data.sqlite3'));
+    const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       const row = db
         .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=1')

@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from './support/runtime-test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -85,7 +86,7 @@ test('whole authored project UI download → validation/cancel → new-project r
     expect((await page.request.put(base + '/assets', { data: { revision, asset } })).ok()).toBe(
       true,
     );
-  const db = new DatabaseSync(resolve('.scratch/e2e-projects', id, 'data.sqlite3'));
+  const db = new DatabaseSync(resolve(e2eDataRoot(), id, 'data.sqlite3'));
   db.exec(
     "CREATE TABLE backup_values(t TEXT,i INTEGER,r REAL,b BLOB,n TEXT); INSERT INTO backup_values(rowid,t,i,r,b,n) VALUES(10,' 日本語 ',9223372036854775806,1.25,X'00ff80',NULL),(20,'',-1,-0.25,X'01',''); CREATE TABLE backup_audit(owner INTEGER); INSERT INTO backup_audit(rowid,owner) VALUES(100,10),(200,20)",
   );
@@ -278,7 +279,7 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
       })
     ).ok(),
   ).toBe(true);
-  const db = new DatabaseSync(resolve('.scratch/e2e-projects', id, 'data.sqlite3'));
+  const db = new DatabaseSync(resolve(e2eDataRoot(), id, 'data.sqlite3'));
   const physical = String(
     db.prepare('SELECT physical FROM xtea_table_bindings WHERE table_id=?').get(f.numbers.id)!
       .physical,
@@ -370,10 +371,9 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
   ).json();
   expect(next.status).toBe('waiting');
   await page.request.delete('/api/projects/' + restored + '/execute/runs/' + next.id, { data: {} });
-  const journal = new DatabaseSync(
-    resolve('.scratch/e2e-projects', restored, 'data.sqlite3.numbers'),
-    { readOnly: true },
-  );
+  const journal = new DatabaseSync(resolve(e2eDataRoot(), restored, 'data.sqlite3.numbers'), {
+    readOnly: true,
+  });
   expect(
     JSON.parse(
       String(

@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { quoteIdentifier } from '../../packages/storage/src/application-store';
@@ -17,7 +18,7 @@ async function openPreview(page: Page) {
   await expect(preview(page)).toBeVisible();
 }
 function snapshot(projectId: string) {
-  const directory = join(resolve('.scratch/e2e-projects'), projectId);
+  const directory = join(e2eDataRoot(), projectId);
   const databases = readdirSync(directory).filter((name) => name.endsWith('.sqlite3'));
   return Object.fromEntries(
     databases.map((name) => {

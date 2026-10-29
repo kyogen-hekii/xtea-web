@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { join, resolve } from 'node:path';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -188,7 +189,7 @@ for (const legacy of [false, true])
       const pdf = await inspectPdf(readFileSync((await (await download).path())!));
       expect(pdf.text).toContain('R14 report bytes');
       expect(pdf.text).toContain('R14 detail bytes');
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
       try {
         expect(
           db
@@ -255,12 +256,12 @@ test('I04 R14 real-applied record reference choices come from a sub-DB', async (
           f.document.id,
         ],
         {
-          env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+          env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
           encoding: 'utf8',
         },
       ),
     );
-    const snapshot = join('.scratch/e2e-projects', project.id, binding.file);
+    const snapshot = join(e2eDataRoot(), project.id, binding.file);
     const before = readFileSync(snapshot);
     const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
     response = await page.request.post(base + '/application/apply', {
@@ -289,9 +290,7 @@ test('I04 R14 real-applied record reference choices come from a sub-DB', async (
     await dialog.getByRole('button', { name: '保存する', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(readFileSync(snapshot)).toEqual(before);
-    const inspect = openDatabase(
-      join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-    );
+    const inspect = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       expect(
         String(
@@ -1125,7 +1124,7 @@ test('RV-07 browser/API: virtual required and CHAR-size failures retain drafts/e
   });
   const snapshot = () => {
     // Runtime HTTP reads are denied while waiting; inspect committed data separately.
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), f.projectId, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), f.projectId, 'data.sqlite3'));
     const physical = quote(physicalTable(db, f.document.id, f.table.id));
     try {
       return {
@@ -1414,7 +1413,7 @@ test('IMAGE shared assets preserve filename, protected previews, tabs and drafts
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+  const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
   try {
     const saved = db
       .prepare(
@@ -1495,7 +1494,7 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
       })
     ).ok(),
   ).toBe(true);
-  const path = join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3');
+  const path = join(e2eDataRoot(), project.id, 'data.sqlite3');
   const db = openDatabase(path);
   const control = quote(physicalTable(db, f.document.id, numbers.id));
   const rows = quote(physicalTable(db, f.document.id, f.table.id));

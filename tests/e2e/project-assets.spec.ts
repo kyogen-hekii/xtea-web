@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -144,7 +145,7 @@ test('migrated legacy identity supports browser metadata, download, portable res
   const source = await create('Legacy identity'),
     target = await create('Legacy identity copy');
   const bytes = Buffer.from('<b>legacy con.html</b>');
-  const db = new DatabaseSync(resolve('.scratch/e2e-projects', source, 'data.sqlite3'));
+  const db = new DatabaseSync(resolve(e2eDataRoot(), source, 'data.sqlite3'));
   db.exec(
     'CREATE TABLE xtea_content (path TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL) STRICT',
   );

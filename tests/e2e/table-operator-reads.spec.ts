@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { settled, startAndSettle } from './support/settle';
@@ -56,12 +57,12 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         f.document.id,
       ],
       {
-        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
         encoding: 'utf8',
       },
     );
     // Construct a pre-I04 applied metadata shape without enabling the still-pending migration router.
-    const db = new DatabaseSync(join('.scratch/e2e-projects', project.id, 'data.sqlite3'));
+    const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       const row = db
         .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=1')
@@ -121,7 +122,7 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       .click();
     await expect(page.getByRole('status')).toContainText('行を返信せずに戻りました。');
     await settled(page);
-    const checked = new DatabaseSync(join('.scratch/e2e-projects', project.id, 'data.sqlite3'), {
+    const checked = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
       readOnly: true,
       timeout: 5000,
     });

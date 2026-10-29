@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -67,11 +68,11 @@ test('I04 XF390 downloads a PDF with snapshot header/detail and a main reference
         f.document.id,
       ],
       {
-        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
         encoding: 'utf8',
       },
     );
-    const path = join('.scratch/e2e-projects', project.id, 'data.sqlite3');
+    const path = join(e2eDataRoot(), project.id, 'data.sqlite3');
     const db = new DatabaseSync(path);
     let snapshot = '';
     const shadows: string[] = [];
@@ -102,7 +103,7 @@ test('I04 XF390 downloads a PDF with snapshot header/detail and a main reference
         update.run(JSON.stringify(table), doc.id, table.id);
       }
       snapshot = join(
-        '.scratch/e2e-projects',
+        e2eDataRoot(),
         project.id,
         'subdb',
         String(

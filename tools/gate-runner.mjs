@@ -33,6 +33,13 @@ export function childEnvironment(source = process.env, extra = {}) {
   return { ...env, CI: '1', FORCE_COLOR: '0', ...extra };
 }
 
+// This opt-in is passed only to browser invocations, never units or other verification children.
+export function browserDataEnvironment(source = process.env) {
+  return source.XTEA_E2E_DATA_DIR === undefined
+    ? {}
+    : { XTEA_E2E_DATA_DIR: source.XTEA_E2E_DATA_DIR };
+}
+
 export function resolveNpmCli(execPath = process.execPath, npmExecPath = process.env.npm_execpath) {
   const candidates = [
     ...(npmExecPath && basename(npmExecPath) === 'npm-cli.js' ? [npmExecPath] : []),

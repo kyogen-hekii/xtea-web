@@ -1,5 +1,6 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from './support/runtime-test';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { delayNextReportBootstrap, reloadReportWait } from './support/report-lifetime';
 import type { TransactionReportKind } from '../fixtures/report-transactions';
@@ -79,7 +80,7 @@ async function setupReportLifetime(
       ).ok(),
     ).toBe(true);
   const raw = () => {
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       return {
         tables: [f.table, f.lookup, ...(f.detailTable ? [f.detailTable] : [])].map((t) =>
@@ -1115,7 +1116,7 @@ async function setupAggregateCall(
       ).ok(),
     ).toBe(true);
   const raw = () => {
-    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       return {
         tables: [f.header, f.line, f.log].map((table) =>

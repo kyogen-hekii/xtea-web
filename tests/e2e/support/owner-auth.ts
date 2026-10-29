@@ -1,9 +1,10 @@
 import type { APIRequestContext } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, relative, resolve, sep, toNamespacedPath } from 'node:path';
+import { e2eDataRoot } from './data-root';
 
-// Only used against the fixed .scratch/e2e-projects test root. Never a platform default.
+// Only used for the selected disposable E2E data root. Never a platform default.
 export const testOwnerId = 'e2e-owner';
 export const ownerSecretPath = resolve('.scratch/e2e-auth/owner-secret');
 export const testOwnerPassword = () => readFileSync(ownerSecretPath, 'utf8');
@@ -41,6 +42,8 @@ export async function localOwner(
   const child = relative(resolve('.scratch'), path);
   if (
     !child ||
+    toNamespacedPath(path).toLowerCase() === toNamespacedPath(e2eDataRoot()).toLowerCase() ||
+    child.toLowerCase() === 'e2e-runs' ||
     child.toLowerCase() === 'e2e-projects' ||
     child.startsWith('..') ||
     isAbsolute(child) ||

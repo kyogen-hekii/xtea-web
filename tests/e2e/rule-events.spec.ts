@@ -1,7 +1,8 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { newField, newFunction, type ModelScript } from '@xtea/model';
 import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -721,7 +722,7 @@ for (const missing of [false, true])
         ).ok(),
       ).toBe(true);
     const raw = () => {
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
       try {
         return {
           tables: f.document.tables.map((table) =>

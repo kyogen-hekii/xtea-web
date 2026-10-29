@@ -71,7 +71,7 @@ python tools/check-handoff-issues.py
 .\node_modules\.bin\vp.cmd pack --out-dir .scratch/issues-build/server
 ```
 
-次の内容を `.scratch/issues-playwright.config.ts` へ保存する。これは既存の `playwright.config.ts` を継承し、テストデータを `.scratch/e2e-projects`、ポートを4318に保つ。実データの保存先を指定しない。
+次の内容を `.scratch/issues-playwright.config.ts` へ保存する。これは既存の `playwright.config.ts` を継承し、Playwright起動ごとに `.scratch/e2e-runs/` の新しい空のデータ保存先とポート4318を使う。`XTEA_E2E_DATA_DIR` を明示する場合も使い捨てデータだけを指定し、実データの保存先を指定しない。旧 `.scratch/e2e-projects` は自動削除せず、必要なら手動で退避する。削除条件は [gateの説明](../../gate.md#browser-data-roots) を参照。
 
 ```typescript
 import { defineConfig } from '@playwright/test';
@@ -81,6 +81,7 @@ import base from '../playwright.config';
 export default defineConfig({
   ...base,
   testDir: resolve('tests/e2e'),
+  globalSetup: resolve('tests/e2e/support/owner-auth-setup.ts'),
   webServer: {
     ...base.webServer,
     cwd: resolve('.'),

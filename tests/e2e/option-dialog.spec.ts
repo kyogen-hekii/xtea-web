@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
 import { optionOwnerFixture } from '../fixtures/option-owners';
@@ -23,7 +24,7 @@ import {
   type OptionDeleteMode,
 } from '../fixtures/option-delete';
 import { DatabaseSync } from 'node:sqlite';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   physicalTable,
   quoteIdentifier as quote,
@@ -456,10 +457,9 @@ for (const alternate of [false, true])
           ).ok(),
         ).toBe(true);
       const snapshot = () => {
-        const db = new DatabaseSync(
-          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-          { readOnly: true },
-        );
+        const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
+          readOnly: true,
+        });
         try {
           return {
             tables: f.document.tables.map((table) =>
@@ -671,10 +671,9 @@ for (const alternate of [false, true])
         ).ok(),
       ).toBe(true);
       const observe = () => {
-        const db = new DatabaseSync(
-          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-          { readOnly: true },
-        );
+        const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
+          readOnly: true,
+        });
         try {
           return {
             tables: f.document.tables.map((t) =>
@@ -933,10 +932,9 @@ for (const alternate of [false, true])
       const seeded = await launch(f.seed.id);
       expect(seeded.status, seeded.error).toBe('completed');
       const observe = () => {
-        const db = new DatabaseSync(
-          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-          { readOnly: true },
-        );
+        const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
+          readOnly: true,
+        });
         try {
           return {
             tables: f.document.tables.map((t) => {

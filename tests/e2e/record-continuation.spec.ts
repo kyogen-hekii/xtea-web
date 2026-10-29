@@ -1,10 +1,11 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { recordContinuationFixture } from '../fixtures/record-continuation';
 import { recordDetailFixture } from '../fixtures/record-detail-numbering';
 import { recordSuccessorFixture } from '../fixtures/record-successor';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -138,7 +139,7 @@ for (const type of ['XF110', 'XF310'] as const)
       // Common child waits deny competing HTTP runtime requests. Inspect durable rows
       // from a separate, read-only connection, not the running execution's connection.
       const read = () => {
-        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
         try {
           return db
             .prepare('SELECT TITLE FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
@@ -272,7 +273,7 @@ for (const type of ['XF290', 'XF390'] as const)
       await form.getByRole('button', { name: '保存する', exact: true }).click();
       await settled(page);
       const read = () => {
-        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
         try {
           const rows = (table: string) =>
             db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table))).all();

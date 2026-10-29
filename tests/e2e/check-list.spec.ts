@@ -1,3 +1,4 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { checkListFixture } from '../fixtures/check-list';
 import {
@@ -23,7 +24,7 @@ import { executionFixture } from '../fixtures/execution';
 import { headerRule, headerTabsFixture } from '../fixtures/header-tabs';
 import { retainedCheckListFixture } from '../fixtures/check-list-retained';
 import { deleteCheckListFixture, deleteCheckListTitles } from '../fixtures/check-list-delete';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { focusOn, pressFocused, reloadSettled, settled, startAndSettle } from './support/settle';
@@ -424,7 +425,7 @@ for (const schedule of [false, true])
           ).toBe(true);
       }
       const observe = () => {
-        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
         try {
           return {
             tables: f.document.tables.map((table) =>
@@ -630,7 +631,7 @@ for (const type of ['XF110', 'XF310'] as const) {
     // HTTP business reads are blocked during a write run. Inspect committed data via
     // a separate connection, never via the retained transaction's private connection.
     const observe = () => {
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      const db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
       try {
         return {
           tables: f.document.tables.map((table) =>
@@ -764,10 +765,9 @@ for (const alternate of [false, true])
       const seeded = await invoke(f.seed.id);
       expect(seeded.status, seeded.error).toBe('completed');
       const observe = () => {
-        const db = new DatabaseSync(
-          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-          { readOnly: true },
-        );
+        const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
+          readOnly: true,
+        });
         try {
           return {
             tables: f.document.tables.map((t) => {
@@ -1031,10 +1031,9 @@ for (const alternate of [false, true])
           ).ok(),
         ).toBe(true);
       const observe = () => {
-        const db = new DatabaseSync(
-          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
-          { readOnly: true },
-        );
+        const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
+          readOnly: true,
+        });
         try {
           return {
             tables: f.document.tables.map((t) =>

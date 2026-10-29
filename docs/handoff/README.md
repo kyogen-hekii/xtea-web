@@ -120,6 +120,7 @@ import base from '../playwright.config';
 export default defineConfig({
   ...base,
   testDir: resolve('tests/e2e'),
+  globalSetup: resolve('tests/e2e/support/owner-auth-setup.ts'),
   webServer: {
     ...base.webServer,
     cwd: resolve('.'),
@@ -133,7 +134,7 @@ $env:XTEA_BROWSER_CHANNEL = 'msedge'
 .\node_modules\.bin\playwright.cmd test --config .scratch/handoff-playwright.config.ts
 ```
 
-4318と`.scratch/e2e-projects`を使う。desktopと390px、キーボード、エラー時の入力保持、再送、再読込を確認する。ステージした本番ビルドを実際に使っているかを確かめる。既存のバンドルサイズ警告は残る。
+4318と、Playwright起動ごとに `.scratch/e2e-runs/` 内へ作られる新しい空の保存先を使う。`XTEA_E2E_DATA_DIR` を明示する場合は使い捨ての保存先だけを指定する。旧 `.scratch/e2e-projects` は自動削除しないので、必要なら手動で退避する。詳細は [gateの説明](../gate.md#browser-data-roots)。desktopと390px、キーボード、エラー時の入力保持、再送、再読込を確認する。ステージした本番ビルドを実際に使っているかを確かめる。既存のバンドルサイズ警告は残る。
 
 ## 原版比較と原本コピーの監査
 

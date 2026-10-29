@@ -30,6 +30,7 @@ import { join, relative, resolve } from 'node:path';
 import { assertGateRuntime } from './gate-runtime.mjs';
 
 import {
+  browserDataEnvironment,
   childEnvironment,
   captureServiceCommand,
   executeStages,
@@ -329,7 +330,7 @@ async function browserStep(chosen) {
       '--forbid-only',
       '--reporter=json',
     ],
-    {},
+    browserDataEnvironment(),
     (result) => {
       if (!result.ok) return result;
       try {
@@ -430,6 +431,7 @@ if (flag('dry-run')) {
 const log = createWriteStream(runOut + '.log', { flags: 'wx' });
 let e2e = null;
 const browserEnv = async () => ({
+  ...browserDataEnvironment(),
   XTEA_E2E_PORT: String(await freePort()),
   XTEA_BROWSER_CHANNEL: process.env.XTEA_BROWSER_CHANNEL ?? 'msedge',
 });

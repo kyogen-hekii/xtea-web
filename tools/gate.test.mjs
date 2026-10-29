@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
+  browserDataEnvironment,
   childEnvironment,
   captureServiceCommand,
   executeStages,
@@ -25,6 +26,22 @@ import {
   validatePreflight,
 } from './gate-runner.mjs';
 import { findUnitEvidence, saveUnitEvidence, unitFingerprint } from './gate-unit-cache.mjs';
+
+test('only browser commands receive the explicitly supplied E2E data override', () => {
+  const source = {
+    XTEA_E2E_DATA_DIR: 'disposable-explicit',
+    XTEA_E2E_RUN_ROOT: 'must-not-leak',
+    UNRELATED_SECRET: 'must-not-leak',
+  };
+  assert.deepEqual(browserDataEnvironment({}), {});
+  assert.deepEqual(browserDataEnvironment(source), { XTEA_E2E_DATA_DIR: 'disposable-explicit' });
+  assert.equal(childEnvironment(source).XTEA_E2E_DATA_DIR, undefined);
+  const browser = childEnvironment(source, browserDataEnvironment(source));
+  assert.equal(browser.XTEA_E2E_DATA_DIR, 'disposable-explicit');
+  assert.equal(browser.XTEA_E2E_RUN_ROOT, undefined);
+  assert.equal(browser.UNRELATED_SECRET, undefined);
+  assert.deepEqual(browserDataEnvironment({ XTEA_E2E_DATA_DIR: '' }), { XTEA_E2E_DATA_DIR: '' });
+});
 
 const names = ['runtime', 'tooling', 'check', 'build', 'preflight', 'unit', 'e2e'];
 function fixture(t) {

@@ -1,7 +1,8 @@
+import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from '@playwright/test';
 import { newFunction } from '@xtea/model';
 import { headerDetailFixture } from '../fixtures/header-detail';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -140,7 +141,7 @@ async function setup(page: Page, disabled = false, rowAwareDelete = false) {
 function raw(projectId: string) {
   // Nested-child waits intentionally deny competing HTTP runtime requests.
   // This separate connection only inspects committed business/audit/version data.
-  const db = openDatabase(join(resolve('.scratch/e2e-projects'), projectId, 'data.sqlite3'));
+  const db = openDatabase(join(e2eDataRoot(), projectId, 'data.sqlite3'));
   try {
     return {
       header: db.prepare('SELECT * FROM ' + quote(physicalTable(db, 'UX', 'UX_PROJECT'))).all(),
