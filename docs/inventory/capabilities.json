@@ -3112,9 +3112,13 @@
       "status": "partial",
       "workPackage": "P09",
       "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
-      "remaining": "Checkpoints integrated: CP1A-CP1C (docs/review/reports/S12-87223c99.md; owner CLI, sessions, default deny, same-origin proof), the opt-in development login skip (S12-dcd36cd1.md) and CP2A (S12-591008a6.md; owner-managed project users, restricted runtime-user login with strict validity and configured controls, next-request revocation, trusted identity in scripts and R26 history). Open (checkpoint, continuing): CP2B/CP2C menu grants (ALL/list), preload filtering, direct-launch and child-call enforcement, revocation, E05 grant selection; CP3 legacy credential migration; remote transport (loopback default, TLS for remote). Runtime users stay denied for execution, data and owner routes until grants exist. These follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md) with the coordinator readings in docs/tasks/S12.md. Blocked: Mac operation, original comparison (X3). Original GUI/Mac comparison unverified.",
+      "remaining": "Checkpoints integrated: CP1A-CP1C (docs/review/reports/S12-87223c99.md; owner CLI, sessions, default deny, same-origin proof), the opt-in development login skip (S12-dcd36cd1.md) CP2A (S12-591008a6.md; owner-managed project users, restricted runtime-user login with strict validity and configured controls, next-request revocation, trusted identity in scripts and R26 history), CP2B (S12-42e0327c.md; applied menu grants, scoped preparation, one function-route decision, delegation), CP2C1 (S12-c809e2ab.md; runtime-safe presentation, scoped IMAGE/help), CP2C2a (S12-d6e46216.md; revocation barriers, commit guards, closed route policy) and CP2C2b (S12-4144af7b.md; runtime-user admission with the granted-only shell and enforced route allowlist, registry-backed detached-start recovery, one proven runtime host per data root). S12 cases: 42 done, 21 open, 2 blocked. Open (checkpoint, continuing): the remaining S12 cases in docs/tasks/S12.md; non-retained runtime prompts stay disabled; CP3 legacy UserTable credential guard and migration; CP4 remote transport (loopback default, TLS for remote). These follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md) with the coordinator readings in docs/tasks/S12.md. Blocked: Mac operation, original comparison (X3). Original GUI/Mac comparison unverified.",
       "sources": ["driver/help/System.HTML", "driver/help/Menu.HTML", "driver/help/Session.HTML"],
       "implementationEvidence": [
+        "docs/review/reports/S12-4144af7b.md",
+        "docs/review/reports/S12-d6e46216.md",
+        "docs/review/reports/S12-c809e2ab.md",
+        "docs/review/reports/S12-42e0327c.md",
         "docs/review/reports/S12-591008a6.md",
         "docs/review/reports/S12-dcd36cd1.md",
         "docs/review/reports/S12-87223c99.md",
@@ -3131,9 +3135,13 @@
           "apps/server/src/user-identity.test.ts",
           "packages/storage/src/application-fixed-where.test.ts",
           "packages/storage/src/application-dynamic-reference-validation.test.ts",
-          "tests/e2e/fixed-where.spec.ts"
+          "tests/e2e/fixed-where.spec.ts",
+          "apps/server/src/runtime-session-recovery.test.ts",
+          "apps/server/src/runtime-host-lock.test.ts",
+          "tests/e2e/runtime-user.spec.ts",
+          "tests/e2e/s12-runtime-admission.spec.ts"
         ],
-        "note": "Trusted-adapter attribute bridge and fixed-condition binding only. No authentication, grants or credential migration."
+        "note": "Owner authentication, project users, menu grants and runtime-user admission are tested on Windows. No credential migration (CP3), remote transport (CP4), Mac operation or original comparison."
       },
       "compatibility": "unverified"
     },
