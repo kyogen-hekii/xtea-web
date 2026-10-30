@@ -15,12 +15,12 @@ Defaults below. Arguments after the command override them for this invocation on
 
 | key          | default                          | meaning                                                           |
 | ------------ | -------------------------------- | ----------------------------------------------------------------- |
-| `worker`     | `openai-codex/gpt-6.1-terra:max` | implementation model:effort                                       |
+| `worker`     | `openai-codex/gpt-6.1-sol:high`  | implementation model:effort                                       |
 | `workers`    | `4`                              | parallel implementation workers, and ledger items per batch (1–4) |
 | `reviewer`   | `openai-codex/gpt-6.1-sol:xhigh` | independent review model:effort                                   |
-| `escalation` | `openai-codex/gpt-6.1-terra:max` | handoff for a reproduced blocker                                  |
+| `escalation` | `openai-codex/gpt-6.1-sol:xhigh` | handoff for a reproduced blocker                                  |
 
-Temporary user-requested trial, 2026-10-27: development, test authoring/investigation and implementation fixes use Terra max until the user restores the normal settings. Reviewer stays Sol xhigh; the coordinator model, four-worker limit and gate contracts are unchanged. Normal settings and rollback are in `docs/orchestration/terra-max-trial.md`. New sessions must confirm effective `max`; do not silently accept an xhigh clamp. Local pi 0.86.0 needs the explicit Terra model definition documented there.
+The Terra max trial (2026-10-27 to 2026-10-30) ended at the user's request, and the table above is the normal setting again. Start new worker and escalation sessions on it. When a session from the trial holds context you need, resume it with explicit `--model`/`--effort` from this table instead of its stored Terra setting. History: `docs/orchestration/terra-max-trial.md`.
 
 `tools/orchestrate-batches.mjs` repeats batches by starting a fresh pi session per batch with `unattended=true batch=<n>/<total>`. When unattended, nobody reads questions or queued messages: never ask the user; when a product decision or dependency blocks an issue, park it with the evidence and a recommended option and continue with the rest; run exactly one batch; always leave `run-plan.json` `completed` (also when every issue was parked) and end with the short report. Do not re-select an issue parked in an earlier batch for an external dependency or product decision unless that blocker is resolved; resume items parked for fixable findings (step 3).
 
