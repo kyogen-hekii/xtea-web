@@ -51,6 +51,7 @@ test.each([
       'sessionStorage',
       'HTMLElement',
       'HTMLInputElement',
+      'HTMLAnchorElement',
       'HTMLButtonElement',
       'HTMLSelectElement',
       'HTMLTextAreaElement',
@@ -216,9 +217,10 @@ test.each([
       const prompt = view.getByRole('button', {
         name: '見出し名を検索して選択',
       }) as HTMLButtonElement;
-      expect(prompt.disabled).toBe(true);
-      expect(prompt.title).toContain('復元した一括編集');
-      fireEvent.click(prompt);
+      // A consumed parent now has a frame-bound prompt path. An unconsumed
+      // terminal child still disables the whole editor until explicit finish.
+      expect(prompt.matches(':disabled')).toBe(!finishApplied);
+      expect(prompt.title).not.toContain('復元した一括編集');
       expect(rawOwnerReads).toBe(0);
       expect(finishRequests).toBe(0);
       expect(restoredRequests).toBe(finishApplied ? 1 : 2);

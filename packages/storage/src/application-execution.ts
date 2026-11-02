@@ -2640,7 +2640,8 @@ export class ScriptExecution {
           reply.action === 'aggregateRow' ||
           reply.action === 'aggregateRowPrepare' ||
           reply.action === 'aggregateRowDiscard' ||
-          (reply.action === 'aggregateAddition' && reply.aggregateAddition?.action !== 'call');
+          (reply.action === 'aggregateAddition' &&
+            !['call', 'prompt'].includes(reply.aggregateAddition?.action ?? ''));
         const failedBefore = this.failedChild;
         const endPreview = check ? beginTransactionPreview(this.db) : undefined;
         if (check) this.previewDepth++;
@@ -2862,7 +2863,22 @@ export class ScriptExecution {
             if (operation.action === 'list') state = await addition.list(operation);
             else if (operation.action === 'select') state = await addition.select(operation);
             else if (operation.action === 'cancel') state = addition.cancel(operation.offerId);
-            else if (operation.action === 'call') {
+            else if (operation.action === 'prompt') {
+              const call = await addition.preparePrompt(operation);
+              const child = await this.invoke(call.functionId, call.parameters, depth + 1);
+              this.guard();
+              if (this.failedChild !== failedBefore)
+                throw new StorageError(
+                  String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+                  422,
+                );
+              state = await addition.completePrompt(child.returnMap);
+              if (state.returnTo) {
+                additionRoute = state.returnTo;
+                if (additionRoute === 'MENU')
+                  rules.replaceReturnMap({ ...rules.returnMap(), RETURN_TO: 'MENU' });
+              }
+            } else if (operation.action === 'call') {
               const call = addition.prepareCall(operation.button, operation.draft);
               let child: Awaited<ReturnType<typeof this.invoke>>;
               try {

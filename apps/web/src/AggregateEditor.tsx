@@ -36,7 +36,7 @@ import { RecordInput } from './RecordInput';
 import { useBinaryReadTracker, type BinaryReadTracker } from './RecordBinaryInput';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { runtimeKeyDown, RuntimeHelp, useRuntimeScreenFocus } from './runtime-controls';
-import { AggregateRowAdditions } from './AggregateRowAdditions';
+import { AggregateRowAdditions, type AggregatePromptHandle } from './AggregateRowAdditions';
 import './record-controls.css';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
@@ -91,6 +91,7 @@ export function AggregateEditor({
   const api = useApi();
   const navigation = useContext(RuntimeNavigationContext);
   const runtimeScope = useContext(RuntimeRenderScopeContext).role === 'runtime';
+  const promptRef = useRef<AggregatePromptHandle>(null);
   const localBinaryReads = useBinaryReadTracker();
   const binaryReads = suppliedBinaryReads ?? localBinaryReads;
   const [snapshot, setSnapshot] = useState<AppAggregate | undefined>(retained?.dialog.snapshot);
@@ -743,6 +744,7 @@ export function AggregateEditor({
         retained.dialog.message !== suppressedMessage &&
         !snapshot?.rowAddition?.offerId && <Notice>{retained.dialog.message}</Notice>}
       <AggregateRowAdditions
+        promptRef={runtimeScope && !retained ? promptRef : undefined}
         id={id}
         document={document}
         fn={fn}
@@ -788,12 +790,14 @@ export function AggregateEditor({
               row.rowId,
               Math.max(rowPreviews.current.get(row.rowId) ?? 0, row.version),
             );
-          if (state.headerOffer)
+          if (state.headerOffer || state.detailOffers || state.previews)
             setSnapshot((previous) =>
               previous
                 ? {
                     ...previous,
-                    header: state.headerOffer!,
+                    header: state.headerOffer ?? previous.header,
+                    rows: state.detailOffers ?? previous.rows,
+                    previews: { ...previous.previews, ...state.previews },
                   }
                 : previous,
             );
@@ -804,9 +808,10 @@ export function AggregateEditor({
               id: row.rowId ?? crypto.randomUUID(),
               original:
                 row.operation === 'create'
-                  ? (state.added?.find((item) => item.rowId === row.rowId)?.offer ??
+                  ? (state.previews?.[row.rowId!] ??
+                    state.added?.find((item) => item.rowId === row.rowId)?.offer ??
                     rows.find((item) => item.id === row.rowId)?.original)
-                  : snapshot?.rows.find(
+                  : (state.detailOffers ?? snapshot?.rows)?.find(
                       (item) => JSON.stringify(item.key) === JSON.stringify(row.key),
                     ),
             })),
@@ -855,7 +860,13 @@ export function AggregateEditor({
                 values={header}
                 original={snapshot.header}
                 promptDisabled={!!previewing || !!retained?.busy || binaryReads.pending}
-                onPrompt={retained ? (source) => retained.prompt(input(), source) : undefined}
+                onPrompt={
+                  retained
+                    ? (source) => retained.prompt(input(), source)
+                    : runtimeScope && snapshot.frameId
+                      ? (source) => promptRef.current?.invoke(source)
+                      : undefined
+                }
                 locked={[...primaryKey(headerTable), ...mapping.map((pair) => pair.header)]}
                 binaryReads={binaryReads}
                 onChange={(update, binaryField) => {
@@ -980,7 +991,11 @@ export function AggregateEditor({
                         promptDisabled={!!previewing || !!retained?.busy || binaryReads.pending}
                         newRow={row.operation === 'create'}
                         onPrompt={
-                          retained ? (source) => retained.prompt(input(), source, index) : undefined
+                          retained
+                            ? (source) => retained.prompt(input(), source, index)
+                            : runtimeScope && snapshot.frameId
+                              ? (source) => promptRef.current?.invoke(source, index)
+                              : undefined
                         }
                         pending={
                           row.operation === 'create' &&

@@ -622,6 +622,9 @@ export const aggregateWriteSchema = z
   .strict();
 export type AggregateWrite = z.infer<typeof aggregateWriteSchema>;
 export type AppAggregate = {
+  /** Runtime-only standalone frame selector; never authentication or delegation.
+   * Owner/local business DTOs do not expose this internal identity. */
+  frameId?: string;
   /** Current field/constraint offer identity, separate from immutable DB concurrency revision. */
   offerRevision?: string;
   /** Retained BC/AS offers for staged rows (not part of the DB collection snapshot). */

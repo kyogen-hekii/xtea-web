@@ -1336,6 +1336,9 @@ export class RuleExecution {
 
   /** Accept a validated aggregate header draft without replaying BU or changing oldValue. */
   applyInput(table: ModelTable, values: RecordValues, scope: RecordValues) {
+    // A newly acknowledged input turn must not inherit a deadline from before
+    // the user/child wait. Keep the same bounded budget as every other entry.
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope);
     return this.collect(table, values, scope, undefined, false);
   }

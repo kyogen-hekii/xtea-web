@@ -1,8 +1,16 @@
 import { expect, test } from 'vitest';
-import { newDocument, newField, newFunction, newTable, type ExecutionState } from '@xtea/model';
+import {
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  newDetail,
+  type ExecutionState,
+} from '@xtea/model';
 import {
   runtimeExecutionPagePresentation,
   runtimeExecutionPresentation,
+  runtimeAggregateAdditionPresentation,
 } from './runtime-execution-presentation';
 
 // The single-character secrets deliberately collide with IDs, keys, business
@@ -77,6 +85,40 @@ test('standalone retained pages use the same explicit schema and source-aware cr
   const configured = structuredClone(document);
   configured.attributes.UserTable = 'Users';
   expect(() => runtimeExecutionPagePresentation(candidate, configured, 'Users', secrets)).toThrow();
+});
+
+test('RV-S12-1103A-02 reflected detail offers/previews use the same record schema and credential boundary', () => {
+  const doc = newDocument('runtime', 'REFLECT', 'Reflected offers');
+  const header = newTable('HEADER', 'Header');
+  header.fields = [{ ...newField('ID', 'ID'), nullable: false }];
+  header.keys = [{ type: 'PK', fields: ['ID'] }];
+  const users = newTable('USERS', 'Users');
+  users.fields = ['ID', 'TXNAME', 'TXPASSWORD'].map((id) => newField(id, id));
+  users.keys = [{ type: 'PK', fields: ['ID'] }];
+  const fn = newFunction('EDIT', header, 'XF310');
+  fn.details = [newDetail('rows', header, users)];
+  doc.tables = [header, users];
+  doc.functions = [fn];
+  doc.attributes.UserTable = users.id;
+  const offered = {
+    key: { ID: '1' },
+    revision: 'version',
+    values: { 'USERS.ID': '1', 'USERS.TXNAME': 'name' },
+    internal: 'PRIVATE',
+  };
+  const projected = runtimeAggregateAdditionPresentation(
+    { detailOffers: [offered], previews: { staged: offered } },
+    doc,
+    fn,
+  );
+  expect(projected.detailOffers![0]!.values['USERS.TXNAME']).toBe('name');
+  expect(projected.previews!.staged!.values['USERS.TXNAME']).toBe('name');
+  expect(JSON.stringify(projected)).not.toContain('PRIVATE');
+  const secret = { ...offered, values: { ...offered.values, 'USERS.TXPASSWORD': 'must refuse' } };
+  expect(() => runtimeAggregateAdditionPresentation({ detailOffers: [secret] }, doc, fn)).toThrow();
+  expect(() =>
+    runtimeAggregateAdditionPresentation({ previews: { staged: secret } }, doc, fn),
+  ).toThrow();
 });
 
 const query = {
@@ -240,6 +282,8 @@ const dialogs: Record<string, unknown>[] = [
         page,
         added: [{ rowId: 'a1', version: 1, values, offer: row }],
         headerOffer: row,
+        detailOffers: [row],
+        previews: { a: row },
       },
       header: row,
       detailId: 'a1',

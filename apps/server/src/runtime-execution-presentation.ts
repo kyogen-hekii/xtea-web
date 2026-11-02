@@ -587,6 +587,10 @@ function runtimeProjection(
               )
               .optional(),
             headerOffer: record(table).optional(),
+            detailOffers: z.array(record(rowTable)).optional(),
+            previews: dynamicRecord(record(rowTable)).optional(),
+            filterDraft: values(candidateTable).optional(),
+            returnTo: str.optional(),
             child: z
               .unknown()
               .transform((value) =>
@@ -595,6 +599,7 @@ function runtimeProjection(
               .optional(),
           });
           const snapshot = z.object({
+            frameId: str.optional(),
             offerRevision: str.optional(),
             previews: dynamicRecord(record(rowTable)).optional(),
             previewVersions: dynamicRecord(num).optional(),

@@ -83,13 +83,12 @@ export function PromptButton({
     call = promptCall(options);
     if (call) {
       if (runtime && !onInvoke)
-        unavailable =
-          '復元した一括編集画面のプロンプト呼出は未対応です。値を直接入力してください。';
+        unavailable = 'このプロンプトの実行画面を確認できません。画面を読み直してください。';
       else if (!runtime) {
         if (onInvoke) recordPromptFunction(document, call);
         else promptTarget(document, call);
       }
-      // Runtime retained prompts dispatch the source/step to the owning VM;
+      // Runtime prompts dispatch the source/step to the owning VM or aggregate frame;
       // only the server resolves and authorizes the actual child definition.
     }
     if (call && depth >= 8) unavailable = 'プロンプトを同時に開ける上限（8画面）です。';

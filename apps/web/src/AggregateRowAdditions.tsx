@@ -1,5 +1,5 @@
 import './AggregateRowAdditions.css';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   AggregateAdditionDraft,
@@ -37,6 +37,8 @@ function childOutcomeMessage(
     : undefined;
 }
 
+export type AggregatePromptHandle = { invoke: (source: string, row?: number) => void };
+
 export function AggregateRowAdditions({
   id,
   document,
@@ -54,6 +56,7 @@ export function AggregateRowAdditions({
   retainedRequest,
   buttons,
   buttonKeys = {},
+  promptRef,
 }: {
   id: string;
   document: ModelDocument;
@@ -71,9 +74,11 @@ export function AggregateRowAdditions({
   retainedRequest?: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
   buttons?: HeaderDialog['buttons'];
   buttonKeys?: Record<string, string>;
+  promptRef?: Ref<AggregatePromptHandle>;
 }) {
   const api = useApi();
   const renderScope = useContext(RuntimeRenderScopeContext);
+  const returnExecution = useContext(ExecutionReturnContext);
   const detached = useRuntimeDetachedAggregate({
     enabled: renderScope.role === 'runtime' && !retainedRequest,
     project: id,
@@ -98,6 +103,7 @@ export function AggregateRowAdditions({
   useEffect(() => {
     detached.observe(snapshot?.rowAddition?.child);
     setState(snapshot?.rowAddition ?? {});
+    if (snapshot?.rowAddition?.filterDraft) setFilters(snapshot.rowAddition.filterDraft);
     if (!snapshot?.rowAddition?.draft) setError('');
   }, [snapshot?.revision, snapshot?.rowAddition]);
   useEffect(() => {
@@ -161,7 +167,8 @@ export function AggregateRowAdditions({
   async function request(operation: Operation) {
     if (!snapshot) return;
     if (
-      (operation.action === 'call' || (operation.action === 'list' && !state.offerId)) &&
+      (['call', 'prompt'].includes(operation.action) ||
+        (operation.action === 'list' && !state.offerId)) &&
       window.document.activeElement instanceof HTMLElement
     )
       opener.current = window.document.activeElement;
@@ -170,11 +177,14 @@ export function AggregateRowAdditions({
     try {
       const input = {
         ...operation,
+        ...(operation.action === 'prompt' ? { frameId: snapshot.frameId } : {}),
         key: headerKey,
         revision: snapshot.revision,
       } as AggregateAdditionInput;
       const guardedCall =
-        renderScope.role === 'runtime' && !retainedRequest && operation.action === 'call';
+        renderScope.role === 'runtime' &&
+        !retainedRequest &&
+        ['call', 'prompt'].includes(operation.action);
       const next = guardedCall
         ? await detached.start(async (signal, attemptId) =>
             readResponse(
@@ -200,13 +210,18 @@ export function AggregateRowAdditions({
       if (!next || (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()))
         return;
       if (next.child && renderScope.role === 'runtime') {
-        if (operation.action === 'call') freshChild.current = next.child.id;
+        if (['call', 'prompt'].includes(operation.action)) freshChild.current = next.child.id;
         if (!guardedCall) onChildStarted?.();
         setChildMetadata(undefined);
       }
       if (renderScope.role === 'runtime' && !retainedRequest) detached.observe(next.child);
       setState(next);
-      if (next.added?.length) onApply(next);
+      if (next.filterDraft) setFilters(next.filterDraft);
+      if (
+        next.added?.length ||
+        (next.draft && !next.child && ['finish', 'prompt'].includes(operation.action))
+      )
+        onApply(next);
       return next;
     } catch (cause) {
       if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) {
@@ -218,6 +233,12 @@ export function AggregateRowAdditions({
     }
   }
   const send = request;
+  useImperativeHandle(promptRef, () => ({
+    invoke: (source, row) => {
+      if (!disabled && !busy && !state.child && !state.offerId)
+        void send({ action: 'prompt', source, row, draft });
+    },
+  }));
   async function finish(message?: string) {
     if (!state.child || finishing.current) return;
     finishing.current = true;
@@ -238,6 +259,12 @@ export function AggregateRowAdditions({
     setState((previous) => ({ ...previous, child: undefined }));
     freshChild.current = undefined;
     if (next) onChildFinished?.(message);
+    if (next?.returnTo && state.child)
+      returnExecution({
+        ...state.child,
+        status: 'completed',
+        result: { RETURN_CODE: '21', RETURN_TO: next.returnTo },
+      });
     finishing.current = false;
   }
   async function recoverChild() {
@@ -294,7 +321,7 @@ export function AggregateRowAdditions({
       .filter(([, target]) => target === id)
       .map(([key]) => key)
       .join(' ') || undefined;
-  if (!list && !calls.length) return null;
+  if (!list && !calls.length && renderScope.role !== 'runtime') return null;
   return (
     <>
       <div className="definition-tools" aria-label="明細行の追加操作">
@@ -421,7 +448,19 @@ export function AggregateRowAdditions({
                     defaults={state.page?.filterDefaults}
                     choices={state.page?.fieldChoices}
                     promptLists={state.page?.filterPromptLists}
-                    promptsDisabled
+                    promptsDisabled={renderScope.role !== 'runtime' || busy || !!state.child}
+                    onPrompt={
+                      renderScope.role === 'runtime'
+                        ? (source, values) => {
+                            void send({
+                              action: 'prompt',
+                              source,
+                              draft: state.draft!,
+                              filter: { offerId: state.offerId!, values },
+                            });
+                          }
+                        : undefined
+                    }
                     onChange={setFilters}
                   />
                 )}

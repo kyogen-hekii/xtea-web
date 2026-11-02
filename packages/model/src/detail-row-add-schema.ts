@@ -26,6 +26,17 @@ export const aggregateAdditionSchema = z.discriminatedUnion('action', [
   base
     .extend({ action: z.literal('call'), button: z.number().int().min(0), draft: draftSchema })
     .strict(),
+  base
+    .extend({
+      action: z.literal('prompt'),
+      /** Standalone owners must match the exact host frame, not just DB row versions. */
+      frameId: z.uuid().optional(),
+      source: z.string().min(1).max(256),
+      row: z.number().int().min(0).max(999).optional(),
+      draft: draftSchema,
+      filter: z.object({ offerId: z.uuid(), values: recordValuesSchema }).strict().optional(),
+    })
+    .strict(),
   base.extend({ action: z.literal('finish'), executionId: z.uuid() }).strict(),
 ]);
 export type AggregateAdditionInput = z.infer<typeof aggregateAdditionSchema>;

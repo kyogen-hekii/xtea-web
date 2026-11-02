@@ -1205,11 +1205,12 @@ export function createApp(
         let claimed: DetachedRecoveryIntent | undefined;
         if (principal.role === 'runtime') {
           const record = runtimeSessions.detachedRecoveryRecord(principal);
-          if (!record && c.req.valid('json').action === 'call')
+          const startsChild = ['call', 'prompt'].includes(c.req.valid('json').action);
+          if (!record && startsChild)
             return c.json({ error: '子処理の起動状況を確認してください。' }, 409);
           if (record) {
             if (
-              c.req.valid('json').action !== 'call' ||
+              !startsChild ||
               c.req.header('X-Xtea-Detached-Request') !== record.intent.attemptId ||
               record.intent.functionId !== c.req.param('functionId') ||
               runtimeSessions.sessionLifetime(principal) !== record.intent.lifetime ||

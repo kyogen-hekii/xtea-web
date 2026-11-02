@@ -1,4 +1,4 @@
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import {
 } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
+import { AggregateFrame } from './application-runtime';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
@@ -748,6 +749,34 @@ test('one atomic save updates the header, edits/adds/removes details and leaves 
   ).toHaveLength(2);
   expect(after.revision).not.toBe(before.revision);
 });
+test('refused owner aggregate writes retain their actual frame; only explicit fresh reads replace it without changing the business DTO', async () => {
+  const { store, id } = setup();
+  const key = { TENANT: '2026', CODE: 'A' };
+  const restore = vi.spyOn(AggregateFrame.prototype, 'restore');
+  const before = store.applicationAggregate(id, 'PLAN_BATCH', key);
+  const frame = restore.mock.contexts.at(-1) as AggregateFrame;
+  restore.mockRestore();
+  const close = vi.spyOn(frame, 'close');
+  try {
+    expect(before).not.toHaveProperty('frameId');
+    const input = batchInput(before);
+    input.rows.pop();
+    expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', input)).toThrow('不足');
+    expect(close).not.toHaveBeenCalled();
+    const retained = store.applicationAggregate(id, 'PLAN_BATCH', key, undefined, true);
+    expect(retained).toEqual(before);
+    expect(retained).not.toHaveProperty('frameId');
+    expect(close).not.toHaveBeenCalled();
+    const fresh = store.applicationAggregate(id, 'PLAN_BATCH', key);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(fresh).toEqual(before);
+    expect(fresh).not.toHaveProperty('frameId');
+  } finally {
+    close.mockRestore();
+    await store.closeExecutions();
+  }
+});
+
 test('a late after-update rule failure rolls back the header, children, history and revision tokens', () => {
   const { store, id, root, definition } = setup();
   definition.documents[0]!.tables[1]!.scripts = [

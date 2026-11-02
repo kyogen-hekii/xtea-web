@@ -68,6 +68,13 @@ export type AggregateAdditionState = {
   page?: AppPage;
   added?: AggregateAddedRow[];
   headerOffer?: AppRecord;
+  /** Current reflected existing-row cells and staged-row previews, not write values. */
+  detailOffers?: AppRecord[];
+  previews?: Record<string, AppRecord>;
+  /** A server-mapped candidate filter draft, preserved across a scoped prompt child. */
+  filterDraft?: RecordValues;
+  /** A prompt's native returnTo closes its owning screen before GET mapping. */
+  returnTo?: string;
   child?: ExecutionState;
 };
 

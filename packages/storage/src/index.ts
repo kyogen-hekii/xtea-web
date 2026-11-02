@@ -2032,6 +2032,11 @@ export class ProjectStore {
     const owner = client ?? this.localClient;
     this.assertRuntimeClient(owner);
     const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
+    // This selector is needed only by authenticated runtime prompt requests.
+    // Owner/local aggregate DTOs retain their original business-only shape;
+    // an explicit fresh load still replaces the internal frame as before.
+    const selector = (frameId: string) =>
+      this.authenticatedContext(id, owner).runtime ? { frameId } : {};
     for (const [cached, entry] of this.aggregateFrames)
       if (entry.expires < Date.now()) {
         try {
@@ -2051,6 +2056,7 @@ export class ProjectStore {
       const rowAddition = aggregateRowAddition(previous.frame).state();
       return {
         ...previous.frame.restore(),
+        ...selector(previous.frameId),
         ...(Object.keys(rowAddition).length ? { rowAddition } : {}),
       };
     }
@@ -2087,7 +2093,7 @@ export class ProjectStore {
         expires: Date.now() + 600000,
       });
       this.scheduleAggregateExpiry(frameKey);
-      return frame.restore();
+      return { ...frame.restore(), ...selector(this.aggregateFrames.get(frameKey)!.frameId) };
     } catch (error) {
       if (this.aggregateFrames.get(frameKey)?.frame.db === db) this.retireAggregateFrame(frameKey);
       else closeDatabase(db);
@@ -2151,6 +2157,8 @@ export class ProjectStore {
     if (active.revision !== entry.frame.snapshot.definitionRevision)
       throw new StorageError('実行中の定義が変更されています。', 409);
     const addition = aggregateRowAddition(entry.frame);
+    if (input.action === 'prompt' && input.frameId !== entry.frameId)
+      throw new StorageError('表示されたプロンプト画面を読み直してください。', 409);
     if (this.runningProjects.has(id) && !addition.busy())
       throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
     // runtimeState may use a live idle aggregate without opening a fresh DB.
@@ -2159,7 +2167,11 @@ export class ProjectStore {
     if (input.action === 'list') return addition.list(input);
     if (input.action === 'select') return addition.select(input);
     if (input.action === 'cancel') return addition.cancel(input.offerId);
-    if (input.action === 'finish') return addition.finish(input.executionId);
+    if (input.action === 'finish') {
+      const result = await addition.finish(input.executionId);
+      if (result.returnTo) this.retireAggregateFrame(key);
+      return result;
+    }
     if (this.runningProjects.has(id))
       throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
     for (const [runId, run] of this.executions)
@@ -2173,85 +2185,123 @@ export class ProjectStore {
       throw new StorageError('同時に実行できる処理の上限です。', 409);
     const design = this.application(id);
     const authorize = this.executionAuthorization(id, owner);
-    const call = addition.prepareCall(input.button, input.draft);
-    const sessionKey = owner + ':' + id;
-    if (this.checkLists.get(sessionKey)?.sessionId !== call.session.id)
-      this.checkLists.set(sessionKey, { sessionId: call.session.id, dialog: new CheckList() });
-    let observer: ExecutionFrameObserver | undefined;
-    const execution = new ScriptExecution(
-      entry.frame.db,
-      active.document,
-      call.session,
-      call.functionId,
-      call.parameters,
-      (session, reason) => {
-        // Explicit common-child commits publish the shared checkpoint, even if the parent is discarded.
-        // Ordinary close/rollback leaves uncommitted attributes isolated until aggregate save.
-        if (reason === 'commit') {
-          this.sessions.set(sessionKey, structuredClone(session));
-          entry.sessionBaseline = structuredClone(session);
-        }
-      },
-      () => {
-        this.runningProjects.delete(id);
-        this.finishExecution(execution.state.id);
-        this.invalidateListingCache(id);
-      },
-      this.checkLists.get(sessionKey)!.dialog,
-      undefined,
-      undefined,
-      true,
-      this.reportAdapters,
-      preparation,
-      undefined,
-      undefined,
-      undefined,
-      authorize,
-      authorize
-        ? {
-            enter: (frame) => observer?.enter(frame),
-            leave: (frame) => observer?.leave(frame),
+    const assertParent = () => {
+      this.assertAcceptingWork();
+      this.assertRuntimeClient(owner);
+      authorize?.();
+      if (
+        this.aggregateFrames.get(key) !== entry ||
+        entry.expires < Date.now() ||
+        !isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner))
+      )
+        throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+      entry.frame.assertDefinition();
+    };
+    // Keep one cleanup boundary from reservation through every constructor,
+    // observer and asynchronous start. A revocation may dispose the parent
+    // while preparation is returning, before any child has been registered.
+    this.runningProjects.add(id);
+    let reserved = true;
+    const release = () => {
+      if (!reserved) return;
+      reserved = false;
+      this.runningProjects.delete(id);
+    };
+    let execution!: ScriptExecution;
+    let started = false;
+    let prepared = false;
+    try {
+      const call =
+        input.action === 'prompt'
+          ? await addition.preparePrompt(input)
+          : addition.prepareCall(input.button, input.draft);
+      prepared = true;
+      assertParent();
+      const sessionKey = owner + ':' + id;
+      if (this.checkLists.get(sessionKey)?.sessionId !== call.session.id)
+        this.checkLists.set(sessionKey, { sessionId: call.session.id, dialog: new CheckList() });
+      let observer: ExecutionFrameObserver | undefined;
+      execution = new ScriptExecution(
+        entry.frame.db,
+        active.document,
+        call.session,
+        call.functionId,
+        call.parameters,
+        (session, reason) => {
+          // Explicit common-child commits publish the shared checkpoint, even if the parent is discarded.
+          // Ordinary close/rollback leaves uncommitted attributes isolated until aggregate save.
+          if (reason === 'commit') {
+            this.sessions.set(sessionKey, structuredClone(session));
+            entry.sessionBaseline = structuredClone(session);
           }
-        : undefined,
-    );
-    execution.state.aggregateOwner = { functionId, key: structuredClone(input.key) };
-    observer = this.executionFrameObserver(
-      {
+        },
+        () => {
+          release();
+          this.finishExecution(execution.state.id);
+          this.invalidateListingCache(id);
+        },
+        this.checkLists.get(sessionKey)!.dialog,
+        undefined,
+        undefined,
+        true,
+        this.reportAdapters,
+        preparation,
+        undefined,
+        undefined,
+        undefined,
+        authorize,
+        authorize
+          ? {
+              enter: (frame) => observer?.enter(frame),
+              leave: (frame) => observer?.leave(frame),
+            }
+          : undefined,
+      );
+      execution.state.aggregateOwner = { functionId, key: structuredClone(input.key) };
+      observer = this.executionFrameObserver(
+        {
+          project: id,
+          client: owner,
+          executionId: execution.state.id,
+          rootFunctionId: call.functionId,
+          aggregateOwner: { functionId, key: structuredClone(input.key) },
+        },
+        !!authorize,
+      );
+      addition.attach(call.action, execution);
+      entry.expires = Date.now() + 600000;
+      this.scheduleAggregateExpiry(key);
+      this.executions.set(execution.state.id, {
         project: id,
         client: owner,
-        executionId: execution.state.id,
-        rootFunctionId: call.functionId,
-        aggregateOwner: { functionId, key: structuredClone(input.key) },
-      },
-      !!authorize,
-    );
-    addition.attach(call.action, execution);
-    this.runningProjects.add(id);
-    entry.expires = Date.now() + 600000;
-    this.scheduleAggregateExpiry(key);
-    this.executions.set(execution.state.id, {
-      project: id,
-      client: owner,
-      user: call.session.user ? { ...call.session.user } : undefined,
-      requestId: execution.state.id,
-      execution,
-      fingerprint: call.action,
-      authorityRoot: functionId,
-      aggregateOwned: true,
-      active,
-      design,
-    });
-    let first: Promise<ExecutionState>;
-    try {
-      first = execution.start();
+        user: call.session.user ? { ...call.session.user } : undefined,
+        requestId: execution.state.id,
+        execution,
+        fingerprint: call.action,
+        authorityRoot: functionId,
+        aggregateOwned: true,
+        active,
+        design,
+      });
+      const first = execution.start();
+      started = true;
+      await first;
+      assertParent();
+      return addition.state();
     } catch (error) {
-      this.executions.delete(execution.state.id);
-      this.runningProjects.delete(id);
-      this.retireAggregateFrame(key);
+      try {
+        if (execution) {
+          if (started) await execution.cancel('子処理の起動を中止しました。');
+          else addition.detachUnstarted(execution);
+          this.executions.delete(execution.state.id);
+        }
+        if (prepared && this.aggregateFrames.get(key) === entry)
+          await this.retireAggregateFrame(key);
+      } finally {
+        release();
+      }
       throw error;
     }
-    await first;
-    return addition.state();
   }
   writeApplicationAggregate(
     id: string,

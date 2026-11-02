@@ -18,7 +18,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { StorageError, type ProjectStore, type RuntimeUser } from '@xtea/storage';
 import { newProjectPasswordSchema } from '@xtea/model';
-import { createStrongCredential, verifyStrongCredential } from './owner-credentials';
+import {
+  createStrongCredential,
+  verifyStrongCredential,
+  OwnerIdentityCache,
+  sameOwnerRevision,
+  type OwnerRevision,
+} from './owner-credentials';
 import { ProjectUsers, type UserAuthSnapshot } from './project-users';
 import { verifyLegacyCredential } from './legacy-credentials';
 
@@ -495,6 +501,8 @@ const encodeIntent = (intent: DetachedRecoveryIntent) => JSON.stringify(intent);
 type SessionIdentity = Pick<UserAuthSnapshot, 'user' | 'credentialTag' | 'store'>;
 type RuntimeSession = {
   snapshot: SessionIdentity;
+  /** Host-only binding: local owner recovery revokes runtime sessions too. */
+  ownerRevision: OwnerRevision | undefined;
   /** Public freshness label only; never accepted as an authentication token. */
   lifetime: string;
   project: string;
@@ -880,6 +888,7 @@ export class RuntimeHostLock {
 /** Runtime sessions authenticate identities; grants and execution ownership are checked separately. */
 export class RuntimeSessions {
   private readonly users: ProjectUsers;
+  private readonly owner: OwnerIdentityCache;
   private readonly detachedIntents: DetachedIntentStore;
   private readonly sessions = new Map<string, RuntimeSession>();
   private readonly revocations = new Set<Promise<void>>();
@@ -912,6 +921,7 @@ export class RuntimeSessions {
     private readonly now: () => number = Date.now,
   ) {
     this.users = new ProjectUsers(store.root);
+    this.owner = new OwnerIdentityCache(store.root);
     this.detachedIntents = new DetachedIntentStore(store.root);
   }
   /** Owner HTTP startup never waits for the host lock. Runtime admission waits
@@ -1448,6 +1458,16 @@ export class RuntimeSessions {
       this.active--;
     }
   }
+  private sameOwner(revision: OwnerRevision | undefined) {
+    try {
+      const current = this.owner.current();
+      // Internal unconfigured scopes have no owner store. Creation/removal or
+      // corruption of a configured store is never equivalent to that absence.
+      return (!current && !revision) || sameOwnerRevision(current, revision);
+    } catch {
+      return false;
+    }
+  }
   async login(project: string, id: string, password: string): Promise<string | undefined> {
     await this.prepareRecoveryAtStartup();
     if (this.blocked)
@@ -1456,6 +1476,12 @@ export class RuntimeSessions {
     if (!this.runtimeReady)
       throw new RuntimeHostError('利用者ログインは使えません。サーバーを再起動してください。');
     return this.limited(async () => {
+      let ownerRevision: OwnerRevision | undefined;
+      try {
+        ownerRevision = this.owner.current();
+      } catch {
+        return undefined;
+      }
       // A migration failure/concurrent winner is followed only by strong
       // verification. It can never re-enable legacy fallback for an existing row.
       try {
@@ -1498,6 +1524,7 @@ export class RuntimeSessions {
         !same(current, afterDrain) ||
         !afterDrain ||
         !valid(afterDrain.user, this.now()) ||
+        !this.sameOwner(ownerRevision) ||
         !this.store.runtimeLoginAllowed(project, id)
       )
         return undefined;
@@ -1512,6 +1539,7 @@ export class RuntimeSessions {
       do lifetime = randomBytes(16).toString('base64url');
       while ([...this.sessions.values()].some((session) => session.lifetime === lifetime));
       this.sessions.set(key, {
+        ownerRevision,
         lifetime,
         snapshot: {
           user: afterDrain.user,
@@ -1538,6 +1566,7 @@ export class RuntimeSessions {
       now < session.lastSeen ||
       now - session.lastSeen >= idle ||
       now - session.created >= absolute ||
+      !this.sameOwner(session.ownerRevision) ||
       !same(session.snapshot, current) ||
       !current ||
       !valid(current.user, now)
