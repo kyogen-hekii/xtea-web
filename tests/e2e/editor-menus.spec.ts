@@ -41,6 +41,9 @@ test('E05 canonical menu options retain duplicate and blank links, arbitrary slo
     buffer: Buffer.from(JSON.stringify(state.definition)),
   });
   const card = page.locator('.menu-editor-card').first();
+  await expect(page.getByRole('region', { name: 'メニューの編集' })).toContainText(
+    '利用者に許可されたメニューから機能定義を準備します',
+  );
   await expect(card.getByRole('alert').filter({ hasText: 'Index が重複' })).toHaveCount(2);
   const helpWarning = card.getByRole('alert').filter({ hasText: '安全なhttp(s)' });
   await expect(helpWarning).toBeVisible();

@@ -86,6 +86,11 @@ test('ambiguous menu or function IDs cannot manufacture a direct grant', () => {
   expect(directlyLaunchableFunctions(document, { role: 'runtime', menuGrant: 'XMenuA' }).size).toBe(
     0,
   );
+  expect(grantedMenus(document, 'ALL').map((menu) => menu.id)).toEqual(['XMenuB']);
+  expect([...directlyLaunchableFunctions(document, { role: 'runtime', menuGrant: 'ALL' })]).toEqual(
+    ['XB'],
+  );
+  expect([...directlyLaunchableFunctions(document, { role: 'owner' })]).toContain('XUnlisted');
   document.functions.push({ ...document.functions.find((fn) => fn.id === 'XB')! });
   expect(directlyLaunchableFunctions(document, { role: 'runtime', menuGrant: 'XMenuB' }).size).toBe(
     0,

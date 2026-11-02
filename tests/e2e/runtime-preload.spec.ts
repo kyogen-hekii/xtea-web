@@ -52,7 +52,7 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   await expect(preload.getByRole('alert').filter({ hasText: 'MISSING: missing' })).toBeVisible();
   await expect(preload.getByRole('alert').filter({ hasText: 'BAD: failed' })).toBeVisible();
   await expect(preload.getByRole('alert').filter({ hasText: 'FUTURE: unsupported' })).toBeVisible();
-  await expect(preload).toContainText('メニュー権限は未対応');
+  await expect(preload).toContainText('所有者は開発用にすべてのメニュー・機能を利用できます');
   let active = await (await page.request.get(base + '/execute')).json();
   expect(active.session.attributes.PreloadEffect).toBeUndefined();
   expect(

@@ -310,7 +310,7 @@ export function ApplicationRunner({
             {active.preload.skipped ? 'SKIP_PRELOAD' : `${active.preload.prepared.length}件`}
           </summary>
           <p>
-            事前準備では業務処理を実行しません。準備失敗は通常の起動を妨げません。メニュー権限は未対応です。
+            事前準備では業務処理を実行しません。準備失敗は通常の起動を妨げません。所有者は開発用にすべてのメニュー・機能を利用できます。
           </p>
           <p>参照: {active.preload.requested.join(';') || 'なし'}</p>
           {active.preload.prepared.map((item) => (

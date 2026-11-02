@@ -36,6 +36,22 @@ test('selected-menu preparation is read-only, diagnostic, deduplicated and never
   expect('status' in skipped.prepare('ROOT')).toBe(false); // SKIP_PRELOAD is not denial.
 });
 
+test('ALL cannot prepare or diagnose an ambiguous menu even after owner preparation', () => {
+  const { document } = runtimePreloadFixture();
+  document.menus.push(structuredClone(document.menus[0]!));
+  const owner = runtimePreparation(document);
+  expect(owner.summary.requested).toContain('MISSING');
+  const preparation = runtimeUserPreparation(document, {
+    project: 'project-a',
+    user: 'alice',
+    revision: 1,
+    menuGrant: 'ALL',
+  });
+  expect(preparation.summary.requested).toEqual(['CHILD', 'LIST', 'ROOT']);
+  expect(preparation.summary.diagnostics).toEqual([]);
+  expect(preparation).not.toBe(owner);
+});
+
 test('connection-bound preparation refuses a different document and clears on unscoped rebind', () => {
   const { document } = runtimePreloadFixture();
   const db = new DatabaseSync(':memory:');

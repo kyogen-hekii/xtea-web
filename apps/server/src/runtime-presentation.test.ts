@@ -212,12 +212,41 @@ for (const imported of [false, true]) {
   });
 }
 
+test.each([false, true])(
+  'canonical duplicate and empty option links never expand a grant (imported=%s)',
+  (imported) => {
+    const document = documentFixture(imported);
+    const menu = document.menus[0]!;
+    menu.options = [
+      { identity: crypto.randomUUID(), functionId: 'LIST', index: '10', optionName: 'Later' },
+      { identity: crypto.randomUUID(), functionId: '', index: '5', optionName: 'Empty' },
+      { identity: crypto.randomUUID(), functionId: 'LIST', index: '2', optionName: 'First' },
+      { identity: crypto.randomUUID(), functionId: 'MISSING', index: '8' },
+    ];
+    // Deliberately stale legacy projection must not grant PRIVATE.
+    menu.functions = ['PRIVATE'];
+    const before = structuredClone(document);
+    const result = runtimePresentation(
+      document,
+      1,
+      { role: 'runtime', menuGrant: 'VISIBLE' },
+      summary,
+    );
+    expect(result.menus[0]!.options).toEqual([
+      { functionId: 'LIST', optionName: 'First' },
+      { functionId: 'LIST', optionName: 'Later' },
+    ]);
+    expect(result.functions.map((fn) => [fn.id, fn.access])).toEqual([['LIST', 'direct']]);
+    expect(document).toEqual(before); // Stable Editor identities survive projection unchanged.
+  },
+);
+
 test('an unmodified native-imported menu, screen fields and button project without its XML or passwords', () => {
   const xml = `<System Name="Imported" DatabasePassword="native-db-secret" ImageFileFolder="images">
     <SubDB ID="sub" Name="jdbc:test" Password="native-sub-secret"/>
     <Table ID="T" Name="Items"><Field ID="ID" Name="Identifier" Type="CHAR" Size="10"/><Field ID="PIC" Name="Photo" Type="CHAR" Size="80" TypeOptions="IMAGE"/><Key Type="PK" Fields="ID"/></Table>
     <Function ID="OPEN" Name="Browse" Type="XF100" PrimaryTable="T" Size="720;540" Future="function-secret"><Column DataSource="T.ID"/><Column DataSource="T.PIC" FieldOptions="WIDTH(250)"/><Button Position="1" Number="6" Caption="Close" Action="EXIT" Future="button-secret"/></Function>
-    <Menu ID="M" Name="Main" HelpURL="docs/help.html" FunctionsToBeLoaded="OPEN"><Option Index="1" FunctionID="OPEN" OptionName="Go"/></Menu>
+    <Menu ID="M" Name="Main" HelpURL="docs/help.html" FunctionsToBeLoaded="OPEN"><Option Index="10" FunctionID="OPEN" OptionName="Again"/><Option Index="5" FunctionID=""/><Option Index="1" FunctionID="OPEN" OptionName="Go"/></Menu>
   </System>`;
   const { bundle, sources } = importLegacyFiles({
     name: 'native',
@@ -227,6 +256,8 @@ test('an unmodified native-imported menu, screen fields and button project witho
     bundle,
     Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
   ).documents[0]!;
+  const nativeOptions = structuredClone(document.menus[0]!.options);
+  expect(new Set(nativeOptions!.map((option) => option.sourceNodeId)).size).toBe(3);
   const projection = runtimePresentation(
     document,
     3,
@@ -241,8 +272,13 @@ test('an unmodified native-imported menu, screen fields and button project witho
   expect(projection.menus[0]).toMatchObject({
     id: 'M',
     help: { kind: 'project' },
-    options: [{ functionId: 'OPEN', optionName: 'Go' }],
+    options: [
+      { functionId: 'OPEN', optionName: 'Go' },
+      { functionId: 'OPEN', optionName: 'Again' },
+    ],
   });
+  expect(document.menus[0]!.options).toEqual(nativeOptions);
+  expect(projection.functions.map((fn) => fn.id)).toEqual(['OPEN']);
   expect(projection.functions[0]).toMatchObject({
     id: 'OPEN',
     attributes: { Size: '720;540' },
@@ -309,6 +345,7 @@ test('exact grant tokens and unsafe image folders never broaden presentation', (
   expect(JSON.stringify(project('VISIBLE'))).not.toContain('C:/private');
   document.menus.push({ ...document.menus[0]!, name: 'Ambiguous' });
   expect(project('VISIBLE').menus).toEqual([]);
+  expect(project('ALL').menus.map((menu) => menu.id)).toEqual(['HIDDEN']);
 });
 
 test('an ambiguous credential alias is refused before selecting the first reference', () => {

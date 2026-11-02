@@ -83,7 +83,7 @@ export function MenuEditor({
         SKIP_PRELOAD（Web定義の事前準備を省略）
       </label>
       <p className="muted">
-        適用した文書の全メニューから機能定義を準備します。業務スクリプト・データ更新は実行しません。認証・メニュー権限は未対応です。
+        適用した文書のうち、利用者に許可されたメニューから機能定義を準備します。所有者は全メニューが対象です。業務スクリプト・データ更新は実行しません。利用可能メニューは所有者が利用者管理で設定します。
       </p>
       <button
         className="button secondary small"

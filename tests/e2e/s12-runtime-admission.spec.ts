@@ -2099,6 +2099,192 @@ test('runtime IMAGE and help use only live scoped endpoints', async ({
   }
 });
 
+test('E05 Editor menu identities bind grants across draft, apply, rename and deletion', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const f = executionFixture('E05GrantBridge');
+  f.root.scripts[0]!.text = "instance.returnMap.put('USER', session.getUserID());";
+  f.child.scripts[0]!.text = "instance.returnMap.put('USER', session.getUserID());";
+  const identities = [randomUUID(), randomUUID(), randomUUID()];
+  f.document.menus = [
+    {
+      id: 'MAIN',
+      name: 'Original menu',
+      // Canonical options, not this stale legacy projection, confer authority.
+      functions: [f.child.id],
+      helpUrl: 'https://example.org/original',
+      attributes: { FunctionsToBeLoaded: f.root.id },
+      options: [
+        { identity: identities[0], index: '2', functionId: f.root.id, optionName: 'First alias' },
+        { identity: identities[1], index: '5', functionId: '', optionName: 'Empty option' },
+        { identity: identities[2], index: '10', functionId: f.root.id, optionName: 'Other alias' },
+      ],
+    },
+    {
+      id: 'OTHER',
+      name: 'Other menu',
+      functions: [f.child.id],
+      helpUrl: 'https://example.org/other',
+      attributes: { FunctionsToBeLoaded: f.child.id },
+    },
+  ];
+  const project = await provision(page, f.definition, f.document, 'E05 grant bridge', [
+    { id: 'alice', menuGrant: 'MAIN' },
+    { id: 'bob', menuGrant: 'OTHER' },
+  ]);
+  const alice = await runtime(browser, baseURL!, project.id);
+  const bob = await runtime(browser, baseURL!, project.id, 'bob');
+  const user = await alice.context.newPage();
+  const read = async (account = alice) => {
+    const response = await account.context.request.get(project.base + '/execute/presentation', {
+      headers: account.headers,
+    });
+    expect(response.status(), await response.text()).toBe(200);
+    return response.json();
+  };
+  const save = async () => {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(project.base + '/application') &&
+        response.request().method() === 'PUT',
+    );
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    const response = await saved;
+    expect(response.status(), await response.text()).toBe(200);
+    return response.json();
+  };
+  const apply = async (revision: number) => {
+    const response = await page.request.post(project.base + '/application/apply', {
+      data: { revision, documentId: f.document.id },
+    });
+    expect(response.status(), await response.text()).toBe(200);
+  };
+  try {
+    const before = committedRows(project.id, f.document.id, [f.table.id], e2eDataRoot());
+    await user.addInitScript((tab) => sessionStorage.setItem('xtea-runtime-tab', tab), alice.tab);
+    // An owner Editor URL is not a preview escape hatch for this principal.
+    await user.goto(`/#/projects/${project.id}/editor`);
+    await expect(user.locator('.menu-editor-card')).toHaveCount(0);
+    const buttons = user.locator('.runner-layout .function-browser > button');
+    await expect(buttons).toHaveCount(2); // Blank reference preserved in Editor, never launchable.
+    await expect(buttons.nth(0)).toContainText('First alias');
+    await expect(buttons.nth(1)).toContainText('Other alias');
+    for (const alias of ['First alias', 'Other alias']) {
+      const started = user.waitForResponse((response) =>
+        response.url().endsWith('/' + f.root.id + '/start'),
+      );
+      await user.getByRole('button', { name: new RegExp(alias) }).click();
+      const response = await started;
+      expect(response.status(), await response.text()).toBe(200);
+      expect((await response.json()).result.USER).toBe('alice');
+      await expect(buttons.nth(0)).toBeEnabled();
+    }
+    await page.goto(`/#/projects/${project.id}/editor`);
+    const card = page.locator('.menu-editor-card').first();
+    await expect(card.getByLabel('MAIN オプション 2 機能 ID')).toHaveValue('');
+    await card.getByLabel('MAIN メニュー名').fill('Edited menu');
+    await card.getByLabel('MAIN オプション 1 機能 ID').fill(f.child.id);
+    await card.getByLabel('MAIN オプション 3 記述').fill('Edited alias');
+    await card.getByLabel('MAIN FunctionsToBeLoaded').fill(f.child.id);
+    await card.getByLabel('MAIN ヘルプURL').fill('https://example.org/edited');
+    const saved = await save();
+    const menu = saved.definition.documents[0].menus[0];
+    expect(menu.options.map((option: { identity: string }) => option.identity)).toEqual(identities);
+    expect(menu.options.map((option: { functionId: string }) => option.functionId)).toEqual([
+      f.child.id,
+      '',
+      f.root.id,
+    ]);
+    const draftView = await read();
+    expect(draftView.revision).toBe(1);
+    expect(draftView.menus[0].name).toBe('Original menu');
+    expect(draftView.preload.requested).toEqual([f.root.id]);
+    await apply(saved.revision);
+    const edited = await read();
+    expect(edited.revision).toBe(saved.revision);
+    expect(edited.menus[0]).toMatchObject({
+      id: 'MAIN',
+      name: 'Edited menu',
+      help: { kind: 'external', url: 'https://example.org/edited' },
+      options: [
+        { functionId: f.child.id, optionName: 'First alias' },
+        { functionId: f.root.id, optionName: 'Edited alias' },
+      ],
+    });
+    expect(edited.preload.requested).toEqual([f.child.id]);
+    await reloadSettled(user);
+    await expect(user.getByRole('combobox', { name: '実行メニュー' })).toHaveText('Edited menu');
+    await expect(buttons.nth(1)).toContainText('Edited alias');
+    // Renaming a definition is not a grant migration, even with an unchanged
+    // option identity, prior successful launch and a cached prepared plan.
+    await card.getByLabel('MAIN メニューID').fill('RENAMED');
+    const renamed = await save();
+    expect((await read()).menus[0].id).toBe('MAIN');
+    await apply(renamed.revision);
+    const lost = await read();
+    expect(lost.menus).toEqual([]);
+    expect(lost.functions).toEqual([]);
+    expect(lost.preload.requested).toEqual([]);
+    for (const menuId of ['MAIN', 'RENAMED']) {
+      const help = await alice.context.request.get(
+        project.base + '/execute/presentation/help?menu=' + menuId,
+        { headers: alice.headers },
+      );
+      expect(help.status()).toBe(404);
+    }
+    const denied = await alice.context.request.post(
+      project.base + '/execute/' + f.root.id + '/start',
+      {
+        headers: alice.headers,
+        data: { requestId: randomUUID(), definitionRevision: renamed.revision, parameters: {} },
+      },
+    );
+    expect(denied.status()).toBe(403);
+    await reloadSettled(user);
+    await expect(user.getByText('利用可能な機能はありません')).toBeVisible();
+    await expect(buttons).toHaveCount(0);
+    // Deletion has the same exact-ID semantics for another still-valid session.
+    expect((await read(bob)).menus[0].id).toBe('OTHER');
+    await page
+      .locator('.menu-editor-card')
+      .last()
+      .getByRole('button', { name: 'このメニューを削除' })
+      .click();
+    const deleted = await save();
+    expect((await read(bob)).menus[0].id).toBe('OTHER');
+    await apply(deleted.revision);
+    const bobAfter = await read(bob);
+    expect(bobAfter.menus).toEqual([]);
+    expect(bobAfter.functions).toEqual([]);
+    expect(bobAfter.preload.requested).toEqual([]);
+    expect(
+      (
+        await bob.context.request.get(project.base + '/execute/presentation/help?menu=OTHER', {
+          headers: bob.headers,
+        })
+      ).status(),
+    ).toBe(404);
+    expect(
+      (
+        await bob.context.request.post(project.base + '/execute/' + f.child.id + '/start', {
+          headers: bob.headers,
+          data: { requestId: randomUUID(), definitionRevision: deleted.revision, parameters: {} },
+        })
+      ).status(),
+    ).toBe(403);
+    const accounts = await (await page.request.get(project.base + '/users')).json();
+    expect(accounts.users.map((account: { menuGrant: string }) => account.menuGrant)).toEqual([
+      'MAIN',
+      'OTHER',
+    ]);
+    expect(committedRows(project.id, f.document.id, [f.table.id], e2eDataRoot())).toEqual(before);
+  } finally {
+    await close([alice.context, bob.context]);
+  }
+});
+
 test('runtime grants bind read-only preload to the selected menus and keep SKIP_PRELOAD scoped', async ({
   page,
   browser,

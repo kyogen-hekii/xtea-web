@@ -7,13 +7,13 @@ import { menuGrantSchema } from './project-users';
 export function grantedMenus(document: ModelDocument, grant: unknown): ModelMenu[] {
   const parsed = menuGrantSchema.safeParse(grant);
   if (!parsed.success || !parsed.data) return [];
-  if (parsed.data === 'ALL') return [...document.menus];
+  const all = parsed.data === 'ALL';
   const tokens = new Set(parsed.data.split(','));
   const counts = new Map<string, number>();
   for (const menu of document.menus) counts.set(menu.id, (counts.get(menu.id) ?? 0) + 1);
   // Duplicate definition IDs cannot select an arbitrary menu; duplicate grant
   // tokens are harmless. Unknown tokens have no effect on known ones.
-  return document.menus.filter((menu) => tokens.has(menu.id) && counts.get(menu.id) === 1);
+  return document.menus.filter((menu) => (all || tokens.has(menu.id)) && counts.get(menu.id) === 1);
 }
 
 /** Only menu options, not preload references, confer direct runtime authority. */
