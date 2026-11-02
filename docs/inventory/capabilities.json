@@ -984,7 +984,7 @@
       "status": "implemented",
       "workPackage": "P02",
       "acceptance": "メニュー項目・表示順・表題・ヘルプを登録する",
-      "remaining": "原版Editor/DriverのGUI・Windows/Mac比較は未検証。設定済みの旧UserTableからの利用者grant取得はS12 CP3（資格情報SQL・出力保護）で扱う（E05の条件ではない、独立レビュー判断）。ALLでの重複メニューID拒否はWeb側の安全強化で、原版の挙動とは主張しない。証拠: docs/review/reports/E05-4e057915.md。",
+      "remaining": "原版Editor/DriverのGUI・Windows/Mac比較は未検証。設定済みの旧UserTableからの利用者grant取得はS12 CP3で実装済み（1102b、docs/review/reports/S12-54021d8a.md）。ALLでの重複メニューID拒否はWeb側の安全強化で、原版の挙動とは主張しない。証拠: docs/review/reports/E05-4e057915.md。",
       "sources": ["driver/help/Menu.HTML"],
       "implementationEvidence": [
         "apps/web/src/MenuEditor.tsx",
@@ -1266,7 +1266,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "不変IDを守りながら検索置換し該当箇所へ移動する",
-      "remaining": "条件3: native script方言の完全grammar・E18 SQL parse-only互換adapter待ち。E04/E11投影とWeb重複項目identityの条件1/2/4/5は統合済み。原版GUI/Mac比較は未検証。identityのみで保守概要に変更が混入する非阻害RV-03は追跡。docs/review/reports/E14-38fa21cc.md参照。",
+      "remaining": "条件3: native script方言の完全grammar待ち。E18の共通parse-only SQL adapter（1102bで実装、CREATE TABLE）は利用できるが、条件3に必要な述語・式の文法は未対応（docs/tasks/E18.md）。E04/E11投影とWeb重複項目identityの条件1/2/4/5は統合済み。原版GUI/Mac比較は未検証。identityのみで保守概要に変更が混入する非阻害RV-03は追跡。docs/review/reports/E14-38fa21cc.md参照。",
       "sources": ["driver/help/MainMenu.HTML"],
       "implementationEvidence": [
         "apps/web/src/DefinitionEditor.tsx",
@@ -1366,16 +1366,31 @@
       "id": "E18",
       "area": "Editor",
       "title": "SQLコンソール・SQL定義インポート",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P02",
       "acceptance": "問い合わせ結果・更新件数を示しDDLから表定義を作る",
-      "remaining": "コンソールと型変換（open）。更新系SQLの権限境界はD1（2026-10-28決定、docs/milestones/m1-decisions.md）に従い、S12の所有者・認証の実装を使う。",
+      "remaining": "Webとの意図的な差: スキーマ変更SQL（副キーのDROP CONSTRAINTを含む）は拒否し、O02の適用へ案内する。SQLは別プロセスで5秒の実行予算を持つ。外部DBはM1後（D2）。原版Editor（DialogSQL/DialogCreateTableのソースは手元にない）とのGUI・Mac比較は未検証。証拠: docs/review/reports/E18-71f812da.md。",
       "sources": ["driver/help/MainMenu.HTML"],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/sql-console.ts",
+        "packages/storage/src/sql-console-process.ts",
+        "packages/storage/src/sql-console-statement.ts",
+        "packages/model/src/sql-ddl.ts",
+        "apps/web/src/SQLTools.tsx",
+        "docs/tasks/E18.md",
+        "docs/review/reports/E18-71f812da.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/sql-console.test.ts",
+          "packages/storage/src/sql-console-process.test.ts",
+          "packages/storage/src/sql-console-outcomes.test.ts",
+          "packages/model/src/sql-ddl.test.ts",
+          "apps/server/src/sql-console.test.ts",
+          "tests/e2e/sql-console.spec.ts"
+        ],
+        "note": "全条件を統合・独立レビュー済み。full gate .scratch/gate/f9cbcbdb35e6.json（e2eの1件で停止。テスト修正e3c3c51e後に未実行の全ケースを対象実行で確認、報告書参照）。原版比較・Macは未検証。"
       },
       "compatibility": "unverified"
     },
@@ -1903,7 +1918,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
-      "remaining": "C1.12/13: S03 native BYTEA/BINARY/BLOB field objects, I02 native definition/type-field round-trip and R14 binary editing/view integration remain implementation work. C1.14: S27 ZIP-provider/HTTP access follows D5(a) and waits on the S27 implementation. C1.1: read-only SQLite sub-DB candidates are integrated with a browser case (I04: docs/review/reports/I04-31a22507.md); external DB servers are after M1 (D2) (docs/milestones/m1-decisions.md). S19 workspace file C1-C6 are integrated. All available XF390 control/prompt criteria and hidden function-key/batch-key corrections remain integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R14-8b43aa7d.md; docs/tasks/S19-dependency-reconciliation.md.",
+      "remaining": "C1.12/13: S03 native BYTEA/BINARY/BLOB field objects, R14 binary editing/view integration remain implementation work (the I02 definition/type-field round trip is implemented, batch 1102b, docs/review/reports/I02-288e7ba5.md). C1.14: S27 ZIP-provider/HTTP access follows D5(a) and waits on the S27 implementation. C1.1: read-only SQLite sub-DB candidates are integrated with a browser case (I04: docs/review/reports/I04-31a22507.md); external DB servers are after M1 (D2) (docs/milestones/m1-decisions.md). S19 workspace file C1-C6 are integrated. All available XF390 control/prompt criteria and hidden function-key/batch-key corrections remain integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R14-8b43aa7d.md; docs/tasks/S19-dependency-reconciliation.md.",
       "sources": ["driver/help/Function200.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/model/src/record-controls.ts",
@@ -2561,7 +2576,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "定義したボタンと無効指定を全画面型で適用する",
-      "remaining": "Remaining: R21 native ADD_SELECTED: after M1 (X1, docs/milestones/m1-decisions.md); S26 active-help viewer/relative-link/host-file access follows D5(a) (decided 2026-10-28, docs/milestones/m1-decisions.md) and waits on the S26 allowlist implementation. XF390 headless-control audit, active dialog keyboard/focus, caller restoration and disabled enforcement integrated; XF290/OUTPUT/help-download evidence retained. Original keyboard/GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R31-58ffc7d6.md.",
+      "remaining": "Remaining: R21 native ADD_SELECTED: after M1 (X1, docs/milestones/m1-decisions.md); S26 active-help viewer/relative-link/host-file access follows D5(a) (decided 2026-10-28, docs/milestones/m1-decisions.md); the S26 owner allowlist is implemented (batch 1102b, docs/review/reports/S26-9bd469b9.md), so this part is open and selectable. XF390 headless-control audit, active dialog keyboard/focus, caller restoration and disabled enforcement integrated; XF290/OUTPUT/help-download evidence retained. Original keyboard/GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R31-58ffc7d6.md.",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML",
@@ -2728,7 +2743,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "Native BYTEA/BINARY/BLOB physical storage, typed carriers, current/old values, conversions, byte-safe keys, migration/backup and the XF100/XF110/XF200/XF300/XF310/XF290/XF390 consumers are integrated (1027b1). Remaining: U17 numeric provenance (U17 engineering open; the integer-array -0 case follows D4(a), decided 2026-10-28: keep -0); I02 definition round-trip; xeadServer.Relation and vendor JDBC object classes; native desktop editor; criteria 3-5 are open-ended and must be rewritten as enumerated cases in docs/tasks/S03.md before the next dispatch. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-abfbd27c.md; docs/review/reports/S03-609e9959.md; docs/tasks/S19-dependency-reconciliation.md.",
+      "remaining": "Native BYTEA/BINARY/BLOB physical storage, typed carriers, current/old values, conversions, byte-safe keys, migration/backup and the XF100/XF110/XF200/XF300/XF310/XF290/XF390 consumers are integrated (1027b1). Remaining: U17 numeric provenance (U17 engineering open; the integer-array -0 case follows D4(a), decided 2026-10-28: keep -0); I02 definition round-trip is implemented (batch 1102b, docs/review/reports/I02-288e7ba5.md); xeadServer.Relation and vendor JDBC object classes; native desktop editor; criteria 3-5 are open-ended and must be rewritten as enumerated cases in docs/tasks/S03.md before the next dispatch. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-abfbd27c.md; docs/review/reports/S03-609e9959.md; docs/tasks/S19-dependency-reconciliation.md.",
       "sources": ["driver/help/Table.HTML"],
       "implementationEvidence": [
         "docs/review/reports/S03-abfbd27c.md",
@@ -3127,7 +3142,7 @@
       "status": "partial",
       "workPackage": "P09",
       "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
-      "remaining": "Checkpoints integrated: CP1A-CP1C (docs/review/reports/S12-87223c99.md; owner CLI, sessions, default deny, same-origin proof), the opt-in development login skip (S12-dcd36cd1.md) CP2A (S12-591008a6.md; owner-managed project users, restricted runtime-user login with strict validity and configured controls, next-request revocation, trusted identity in scripts and R26 history), CP2B (S12-42e0327c.md; applied menu grants, scoped preparation, one function-route decision, delegation), CP2C1 (S12-c809e2ab.md; runtime-safe presentation, scoped IMAGE/help), CP2C2a (S12-d6e46216.md; revocation barriers, commit guards, closed route policy) and CP2C2b (S12-4144af7b.md; runtime-user admission with the granted-only shell and enforced route allowlist, registry-backed detached-start recovery, one proven runtime host per data root). S12 cases: 43 done, 20 open, 2 blocked (C2.11 settled by R26/E05 in batch 1102a). Open (checkpoint, continuing): the remaining S12 cases in docs/tasks/S12.md; non-retained runtime prompts stay disabled; CP3 legacy UserTable credential guard and migration, including menu grants read from a configured legacy UserTable (moved from E05); CP4 remote transport (loopback default, TLS for remote). These follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md) with the coordinator readings in docs/tasks/S12.md. Blocked: Mac operation, original comparison (X3). Original GUI/Mac comparison unverified.",
+      "remaining": "Checkpoints integrated: CP1A-CP1C, the development login skip, CP2A, CP2B, CP2C1, CP2C2a, CP2C2b (reports S12-87223c99, S12-dcd36cd1, S12-591008a6, S12-42e0327c, S12-c809e2ab, S12-d6e46216, S12-4144af7b), and in batch 1102b CP3 legacy credentials with UserTable grants, C1.4/C1.10/C4.2/C4.3/C4.5 and CP4 remote transport (docs/review/reports/S12-54021d8a.md). S12 cases: 62 done, 0 open, 3 blocked. Open: restored non-retained runtime prompts stay disabled for runtime users (documented CP2C2b limitation, not yet a numbered case; needs a runtime-scoped frame-bound route). Blocked: C4.14-P1 traffic between two physical machines (needs a second client machine), C5.3 original comparison (X3), C5.4 Mac operation. Recorded difference: the 10,000-round legacy cap refuses settings the original accepts; those accounts need an owner reset. Follows D1 (decided 2026-10-28, docs/milestones/m1-decisions.md).",
       "sources": ["driver/help/System.HTML", "driver/help/Menu.HTML", "driver/help/Session.HTML"],
       "implementationEvidence": [
         "docs/review/reports/S12-4144af7b.md",
@@ -3141,7 +3156,13 @@
         "docs/tasks/S12.md",
         "packages/storage/src/application-session.ts",
         "packages/storage/src/application-script-environment.ts",
-        "packages/storage/src/application-fixed-where.ts"
+        "packages/storage/src/application-fixed-where.ts",
+        "apps/server/src/legacy-credentials.ts",
+        "apps/server/src/transport.ts",
+        "packages/storage/src/connection-sql-policy.ts",
+        "packages/storage/src/application-reference-table.ts",
+        "packages/storage/src/legacy-runtime-account.ts",
+        "docs/review/reports/S12-54021d8a.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3154,7 +3175,16 @@
           "apps/server/src/runtime-session-recovery.test.ts",
           "apps/server/src/runtime-host-lock.test.ts",
           "tests/e2e/runtime-user.spec.ts",
-          "tests/e2e/s12-runtime-admission.spec.ts"
+          "tests/e2e/s12-runtime-admission.spec.ts",
+          "apps/server/src/legacy-credentials.test.ts",
+          "apps/server/src/legacy-auth.test.ts",
+          "apps/server/src/legacy-auth-compat.test.ts",
+          "apps/server/src/auth-evidence.test.ts",
+          "apps/server/src/transport.test.ts",
+          "packages/storage/src/connection-sql-policy.test.ts",
+          "tests/e2e/legacy-auth.spec.ts",
+          "tests/e2e/legacy-auth-runtime-reads.spec.ts",
+          "tests/e2e/transport.spec.ts"
         ],
         "note": "Owner authentication, project users, menu grants and runtime-user admission are tested on Windows. No credential migration (CP3), remote transport (CP4), Mac operation or original comparison."
       },
@@ -3431,7 +3461,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "型・桁・候補・プロンプト付き項目を要求する",
-      "remaining": "Criterion 4 file/directory chooser: host-path access follows D5(a) (decided 2026-10-28, docs/milestones/m1-decisions.md) (default deny, owner allowlist) and waits on the S26 allowlist and a shared chooser adapter; I07 assets do not authorize filesystem selection. All available XF390 typed-input, nested-prompt, independent bindings, restore/replay, cancel/error and checkpoint criteria integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/S23-9e0f4b74.md.",
+      "remaining": "Criterion 4 file/directory chooser: host-path access follows D5(a) (decided 2026-10-28, docs/milestones/m1-decisions.md) (default deny, owner allowlist) uses the S26 owner allowlist (implemented in batch 1102b, docs/review/reports/S26-9bd469b9.md) and still needs a shared chooser adapter (open, selectable); I07 assets do not authorize filesystem selection. All available XF390 typed-input, nested-prompt, independent bindings, restore/replay, cancel/error and checkpoint criteria integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/S23-9e0f4b74.md.",
       "sources": ["driver/help/Session.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-script-dialogs.ts",
@@ -3553,16 +3583,36 @@
       "id": "S26",
       "area": "スクリプト・共通API",
       "title": "外部プログラム・閲覧・編集・メール",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P12",
       "acceptance": "共通アダプター経由で外部処理を実行し結果を返す",
-      "remaining": "executeProgram・browse/edit・sendMail（open）。許可方式はD5(a)（2026-10-28決定、docs/milestones/m1-decisions.md）: 既定で拒否し、所有者がプロジェクトごとに許可リストを設定する。所有者の扱いはS12の実装待ち。",
+      "remaining": "Web上の意味として記録: browseFile/editFileは利用者のブラウザへ届け、OSでの起動はこのPC（ループバック）からの要求に限る。許可リストはD5(a)（所有者のみ、既定で拒否）。原版Driverとの比較とMac実行は未検証。証拠: docs/review/reports/S26-9bd469b9.md。",
       "sources": ["driver/help/Session.HTML"],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/host-access.ts",
+        "packages/storage/src/host-mail.ts",
+        "packages/storage/src/host-java-charset.ts",
+        "packages/storage/src/host-feedback.ts",
+        "apps/server/src/host-access.ts",
+        "apps/web/src/HostAccess.tsx",
+        "apps/web/src/HostFeedback.tsx",
+        "docs/tasks/S26.md",
+        "docs/review/reports/S26-9bd469b9.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/host-access.test.ts",
+          "packages/storage/src/host-mail-charset.test.ts",
+          "packages/storage/src/host-feedback.test.ts",
+          "apps/server/src/host-access.test.ts",
+          "apps/server/src/host-feedback.test.ts",
+          "apps/web/src/HostFeedback.test.tsx",
+          "tests/e2e/host-access.spec.ts",
+          "tests/e2e/host-feedback.spec.ts",
+          "tests/e2e/host-live-feedback.spec.ts"
+        ],
+        "note": "全条件を統合・独立レビュー済み。full gate .scratch/gate/f9cbcbdb35e6.json（e2eの1件で停止。テスト修正e3c3c51e後に未実行の全ケースを対象実行で確認、報告書参照）。原版比較・Macは未検証。"
       },
       "compatibility": "unverified"
     },
@@ -3573,7 +3623,7 @@
       "status": "none",
       "workPackage": "P12",
       "acceptance": "文字コード指定の要求を送り失敗を通知する",
-      "remaining": "requestWebService・HttpRequest（open）。接続先の許可はD5(a)（2026-10-28決定、docs/milestones/m1-decisions.md）: 既定で拒否し、所有者が許可リストを設定する。所有者の扱いはS12の実装待ち。",
+      "remaining": "requestWebService・HttpRequest（open）。接続先の許可はD5(a)（2026-10-28決定、docs/milestones/m1-decisions.md）: 既定で拒否し、所有者が許可リストを設定する。所有者の扱いはS12で実装済み。S26の許可リスト（1102bで実装、docs/review/reports/S26-9bd469b9.md）に接続先の種類を足して使う（open、選定可能）。",
       "sources": ["driver/help/Session.HTML"],
       "implementationEvidence": [],
       "verification": {
@@ -3667,21 +3717,36 @@
       "id": "I02",
       "area": "入出力・連携",
       "title": "旧形式へのエクスポートと往復",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P01",
       "acceptance": "編集後の全要素を出力して旧版で読み意味を比較する",
-      "remaining": "シリアライザと全要素の往復検証（open）。旧版Modelerで読めるかの確認は、X2がないため未検証のまま（docs/milestones/m1-decisions.md）。",
+      "remaining": "旧版Modelerで出力を読めるかの確認はX2（配布物がない）、原版ツールでの意味比較はX3（M1後）で未検証（docs/milestones/m1-decisions.md）。原版の読取側が読めない状態は書出し前に拒否する（読取契約57件、docs/tasks/I02.md）。証拠: docs/review/reports/I02-288e7ba5.md。",
       "sources": [
         "driver/help/Index.html",
         "driver/help/MainMenu.HTML",
         "modeler/help/XeadFileFormat.pdf",
         "driver/help/XeafFileFormat.pdf"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/legacy-import/src/project-export.ts",
+        "packages/legacy-import/src/native-reader-export.ts",
+        "packages/legacy-import/src/native-export.ts",
+        "packages/legacy-import/src/function-export.ts",
+        "docs/tasks/I02.md",
+        "docs/review/reports/I02-288e7ba5.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/legacy-import/src/project-export.test.ts",
+          "packages/legacy-import/src/project-export-review.test.ts",
+          "packages/legacy-import/src/native-reader-export.test.ts",
+          "packages/legacy-import/src/native-reader-ui.test.ts",
+          "packages/legacy-import/src/model-relations.test.ts",
+          "apps/server/src/legacy-export.test.ts",
+          "tests/e2e/legacy-export.spec.ts"
+        ],
+        "note": "C1–C7を統合・独立レビュー済み。full gate .scratch/gate/f9cbcbdb35e6.json（e2eの1件で停止。テスト修正e3c3c51e後に未実行の全ケースを対象実行で確認、報告書参照）。C8（X2）・C9（X3）は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -3888,7 +3953,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
-      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来、S03のnativeバイナリadapter、I04（読取専用SQLite副DB）、S12（D1決定済み・未実装）、R02、native grammar-SQLは実装待ち。外部DBはM1後（D2）。RangeKeyはD3(a)、S23/S26のhost権限とS27はD5(a)、O02のschema ownershipはD7(a)で決定済み（2026-10-28）で、実装待ち。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
+      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来、S03のnativeバイナリadapter、native grammar-SQLは実装待ち。I04（1102a）とR02は実装済み。S12は残り1件（復元した非保持のruntime prompt）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27は実装待ち、O02のschema ownershipはD7(a)で決定済み（2026-10-28）で、実装待ち。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
