@@ -30,9 +30,11 @@ const wire = (value: SQLInputValue | SQLOutputValue | undefined): string | null 
 const affinity = (type: string) =>
   ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type)
     ? 'INTEGER'
-    : type.includes('BIT DATA') || nativeBinaryType(type)
-      ? 'BLOB'
-      : 'TEXT';
+    : ['DOUBLE', 'REAL'].includes(type)
+      ? 'REAL'
+      : type.includes('BIT DATA') || nativeBinaryType(type)
+        ? 'BLOB'
+        : 'TEXT';
 const literal = (value: SQLInputValue) =>
   value === null
     ? 'NULL'

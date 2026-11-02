@@ -7,6 +7,14 @@ import {
 } from './workspace-files';
 import { claimExecutionRequest } from './execution-requests';
 import {
+  consoleDatabases,
+  prepareConsoleModules,
+  prepareConsoleSQL,
+  type ConsoleDatabase,
+} from './sql-console';
+import { ConsoleProcessError, runConsoleProcess, type ConsoleModule } from './sql-console-process';
+import type { ConsoleResult } from './sql-console-statement';
+import {
   existsSync,
   mkdirSync,
   readFileSync,
@@ -1095,6 +1103,113 @@ export class ProjectStore {
       saveApplication(db, initial, revision, definition),
     );
   }
+  consoleDatabases(id: string) {
+    return this.withApplication(id, (db) => consoleDatabases(db), false, false);
+  }
+  private readonly consoleJobs = new Map<
+    string,
+    { controller: AbortController; owner?: string; work: Promise<unknown> }
+  >();
+  private consoleWork<T>(
+    id: string,
+    action: (signal: AbortSignal) => Promise<T>,
+    owner?: string,
+  ): Promise<T> {
+    this.assertAcceptingWork();
+    if (owner && this.revokedAuthSessions.has(owner))
+      throw new StorageError('認証セッションが終了しました。', 401);
+    if (this.consoleJobs.size >= 2)
+      throw new StorageError('SQLコンソールは同時に2件までです。', 409);
+    const controller = new AbortController();
+    const pending = action(controller.signal); // Existing project-idle checks run before reserving.
+    this.runningProjects.add(id);
+    const work = pending.finally(() => {
+      this.consoleJobs.delete(id);
+      this.runningProjects.delete(id);
+    });
+    this.consoleJobs.set(id, { controller, owner, work });
+    return work;
+  }
+  consoleModules(
+    id: string,
+    selected: ConsoleDatabase,
+    options: { owner?: string; authorize?: () => boolean; signal?: AbortSignal } = {},
+  ) {
+    return this.consoleWork(
+      id,
+      (signal) => {
+        const job = this.withApplication(
+          id,
+          (db, initial) => prepareConsoleModules(db, initial, this.directory(id), selected),
+          false,
+          false,
+        );
+        return runConsoleProcess(job, {
+          authorize: options.authorize,
+          signal: options.signal ? AbortSignal.any([signal, options.signal]) : signal,
+        }) as Promise<ConsoleModule[]>;
+      },
+      options.owner,
+    );
+  }
+  consoleSQL(
+    id: string,
+    selected: ConsoleDatabase,
+    sql: string,
+    confirmed: boolean,
+    options: { owner?: string; authorize?: () => boolean; signal?: AbortSignal } = {},
+  ) {
+    return this.consoleWork(
+      id,
+      (signal) => {
+        const job = this.withApplication(
+          id,
+          (db) => prepareConsoleSQL(db, this.directory(id), selected, sql, confirmed),
+          false,
+          false,
+        );
+        // The parent connection is closed before any child can mutate data.
+        return (
+          runConsoleProcess(job, {
+            authorize: options.authorize,
+            signal: options.signal ? AbortSignal.any([signal, options.signal]) : signal,
+          }) as Promise<ConsoleResult>
+        ).then(
+          (result) => {
+            if (result.updateCount !== null) {
+              this.invalidateListingCache(id);
+              try {
+                this.closeAggregateFrames(id);
+              } catch {
+                throw new ConsoleProcessError(
+                  'SQLの更新は確定しましたが、保持中の画面を正常に終了できませんでした。再実行せずデータを確認してください。',
+                  503,
+                  'committed',
+                );
+              }
+            }
+            return result;
+          },
+          (error: unknown) => {
+            if (error instanceof ConsoleProcessError && error.outcome !== 'rolled-back') {
+              // A lost post-COMMIT reply cannot leave a five-minute listing or
+              // an editable aggregate based on the old data. Retire before
+              // consoleWork releases the project's execution reservation.
+              this.invalidateListingCache(id);
+              try {
+                this.closeAggregateFrames(id);
+              } catch {
+                // Retirement already evicted every frame and recorded cleanup
+                // failures. Preserve the truthful commit-uncertain diagnostic.
+              }
+            }
+            throw error;
+          },
+        );
+      },
+      options.owner,
+    );
+  }
   planApplication(id: string, documentId: string) {
     return this.withApplication(id, (db, initial) =>
       transaction(db, () => {
@@ -1592,6 +1707,9 @@ export class ProjectStore {
     // Install the barrier before the first await, including for already-admitted
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
+    const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
+    for (const job of consoles) job.controller.abort();
+    const consoleDrain = Promise.allSettled(consoles.map((job) => job.work));
     const limitReached = this.revokedAuthSessions.size > 50000;
     const prefix = `xtea-auth:${sessionKey}:`;
     const owned = [...this.executions.entries()].filter(([, entry]) =>
@@ -1601,12 +1719,15 @@ export class ProjectStore {
     const frames = [...this.aggregateFrames].filter(([, entry]) => entry.client.startsWith(prefix));
     for (const [, entry] of frames) projects.add(entry.project);
     try {
-      await this.drainOwners(
-        owned.map(([, entry]) => entry.execution),
-        frames.map(([key]) => key),
-        '認証セッションが終了したため処理を中止しました。',
-        { clientPrefix: prefix },
-      );
+      await Promise.all([
+        consoleDrain,
+        this.drainOwners(
+          owned.map(([, entry]) => entry.execution),
+          frames.map(([key]) => key),
+          '認証セッションが終了したため処理を中止しました。',
+          { clientPrefix: prefix },
+        ),
+      ]);
     } finally {
       for (const [id] of owned) this.executions.delete(id);
       for (const key of this.sessions.keys())
@@ -1627,12 +1748,17 @@ export class ProjectStore {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
-    await this.drainOwners(
-      [...this.executions.values()].map((entry) => entry.execution),
-      [...this.aggregateFrames.keys()],
-      'サーバーを終了するため処理を中止しました。',
-      'shutdown',
-    );
+    const consoles = [...this.consoleJobs.values()];
+    for (const job of consoles) job.controller.abort();
+    await Promise.all([
+      Promise.allSettled(consoles.map((job) => job.work)),
+      this.drainOwners(
+        [...this.executions.values()].map((entry) => entry.execution),
+        [...this.aggregateFrames.keys()],
+        'サーバーを終了するため処理を中止しました。',
+        'shutdown',
+      ),
+    ]);
   }
   executionOutput(
     id: string,

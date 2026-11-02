@@ -724,6 +724,44 @@ export function createApp(
       return c.json(store.getContent(c.req.param('id'), path));
     })
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
+    .get('/api/projects/:id/sql/databases', (c) =>
+      c.json(store.consoleDatabases(c.req.param('id'))),
+    )
+    .post(
+      '/api/projects/:id/sql/modules',
+      jsonBody(z.object({ document: z.string().max(128), id: z.string().max(128) }).strict()),
+      async (c) =>
+        c.json(
+          await store.consoleModules(c.req.param('id'), c.req.valid('json'), {
+            owner: c.get('principal').sessionKey,
+            authorize: () => ownerSessions.isCurrent(c.get('principal')),
+            signal: c.req.raw.signal,
+          }),
+        ),
+    )
+    .post(
+      '/api/projects/:id/sql/execute',
+      jsonBody(
+        z
+          .object({
+            document: z.string().max(128),
+            id: z.string().max(128),
+            sql: z.string().min(1).max(100000),
+            confirmed: z.boolean(),
+          })
+          .strict(),
+      ),
+      async (c) => {
+        const input = c.req.valid('json');
+        return c.json(
+          await store.consoleSQL(c.req.param('id'), input, input.sql, input.confirmed, {
+            owner: c.get('principal').sessionKey,
+            authorize: () => ownerSessions.isCurrent(c.get('principal')),
+            signal: c.req.raw.signal,
+          }),
+        );
+      },
+    )
     .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))
     .put('/api/projects/:id/application', jsonBody(saveApplicationSchema), (c) => {
       const id = c.req.param('id');

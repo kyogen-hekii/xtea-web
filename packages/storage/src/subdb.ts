@@ -420,7 +420,13 @@ export function resolveSubDbTable(
         .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
         .get(document.id, table.id)
     : undefined;
-  if (stored?.physical !== subDbTableBindingName(document.id, table.id)) {
+  if (
+    stored?.physical !== subDbTableBindingName(document.id, table.id) ||
+    table.fields.some((field) => !field.virtual && field.type === 'REAL')
+  ) {
+    // Existing applied markers predate E18's binary32 REAL value contract.
+    // An immutable snapshot/definition is validated once per connection even
+    // when its physical marker already has the current I04 format.
     const binding = subDbBindings(db).find(
       (item) => item.document === document.id && item.id === table.attributes.DB,
     );
@@ -453,9 +459,11 @@ function sqliteAffinity(type: string) {
 function expectedAffinity(type: string) {
   return ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type)
     ? 'INTEGER'
-    : type.includes('BIT DATA') || nativeBinaryType(type)
-      ? 'BLOB'
-      : 'TEXT';
+    : ['DOUBLE', 'REAL'].includes(type)
+      ? 'REAL'
+      : type.includes('BIT DATA') || nativeBinaryType(type)
+        ? 'BLOB'
+        : 'TEXT';
 }
 
 /** Shared by apply and active-binding replacement; performs no source DDL. */
@@ -611,13 +619,27 @@ function validateResolvedSubDbSchema(
         return fail(
           table.id + '/' + field.id + ': 行 ' + index + ' の値が型・桁数と一致しません。',
         );
+      let normalized;
       try {
-        applicationSqlValue(field, wire);
+        normalized = applicationSqlValue(field, wire);
       } catch {
         return fail(
           table.id + '/' + field.id + ': 行 ' + index + ' の値が型・桁数と一致しません。',
         );
       }
+      if (
+        field.type === 'REAL' &&
+        value !== null &&
+        (typeof value !== 'number' || normalized !== value)
+      )
+        return fail(
+          table.id +
+            '/' +
+            field.id +
+            ': 行 ' +
+            index +
+            ' のREAL値はbinary32表現ではありません。副DBを同じ表現に変換して再バインドしてください。',
+        );
     }
   }
 }

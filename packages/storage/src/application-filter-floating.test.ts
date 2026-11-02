@@ -13,7 +13,7 @@ import { bindQueryValue } from './application-sql';
 
 const types = ['FLOAT', 'REAL', 'DOUBLE', 'DOUBLE PRECISION'];
 for (const type of types) {
-  test(`R25-RV-01 ${type} virtual conversion accepts finite numbers without enabling physical persistence`, () => {
+  test(`R25-RV-01 ${type} virtual conversion stays independent of physical persistence adapters`, () => {
     const field = { ...newField('V', 'Virtual'), type, virtual: true };
     for (const value of [
       '1.25',
@@ -62,12 +62,19 @@ for (const type of types) {
       expect(() => bindQueryValue(field, value)).toThrow(/数値/);
     }
     const physical = { ...field, virtual: false };
-    expect(() => normalizeFieldValue(physical, '1.25')).toThrow('未対応のデータ型');
-    expect(() => bindQueryValue(physical, '1.25')).toThrow('未対応のデータ型');
+    if (['REAL', 'DOUBLE'].includes(type)) {
+      // E18 adds SQLite REAL persistence for these documented SQL field types;
+      // the existing native virtual conversion must remain unchanged.
+      expect(normalizeFieldValue(physical, '1.25')).toBe('1.25');
+      expect(bindQueryValue(physical, '1.25')).toBe(1.25);
+    } else {
+      expect(() => normalizeFieldValue(physical, '1.25')).toThrow('未対応のデータ型');
+      expect(() => bindQueryValue(physical, '1.25')).toThrow('未対応のデータ型');
+    }
   });
 
   for (const owner of ['XF100', 'XF110']) {
-    test(`R25-RV-01 ${type} ${owner} ordinary/retained numeric compare, OR, ordering, REFLECT readiness and no persistence`, async () => {
+    test(`R25-RV-01 ${type} ${owner} ordinary/retained numeric compare, OR, ordering, REFLECT readiness and virtual isolation`, async () => {
       const prefix = 'Virtual' + type.replaceAll(' ', '') + owner;
       const f = floatingFilterFixture(prefix, type, owner);
       const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-filter-float-')));
@@ -268,14 +275,30 @@ for (const type of types) {
         expect(store.executionState(id, state.id, 'owner')).toEqual(state);
         await store.cancelExecution(id, state.id, 'owner');
         expect(snapshot()).toEqual(before);
-        // Migration remains the physical-type boundary, even after runtime virtual support.
+        // E18 enables the documented REAL/DOUBLE physical types; FLOAT and
+        // DOUBLE PRECISION still stop at the shared physical-type boundary.
         const definition = store.application(id).definition;
         definition.documents[0]!.tables.find((table) => table.id === f.table.id)!.fields.find(
           (field) => field.id === 'CALC',
         )!.virtual = false;
         store.saveApplication(id, 1, definition);
-        expect(() => store.applyApplication(id, 2, f.document.id)).toThrow('未対応のデータ型');
-        expect(store.application(id).activeRevision).toBe(1);
+        if (['REAL', 'DOUBLE'].includes(type)) {
+          store.applyApplication(id, 2, f.document.id);
+          expect(store.application(id).activeRevision).toBe(2);
+          expect(
+            db
+              .prepare('PRAGMA table_info(' + rows + ')')
+              .all()
+              .find((column) => column.name === 'CALC')!.type,
+          ).toBe('REAL');
+          const after = snapshot();
+          expect(after.rows.every((row) => row.CALC === null)).toBe(true);
+          expect(after.rows.map(({ CALC: _calc, ...row }) => row)).toEqual(before.rows);
+          expect(after.history).toEqual(before.history);
+        } else {
+          expect(() => store.applyApplication(id, 2, f.document.id)).toThrow('未対応のデータ型');
+          expect(store.application(id).activeRevision).toBe(1);
+        }
       } finally {
         db.close();
       }

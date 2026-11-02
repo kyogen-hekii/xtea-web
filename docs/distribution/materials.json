@@ -5147,6 +5147,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/SQLTools.tsx": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project React owner-only SQL console and CREATE TABLE definition-import UI, implemented from distribution help semantics; no dialog Java implementation available or copied. Existing original notices retained."
+    },
     "apps/web/src/ScriptEditor.tsx": {
       "classification": "ported",
       "originals": [
@@ -6322,6 +6327,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/sql-ddl.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored parse-only SQL lexer and finite CREATE TABLE adapter implementing the documented Editor table-creation types and constraints; no original parser code copied. Existing original notices retained."
+    },
     "packages/model/src/system-content.ts": {
       "classification": "ported",
       "originals": [
@@ -6893,6 +6903,21 @@
       "classification": "ported",
       "originals": ["XeadDriver/LICENSE"],
       "change": "Project-authored persistent SQLite helper and synchronous process-boundary transport."
+    },
+    "packages/storage/src/sql-console-process.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored bounded asynchronous Node subprocess transport and independent watchdog for the SQL console; existing original notices retained, no Java dialog code copied."
+    },
+    "packages/storage/src/sql-console-statement.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Shared SQLite console transaction and resolved-operation authorizer program embedded in a killable subprocess, including archive protection. No original dialog implementation copied."
+    },
+    "packages/storage/src/sql-console.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project SQLite console adapter implementing documented query/update/module-list semantics with owner transaction, protected-table and O02 schema boundaries. No original dialog implementation copied. Existing original notices retained."
     },
     "packages/storage/src/sqlite.ts": {
       "classification": "ported",

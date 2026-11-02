@@ -43,9 +43,11 @@ export const hasTable = (db: DatabaseSync, name: string) =>
 export const sqlType = (type: string) =>
   ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type.toUpperCase())
     ? 'INTEGER'
-    : type.includes('BINARY') || type.includes('BIT DATA') || ['BYTEA', 'BLOB'].includes(type)
-      ? 'BLOB'
-      : 'TEXT';
+    : ['DOUBLE', 'REAL'].includes(type.toUpperCase())
+      ? 'REAL'
+      : type.includes('BINARY') || type.includes('BIT DATA') || ['BYTEA', 'BLOB'].includes(type)
+        ? 'BLOB'
+        : 'TEXT';
 /** Version-2 read-through migration: old Web detail-BR ran once per query.
  * Imported XEAF scripts carry EventP; new Web drafts explicitly choose ReadScope.
  * The normalized target is returned identically to editor and runtime and is

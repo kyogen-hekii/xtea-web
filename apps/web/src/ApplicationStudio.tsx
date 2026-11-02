@@ -23,6 +23,7 @@ import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Modal, Notice } from './components';
 import { Modeler } from './Modeler';
 import { DefinitionEditor } from './DefinitionEditor';
+import { SQLTools } from './SQLTools';
 import { ApplicationRunner } from './ApplicationRunner';
 import { ApplicationMigrationOptions } from './ApplicationMigrationOptions';
 import { LegacyWorkspace } from './LegacyWorkspace';
@@ -743,6 +744,13 @@ export function ApplicationStudio({
                 ))}
               </select>
             </label>
+            <SQLTools
+              key={`sql:${project.id}:${editorDocument.id}`}
+              project={project.id}
+              document={editorDocument}
+              disabled={busy || !!plan}
+              onChange={update}
+            />
             <DefinitionEditor
               key={`${project.id}:${editorDocument.id}`}
               document={editorDocument}
