@@ -1,4 +1,5 @@
 import type { ExecutionState } from '@xtea/model';
+import { notifyHostFeedback } from './host-feedback-events';
 import {
   currentAuthenticationRevision,
   holdActivity,
@@ -765,6 +766,11 @@ async function runtimeRequest(
   }
   if (bound && (!lifetime || lifetime.controller.signal.aborted || runtimeLifetime !== lifetime))
     throw new DOMException('認証セッションが変更されました。', 'AbortError');
+  if (
+    currentAuthenticationRevision() === revision &&
+    (!lifetime || (runtimeLifetime === lifetime && !lifetime.controller.signal.aborted))
+  )
+    notifyHostFeedback(response, input, revision, lifetime?.value);
   return response;
 }
 

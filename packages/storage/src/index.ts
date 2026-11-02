@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
+import { HostFeedbackJournal } from './host-feedback';
+export { HostAccessPolicy, hostPolicySchema } from './host-access';
 import {
   workspaceInventory,
   putWorkspaceFile,
@@ -324,6 +327,46 @@ export class ProjectStore {
       throw new StorageError('実行中の処理を終了してからサブDBの接続先を変更してください。', 409);
   }
 
+  readonly hostAccess: HostAccessPolicy;
+  private readonly hostFeedbackJournal = new HostFeedbackJournal();
+  private readonly hostFeedbackGenerations = new Map<string, number>();
+  private bindStandaloneHostFeedback(db: DatabaseSync, project: string, client: string) {
+    const generation = this.hostFeedbackGenerations.get(project) ?? 0;
+    const authorize = () => {
+      this.assertAcceptingWork();
+      this.authenticatedContext(project, client);
+      if ((this.hostFeedbackGenerations.get(project) ?? 0) !== generation)
+        throw new StorageError('実行定義が変更されたため外部処理を停止しました。', 409);
+      this.hostFeedbackJournal.assertAvailable(project, client);
+    };
+    authorize();
+    presentHostAccess(
+      db,
+      (item) => {
+        authorize();
+        this.hostFeedbackJournal.add(project, client, item);
+      },
+      authorize,
+    );
+  }
+  hasHostFeedback(project: string, client: string) {
+    return this.hostFeedbackJournal.list(project, client).length > 0;
+  }
+  hostFeedback(project: string, client: string) {
+    this.get(project);
+    this.authenticatedContext(project, client);
+    return this.hostFeedbackJournal.list(project, client);
+  }
+  hostFeedbackFile(project: string, client: string, token: string) {
+    this.get(project);
+    this.authenticatedContext(project, client);
+    return this.hostFeedbackJournal.file(project, client, token);
+  }
+  acknowledgeHostFeedback(project: string, client: string, token: string) {
+    this.get(project);
+    this.authenticatedContext(project, client);
+    this.hostFeedbackJournal.acknowledge(project, client, token);
+  }
   private readonly sessions = new Map<string, RuntimeSession>();
   private readonly authenticatedIdentities = new Set<
     (sessionKey: string) => AuthenticatedIdentity | undefined
@@ -627,6 +670,7 @@ export class ProjectStore {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < min || value > max))
         throw new RangeError('Invalid timer limit: ' + name);
     this.timerLimits = { ...timerLimits };
+    this.hostAccess = new HostAccessPolicy(root);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
   }
@@ -1045,6 +1089,7 @@ export class ProjectStore {
       initial = applicationFromLegacy(bundle, trees);
     }
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    bindHostProject(db, this.hostAccess, id);
     try {
       if (project.template !== 'legacy')
         initial = applicationFromV1(db, this.definition(id), project);
@@ -1239,6 +1284,10 @@ export class ProjectStore {
       const result = this.withApplication(id, (db, initial) =>
         applyApplication(db, initial, revision, document, this.directory(id), options),
       );
+      // Captured feedback belongs to the applied definition's logical session;
+      // never scan old bytes/messages using a replacement definition's secrets.
+      this.hostFeedbackGenerations.set(id, (this.hostFeedbackGenerations.get(id) ?? 0) + 1);
+      this.hostFeedbackJournal.clearProject(id);
       this.invalidateListingCache(id);
       this.closeAggregateFrames(id);
       return result;
@@ -1288,12 +1337,14 @@ export class ProjectStore {
             '実行セッション数の上限です。不要なセッションを終了してください。',
             422,
           );
+        if (previous && !reusable) this.hostFeedbackJournal.clearClient(id, owner);
         const session = reusable
           ? structuredClone(previous)
           : newRuntimeSession(db, active.document, active.revision);
         session.user = user;
         session.principalRole = identity.principalRole;
         bindSession(db, session, active.document, preparation);
+        this.bindStandaloneHostFeedback(db, id, owner);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         if (!reusable) evaluateLoginScript(db, active.document);
         const result = action(db, session, preparation);
@@ -1376,6 +1427,7 @@ export class ProjectStore {
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
     this.closeAggregateFrames(id, client ?? this.localClient);
     this.sessions.delete((client ?? this.localClient) + ':' + id);
+    this.hostFeedbackJournal.clearClient(id, client ?? this.localClient);
     this.checkLists.delete((client ?? this.localClient) + ':' + id);
   }
   startExecution(
@@ -1443,9 +1495,11 @@ export class ProjectStore {
     if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
       this.checkLists.set(sessionKey, { sessionId: session.id, dialog: new CheckList() });
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    bindHostProject(db, this.hostAccess, id);
     // Initialize the additive asset table before the VM holds a write transaction.
     // Read-only preview requests must not try to migrate via a second connection.
     try {
+      this.bindStandaloneHostFeedback(db, id, client);
       migrateAssets(db);
       claimExecutionRequest(
         join(this.directory(id), '.execution-requests.sqlite3'),
@@ -1707,6 +1761,7 @@ export class ProjectStore {
     // Install the barrier before the first await, including for already-admitted
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
+    this.hostFeedbackJournal.clearAuthentication(`xtea-auth:${sessionKey}:`);
     const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
     for (const job of consoles) job.controller.abort();
     const consoleDrain = Promise.allSettled(consoles.map((job) => job.work));
@@ -1729,6 +1784,7 @@ export class ProjectStore {
         ),
       ]);
     } finally {
+      this.hostFeedbackJournal.clearAuthentication(prefix);
       for (const [id] of owned) this.executions.delete(id);
       for (const key of this.sessions.keys())
         if (key.startsWith(prefix)) {
@@ -1748,6 +1804,7 @@ export class ProjectStore {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
+    this.hostFeedbackJournal.clear();
     const consoles = [...this.consoleJobs.values()];
     for (const job of consoles) job.controller.abort();
     await Promise.all([
@@ -1927,12 +1984,14 @@ export class ProjectStore {
     const { state: active, preparation } = this.runtimeState(id, owner);
     const sessionBaseline = structuredClone(this.sessions.get(owner + ':' + id)!);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    bindHostProject(db, this.hostAccess, id);
     try {
       const authorize = this.executionAuthorization(id, owner);
       authorize?.();
       bindTransactionGuard(db, authorize);
       // A suspended editor must not mutate the published session before its save.
       bindSession(db, structuredClone(sessionBaseline), active.document, preparation);
+      this.bindStandaloneHostFeedback(db, id, owner);
       const frame = new AggregateFrame(db, functionId, key);
       this.aggregateFrames.set(frameKey, {
         project: id,
@@ -1974,6 +2033,7 @@ export class ProjectStore {
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
     if (this.runningProjects.has(id) || aggregateRowAddition(entry.frame).pendingReply())
       throw new StorageError('行追加の子処理・返信・共通処理が待機しています。', 409);
+    this.hostFeedbackJournal.assertAvailable(id, owner);
     const previousVersion = entry.frame.rowPreviews.get(input.rowId)?.version ?? -1;
     const offer = entry.frame.previewRow(
       input.rowId,
@@ -2008,6 +2068,9 @@ export class ProjectStore {
     const addition = aggregateRowAddition(entry.frame);
     if (this.runningProjects.has(id) && !addition.busy())
       throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
+    // runtimeState may use a live idle aggregate without opening a fresh DB.
+    // List/select and terminal-child finish can all evaluate retained rules.
+    if (input.action !== 'cancel') this.hostFeedbackJournal.assertAvailable(id, owner);
     if (input.action === 'list') return addition.list(input);
     if (input.action === 'select') return addition.select(input);
     if (input.action === 'cancel') return addition.cancel(input.offerId);
@@ -2150,6 +2213,9 @@ export class ProjectStore {
         'セッションが別の処理で変更されました。一括編集画面を読み直してください。',
         409,
       );
+    // A retained connection may outlive its empty journal reservation. Reject
+    // capacity exhaustion before rules (and any non-transactional effects) start.
+    this.hostFeedbackJournal.assertAvailable(id, owner);
     // Validation failures retain the same guest fields and offer for correction/retry.
     const result = entry.frame.write(input, checkOnly);
     if (checkOnly) return { checked: true as const };

@@ -449,6 +449,12 @@ export type ExecutionState = {
   error?: string;
   result?: ScriptParameters;
   /** Opaque IDs only; bytes are served by the authenticated project/run output route. */
-  outputs?: { id: string; name: string; mime: 'application/pdf'; size: number }[];
+  hostLinks?: string[];
+  outputs?: {
+    id: string;
+    name: string;
+    mime: 'application/pdf' | 'application/octet-stream';
+    size: number;
+  }[];
   pending?: { stepId: string; dialog: ScriptDialog };
 };

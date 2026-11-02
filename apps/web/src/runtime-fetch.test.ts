@@ -7,6 +7,77 @@ afterEach(() => {
   vi.resetModules();
   sessionStorage.clear();
 });
+test('S26 pending hints are published only after the originating runtime lifetime fence', async () => {
+  locks();
+  const project = crypto.randomUUID(),
+    lifetime = 'A'.repeat(22);
+  const runtime = await import('./runtime-fetch');
+  const activity = await import('./activity');
+  const feedback = await import('./host-feedback-events');
+  runtime.setRuntimeLifetime(lifetime, { project, id: 'alice' });
+  let resolve!: (response: Response) => void;
+  const send = vi.fn<typeof fetch>(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  vi.stubGlobal('fetch', send);
+  const old = vi.fn(),
+    fresh = vi.fn();
+  const removeOld = feedback.subscribeHostFeedback(
+    feedback.hostFeedbackScope(project, activity.currentAuthenticationRevision(), lifetime),
+    old,
+  );
+  const removeFresh = feedback.subscribeHostFeedback(
+    feedback.hostFeedbackScope(project, activity.currentAuthenticationRevision(), 'B'.repeat(22)),
+    fresh,
+  );
+  const pending = runtime.bindRuntimeFetch(lifetime)(
+    `/api/projects/${project}/execute/presentation`,
+  );
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  runtime.setRuntimeLifetime('B'.repeat(22), { project, id: 'bob' });
+  resolve(Response.json({}, { headers: { 'X-Xtea-Host-Feedback': '1' } }));
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(old).not.toHaveBeenCalled();
+  expect(fresh).not.toHaveBeenCalled();
+  removeOld();
+  removeFresh();
+});
+
+test('S26 a late owner response cannot announce feedback to a replacement login', async () => {
+  locks();
+  const project = crypto.randomUUID();
+  const runtime = await import('./runtime-fetch');
+  const activity = await import('./activity');
+  const feedback = await import('./host-feedback-events');
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    ),
+  );
+  const revision = activity.currentAuthenticationRevision(),
+    notify = vi.fn();
+  const remove = feedback.subscribeHostFeedback(
+    feedback.hostFeedbackScope(project, revision),
+    notify,
+  );
+  const pending = runtime.runtimeFetch(`/api/projects/${project}/execute`);
+  await vi.waitFor(() => expect(resolve).toBeTypeOf('function'));
+  activity.authenticationChanged();
+  resolve(Response.json({}, { headers: { 'X-Xtea-Host-Feedback': '1' } }));
+  await pending;
+  expect(notify).not.toHaveBeenCalled();
+  expect(feedback.hasHostFeedbackHint(feedback.hostFeedbackScope(project, revision))).toBe(false);
+  remove();
+});
+
 function locks(denyFirst = false) {
   const request = vi.fn(
     async (_name: string, _options: unknown, callback: (lock: object | null) => unknown) => {

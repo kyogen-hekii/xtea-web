@@ -9,6 +9,8 @@ import { RuntimeApplicationRunner } from './RuntimeApplicationRunner';
 import { ApplicationRunner } from './ApplicationRunner';
 import { lostRuntime, runtimeFetch } from './runtime-fetch';
 import { ExecutionStartGuardContext, useExecutionStartGuard } from './ExecutionReturnContext';
+import { authenticationChanged, currentAuthenticationRevision } from './activity';
+import { notifyHostFeedback } from './host-feedback-events';
 
 vi.mock('./runtime-fetch', async (original) => ({
   ...(await original<typeof import('./runtime-fetch')>()),
@@ -19,6 +21,9 @@ const fetcher = vi.mocked(runtimeFetch);
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  authenticationChanged();
   vi.mocked(lostRuntime).mockReset().mockResolvedValue(false);
   sessionStorage.clear();
 });
@@ -1338,23 +1343,268 @@ test('runtime session-close reservation blocks concurrent starts until the end i
   await waitFor(() => expect(starts).toBe(1));
 });
 
-test('runtime session-close requires an affirmative server end response', async () => {
-  const f = executionFixture('RuntimeCloseUnconfirmed');
-  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
-  const projection = runtimePresentation(
-    f.document,
-    1,
-    { role: 'runtime', menuGrant: 'MAIN' },
-    { skipped: false, requested: [], prepared: [], diagnostics: [] },
-  );
-  fetcher.mockImplementation(async (input) =>
-    String(input).endsWith('/presentation') ? Response.json(projection) : Response.json({}),
-  );
-  const view = render(<RuntimeApplicationRunner id="project" />);
-  fireEvent.click(await view.findByRole('button', { name: 'セッションを終了' }));
-  await view.findByText('セッションの終了を確認できませんでした。');
-  expect(view.queryByText('セッションを終了しました')).toBeNull();
-});
+test.each([false, true])(
+  'confirmed session end and reopen abort a held host file body without changing authentication; runtime=%s',
+  async (runtime) => {
+    const project = '11111111-1111-4111-8111-111111111111';
+    const file = {
+      id: '22222222-2222-4222-8222-222222222222',
+      expires: Date.now() + 600000,
+      kind: 'file',
+      name: 'old.txt',
+      size: 5,
+    };
+    const f = executionFixture('SessionBodyFence');
+    const projection = runtimePresentation(
+      f.document,
+      1,
+      { role: 'runtime', menuGrant: 'ALL' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    let release!: () => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        release = () => {
+          controller.enqueue(new TextEncoder().encode('bytes'));
+          controller.close();
+        };
+      },
+    });
+    let oldSignal: AbortSignal | undefined;
+    let ended = false;
+    const response = new Response(body, {
+      headers: { 'Content-Disposition': 'attachment; filename="old.txt"' },
+    });
+    const reading = vi.spyOn(response, 'blob');
+    fetcher.mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/download')) {
+        oldSignal = init?.signal ?? undefined;
+        return response;
+      }
+      if (path.endsWith('/host-feedback')) return Response.json({ entries: ended ? [] : [file] });
+      if (path.endsWith('/session') && init?.method === 'DELETE') {
+        ended = true;
+        return Response.json({ ended: true });
+      }
+      if (path.endsWith('/presentation')) return Response.json(projection);
+      if (path.endsWith('/execute'))
+        return Response.json({
+          document: f.document,
+          revision: 1,
+          session: { id: 'session', startedAt: '' },
+          preload: projection.preload,
+        });
+      if (path.endsWith('/application'))
+        return Response.json({ activeRevision: 1, activeDocument: f.document.id });
+      return Response.json({});
+    });
+    const create = vi.fn(() => 'blob:test');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const view = render(
+      runtime ? (
+        <RuntimeApplicationRunner id={project} />
+      ) : (
+        <ApplicationRunner id={project} activeRevision={1} />
+      ),
+    );
+    await view.findByRole('button', { name: 'セッションを終了' });
+    const revision = currentAuthenticationRevision();
+    act(() =>
+      notifyHostFeedback(
+        new Response('', { headers: { 'X-Xtea-Host-Feedback': '1' } }),
+        `/api/projects/${project}/execute`,
+        revision,
+      ),
+    );
+    fireEvent.click(
+      await view.findByRole('button', { name: '外部ファイルをダウンロード: old.txt' }),
+    );
+    await waitFor(() => expect(reading).toHaveBeenCalledOnce());
+    fireEvent.click(view.getByRole('button', { name: 'セッションを終了' }));
+    await view.findByRole('heading', { name: 'セッションを終了しました' });
+    expect(oldSignal?.aborted).toBe(true);
+    fireEvent.click(view.getByRole('button', { name: 'アプリを開く' }));
+    await view.findByRole('button', { name: 'セッションを終了' });
+    await act(async () => release());
+    expect(currentAuthenticationRevision()).toBe(revision);
+    expect(view.queryByRole('button', { name: '外部ファイルをダウンロード: old.txt' })).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  { runtime: false, depart: false, failure: false },
+  { runtime: true, depart: false, failure: false },
+  { runtime: false, depart: true, failure: false },
+  { runtime: true, depart: true, failure: false },
+  { runtime: false, depart: true, failure: true },
+  { runtime: true, depart: true, failure: true },
+])(
+  'session end reserves once and ignores a departed attempt while fresh delivery is held: $runtime / departure=$depart / failure=$failure',
+  async ({ runtime, depart, failure }) => {
+    const project = '11111111-1111-4111-8111-111111111111';
+    const other = '33333333-3333-4333-8333-333333333333';
+    const file = {
+      id: '22222222-2222-4222-8222-222222222222',
+      expires: Date.now() + 600000,
+      kind: 'file',
+      name: 'new.txt',
+      size: 5,
+    };
+    const f = executionFixture('BoundSessionEnd');
+    const projection = runtimePresentation(
+      f.document,
+      1,
+      { role: 'runtime', menuGrant: 'ALL' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    let releaseEnd!: () => void, releaseFile!: () => void;
+    const end = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          releaseEnd = () => {
+            controller.enqueue(
+              new TextEncoder().encode(
+                failure ? '{"error":"late old end failure"}' : '{"ended":true}',
+              ),
+            );
+            controller.close();
+          };
+        },
+      }),
+      { status: failure ? 503 : 200 },
+    );
+    const download = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          releaseFile = () => {
+            controller.enqueue(new TextEncoder().encode('bytes'));
+            controller.close();
+          };
+        },
+      }),
+      { headers: { 'Content-Disposition': 'attachment; filename="new.txt"' } },
+    );
+    const endBody = vi.spyOn(end, 'json'),
+      fileBody = vi.spyOn(download, 'blob');
+    let deletes = 0,
+      fileSignal: AbortSignal | undefined;
+    fetcher.mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/session') && init?.method === 'DELETE') {
+        deletes++;
+        return end;
+      }
+      if (path.endsWith('/download')) {
+        fileSignal = init?.signal ?? undefined;
+        return download;
+      }
+      if (path.endsWith('/host-feedback')) return Response.json({ entries: [file] });
+      if (path.endsWith('/presentation')) return Response.json(projection);
+      if (path.endsWith('/execute'))
+        return Response.json({
+          document: f.document,
+          revision: 1,
+          session: { id: crypto.randomUUID(), startedAt: '' },
+          preload: projection.preload,
+        });
+      if (path.endsWith('/application'))
+        return Response.json({ activeRevision: 1, activeDocument: f.document.id });
+      return Response.json({});
+    });
+    const create = vi.fn(() => 'blob:test');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const screen = (id: string) =>
+      runtime ? (
+        <RuntimeApplicationRunner id={id} />
+      ) : (
+        <ApplicationRunner id={id} activeRevision={1} />
+      );
+    const view = render(screen(project));
+    const close = await view.findByRole('button', { name: 'セッションを終了' });
+    act(() => {
+      fireEvent.click(close);
+      fireEvent.click(close);
+    });
+    await waitFor(() => expect(endBody).toHaveBeenCalledOnce());
+    expect(deletes).toBe(1);
+    expect((close as HTMLButtonElement).disabled).toBe(true);
+    if (depart) {
+      // A real route departure invalidates the requesting attempt, even if the
+      // user reopens the same project before the old DELETE body arrives.
+      view.rerender(screen(other));
+      await view.findByRole('button', { name: 'セッションを終了' });
+      view.rerender(screen(project));
+      await view.findByRole('button', { name: 'セッションを終了' });
+    } else {
+      await act(async () => releaseEnd());
+      await view.findByRole('heading', { name: 'セッションを終了しました' });
+      fireEvent.click(view.getByRole('button', { name: 'アプリを開く' }));
+      await view.findByRole('button', { name: 'セッションを終了' });
+    }
+    act(() =>
+      notifyHostFeedback(
+        new Response('', { headers: { 'X-Xtea-Host-Feedback': '1' } }),
+        `/api/projects/${project}/execute`,
+        currentAuthenticationRevision(),
+      ),
+    );
+    fireEvent.click(
+      await view.findByRole('button', { name: '外部ファイルをダウンロード: new.txt' }),
+    );
+    await waitFor(() => expect(fileBody).toHaveBeenCalledOnce());
+    if (depart) await act(async () => releaseEnd());
+    expect(fileSignal?.aborted).toBe(false);
+    expect(view.queryByRole('heading', { name: 'セッションを終了しました' })).toBeNull();
+    expect(view.queryByText('late old end failure')).toBeNull();
+    await act(async () => releaseFile());
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(create).toHaveBeenCalledOnce();
+    expect(deletes).toBe(1);
+  },
+);
+
+test.each([false, true])(
+  'session-close requires an affirmative server end response; runtime=%s',
+  async (runtime) => {
+    const f = executionFixture('RuntimeCloseUnconfirmed');
+    f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+    const projection = runtimePresentation(
+      f.document,
+      1,
+      { role: 'runtime', menuGrant: 'MAIN' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    fetcher.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/presentation')) return Response.json(projection);
+      if (path.endsWith('/execute'))
+        return Response.json({
+          document: f.document,
+          revision: 1,
+          session: { id: 'session', startedAt: '' },
+          preload: projection.preload,
+        });
+      if (path.endsWith('/application'))
+        return Response.json({ activeRevision: 1, activeDocument: f.document.id });
+      return Response.json({});
+    });
+    const view = render(
+      runtime ? (
+        <RuntimeApplicationRunner id="project" />
+      ) : (
+        <ApplicationRunner id="project" activeRevision={1} />
+      ),
+    );
+    fireEvent.click(await view.findByRole('button', { name: 'セッションを終了' }));
+    await view.findByText('セッションの終了を確認できませんでした。');
+    expect(view.queryByText('セッションを終了しました')).toBeNull();
+  },
+);
 
 test('a completed runtime launcher cannot remount through the menu while restart is pending or uncertain', async () => {
   const f = executionFixture('RealRunnerGuard');

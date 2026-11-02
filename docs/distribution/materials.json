@@ -4321,6 +4321,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/server/src/host-access.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "S26 owner-only host-policy control plane. Driver is reference material; no Java body copied."
+    },
     "apps/server/src/project-user-routes.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
@@ -5014,6 +5019,21 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/HostFeedback.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "S26 identity-fenced standalone external-processing notices and explicit browser delivery; original Driver is reference material only."
+    },
+    "apps/web/src/host-feedback-events.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Non-secret same-origin pending hints scoped to the initiating authentication lifetime; no original code copied."
+    },
+    "apps/web/src/HostAccess.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "S26 modern owner-only allowlist and audit panel; Driver is reference material only."
     },
     "apps/web/src/ProjectUsers.tsx": {
       "classification": "project-authored",
@@ -6702,6 +6722,31 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/host-access.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
+      "change": "S26 TypeScript reimplementation of executeProgram and browse/edit contracts with project-authored default-deny host policy and inert browser delivery; no verbatim Java bodies."
+    },
+    "packages/storage/src/host-feedback.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "S26 bounded project/client/tab-owned ephemeral delivery journal for standalone scripts and rules; Driver is reference material only."
+    },
+    "packages/storage/src/host-java-charset.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "temurin8-charset-oracle"],
+      "change": "Stateful Java-compatible charset adapter from committed encoder observations. No JDK code or runtime bundled; optional reference-tool notices retained."
+    },
+    "packages/storage/src/host-java-charsets.ts": {
+      "classification": "project-authored",
+      "originals": ["temurin8-charset-oracle"],
+      "change": "Generated observable Java encoder byte facts for every encodable BMP scalar, not an inverse WHATWG decoder or copied JDK implementation. Regeneration uses the project-authored HostCharsetOracle fixture; production and ordinary tests need no JVM."
+    },
+    "packages/storage/src/host-mail.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
+      "change": "S26 TypeScript SMTP/MIME/charset adapter from the documented sendMail contract. Project-authored bounded Node transport and Java-encoder observation adapter; no runtime dependency or copied Java bodies."
     },
     "packages/storage/src/application-session.ts": {
       "classification": "ported",

@@ -91,6 +91,7 @@ import type { MapTransfer } from './application-map-transfer';
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
+import { guardHostAccess } from './host-access';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
 import { readReportRecord, readHeaderDetailReportBlock } from './application-runtime';
@@ -250,7 +251,16 @@ export class ScriptExecution {
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
   private batchFrame?: BatchNavigation;
-  private outputs = new Map<string, ReportOutput>();
+  private releaseHostAccess = () => {};
+  private outputs = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      mime: 'application/pdf' | 'application/octet-stream';
+      bytes: Uint8Array;
+    }
+  >();
   /** A shared rollback preserves only outputs included in a real commit, not a frame rebase. */
   private outputCheckpoint = new Set<string>();
   /** Never expose bytes from a waiting, failed or cancelled invocation. No local temp files. */
@@ -809,7 +819,12 @@ export class ScriptExecution {
     bindSession(db, session, this.document, preparation);
   }
 
+  private attachHostAccess() {
+    this.releaseHostAccess = guardHostAccess(this.db, () => this.guard());
+  }
+
   start(): Promise<ExecutionState> {
+    this.attachHostAccess();
     const result = this.next.promise;
     this.resetTimerExpiry();
     void this.run();
@@ -3672,6 +3687,7 @@ export class ScriptExecution {
         error: failure instanceof Error ? failure.message : '処理に失敗しました。',
       };
     } finally {
+      this.releaseHostAccess();
       clearTimeout(this.timer);
       if (this.outputs.size) setTimeout(() => this.outputs.clear(), 600000).unref();
       const cleanupErrors: unknown[] = [];
@@ -4831,7 +4847,13 @@ export class ScriptExecution {
       const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
       if (!Object.hasOwn(methods, input.name))
         throw new Error('未対応のSession APIです: ' + input.name);
-      return vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
+      const began = Date.now();
+      try {
+        return vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
+      } finally {
+        if (['executeProgram', 'browseFile', 'editFile', 'sendMail'].includes(input.name))
+          deadline += Date.now() - began;
+      }
     });
     const tableBridge = vm.newFunction('__table', (request) => {
       this.guard();

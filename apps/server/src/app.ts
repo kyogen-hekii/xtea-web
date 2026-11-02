@@ -32,6 +32,7 @@ import { LegacyImportError } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
+import { hostAccessRoutes, hostFeedbackRoutes } from './host-access';
 import {
   RuntimeRecoveryStorageError,
   RuntimeSessions,
@@ -413,6 +414,8 @@ export function createApp(
       return next(); // Never allocate a cookie when confirming an existing run.
     }
     let client = getCookie(c, 'xtea-runtime');
+    if (classified?.kind === 'feedback' && (!client || !z.uuid().safeParse(client).success))
+      return c.json({ error: '外部処理の通知が見つかりません。' }, 404);
     if (!client || !z.uuid().safeParse(client).success) {
       client = randomUUID();
       setCookie(c, 'xtea-runtime', client, {
@@ -428,6 +431,10 @@ export function createApp(
     const namespace = `xtea-auth:${c.get('principal').sessionKey}:`;
     c.set('runtimeClient', namespace + (tab ? `xtea-tab:${tab}:${client}` : client));
     await next();
+    c.header(
+      'X-Xtea-Host-Feedback',
+      store.hasHostFeedback(c.req.param('id'), c.get('runtimeClient')) ? '1' : '0',
+    );
   });
   const importLimit = bodyLimit({
     maxSize: LEGACY_BODY_LIMIT,
@@ -682,6 +689,8 @@ export function createApp(
     });
   app.route('/', recovery);
   app.route('/', projectUserRoutes(store, ownerSessions));
+  app.route('/', hostAccessRoutes(store, ownerSessions));
+  app.route('/', hostFeedbackRoutes(store));
   app.route('/', runtimePresentationRoutes(runtimePresentation));
   // These routes share the same session service as the default-deny boundary.
   const appWithAuth = app.route(
@@ -856,7 +865,13 @@ export function createApp(
         c.get('runtimeClient'),
       );
       c.header('Content-Type', output.mime);
-      c.header('Content-Disposition', 'attachment; filename="' + output.name + '"');
+      c.header(
+        'Content-Disposition',
+        output.mime === 'application/pdf'
+          ? 'attachment; filename="' + output.name + '"'
+          : 'attachment; filename="download.bin"; filename*=UTF-8\'\'' +
+              encodeURIComponent(output.name),
+      );
       c.header('Content-Length', String(output.bytes.length));
       return c.body(new Uint8Array(output.bytes).buffer);
     })

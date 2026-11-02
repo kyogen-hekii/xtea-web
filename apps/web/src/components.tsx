@@ -1,4 +1,5 @@
 import {
+  Fragment,
   createContext,
   useCallback,
   useContext,
@@ -6,8 +7,10 @@ import {
   useRef,
   useId,
   useMemo,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import {
   acceptsRuntimeKey,
@@ -62,6 +65,52 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: num
 // the ancestor chain first keeps a restored child above its parent in the top layer.
 type ModalPresentation = { show: () => boolean; pending: Set<() => boolean> };
 const ModalParentContext = createContext<ModalPresentation | undefined>(undefined);
+
+function modalContentStore() {
+  let snapshot: { id: symbol; content: ReactNode }[] = [];
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    snapshot: () => snapshot,
+    set(id: symbol, content?: ReactNode) {
+      snapshot = snapshot.filter((entry) => entry.id !== id);
+      if (content !== undefined) snapshot = [...snapshot, { id, content }];
+      for (const listener of listeners) listener();
+    },
+  };
+}
+const modalContent = new WeakMap<HTMLDialogElement, ReturnType<typeof modalContentStore>>();
+function ModalContent({ store }: { store: ReturnType<typeof modalContentStore> }) {
+  return useSyncExternalStore(store.subscribe, store.snapshot).map((entry) => (
+    <Fragment key={entry.id.description}>{entry.content}</Fragment>
+  ));
+}
+/** Render foreign-owned views as real Modal descendants, not React portals whose
+ * events bypass the dialog. Raw non-runtime dialogs retain ordinary portal use. */
+export function ModalPortal({
+  target,
+  children,
+}: {
+  target: HTMLDialogElement;
+  children: ReactNode;
+}) {
+  const store = modalContent.get(target);
+  const id = useId();
+  const token = useMemo(() => Symbol(id), [id]);
+  useLayoutEffect(() => {
+    if (!store) return;
+    return () => store.set(token);
+  }, [store, token]);
+  useLayoutEffect(() => {
+    store?.set(token, children);
+  }, [store, token, children]);
+  return store ? null : createPortal(children, target);
+}
 /** A timer may be stopped from the topmost child dialog without dismissing its input. */
 export const RuntimeTimerStopContext = createContext<(() => void) | undefined>(undefined);
 /** Armed ancestors remain stoppable while a nested console owns the top dialog. */
@@ -104,6 +153,15 @@ export function Modal({
   // identity checks are pending/failed, but retain all child input/component state.
   const visible = (navigation?.visible ?? true) && !navigation?.suspended;
   const ref = useRef<HTMLDialogElement>(null);
+  const content = useMemo(modalContentStore, []);
+  const attach = useCallback(
+    (dialog: HTMLDialogElement | null) => {
+      if (ref.current) modalContent.delete(ref.current);
+      ref.current = dialog;
+      if (dialog) modalContent.set(dialog, content);
+    },
+    [content],
+  );
   const parent = useContext(ModalParentContext);
   const opener = useRef<Element | null>(null);
   const presented = useRef(false);
@@ -184,7 +242,7 @@ export function Modal({
   }, [busy, memory, screen, focusResetKey, visible]);
   return (
     <dialog
-      ref={ref}
+      ref={attach}
       className="modal"
       inert={!visible}
       style={{
@@ -276,7 +334,10 @@ export function Modal({
           <Icon name="close" />
         </button>
       </div>
-      <ModalParentContext.Provider value={presentation}>{children}</ModalParentContext.Provider>
+      <ModalParentContext.Provider value={presentation}>
+        {children}
+        <ModalContent store={content} />
+      </ModalParentContext.Provider>
       {busy && <p role="status">処理しています…</p>}
     </dialog>
   );

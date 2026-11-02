@@ -220,7 +220,13 @@ export class RuleExecution {
       evaluators.assertActive();
       if (!Object.hasOwn(methods, input.name))
         throw new Error('未対応のSession APIです: ' + input.name);
-      return methods[input.name]!(...input.args);
+      const began = Date.now();
+      try {
+        return methods[input.name]!(...input.args);
+      } finally {
+        if (['executeProgram', 'browseFile', 'editFile', 'sendMail'].includes(input.name))
+          this.deadline += Date.now() - began;
+      }
     });
     bridge('__table', (input: OperatorRequest) => {
       evaluators.assertActive();

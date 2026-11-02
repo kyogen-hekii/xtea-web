@@ -10,6 +10,7 @@ export type RuntimeProjectRoute =
   | { kind: 'function'; functionId: string; operation: string }
   | { kind: 'retained'; runId: string; operation: string }
   | { kind: 'session'; operation: 'end' }
+  | { kind: 'feedback'; operation: 'list' | 'download' | 'ack' }
   | {
       kind: 'recovery';
       operation: 'intent' | 'marker' | 'confirm' | 'acknowledge' | 'check' | 'end';
@@ -80,6 +81,12 @@ export function classifyRuntimeProjectRoute(
   // unknown path into a different server operation after routing.
   const raw = tail.join('/');
   if (method === 'GET' && presentation.has(raw)) return { kind: 'presentation', operation: raw };
+  if (method === 'GET' && raw === 'host-feedback') return { kind: 'feedback', operation: 'list' };
+  if (tail.length === 3 && tail[0] === 'host-feedback' && uuid(segment(tail[1]) ?? '')) {
+    if (method === 'GET' && tail[2] === 'download')
+      return { kind: 'feedback', operation: 'download' };
+    if (method === 'POST' && tail[2] === 'ack') return { kind: 'feedback', operation: 'ack' };
+  }
   if (method === 'DELETE' && raw === 'session') return { kind: 'session', operation: 'end' };
   if (
     method === 'POST' &&

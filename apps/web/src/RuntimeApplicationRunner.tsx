@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,7 @@ import {
 import { activityTimeout } from './activity';
 import { errorMessage, readResponse } from './api';
 import { Loading, Notice } from './components';
+import { HostFeedback, useHostFeedbackSession } from './HostFeedback';
 import {
   ExecutionOutputContext,
   ExecutionReturnContext,
@@ -106,6 +108,16 @@ function RuntimeExecutionLifetime({
  * developer-launch fallback. Child metadata is refreshed only from live server
  * frames; ScriptLauncher gates every waiting step on that refresh. */
 export function RuntimeApplicationRunner({ id }: { id: string }) {
+  const provider = useContext(ExecutionStartGuardContext);
+  const feedback = useHostFeedbackSession(id, provider?.fetch ?? runtimeFetch);
+  return (
+    <>
+      <HostFeedback id={id} fetcher={provider?.fetch ?? runtimeFetch} session={feedback} />
+      <RuntimeRunnerContent id={id} onSessionEnd={feedback.retire} />
+    </>
+  );
+}
+function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: () => boolean }) {
   const [projection, setProjection] = useState<AdaptedRuntimeView>();
   const [loadedProject, setLoadedProject] = useState('');
   const [menuId, setMenuId] = useState('');
@@ -133,7 +145,14 @@ export function RuntimeApplicationRunner({ id }: { id: string }) {
   const startGuard = inheritedStartGuard ?? localStartGuard;
   const fetcher = startGuard.fetch ?? runtimeFetch;
   const recoveryStart = useExecutionRecoveryOwner(startGuard);
-  const sessionEndOwner = useRef({}).current;
+  const endScope = useMemo(() => ({}), [id, fetcher]);
+  const activeEndScope = useRef<object | undefined>(endScope);
+  useLayoutEffect(() => {
+    activeEndScope.current = endScope;
+    return () => {
+      activeEndScope.current = undefined;
+    };
+  }, [endScope]);
   const blocked = live || startGuard.phase !== 'idle' || resolvingDetached;
   const identity = useRef<{ id: string; revision: number } | undefined>(undefined);
   const generation = useRef(0);
@@ -445,7 +464,9 @@ export function RuntimeApplicationRunner({ id }: { id: string }) {
     setLive(false);
   };
   const endSession = async () => {
+    const sessionEndOwner = {};
     if (live || !startGuard.begin(sessionEndOwner)) return;
+    const current = () => activeEndScope.current === endScope;
     try {
       const retirement = startGuard.retirement;
       if (!retirement) throw Error('前の処理を安全に終了できません。');
@@ -453,6 +474,7 @@ export function RuntimeApplicationRunner({ id }: { id: string }) {
       // settle before asking the server to end the old session.
       await retirement.settleForSessionEnd();
       assertRuntimeFetchActive(fetcher);
+      if (!current()) return;
       const result: unknown = await readResponse(
         await fetcher(`/api/projects/${encodeURIComponent(id)}/execute/session`, {
           method: 'DELETE',
@@ -461,16 +483,19 @@ export function RuntimeApplicationRunner({ id }: { id: string }) {
         }),
       );
       assertRuntimeFetchActive(fetcher);
+      if (!current()) return;
       if (!result || typeof result !== 'object' || !('ended' in result) || result.ended !== true)
         throw Error('セッションの終了を確認できませんでした。');
+      if (!onSessionEnd()) return;
       // Pick up any cleanup registered while the HTTP response was in flight.
       await retirement.settleForSessionEnd();
       assertRuntimeFetchActive(fetcher);
+      if (!current()) return;
       retirement.confirmSessionEnd();
       setProjection(undefined);
       setEnded(true);
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (current()) setError(errorMessage(cause));
     } finally {
       startGuard.complete(sessionEndOwner);
     }
@@ -549,7 +574,10 @@ export function RuntimeApplicationRunner({ id }: { id: string }) {
                           );
                         }}
                       >
-                        PDFをダウンロード{outputs.outputs!.length > 1 ? ` (${index + 1})` : ''}
+                        {output.mime === 'application/pdf'
+                          ? 'PDFをダウンロード' +
+                            (outputs.outputs!.length > 1 ? ` (${index + 1})` : '')
+                          : 'ファイルをダウンロード: ' + output.name}
                       </a>
                     );
                   })}

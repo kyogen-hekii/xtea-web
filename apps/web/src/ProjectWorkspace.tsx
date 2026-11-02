@@ -8,6 +8,7 @@ import { ProjectWorkspaceFiles } from './ProjectWorkspaceFiles';
 import { ProjectBackup } from './ProjectBackup';
 import { ProjectUsers } from './ProjectUsers';
 import { SubDbStatus } from './SubDbStatus';
+import { HostAccess } from './HostAccess';
 
 export type ProjectSection =
   | 'modeler'
@@ -66,6 +67,7 @@ export function ProjectWorkspace({ id, section }: { id: string; section: Project
           <ProjectWorkspaceFiles key={project.id} id={project.id} />
           <ProjectBackup id={project.id} />
           <ProjectUsers key={project.id} id={project.id} />
+          <HostAccess key={'host-' + project.id} id={project.id} />
         </>
       )}
     </div>

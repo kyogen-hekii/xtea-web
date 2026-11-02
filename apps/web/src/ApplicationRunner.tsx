@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import {
   launchFunction,
@@ -30,16 +30,31 @@ import { RuntimeHelpContext } from './runtime-controls';
 import { RuntimeMenuHelp } from './RuntimeMenuHelp';
 import { lostRuntime } from './runtime-fetch';
 import { downloadRuntimeFile } from './runtime-download';
+import { HostFeedback, useHostFeedbackSession } from './HostFeedback';
+import { runtimeFetch } from './runtime-fetch';
 
-export function ApplicationRunner({
+export function ApplicationRunner(
+  props: Omit<Parameters<typeof ApplicationRunnerContent>[0], 'onSessionEnd'>,
+) {
+  const feedback = useHostFeedbackSession(props.id, runtimeFetch);
+  return (
+    <>
+      <HostFeedback id={props.id} fetcher={runtimeFetch} session={feedback} />
+      <ApplicationRunnerContent {...props} onSessionEnd={feedback.retire} />
+    </>
+  );
+}
+function ApplicationRunnerContent({
   id,
   activeRevision,
   draftRevision,
   dirty = false,
   onEdit,
   onLaunch,
+  onSessionEnd,
 }: {
   id: string;
+  onSessionEnd: () => boolean;
   activeRevision: number | null;
   draftRevision?: number;
   dirty?: boolean;
@@ -66,6 +81,15 @@ export function ApplicationRunner({
   }[identityCheck];
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const [ended, setEnded] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const endAttempt = useRef<object | undefined>(undefined);
+  useLayoutEffect(() => {
+    endAttempt.current = undefined;
+    setEnding(false);
+    return () => {
+      endAttempt.current = undefined;
+    };
+  }, [id, onSessionEnd]);
   const [functionId, setFunctionId] = useState('');
   const [chosenFunction, setChosenFunction] = useState(false);
   // A configured FUNCTION invocation is distinct from selecting an ordinary menu entry.
@@ -100,6 +124,32 @@ export function ApplicationRunner({
   const [menuMessage, setMenuMessage] = useState('');
   const [recoveryWarning, setRecoveryWarning] = useState('');
   const [outputRun, setOutputRun] = useState<ExecutionState>();
+  async function endSession() {
+    // Reserve before dispatch or any await, even for two clicks in one render.
+    if (endAttempt.current) return;
+    const attempt = {};
+    endAttempt.current = attempt;
+    setEnding(true);
+    try {
+      const result = await readResponse(
+        await api.api.projects[':id'].execute.session.$delete({ param: { id }, json: {} }),
+      );
+      if (endAttempt.current !== attempt) return;
+      if (result.ended !== true) throw Error('セッションの終了を確認できませんでした。');
+      if (!onSessionEnd()) return;
+      setActive(undefined);
+      setEnded(true);
+      setHistory([]);
+      setParameters(undefined);
+    } catch (error) {
+      if (endAttempt.current === attempt) setError(errorMessage(error));
+    } finally {
+      if (endAttempt.current === attempt) {
+        endAttempt.current = undefined;
+        setEnding(false);
+      }
+    }
+  }
   useEffect(() => {
     if (!activeRevision) return;
     if (ended) return;
@@ -285,21 +335,7 @@ export function ApplicationRunner({
                 入力を保持して編集へ
               </button>
             )}
-            <button
-              className="button subtle"
-              onClick={() => {
-                void api.api.projects[':id'].execute.session
-                  .$delete({ param: { id }, json: {} })
-                  .then(readResponse)
-                  .then(() => {
-                    setActive(undefined);
-                    setEnded(true);
-                    setHistory([]);
-                    setParameters(undefined);
-                  })
-                  .catch((error) => setError(errorMessage(error)));
-              }}
-            >
+            <button className="button subtle" disabled={ending} onClick={() => void endSession()}>
               セッションを終了
             </button>
           </div>
@@ -352,7 +388,9 @@ export function ApplicationRunner({
                   ).catch((error) => setError(errorMessage(error)));
                 }}
               >
-                PDFをダウンロード{outputRun.outputs!.length > 1 ? ` (${index + 1})` : ''}
+                {output.mime === 'application/pdf'
+                  ? 'PDFをダウンロード' + (outputRun.outputs!.length > 1 ? ` (${index + 1})` : '')
+                  : 'ファイルをダウンロード: ' + output.name}
               </a>
             ))}
             <small className="muted">出力は10分間有効です。</small>

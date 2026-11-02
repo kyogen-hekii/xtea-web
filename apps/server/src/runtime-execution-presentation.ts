@@ -642,6 +642,14 @@ function runtimeProjection(
         sequence: num.optional(),
         commits: num,
         logs: z.array(text),
+        hostLinks: z
+          .array(
+            z
+              .string()
+              .url()
+              .refine((url) => ['http:', 'https:'].includes(new URL(url).protocol)),
+          )
+          .optional(),
         console: z
           .object({
             title: text,
@@ -669,7 +677,14 @@ function runtimeProjection(
         error: text.optional(),
         result: parameters.optional(),
         outputs: z
-          .array(z.object({ id: str, name: str, mime: z.literal('application/pdf'), size: num }))
+          .array(
+            z.object({
+              id: str,
+              name: str,
+              mime: z.enum(['application/pdf', 'application/octet-stream']),
+              size: num,
+            }),
+          )
           .optional(),
       })
       .parse(state);

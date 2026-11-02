@@ -24,6 +24,9 @@ const base = `/api/projects/${project}/execute`;
 
 function paths() {
   return [
+    ['GET', `${base}/host-feedback`],
+    ['GET', `${base}/host-feedback/${output}/download`],
+    ['POST', `${base}/host-feedback/${output}/ack`],
     ['GET', `${base}/presentation`],
     ['GET', `${base}/presentation/help`],
     ['GET', `${base}/presentation/help/download`],
@@ -81,7 +84,8 @@ test('classifies every actual direct function method, and every proposed safe/re
           `${route.method} ${route.path
             .replace(':id', project)
             .replace(':executionId', run)
-            .replace(':outputId', output)}`,
+            .replace(':outputId', output)
+            .replace(':token', output)}`,
       ),
     );
     for (const [method, path] of paths()) {
@@ -107,6 +111,7 @@ test('the policy denies every other registered API method and every method confu
       functionId: 'actual%20function',
       executionId: run,
       outputId: output,
+      token: output,
     };
     const concrete = (path: string) =>
       path.replace(/:([A-Za-z][A-Za-z0-9]*)/g, (_, key: string) => values[key] ?? 'selector');

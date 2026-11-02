@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hostOperation } from './host-access';
 import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FunctionPreparation, ModelDocument, RecordValues } from '@xtea/model';
@@ -152,7 +153,7 @@ function yearMonth(input: unknown) {
   return dateParts(text + '01');
 }
 
-/** A deliberately enumerated bridge: no host process, filesystem or arbitrary JS evaluation. */
+/** Enumerated bridge; external effects go only through the project host policy. */
 export function sessionApi(
   db: DatabaseSync,
   document: ModelDocument,
@@ -381,6 +382,19 @@ export function sessionApi(
     return result === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, result));
   };
   const methods: Record<string, (...args: unknown[]) => unknown> = {
+    ...Object.fromEntries(
+      ['executeProgram', 'browseFile', 'editFile', 'sendMail'].map((name) => [
+        name,
+        (...args: unknown[]) =>
+          hostOperation(
+            db,
+            document,
+            `${state.principalRole ?? 'local'}:${state.user?.ID ?? state.id}`,
+            name,
+            args,
+          ),
+      ]),
+    ),
     getNextNumber: (id) => getNextNumber(db, document, id),
     setNextNumber: (id, value) => setNextNumber(db, document, id, value),
     getSessionID: () => state.id,

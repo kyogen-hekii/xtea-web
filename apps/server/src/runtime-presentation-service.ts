@@ -45,7 +45,7 @@ const missing = () => new StorageError('実行資料が見つかりません。'
 /** Reference authorization is necessary, but an explicitly linked asset may
  * itself repeat a configured password. Refuse obvious UTF-8/UTF-16 copies;
  * this is not a proof about compressed, encoded or transformed output bytes. */
-function containsSecret(bytes: Buffer, secrets: readonly string[]) {
+export function containsSecret(bytes: Buffer, secrets: readonly string[]) {
   return secrets.some((secret) => {
     const utf16le = Buffer.from(secret, 'utf16le');
     const utf16be = Buffer.from(utf16le).swap16();
@@ -932,7 +932,7 @@ export class RuntimePresentationService {
     if (!this.sameRetained(before, after)) throw missing();
     const secrets = definitionSecrets(before.document);
     if (containsSecret(Buffer.from(output.bytes), secrets)) throw missing();
-    return output;
+    return { ...output, name: runtimeDisplayText(output.name, secrets) };
   }
 
   private menu(principal: AuthPrincipal, project: string, client: string, menuId: string) {
@@ -1169,7 +1169,13 @@ export function runtimePresentationRoutes(service: RuntimePresentationService) {
         c.req.param('outputId'),
       );
       c.header('Content-Type', output.mime);
-      c.header('Content-Disposition', 'attachment; filename="output.pdf"');
+      c.header(
+        'Content-Disposition',
+        output.mime === 'application/pdf'
+          ? 'attachment; filename="output.pdf"'
+          : 'attachment; filename="download.bin"; filename*=UTF-8\'\'' +
+              encodeURIComponent(output.name),
+      );
       c.header('Content-Length', String(output.bytes.length));
       c.header('X-Content-Type-Options', 'nosniff');
       return c.body(new Uint8Array(output.bytes).buffer);
