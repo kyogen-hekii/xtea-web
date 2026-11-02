@@ -178,6 +178,15 @@ export function runtimePresentation(
   preload: MenuPreparation,
   childIds: readonly string[] = [],
 ) {
+  if (principal.role === 'runtime' && document.attributes.UserTable) {
+    const tables = document.tables.filter((table) => table.id === document.attributes.UserTable);
+    if (
+      tables.length !== 1 ||
+      tables[0]!.attributes.DB ||
+      tables[0]!.fields.filter((field) => field.id === 'TXPASSWORD' && !field.virtual).length !== 1
+    )
+      throw new StorageError('実行資料を確認できません。', 409);
+  }
   const direct = directlyLaunchableFunctions(document, principal);
   const children = new Set(
     childIds.filter((id) => document.functions.filter((fn) => fn.id === id).length === 1),

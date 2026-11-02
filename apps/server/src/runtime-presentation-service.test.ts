@@ -344,7 +344,7 @@ test('scope rechecks grant changes during preparation before opening any runtime
   }
 }, 30000);
 
-test('a legacy UserTable projection is withheld before runtime opening until a credential SQL/output guard exists', async () => {
+test('malformed legacy UserTable metadata cannot become a runtime presentation or retained authority', async () => {
   const h = await serviceFixture();
   try {
     const state = await h.store.startExecution(
@@ -372,7 +372,7 @@ test('a legacy UserTable projection is withheld before runtime opening until a c
       .mockReturnValue({ ...active, document });
     try {
       expect(() => h.service.view(h.alice, h.id, h.aliceClient)).toThrow();
-      expect(activeSpy).not.toHaveBeenCalled();
+      expect(activeSpy).toHaveBeenCalled();
       await expect(h.service.retained(h.alice, h.id, h.aliceClient, state.id)).rejects.toThrow();
     } finally {
       scopeSpy.mockRestore();

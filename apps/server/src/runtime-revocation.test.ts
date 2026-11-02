@@ -234,7 +234,7 @@ test('repeated runtime host operations keep a valid authenticated invocation usa
   }
 }, 30000);
 
-test('a configured legacy UserTable is refused before runtime LoginScript while the owner path remains unchanged', async () => {
+test('credential-reading runtime LoginScript is refused before session publication while the owner path remains unchanged', async () => {
   const root = scratch();
   const store = new ProjectStore(root);
   try {
@@ -251,7 +251,7 @@ test('a configured legacy UserTable is refused before runtime LoginScript while 
         event: 'LoginScript',
         phase: '',
         attributes: {},
-        text: "session.setAttribute('ran', 'yes');",
+        text: "var q=session.createTableOperator('SELECT TXPASSWORD FROM USERS'); q.execute(); session.setAttribute('ran', 'yes');",
       },
     ];
     const id = store.create({ name: 'Legacy fence' }).id;
@@ -269,7 +269,7 @@ test('a configured legacy UserTable is refused before runtime LoginScript while 
           }
         : undefined,
     );
-    expect(() => store.activeApplication(id, client)).toThrow('実行資料が見つかりません');
+    expect(() => store.activeApplication(id, client)).toThrow();
     expect((Reflect.get(store, 'sessions') as Map<unknown, unknown>).size).toBe(0);
     expect(() =>
       store.startExecution(
@@ -278,7 +278,7 @@ test('a configured legacy UserTable is refused before runtime LoginScript while 
         { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
         client,
       ),
-    ).toThrow('実行資料が見つかりません');
+    ).toThrow();
     expect((Reflect.get(store, 'sessions') as Map<unknown, unknown>).size).toBe(0);
     expect(store.activeApplication(id).session.attributes.ran).toBe('yes');
   } finally {

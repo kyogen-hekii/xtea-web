@@ -188,7 +188,7 @@ export class RuntimePresentationService {
     )
       throw missing();
     const scope = this.authority.presentationScope(principal, project, client);
-    if (!scope || scope.document.attributes.UserTable) throw missing();
+    if (!scope) throw missing();
     const functions = scope.document.functions.filter((fn) => fn.id === functionId);
     if (functions.length !== 1) throw missing();
     return { ...scope, fn: functions[0]! };
@@ -473,9 +473,8 @@ export class RuntimePresentationService {
         ? this.authority.presentationScope(principal, project, client)
         : undefined;
     if (principal.role === 'runtime' && !scope) throw missing();
-    // LoginScript can itself read a configured legacy credential table. Until
-    // CP3 supplies the SQL/output guard, do not even open such a runtime.
-    if (scope?.document.attributes.UserTable) throw missing();
+    // Storage installs the persistent credential SQL policy before LoginScript.
+    // Credential-source reads are denied before bytes can reach VM/output.
     // The identity/grant check above happens before opening a runtime/session.
     const active = this.store.activeApplication(project, client);
     if (
@@ -611,11 +610,10 @@ export class RuntimePresentationService {
       run.revision !== applied.revision ||
       run.definitionTag !== definitionTag ||
       (principal.role === 'runtime' &&
-        (!!applied.document.attributes.UserTable ||
-          !directlyLaunchableFunctions(applied.document, {
-            role: 'runtime',
-            menuGrant: scoped!.menuGrant,
-          }).has(run.authorityRoot)))
+        !directlyLaunchableFunctions(applied.document, {
+          role: 'runtime',
+          menuGrant: scoped!.menuGrant,
+        }).has(run.authorityRoot))
     )
       throw missing();
     return {
@@ -704,7 +702,7 @@ export class RuntimePresentationService {
     )
       throw missing();
     const scope = this.authority.presentationScope(principal, project, client);
-    if (!scope || scope.document.attributes.UserTable) throw missing();
+    if (!scope) throw missing();
     // The scope lookup is read-only; in particular, no runtime session or
     // LoginScript has opened. No other 4xx is evidence of non-dispatch.
     if (input.definitionRevision !== scope.revision)
@@ -810,22 +808,24 @@ export class RuntimePresentationService {
       );
     const table = {
       ...newTable(target.id, text(target.name)),
-      fields: target.fields.map((field) => ({
-        id: field.id,
-        name: text(field.name),
-        description: text(field.description),
-        type: field.type,
-        size: field.size,
-        scale: field.scale,
-        nullable: field.nullable,
-        virtual: field.virtual,
-        attributes: attrs(field.attributes, [
-          'TypeOptions',
-          'ByteaTypeField',
-          'EditCode',
-          'ColumnName',
-        ]),
-      })),
+      fields: target.fields
+        .filter((field) => result.table.fields.some((selected) => selected.id === field.id))
+        .map((field) => ({
+          id: field.id,
+          name: text(field.name),
+          description: text(field.description),
+          type: field.type,
+          size: field.size,
+          scale: field.scale,
+          nullable: field.nullable,
+          virtual: field.virtual,
+          attributes: attrs(field.attributes, [
+            'TypeOptions',
+            'ByteaTypeField',
+            'EditCode',
+            'ColumnName',
+          ]),
+        })),
       keys: target.keys
         .filter((key) => key.type === 'PK')
         .map((key) => ({ type: key.type, fields: [...key.fields] })),
@@ -984,8 +984,7 @@ export class RuntimePresentationService {
       principal.role === 'runtime'
         ? this.authority.presentationScope(principal, project, client)
         : undefined;
-    if (principal.role === 'runtime' && (!scope || scope.document.attributes.UserTable))
-      throw missing();
+    if (principal.role === 'runtime' && !scope) throw missing();
     const applied = scope ?? this.store.authorizationDefinition(project);
     const definitionTag = scope?.definitionTag ?? tag(applied.document);
     const run = this.store.authorizationRun(project, runId, client);

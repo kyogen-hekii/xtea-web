@@ -8,6 +8,7 @@ import {
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable } from './subdb';
+import { runtimeTableFields, assertRuntimeReadFields } from './application-reference-table';
 import { boundValue } from './application-record-values';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { compileFixedWhere } from './application-fixed-where';
@@ -37,6 +38,7 @@ export function evaluatorDiagnostic(
     return quote(target.id);
   };
   const column = (target: ModelTable, id: string) => {
+    assertRuntimeReadFields(db, document, target, [id]);
     if (!target.fields.some((field) => field.id === id && !field.virtual))
       throw new Error('診断SQLの物理項目がありません: ' + id);
     return quote(id);
@@ -101,7 +103,7 @@ export function evaluatorDiagnostic(
       where.join(' AND ')
     );
   }
-  const columns = table.fields
+  const columns = runtimeTableFields(db, document, table)
     .filter((field) => !field.virtual)
     .map((field) => column(table, field.id));
   if (input.kind === 'detail') {

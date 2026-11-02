@@ -14,7 +14,7 @@ test('owner manages project users and disabled users cannot authenticate', async
   const project = (await created.json()).project.id as string;
   await page.goto('/#/projects/' + project);
   const section = page.getByRole('region', { name: 'プロジェクト利用者' });
-  await expect(section).toContainText('機能の実行とデータへのアクセスはまだ利用できません');
+  await expect(section).toContainText('利用者は許可されたメニューを実行できます');
   await section.getByRole('button', { name: '利用者を管理' }).click();
   const form = section.getByRole('form', { name: '利用者の設定' });
   for (const width of [390, 1280]) {

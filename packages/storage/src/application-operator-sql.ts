@@ -1,4 +1,5 @@
 import { constants, type DatabaseSync } from 'node:sqlite';
+import { withSqlPolicy } from './connection-sql-policy';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable, subDbSchema } from './subdb';
@@ -466,48 +467,50 @@ export function withOperatorReadAuthorization<T>(
     'xtea_decimal_scalar_max',
   ]);
   const permittedCtes = new Set(ctes.map((name) => name.toLowerCase()));
-  db.setAuthorizer((code, arg1, arg2, schema) => {
-    if (code === constants.SQLITE_SELECT || code === constants.SQLITE_RECURSIVE)
-      return constants.SQLITE_OK;
-    if (
-      code === constants.SQLITE_READ &&
-      schema === null &&
-      arg1 &&
-      permittedCtes.has(arg1.toLowerCase())
-    )
-      return constants.SQLITE_OK;
-    if (code === constants.SQLITE_READ && schema && arg1) {
-      const target = remotes.find(
-        (item) => schema === item.schema && arg1.toLowerCase() === item.physical.toLowerCase(),
-      );
-      if (target) {
-        if (!arg2 || target.fields.some((field) => field.toLowerCase() === arg2.toLowerCase())) {
-          if (arg2) onRead?.(arg1, arg2, schema);
+  return withSqlPolicy(
+    db,
+    (code, arg1, arg2, schema) => {
+      if (code === constants.SQLITE_SELECT || code === constants.SQLITE_RECURSIVE)
+        return constants.SQLITE_OK;
+      if (
+        code === constants.SQLITE_READ &&
+        schema === null &&
+        arg1 &&
+        permittedCtes.has(arg1.toLowerCase())
+      )
+        return constants.SQLITE_OK;
+      if (code === constants.SQLITE_READ && schema && arg1) {
+        const target = remotes.find(
+          (item) => schema === item.schema && arg1.toLowerCase() === item.physical.toLowerCase(),
+        );
+        if (target) {
+          if (!arg2 || target.fields.some((field) => field.toLowerCase() === arg2.toLowerCase())) {
+            if (arg2) onRead?.(arg1, arg2, schema);
+            return constants.SQLITE_OK;
+          }
+          return constants.SQLITE_DENY;
+        }
+      }
+      if (
+        code === constants.SQLITE_READ &&
+        (schema === 'main' || (schema === null && !arg2)) &&
+        arg1 &&
+        allowed.has(arg1.toLowerCase())
+      ) {
+        const cols = allowed.get(arg1.toLowerCase())!;
+        if (!arg2 || cols.has(arg2.toLowerCase())) {
+          if (arg2) onRead?.(arg1, arg2, 'main');
           return constants.SQLITE_OK;
         }
         return constants.SQLITE_DENY;
       }
-    }
-    if (
-      code === constants.SQLITE_READ &&
-      (schema === 'main' || (schema === null && !arg2)) &&
-      arg1 &&
-      allowed.has(arg1.toLowerCase())
-    ) {
-      const cols = allowed.get(arg1.toLowerCase())!;
-      if (!arg2 || cols.has(arg2.toLowerCase())) {
-        if (arg2) onRead?.(arg1, arg2, 'main');
+      if (
+        code === constants.SQLITE_FUNCTION &&
+        safeFunctions.has((arg2 ?? arg1 ?? '').toLowerCase())
+      )
         return constants.SQLITE_OK;
-      }
       return constants.SQLITE_DENY;
-    }
-    if (code === constants.SQLITE_FUNCTION && safeFunctions.has((arg2 ?? arg1 ?? '').toLowerCase()))
-      return constants.SQLITE_OK;
-    return constants.SQLITE_DENY;
-  });
-  try {
-    return run();
-  } finally {
-    db.setAuthorizer(null);
-  }
+    },
+    run,
+  );
 }

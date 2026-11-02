@@ -38,6 +38,9 @@ async function request<T>(path: string, method = 'GET', input?: unknown): Promis
 export function ProjectUsers({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
   const [users, setUsers] = useState<ProjectUser[]>([]);
+  const [legacyUsers, setLegacyUsers] = useState<Omit<ProjectUser, 'revision'>[]>([]);
+  const [legacyReset, setLegacyReset] = useState(false);
+  const [charset, setCharset] = useState('');
   const [draft, setDraft] = useState<Draft>(blank);
   const [revision, setRevision] = useState<number>();
   const [password, setPassword] = useState('');
@@ -49,6 +52,11 @@ export function ProjectUsers({ id }: { id: string }) {
   async function load() {
     const result = await request<{ users: ProjectUser[] }>(path);
     setUsers(result.users);
+    const legacy = await request<{ charset: string; accounts: Omit<ProjectUser, 'revision'>[] }>(
+      path + '/legacy',
+    );
+    setLegacyUsers(legacy.accounts);
+    setCharset(legacy.charset);
   }
   async function show() {
     setOpen(true);
@@ -63,6 +71,7 @@ export function ProjectUsers({ id }: { id: string }) {
     }
   }
   function choose(user?: ProjectUser) {
+    setLegacyReset(user?.revision === 0);
     setRevision(user?.revision);
     setPassword('');
     setConfirmation('');
@@ -111,7 +120,12 @@ export function ProjectUsers({ id }: { id: string }) {
     setError('');
     setNotice('');
     try {
-      await request(path + '/reset', 'POST', { id: draft.id, revision, password, confirmation });
+      await request(path + (legacyReset ? '/legacy/reset' : '/reset'), 'POST', {
+        id: draft.id,
+        ...(legacyReset ? {} : { revision }),
+        password,
+        confirmation,
+      });
       await load();
       choose();
       setNotice('パスワードを再設定しました。');
@@ -126,7 +140,9 @@ export function ProjectUsers({ id }: { id: string }) {
   return (
     <section className="project-users" aria-label="プロジェクト利用者">
       <h2>プロジェクト利用者</h2>
-      <p>利用者はログインできますが、機能の実行とデータへのアクセスはまだ利用できません。</p>
+      <p>
+        利用者は許可されたメニューを実行できます。旧利用者の属性・権限・有効期間は適用済み利用者テーブルで管理します。
+      </p>
       <p>利用者の認証情報はプロジェクトのバックアップには含まれません。</p>
       {!open ? (
         <button className="button secondary" onClick={() => void show()}>
@@ -155,112 +171,167 @@ export function ProjectUsers({ id }: { id: string }) {
               </li>
             ))}
           </ul>
+          <details>
+            <summary>旧利用者のパスワード移行</summary>
+            <p>
+              原版JVMの文字コードを確認して指定してください。XMLの文字コードやこのPCの設定からは推定しません。不明・非対応の形式は所有者がパスワードを再設定してください。原本は変更しません。有効期間はUTCです。
+            </p>
+            <label>
+              確認済みの旧パスワード文字コード
+              <select
+                aria-label="確認済みの旧パスワード文字コード"
+                value={charset}
+                disabled={busy}
+                onChange={(event) => setCharset(event.target.value)}
+              >
+                <option value="">未確認（旧パスワードのログイン不可）</option>
+                {['UTF-8', 'US-ASCII', 'ISO-8859-1', 'UTF-16LE', 'UTF-16BE', 'WINDOWS-31J'].map(
+                  (value) => (
+                    <option key={value}>{value}</option>
+                  ),
+                )}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={busy || !charset}
+              onClick={() => {
+                setBusy(true);
+                setError('');
+                setNotice('');
+                void request(path + '/legacy', 'PUT', { charset })
+                  .then(
+                    () => setNotice('旧文字コードを保存しました。'),
+                    (failure) => setError(errorMessage(failure)),
+                  )
+                  .finally(() => setBusy(false));
+              }}
+            >
+              旧文字コードを保存
+            </button>
+            <ul aria-label="未移行の旧利用者">
+              {legacyUsers.map((user) => (
+                <li key={user.id}>
+                  {user.id} — {user.name}{' '}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => choose({ ...user, revision: 0 })}
+                  >
+                    旧パスワードを再設定: {user.id}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
           <button type="button" className="text-button" disabled={busy} onClick={() => choose()}>
             新しい利用者
           </button>
           <h3>{revision === undefined ? '新規利用者' : '利用者の編集'}</h3>
-          <form aria-label="利用者の設定" onSubmit={(event) => void save(event)}>
-            <fieldset className="form-fields" disabled={busy}>
-              <label>
-                利用者ID
-                <input
-                  required
-                  maxLength={256}
-                  disabled={revision !== undefined}
-                  value={draft.id}
-                  onChange={(e) => setDraft({ ...draft, id: e.target.value })}
-                />
-              </label>
-              <label>
-                氏名
-                <input
-                  required
-                  maxLength={256}
-                  value={draft.name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                />
-              </label>
-              <label>
-                社員番号
-                <input
-                  maxLength={256}
-                  value={draft.employeeNumber}
-                  onChange={(e) => setDraft({ ...draft, employeeNumber: e.target.value })}
-                />
-              </label>
-              <label>
-                メールアドレス
-                <input
-                  type="email"
-                  maxLength={256}
-                  value={draft.email}
-                  onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-                />
-              </label>
-              <label>
-                有効開始（UTC）
-                <input
-                  type="datetime-local"
-                  step="0.001"
-                  required
-                  value={draft.validFrom}
-                  onChange={(e) => setDraft({ ...draft, validFrom: e.target.value })}
-                />
-              </label>
-              <label>
-                有効終了（UTC、空欄は無期限）
-                <input
-                  type="datetime-local"
-                  step="0.001"
-                  value={draft.validUntil}
-                  onChange={(e) => setDraft({ ...draft, validUntil: e.target.value })}
-                />
-              </label>
-              <label>
-                メニュー権限（ALL またはIDをカンマ区切り）
-                <input
-                  maxLength={4096}
-                  value={draft.menuGrant}
-                  onChange={(e) => setDraft({ ...draft, menuGrant: e.target.value })}
-                />
-              </label>
-              <label className="project-user-enabled">
-                <input
-                  type="checkbox"
-                  checked={draft.enabled}
-                  onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                />
-                有効
-              </label>
-              {revision === undefined && (
-                <>
-                  <label>
-                    パスワード
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    パスワード（確認）
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      value={confirmation}
-                      onChange={(e) => setConfirmation(e.target.value)}
-                    />
-                  </label>
-                </>
-              )}
-              <button className="button primary" type="submit">
-                {revision === undefined ? '利用者を追加' : '変更を保存'}
-              </button>
-            </fieldset>
-          </form>
+          {!legacyReset && (
+            <form aria-label="利用者の設定" onSubmit={(event) => void save(event)}>
+              <fieldset className="form-fields" disabled={busy}>
+                <label>
+                  利用者ID
+                  <input
+                    required
+                    maxLength={256}
+                    disabled={revision !== undefined}
+                    value={draft.id}
+                    onChange={(e) => setDraft({ ...draft, id: e.target.value })}
+                  />
+                </label>
+                <label>
+                  氏名
+                  <input
+                    required
+                    maxLength={256}
+                    value={draft.name}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  />
+                </label>
+                <label>
+                  社員番号
+                  <input
+                    maxLength={256}
+                    value={draft.employeeNumber}
+                    onChange={(e) => setDraft({ ...draft, employeeNumber: e.target.value })}
+                  />
+                </label>
+                <label>
+                  メールアドレス
+                  <input
+                    type="email"
+                    maxLength={256}
+                    value={draft.email}
+                    onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+                  />
+                </label>
+                <label>
+                  有効開始（UTC）
+                  <input
+                    type="datetime-local"
+                    step="0.001"
+                    required
+                    value={draft.validFrom}
+                    onChange={(e) => setDraft({ ...draft, validFrom: e.target.value })}
+                  />
+                </label>
+                <label>
+                  有効終了（UTC、空欄は無期限）
+                  <input
+                    type="datetime-local"
+                    step="0.001"
+                    value={draft.validUntil}
+                    onChange={(e) => setDraft({ ...draft, validUntil: e.target.value })}
+                  />
+                </label>
+                <label>
+                  メニュー権限（ALL またはIDをカンマ区切り）
+                  <input
+                    maxLength={4096}
+                    value={draft.menuGrant}
+                    onChange={(e) => setDraft({ ...draft, menuGrant: e.target.value })}
+                  />
+                </label>
+                <label className="project-user-enabled">
+                  <input
+                    type="checkbox"
+                    checked={draft.enabled}
+                    onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                  />
+                  有効
+                </label>
+                {revision === undefined && (
+                  <>
+                    <label>
+                      パスワード
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      パスワード（確認）
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        required
+                        value={confirmation}
+                        onChange={(e) => setConfirmation(e.target.value)}
+                      />
+                    </label>
+                  </>
+                )}
+                <button className="button primary" type="submit">
+                  {revision === undefined ? '利用者を追加' : '変更を保存'}
+                </button>
+              </fieldset>
+            </form>
+          )}
           {revision !== undefined && (
             <form aria-label="パスワード再設定" onSubmit={(event) => void reset(event)}>
               <p>新しいパスワードは5文字以上にしてください。</p>

@@ -88,7 +88,13 @@ import {
   type ExecutionReply,
 } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
-import { referenceTable } from './application-reference-table';
+import {
+  referenceTable,
+  runtimeReadProjection,
+  runtimeTableFields,
+  assertRuntimeReadFields,
+  referenceScopeFields,
+} from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
 import {
   boundRuntimePreparation,
@@ -184,7 +190,15 @@ function context(db: DatabaseSync, functionId: string) {
       .some((field) => !sourceField(active.document, table, field.source))
   )
     fail('この機能に存在しない項目が指定されています。設計を確認してください。');
-  return { ...active, fn, table };
+  for (const item of [...fn.fields, ...fn.columns, ...fn.filters]) {
+    const resolved = sourceField(active.document, table, item.source);
+    if (resolved) assertRuntimeReadFields(db, active.document, resolved.table, [resolved.field.id]);
+  }
+  return {
+    ...active,
+    fn,
+    table: { ...table, fields: runtimeTableFields(db, active.document, table) },
+  };
 }
 export function applicationFilterMetadata(db: DatabaseSync, functionId: string, parameters = '') {
   const { document, fn, table } = context(db, functionId);
@@ -306,7 +320,10 @@ function record(
   row: Record<string, SQLOutputValue>,
 ): AppRecord {
   const values = Object.fromEntries(
-    table.fields.map((field) => [field.id, wire(row[field.id], field.type === 'CHAR')]),
+    runtimeTableFields(db, document, table).map((field) => [
+      field.id,
+      wire(row[field.id], field.type === 'CHAR'),
+    ]),
   );
   return {
     key: Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])),
@@ -347,7 +364,9 @@ function rawRecord(
     : keyCondition(table, key);
   const fixed = compileFixedWhere(db, table, fn ? functionFixedWhere(fn) : '');
   const statement = db.prepare(
-    'SELECT * FROM ' +
+    'SELECT ' +
+      runtimeReadProjection(db, document, table) +
+      ' FROM ' +
       (fn &&
       ['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF390'].includes(fn.type) &&
       table.attributes.DB
@@ -376,13 +395,13 @@ function nonlocalValues(document: ModelDocument, table: ModelTable, values: Reco
 }
 /** Include hidden and virtual reference fields in the initialized binding set. */
 function initializeReferenceFields(
+  db: DatabaseSync,
   document: ModelDocument,
   table: ModelTable,
   scope: RecordValues,
 ) {
   for (const reference of table.references) {
-    const target = document.tables.find((item) => item.id === reference.target);
-    for (const field of target?.fields ?? []) {
+    for (const field of referenceScopeFields(db, document, table, reference)) {
       const source = (reference.alias || reference.target) + '.' + field.id;
       if (!Object.hasOwn(scope, source)) scope[source] = null;
     }
@@ -432,7 +451,7 @@ function* referenceSteps(
     onValidationStage?.(result);
   };
   // XF390 initializes references before BR, not here or after BR(alias).
-  if (fn?.type !== 'XF390') initializeReferenceFields(document, table, result);
+  if (fn?.type !== 'XF390') initializeReferenceFields(db, document, table, result);
   if (fn && !retained) {
     rules.initialize(table, values, result, previous, previousScope);
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
@@ -448,8 +467,9 @@ function* referenceSteps(
       table.references.flatMap((reference) => {
         const alias = reference.alias || reference.target;
         if (alias === table.id) return [];
-        const target = document.tables.find((item) => item.id === reference.target);
-        return (target?.fields ?? []).map((field) => alias + '.' + field.id);
+        return referenceScopeFields(db, document, table, reference).map(
+          (field) => alias + '.' + field.id,
+        );
       }),
     );
   if (assignedSources.length) rules.markDetailInputs(result, assignedSources);
@@ -467,6 +487,7 @@ function* referenceSteps(
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
+    const referenceFields = referenceScopeFields(db, document, table, reference);
     const predicate = compileReferencePredicate(db, target, reference);
     const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
     if (keys.length !== reference.fields.length || !keys.length)
@@ -480,7 +501,7 @@ function* referenceSteps(
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
     if (fn?.type === 'XF200' || fn?.type === 'XF290')
-      for (const field of target.fields) {
+      for (const field of referenceFields) {
         const source = (reference.alias || reference.target) + '.' + field.id;
         if (
           !fn?.fields.some(
@@ -495,7 +516,7 @@ function* referenceSteps(
       rules.applyFilterReflection(
         result,
         Object.fromEntries(
-          target.fields.map((field) => [
+          referenceFields.map((field) => [
             (reference.alias || reference.target) + '.' + field.id,
             null,
           ]),
@@ -579,8 +600,19 @@ function* referenceSteps(
       onValidationStage?.(result);
       continue;
     }
+    const fetched = new Set(
+      referenceFields
+        .map((field) => field.id)
+        .filter(
+          (id) =>
+            fn?.type !== 'XF390' ||
+            rules.isReportReadSource(result, (reference.alias || reference.target) + '.' + id),
+        ),
+    );
     const statement = db.prepare(
-      'SELECT * FROM ' +
+      'SELECT ' +
+        runtimeReadProjection(db, document, target, fetched) +
+        ' FROM ' +
         referenceTable(db, document, target) +
         ' WHERE ' +
         keys.map((id) => quote(id) + ' = ?').join(' AND ') +
@@ -602,15 +634,8 @@ function* referenceSteps(
     // A miss skips AR(alias) and preserves initialized or previously loaded cells,
     // including BR(alias) assignments; required BU/BC validation above still applies.
     // XF200 separately clears its reference cells before the lookup.
-    const fetched = new Set(
-      referenceFetchedFields(document, table, reference).filter(
-        (id) =>
-          fn?.type !== 'XF390' ||
-          rules.isReportReadSource(result, (reference.alias || reference.target) + '.' + id),
-      ),
-    );
     if (row || !['XF100', 'XF110', 'XF200', 'XF290', 'XF310', 'XF390'].includes(fn?.type ?? ''))
-      for (const field of target.fields.filter(
+      for (const field of referenceFields.filter(
         (field) =>
           !field.virtual &&
           fetched.has(field.id) &&
@@ -636,13 +661,13 @@ function* referenceSteps(
     )
       rules.captureOld(
         result,
-        target.fields
+        referenceFields
           .filter((field) => !field.virtual && (fn.type !== 'XF390' || fetched.has(field.id)))
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
         !!row,
       );
     if (fn && event.split(',').includes('AR') && row) {
-      const physicalFields = target.fields.filter(
+      const physicalFields = referenceFields.filter(
         (field) => !field.virtual && (fn.type !== 'XF390' || fetched.has(field.id)),
       );
       // XF100:1054–1056 guards reference readers with hasValueOf(), unlike
@@ -655,7 +680,7 @@ function* referenceSteps(
       const selectedFields = new Set(
         projectedFields.length ? projectedFields.map((field) => field.id) : keys,
       );
-      const colorFields = target.fields.filter(
+      const colorFields = referenceFields.filter(
         (field) =>
           (fn.type !== 'XF100' || selectedFields.has(field.attributes.PhysicalID || field.id)) &&
           (fn.type !== 'XF390' || fetched.has(field.id)),
@@ -726,8 +751,7 @@ export async function applicationBatchRows(
       table.fields.map((field) => [table.id + '.' + field.id, item.values[field.id] ?? null]),
     );
     for (const reference of table.references) {
-      const target = document.tables.find((table) => table.id === reference.target)!;
-      for (const field of target.fields)
+      for (const field of referenceScopeFields(db, document, table, reference))
         scope[(reference.alias || reference.target) + '.' + field.id] = null;
     }
     const retained = retainedRows.find((row) =>
@@ -823,8 +847,7 @@ export async function applicationValidateBatchRows(
     rules.clearErrors(scope);
     rules.resetEditable(scope);
     for (const reference of table.references) {
-      const target = document.tables.find((item) => item.id === reference.target)!;
-      for (const field of target.fields)
+      for (const field of referenceScopeFields(db, document, table, reference))
         scope[(reference.alias || reference.target) + '.' + field.id] = null;
     }
     // SubList:1112–1153 / DetailTable.runScript:7639–7666 accumulates each
@@ -1178,7 +1201,14 @@ function* listRecordSteps(
   if (evaluated && preview && evaluated.columns.some((column) => column.field.virtual))
     fail('見出し選択での仮想項目の検索は未対応です。');
   const statement = db.prepare(
-    'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering + ' LIMIT ? OFFSET ?',
+    'SELECT ' +
+      runtimeReadProjection(db, document, table) +
+      ' FROM ' +
+      physical +
+      where +
+      ' ORDER BY ' +
+      ordering +
+      ' LIMIT ? OFFSET ?',
   );
   statement.setReadBigInts(true);
   const records: AppRecord[] = [];
@@ -1222,8 +1252,7 @@ function* listRecordSteps(
     if (aggregateCandidate) rules.setAggregateCandidateScope(readScope);
     rules.retainReadScope(table, item.values, readScope);
     for (const reference of table.references) {
-      const target = document.tables.find((candidate) => candidate.id === reference.target);
-      for (const field of target?.fields ?? [])
+      for (const field of referenceScopeFields(db, document, table, reference))
         readScope[(reference.alias || reference.target) + '.' + field.id] = null;
     }
     if (nativeHeaderRead) rules.initializeHeaderReadColumns(table, readScope);
@@ -2010,7 +2039,7 @@ export class RecordInvocation {
           returned[keys[index]!] == null ? null : String(returned[keys[index]!]),
         ]),
       );
-      for (const field of target.fields)
+      for (const field of referenceScopeFields(this.db, document, table, ref))
         mapped[(ref.alias || ref.target) + '.' + field.id] =
           returned[field.id] == null ? null : String(returned[field.id]);
     }
@@ -2261,6 +2290,12 @@ export async function readReportRecord(
 ): Promise<RecordValues | undefined> {
   context(db, fn.id);
   const table = reportReadTable(document, fn, definition);
+  assertRuntimeReadFields(
+    db,
+    document,
+    table,
+    table.fields.map((field) => field.id),
+  );
   const keys = definition.keys;
   const scalar = (value: unknown): string | null => {
     if (value == null) return null;
@@ -2298,8 +2333,7 @@ export async function readReportRecord(
   );
   for (const ref of table.references) {
     const alias = ref.alias || ref.target;
-    const target = document.tables.find((table) => table.id === ref.target)!;
-    for (const field of target.fields.filter(
+    for (const field of referenceScopeFields(db, document, table, ref).filter(
       (field) => fn.type !== 'XF390' || ref.displayFields.includes(field.id),
     ))
       scope[alias + '.' + field.id] = initialValue(field, alias);
@@ -2422,6 +2456,12 @@ export async function readHeaderDetailReportBlock(
     ],
   };
   const table = reportReadTable(document, { ...scoped, details: [] }, definition);
+  assertRuntimeReadFields(
+    db,
+    document,
+    table,
+    table.fields.map((field) => field.id),
+  );
   const unsupported = unsupportedRulePhase(
     [...table.scripts, ...scoped.scripts],
     'AR',
@@ -2443,7 +2483,14 @@ export async function readHeaderDetailReportBlock(
   };
   const query = compileQuery(db, document, block.table, scoped, {}, condition);
   const statement = db.prepare(
-    'SELECT * FROM ' + query.from + query.where + ' ORDER BY ' + query.ordering + ' LIMIT 10001',
+    'SELECT ' +
+      runtimeReadProjection(db, document, block.table) +
+      ' FROM ' +
+      query.from +
+      query.where +
+      ' ORDER BY ' +
+      query.ordering +
+      ' LIMIT 10001',
   );
   statement.setReadBigInts(true);
   const rows = statement.all(...query.params);
@@ -2593,7 +2640,9 @@ function* loadHeaderSteps(
   ];
   const fixed = compileFixedWhere(db, table, functionFixedWhere(fn));
   const statement = db.prepare(
-    'SELECT * FROM ' +
+    'SELECT ' +
+      runtimeReadProjection(db, document, table) +
+      ' FROM ' +
       referenceTable(db, document, table) +
       ' WHERE ' +
       keys.map((field) => quote(field) + ' = ?').join(' AND ') +
@@ -2642,7 +2691,16 @@ function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
     )
   )
     fail('明細の表示項目を確認してください。');
-  return { ...active, headerTable: active.table, table, detail };
+  for (const item of [...detail.columns, ...detail.filters]) {
+    const resolved = sourceField(active.document, table, item.source);
+    if (resolved) assertRuntimeReadFields(db, active.document, resolved.table, [resolved.field.id]);
+  }
+  return {
+    ...active,
+    headerTable: active.table,
+    table: { ...table, fields: runtimeTableFields(db, active.document, table) },
+    detail,
+  };
 }
 
 /** One XF300 invocation: header, read-rule VM, tab restrictions and search positions survive children. */
@@ -3899,6 +3957,7 @@ export function batchReferenceTable(document: ModelDocument, table: ModelTable, 
 
 /** SubList:531–543 constructs batch objects before any detail BU; no BC/read/write here. */
 export function applicationPrepareBatchFields(
+  db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
@@ -3908,9 +3967,9 @@ export function applicationPrepareBatchFields(
   const sources = [
     ...table.fields.map((field) => table.id + '.' + field.id),
     ...batchReferenceTable(document, table, fn).references.flatMap((reference) =>
-      document.tables
-        .find((item) => item.id === reference.target)!
-        .fields.map((field) => (reference.alias || reference.target) + '.' + field.id),
+      referenceScopeFields(db, document, table, reference).map(
+        (field) => (reference.alias || reference.target) + '.' + field.id,
+      ),
     ),
   ];
   for (const source of sources) if (!Object.hasOwn(scope, source)) scope[source] = null;
@@ -4215,6 +4274,7 @@ const emptyAggregateDetailScopes = new WeakMap<RuleExecution, RecordValues>();
 /** Header summary/after scripts keep the final detail scope active (XF310:1579/1644/1744).
  * Empty collections still expose initialized detail/reference objects, without row events. */
 function aggregateHeaderScope(
+  db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
@@ -4231,7 +4291,7 @@ function aggregateHeaderScope(
   const scope: RecordValues = { ...headerValues };
   for (const field of table.fields) scope[table.id + '.' + field.id] = null;
   for (const reference of table.references)
-    for (const field of document.tables.find((item) => item.id === reference.target)!.fields)
+    for (const field of referenceScopeFields(db, document, table, reference))
       scope[(reference.alias || reference.target) + '.' + field.id] = null;
   rules.initialize(table, localValues(table, scope), scope);
   emptyAggregateDetailScopes.set(rules, scope);
@@ -4253,7 +4313,7 @@ function* loadAggregateSteps(
   // XF310:784–803,1167–1185 initializes every non-key header field before BR,
   // not just the primary table. Reset values through the shared read adapter so
   // retained reference objects keep their identity/state and typed NULL sentinels.
-  initializeReferenceFields(document, headerTable, headerScope);
+  initializeReferenceFields(db, document, headerTable, headerScope);
   rules.initialize(headerTable, key, headerScope);
   const header = yield* loadHeaderSteps(
     db,
@@ -4289,6 +4349,7 @@ function* loadAggregateSteps(
     },
   )).records;
   const summaryScope = aggregateHeaderScope(
+    db,
     rules,
     document,
     table,
@@ -4408,8 +4469,7 @@ export class AggregateFrame {
         ),
       };
       for (const reference of table.references) {
-        const target = document.tables.find((table) => table.id === reference.target);
-        for (const field of target?.fields ?? [])
+        for (const field of referenceScopeFields(this.db, document, table, reference))
           scope[(reference.alias || reference.target) + '.' + field.id] ??= null;
       }
       // Do not even enter the guest VM here: script-defined getters/prototypes
@@ -5088,7 +5148,9 @@ function aggregateMembership(db: DatabaseSync, functionId: string, header: Recor
   visit(table);
   const rows = [
     read(
-      'SELECT * FROM ' +
+      'SELECT ' +
+        runtimeReadProjection(db, document, table) +
+        ' FROM ' +
         query.from +
         query.where +
         ' ORDER BY ' +
@@ -5097,7 +5159,13 @@ function aggregateMembership(db: DatabaseSync, functionId: string, header: Recor
     ),
     ...[...related].sort().map((id) =>
       read(
-        'SELECT * FROM ' +
+        'SELECT ' +
+          runtimeReadProjection(
+            db,
+            document,
+            document.tables.find((item) => item.id === id)!,
+          ) +
+          ' FROM ' +
           referenceTable(
             db,
             document,
@@ -5150,8 +5218,9 @@ function* aggregateAdditionSourceSteps(
 ): RuleSteps<AppPage> {
   const { document, fn, headerTable } = aggregateContext(frame.db, frame.functionId);
   assertAggregateFresh(frame.db, frame);
-  const table = document.tables.find((item) => item.id === list.table);
-  if (!table) fail('行追加候補テーブルがありません。');
+  const sourceTable = document.tables.find((item) => item.id === list.table);
+  if (!sourceTable) fail('行追加候補テーブルがありません。');
+  const table = { ...sourceTable, fields: runtimeTableFields(frame.db, document, sourceTable) };
   const header = aggregateAdditionHeaderScope(frame, draft.header);
   const scoped: ModelFunction = {
     ...fn,
@@ -5426,7 +5495,13 @@ function assertAggregateFresh(db: DatabaseSync, frame: AggregateFrame) {
       detailCondition(headerTable, table, detail, offered.header.values),
     );
     if (!query.evaluated) {
-      const statement = db.prepare('SELECT * FROM ' + query.from + query.where);
+      const statement = db.prepare(
+        'SELECT ' +
+          runtimeReadProjection(db, document, table) +
+          ' FROM ' +
+          query.from +
+          query.where,
+      );
       statement.setReadBigInts(true);
       const raw = statement.all(...query.params);
       const keys = primaryKey(table);
@@ -5864,6 +5939,7 @@ function* aggregateWriteSteps(
     table,
     values: localValues(table, {}),
     scope: aggregateHeaderScope(
+      db,
       rules,
       document,
       table,
@@ -6039,7 +6115,15 @@ function* aggregateDeleteSteps(
   for (const entry of prepared) yield* persistWriteSteps(db, rules, document, entry);
   const scope =
     prepared.at(-1)?.scope ??
-    aggregateHeaderScope(rules, document, table, headerScope, rules.aggregateDetailScope(), true);
+    aggregateHeaderScope(
+      db,
+      rules,
+      document,
+      table,
+      headerScope,
+      rules.aggregateDetailScope(),
+      true,
+    );
   const values = yield [
     headerTable,
     fn,
@@ -6152,7 +6236,13 @@ export function referenceOptions(
   const reference = table.references.find((item) => item.id === referenceId);
   const target = document.tables.find((item) => item.id === reference?.target);
   if (!target || !reference) throw new StorageError('参照定義がありません。', 404);
-  const fields = target.fields.filter((field) => !field.virtual);
+  const requested = new Set([
+    ...referenceFetchedFields(document, table, reference),
+    ...primaryKey(target),
+  ]);
+  assertRuntimeReadFields(db, document, target, requested);
+  const readTarget = { ...target, fields: runtimeTableFields(db, document, target) };
+  const fields = readTarget.fields.filter((field) => !field.virtual);
   const where = search
     ? ' WHERE ' +
       fields
@@ -6162,7 +6252,9 @@ export function referenceOptions(
   const params = search ? fields.map(() => search) : [];
   const physical = referenceTable(db, document, target);
   const statement = db.prepare(
-    'SELECT * FROM ' +
+    'SELECT ' +
+      runtimeReadProjection(db, document, target, requested) +
+      ' FROM ' +
       physical +
       where +
       ' ORDER BY ' +
@@ -6171,10 +6263,10 @@ export function referenceOptions(
   );
   statement.setReadBigInts(true);
   return {
-    table: target,
+    table: readTarget,
     reference,
     total: Number(db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n),
-    records: statement.all(...params, offset).map((row) => record(db, document, target, row)),
+    records: statement.all(...params, offset).map((row) => record(db, document, readTarget, row)),
     offset,
   };
 }

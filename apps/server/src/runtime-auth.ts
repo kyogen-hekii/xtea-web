@@ -20,6 +20,7 @@ import { StorageError, type ProjectStore, type RuntimeUser } from '@xtea/storage
 import { newProjectPasswordSchema } from '@xtea/model';
 import { createStrongCredential, verifyStrongCredential } from './owner-credentials';
 import { ProjectUsers, type UserAuthSnapshot } from './project-users';
+import { verifyLegacyCredential } from './legacy-credentials';
 
 export type RuntimePrincipal = {
   role: 'runtime';
@@ -1375,10 +1376,65 @@ export class RuntimeSessions {
   }
   private snapshot(project: string, id: string) {
     try {
-      return this.users.authentication(project, id);
+      const snapshot = this.users.authentication(project, id);
+      if (!snapshot?.legacySource) return snapshot;
+      const legacy = this.store.legacyAccount(project, id);
+      if (!legacy || legacy.source !== snapshot.legacySource) return undefined;
+      return {
+        ...snapshot,
+        user: {
+          ...legacy.profile,
+          enabled: snapshot.user.enabled,
+          revision: snapshot.user.revision,
+        },
+        credentialTag: snapshot.credentialTag + ':' + legacy.tag,
+      };
     } catch {
       return undefined;
     }
+  }
+  private async migrateLegacy(project: string, id: string, password: string) {
+    const charset = this.users.legacyCharset(project);
+    if (!charset) return;
+    // Work policy belongs to the project, not a row whose presence, validity or
+    // digest shape could otherwise become a synchronous account-existence oracle.
+    const { document } = this.store.authorizationDefinition(project);
+    if (!document.attributes.UserTable) return;
+    let legacy: ReturnType<ProjectStore['legacyAccount']>;
+    try {
+      legacy = this.store.legacyAccount(project, id);
+    } catch {
+      /* Invalid private profile/credential state uses the same dummy work. */
+    }
+    const verification = verifyLegacyCredential({
+      format: document.attributes.HashFormat,
+      charset,
+      userId: id,
+      password,
+      digest: legacy?.digest ?? '',
+    });
+    // This read is deliberately after the common bounded legacy work. A strong
+    // row (including disabled/corrupt state) still ALWAYS prevents fallback.
+    if (
+      this.users.authentication(project, id) ||
+      !legacy ||
+      legacy.source !== JSON.stringify([document.id, document.attributes.UserTable]) ||
+      legacy.format !== document.attributes.HashFormat ||
+      verification !== 'verified' ||
+      !valid({ ...legacy.profile, revision: 1 }, this.now()) ||
+      !this.store.runtimeLoginAllowed(project, id)
+    )
+      return;
+    const credential = await createStrongCredential(password);
+    if (
+      this.users.legacyCharset(project) !== charset ||
+      !this.store.runtimeLoginAllowed(project, id)
+    )
+      return;
+    this.store.upgradeLegacyAccount(project, id, legacy.tag, (current) => {
+      if (!valid({ ...current.profile, revision: 1 }, this.now())) return;
+      this.users.create(project, current.profile, credential, current.source);
+    });
   }
   private async limited<T>(action: () => Promise<T>): Promise<T | undefined> {
     const now = this.now();
@@ -1400,6 +1456,13 @@ export class RuntimeSessions {
     if (!this.runtimeReady)
       throw new RuntimeHostError('利用者ログインは使えません。サーバーを再起動してください。');
     return this.limited(async () => {
+      // A migration failure/concurrent winner is followed only by strong
+      // verification. It can never re-enable legacy fallback for an existing row.
+      try {
+        await this.migrateLegacy(project, id, password);
+      } catch {
+        /* Uniform denial or concurrent strong winner. */
+      }
       const initial = this.snapshot(project, id);
       const matches = await verifyStrongCredential(
         password,

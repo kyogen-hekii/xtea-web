@@ -25,6 +25,16 @@ const table = `CREATE TABLE project_users (
   verifier BLOB NOT NULL CHECK (length(verifier) = 32),
   PRIMARY KEY (project_id, user_id)
 ) STRICT`;
+const legacyTable = `CREATE TABLE legacy_accounts (project_id TEXT NOT NULL, user_id TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(project_id,user_id)) STRICT`;
+const policyTable = `CREATE TABLE legacy_policy (project_id TEXT PRIMARY KEY, charset TEXT NOT NULL) STRICT`;
+export const legacyCharsets = [
+  'UTF-8',
+  'US-ASCII',
+  'ISO-8859-1',
+  'UTF-16LE',
+  'UTF-16BE',
+  'WINDOWS-31J',
+] as const;
 type Credential = Awaited<ReturnType<typeof createStrongCredential>>;
 /** Server-only authentication material; never serialize this object. */
 export type UserAuthSnapshot = {
@@ -33,6 +43,7 @@ export type UserAuthSnapshot = {
   verifier: Uint8Array;
   credentialTag: string;
   store: string;
+  legacySource?: string;
 };
 type Row = {
   user_id: string;
@@ -84,12 +95,14 @@ function validateSchema(db: DatabaseSync) {
     .prepare("SELECT type,name,sql FROM sqlite_schema WHERE substr(name,1,7) <> 'sqlite_'")
     .all();
   if (
-    version !== 1 ||
+    ![1, 2].includes(Number(version)) ||
     applicationId !== appId ||
-    objects.length !== 1 ||
-    objects[0]?.type !== 'table' ||
-    objects[0]?.name !== 'project_users' ||
-    objects[0]?.sql !== table
+    objects.length !== (version === 1 ? 1 : 3) ||
+    objects.find((item) => item.name === 'project_users')?.type !== 'table' ||
+    objects.find((item) => item.name === 'project_users')?.sql !== table ||
+    (version === 2 &&
+      (objects.find((item) => item.name === 'legacy_accounts')?.sql !== legacyTable ||
+        objects.find((item) => item.name === 'legacy_policy')?.sql !== policyTable))
   )
     throw corrupt();
 }
@@ -162,13 +175,26 @@ export class ProjectUsers {
         db.exec('BEGIN IMMEDIATE');
         try {
           db.exec(table);
-          db.exec(`PRAGMA application_id = ${appId}; PRAGMA user_version = 1`);
+          db.exec(legacyTable);
+          db.exec(policyTable);
+          db.exec(`PRAGMA application_id = ${appId}; PRAGMA user_version = 2`);
           db.exec('COMMIT');
         } finally {
           if (db.isTransaction) db.exec('ROLLBACK');
         }
       }
       validateSchema(db);
+      if (!readOnly && db.prepare('PRAGMA user_version').get()?.user_version === 1) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.exec(legacyTable);
+          db.exec(policyTable);
+          db.exec('PRAGMA user_version = 2');
+          db.exec('COMMIT');
+        } finally {
+          if (db.isTransaction) db.exec('ROLLBACK');
+        }
+      }
       return db;
     } catch (error) {
       db.close();
@@ -207,7 +233,19 @@ export class ProjectUsers {
             .get(project, id) as unknown as Row | undefined;
           if (!row) return undefined;
           const user = publicUser(row);
+          const legacy =
+            db.prepare('PRAGMA user_version').get()?.user_version === 2
+              ? db
+                  .prepare('SELECT source FROM legacy_accounts WHERE project_id=? AND user_id=?')
+                  .get(project, id)?.source
+              : undefined;
+          if (
+            legacy !== undefined &&
+            (typeof legacy !== 'string' || !legacy || legacy.length > 512)
+          )
+            throw corrupt();
           return {
+            ...(legacy === undefined ? {} : { legacySource: legacy as string }),
             user,
             salt: Buffer.from(row.salt),
             verifier: Buffer.from(row.verifier),
@@ -237,7 +275,41 @@ export class ProjectUsers {
       true,
     );
   }
-  create(project: string, input: ProjectUserInput, credential: Credential): ProjectUser {
+  legacyCharset(project: string): string | undefined {
+    return this.withDb(
+      false,
+      (db) => {
+        if (db.prepare('PRAGMA user_version').get()?.user_version === 1) return undefined;
+        const charset = db
+          .prepare('SELECT charset FROM legacy_policy WHERE project_id=?')
+          .get(project)?.charset;
+        if (charset === undefined) return undefined;
+        if (!(legacyCharsets as readonly unknown[]).includes(charset)) throw corrupt();
+        return charset as string;
+      },
+      undefined,
+      true,
+    );
+  }
+  setLegacyCharset(project: string, charset: string) {
+    if (!(legacyCharsets as readonly string[]).includes(charset)) throw corrupt();
+    this.withDb(
+      true,
+      (db) =>
+        db
+          .prepare(
+            'INSERT INTO legacy_policy VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET charset=excluded.charset',
+          )
+          .run(project, charset),
+      undefined,
+    );
+  }
+  create(
+    project: string,
+    input: ProjectUserInput,
+    credential: Credential,
+    legacySource?: string,
+  ): ProjectUser {
     const profile = projectUserSchema.parse(input);
     return this.withDb(
       true,
@@ -267,6 +339,14 @@ export class ProjectUsers {
               credential.verifier,
             );
           if (result.changes !== 1 && result.changes !== 1n) throw corrupt();
+          if (legacySource !== undefined) {
+            if (!legacySource || legacySource.length > 512) throw corrupt();
+            db.prepare('INSERT INTO legacy_accounts VALUES(?,?,?)').run(
+              project,
+              profile.id,
+              legacySource,
+            );
+          }
           db.exec('COMMIT');
           return { ...profile, revision: 1 };
         } finally {

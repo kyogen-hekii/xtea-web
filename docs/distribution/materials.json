@@ -4293,6 +4293,16 @@
       ],
       "change": "Web-specific local owner setup and recovery command; original Driver sources are reference material only."
     },
+    "apps/server/src/transport.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Web-specific opt-in TLS and exact trusted-proxy origin/peer validation; loopback default and CLI-only setup/recovery unchanged."
+    },
+    "apps/server/src/legacy-credentials.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Verify-only legacy credential compatibility adapter; original Driver semantics referenced, portable MD2 implemented from RFC 1319, never used for new passwords. No third-party dependency added."
+    },
     "apps/server/src/owner-credentials.ts": {
       "classification": "project-authored",
       "originals": [
@@ -6570,6 +6580,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/legacy-runtime-account.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Host-only configured legacy UserTable profile and credential reader; explicit source snapshot and UTC validity, no source mutation or runtime credential response."
+    },
+    "packages/storage/src/connection-sql-policy.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Web-specific persistent credential column policy composed with temporary SQL read authorizers; metadata-driven and separate from original business data."
     },
     "packages/storage/src/application-operator-sql.ts": {
       "classification": "ported",

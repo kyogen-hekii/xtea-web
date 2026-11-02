@@ -108,6 +108,13 @@ import {
 import { evaluateLoginScript } from './application-rules';
 import { runtimeLoginAllowed } from './runtime-login-policy';
 import {
+  legacyRuntimeAccount,
+  legacyRuntimeAccountIds,
+  type LegacyRuntimeAccount,
+} from './legacy-runtime-account';
+export type { LegacyRuntimeAccount } from './legacy-runtime-account';
+import { bindCredentialSqlPolicy } from './connection-sql-policy';
+import {
   ScriptExecution,
   type ExecutionFrameObserver,
   type TimerExecutionLimits,
@@ -1111,6 +1118,56 @@ export class ProjectStore {
     }
   }
 
+  /** Host-only legacy credential/profile reads never initialize runtime or run scripts. */
+  legacyAccount(id: string, user: string): LegacyRuntimeAccount | undefined {
+    return this.withLegacyAccounts(id, false, (db, document) =>
+      legacyRuntimeAccount(db, document, user),
+    );
+  }
+  legacyAccounts(id: string) {
+    return this.withLegacyAccounts(id, false, (db, document) =>
+      legacyRuntimeAccountIds(db, document).map(
+        (user) => legacyRuntimeAccount(db, document, user)!.profile,
+      ),
+    );
+  }
+  /** Hold the source writer lock through the synchronous strong-store commit.
+   * No original row is updated; a stale verification may not install an upgrade. */
+  upgradeLegacyAccount<T>(
+    id: string,
+    user: string,
+    tag: string,
+    action: (account: LegacyRuntimeAccount) => T,
+  ): T {
+    return this.withLegacyAccounts(id, true, (db, document) => {
+      const current = legacyRuntimeAccount(db, document, user);
+      if (!current || current.tag !== tag)
+        throw new StorageError('旧利用者が変更されています。再試行してください。', 409);
+      return action(current);
+    });
+  }
+  private withLegacyAccounts<T>(
+    id: string,
+    writeLock: boolean,
+    action: (db: DatabaseSync, document: ModelDocument) => T,
+  ): T {
+    this.assertAcceptingWork();
+    this.get(id);
+    const db = new DatabaseSync(toNamespacedPath(join(this.directory(id), 'data.sqlite3')), {
+      readOnly: !writeLock,
+      timeout: 0,
+    });
+    try {
+      db.exec(writeLock ? 'BEGIN IMMEDIATE' : 'BEGIN');
+      const result = action(db, activeApplication(db).document);
+      if (result instanceof Promise) throw new Error('Legacy account commit must be synchronous.');
+      db.exec('COMMIT');
+      return result;
+    } finally {
+      closeDatabase(db);
+    }
+  }
+
   /** A new runtime login reads the applied control metadata without allocating a runtime. */
   runtimeLoginAllowed(id: string, userId: string): boolean {
     try {
@@ -1318,10 +1375,6 @@ export class ProjectStore {
         const previous = this.sessions.get(key);
         const owner = client ?? this.localClient;
         const identity = this.authenticatedContext(id, owner);
-        // LoginScript itself may access the legacy credential table. Keep this
-        // closed for runtime identities until CP3 provides the SQL/output guard.
-        if (identity.runtime && active.document.attributes.UserTable)
-          throw new StorageError('実行資料が見つかりません。', 404);
         const authorize = this.executionAuthorization(id, owner, identity);
         authorize?.();
         bindTransactionGuard(db, authorize);
@@ -1338,6 +1391,7 @@ export class ProjectStore {
             422,
           );
         if (previous && !reusable) this.hostFeedbackJournal.clearClient(id, owner);
+        bindCredentialSqlPolicy(db, active.document, identity.runtime);
         const session = reusable
           ? structuredClone(previous)
           : newRuntimeSession(db, active.document, active.revision);
@@ -1384,8 +1438,6 @@ export class ProjectStore {
       );
       if (running) {
         const identity = this.authenticatedContext(id, client ?? this.localClient);
-        if (identity.runtime && running.active.document.attributes.UserTable)
-          throw new StorageError('実行資料が見つかりません。', 404);
         if (!isDeepStrictEqual(running.user, identity.user))
           throw new StorageError('実行中の処理が見つかりません。', 404);
         // The launch snapshot predates child/explicit checkpoints. Expose only

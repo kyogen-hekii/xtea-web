@@ -55,6 +55,9 @@ function operatorRead(input, ready = () => {}) {
     registerExactRangeFunctions(db);
     const schemas = new Set(['main', ...input.attachments.map(item => item.schema)]);
     db.setAuthorizer((code, arg1, arg2, schema) => {
+      if (code === constants.SQLITE_READ && (input.credentialRules || []).some(rule =>
+        rule.schema === (schema || '').toLowerCase() && rule.table === (arg1 || '').toLowerCase() && rule.column === (arg2 || '').toLowerCase()))
+        return constants.SQLITE_DENY;
       if (code === constants.SQLITE_SELECT || code === constants.SQLITE_RECURSIVE || code === constants.SQLITE_FUNCTION)
         return constants.SQLITE_OK;
       if (code === constants.SQLITE_READ && (schema === null || schemas.has(schema))) return constants.SQLITE_OK;
@@ -108,6 +111,9 @@ try {
   registerExactRangeFunctions(db);
   const schemas = new Set(['main', ...input.attachments.map(item => item.schema)]);
   db.setAuthorizer((code, arg1, arg2, schema) => {
+    if (code === constants.SQLITE_READ && (input.credentialRules || []).some(rule =>
+      rule.schema === (schema || '').toLowerCase() && rule.table === (arg1 || '').toLowerCase() && rule.column === (arg2 || '').toLowerCase()))
+      return constants.SQLITE_DENY;
     if (code === constants.SQLITE_SELECT || code === constants.SQLITE_RECURSIVE || code === constants.SQLITE_FUNCTION)
       return constants.SQLITE_OK;
     if (code === constants.SQLITE_READ && (schema === null || schemas.has(schema))) return constants.SQLITE_OK;

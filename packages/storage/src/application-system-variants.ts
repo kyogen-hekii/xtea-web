@@ -7,7 +7,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from './application-store';
-import { referenceTable } from './application-reference-table';
+import { referenceTable, runtimeReadProjection } from './application-reference-table';
 import { boundValue, normalizeFieldValue } from './application-record-values';
 import { StorageError } from './errors';
 
@@ -80,7 +80,11 @@ export function setSystemVariant(
   const key = checked('IDVARIANT', id);
   const text = checked('TXVALUE', value);
   const predicate = controlKeyEquals(table, 'IDVARIANT');
-  const rows = db.prepare(`SELECT * FROM ${physical} WHERE ${predicate} LIMIT 2`).all(id);
+  const rows = db
+    .prepare(
+      `SELECT ${runtimeReadProjection(db, document, table)} FROM ${physical} WHERE ${predicate} LIMIT 2`,
+    )
+    .all(id);
   if (rows.length > 1) throw new StorageError('システム変数のIDが重複しています: ' + id, 422);
   const before = rows[0];
   const counter = before ? Number(before.UPDCOUNTER) : 0;
@@ -106,7 +110,11 @@ export function setSystemVariant(
         text,
       );
     }
-    const after = db.prepare(`SELECT * FROM ${physical} WHERE ${predicate}`).get(id)!;
+    const after = db
+      .prepare(
+        `SELECT ${runtimeReadProjection(db, document, table)} FROM ${physical} WHERE ${predicate}`,
+      )
+      .get(id)!;
     const recordKey = JSON.stringify(
       primaryKey(table).map((field) => {
         const raw = after[field];

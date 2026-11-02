@@ -11,7 +11,13 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { assertMainWrite, quoteIdentifier as quote } from './application-store';
-import { referenceTable } from './application-reference-table';
+import {
+  referenceTable,
+  runtimeReadProjection,
+  runtimeTableFields,
+  runtimeDeniedFieldBindings,
+  assertRuntimeReadFields,
+} from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import {
@@ -111,7 +117,14 @@ export class TableEvaluators {
   }
   private row(table: ModelTable, key: RecordValues) {
     const where = keyCondition(table, key);
-    const statement = this.db.prepare('SELECT * FROM ' + this.from(table) + ' WHERE ' + where.sql);
+    const statement = this.db.prepare(
+      'SELECT ' +
+        runtimeReadProjection(this.db, this.document, table) +
+        ' FROM ' +
+        this.from(table) +
+        ' WHERE ' +
+        where.sql,
+    );
     statement.setReadBigInts(true);
     const row = statement.get(...where.params);
     return row
@@ -246,11 +259,16 @@ export class TableEvaluators {
       return {
         id,
         detailRowNoID: evaluatorDetailRowNoID(table) ?? '',
+        deniedFields: runtimeDeniedFieldBindings(this.db, this.document, table),
         scriptFunctions: this.document.scripts
           .filter((script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T')
           .map((script) => script.text)
           .join('\n'),
-        table: { ...table, references: refs },
+        table: {
+          ...table,
+          fields: runtimeTableFields(this.db, this.document, table),
+          references: refs,
+        },
       };
     }
     const entry = input.id == null ? undefined : this.entries[input.id];
@@ -284,6 +302,7 @@ export class TableEvaluators {
       const target =
         alias === table.id ? table : this.document.tables.find((item) => item.id === ref?.target);
       const field = target?.fields.find((item) => item.id === fieldId);
+      if (target) assertRuntimeReadFields(this.db, this.document, target, [fieldId]);
       if (!field || (alias !== table.id && !ref?.displayFields.includes(fieldId)))
         throw new Error('Evaluator項目がありません: ' + alias + '.' + fieldId);
       try {
@@ -382,10 +401,11 @@ export class TableEvaluators {
         .map((text) => compileFixedWhere(this.db, target, text));
       const statement = this.db.prepare(
         'SELECT ' +
-          target.fields
-            .filter((field) => !field.virtual)
-            .map((field) => quote(field.id))
-            .join(', ') +
+          runtimeReadProjection(this.db, this.document, target, [
+            ...ref.displayFields,
+            ...referenceDependencyFields(table, ref),
+            ...keys,
+          ]) +
           ' FROM ' +
           this.from(target) +
           ' WHERE ' +
@@ -403,8 +423,16 @@ export class TableEvaluators {
         }),
         ...predicates.flatMap((predicate) => predicate.params),
       );
+      // The shared SQL row rule must not widen Evaluator's public reference
+      // reply: it previously selected every defined physical field, not surplus
+      // columns absent from the model (including remote private/counter columns).
+      // Credential columns have already been excluded before the SQL read.
       return row
-        ? Object.fromEntries(Object.entries(row).map(([id, value]) => [id, wire(value)]))
+        ? Object.fromEntries(
+            runtimeTableFields(this.db, this.document, target)
+              .filter((field) => !field.virtual && Object.hasOwn(row, field.id))
+              .map((field) => [field.id, wire(row[field.id])]),
+          )
         : null;
     }
     if (input.action === 'begin') {

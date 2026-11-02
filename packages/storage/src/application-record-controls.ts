@@ -12,7 +12,7 @@ import {
   type RecordDialog,
 } from '@xtea/model';
 import { quoteIdentifier as quote } from './application-store';
-import { referenceTable } from './application-reference-table';
+import { referenceTable, runtimeReadProjection } from './application-reference-table';
 import { boundValue, fail, wire } from './application-record-values';
 
 /** XF200_ReferTable.getSelectSQL(true): locked visible keys, function keys, upper
@@ -71,7 +71,9 @@ export function recordListCandidates(
     }
   }
   const statement = db.prepare(
-    'SELECT * FROM ' +
+    'SELECT ' +
+      runtimeReadProjection(db, document, target, [resolved.field.id, ...keys]) +
+      ' FROM ' +
       referenceTable(db, document, target) +
       (where.length ? ' WHERE ' + where.join(' AND ') : '') +
       ' LIMIT 1000',

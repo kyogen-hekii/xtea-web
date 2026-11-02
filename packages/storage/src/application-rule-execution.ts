@@ -6,6 +6,7 @@ import {
   type QuickJSHandle,
 } from 'quickjs-emscripten';
 import { matchesRuleEvent } from './application-rule-events';
+import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-reference-table';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
@@ -558,11 +559,17 @@ export class RuleExecution {
       }
     }
     const isBatchScope = owner?.type === 'XF110' && this.batchFieldScopes.has(scope);
+    const deniedFields = runtimeDeniedFieldBindings(
+      this.db,
+      this.document,
+      scopeTable,
+      ...(headerTable ? [headerTable] : []),
+    );
     const entries = Object.fromEntries(
       Object.entries({
         ...scope,
         ...Object.fromEntries(
-          table.fields.map((field) => {
+          runtimeTableFields(this.db, this.document, table).map((field) => {
             const source = table.id + '.' + field.id;
             // Header AS must not replace a colliding physical detail column.
             return [
@@ -575,7 +582,7 @@ export class RuleExecution {
         ),
       }).flatMap(([source, value]) => {
         const separator = source.indexOf('.');
-        if (separator < 0) return [];
+        if (separator < 0 || Object.hasOwn(deniedFields, source.replace('.', '_'))) return [];
         const alias = source.slice(0, separator),
           fieldId = source.slice(separator + 1);
         // Physical owner resolution is separate from XF310's header-priority
@@ -744,7 +751,7 @@ export class RuleExecution {
       }),
     );
     this.serialize(
-      `__activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope})`,
+      `__setDeniedFieldBindings({}); __activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope}); __setDeniedFieldBindings(${JSON.stringify(deniedFields)})`,
     ).dispose();
   }
 

@@ -110,6 +110,7 @@ export class BatchGrouping {
     if (!config) return;
     this.rules = rules;
     applicationPrepareBatchFields(
+      this.db,
       rules,
       this.document,
       config.table,

@@ -18,7 +18,11 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { referenceTable } from './application-reference-table';
+import {
+  referenceTable,
+  runtimeTableFields,
+  assertRuntimeReadFields,
+} from './application-reference-table';
 import {
   bindQueryValue as bind,
   orderedExpression,
@@ -91,6 +95,7 @@ export function compileQuery(
     const resolved = sourceField(document, table, source);
     if (!resolved) fail('検索・並べ替えに使える項目がありません: ' + source);
     const { reference: ref, table: target, field } = resolved;
+    assertRuntimeReadFields(db, document, target, [field.id]);
     if (ref) {
       const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
       if (
@@ -358,7 +363,9 @@ export function compileQuery(
       ? fn.filters
           .filter((filter) => filterOperand(filter.options) !== 'REFLECT')
           .map((filter) => filter.source)
-      : table.fields.filter((field) => !field.virtual).map((field) => field.id);
+      : runtimeTableFields(db, document, table)
+          .filter((field) => !field.virtual)
+          .map((field) => field.id);
     addGroup(
       sources.map((name) => {
         const source = expression(name);

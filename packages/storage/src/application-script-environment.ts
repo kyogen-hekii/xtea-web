@@ -15,6 +15,21 @@ export function scriptHostEnvironment(
   return `
     ${fieldEnvironment}
     ${evaluatorEnvironment}
+    let __deniedFieldBindings=Object.create(null);
+    const __deniedFieldGlobals=new Map();
+    function __setDeniedFieldBindings(fields) {
+      for(const [id,descriptor] of __deniedFieldGlobals) {
+        if(descriptor) Object.defineProperty(globalThis,id,descriptor); else delete globalThis[id];
+      }
+      __deniedFieldGlobals.clear(); __deniedFieldBindings=fields;
+      for(const [id,message] of Object.entries(fields)) {
+        __deniedFieldGlobals.set(id,Object.getOwnPropertyDescriptor(globalThis,id));
+        Object.defineProperty(globalThis,id,{configurable:true,get(){throw new Error(message);},set(){throw new Error(message);}});
+      }
+    }
+    function __guardFieldBinding(id) {
+      if(Object.hasOwn(__deniedFieldBindings,id)) throw new Error(__deniedFieldBindings[id]);
+    }
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     const __operatorAtom=value=> {
@@ -137,7 +152,7 @@ export function scriptHostEnvironment(
           else if (__functionType==='XF310') instance.returnMap.put('RETURN_CODE','21');
         } catch (error) { __dynamicCancel=true; throw error; }
       },
-      getFieldObjectByID: (table,field) => __functionType==='XF000' ? null : (__reportFieldBindings && Object.hasOwn(__reportFieldBindings,String(table)+'_'+String(field)) ? __reportFieldBindings[String(table)+'_'+String(field)] : (__cells[String(table)+'_'+String(field)] ?? null)),
+      getFieldObjectByID: (table,field) => { const id=String(table)+'_'+String(field); __guardFieldBinding(id); return __functionType==='XF000' ? null : (__reportFieldBindings && Object.hasOwn(__reportFieldBindings,id) ? __reportFieldBindings[id] : (__cells[id] ?? null)); },
       setVariant: (key,value) => { __variants.put(key,value); },
       getVariant: (key) => __variants.containsKey(key) ? __variants.get(key) : '',
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),

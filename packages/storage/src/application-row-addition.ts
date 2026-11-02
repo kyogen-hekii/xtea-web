@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { runtimeTableFields } from './application-reference-table';
 import {
   callToAdd,
   externalAdditionRows,
@@ -82,7 +83,7 @@ export class AggregateRowAddition {
     const fn = document.functions.find((item) => item.id === this.frame.functionId)!;
     const table = document.tables.find((item) => item.id === fn.details[0]!.table)!;
     row.values = Object.fromEntries(
-      table.fields
+      runtimeTableFields(this.frame.db, document, table)
         .filter((field) => !field.virtual)
         .map((field) => [field.id, offer.values[table.id + '.' + field.id] ?? null]),
     );
@@ -94,7 +95,7 @@ export class AggregateRowAddition {
     const fn = document.functions.find((item) => item.id === this.frame.functionId)!;
     const table = document.tables.find((item) => item.id === fn.table)!;
     this.value.draft.header = Object.fromEntries(
-      table.fields
+      runtimeTableFields(this.frame.db, document, table)
         .filter((field) => !field.virtual)
         .map((field) => [
           field.id,

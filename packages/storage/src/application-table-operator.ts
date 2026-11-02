@@ -19,6 +19,11 @@ import {
 } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
+  runtimeReadProjection,
+  runtimeTableFields,
+  assertRuntimeReadFields,
+} from './application-reference-table';
+import {
   bindQueryValue,
   decimalField,
   orderedExpression,
@@ -281,7 +286,7 @@ export function executeTableOperator(
       ? compileOperatorRead(
           db,
           document,
-          'SELECT * FROM ' +
+          'SELECT 1 FROM ' +
             quote(table.id) +
             ' WHERE (' +
             input.additionalWhere.replace(/^\s*AND\s+/i, '') +
@@ -428,7 +433,15 @@ export function executeTableOperator(
       operation === 'insert'
         ? null
         : db.prepare(
-            'SELECT ' + rowidColumn + ' AS ' + quote(rowidAlias) + ', * FROM ' + from + writeWhere,
+            'SELECT ' +
+              rowidColumn +
+              ' AS ' +
+              quote(rowidAlias) +
+              ', ' +
+              runtimeReadProjection(db, document, table) +
+              ' FROM ' +
+              from +
+              writeWhere,
           );
     read?.setReadBigInts(true);
     const before = read
@@ -473,7 +486,8 @@ export function executeTableOperator(
             ' WHERE ' +
             rowidColumn +
             ' = ?';
-      const statement = explicit?.insertRows ? null : db.prepare(single + ' RETURNING *');
+      const returning = ' RETURNING ' + runtimeReadProjection(db, document, table);
+      const statement = explicit?.insertRows ? null : db.prepare(single + returning);
       statement?.setReadBigInts(true);
       const rows = collect(
         (function* () {
@@ -481,7 +495,7 @@ export function executeTableOperator(
             if (explicit?.insertRows) {
               for (const tuple of explicit.insertRows) {
                 checkDeadline();
-                const one = db.prepare(tuple.sql + ' RETURNING *');
+                const one = db.prepare(tuple.sql + returning);
                 one.setReadBigInts(true);
                 yield* one.iterate(...tuple.params);
               }
@@ -550,9 +564,18 @@ export function executeTableOperator(
       runBoundedOperatorRead(db, sql, params, remote ? [remote.schema] : [])[0]?.n ?? 0,
     );
   }
+  const readable = new Set(
+    runtimeTableFields(db, document, { ...table, fields: physicalFields }).map((field) => field.id),
+  );
   const selected = input.fields
     ? input.fields.split(',').map((id) => field(id.trim()))
-    : physicalFields;
+    : physicalFields.filter((field) => readable.has(field.id));
+  assertRuntimeReadFields(
+    db,
+    document,
+    table,
+    selected.map((field) => field.id),
+  );
   if (new Set(selected.map((item) => item.id)).size !== selected.length)
     throw new Error('取得する項目が重複しています。');
   const order = input.order

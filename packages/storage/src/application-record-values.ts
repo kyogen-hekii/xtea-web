@@ -13,7 +13,7 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { referenceTable } from './application-reference-table';
+import { referenceTable, runtimeReadProjection } from './application-reference-table';
 import { StorageError } from './errors';
 import { applicationSqlValue, comparableSqlValue } from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
@@ -307,7 +307,12 @@ export function validateStoredReferenceGraph(
         );
       }
     }
-    const statement = db.prepare('SELECT * FROM ' + referenceTable(db, document, table));
+    const statement = db.prepare(
+      'SELECT ' +
+        runtimeReadProjection(db, document, table) +
+        ' FROM ' +
+        referenceTable(db, document, table),
+    );
     statement.setReadBigInts(true);
     for (const record of statement.iterate()) {
       const scope: RecordValues = Object.fromEntries(
@@ -337,7 +342,14 @@ export function validateStoredReferenceGraph(
           continue;
         const predicate = compileReferencePredicate(db, target, reference);
         const query = db.prepare(
-          'SELECT * FROM ' +
+          'SELECT ' +
+            runtimeReadProjection(
+              db,
+              document,
+              target,
+              referenceFetchedFields(document, table, reference),
+            ) +
+            ' FROM ' +
             referenceTable(db, document, target) +
             ' WHERE ' +
             keys.map((key) => quote(key) + '=?').join(' AND ') +
@@ -385,7 +397,21 @@ export function guardDelete(
     if (!from.references.some((ref) => ref.enforce && ref.target === table.id)) continue;
     // Resolve the stored physical graph in reference order. A prior alias must never
     // be mistaken for a same-named primary column, nor replay business scripts.
-    const statement = db.prepare('SELECT * FROM ' + referenceTable(db, document, from));
+    const primarySources = from.references.flatMap((reference) =>
+      reference.fields.flatMap((source) =>
+        source.startsWith(from.id + '.')
+          ? [source.slice(from.id.length + 1)]
+          : source.includes('.')
+            ? []
+            : [source],
+      ),
+    );
+    const statement = db.prepare(
+      'SELECT ' +
+        runtimeReadProjection(db, document, from, primarySources) +
+        ' FROM ' +
+        referenceTable(db, document, from),
+    );
     statement.setReadBigInts(true);
     for (const record of statement.all()) {
       const scope: RecordValues = Object.fromEntries(
@@ -415,7 +441,14 @@ export function guardDelete(
         const predicate = compileReferencePredicate(db, target, ref);
         const params = keyValues.map((value, i) => boundValue(target, keys[i]!, value));
         const select = db.prepare(
-          'SELECT * FROM ' +
+          'SELECT ' +
+            runtimeReadProjection(
+              db,
+              document,
+              target,
+              referenceFetchedFields(document, from, ref),
+            ) +
+            ' FROM ' +
             referenceTable(db, document, target) +
             ' WHERE ' +
             keys.map((key) => quote(key) + ' = ?').join(' AND ') +

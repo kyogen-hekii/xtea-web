@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { oneShotOperatorSource } from './application-operator-child';
 import { callSQLiteHelper } from './sqlite-helper';
+import { credentialSqlRules } from './connection-sql-policy';
 
 // node:sqlite DatabaseSync does not expose sqlite3_progress_handler or
 // sqlite3_interrupt. Worker.terminate() cannot interrupt a blocked SQLite call
@@ -69,6 +70,7 @@ export function runBoundedOperatorRead(
     throw new Error('TableOperator SQL: DBスナップショットのリソース制限を超えました。');
   const input = {
     sql,
+    credentialRules: credentialSqlRules(db),
     snapshot: Buffer.from(snapshot).toString('base64'),
     attachments,
     params: params.map((value) =>

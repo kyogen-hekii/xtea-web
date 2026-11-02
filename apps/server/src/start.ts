@@ -7,6 +7,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { ProjectStore } from '@xtea/storage';
 import { createApp } from './app';
 import { RuntimeSessions } from './runtime-auth';
+import { proxyRequest, transportConfig, type TransportOptions } from './transport';
 
 export function defaultDataDirectory(): string {
   if (process.platform === 'win32')
@@ -29,21 +30,17 @@ export function startServer(
     development?: boolean;
     webRoot?: string;
     devSkipLogin?: boolean;
-    hostname?: string;
-  } = {},
+  } & TransportOptions = {},
 ) {
-  const hostname = options.hostname ?? '127.0.0.1';
   const devSkipLogin = options.devSkipLogin === true || process.env.XTEA_DEV_SKIP_LOGIN === '1';
-  // Keep this separate from the current loopback-only restriction: a future
-  // remote transport must still refuse the explicit development bypass.
-  if (devSkipLogin && hostname !== '127.0.0.1')
-    throw new Error('開発ログイン省略は127.0.0.1のループバック接続でのみ利用できます。');
-  if (hostname !== '127.0.0.1') throw new Error('現在は127.0.0.1でのみ待ち受けできます。');
   const port = Number(process.env.XTEA_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('XTEA_PORTには1〜65535の整数を指定してください。');
-  const origins = ['http://127.0.0.1:' + port, 'http://localhost:' + port];
-  if (options.development) origins.push('http://127.0.0.1:5173', 'http://localhost:5173');
+  const transport = transportConfig(options, port, devSkipLogin);
+  const { hostname } = transport;
+  const origins = [...transport.origins];
+  if (options.development && !transport.tls && !transport.proxy && hostname === '127.0.0.1')
+    origins.push('http://127.0.0.1:5173', 'http://localhost:5173');
   const root = process.env.XTEA_DATA_DIR ?? defaultDataDirectory();
   const webRoot = options.webRoot ?? fileURLToPath(new URL('../web/', import.meta.url));
   if (!options.development && !existsSync(join(webRoot, 'index.html')))
@@ -63,13 +60,33 @@ export function startServer(
     resolveReady = resolve;
     rejectReady = reject;
   });
-  const server = serve({ fetch: app.fetch, hostname, port }, () => {
-    if (devSkipLogin)
-      console.warn('警告: 開発モードでログインを省略しています。このPCでのみ使用してください。');
-    console.log('X-TEA Web: http://127.0.0.1:' + port);
-    console.log('データ保存先: ' + root);
-    resolveReady();
-  });
+  const server = serve(
+    {
+      ...transport.tls,
+      fetch: (request, env) => {
+        if (transport.proxy) {
+          const forwarded = proxyRequest(
+            request,
+            env.incoming.socket.remoteAddress,
+            transport.proxy,
+          );
+          if (!forwarded)
+            return new Response('信頼するプロキシ経由の接続が必要です。', { status: 403 });
+          return app.fetch(forwarded);
+        }
+        return app.fetch(request);
+      },
+      hostname,
+      port,
+    },
+    () => {
+      if (devSkipLogin)
+        console.warn('警告: 開発モードでログインを省略しています。このPCでのみ使用してください。');
+      console.log('X-TEA Web: ' + origins[0]);
+      console.log('データ保存先: ' + root);
+      resolveReady();
+    },
+  );
   // Outlast browsers' 5-minute idle sockets so clients close idle connections first. A server close races
   // reuse by pools that ignore the Keep-Alive hint, and its TIME_WAIT can refuse a new connection on Windows.
   if ('keepAliveTimeout' in server) server.keepAliveTimeout = 10 * 60_000;

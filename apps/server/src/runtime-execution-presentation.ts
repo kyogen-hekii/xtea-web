@@ -18,9 +18,9 @@ import { credentialSource, runtimeDisplayText } from './runtime-presentation';
  * properties; only declared business maps/JSON values keep dynamic keys.
  *
  * Credential filtering is meaningful only for maps whose field source and table
- * are known. Script parameter/result JSON is not such a map. CP3 must guard
- * arbitrary SQL, aliases and script-generated output; runtime admission remains
- * closed for configured legacy UserTable applications until then.
+ * are known. Script parameter/result JSON is not such a map. The persistent
+ * connection SQL policy guards credential sources before aliases, VM values or
+ * generated output can observe their bytes; this projection is defense in depth.
  */
 export function runtimeExecutionPresentation(
   state: ExecutionState,

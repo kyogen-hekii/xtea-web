@@ -37,6 +37,7 @@ import { applicationSqlValue, applicationTypeProblem } from './application-physi
 import { withOperatorReadAuthorization } from './application-operator-sql';
 import { validateStoredReferenceGraph } from './application-record-values';
 import { activeApplication } from './application-store';
+import { attachVerifiedReadOnlyDatabase } from './connection-sql-policy';
 
 export const subDbDDL = `CREATE TABLE xtea_subdb_bindings (document TEXT NOT NULL, id TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(document,id)) STRICT`;
 export type SubDbBinding = { document: string; id: string; sha256: string; size: number };
@@ -320,7 +321,7 @@ export function attachSubDb(db: DatabaseSync, directory: string, document: strin
     (process.platform === 'win32'
       ? 'file:' + encodeURIComponent(toNamespacedPath(path))
       : pathToFileURL(path).href) + '?mode=ro&immutable=1';
-  db.prepare('ATTACH DATABASE ? AS ' + quote(schema)).run(uri);
+  attachVerifiedReadOnlyDatabase(db, uri, schema);
   const owned = attached.get(db) ?? new Map<string, Attached>();
   owned.set(schema, binding);
   attached.set(db, owned);

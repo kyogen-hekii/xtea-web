@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hostOperation } from './host-access';
+import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FunctionPreparation, ModelDocument, RecordValues } from '@xtea/model';
@@ -37,6 +38,7 @@ export function bindSession(
 ) {
   if (preparation && preparation.document !== document)
     throw new StorageError('実行定義と事前準備が一致しません。', 422);
+  bindCredentialSqlPolicy(db, document, session.principalRole === 'runtime');
   sessions.set(db, session);
   documents.set(db, document);
   if (preparation) preparations.set(db, preparation);

@@ -56,7 +56,7 @@ export const evaluatorEnvironment = `
   function __newEvaluatorRunner(__evaluatorScope,__bindingTypeof) {
     return function(__evaluatorSource){with(__evaluatorScope){return eval(__evaluatorSource);}};
   }
-  function __newEvaluatorBinding(cells) {
+  function __newEvaluatorBinding(cells,deniedFields) {
     const bindings=Object.assign(Object.create(null),cells,{instance});
     let typeofIdentifier;
     function __bindingTypeof(key,read) {
@@ -78,6 +78,7 @@ export const evaluatorEnvironment = `
       },
       get:(target,key)=>{
         if(key===Symbol.unscopables) return undefined;
+        if(Object.hasOwn(deniedFields,key)) throw new Error(deniedFields[key]);
         if(Object.hasOwn(target,key)) return target[key];
         if(typeof key!=='string' || !/^[A-Za-z_$][\\w$]*$/.test(key)) return undefined;
         // Preserve access to shared host adapters and legacy caller objects.
@@ -91,7 +92,7 @@ export const evaluatorEnvironment = `
   class TableEvaluator {
     constructor(table) {
       const result=JSON.parse(__evaluator(JSON.stringify({action:'create',args:[String(table)]})));
-      this.id=result.id; this.table=result.table; this.scriptFunctions=result.scriptFunctions;
+      this.id=result.id; this.table=result.table; this.scriptFunctions=result.scriptFunctions; this.deniedFields=result.deniedFields;
       this.keys=[]; this.order=''; this.selected=false;
       this.cells=Object.create(null);
       const pk=this.table.keys.find(key=>key.type==='PK')?.fields || [];
@@ -107,7 +108,7 @@ export const evaluatorEnvironment = `
         this.cells[ref.alias+'_'+field.id]=cell;
       }
       this.referencesList=this.table.references.map((ref,index)=>new EvaluatorReference(this,ref,index));
-      this.binding=__newEvaluatorBinding(this.cells); this.compiledScripts=new Map();
+      this.binding=__newEvaluatorBinding(this.cells,this.deniedFields); this.compiledScripts=new Map();
       this.exceptionText='';
     }
     request(action,...args) { return JSON.parse(__evaluator(JSON.stringify({id:this.id,action,args}))); }
@@ -131,7 +132,7 @@ export const evaluatorEnvironment = `
     getSQLToCheckSKDuplication(keys,isToUpdate) { return this.request('diagnostic',{kind:'unique',fields:Array.from(keys),isToUpdate:!!isToUpdate,values:this.values()}); }
     getFieldCount() { return Object.keys(this.cells).length; }
     getFieldAt(index) { return Object.values(this.cells)[index] || null; }
-    getFieldOf(source) { return this.cells[source] || null; }
+    getFieldOf(source) { if(Object.hasOwn(this.deniedFields,source)) throw new Error(this.deniedFields[source]); return this.cells[source] || null; }
     setValueOf(source,value) { const field=this.getFieldOf(source); if (field) field.value=value; }
     addValue(source,value) { this.setValueOf(source,value); }
     getValueOf(source) { return this.getFieldOf(source)?.value ?? null; }
