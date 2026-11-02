@@ -12,6 +12,7 @@ import { decodeXml, parseXml, LegacyImportError } from './xml';
 export { LegacyImportError } from './xml';
 export { applicationFromLegacy } from './application';
 export { exportRuntimeFunctionsXml } from './function-export';
+export { exportLegacyDocumentXml, exportLegacyDocument } from './project-export';
 export {
   exportNativeDefinitionTree,
   exportRuntimeReferenceXml,
@@ -57,11 +58,14 @@ function projectDocument(
   const designEvidence =
     tree.children.some((node) => ['DataType', 'TableType', 'SubjectArea'].includes(node.name)) ||
     children(tree, 'Table').some((table) => children(table, 'TableField').length > 0);
-  const runtimeEvidence =
-    children(tree, 'Menu').length > 0 ||
-    children(tree, 'Table').some((table) => children(table, 'Field').length > 0);
+  const runtimeTableEvidence = children(tree, 'Table').some(
+    (table) => children(table, 'Field').length > 0,
+  );
+  const runtimeEvidence = children(tree, 'Menu').length > 0 || runtimeTableEvidence;
   if (
-    (design && runtimeEvidence && !designEvidence) ||
+    // Menus are modeled/preserved in both kinds; a menu-only .xead is not a
+    // contradictory runtime dialect. Table Field vs TableField remains evidence.
+    (design && runtimeTableEvidence && !designEvidence) ||
     (!design && designEvidence && !runtimeEvidence)
   ) {
     throw new LegacyImportError(

@@ -5568,6 +5568,20 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/legacy-import/src/native-reader-export.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored native reader contract and deterministic identity adapter based on pinned Modeler/Editor format-version, Java int allocation and ownership/reference readers; no verbatim Java; original execution remains unverified."
+    },
+    "packages/legacy-import/src/project-export.ts": {
+      "classification": "ported",
+      "originals": [
+        "XeadModeler/LICENSE",
+        "XeadEditor/LICENSE",
+        "XeadDriver/LICENSE"
+      ],
+      "change": "Project-authored whole-document XML overlay and encoding adapters, based on the pinned Modeler/Editor native element and save semantics; reuses existing TypeScript serializers, not verbatim Java. Original-tool compatibility remains unverified (X2/X3)."
+    },
     "packages/legacy-import/src/xml.ts": {
       "classification": "ported",
       "originals": [

@@ -17,6 +17,14 @@ import { serializeNativeTree } from './native-export';
 
 /** Function-scoped native export: canonical edited values over immutable import provenance. */
 export function exportRuntimeFunctionsXml(input: ModelDocument): string {
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    serializeNativeTree(exportRuntimeFunctionsTree(input))
+  );
+}
+
+/** Tree form retains native identities for whole-document overlays. */
+export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument = false): XmlNode {
   const document = modelDocumentSchema.parse(input);
   if (document.kind !== 'runtime') throw new Error('Function export requires a runtime document');
   const root: XmlNode = document.sourceTree
@@ -38,7 +46,7 @@ export function exportRuntimeFunctionsXml(input: ModelDocument): string {
   // never rebuild imported tables or discard unknown siblings/attributes.
   // Existing runtime fields have table provenance but not field node identity,
   // so an ambiguous/removed owner is an error rather than a guessed mapping.
-  if (document.sourceTree) {
+  if (document.sourceTree && !wholeDocument) {
     for (const table of document.tables) {
       const tables = root.children.filter(
         (node) =>
@@ -189,6 +197,7 @@ export function exportRuntimeFunctionsXml(input: ModelDocument): string {
             'Script',
             `${parent.id}:script:${script.id}`,
           );
+          if (!Object.hasOwn(script.attributes, 'Hold')) delete node.attributes.Hold;
           node.attributes = {
             ...node.attributes,
             ...script.attributes,
@@ -239,6 +248,10 @@ export function exportRuntimeFunctionsXml(input: ModelDocument): string {
     if (executeScripts.some((script) => script.attributes.Hold === 'T'))
       throw new Error(
         'Native Function Script cannot represent held execute scripts; use canonical JSON to retain their Hold state',
+      );
+    if (fn.type === 'XF310' && fn.details.length > 1)
+      throw new Error(
+        'Native XF310 has only one detail slot; retain canonical JSON for multiple details',
       );
     if (fn.type === 'XF310' && fn.details[0]) {
       const detail = fn.details[0];
@@ -407,7 +420,7 @@ export function exportRuntimeFunctionsXml(input: ModelDocument): string {
     );
     root.children.unshift(...fonts, ...tables);
   }
-  return '<?xml version="1.0" encoding="UTF-8"?>\n' + serializeNativeTree(root);
+  return root;
 }
 function make(id: string, name: string, attributes: Record<string, string> = {}): XmlNode {
   return { id, name, path: '', attributes, children: [], text: '' };

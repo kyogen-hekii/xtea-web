@@ -142,9 +142,8 @@ export function applicationFromLegacy(
         sourceHash: document.sha256,
         ...(document.kind === 'runtime' ? { functionDefinitionIdentityVersion: 1 as const } : {}),
         sourceTree: tree ? JSON.stringify(tree) : '',
-        ...(document.kind === 'design'
-          ? { designFunctionIdentityVersion: 1 as const, fieldIdentityVersion: 1 as const }
-          : {}),
+        fieldIdentityVersion: 1 as const,
+        ...(document.kind === 'design' ? { designFunctionIdentityVersion: 1 as const } : {}),
         editorSystem: editorSystemFromTree(tree),
         ...(document.kind === 'design'
           ? { nativeDefinitions: projectNativeDefinitions(tree) }
@@ -265,7 +264,7 @@ export function applicationFromLegacy(
               return [
                 {
                   id: field.id,
-                  ...(document.kind === 'design' ? { sourceNodeId: fieldNode.id } : {}),
+                  sourceNodeId: fieldNode.id,
                   name: field.name,
                   type: field.dataType === 'DATETIME' ? 'TIMESTAMP' : field.dataType || 'VARCHAR',
                   ...(document.kind === 'design' && fieldNode.attributes.DataTypeID

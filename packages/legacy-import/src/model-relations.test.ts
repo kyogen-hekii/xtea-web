@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import {
   addModelRelation,
+  addTableField,
+  assignFieldDomain,
+  addKeyComponent,
   modelRelationDiagnostics,
   removeModelRelation,
   updateModelRelation,
@@ -10,8 +13,11 @@ import {
   applicationFromLegacy,
   exportNativeDefinitionTree,
   exportNativeDefinitionsXml,
+  exportLegacyDocumentXml,
   importLegacyFiles,
 } from './index';
+import { parseXml } from './xml';
+import { nativeRelationUiFixture } from '../../../tests/fixtures/legacy-reader-ui';
 
 function imported(xml: string): ModelDocument {
   const { bundle, sources } = importLegacyFiles({
@@ -88,6 +94,149 @@ test('inconsistent imported type and unknown spelling are retained, diagnosed an
   expect(reloaded.relationships[0]!.type).toBe('Alien');
   expect(reloaded.relationships[1]!.type).toBe('SUBTYPE');
 });
+
+for (const type of ['SUBTYPE', 'FAMILY', 'REFFER'] as const) {
+  test(`RV-12: UI addModelRelation ${type} exports complete native keys/domains and reimports with the same meaning`, () => {
+    const f = nativeRelationUiFixture();
+    const doc = addModelRelation(
+      f.document,
+      f.childId,
+      f.keys[type],
+      f.parentId,
+      f.parentKey,
+      `new-${type}`,
+    );
+    const relation = doc.relationships[0]!;
+    expect(relation.type).toBe(type);
+    expect(relation.mapping!.pairs).toHaveLength(1);
+    const before = structuredClone(doc);
+    const output = exportLegacyDocumentXml(doc),
+      root = parseXml(output);
+    const native = root.children.find((node) => node.name === 'Relationship')!;
+    expect(native.attributes.Type).toBe(type);
+    const tables = [1, 2].map((side) =>
+      root.children.find(
+        (node) =>
+          node.name === 'Table' && node.attributes.ID === native.attributes[`Table${side}ID`],
+      )!,
+    );
+    const keys = tables.map((table, index) =>
+      table.children.find(
+        (node) =>
+          node.name === 'TableKey' &&
+          node.attributes.ID === native.attributes[`TableKey${index + 1}ID`],
+      )!,
+    );
+    expect(keys.map((key) => key.attributes.Type)).toEqual(
+      [relation.from, relation.to].map(
+        (id, index) =>
+          doc.tables
+            .find((table) => table.id === id)!
+            .keys.find((key) => key.id === relation.attributes[`TableKey${index + 1}ID`])!.type,
+      ),
+    );
+    const source = tables[0]!.children.find(
+      (node) =>
+        node.name === 'TableField' &&
+        node.attributes.ID === keys[0]!.children[0]!.attributes.FieldID,
+    )!;
+    expect(
+      keys[1]!.children.some((part) =>
+        tables[1]!.children.some(
+          (field) =>
+            field.name === 'TableField' &&
+            field.attributes.ID === part.attributes.FieldID &&
+            field.attributes.DataTypeID === source.attributes.DataTypeID,
+        ),
+      ),
+    ).toBe(true);
+    const round = imported(output);
+    expect(round.relationships[0]!.type).toBe(type);
+    expect(modelRelationDiagnostics(round, round.relationships[0]!)).toEqual([]);
+    expect(() => exportLegacyDocumentXml(round)).not.toThrow();
+    expect(doc).toEqual(before);
+  });
+  test(`RV-12: UI updateModelRelation on an imported owner rebinds to ${type} without blocking whole export`, () => {
+    const f = nativeRelationUiFixture();
+    const created = addModelRelation(
+      f.document,
+      f.parentId,
+      f.parentKey,
+      f.childId,
+      f.keys.SUBTYPE,
+      'relation',
+    );
+    created.relationships[0]!.attributes.Future = 'keep';
+    const original = imported(exportLegacyDocumentXml(created));
+    const p = original.tables[0]!,
+      c = original.tables[1]!;
+    const target = c.keys.find(
+      (key) => key.type === (type === 'REFFER' ? 'FK' : type === 'FAMILY' ? 'PK' : 'SK'),
+    )!;
+    const edited = updateModelRelation(
+      original,
+      original.relationships[0]!,
+      c.id,
+      target.id!,
+      p.id,
+      p.keys[0]!.id!,
+    );
+    expect(edited.relationships[0]!.mapping!.pairs).toHaveLength(1);
+    expect(edited.relationships[0]!.type).toBe(type);
+    const round = imported(exportLegacyDocumentXml(edited));
+    expect(round.relationships[0]!.type).toBe(type);
+    expect(round.relationships[0]!.id).toBe(original.relationships[0]!.id);
+    expect(round.relationships[0]!.attributes.Future).toBe('keep');
+    expect(modelRelationDiagnostics(round, round.relationships[0]!)).toEqual([]);
+  });
+}
+
+test.each(['from', 'to', 'domainId', 'type', 'direction', 'duplicate-pair'] as const)(
+  'RV-12: an actual helper-derived mapping rejects real %s inconsistencies',
+  (defect) => {
+    const f = nativeRelationUiFixture();
+    const doc = addModelRelation(
+      f.document,
+      f.parentId,
+      f.parentKey,
+      f.childId,
+      f.keys.SUBTYPE,
+      'relation',
+    );
+    const relation = doc.relationships[0]!;
+    if (defect === 'type') relation.type = 'FAMILY';
+    else if (defect === 'direction') [relation.from, relation.to] = [relation.to, relation.from];
+    else if (defect === 'duplicate-pair')
+      relation.mapping!.pairs.push({ ...relation.mapping!.pairs[0]! });
+    else relation.mapping!.pairs[0]![defect] = 'missing';
+    expect(() => exportLegacyDocumentXml(doc)).toThrow('inconsistent native mapping');
+  },
+);
+
+test('RV-12: equivalent derived correspondence survives pair reordering', () => {
+  const f = nativeRelationUiFixture();
+  let doc = assignTwoDomainKeys(f.document);
+  doc = addModelRelation(
+    doc,
+    doc.tables[0]!.id,
+    doc.tables[0]!.keys[0]!.id!,
+    doc.tables[1]!.id,
+    doc.tables[1]!.keys[0]!.id!,
+    'relation',
+  );
+  doc.relationships[0]!.mapping!.pairs.reverse();
+  expect(() => exportLegacyDocumentXml(doc)).not.toThrow();
+});
+function assignTwoDomainKeys(document: ModelDocument): ModelDocument {
+  // The two-key version is produced by the same UI field/domain/key transactions.
+  const id = document.tables[0]!.id;
+  let next = addTableField(document, id);
+  const field = next.tables[0]!.fields.at(-1)!;
+  next = assignFieldDomain(next, id, field.id, 'part');
+  const first = next.tables[0]!;
+  const changed = addKeyComponent([], first, first.keys[0]!, field.id);
+  return { ...next, tables: [changed, next.tables[1]!] };
+}
 
 test('incomplete native relationships retain absent IDs/endpoints for diagnosis and correction', () => {
   const doc = imported(

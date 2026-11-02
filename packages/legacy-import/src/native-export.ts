@@ -19,14 +19,24 @@ import {
   assertNativeXmlTree,
   encodeLegacyEol,
   classificationKinds,
+  nativeDiagramPosition,
+  nativeTerminalIndex,
   resolveDesignFunctionProvenance,
   type ModelDocument,
   type MenuEntry,
   type XmlNode,
 } from '@xtea/model';
 
+function clearKnownAttributes(
+  node: XmlNode,
+  attributes: Record<string, string>,
+  names: readonly string[],
+) {
+  for (const name of names) if (!Object.hasOwn(attributes, name)) delete node.attributes[name];
+}
+
 /** Replace managed child slots only. Unknown siblings and mixed text retain their positions. */
-function overlayMenus(document: ModelDocument, root: XmlNode) {
+export function overlayMenus(document: ModelDocument, root: XmlNode) {
   const original = root.children.filter((node) => node.name === 'Menu');
   const used = new Set<string>();
   const businessIds = new Set<string>();
@@ -53,8 +63,11 @@ function overlayMenus(document: ModelDocument, root: XmlNode) {
     )
       throw new Error('Duplicate native Menu identity');
     used.add(node.id);
+    if (!Object.hasOwn(menu.attributes ?? {}, 'FunctionsToBeLoaded'))
+      delete node.attributes.FunctionsToBeLoaded;
     node.attributes = { ...node.attributes, ...menu.attributes, ID: menu.id, Name: menu.name };
     if (menu.helpUrl !== undefined) node.attributes.HelpURL = menu.helpUrl;
+    else if (!Object.hasOwn(menu.attributes ?? {}, 'HelpURL')) delete node.attributes.HelpURL;
     const oldOptions = node.children.filter((child) => child.name === 'Option');
     const entries: MenuEntry[] =
       menu.options ??
@@ -85,7 +98,10 @@ function overlayMenus(document: ModelDocument, root: XmlNode) {
         FunctionID: entry.functionId,
       };
       if (entry.index !== undefined) option.attributes.Index = entry.index;
+      else if (!Object.hasOwn(entry.attributes ?? {}, 'Index')) delete option.attributes.Index;
       if (entry.optionName !== undefined) option.attributes.OptionName = entry.optionName;
+      else if (!Object.hasOwn(entry.attributes ?? {}, 'OptionName'))
+        delete option.attributes.OptionName;
       return option;
     });
     reconcile(node, new Set(oldOptions.map((child) => child.id)), options);
@@ -94,7 +110,7 @@ function overlayMenus(document: ModelDocument, root: XmlNode) {
   reconcile(root, new Set(original.map((node) => node.id)), result);
 }
 
-function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
+export function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
   const old = parent.children;
   let cursor = 0;
   parent.children = old.flatMap((child) =>
@@ -353,9 +369,17 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
     // Explicit edits carry these keys in canonical attributes (including intentional clears).
     if (Object.hasOwn(fn.attributes, 'Descriptions'))
       node.attributes.Descriptions = fn.description.replaceAll('\n', '#EOL#');
-    for (const attribute of ['FunctionTypeID', 'DocFile'] as const)
+    for (const attribute of [
+      'Summary',
+      'Parameters',
+      'Return',
+      'SortKey',
+      'FunctionTypeID',
+      'DocFile',
+    ] as const)
       if (Object.hasOwn(fn.attributes, attribute))
         node.attributes[attribute] = fn.attributes[attribute]!;
+      else delete node.attributes[attribute];
   }
   overlayMenus(document, root);
   overlaySubsystems(document, root);
@@ -462,6 +486,7 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
     if (!source && root.children.some((child) => child.id === node.id))
       throw new Error('Native Table identity collision');
     const wasIdless = source && !source.attributes.ID && table.id === `native:${source.id}`;
+    clearKnownAttributes(node, table.attributes, ['SynchFile', 'Alias', 'TableTypeID']);
     node.attributes = {
       ...node.attributes,
       ...table.attributes,
@@ -475,7 +500,7 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
     )
       node.attributes.Descriptions = table.description.replaceAll('\n', '#EOL#');
     if (!source || table.code !== (source.attributes.SortKey ?? table.code))
-      node.attributes.SortKey = table.attributes.SortKey ?? table.code;
+      node.attributes.SortKey = source ? table.code : (table.attributes.SortKey ?? table.code);
     const oldFields = node.children.filter((child) => child.name === 'TableField');
     const consumedFields = new Set<string>();
     const fields = table.fields.map((field): XmlNode => {
@@ -502,6 +527,13 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
         attributes: {},
         children: [],
       };
+      clearKnownAttributes(child, field.attributes, [
+        'Alias',
+        'AttributeType',
+        'ShowOnModel',
+        'NoUpdate',
+        'Default',
+      ]);
       child.attributes = {
         ...(!match
           ? {
@@ -550,6 +582,7 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
       child.attributes = { ...child.attributes, ...key.attributes, Type: key.type };
       if (key.id !== undefined) child.attributes.ID = key.id;
       if (key.sortKey !== undefined) child.attributes.SortKey = key.sortKey;
+      else delete child.attributes.SortKey;
       const oldParts = child.children.filter((part) => part.name === 'TableKeyField');
       const usedParts = new Set<string>();
       const parts = key.fields.map((field, position): XmlNode => {
@@ -569,7 +602,9 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
         const component = key.components?.[position];
         part.attributes = { ...part.attributes, ...component?.attributes, FieldID: field };
         if (component?.sortKey !== undefined) part.attributes.SortKey = component.sortKey;
+        else delete part.attributes.SortKey;
         if (component?.ascDesc !== undefined) part.attributes.AscDesc = component.ascDesc;
+        else delete part.attributes.AscDesc;
         return part;
       });
       reconcile(child, new Set(oldParts.map((part) => part.id)), parts);
@@ -619,11 +654,26 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
         children: [],
       };
       const previousText = (child.attributes.Text || child.text).replaceAll('#EOL#', '\n');
+      clearKnownAttributes(child, script.attributes, ['Hold']);
       child.attributes = { ...child.attributes, ...script.attributes };
       if (script.text !== previousText) {
         if ('Text' in child.attributes || !child.text)
           child.attributes.Text = script.text.replaceAll('\n', '#EOL#');
-        else child.text = script.text.replaceAll('\n', '#EOL#');
+        else {
+          child.text = script.text.replaceAll('\n', '#EOL#');
+          if (child.content) {
+            let written = false;
+            child.content = child.content.flatMap<NonNullable<XmlNode['content']>[number]>(
+              (part) => {
+                if (typeof part !== 'string') return [part];
+                if (written) return [];
+                written = true;
+                return [child.text];
+              },
+            );
+            if (!written) child.content.unshift(child.text);
+          }
+        }
       }
       if (script.name !== (match?.attributes.Name ?? '')) child.attributes.Name = script.name;
       if (script.event !== (match?.attributes.EventP ?? '')) child.attributes.EventP = script.event;
@@ -661,7 +711,13 @@ function overlayRelationships(document: ModelDocument, root: XmlNode) {
     if (!source && root.children.some((child) => child.id === node.id))
       throw new Error('Native Relationship identity collision');
     const before = { ...node.attributes };
-    node.attributes = { ...before, ...relation.attributes };
+    clearKnownAttributes(node, relation.attributes, [
+      'TableKey1ID',
+      'TableKey2ID',
+      'ExistWhen1',
+      'ExistWhen2',
+    ]);
+    node.attributes = { ...node.attributes, ...relation.attributes };
     const bindings = {
       ID:
         source && !before.ID && relation.id === `native:${source.id}`
@@ -684,7 +740,7 @@ function overlayRelationships(document: ModelDocument, root: XmlNode) {
   reconcile(root, new Set(originals.map((node) => node.id)), desired);
 }
 
-function overlaySubsystems(document: ModelDocument, root: XmlNode) {
+export function overlaySubsystems(document: ModelDocument, root: XmlNode) {
   const original = root.children.filter((node) => node.name === 'Subsystem');
   const used = new Set<string>();
   const desired = document.groups.map((group): XmlNode => {
@@ -705,6 +761,7 @@ function overlaySubsystems(document: ModelDocument, root: XmlNode) {
       children: [],
     };
     const before = { ...node.attributes };
+    clearKnownAttributes(node, group.attributes ?? {}, ['DatamodelDescription']);
     node.attributes = { ...node.attributes, ...group.attributes };
     const bindings = {
       ID: group.id,
@@ -740,7 +797,15 @@ function overlaySubsystems(document: ModelDocument, root: XmlNode) {
           text: '',
           children: [],
         };
+        const before = { ...child.attributes };
         child.attributes = { ...child.attributes, ...instance.attributes, TableID: instance.table };
+        const position = nativeDiagramPosition(before.BoxPosition);
+        if (!source || instance.x !== (position?.x ?? 0) || instance.y !== (position?.y ?? 0))
+          child.attributes.BoxPosition = `${Math.round(instance.x / 1.5)},${Math.round(instance.y / 2)}`;
+        if (!source || instance.visible !== (before.ShowOnModel !== 'false'))
+          child.attributes.ShowOnModel = String(instance.visible);
+        if (!source || instance.instance !== (before.Instance ?? ''))
+          child.attributes.Instance = instance.instance;
         return child;
       });
       reconcile(node, new Set(originals.map((child) => child.id)), instances);
@@ -765,11 +830,20 @@ function overlaySubsystems(document: ModelDocument, root: XmlNode) {
             text: '',
             children: [],
           };
+          const before = { ...child.attributes };
           child.attributes = {
             ...child.attributes,
             ...relation.attributes,
             RelationshipID: relation.relationship,
           };
+          for (const [key, value] of [
+            ['TerminalIndex1', relation.sourceIndex],
+            ['TerminalIndex2', relation.targetIndex],
+          ] as const)
+            if (!source || value !== (nativeTerminalIndex(before[key]) ?? -1))
+              child.attributes[key] = String(value);
+          if (!source || relation.visible !== (before.ShowOnModel !== 'false'))
+            child.attributes.ShowOnModel = String(relation.visible);
           return child;
         });
       reconcile(node, new Set(oldRelations.map((child) => child.id)), relations);

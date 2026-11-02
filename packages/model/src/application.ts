@@ -748,6 +748,7 @@ export function newDocument(
     nativeDefinitions: { format: 1, entries: [] },
     sourceHash: '',
     functionDefinitionIdentityVersion: 1,
+    fieldIdentityVersion: 1,
     tables: [],
     domains: { format: 1, entries: [] },
     functions: [],

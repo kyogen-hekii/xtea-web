@@ -268,6 +268,25 @@ test.each([
   expect(() => importLegacyFiles({ name: '拒否', files: [file(text)] })).toThrow();
 });
 
+test('menu-only definitions respect the chosen kind; runtime table fields still contradict a design extension', () => {
+  const xml =
+    '<System FormatVersion="1.2"><Subsystem ID="1"/><Function ID="2" SubsystemID="1"/><Menu ID="M"><Option FunctionID="2" Index="0"/></Menu></System>';
+  for (const kind of ['xead', 'xeaf']) {
+    const { bundle } = importLegacyFiles({
+      name: 'Shared menus',
+      files: [file(xml, `menus.${kind}`)],
+    });
+    expect(bundle.documents[0]!.kind).toBe(kind === 'xead' ? 'design' : 'runtime');
+    expect(bundle.documents[0]!.menus[0]!.functionIds).toEqual(['2']);
+  }
+  expect(() =>
+    importLegacyFiles({
+      name: 'Wrong dialect',
+      files: [file('<System><Table ID="T"><Field ID="F"/></Table></System>', 'runtime.xead')],
+    }),
+  ).toThrow('拡張子');
+});
+
 test('rejects wrong extension/dialect, invalid transport, duplicate kinds and invalid bytes', () => {
   expect(() =>
     importLegacyFiles({ name: '拒否', files: [{ ...fixture('mini.xead'), name: 'wrong.xeaf' }] }),

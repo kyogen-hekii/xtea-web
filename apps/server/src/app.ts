@@ -28,7 +28,7 @@ import {
   excelOutputSchema,
   executionReplySchema,
 } from '@xtea/model';
-import { LegacyImportError } from '@xtea/legacy-import';
+import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
@@ -719,7 +719,11 @@ export function createApp(
       '/api/projects/:id/content',
       jsonBody(
         z
-          .object({ path: z.string().max(1024), mime: z.string(), base64: z.string().max(1400000) })
+          .object({
+            path: z.string().max(1024),
+            mime: z.string(),
+            base64: z.string().max(1400000),
+          })
           .strict(),
       ),
       (c) => {
@@ -772,6 +776,47 @@ export function createApp(
       },
     )
     .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))
+    .get(
+      '/api/projects/:id/application/export/:documentId',
+      zValidator('query', z.object({ encoding: z.literal('utf8').optional() })),
+      (c) => {
+        const id = c.req.param('id');
+        const state = store.application(id);
+        const document = state.definition.documents.find(
+          (item) => item.id === c.req.param('documentId'),
+        );
+        if (!document) throw new StorageError('定義が見つかりません。', 404);
+        const encoding = c.req.query('encoding');
+        if (encoding !== undefined && encoding !== 'utf8')
+          throw new StorageError('出力文字コードが不正です。', 422);
+        let bytes: Uint8Array;
+        try {
+          let original: Uint8Array | undefined;
+          if (document.sourceHash && encoding !== 'utf8') {
+            try {
+              original = store.legacySource(id, document.id).bytes;
+            } catch (error) {
+              // JSON-imported provenance may have no original-byte asset. It exports as UTF-8.
+              if (!(error instanceof StorageError) || error.status !== 404) throw error;
+            }
+          }
+          bytes = exportLegacyDocument(document, original);
+        } catch (error) {
+          throw new StorageError(
+            '旧形式を出力できません: ' + (error instanceof Error ? error.message : String(error)),
+            422,
+          );
+        }
+        c.header('Cache-Control', 'no-store');
+        c.header(
+          'Content-Disposition',
+          `attachment; filename="edited.${document.kind === 'design' ? 'xead' : 'xeaf'}"`,
+        );
+        c.header('Content-Type', 'application/octet-stream');
+        c.header('X-Xtea-Definition-Revision', String(state.revision));
+        return c.body(new Uint8Array(bytes));
+      },
+    )
     .put('/api/projects/:id/application', jsonBody(saveApplicationSchema), (c) => {
       const id = c.req.param('id');
       const state = store.saveApplication(

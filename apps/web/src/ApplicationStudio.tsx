@@ -410,6 +410,34 @@ export function ApplicationStudio({
     link.click();
     URL.revokeObjectURL(url);
   }
+  async function downloadLegacy(utf8 = false) {
+    if (busy || dirty || !selectionId || pendingWrite.current) return;
+    const epoch = projectEpoch.current;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await api.api.projects[':id'].application.export[':documentId'].$get({
+        param: { id: project.id, documentId: selectionId },
+        query: utf8 ? { encoding: 'utf8' } : {},
+      });
+      if (!response.ok) {
+        await readResponse(response);
+        return;
+      }
+      const blob = await response.blob();
+      if (projectEpoch.current !== epoch) return;
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement('a');
+      link.href = url;
+      link.download = `edited.${document?.kind === 'design' ? 'xead' : 'xeaf'}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      if (projectEpoch.current === epoch) setError(errorMessage(error));
+    } finally {
+      if (projectEpoch.current === epoch) setBusy(false);
+    }
+  }
   async function importDefinition(file: File) {
     if (busy || plan || pendingWrite.current) return;
     const epoch = projectEpoch.current;
@@ -646,6 +674,22 @@ export function ApplicationStudio({
           </button>
           <button className="text-button" onClick={download}>
             定義をエクスポート
+          </button>
+          <button
+            className="text-button"
+            disabled={busy || dirty || !!plan}
+            title="編集中の定義の保存版を出力します。先に設計を保存してください。"
+            onClick={() => void downloadLegacy()}
+          >
+            保存版を旧形式でダウンロード
+          </button>
+          <button
+            className="text-button"
+            disabled={busy || dirty || !!plan}
+            title="元の文字コードで表せない文字がある場合に利用できます。"
+            onClick={() => void downloadLegacy(true)}
+          >
+            旧形式をUTF-8でダウンロード
           </button>
           <label className="text-button file-label">
             Web定義をインポート
