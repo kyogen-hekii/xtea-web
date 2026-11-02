@@ -981,10 +981,10 @@
       "id": "E05",
       "area": "Editor",
       "title": "メニューの配置・名称・機能リンク",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P02",
       "acceptance": "メニュー項目・表示順・表題・ヘルプを登録する",
-      "remaining": "条件6の利用可能メニュー認可は、S12の認証・利用者grantの実装待ち（方針はD1（2026-10-28決定、docs/milestones/m1-decisions.md））。共有8型の副作用なしruntime preload、SKIP_PRELOAD、版別再利用・失効、診断と通常起動fallbackは統合済み。残る実装条件は認証済みgrantを準備・起動・子呼出前の共通境界へ接続すること。原版GUI・Windows/Mac比較は未検証。証拠: docs/review/reports/E05-1dc3e4f9.md。",
+      "remaining": "原版Editor/DriverのGUI・Windows/Mac比較は未検証。設定済みの旧UserTableからの利用者grant取得はS12 CP3（資格情報SQL・出力保護）で扱う（E05の条件ではない、独立レビュー判断）。ALLでの重複メニューID拒否はWeb側の安全強化で、原版の挙動とは主張しない。証拠: docs/review/reports/E05-4e057915.md。",
       "sources": ["driver/help/Menu.HTML"],
       "implementationEvidence": [
         "apps/web/src/MenuEditor.tsx",
@@ -996,7 +996,10 @@
         "packages/model/src/runtime-preparation.ts",
         "packages/storage/src/application-preparation.ts",
         "docs/review/reports/E05-a96fc6e4.md",
-        "docs/review/reports/E05-1dc3e4f9.md"
+        "docs/review/reports/E05-1dc3e4f9.md",
+        "packages/model/src/runtime-authorization.ts",
+        "apps/web/src/ApplicationRunner.tsx",
+        "docs/review/reports/E05-4e057915.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1011,9 +1014,13 @@
           "packages/model/src/runtime-preparation-owners.test.ts",
           "packages/storage/src/application-preparation-owners.test.ts",
           "packages/storage/src/application-preparation-versions.test.ts",
-          "apps/server/src/runtime-preparation.test.ts"
+          "apps/server/src/runtime-preparation.test.ts",
+          "packages/model/src/runtime-authorization.test.ts",
+          "packages/storage/src/application-authorization-preparation.test.ts",
+          "apps/server/src/runtime-presentation.test.ts",
+          "tests/e2e/s12-runtime-admission.spec.ts"
         ],
-        "note": "条件1–5と利用可能なruntime準備条件7–12を統合・独立レビュー済み。条件6のS12依存は未解決。full gate .scratch/gate/1dc3e4f926f0.json。原版比較は未検証。"
+        "note": "全条件を統合・独立レビュー済み（認証済みgrantの境界はS12と共有）。full gate .scratch/gate/122c4cb33460.json（負荷のみの1件で停止。残りの全ケースは修正後の対象実行で確認、報告書参照）。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -2275,10 +2282,10 @@
       "id": "R26",
       "area": "実行画面・呼出",
       "title": "検索初期値・ユーザ値・履歴",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P09",
       "acceptance": "固定値・セッション・ユーザ属性と保存検索値を復元する",
-      "remaining": "初期値・USER_ATTRIBUTE trusted resolver・ユーザ別SQLite履歴・スクリプトAPI・既存画面接続は統合済み。残る実装条件: 本番の認証済み利用者の結合とブラウザー利用者別履歴は、S12の認証の実装待ち（方針はD1（2026-10-28決定、docs/milestones/m1-decisions.md））。配布版・Mac比較は未検証。",
+      "remaining": "配布版・原版DriverとのGUI比較とmacOS実行は未検証。所有者の認証情報にない利用者属性（氏名など）は欠落として診断する（作り出さない）。証拠: docs/review/reports/R26-660bd930.md。",
       "sources": ["driver/help/Function100.HTML", "driver/help/System.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-filter-history.ts",
@@ -2287,12 +2294,20 @@
         "tests/e2e/filter-boolean-integration.spec.ts",
         "docs/filter-history-runtime.md",
         "docs/review/reports/R26-0fb76d62.md",
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "apps/server/src/app.ts",
+        "docs/review/reports/R26-660bd930.md"
       ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": ["packages/storage/src/runtime.test.ts"],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts",
+          "packages/storage/src/application-filter-history.test.ts",
+          "apps/server/src/filter-history-auth.test.ts",
+          "apps/server/src/concurrency-recovery.test.ts",
+          "tests/e2e/filter-history.spec.ts"
+        ],
+        "note": "全条件を統合・独立レビュー済み（S12 C2.11も満たす）。full gate .scratch/gate/122c4cb33460.json（負荷のみの1件で停止。残りの全ケースは修正後の対象実行で確認、報告書参照）。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -3112,7 +3127,7 @@
       "status": "partial",
       "workPackage": "P09",
       "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
-      "remaining": "Checkpoints integrated: CP1A-CP1C (docs/review/reports/S12-87223c99.md; owner CLI, sessions, default deny, same-origin proof), the opt-in development login skip (S12-dcd36cd1.md) CP2A (S12-591008a6.md; owner-managed project users, restricted runtime-user login with strict validity and configured controls, next-request revocation, trusted identity in scripts and R26 history), CP2B (S12-42e0327c.md; applied menu grants, scoped preparation, one function-route decision, delegation), CP2C1 (S12-c809e2ab.md; runtime-safe presentation, scoped IMAGE/help), CP2C2a (S12-d6e46216.md; revocation barriers, commit guards, closed route policy) and CP2C2b (S12-4144af7b.md; runtime-user admission with the granted-only shell and enforced route allowlist, registry-backed detached-start recovery, one proven runtime host per data root). S12 cases: 42 done, 21 open, 2 blocked. Open (checkpoint, continuing): the remaining S12 cases in docs/tasks/S12.md; non-retained runtime prompts stay disabled; CP3 legacy UserTable credential guard and migration; CP4 remote transport (loopback default, TLS for remote). These follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md) with the coordinator readings in docs/tasks/S12.md. Blocked: Mac operation, original comparison (X3). Original GUI/Mac comparison unverified.",
+      "remaining": "Checkpoints integrated: CP1A-CP1C (docs/review/reports/S12-87223c99.md; owner CLI, sessions, default deny, same-origin proof), the opt-in development login skip (S12-dcd36cd1.md) CP2A (S12-591008a6.md; owner-managed project users, restricted runtime-user login with strict validity and configured controls, next-request revocation, trusted identity in scripts and R26 history), CP2B (S12-42e0327c.md; applied menu grants, scoped preparation, one function-route decision, delegation), CP2C1 (S12-c809e2ab.md; runtime-safe presentation, scoped IMAGE/help), CP2C2a (S12-d6e46216.md; revocation barriers, commit guards, closed route policy) and CP2C2b (S12-4144af7b.md; runtime-user admission with the granted-only shell and enforced route allowlist, registry-backed detached-start recovery, one proven runtime host per data root). S12 cases: 43 done, 20 open, 2 blocked (C2.11 settled by R26/E05 in batch 1102a). Open (checkpoint, continuing): the remaining S12 cases in docs/tasks/S12.md; non-retained runtime prompts stay disabled; CP3 legacy UserTable credential guard and migration, including menu grants read from a configured legacy UserTable (moved from E05); CP4 remote transport (loopback default, TLS for remote). These follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md) with the coordinator readings in docs/tasks/S12.md. Blocked: Mac operation, original comparison (X3). Original GUI/Mac comparison unverified.",
       "sources": ["driver/help/System.HTML", "driver/help/Menu.HTML", "driver/help/Session.HTML"],
       "implementationEvidence": [
         "docs/review/reports/S12-4144af7b.md",
@@ -3304,10 +3319,21 @@
       "acceptance": "作業領域内のファイルをAPI経由で操作する",
       "remaining": "Workspace C1–C6 integrated. Original distribution and Windows/Mac comparison, native OS collision behavior and documented safety differences remain unverified. S23 host-file authorization and native binary-object adapters are separate dependencies, not satisfied by this workspace API. Evidence: docs/review/reports/S19-8fdda229.md.",
       "sources": ["driver/help/Session.HTML"],
-      "implementationEvidence": ["packages/storage/src/workspace-files.ts", "apps/web/src/ExecutionWorkspaceFile.tsx", "apps/web/src/ProjectWorkspaceFiles.tsx", "docs/tasks/S19-evidence.md", "docs/review/reports/S19-8fdda229.md"],
+      "implementationEvidence": [
+        "packages/storage/src/workspace-files.ts",
+        "apps/web/src/ExecutionWorkspaceFile.tsx",
+        "apps/web/src/ProjectWorkspaceFiles.tsx",
+        "docs/tasks/S19-evidence.md",
+        "docs/review/reports/S19-8fdda229.md"
+      ],
       "verification": {
         "status": "pending",
-        "relatedTests": ["packages/storage/src/workspace-files.test.ts", "apps/server/src/workspace-files.test.ts", "tests/e2e/workspace-files.spec.ts", "tests/e2e/runtime-session-cleanup.spec.ts"],
+        "relatedTests": [
+          "packages/storage/src/workspace-files.test.ts",
+          "apps/server/src/workspace-files.test.ts",
+          "tests/e2e/workspace-files.spec.ts",
+          "tests/e2e/runtime-session-cleanup.spec.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -3684,10 +3710,10 @@
       "id": "I04",
       "area": "入出力・連携",
       "title": "主DB・読取専用サブDB",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P13",
       "acceptance": "異なる表の接続先を解決し副DBへの書込を防ぐ",
-      "remaining": "Integrated: checkpoint docs/review/reports/I04-e40cd28e.md (CLI binding of read-only SQLite sub-DB snapshots, owner-only status, backup/restore validation, routed reads, apply without sub-DB DDL, write refusal) and the D10 slice docs/review/reports/I04-31a22507.md (mixed-document main-DB deletes, alias fetch and main-owner XF310 reference membership through the read-only resolver; the physicalTable guard is a permanent write backstop). After M1 (D10) (docs/milestones/m1-decisions.md): sub-DB PhysicalID/ModuleID mapping and XF310 owned by a sub-DB table (reference work parked on task/i04-1028a 7d4d77f..2bc4804). After M1 (D2): external DB servers, shared transactions, recovery and DDL. Open: addWhere/views on sub-DB tables, filter-history table on a sub-DB, rebind reference-graph validation, Evaluator incoming-graph preflight, Mac and packaged-CLI verification.",
+      "remaining": "M1後（D10、docs/milestones/m1-decisions.md）: 副DBのPhysicalID/ModuleID対応と副DB主表のXF310（参照作業はtask/i04-1028a 7d4d77f..2bc4804に保留）。M1後（D2）: 外部DBサーバー・共有取引・回復・DDL。Mac実行はrunnerがなく未検証（blocked）。配布版CLIの承認（D9）と原版比較は未検証。証拠: docs/review/reports/I04-e40cd28e.md、I04-31a22507.md、I04-3f35ae0f.md。",
       "sources": ["driver/help/System.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "docs/review/reports/I04-31a22507.md",
@@ -3697,12 +3723,27 @@
         "tools/subdb.ts",
         "apps/web/src/SubDbStatus.tsx",
         "tests/e2e/subdb-binding.spec.ts",
-        "tests/e2e/subdb-apply.spec.ts"
+        "tests/e2e/subdb-apply.spec.ts",
+        "packages/storage/src/application-operator-sql.ts",
+        "packages/storage/src/application-filter-history.ts",
+        "tools/distribution.mjs",
+        "docs/review/reports/I04-3f35ae0f.md"
       ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-subdb-sql.test.ts",
+          "packages/storage/src/application-subdb-migration.test.ts",
+          "packages/storage/src/application-subdb-controls.test.ts",
+          "packages/storage/src/application-subdb-evaluator.test.ts",
+          "packages/storage/src/application-subdb-review.test.ts",
+          "packages/storage/src/subdb.test.ts",
+          "tools/gate-distribution.test.mjs",
+          "tests/e2e/subdb-binding.spec.ts",
+          "tests/e2e/subdb-controls.spec.ts",
+          "tests/e2e/subdb-apply.spec.ts"
+        ],
+        "note": "M1の全engineering条件を統合・独立レビュー済み。full gate .scratch/gate/122c4cb33460.json（負荷のみの1件で停止。残りの全ケースは修正後の対象実行で確認、報告書参照）。Mac・原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -3710,16 +3751,30 @@
       "id": "I05",
       "area": "入出力・連携",
       "title": "DBサーバ構成・接続管理",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P13",
       "acceptance": "接続再利用・セッション終了・障害時の取引を管理する",
-      "remaining": "外部DBサーバーの構成・接続管理はM1後（D2）。SQLiteの主DBと読取専用の副DBについて、接続の再利用・セッション終了・障害時の取引の扱いは未監査（open）。",
+      "remaining": "M1後（D2、docs/milestones/m1-decisions.md）: 外部DBサーバーの構成・接続プール・DB間共有取引・回復・DDL。原版はセッション終了時に未確定作業をcommitするが、Webは既存S09の取消契約（rollback）を維持する意図的な差。原版servlet停止時の扱いは資料にない。Mac実行と原版の障害注入比較は未検証。証拠: docs/review/reports/I05-41cfca96.md。",
       "sources": ["driver/help/Server.HTML", "driver/help/System.HTML"],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/sqlite.ts",
+        "packages/storage/src/index.ts",
+        "packages/storage/src/application-execution.ts",
+        "apps/server/src/runtime-auth.ts",
+        "apps/server/src/start.ts",
+        "docs/tasks/I05.md",
+        "docs/review/reports/I05-41cfca96.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/connection-lifecycle.test.ts",
+          "packages/storage/src/connection-failure-review.test.ts",
+          "packages/storage/src/sqlite.test.ts",
+          "apps/server/src/shutdown-recovery.test.ts",
+          "apps/server/src/runtime-session-recovery.test.ts"
+        ],
+        "note": "SQLite主DB・読取専用副DBの条件C1–C9を統合・独立レビュー済み。full gate .scratch/gate/122c4cb33460.json（負荷のみの1件で停止。残りの全ケースは修正後の対象実行で確認、報告書参照）。外部DB（D2）・Mac・原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
