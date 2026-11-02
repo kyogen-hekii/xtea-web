@@ -219,6 +219,27 @@ export class HostAccessPolicy {
         ),
     );
   }
+  /** Read-only help delivery shares browseFile's exact folder/destination policy.
+   * No programs, implicit browser launches or network fetches are introduced. */
+  help(project: string, actor: string, target: string) {
+    try {
+      const { policy } = this.read(project);
+      if (/^https?:/i.test(target)) {
+        const url = new URL(target);
+        if (url.username || url.password || !safeText(target)) deny('unsafe help URL.');
+        if (!policy.destinations.includes(url.origin)) deny('destination is not allowlisted.');
+        this.audit(project, actor, 'help', target, true, 'browser link');
+        return { kind: 'external' as const, url: url.href };
+      }
+      const file = fileBytes(policy, target);
+      this.audit(project, actor, 'help', target, true, 'document read');
+      return { kind: 'file' as const, ...file };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'help access failed';
+      this.audit(project, actor, 'help', target, false, message);
+      throw new StorageError(message, 422);
+    }
+  }
   history(project: string) {
     return this.withDb((db) =>
       db
@@ -268,8 +289,8 @@ export function guardHostAccess(db: DatabaseSync, authorize: () => void) {
     if (index >= 0) guards.splice(index, 1);
   };
 }
-function fileBytes(policy: HostPolicy, input: string, db: DatabaseSync) {
-  if (input.startsWith(webProjectRoot + '/')) {
+function fileBytes(policy: HostPolicy, input: string, db?: DatabaseSync) {
+  if (db && input.startsWith(webProjectRoot + '/')) {
     const file = readWorkspaceFile(db, input);
     return { name: file.path.split('/').at(-1)!, bytes: file.bytes };
   }

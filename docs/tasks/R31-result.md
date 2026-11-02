@@ -1,4 +1,220 @@
-# R31 implementation disposition — batch 1022b1
+# R31 implementation disposition — batch 1103a
+
+## Current escalation result — RV-R31-1103A-03 development resources
+
+Base `460d0b34`. **RV-R31-1103A-03 (P2) is addressed on implementation self-check evidence**; independent acceptance and coordinator gates remain pending. Cases 1–5 remain implemented within available scope; native ADD_SELECTED remains X1. No gate, delegation, dependency/store modification, ledger/dashboard change, default 4317 access, network fallback or history rewrite occurred.
+
+### Development serving / impact
+
+`distributionResourcePlugin` now runs in serve as well as build. `configureServer` loads the same inventory and exact-byte `dependencyResources` validator as `generateBundle`, then retains only the verified bytes in an in-memory map keyed by their enumerated ship paths. Both documented `tools/dev.ts` modes use this Vite config. GET/HEAD serve those bytes directly from the application origin; MIME lookup/fallback is identical to the production Hono static server, with explicit content length, `no-store` and `nosniff`. Unknown paths in `/assets/vendor/` return empty 404, not redirects or SPA HTML. Raw paths are not decoded/normalized into aliases; POST/PUT/PATCH/DELETE return empty 405. Vite's earlier CORS handler answers OPTIONS with empty 204. Other application paths fall through normally.
+
+There is no request-derived filesystem read, `public/` copy, help-origin selection or external fetch. Missing/tampered installs fail before middleware registration; changes after startup cannot replace verified bytes or expose newly added files. Picking up a newly reviewed resource inventory requires restarting the dev server, consistent with the build snapshot. The 185-file dependency/resource/license record above the historical sections is unchanged.
+
+| Changed surface → existing consumer / direct risk | Exact evidence |
+| --- | --- |
+| Serve-enabled plugin → both documented Vite development modes; exact resources versus SPA fallback | `tools/gate-distribution.test.mjs`: real Vite GET/HEAD of the pinned Japanese CMap, PFB, TTF and notice verifies digests, sizes, MIME/headers; unlisted/alias/traversal paths 404, mutation methods 405, ordinary SPA route preserved |
+| Shared inventory/resource validator → development and existing build/staging consumers | Same suite: snapshot survives later disk mutation without serving unlisted bytes; absent/tampered startup refuses; all existing owner/notice/duplicate/hash/output checks and real Vite emission/staging regression pass |
+| Fixed application-origin resource URLs → Japanese and non-embedded Helvetica renderer in development | `help-viewer.spec.ts` new RV03 case starts the actual dev Vite config on an allocated port, imports the actual renderer, proves Unicode text/raster ink and local CMap/standard-font requests; unlisted path 404, zero foreign/API requests. Test explicitly disables the resolved API proxy, never uses the default API instance |
+| Original viewer and test-config consumers → avoid replacing build-only success with a dev-only regression | Entire 12-case help spec retains build resources, HTML/PDF navigation, current external-launch authorization, script isolation, folder/grant checks, incomplete-resource refusal and focus; existing `help-pdf.test.ts` plus repo-wide static boundary scanner pass |
+
+Fresh caller/test search and the pre-selection impact table are at the top of `R31.md`. No production file was added. The previous keyboard/menu/S26/scoped-runtime specs remain in the coordinator focused request; no control/auth/navigation implementation changed in this escalation.
+
+### Exact escalation checks (not a gate)
+
+**109 distribution checks**, **11 unit tests / 2 files**, **12 browser cases / 1 spec** passed (Edge port **54712**, zero skips/retries):
+
+```sh
+node --test --test-concurrency=1 tools/gate-distribution.test.mjs
+npx vitest run apps/web/src/help-pdf.test.ts packages/storage/src/dormant-attributes-boundary.test.ts --maxWorkers=2 --no-file-parallelism
+npm run check
+npm run build
+npm run provenance:check
+# XTEA_E2E_PORT=54712 XTEA_BROWSER_CHANNEL=msedge
+npx playwright test tests/e2e/help-viewer.spec.ts --workers=2 --max-failures=1 --retries=0 --forbid-only
+git diff --check
+```
+
+Check passed with only the two pre-existing storage lint warnings; fresh build/staged extraction retained **296 files**, and provenance remains consistent but distribution unapproved (D9). Initial tooling run: 108 passed / 1 failed because the new test expected 405 for OPTIONS, but Vite's earlier CORS middleware returns empty 204. Inspecting middleware order established the cause; assert the empty 204 while keeping mutation-method refusal checks. The corrected full tooling suite passed. An earlier one-case browser probe on port **54711** passed before the explicit proxy-disable hardening; the final whole-spec run above includes that hardening. No retries or assertion weakening of PDF rendering.
+
+### Exact focused gate request (coordinator only; not run here)
+
+```sh
+npm run gate -- --focused --spec tests/e2e/help-viewer.spec.ts --spec tests/e2e/keyboard-controls.spec.ts --spec tests/e2e/editor-menus.spec.ts --spec tests/e2e/menu-editor.spec.ts --spec tests/e2e/host-access.spec.ts --spec tests/e2e/s12-runtime-admission.spec.ts --grep "help-viewer.spec.ts|keyboard-controls.spec.ts|editor-menus.spec.ts|menu-editor.spec.ts|S26|runtime IMAGE and help" --reason "R31 RV03 exact-byte same-origin CMap/font resources in actual Vite development and existing build paths; Japanese Unicode/ink and non-embedded Helvetica rendering, read-only enumerated paths, no SPA/network fallback, and startup/snapshot tamper refusal. Preserve RV01 actual-use authority, HTML/PDF navigation, keyboard/focus/output/report, menu, S26 host and scoped IMAGE/help consumers. Native ADD_SELECTED remains X1."
+```
+
+No engineering blocker remains for RV03. Independent re-review, focused/full integration acceptance, actual Mac operation and final D9 distribution approval remain unverified/unchanged; native ADD_SELECTED is still parked on X1.
+
+## Earlier result — bundled Japanese PDF resources
+
+Base `34ad0427`; checklist-first commit `e5a49735`. Coordinator reopened case 1 because refusal alone did not meet expected Japanese help viewing. **Case 1 and the four current resource criteria are now done on worker self-check evidence**; cases 2–5/RV01 remain intact, and native ADD_SELECTED stays blocked after M1 (X1). Independent re-review and coordinator gate remain pending. Previous refusal-only completion claims below are historical/superseded. No gate, delegation, dependency upgrade, external network access, ledger edit, deployment or history rewrite occurred.
+
+### Bundle and licenses
+
+The full [per-file name/size/license inventory](../distribution/pdfjs-resources-4.8.69.md) records all 185 files. `materials.json` → `dependencies["node_modules/pdfjs-dist"].resources` and the staged manifest additionally record every exact upstream source path, ship path, byte count, SHA-256 and applicable notice. Sources are the existing locked `pdfjs-dist@4.8.69` package; no upstream binary is changed.
+
+| Bundled data | Files | Bytes | Actual package license |
+| --- | ---: | ---: | --- |
+| Packed `.bcmap` CMaps | 168 | 1,165,667 | Adobe Systems 1990–2009 BSD-style copyright/conditions/disclaimer/no endorsement |
+| Foxit/PDFium `.pfb` standard fonts | 10 | 200,615 | PDFium Authors 2014 BSD-style conditions/disclaimer; no Google/contributor endorsement |
+| Liberation `.ttf` standard fonts | 4 | 573,724 | Google 2010 / Red Hat 2012 SIL OFL-1.1; RFNs Arimo/Tinos/Cousine/Liberation; no standalone font sale, preserve OFL |
+| Raw upstream license texts | 3 | 8,047 | Full corresponding actual texts, also served alongside the data |
+| **Total** | **185** | **1,948,053** | Separate from the JavaScript Apache-2.0 license |
+
+Readable notice copies are `docs/distribution/licenses/pdfjs-dist-4.8.69-CMaps-LICENSE.txt`, `...-standard-fonts-LICENSE_FOXIT.txt`, `...-standard-fonts-LICENSE_LIBERATION.txt`; only trailing whitespace is normalized in these readable copies. Exact raw upstream license bytes also ship publicly. No font is renamed, modified or sold separately. D9 final distribution/legal approval and the prior prebuilt-JS provenance limits remain unchanged; current-build-local staging is not approval to release.
+
+### Implementation / impact
+
+- Vite emits only reviewed dependency resources under **`/assets/vendor/pdfjs/4.8.69/`**, the existing application static-assets route. A general exact-byte dependency-resource adapter validates owner scope, output namespace/duplicates, size, digest and owned notice; staging requires every enumerated output, rejects tampering/absence and includes all source files in the build-input snapshot. No third-party font/CMap is mislabeled as project-authored source. Build/staged extraction now contains **296 files**.
+- `cMapUrl`, `cMapPacked:true` and `standardFontDataUrl` are fixed to the main application's origin, never a help document/blob/host URL. Main-thread factories use only validated names, same-origin requests, no cookies/referrer, redirect refusal and the active abort signal. Bundled standard data is used rather than standard-system-font dependence. No CDN, help-origin or outside-host request occurs.
+- The real Japanese Type0 `/UniJIS-UTF16-H` fixture now renders raster ink **and visible extracted `日本語` text**, with observed local `UniJIS-UTF16-H.bcmap` and `Adobe-Japan1-UCS2.bcmap` loads. Latin rendering also proves actual ink and local standard-font loading. Extracted text is escaped inside the opaque script-free frame; eval/PDF actions remain disabled.
+- Missing CMap/font fetches and ErrorFont still refuse the entire document before publication, retaining authorized inert download. Real missing-font-dictionary and missing-bundled-map browser cases prove the failure path; unit cases also reject traversal and HTML static fallbacks without outside requests.
+- An existing initial-blob-fragment/layout race surfaced in the broad help case. Controlled fragment navigation now happens on frame load, without guest DOM access, same-origin/script permission or key forwarding. A direct unit checks load/revocation, and the existing strict HTML/PDF anchor/focus assertions remain.
+
+The fresh change→consumer→test table and original Session/help citations are at the top of `R31.md`. Existing whole keyboard, menu workflow, S26 policy/delivery and scoped runtime IMAGE/help consumers remain selected. New browser helper stays in `tests/e2e/support`; static production boundaries remain selected.
+
+### Exact checks (not a gate)
+
+**94 unit tests / 12 files passed**, with two workers maximum:
+
+```sh
+npx vitest run apps/web/src/RuntimeMenuHelp.test.tsx apps/web/src/ScopedRuntimeMenuHelp.test.tsx apps/web/src/help-pdf.test.ts apps/web/src/runtime-controls.test.tsx apps/web/src/components-focus.test.tsx apps/server/src/runtime-presentation-service.test.ts apps/server/src/runtime-presentation-endpoints.test.ts apps/server/src/runtime-route-policy.test.ts apps/server/src/host-access.test.ts packages/storage/src/host-access.test.ts packages/model/src/menu.test.ts packages/storage/src/dormant-attributes-boundary.test.ts --maxWorkers=2 --no-file-parallelism
+node --test --test-concurrency=1 tools/gate-distribution.test.mjs
+```
+
+Distribution tooling: **105 passed**, including complete pinned-resource/actual-license coverage, wrong owner/output/duplicate/notice/size/hash rejection, real Vite emission and missing/tampered output refusal. `npm run check`, fresh `npm run build` (exact staged extraction), `npm run provenance:check` and `git diff --check` pass; only the two existing storage lint warnings remain.
+
+**43 browser cases / 6 specs passed**, Edge port **54694**, zero skips/retries:
+
+```sh
+# XTEA_E2E_PORT=54694 XTEA_BROWSER_CHANNEL=msedge
+npx playwright test tests/e2e/help-viewer.spec.ts tests/e2e/keyboard-controls.spec.ts tests/e2e/editor-menus.spec.ts tests/e2e/menu-editor.spec.ts tests/e2e/host-access.spec.ts tests/e2e/s12-runtime-admission.spec.ts --grep 'help-viewer.spec.ts|keyboard-controls.spec.ts|editor-menus.spec.ts|menu-editor.spec.ts|S26|runtime IMAGE and help' --workers=2 --max-failures=1 --retries=0 --forbid-only
+```
+
+Failure triage: 54691 refused a standard font because the first resource output prefix `/vendor/` was not served by the existing server; trace showed 404. Move resources/factories to the existing `/assets/vendor/` namespace—no new auth/static route. 54692 exposed the existing blob initial-fragment scroll race; apply the controlled hash after load, retain the sandbox and strict scroll assertion. The full help spec then passed **11 cases** on 54693, followed by all 43 on 54694. No sleeps, automatic retries or assertion weakening.
+
+### Coordinator focused gate request for new tip
+
+```sh
+npm run gate -- --focused --spec tests/e2e/help-viewer.spec.ts --spec tests/e2e/keyboard-controls.spec.ts --spec tests/e2e/editor-menus.spec.ts --spec tests/e2e/menu-editor.spec.ts --spec tests/e2e/host-access.spec.ts --spec tests/e2e/s12-runtime-admission.spec.ts --grep "help-viewer.spec.ts|keyboard-controls.spec.ts|editor-menus.spec.ts|menu-editor.spec.ts|S26|runtime IMAGE and help" --reason "R31 Japanese CMap and standard-font resources are exact-byte licensed application assets; real Japanese Unicode/ink and standard-font rendering, no help-origin/external resource fetch, genuine incomplete/missing-resource refusal with download, and controlled opaque fragment load. Preserve RV01 current external-launch authority, all keyboard/focus/output/report, menu, host policy and scoped IMAGE/help consumers. Native ADD_SELECTED stays X1."
+```
+
+No engineering blocker remains. Mac operation and independent/full integration acceptance remain unverified. The installed PDF.js package must include its full CMap/font directories when the coordinator builds; resources are emitted from that pinned installation, not downloaded or copied from help content.
+
+## Previous review correction — RV-R31-1103A-01 / -02
+
+Independent review of `1c0972f4` returned CHANGES REQUIRED. Checklist/reopening commit: `8d6af297`. Both findings are now **addressed on worker self-check evidence**, pending independent re-review and coordinator gate. The previous done states/counts below are historical, not independent acceptance. No gate, delegation, external network access, policy-kind change, dependency upgrade, amendment or rebase occurred. Native ADD_SELECTED stays blocked after M1 (X1); available cases 1–5 are done again.
+
+| Finding / cases | Correction and evidence |
+| --- | --- |
+| RV01, cases 2–5 | Cached external native href/target is removed. Root click/Enter/F1 and viewer launch call the same authenticated current-menu/destination read at activation. Viewer launch retains its originating cursor/link, rather than substituting a root or arbitrary URL. A blank user-gesture window has no opener and gains a destination only after fresh authorization; denial/close/identity retirement closes that exact pending window. Successful launch has a fresh audit; popup refusal is visible/retryable with no raw-link fallback. Browser owner click/F1 deny after preflight, viewer deny after selection, allowed/regranted root and viewer success, runtime menu revoke after preflight/selection; units cover source provenance, duplicate prevention, late bodies and bound-identity replacement. |
+| RV02, case 1 | Non-fetching CMap/standard-font factories record required resources even when PDF.js catches their rejection. ErrorFont common objects are checked before/after rendering; no rasterized page is published until the entire document validates. Real Japanese Type0 `/UniJIS-UTF16-H` input shows an explicit missing-CMap reason, no image/frame and inert download, with zero resource/network fallback. The positive Latin fixture now checks actual dark raster pixels, not merely an image element. This exposed another actual issue: outline-only rendering lacked standard-font outlines and also blanked Latin pages. Data-only browser FontFace/system fallback is enabled while eval/actions and resource fetches remain disabled. |
+
+Impact table and original source citations: current correction section in `R31.md`. Direct old assertions in both help unit files and `menu-editor.spec.ts` were updated together. Entire keyboard spec, existing menu workflows, S26 owner/runtime delivery and scoped runtime IMAGE/help were retained. Static source boundary scanner and distribution tooling were run. No new production file or font/CMap payload was added; the browser-only generated Japanese PDF helper is under `tests/e2e/support/help-cmap-pdf.ts`.
+
+### Correction checks (not a gate)
+
+**90 passed / 12 unit files**, at most two workers:
+
+```sh
+npx vitest run apps/web/src/RuntimeMenuHelp.test.tsx apps/web/src/ScopedRuntimeMenuHelp.test.tsx apps/web/src/help-pdf.test.ts apps/web/src/runtime-controls.test.tsx apps/web/src/components-focus.test.tsx apps/server/src/runtime-presentation-service.test.ts apps/server/src/runtime-presentation-endpoints.test.ts apps/server/src/runtime-route-policy.test.ts apps/server/src/host-access.test.ts packages/storage/src/host-access.test.ts packages/model/src/menu.test.ts packages/storage/src/dormant-attributes-boundary.test.ts --maxWorkers=2 --no-file-parallelism
+```
+
+Earlier help-only selection: 36 passed / 5 files (same command's five web files). `help-pdf.test.ts` has five focused cases: swallowed CMap/font rejection, early/late ErrorFont, and valid object/raster/cleanup. **96 tooling checks passed**:
+
+```sh
+node --test --test-concurrency=1 tools/gate-distribution.test.mjs
+npm run check
+npm run build
+npm run provenance:check
+git diff --check
+```
+
+Fresh check/build/staged extraction pass; only the two pre-existing storage lint warnings remain. Provenance remains consistent and final distribution remains blocked/unapproved (D9), not newly authorized. **41 browser cases / 6 specs passed** on Edge port **54684**, with zero skipped/retried cases:
+
+```sh
+# XTEA_E2E_PORT=54684 XTEA_BROWSER_CHANNEL=msedge
+npx playwright test tests/e2e/help-viewer.spec.ts tests/e2e/keyboard-controls.spec.ts tests/e2e/editor-menus.spec.ts tests/e2e/menu-editor.spec.ts tests/e2e/host-access.spec.ts tests/e2e/s12-runtime-admission.spec.ts --grep 'help-viewer.spec.ts|keyboard-controls.spec.ts|editor-menus.spec.ts|menu-editor.spec.ts|S26|runtime IMAGE and help' --workers=2 --max-failures=1 --retries=0 --forbid-only
+```
+
+All external launch browser fixtures are intercepted static pages on the local allocated server origin; none reaches an external host. Denied attempts create no destination request. Required CMap/font resources are not fetched. Failure triage before reruns: 54681's new actual-ink assertion found real blank Latin rendering; enable browser data-only font rendering, do not weaken the assertion. On 54682 four cases passed and a runtime case expected the owner-login heading incorrectly; snapshot showed the existing runtime-login shell after the asserted 401. Correct only that selector. The runtime preflight/selection and real Japanese refusal cases then passed on 54683 (3 cases). Final 54684 passed all 41, including allowed viewer regrant/launch and existing regressions.
+
+Dependency record: retain `pdfjs-dist@4.8.69`, Apache-2.0, its existing LICENSE/Mozilla headers and payload hashes. `materials.json` now records explicit required-resource refusal and data-only browser font rendering; no additional font/CMap/native/WASM payload, notice obligation or redistribution clearance is asserted. Named CMap-dependent PDFs remain visibly unsupported unless their required resources are available within the implemented renderer; this result claims refusal, not Japanese glyph rendering. Mac remains unverified. No engineering blocker remains for the two findings; independent re-review/full integration acceptance remain pending.
+
+### Focused gate for corrected tip (coordinator only)
+
+```sh
+npm run gate -- --focused --spec tests/e2e/help-viewer.spec.ts --spec tests/e2e/keyboard-controls.spec.ts --spec tests/e2e/editor-menus.spec.ts --spec tests/e2e/menu-editor.spec.ts --spec tests/e2e/host-access.spec.ts --spec tests/e2e/s12-runtime-admission.spec.ts --grep "help-viewer.spec.ts|keyboard-controls.spec.ts|editor-menus.spec.ts|menu-editor.spec.ts|S26|runtime IMAGE and help" --reason "R31 RV01 actual root/F1/viewer external launch rechecks menu/auth/destination and audit, closes denied/retired blank windows and preserves source scope; RV02 missing CMap/font/ErrorFont refuses incomplete PDFs without network fallback, with real Japanese refusal and Latin raster ink. Preserve all keyboard/focus/output/report, menu, host-policy and scoped IMAGE/help consumers. Native ADD_SELECTED stays X1."
+```
+
+## Previous worker result (before independent review)
+
+Base `0c5be784`; checklist-first commit `3817a30e`. Reviewable checkpoints: `ec934180` (server, +308/-5), `f15485e6` (PDF/dependencies/build, +1311/-83), followed by the final viewer/browser checkpoint supplied in the handoff. No ledger/dashboard, original-source, mise, deployment, remote or authentication-protocol changes. No delegation, gate run or independent-review claim.
+
+| Batch case | State / evidence |
+| --- | --- |
+| 1 | **done:** HTML and PDF project/host help in an opaque empty-sandbox frame. HTML uses a passive structure and separately authorized raster images; PDF.js rasterizes pages without executing PDF actions/scripts/eval. Inert downloads remain available, including unsupported/render-refused inputs. Browser cases prove HTML script and PDF OpenAction non-execution. |
+| 2 | **done:** current-document-relative paths, same-document HTML anchors and PDF `#page=1`, PDF relative URI annotations, allowed `..` inside the initial project help tree, visible outside/missing/unsafe denial. Opaque cursors bind project, principal/tab, menu, source and definition, expire after ten minutes and retain no bytes. Host reads recheck canonical folders each time. |
+| 3 | **done:** absolute and native imported file: HelpURL use the same S26 folder reader as browse/edit; HTTP(S) requires the existing destination origin grant, preserves explicit native external links, and is never fetched by the server. Allow/deny host reads are audited. Default deny and revoked-folder/destination cases pass. No S26 policy kinds/semantics changed. |
+| 4 | **done:** pointer, menu F1 and existing function F1 open the same viewer. Existing Modal owns focus/close/restoration and active-dialog guards. Sidebar-only F1 cannot catch ignored function events. Held old menu/project/bound-identity responses cannot publish or strand a new viewer busy. Full keyboard spec preserves previous control/tab/output/report cases. |
+| 5 | **done:** real owner and admitted runtime browser roles, Web-authored absolute path and native-imported file URL; runtime OTHER menu and owner policy routes are refused. Existing current-menu/grant/credential scanning and lifetime/read-proof guards are retained. Runtime never sends an owner reference/inventory selector. |
+| 6 | **blocked:** native R21 ADD_SELECTED is after M1 (X1); source/manual unavailable. No available control path is parked. |
+
+Sources: pinned `Session.java:1219,1392–1408,3633–3662`, distribution Shift_JIS `Files/help/Menu.HTML:19,35`, existing R31 key citations, D1/D5(a). Former S26 blockers in historical sections below are now superseded; **only native R21 / X1 remains parked**. Mac and original GUI/distribution comparison remain unverified evidence, not new implementation blockers.
+
+### Safety and UX boundaries
+
+- Untrusted HTML links are numbered viewer navigation controls, not executable frame navigation. Each link/image reauthorizes before bytes are read. Authored CSS/forms/scripts/SVG/active resources are not copied into the frame.
+- Script-free opaque frames cannot forward keys into the application. After clicking a document, Escape is inert and cannot close a caller; native Tab returns to viewer controls, where Escape/close restores the opener. The UI explains this; browser evidence explicitly exercises it. No same-origin/script exception or global key forwarding was added.
+- Source-relative HTML fragments use a short-lived sandboxed blob URL with native anchor positioning; URLs are revoked on navigation/close. PDF page fragments address raster page anchors. Unknown anchors give a visible reason.
+- PDF bounds: 100 pages, 1600 px longest rendered side, existing 8 MiB asset/host limit; unsupported/over-limit rendering remains visible with inert download. Full imported CSS/pixel matching is not claimed.
+- New dependency `pdfjs-dist@4.8.69`, Apache-2.0. Actual license and Mozilla copyright headers are preserved; optional Node/native/font/WASM/CMap payloads are excluded. A fail-closed build-only resolver substitutes a throwing project module for PDF.js's optional Node transports. Final distribution/legal approval remains D9. The coordinator must install/extract this locked dependency in its checkout before gating; only this worktree has the exact local npm archive installed. npm arborist could not reify the existing junction-based installation, so installation used lock-only + exact archive extraction, without altering shared dependencies.
+- Vite's final dynamic-import rewrite exposed stale CSS importer hashes. The collector now uses the final post hook, with unchanged exact source/chunk validation and a mutation-rejection regression. No provenance exemptions were added.
+
+### Exact worker checks (not a gate)
+
+Final broad applicable unit selection — **167 passed / 21 files**:
+
+```sh
+npx vitest run apps/web/src/RuntimeMenuHelp.test.tsx apps/web/src/ScopedRuntimeMenuHelp.test.tsx apps/web/src/runtime-controls.test.tsx apps/server/src/runtime-presentation-service.test.ts apps/server/src/runtime-presentation-endpoints.test.ts apps/server/src/runtime-route-policy.test.ts packages/storage/src/host-access.test.ts apps/server/src/host-access.test.ts packages/model/src/menu.test.ts packages/storage/src/dormant-attributes-boundary.test.ts packages/model/src/definition-node-options.test.ts packages/model/src/definition-source.test.ts packages/model/src/system-content.test.ts packages/storage/src/application-report-component-boundaries.test.ts apps/server/src/admission.test.ts apps/server/src/runtime-presentation.test.ts apps/web/src/RuntimeApplicationRunner.test.tsx apps/web/src/RuntimeApplicationRunner-real.test.tsx apps/web/src/AppStartGuard-real.test.tsx apps/web/src/OrdinaryStartGuard-real.test.tsx apps/web/src/components-focus.test.tsx --maxWorkers=2 --no-file-parallelism
+```
+
+Additional discovered runner import consumers — **45 passed / 8 files**:
+
+```sh
+npx vitest run apps/web/src/RuntimeAggregateDetached-real.test.tsx apps/web/src/RuntimeAggregateRestore-real.test.tsx apps/web/src/RuntimeBoundFetch-real.test.tsx apps/web/src/RuntimePrompt-real.test.tsx apps/web/src/RuntimeExecutionProvider.test.tsx apps/web/src/AppRuntimeLifetime.test.tsx apps/web/src/AppOwnerRecovery.test.tsx apps/web/src/ApplicationStudio-history.test.tsx --maxWorkers=2 --no-file-parallelism
+```
+
+Final help/focus follow-up — **26 passed / 4 files**:
+
+```sh
+npx vitest run apps/web/src/RuntimeMenuHelp.test.tsx apps/web/src/ScopedRuntimeMenuHelp.test.tsx apps/web/src/runtime-controls.test.tsx apps/web/src/components-focus.test.tsx --maxWorkers=2 --no-file-parallelism
+node --test --test-concurrency=1 tools/gate-distribution.test.mjs
+```
+
+Distribution command: **96 passed**. Earlier unit checkpoints were 64 passed + 1 route-inventory failure (the new GET was missing from the test's expected inventory), then 65 passed after fixing that inventory; the complementary 12-file static/runner selection passed 101. All repo-wide static production scanning (`dormant-attributes-boundary`) and identified direct callers are included, not merely an arbitrary caller.
+
+Fresh build/check and final browser selection (Edge, port **54676**) — **35 passed / 6 specs**, zero skips/retries:
+
+```sh
+npm run check
+npm run build
+# XTEA_E2E_PORT=54676 XTEA_BROWSER_CHANNEL=msedge
+npx playwright test tests/e2e/help-viewer.spec.ts tests/e2e/keyboard-controls.spec.ts tests/e2e/editor-menus.spec.ts tests/e2e/menu-editor.spec.ts tests/e2e/host-access.spec.ts tests/e2e/s12-runtime-admission.spec.ts --grep 'help-viewer.spec.ts|keyboard-controls.spec.ts|editor-menus.spec.ts|menu-editor.spec.ts|S26|runtime IMAGE and help' --workers=2 --max-failures=1 --retries=0 --forbid-only
+```
+
+All applicable static/type/lint/sync checks pass; only the two existing storage lint warnings remain. Build staging/extraction succeeds as current-build-local, not distribution approval. `git diff --check` passes.
+
+Failure triage before reruns: initial four-case browser scope falsely classified its own first navigation as remote while page.url was about:blank (one failure, one interrupted, two unrun); use the configured server origin, then all four passed. The 35-case scope subsequently passed on 54673 and 54674. A deliberately stronger single-case iframe-Escape probe on 54675 established that opaque-frame keys do not reach the parent; do not weaken the sandbox. The explicit native Tab→viewer Escape route is now explained and tested on the final 54676 run. Build investigation rejected PDF.js 5.4.624's unsupported import.meta.url rather than adding an exception, pinned 4.8.69, moved CSS collection to the final hook, mapped Node transports to an actual reviewed throwing source, and corrected the lock's package location to match this install. Each failure had a concrete cause before rerunning.
+
+### Coordinator focused gate request
+
+```sh
+npm run gate -- --focused --spec tests/e2e/help-viewer.spec.ts --spec tests/e2e/keyboard-controls.spec.ts --spec tests/e2e/editor-menus.spec.ts --spec tests/e2e/menu-editor.spec.ts --spec tests/e2e/host-access.spec.ts --spec tests/e2e/s12-runtime-admission.spec.ts --grep "help-viewer.spec.ts|keyboard-controls.spec.ts|editor-menus.spec.ts|menu-editor.spec.ts|S26|runtime IMAGE and help" --reason "R31 cases 1-5: script-free HTML/PDF isolation, document-relative links/anchors and resources, S26 current folder/destination authorization and revocation, owner/runtime granted menus, imported/authored parity, menu/function F1 and opener focus; preserve all keyboard/output/report controls, menu editing, existing host policy/delivery and scoped IMAGE/help. Static boundary, identity/recovery and exact build-provenance risks have unit/tooling evidence. Native ADD_SELECTED remains after M1 X1."
+```
+
+Broad regression, coordinator gate and independent review remain pending. No engineering criterion remains open within available M1 scope.
+
+## Historical batch 1022b1
 
 ## Current resumption: XF390 applicability and control evidence
 

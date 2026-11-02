@@ -33,7 +33,7 @@ test.each([
       }),
     ]);
     expect(menuHelpReferenceNotice).toContain('相対パスは認可後');
-    expect(menuHelpReferenceNotice).toContain('絶対パス・親参照・非http(s) URLは開きません');
+    expect(menuHelpReferenceNotice).toContain('file: URLは所有者の許可フォルダ内のみ');
     expect(menuHelpReferenceNotice).not.toContain('保持していますが開けません');
     expect(safeMenuHelpUrl(helpUrl)).toBeUndefined();
     expect(applicationSchema.parse(definition).documents[0]!.menus[0]!.helpUrl).toBe(helpUrl);

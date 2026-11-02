@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { newFunction, type ProjectAsset } from '@xtea/model';
@@ -409,6 +410,7 @@ test('runtime safe routes require their authenticated lifetime while owners reta
       base + '/images/download?path=images%2Froot.png',
       base + '/help?menu=FIRST',
       base + '/help/download?menu=FIRST',
+      base + '/help/document?menu=FIRST',
       run,
       run + '/outputs/' + randomUUID(),
     ];
@@ -463,6 +465,117 @@ test('runtime safe routes require their authenticated lifetime while owners reta
       { headers: { origin, cookie: owner } },
     );
     expect(forbidden.status).toBe(404);
+  } finally {
+    await h.store.closeExecutions();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+}, 30000);
+
+// R31: the source cursor is not authority to leave the granted menu's help tree.
+test('R31 help navigation rechecks menu, document namespace, identity, secrets and current host policy', async () => {
+  const h = await serviceFixture();
+  try {
+    for (const asset of [help('docs/chapter/next.html'), help('outside.html')])
+      h.store.putAsset(h.id, h.store.assets(h.id).revision, asset);
+    const read = (token = '', link = '', menu = 'FIRST', client = h.aliceClient) =>
+      h.service.helpDocument(h.alice, h.id, client, menu, '/ignored-owner-path', token, link);
+    const first = read();
+    expect(first.kind).toBe('document');
+    if (first.kind !== 'document') throw Error('document expected');
+    expect(Buffer.from(first.base64, 'base64').toString()).toContain('Allowed help');
+    const second = read(first.token, 'chapter/next.html');
+    expect(second.kind).toBe('document');
+    if (second.kind !== 'document') throw Error('document expected');
+    expect(read(second.token, '../help.html').kind).toBe('document');
+    expect(read(first.token, '#section')).toMatchObject({
+      kind: 'document',
+      name: 'help.html',
+      fragment: 'section',
+    });
+    expect(() => read(first.token, '%ZZ')).toThrow(/URI/);
+    for (const link of [
+      '../outside.html',
+      '%2e%2e/outside.html',
+      '/outside.html',
+      'javascript:alert(1)',
+      'data:text/html,evil',
+      'file:///private',
+      '//outside.test/private',
+      'missing.html',
+    ])
+      expect(() => read(first.token, link), link).toThrow();
+    expect(() => read(first.token, '', 'SECOND')).toThrow();
+    expect(() => read(first.token, '', 'FIRST', clientOf(h.alice.sessionKey))).toThrow();
+    expect(() =>
+      h.service.helpDocument(h.bob, h.id, h.bobClient, 'SECOND', '', first.token, 'private.html'),
+    ).toThrow();
+    expect(() => read(first.token, 'https://example.test/manual')).toThrow(/allowlisted/);
+    h.store.hostAccess.write(
+      h.id,
+      0,
+      { folders: [], programs: [], destinations: ['https://example.test'] },
+      'owner',
+    );
+    expect(read(first.token, 'https://example.test/manual')).toEqual({
+      kind: 'external',
+      url: 'https://example.test/manual',
+    });
+    h.store.hostAccess.write(h.id, 1, { folders: [], programs: [], destinations: [] }, 'owner');
+    expect(() => read(first.token, 'https://example.test/manual')).toThrow(/allowlisted/);
+    const secret = help('docs/secret.html');
+    secret.base64 = Buffer.from('configured-password-secret').toString('base64');
+    h.store.putAsset(h.id, h.store.assets(h.id).revision, secret);
+    expect(() => read(first.token, 'secret.html')).toThrow();
+    h.users.edit(h.id, profile('alice', 'SECOND'), 1);
+    expect(() => read(first.token, 'help.html')).toThrow();
+  } finally {
+    await h.store.closeExecutions();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+}, 30000);
+
+test('R31 absolute/file help shares S26 canonical allowlists, audit and revocation without exposing host paths', async () => {
+  const h = await serviceFixture();
+  try {
+    const folder = join(h.root, 'help');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'guide.html'), '<h1>Host guide</h1>');
+    writeFileSync(join(folder, 'next.html'), '<h1>Host next</h1>');
+    const reference = pathToFileURL(join(folder, 'guide.html')).href;
+    const owner = {
+      role: 'owner' as const,
+      id: 'owner',
+      sessionKey: 'owner-session',
+      generation: 1,
+    };
+    const read = (token = '', link = '') =>
+      h.service.helpDocument(owner, h.id, 'owner-client', '', reference, token, link);
+    expect(() => read()).toThrow(/allowed folders/);
+    h.store.hostAccess.write(
+      h.id,
+      0,
+      { folders: [folder], programs: [], destinations: [] },
+      'owner',
+    );
+    const first = read();
+    if (first.kind !== 'document') throw Error('document expected');
+    expect(first.name).toBe('guide.html');
+    expect(read(first.token, '#section')).toMatchObject({
+      kind: 'document',
+      name: 'guide.html',
+      fragment: 'section',
+    });
+    expect(JSON.stringify(first)).not.toContain(folder);
+    expect(read(first.token, 'next.html')).toMatchObject({ kind: 'document', name: 'next.html' });
+    expect(() => read(first.token, '../outside.html')).toThrow(/allowed folders/);
+    h.store.hostAccess.write(h.id, 1, { folders: [], programs: [], destinations: [] }, 'owner');
+    expect(() => read(first.token, 'next.html')).toThrow(/allowed folders/);
+    expect(
+      h.store.hostAccess
+        .history(h.id)
+        .filter((item) => item.operation === 'help')
+        .map((item) => item.allowed),
+    ).toEqual([0, 0, 1, 1, 1, 0]);
   } finally {
     await h.store.closeExecutions();
     rmSync(h.root, { recursive: true, force: true });

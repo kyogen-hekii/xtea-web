@@ -26,7 +26,7 @@ import { RecordForm } from './RecordForm';
 import { useFieldChoices } from './FieldChoices';
 import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
 import { ExecutionReturnContext, ExecutionOutputContext } from './ExecutionReturnContext';
-import { RuntimeHelpContext } from './runtime-controls';
+import { RuntimeHelpContext, runtimeKeyDown } from './runtime-controls';
 import { RuntimeMenuHelp } from './RuntimeMenuHelp';
 import { lostRuntime } from './runtime-fetch';
 import { downloadRuntimeFile } from './runtime-download';
@@ -397,7 +397,12 @@ function ApplicationRunnerContent({
           </nav>
         )}
         <div className="runner-layout" inert={!!stale}>
-          <aside className="function-browser">
+          <aside
+            className="function-browser"
+            onKeyDown={(event) => {
+              if (event.key === 'F1') runtimeKeyDown(event, {}, !!stale || ending);
+            }}
+          >
             <select
               aria-label="実行メニュー"
               value={menuId}

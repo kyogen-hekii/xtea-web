@@ -153,89 +153,92 @@ export function distributionCssPlugin(root = process.cwd()) {
   return {
     name: 'xtea-css-provenance',
     enforce: 'post',
-    async generateBundle(_options, bundle) {
-      const catalog = JSON.parse(readFileSync(resolve(root, 'docs/distribution/materials.json')));
-      const inputs = new Map();
-      const addInput = async (id, importer) => {
-        const path = sourcePath(root, id, catalog);
-        if (!path.endsWith('.css')) fail(`Unsupported CSS input type: ${path}`);
-        if (inputs.has(path)) {
-          if (importer)
-            inputs.get(path).importers = sorted([...inputs.get(path).importers, importer]);
+    generateBundle: {
+      order: 'post',
+      async handler(_options, bundle) {
+        const catalog = JSON.parse(readFileSync(resolve(root, 'docs/distribution/materials.json')));
+        const inputs = new Map();
+        const addInput = async (id, importer) => {
+          const path = sourcePath(root, id, catalog);
+          if (!path.endsWith('.css')) fail(`Unsupported CSS input type: ${path}`);
+          if (inputs.has(path)) {
+            if (importer)
+              inputs.get(path).importers = sorted([...inputs.get(path).importers, importer]);
+            return path;
+          }
+          const bytes = readFileSync(resolve(root, path));
+          const info = this.getModuleInfo(id);
+          const record = {
+            path,
+            sha256: hash(bytes),
+            imports: [],
+            importers: sorted([
+              ...(info?.importers ?? []).map((p) => sourcePath(root, p, catalog)),
+              ...(importer ? [importer] : []),
+            ]),
+          };
+          inputs.set(path, record);
+          for (const specifier of cssImports(bytes, path)) {
+            const resolved = await this.resolve(specifier, id);
+            if (!resolved || resolved.external)
+              fail(`Unresolved/external CSS import: ${path}: ${specifier}`);
+            const imported = await addInput(resolved.id, path);
+            record.imports.push({ specifier, path: imported });
+          }
           return path;
+        };
+        const outputs = [];
+        for (const asset of Object.values(bundle).filter(
+          (o) => o.type === 'asset' && o.fileName.endsWith('.css'),
+        )) {
+          const chunks = Object.values(bundle).filter(
+            (o) => o.type === 'chunk' && o.viteMetadata?.importedCss?.has(asset.fileName),
+          );
+          if (!chunks.length) fail(`CSS output without chunk import provenance: ${asset.fileName}`);
+          const roots = new Set();
+          const seen = new Set();
+          const addChunk = async (chunk) => {
+            if (seen.has(chunk.fileName)) return;
+            seen.add(chunk.fileName);
+            for (const id of Object.keys(chunk.modules))
+              if (id.endsWith('.css')) roots.add(await addInput(id));
+            for (const path of chunk.imports)
+              if (bundle[path]?.type === 'chunk') await addChunk(bundle[path]);
+          };
+          for (const chunk of chunks) await addChunk(chunk);
+          const selected = new Set();
+          const select = (path) => {
+            if (selected.has(path)) return;
+            selected.add(path);
+            for (const imported of inputs.get(path).imports) select(imported.path);
+          };
+          for (const path of roots) select(path);
+          if (!selected.size) fail(`CSS output without real CSS inputs: ${asset.fileName}`);
+          const bytes = Buffer.from(asset.source);
+          // Also reject resources introduced by a transform, not just sources.
+          if (cssImports(bytes, asset.fileName).length)
+            fail(`Unresolved CSS output import: ${asset.fileName}`);
+          outputs.push({
+            path: 'web/' + asset.fileName,
+            sha256: hash(bytes),
+            bytes: bytes.length,
+            inputs: [...selected].sort().map((p) => inputs.get(p)),
+            chunks: chunks
+              .map((c) => ({ path: 'web/' + c.fileName, sha256: hash(c.code) }))
+              .sort((a, b) => a.path.localeCompare(b.path, 'en')),
+          });
         }
-        const bytes = readFileSync(resolve(root, path));
-        const info = this.getModuleInfo(id);
-        const record = {
+        const path = resolve(root, '.scratch/distribution/css-build.json');
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(
           path,
-          sha256: hash(bytes),
-          imports: [],
-          importers: sorted([
-            ...(info?.importers ?? []).map((p) => sourcePath(root, p, catalog)),
-            ...(importer ? [importer] : []),
-          ]),
-        };
-        inputs.set(path, record);
-        for (const specifier of cssImports(bytes, path)) {
-          const resolved = await this.resolve(specifier, id);
-          if (!resolved || resolved.external)
-            fail(`Unresolved/external CSS import: ${path}: ${specifier}`);
-          const imported = await addInput(resolved.id, path);
-          record.imports.push({ specifier, path: imported });
-        }
-        return path;
-      };
-      const outputs = [];
-      for (const asset of Object.values(bundle).filter(
-        (o) => o.type === 'asset' && o.fileName.endsWith('.css'),
-      )) {
-        const chunks = Object.values(bundle).filter(
-          (o) => o.type === 'chunk' && o.viteMetadata?.importedCss?.has(asset.fileName),
+          JSON.stringify(
+            { version: 1, outputs: outputs.sort((a, b) => a.path.localeCompare(b.path, 'en')) },
+            null,
+            2,
+          ) + '\n',
         );
-        if (!chunks.length) fail(`CSS output without chunk import provenance: ${asset.fileName}`);
-        const roots = new Set();
-        const seen = new Set();
-        const addChunk = async (chunk) => {
-          if (seen.has(chunk.fileName)) return;
-          seen.add(chunk.fileName);
-          for (const id of Object.keys(chunk.modules))
-            if (id.endsWith('.css')) roots.add(await addInput(id));
-          for (const path of chunk.imports)
-            if (bundle[path]?.type === 'chunk') await addChunk(bundle[path]);
-        };
-        for (const chunk of chunks) await addChunk(chunk);
-        const selected = new Set();
-        const select = (path) => {
-          if (selected.has(path)) return;
-          selected.add(path);
-          for (const imported of inputs.get(path).imports) select(imported.path);
-        };
-        for (const path of roots) select(path);
-        if (!selected.size) fail(`CSS output without real CSS inputs: ${asset.fileName}`);
-        const bytes = Buffer.from(asset.source);
-        // Also reject resources introduced by a transform, not just sources.
-        if (cssImports(bytes, asset.fileName).length)
-          fail(`Unresolved CSS output import: ${asset.fileName}`);
-        outputs.push({
-          path: 'web/' + asset.fileName,
-          sha256: hash(bytes),
-          bytes: bytes.length,
-          inputs: [...selected].sort().map((p) => inputs.get(p)),
-          chunks: chunks
-            .map((c) => ({ path: 'web/' + c.fileName, sha256: hash(c.code) }))
-            .sort((a, b) => a.path.localeCompare(b.path, 'en')),
-        });
-      }
-      const path = resolve(root, '.scratch/distribution/css-build.json');
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(
-        path,
-        JSON.stringify(
-          { version: 1, outputs: outputs.sort((a, b) => a.path.localeCompare(b.path, 'en')) },
-          null,
-          2,
-        ) + '\n',
-      );
+      },
     },
   };
 }

@@ -1386,7 +1386,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
     await expect(dialog).toHaveCount(0);
   });
 
-test('selected-menu F1 and click download only authorized relative help; unsafe/missing references remain visible', async ({
+test('selected-menu F1 and click view and download only authorized relative help; unsafe/missing references remain visible', async ({
   page,
 }) => {
   const f = excelOutputFixture('KeyboardHelp', 'XF200');
@@ -1417,22 +1417,31 @@ test('selected-menu F1 and click download only authorized relative help; unsafe/
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByLabel('実行メニュー', { exact: true }).selectOption('MAIN');
   const menuLink = page.getByRole('link', {
-    name: 'Main のヘルプ（資料をダウンロード）',
+    name: 'Main のヘルプ',
     exact: true,
   });
   await expect(menuLink).toBeVisible();
-  const click = page.waitForEvent('download');
   await menuLink.click();
+  const viewer = page.getByRole('dialog', { name: 'Main のヘルプビューアー', exact: true });
+  await expect(viewer.getByRole('button', { name: 'ヘルプを閉じる' })).toBeFocused();
+  await expect(viewer.locator('iframe')).toHaveAttribute('sandbox', '');
+  await expect(
+    viewer.frameLocator('iframe').getByRole('heading', { name: 'Local guide' }),
+  ).toBeVisible();
+  const click = page.waitForEvent('download');
+  await viewer.getByRole('link', { name: '資料をダウンロード', exact: true }).click();
   expect(await readFile((await (await click).path())!, 'utf8')).toBe(html);
+  await pressKey(viewer.getByRole('button', { name: 'ヘルプを閉じる' }), 'Escape');
+  await expect(menuLink).toBeFocused();
   await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.target.name, exact: true });
-  const help = dialog.locator('[data-runtime-help]');
-  await expect(help).toHaveAttribute('download');
   const title = dialog.getByLabel('日本語の名前', { exact: true });
-  await focusOn(title);
-  const key = page.waitForEvent('download');
   await pressKey(title, 'F1');
-  expect(await readFile((await (await key).path())!, 'utf8')).toBe(html);
+  await expect(viewer.getByRole('button', { name: 'ヘルプを閉じる' })).toBeFocused();
+  await expect(
+    viewer.frameLocator('iframe').getByRole('heading', { name: 'Local guide' }),
+  ).toBeVisible();
+  await pressKey(viewer.getByRole('button', { name: 'ヘルプを閉じる' }), 'Escape');
   await expect(title).toBeFocused();
   await pressKey(title, 'Escape');
   expect(

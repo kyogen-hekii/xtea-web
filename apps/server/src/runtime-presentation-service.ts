@@ -21,6 +21,7 @@ import {
 import { ProjectStore, StorageError } from '@xtea/storage';
 import type { AuthEnvironment, AuthPrincipal } from './auth';
 import { FunctionAuthority } from './function-authorization';
+import { HelpDocuments } from './help-documents';
 import { isRuntimeDirectRoute } from './runtime-route-policy';
 import {
   definitionSecrets,
@@ -188,10 +189,13 @@ export class RuntimeStartNotDispatched extends Error {
  * In CP2C1 admission denies runtime users before this service is called. */
 export class RuntimePresentationService {
   private readonly imageKey = randomBytes(32);
+  private readonly helpDocuments: HelpDocuments;
   constructor(
     private readonly store: ProjectStore,
     private readonly authority: FunctionAuthority,
-  ) {}
+  ) {
+    this.helpDocuments = new HelpDocuments(store);
+  }
 
   private directScope(
     principal: AuthPrincipal,
@@ -976,11 +980,51 @@ export class RuntimePresentationService {
     return { menu: menus[0]!, secrets: definitionSecrets(snapshot.document), snapshot };
   }
 
+  helpDocument(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    menuId: string,
+    reference: string,
+    token: string,
+    link: string,
+  ) {
+    const current =
+      principal.role === 'runtime' ? this.menu(principal, project, client, menuId) : undefined;
+    const applied = current?.snapshot ?? this.store.authorizationDefinition(project);
+    const source = current ? current.menu.helpUrl! : reference;
+    if (!source) throw missing();
+    const scope = JSON.stringify([
+      project,
+      principal.sessionKey,
+      client,
+      menuId,
+      source,
+      tag(applied.document),
+    ]);
+    const result = this.helpDocuments.read(project, principal.id, scope, source, token, link);
+    if (current) {
+      this.recheck(principal, project, client, current.snapshot);
+      if (
+        result.kind === 'document' &&
+        (containsSecret(Buffer.from(result.base64, 'base64'), current.secrets) ||
+          containsSecret(Buffer.from(result.fragment ?? ''), current.secrets))
+      )
+        throw missing();
+      if (result.kind === 'external' && unsafeHelpUrl(result.url, current.secrets)) throw missing();
+      if (result.kind === 'document')
+        return { ...result, name: runtimeDisplayText(result.name, current.secrets) };
+    }
+    if (result.kind === 'file') throw missing();
+    return result;
+  }
+
   help(principal: AuthPrincipal, project: string, client: string, menuId: string) {
     const { menu, secrets, snapshot } = this.menu(principal, project, client, menuId);
     const reference = menu.helpUrl!;
     const remote = safeMenuHelpUrl(reference);
     if (remote) {
+      this.store.hostAccess.help(project, principal.id, remote);
       this.recheck(principal, project, client, snapshot);
       return unsafeHelpUrl(remote, secrets)
         ? { status: 'blocked' as const }
@@ -1211,6 +1255,19 @@ export function runtimePresentationRoutes(service: RuntimePresentationService) {
       c.header('X-Content-Type-Options', 'nosniff');
       return c.body(new Uint8Array(output.bytes).buffer);
     })
+    .get('/api/projects/:id/execute/presentation/help/document', (c) =>
+      c.json(
+        service.helpDocument(
+          c.get('principal'),
+          c.req.param('id'),
+          c.get('runtimeClient'),
+          c.req.query('menu') ?? '',
+          c.req.query('reference') ?? '',
+          c.req.query('token') ?? '',
+          c.req.query('link') ?? '',
+        ),
+      ),
+    )
     .get('/api/projects/:id/execute/presentation/help', (c) =>
       c.json(
         service.help(

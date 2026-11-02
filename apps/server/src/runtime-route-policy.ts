@@ -20,6 +20,7 @@ const presentation = new Set([
   'presentation',
   'presentation/help',
   'presentation/help/download',
+  'presentation/help/document',
   'presentation/images',
   'presentation/images/resolve',
   'presentation/images/download',

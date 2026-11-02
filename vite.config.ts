@@ -2,10 +2,28 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite-plus';
 import react from '@vitejs/plugin-react';
 import { distributionAssetGuardPlugin, distributionCssPlugin } from './tools/distribution-css.mjs';
+import { distributionResourcePlugin } from './tools/distribution.mjs';
 
 export default defineConfig({
   root: fileURLToPath(new URL('./apps/web', import.meta.url)),
-  plugins: [distributionAssetGuardPlugin(), react(), distributionCssPlugin()],
+  plugins: [
+    distributionAssetGuardPlugin(),
+    {
+      name: 'help-pdf-browser-transport-boundary',
+      apply: 'build',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        if (
+          ['fs', 'http', 'https', 'url'].includes(source) &&
+          importer?.replaceAll('\\', '/').includes('/pdfjs-dist/')
+        )
+          return fileURLToPath(new URL('./apps/web/src/pdf-node-unavailable.ts', import.meta.url));
+      },
+    },
+    react(),
+    distributionResourcePlugin(),
+    distributionCssPlugin(),
+  ],
   server: {
     host: '127.0.0.1',
     port: 5173,

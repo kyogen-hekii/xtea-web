@@ -1,27 +1,34 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { RuntimeMenuHelp, type RuntimeHelpMenu } from './RuntimeMenuHelp';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 import { runtimeFetch } from './runtime-fetch';
-import { downloadRuntimeFile } from './runtime-download';
-
+vi.mock('./components', () => ({
+  Modal: ({ children }: { children: React.ReactNode }) => <div role="dialog">{children}</div>,
+}));
 vi.mock('./runtime-fetch', async (original) => ({
   ...(await original<typeof import('./runtime-fetch')>()),
   runtimeFetch: vi.fn(),
 }));
-vi.mock('./runtime-download', () => ({ downloadRuntimeFile: vi.fn() }));
-const fetcher = vi.mocked(runtimeFetch),
-  download = vi.mocked(downloadRuntimeFile);
+const fetcher = vi.mocked(runtimeFetch);
 const menu: RuntimeHelpMenu = {
   name: 'Allowed',
   menuId: 'MAIN',
   projectId: 'one',
   help: { kind: 'project' },
 };
+const doc = (html = '<h1>Scoped guide</h1>') => ({
+  kind: 'document',
+  token: 'cursor',
+  name: 'guide.html',
+  mime: 'text/html',
+  base64: btoa(html),
+});
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 const control = (current?: RuntimeHelpMenu, scoped?: typeof fetch) => (
   <RuntimeRenderScopeContext.Provider value={{ role: 'runtime', fetch: scoped }}>
@@ -29,74 +36,128 @@ const control = (current?: RuntimeHelpMenu, scoped?: typeof fetch) => (
   </RuntimeRenderScopeContext.Provider>
 );
 
-test('runtime project help resolves only by granted menu ID and uses the scoped inert download', async () => {
-  fetcher.mockResolvedValue(Response.json({ status: 'available' }));
-  download.mockResolvedValue('');
+test('runtime help uses only the granted-menu selector; navigation carries the opaque document cursor', async () => {
+  fetcher.mockImplementation(async () =>
+    Response.json(doc('<a href="chapter/next.html">Next chapter</a>')),
+  );
   const view = render(control(menu));
   const link = await view.findByRole('link', { name: /F1 Allowed/ });
-  expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual([
-    '/api/projects/one/execute/presentation/help?menu=MAIN',
-  ]);
-  expect(link.getAttribute('href')).toBe(
-    '/api/projects/one/execute/presentation/help/download?menu=MAIN',
-  );
-  expect(link.hasAttribute('download')).toBe(true);
   expect(link.hasAttribute('data-runtime-help')).toBe(true);
   fireEvent.click(link);
-  expect(download).toHaveBeenCalledOnce();
-  expect(download.mock.calls[0]![0]).toBe(
-    '/api/projects/one/execute/presentation/help/download?menu=MAIN',
+  fireEvent.click(await view.findByRole('button', { name: 'Next chapter' }));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  expect(String(fetcher.mock.calls[2]![0])).toBe(
+    '/api/projects/one/execute/presentation/help/document?menu=MAIN&token=cursor&link=chapter%2Fnext.html',
   );
-  expect(String(download.mock.calls[0]![0])).not.toContain('/assets');
+  expect(
+    fetcher.mock.calls.every(
+      ([url]) => !String(url).includes('/assets') && !String(url).includes('reference='),
+    ),
+  ).toBe(true);
 });
 
-test('runtime help resolves and downloads through its originating bound transport', async () => {
-  const scoped = vi.fn<typeof fetch>(async () => Response.json({ status: 'available' }));
-  download.mockResolvedValue('');
+test('runtime help resolves and activates through the originating bound transport', async () => {
+  const scoped = vi.fn<typeof fetch>(async () => Response.json(doc()));
   const view = render(control(menu, scoped));
   fireEvent.click(await view.findByRole('link'));
-  expect(scoped).toHaveBeenCalledOnce();
+  await view.findByTitle('隔離されたヘルプ文書');
+  expect(scoped).toHaveBeenCalledTimes(2);
   expect(fetcher).not.toHaveBeenCalled();
-  expect(download.mock.calls[0]![3]).toBe(scoped);
 });
 
-test('late/denied help cannot authorize a different menu or project and aborts an old download', async () => {
-  fetcher.mockResolvedValueOnce(Response.json({ status: 'available' }));
-  download.mockImplementationOnce(() => new Promise(() => {}));
+test('late activation is aborted and cannot publish into a replacement menu/project', async () => {
+  let release!: (value: Response) => void;
+  fetcher.mockResolvedValueOnce(Response.json(doc()));
+  fetcher.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+  );
   const view = render(control(menu));
   fireEvent.click(await view.findByRole('link'));
-  const oldSignal = download.mock.calls[0]![2]!;
-  fetcher.mockResolvedValueOnce(Response.json({ status: 'blocked' }));
+  const signal = fetcher.mock.calls[1]![1]!.signal!;
+  fetcher.mockResolvedValueOnce(Response.json({ error: '利用できません' }, { status: 404 }));
   view.rerender(control({ ...menu, projectId: 'two', menuId: 'OTHER' }));
+  release(Response.json(doc()));
   await waitFor(() => expect(view.getByRole('alert').textContent).toContain('利用できません'));
-  expect(oldSignal.aborted).toBe(true);
+  expect(signal.aborted).toBe(true);
+  expect(view.queryByRole('dialog')).toBeNull();
   expect(view.queryByRole('link')).toBeNull();
-  expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual([
-    '/api/projects/one/execute/presentation/help?menu=MAIN',
-    '/api/projects/two/execute/presentation/help?menu=OTHER',
-  ]);
 });
 
-test('external help requires an exact safe URL revalidated by the service; missing runtime data never calls owner assets', async () => {
-  const external: RuntimeHelpMenu = {
-    name: 'Web',
-    projectId: 'one',
-    menuId: 'WEB',
-    help: { kind: 'external', url: 'https://example.org/help' },
-  };
-  fetcher.mockResolvedValueOnce(
-    Response.json({ status: 'external', url: 'https://example.org/help' }),
+test('replaced bound identity retires held help and a new menu remains operable', async () => {
+  let release!: (response: Response) => void;
+  const previous = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(doc()));
+  previous.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
   );
-  const view = render(control(external));
-  expect((await view.findByRole('link')).getAttribute('href')).toBe('https://example.org/help');
-  fetcher.mockResolvedValueOnce(
-    Response.json({ status: 'external', url: 'https://other.example/steal' }),
+  const next = vi.fn<typeof fetch>(async () => Response.json(doc('<h1>New identity</h1>')));
+  const view = render(control(menu, previous));
+  const link = await view.findByRole('link');
+  fireEvent.click(link);
+  const oldSignal = previous.mock.calls[1]![1]!.signal!;
+  view.rerender(control(menu, next));
+  expect(view.queryByRole('dialog')).toBeNull();
+  expect(oldSignal.aborted).toBe(true);
+  release(Response.json(doc('<h1>Old identity</h1>')));
+  fireEvent.click(await view.findByRole('link'));
+  await waitFor(() =>
+    expect(view.getByTitle('隔離されたヘルプ文書').getAttribute('srcdoc')).toContain(
+      'New identity',
+    ),
   );
-  view.rerender(control({ ...external, menuId: 'NEXT' }));
+  expect(previous).toHaveBeenCalledTimes(2);
+  expect(next).toHaveBeenCalledTimes(2);
+});
+
+test('a held external launch cannot navigate after bound authentication replacement', async () => {
+  const child = { opener: {}, closed: false, location: { replace: vi.fn() }, close: vi.fn() };
+  vi.spyOn(window, 'open').mockReturnValue(child as unknown as Window);
+  let release!: (response: Response) => void;
+  const remote = { kind: 'external', url: 'https://example.org/help' };
+  const previous = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(remote))
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+  const next = vi.fn<typeof fetch>(async () => Response.json(doc()));
+  const external = { ...menu, help: { kind: 'external' as const, url: remote.url } };
+  const view = render(control(external, previous));
+  fireEvent.click(await view.findByRole('link'));
+  const signal = previous.mock.calls[1]![1]!.signal!;
+  view.rerender(control(menu, next));
+  expect(signal.aborted).toBe(true);
+  expect(child.close).toHaveBeenCalled();
+  await act(async () => {
+    release(Response.json(remote));
+  });
+  expect(child.location.replace).not.toHaveBeenCalled();
+  expect(view.queryByRole('dialog')).toBeNull();
+  fireEvent.click(await view.findByRole('link'));
+  await view.findByTitle('隔離されたヘルプ文書');
+  expect(window.open).toHaveBeenCalledOnce();
+});
+
+test('external help is revalidated by the service; incomplete runtime scope never calls owner assets', async () => {
+  fetcher.mockResolvedValueOnce(
+    Response.json({ kind: 'external', url: 'https://example.org/help' }),
+  );
+  const view = render(
+    control({ ...menu, help: { kind: 'external', url: 'https://example.org/help' } }),
+  );
+  expect((await view.findByRole('link')).getAttribute('href')).toBe('#help');
+  fetcher.mockResolvedValueOnce(Response.json({ kind: 'external', url: 'javascript:alert(1)' }));
+  view.rerender(control({ ...menu, menuId: 'NEXT' }));
   await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
   expect(view.queryByRole('link')).toBeNull();
-  view.rerender(control({ name: 'Incomplete', url: 'owner/secret.html', projectId: 'one' }));
-  expect(view.queryByRole('link')).toBeNull();
+  view.rerender(control({ name: 'Incomplete', url: 'owner/private.html', projectId: 'one' }));
   expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(fetcher.mock.calls.every(([input]) => !String(input).includes('/assets'))).toBe(true);
 });

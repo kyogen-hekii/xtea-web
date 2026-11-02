@@ -1,4 +1,4 @@
-// Local-only build staging. Evidence checks are not a legal approval or a deployment command.
+// Local-only build staging and reviewed dev resources. Not legal approval or deployment.
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getMimeType } from 'hono/utils/mime';
 import { safeName, unzip, zip } from './distribution-zip.mjs';
 import { validateCssBuild } from './distribution-css.mjs';
 
@@ -70,6 +71,86 @@ export function checkoutInputs(root) {
     .filter((p) => assetPattern.test(p));
   return { code: code.sort(), assets: [...new Set(assets)].sort() };
 }
+/** Explicit dependency-owned static payloads, never project-authored source or
+ * arbitrary files copied out of node_modules. All output names and bytes are
+ * reviewed; notices must belong to the same bundled dependency. */
+export function dependencyResources(root, catalog) {
+  const outputs = new Set(
+    Object.keys(catalog.assets ?? {})
+      .filter((p) => p.startsWith('apps/web/public/'))
+      .map((p) => 'web/' + p.slice('apps/web/public/'.length)),
+  );
+  const result = [];
+  for (const [owner, dependency] of Object.entries(catalog.dependencies)) {
+    for (const resource of dependency.resources ?? []) {
+      if (dependency.classification !== 'bundled' || !dependency.treeSha256)
+        fail(`Unreviewed dependency resource owner: ${owner}`);
+      const path = safeName(resource.path),
+        shipPath = safeName(resource.shipPath);
+      if (
+        !path.startsWith(owner + '/') ||
+        !shipPath.startsWith('web/assets/vendor/') ||
+        outputs.has(shipPath)
+      )
+        fail(`Unsafe/duplicate dependency resource: ${path}: ${shipPath}`);
+      if (!dependency.notices.some((notice) => notice.path === resource.notice))
+        fail(`Absent dependency resource notice: ${path}`);
+      const bytes = readFileSync(resolve(root, path));
+      if (bytes.length !== resource.bytes || digest(bytes) !== resource.sha256)
+        fail(`Stale dependency resource: ${path}`);
+      outputs.add(shipPath);
+      result.push({ ...resource, owner, data: bytes });
+    }
+  }
+  return result;
+}
+export function distributionResourcePlugin(root = process.cwd()) {
+  return {
+    name: 'xtea-reviewed-dependency-resources',
+    configureServer(server) {
+      const { catalog } = loadInventory(root);
+      // Snapshot only verified bytes, just as generateBundle does. Requests never
+      // resolve filesystem paths or observe later unreviewed dependency changes.
+      const resources = new Map(
+        dependencyResources(root, catalog).map((resource) => [
+          '/' + resource.shipPath.slice(4),
+          resource.data,
+        ]),
+      );
+      server.middlewares.use((request, response, next) => {
+        // Match raw paths: no decoding/normalizing aliases or traversal. Reserve
+        // this namespace so unlisted requests cannot turn into SPA HTML/redirects.
+        const path = (request.url ?? '').split('?')[0];
+        if (path !== '/assets/vendor' && !path.startsWith('/assets/vendor/')) return next();
+        response.setHeader('Cache-Control', 'no-store');
+        response.setHeader('X-Content-Type-Options', 'nosniff');
+        const data = resources.get(path);
+        if (!data) {
+          response.statusCode = 404;
+          response.end();
+        } else if (request.method !== 'GET' && request.method !== 'HEAD') {
+          response.statusCode = 405;
+          response.setHeader('Allow', 'GET, HEAD');
+          response.end();
+        } else {
+          // Use the same MIME lookup/fallback as the production static server.
+          response.setHeader('Content-Type', getMimeType(path) ?? 'application/octet-stream');
+          response.setHeader('Content-Length', data.length);
+          response.end(request.method === 'HEAD' ? undefined : data);
+        }
+      });
+    },
+    generateBundle() {
+      const { catalog } = loadInventory(root);
+      for (const resource of dependencyResources(root, catalog))
+        this.emitFile({
+          type: 'asset',
+          fileName: resource.shipPath.slice(4),
+          source: resource.data,
+        });
+    },
+  };
+}
 export function validateInventory(root, catalog, originals) {
   const read = (p) => readFileSync(resolve(root, safeName(p)));
   const lockBytes = read('package-lock.json');
@@ -123,6 +204,7 @@ export function validateInventory(root, catalog, originals) {
     if (reviewed.classification !== 'excluded' && !reviewed.notices.length && !reviewed.blocker)
       fail(`Absent license text without blocker: ${path}`);
   }
+  dependencyResources(root, catalog);
   const inputs = checkoutInputs(root);
   if (json(inputs.code) !== json(Object.keys(catalog.modifications).sort()))
     fail('Missing modification mapping / unreviewed source file');
@@ -196,6 +278,7 @@ export function buildInputs(root, inventory) {
   const paths = [
     ...inventory.inputs.code,
     ...inventory.inputs.assets,
+    ...dependencyResources(root, inventory.catalog).map((resource) => resource.path),
     'package-lock.json',
     'package.json',
     'vite.config.ts',
@@ -204,6 +287,7 @@ export function buildInputs(root, inventory) {
     'tools/distribution-zip.mjs',
     'tools/distribution-css.mjs',
     'tools/distribution-css.d.mts',
+    'tools/distribution.d.mts',
     'docs/distribution/materials.json',
     'docs/distribution/originals.json',
   ];
@@ -233,6 +317,11 @@ export function classifyBuild(root, inventory) {
     catalog,
     files.filter((p) => p.endsWith('.css')),
   );
+  const resources = new Map(
+    dependencyResources(root, catalog).map((resource) => [resource.shipPath, resource]),
+  );
+  for (const path of resources.keys())
+    if (!files.includes(path)) fail(`Absent shipped dependency resource: ${path}`);
   const records = [];
   for (const path of files) {
     if (path.endsWith('.map')) {
@@ -280,6 +369,12 @@ export function classifyBuild(root, inventory) {
       contributors = css.get(path).inputs.map((input) => input.path);
       method =
         'actual Vite CSS output hash, chunk module inputs and validated literal CSS import graph';
+    } else if (resources.has(path)) {
+      const resource = resources.get(path);
+      if (bytes.length !== resource.bytes || digest(bytes) !== resource.sha256)
+        fail(`Stale shipped dependency resource: ${path}`);
+      contributors = [resource.owner, resource.path];
+      method = 'reviewed dependency resource exact bytes, size and retained notice';
     } else {
       const asset = Object.entries(catalog.assets).find(
         ([p, a]) =>
@@ -385,7 +480,7 @@ export function createStageFiles(root, inventory, build) {
     'STAGING-ONLY.txt',
     'Local inspection artifact, not a standalone installer or authorized release.\n' +
       'External prerequisites: supported Node 24.19.x (including SQLite), modern browser, and separately installed locked quickjs-emscripten/sharp dependency trees.\n' +
-      'No Node/browser/JVM, node_modules, fonts/test fixtures, user projects, databases or attachments are included.\n' +
+      'Reviewed PDF.js CMap and standard-font data are included with their separate notices. No Node/browser/JVM, whole node_modules trees, OS/test fonts, user projects, databases or attachments are included.\n' +
       'Future Windows/Mac runtime-inclusive packages require a separate profile, platform payload/terms review and product decision.\n' +
       'No permission to distribute project-authored code is asserted.\n',
     ['profile:current-build-local'],

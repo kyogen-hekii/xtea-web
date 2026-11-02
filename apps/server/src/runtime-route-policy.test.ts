@@ -30,6 +30,7 @@ function paths() {
     ['GET', `${base}/presentation`],
     ['GET', `${base}/presentation/help`],
     ['GET', `${base}/presentation/help/download`],
+    ['GET', `${base}/presentation/help/document`],
     ['GET', `${base}/presentation/images`],
     ['GET', `${base}/presentation/images/resolve`],
     ['GET', `${base}/presentation/images/download`],

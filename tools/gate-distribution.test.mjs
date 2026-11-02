@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,8 @@ import {
   createStageFiles,
   digest,
   dependencyObservation,
+  dependencyResources,
+  distributionResourcePlugin,
   json,
   loadInventory,
   stage,
@@ -27,7 +30,7 @@ import {
   distributionAssetGuardPlugin,
   distributionCssPlugin,
 } from './distribution-css.mjs';
-import { build as viteBuild } from 'vite';
+import { build as viteBuild, createServer as viteServer } from 'vite';
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 function fixture(t) {
   const root = mkdtempSync(resolve(tmpdir(), 'xtea-distribution-'));
@@ -65,6 +68,7 @@ function fixture(t) {
     'tools/distribution-zip.mjs',
     'tools/distribution-css.mjs',
     'tools/distribution-css.d.mts',
+    'tools/distribution.d.mts',
   ])
     put(p, '{}');
   const originals = {
@@ -161,6 +165,239 @@ test('checked-in lock, actual license texts, original pins, assets and modificat
     'excluded',
   );
 });
+function resourceFixture(f) {
+  const path = 'node_modules/example/support/map.bcmap';
+  const data = Buffer.from([0, 1, 2, 3]);
+  f.put(path, data);
+  const dependency = f.catalog.dependencies['node_modules/example'];
+  dependency.treeSha256 = treeDigest(resolve(f.root, 'node_modules/example'));
+  const resource = {
+    path,
+    shipPath: 'web/assets/vendor/example/map.bcmap',
+    bytes: data.length,
+    sha256: digest(data),
+    notice: dependency.notices[0].path,
+  };
+  dependency.resources = [resource];
+  return { dependency, resource, data };
+}
+test('pinned PDF.js resource coverage retains all packed maps, standard fonts and separate actual licenses', () => {
+  const { catalog } = loadInventory(checkout);
+  const dependency = catalog.dependencies['node_modules/pdfjs-dist'];
+  const resources = dependencyResources(checkout, catalog).filter(
+    (r) => r.owner === 'node_modules/pdfjs-dist',
+  );
+  assert.equal(resources.filter((r) => r.path.endsWith('.bcmap')).length, 168);
+  assert.equal(resources.filter((r) => /\.(ttf|pfb)$/.test(r.path)).length, 14);
+  assert.equal(resources.length, 185);
+  assert.equal(
+    resources.reduce((sum, r) => sum + r.bytes, 0),
+    1948053,
+  );
+  assert.match(
+    readFileSync(
+      resolve(checkout, dependency.notices.find((n) => n.source.endsWith('cmaps/LICENSE')).path),
+      'utf8',
+    ),
+    /Copyright 1990-2009 Adobe/,
+  );
+  assert.match(
+    readFileSync(
+      resolve(checkout, dependency.notices.find((n) => n.source.endsWith('LICENSE_FOXIT')).path),
+      'utf8',
+    ),
+    /Copyright 2014 PDFium/,
+  );
+  assert.match(
+    readFileSync(
+      resolve(
+        checkout,
+        dependency.notices.find((n) => n.source.endsWith('LICENSE_LIBERATION')).path,
+      ),
+      'utf8',
+    ),
+    /SIL OPEN FONT LICENSE/,
+  );
+});
+async function resourceDevServer(t, root) {
+  const server = await viteServer({
+    configFile: false,
+    root: resolve(root, 'apps/web'),
+    publicDir: false,
+    logLevel: 'silent',
+    plugins: [distributionResourcePlugin(root)],
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null },
+  });
+  t.after(() => server.close());
+  await server.listen();
+  return server.resolvedUrls.local[0];
+}
+// Raw HTTP preserves dot segments/encoding so these are middleware tests, not
+// tests of fetch/URL's client-side path normalization.
+async function rawDevRead(origin, path, method = 'GET') {
+  return new Promise((done, reject) => {
+    const request = httpRequest(origin, { path, method }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () =>
+        done({
+          status: response.statusCode,
+          headers: response.headers,
+          data: Buffer.concat(chunks),
+        }),
+      );
+      response.on('error', reject);
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+test('real Vite dev serves exact pinned CMap/font/notice bytes read-only without SPA fallback', async (t) => {
+  const origin = await resourceDevServer(t, checkout);
+  const resources =
+    loadInventory(checkout).catalog.dependencies['node_modules/pdfjs-dist'].resources;
+  const prefix = '/assets/vendor/pdfjs/4.8.69/';
+  for (const [name, type] of [
+    ['cmaps/UniJIS-UTF16-H.bcmap', 'application/octet-stream'],
+    ['standard_fonts/FoxitSerif.pfb', 'application/octet-stream'],
+    ['standard_fonts/LiberationSans-Regular.ttf', 'font/ttf'],
+    ['cmaps/LICENSE.txt', 'text/plain; charset=utf-8'],
+  ]) {
+    const path = prefix + name;
+    const resource = resources.find((r) => r.shipPath === 'web' + path);
+    const response = await rawDevRead(origin, path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['content-type'], type);
+    assert.equal(response.headers['content-length'], String(resource.bytes));
+    assert.equal(response.headers['x-content-type-options'], 'nosniff');
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.headers.location, undefined);
+    assert.equal(digest(response.data), resource.sha256);
+    const head = await rawDevRead(origin, path, 'HEAD');
+    assert.equal(head.status, 200);
+    assert.equal(head.headers['content-type'], type);
+    assert.equal(head.headers['content-length'], String(resource.bytes));
+    assert.equal(head.data.length, 0);
+  }
+  for (const path of [
+    '/assets/vendor',
+    prefix + 'cmaps/unlisted.bcmap',
+    prefix + 'cmaps/LICENSE', // Upstream source name is not the enumerated ship name.
+    prefix + 'cmaps/../cmaps/UniJIS-UTF16-H.bcmap',
+    prefix + 'cmaps/%2e%2e/cmaps/UniJIS-UTF16-H.bcmap',
+    prefix + 'cmaps/%55niJIS-UTF16-H.bcmap',
+    prefix + 'cmaps//UniJIS-UTF16-H.bcmap',
+    prefix + 'cmaps\\UniJIS-UTF16-H.bcmap',
+    prefix + 'cmaps/UniJIS-UTF16-H.bcmap/extra',
+    '/assets/vendor/../../package-lock.json',
+    '/assets/vendor/pdfjs/4.8.69/build/pdf.mjs',
+  ]) {
+    const response = await rawDevRead(origin, path);
+    assert.equal(response.status, 404, path);
+    assert.equal(response.data.length, 0, path);
+    assert.equal(response.headers.location, undefined, path);
+  }
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+    const response = await rawDevRead(origin, prefix + 'cmaps/UniJIS-UTF16-H.bcmap', method);
+    assert.equal(response.status, 405, method);
+    assert.equal(response.headers.allow, 'GET, HEAD');
+    assert.equal(response.data.length, 0);
+  }
+  // Vite's earlier CORS middleware owns OPTIONS; it returns no resource body.
+  const options = await rawDevRead(origin, prefix + 'cmaps/UniJIS-UTF16-H.bcmap', 'OPTIONS');
+  assert.equal(options.status, 204);
+  assert.equal(options.data.length, 0);
+  const ordinary = await rawDevRead(origin, '/ordinary-spa-route');
+  assert.equal(ordinary.status, 200);
+  assert.match(ordinary.headers['content-type'], /text\/html/);
+});
+test('Vite dev resource bytes remain a verified snapshot, not a filesystem read endpoint', async (t) => {
+  const f = fixture(t);
+  const { resource, data } = resourceFixture(f);
+  f.save();
+  const origin = await resourceDevServer(t, f.root);
+  f.put(resource.path, 'changed after server startup');
+  f.put('node_modules/example/support/secret.bcmap', 'unlisted file');
+  const response = await rawDevRead(origin, '/' + resource.shipPath.slice(4) + '?v=fixture');
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.data, data);
+  assert.equal((await rawDevRead(origin, '/assets/vendor/example/secret.bcmap')).status, 404);
+  assert.throws(
+    () => distributionResourcePlugin(f.root).configureServer({ middlewares: { use: assert.fail } }),
+    /Stale installed package hash/,
+  );
+});
+for (const missing of [false, true])
+  test(`Vite dev refuses ${missing ? 'missing' : 'tampered'} reviewed resources before registering middleware`, (t) => {
+    const f = fixture(t);
+    const { resource } = resourceFixture(f);
+    f.save();
+    if (missing) rmSync(resolve(f.root, resource.path));
+    else f.put(resource.path, 'unreviewed bytes');
+    assert.throws(
+      () =>
+        distributionResourcePlugin(f.root).configureServer({ middlewares: { use: assert.fail } }),
+      /Stale installed package hash/,
+    );
+  });
+for (const [name, mutate, pattern] of [
+  [
+    'source outside its owner',
+    (_f, r) => {
+      r.resource.path = 'tools/subdb.ts';
+    },
+    /Unsafe/,
+  ],
+  [
+    'output outside vendor namespace',
+    (_f, r) => {
+      r.resource.shipPath = 'web/index.html';
+    },
+    /Unsafe/,
+  ],
+  [
+    'duplicate output',
+    (_f, r) => {
+      r.dependency.resources.push({ ...r.resource });
+    },
+    /duplicate/,
+  ],
+  [
+    'notice not owned by the dependency',
+    (_f, r) => {
+      r.resource.notice = 'unknown';
+    },
+    /notice/,
+  ],
+  [
+    'excluded dependency payload',
+    (_f, r) => {
+      r.dependency.classification = 'excluded';
+    },
+    /Unreviewed/,
+  ],
+  [
+    'wrong byte count',
+    (_f, r) => {
+      r.resource.bytes++;
+    },
+    /Stale dependency resource/,
+  ],
+  [
+    'wrong digest',
+    (_f, r) => {
+      r.resource.sha256 = 'unreviewed';
+    },
+    /Stale dependency resource/,
+  ],
+])
+  test(`dependency resource rejects ${name}`, (t) => {
+    const f = fixture(t),
+      resource = resourceFixture(f);
+    mutate(f, resource);
+    assert.throws(() => f.inventory(), pattern);
+  });
 for (const [name, mutate, pattern] of [
   [
     'new unreviewed dependency',
@@ -567,7 +804,7 @@ function cssFixture(f) {
   const emit = async () => {
     f.save();
     const plugin = distributionCssPlugin(f.root);
-    await plugin.generateBundle.call(
+    await plugin.generateBundle.handler.call(
       {
         getModuleInfo(id) {
           return [css, dependencyCss].some((p) => resolve(f.root, p) === id)
@@ -825,7 +1062,11 @@ function realViteFixture(f) {
       root: resolve(f.root, 'apps/web'),
       publicDir: false,
       logLevel: 'silent',
-      plugins: [distributionAssetGuardPlugin(), distributionCssPlugin(f.root)],
+      plugins: [
+        distributionAssetGuardPlugin(),
+        distributionResourcePlugin(f.root),
+        distributionCssPlugin(f.root),
+      ],
       build: {
         outDir: resolve(f.root, 'dist/web'),
         sourcemap: 'hidden',
@@ -872,6 +1113,46 @@ test('real Vite supported CSS url imports retain transitive source provenance', 
   await build();
   const css = classifyBuild(f.root, f.inventory()).records.find((r) => r.path.endsWith('.css'));
   assert.ok(css.contributors.includes('apps/web/src/nested.css'));
+});
+test('real Vite dynamic-import final rewriting retains exact CSS importer hashes', async (t) => {
+  const f = fixture(t);
+  const build = realViteFixture(f);
+  f.put(
+    'apps/web/src/main.js',
+    'import "./main.css"; globalThis.load = () => import("./dynamic.js");',
+  );
+  f.put('apps/web/src/dynamic.js', 'export const value = "lazy";');
+  f.catalog.modifications['apps/web/src/dynamic.js'] = structuredClone(
+    f.catalog.modifications['apps/web/src/main.js'],
+  );
+  await build();
+  const records = classifyBuild(f.root, f.inventory()).records;
+  const metadata = JSON.parse(
+    readFileSync(resolve(f.root, '.scratch/distribution/css-build.json')),
+  );
+  const chunk = metadata.outputs[0].chunks[0].path;
+  assert.ok(records.some((record) => record.path === chunk));
+  const path = 'dist/' + chunk;
+  f.put(path, readFileSync(resolve(f.root, path), 'utf8') + '\n/* changed after build */');
+  assert.throws(() => classifyBuild(f.root, f.inventory()), /Stale CSS importing chunk/);
+});
+test('real Vite copies exact dependency resource bytes, records inputs/notices and rejects missing or changed outputs', async (t) => {
+  const f = fixture(t);
+  const build = realViteFixture(f);
+  const { resource, data } = resourceFixture(f);
+  await build();
+  const inventory = f.inventory();
+  assert.ok(buildInputs(f.root, inventory).some((input) => input.path === resource.path));
+  const classified = classifyBuild(f.root, inventory);
+  const record = classified.records.find((r) => r.path === resource.shipPath);
+  assert.ok(record.contributors.includes(resource.path));
+  const staged = createStageFiles(f.root, inventory, classified);
+  assert.deepEqual(staged.files.get(resource.shipPath), data);
+  assert.ok(staged.files.has('licenses/example.txt'));
+  f.put('dist/' + resource.shipPath, 'changed');
+  assert.throws(() => classifyBuild(f.root, inventory), /Stale shipped dependency resource/);
+  rmSync(resolve(f.root, 'dist', resource.shipPath));
+  assert.throws(() => classifyBuild(f.root, inventory), /Absent shipped dependency resource/);
 });
 test('real Vite direct inline asset imports remain rejected by source-map coverage', async (t) => {
   const f = fixture(t);

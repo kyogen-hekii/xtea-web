@@ -28,7 +28,7 @@ import {
   useExecutionStartGuard,
   useExecutionRecoveryOwner,
 } from './ExecutionReturnContext';
-import { RuntimeHelpContext } from './runtime-controls';
+import { RuntimeHelpContext, runtimeKeyDown } from './runtime-controls';
 import { RuntimeMenuHelp } from './RuntimeMenuHelp';
 import { RuntimeRenderScopeContext, useRuntimeFetch } from './RuntimeRenderScope';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
@@ -584,7 +584,12 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
                 </nav>
               )}
               <div className="runner-layout">
-                <aside className="function-browser">
+                <aside
+                  className="function-browser"
+                  onKeyDown={(event) => {
+                    if (event.key === 'F1') runtimeKeyDown(event, {}, blocked);
+                  }}
+                >
                   <select
                     aria-label="実行メニュー"
                     value={menuId}

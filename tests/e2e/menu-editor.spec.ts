@@ -79,9 +79,25 @@ test('menu editing saves/reloads, keeps a saved draft inactive until apply and r
   await expect(page.locator('.runner-layout .function-browser > button').first()).toContainText(
     'FUNCTION_2',
   );
+  expect(
+    (
+      await page.request.put(`/api/projects/${project.id}/host-access`, {
+        data: {
+          revision: 0,
+          policy: { programs: [], folders: [], destinations: ['https://example.org'] },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await reloadSettled(page);
+  await page.getByLabel('実行メニュー').selectOption({ label: 'Operations updated' });
   await expect(page.getByRole('link', { name: 'Operations updated のヘルプ' })).toHaveAttribute(
     'href',
-    'https://example.org/manual',
+    '#help',
+  );
+  await expect(page.getByRole('link', { name: 'Operations updated のヘルプ' })).not.toHaveAttribute(
+    'target',
+    '_blank',
   );
 });
 

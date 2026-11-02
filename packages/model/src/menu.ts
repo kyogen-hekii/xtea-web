@@ -332,7 +332,7 @@ export function menuOptionEligibility(type: string): string | undefined {
 // Shared Editor/validation wording: syntax alone cannot authorize a project asset.
 // Keep non-HTTP(S) references intact and let the runtime I07 resolver decide delivery.
 export const menuHelpReferenceNotice =
-  'メニューのヘルプURLは安全なhttp(s)形式ではありません。プロジェクト内の相対パスは認可後に資料をダウンロードします。絶対パス・親参照・非http(s) URLは開きません。値は保持されます。';
+  'メニューのヘルプURLは安全なhttp(s)形式ではありません。プロジェクト内の相対パスは認可後に隔離表示または資料をダウンロードします。絶対パス・file: URLは所有者の許可フォルダ内のみ、http(s) URLは許可された接続先のみ開きます。その他の形式や範囲外の親参照は拒否します。値は保持されます。';
 
 export function safeMenuHelpUrl(value: string): string | undefined {
   if (
