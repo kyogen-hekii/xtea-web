@@ -42,6 +42,9 @@ function historyContext(db: DatabaseSync, document: ModelDocument, write = false
   if (write) assertMainWrite(db, document.id, table, 'UserFilterValueTable');
   return {
     user: user.ID,
+    // Legacy control rows and existing sidecars belong to project runtime users.
+    // Owner IDs are in a separate authentication domain, even when text matches.
+    owner: runtimeSession(db).principalRole === 'owner',
     table: referenceTable(db, document, table),
     remote: !!table.attributes.DB,
     definition: table,
@@ -54,7 +57,8 @@ function historyContext(db: DatabaseSync, document: ModelDocument, write = false
 function withHistory<T>(
   db: DatabaseSync,
   read: boolean,
-  action: (history: DatabaseSync) => T,
+  owner: boolean,
+  action: (history: DatabaseSync, table: string) => T,
 ): T | undefined {
   const file = String(
     db
@@ -69,12 +73,33 @@ function withHistory<T>(
     if (!existsSync(path)) return undefined;
   }
   const history = new DatabaseSync(path, { readOnly: read, timeout: 5000 });
+  // Additive storage evolution: never reassign old runtime preferences to owners.
+  const table = owner ? 'owner_filter_values' : 'filter_values';
   try {
+    if (
+      read &&
+      !history
+        .prepare('SELECT 1 FROM sqlite_schema WHERE type = ? AND name = ?')
+        .get('table', table)
+    ) {
+      // A missing role table is valid only beside the other known namespace.
+      // An empty/damaged schema must not masquerade as an empty saved history.
+      const other = owner ? 'filter_values' : 'owner_filter_values';
+      if (
+        !history
+          .prepare('SELECT 1 FROM sqlite_schema WHERE type = ? AND name = ?')
+          .get('table', other)
+      )
+        throw new StorageError('検索履歴の保存形式を確認してください。', 422);
+      return undefined;
+    }
     if (!read)
       history.exec(
-        'CREATE TABLE IF NOT EXISTS filter_values (document TEXT NOT NULL, control_table TEXT NOT NULL, user TEXT NOT NULL, function TEXT NOT NULL, source TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(document,control_table,user,function,source)) STRICT',
+        'CREATE TABLE IF NOT EXISTS ' +
+          table +
+          ' (document TEXT NOT NULL, control_table TEXT NOT NULL, user TEXT NOT NULL, function TEXT NOT NULL, source TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(document,control_table,user,function,source)) STRICT',
       );
-    return action(history);
+    return action(history, table);
   } finally {
     history.close();
   }
@@ -90,29 +115,33 @@ export function getFilterValueMap(
   const values: RecordValues = Object.create(null);
   // Preserve imported content as the initial preference snapshot. Remote CHAR
   // keys use the shared storage-padding adapter; the trusted user.ID and MAIN
-  // sidecar key/identity policy are unchanged.
-  for (const row of db
-    .prepare(
-      'SELECT IDFILTER, TXVALUE FROM ' +
-        context.table +
-        ' WHERE ' +
-        (context.remote ? controlKeyEquals(context.definition, 'IDUSER') : 'IDUSER = ?') +
-        ' AND ' +
-        (context.remote ? controlKeyEquals(context.definition, 'IDFUNCTION') : 'IDFUNCTION = ?'),
-    )
-    .all(context.user, String(functionId)))
-    values[
-      context.remote &&
-      context.definition.fields.find((field) => field.id === 'IDFILTER')?.type.toUpperCase() ===
-        'CHAR'
-        ? unpadChar(String(row.IDFILTER))
-        : String(row.IDFILTER)
-    ] = row.TXVALUE == null ? '' : String(row.TXVALUE).trimEnd();
+  // sidecar key/identity policy are unchanged. Control rows belong to project
+  // runtime users, never to the owner.
+  if (!context.owner)
+    for (const row of db
+      .prepare(
+        'SELECT IDFILTER, TXVALUE FROM ' +
+          context.table +
+          ' WHERE ' +
+          (context.remote ? controlKeyEquals(context.definition, 'IDUSER') : 'IDUSER = ?') +
+          ' AND ' +
+          (context.remote ? controlKeyEquals(context.definition, 'IDFUNCTION') : 'IDFUNCTION = ?'),
+      )
+      .all(context.user, String(functionId)))
+      values[
+        context.remote &&
+        context.definition.fields.find((field) => field.id === 'IDFILTER')?.type.toUpperCase() ===
+          'CHAR'
+          ? unpadChar(String(row.IDFILTER))
+          : String(row.IDFILTER)
+      ] = row.TXVALUE == null ? '' : String(row.TXVALUE).trimEnd();
   if (context.remote) return values; // Do not overlay stale MAIN preferences on snapshot data.
-  withHistory(db, true, (history) => {
+  withHistory(db, true, context.owner, (history, table) => {
     for (const row of history
       .prepare(
-        'SELECT source, value FROM filter_values WHERE document = ? AND control_table = ? AND user = ? AND function = ?',
+        'SELECT source, value FROM ' +
+          table +
+          ' WHERE document = ? AND control_table = ? AND user = ? AND function = ?',
       )
       .all(document.id, context.id, context.user, String(functionId)))
       values[String(row.source)] = String(row.value);
@@ -138,10 +167,12 @@ export function setFilterValue(
     String(value).length > 1000
   )
     throw new StorageError('保存する検索条件の形式を確認してください。', 422);
-  withHistory(db, false, (history) => {
+  withHistory(db, false, context.owner, (history, table) => {
     history
       .prepare(
-        'INSERT INTO filter_values VALUES (?,?,?,?,?,?) ON CONFLICT(document,control_table,user,function,source) DO UPDATE SET value=excluded.value',
+        'INSERT INTO ' +
+          table +
+          ' VALUES (?,?,?,?,?,?) ON CONFLICT(document,control_table,user,function,source) DO UPDATE SET value=excluded.value',
       )
       .run(document.id, context.id, context.user, functionId, source, String(value));
   });

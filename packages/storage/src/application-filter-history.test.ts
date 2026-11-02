@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -109,6 +110,76 @@ test('DB-tagged filter-history control cannot read a local copy or create an aut
     );
     setFilterValue(db, f.document, f.list.id, source, 'allowed');
     expect(getFilterValueMap(db, f.document, f.list.id)[source]).toBe('allowed');
+  } finally {
+    db.close();
+  }
+});
+
+test('owner preferences never adopt equal-ID runtime/imported rows; additive namespaces preserve existing sidecars', () => {
+  const f = setup();
+  const path = join(f.root, f.id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const session = newRuntimeSession(db, f.document, 1);
+  session.user = { ID: 'same' };
+  bindSession(db, session, f.document);
+  const source = f.table.id + '.NOTE';
+  try {
+    db.prepare(
+      'INSERT INTO ' +
+        quoteIdentifier(physicalTable(db, f.document.id, f.history.id)) +
+        ' (IDUSER,IDFUNCTION,IDFILTER,TXVALUE) VALUES (?,?,?,?)',
+    ).run('same', f.list.id, source, 'imported');
+    expect(getFilterValueMap(db, f.document, f.list.id)[source]).toBe('imported');
+    setFilterValue(db, f.document, f.list.id, source, 'runtime');
+    // The pre-owner schema is retained, not converted into owner preferences.
+    const old = new DatabaseSync(path + '.filters');
+    expect(
+      old.prepare("SELECT name FROM sqlite_schema WHERE name='owner_filter_values'").get(),
+    ).toBeUndefined();
+    old.close();
+    session.principalRole = 'owner';
+    expect(getFilterValueMap(db, f.document, f.list.id)).toEqual({});
+    setFilterValue(db, f.document, f.list.id, source, 'owner');
+    expect(getFilterValueMap(db, f.document, f.list.id)[source]).toBe('owner');
+    session.principalRole = 'runtime';
+    expect(getFilterValueMap(db, f.document, f.list.id)[source]).toBe('runtime');
+    session.user = { ID: 'owner-first' };
+    session.principalRole = 'owner';
+    setFilterValue(db, f.document, f.list.id, source, 'other owner');
+    session.principalRole = 'runtime';
+    expect(getFilterValueMap(db, f.document, f.list.id)).toEqual({});
+  } finally {
+    db.close();
+  }
+});
+
+test('owner-first history reads do not create runtime tables, but an unknown schema cannot masquerade as empty history', () => {
+  const f = setup();
+  const path = join(f.root, f.id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const session = newRuntimeSession(db, f.document, 1);
+  session.user = { ID: 'same' };
+  session.principalRole = 'owner';
+  bindSession(db, session, f.document);
+  try {
+    setFilterValue(db, f.document, f.list.id, f.table.id + '.NOTE', 'owner-first');
+    session.principalRole = 'runtime';
+    expect(getFilterValueMap(db, f.document, f.list.id)).toEqual({});
+    const history = new DatabaseSync(path + '.filters', { readOnly: true });
+    try {
+      expect(
+        history.prepare("SELECT name FROM sqlite_schema WHERE name='filter_values'").get(),
+      ).toBeUndefined();
+    } finally {
+      history.close();
+    }
+    const damaged = new DatabaseSync(path + '.filters');
+    try {
+      damaged.exec('ALTER TABLE owner_filter_values RENAME TO unknown_preferences');
+    } finally {
+      damaged.close();
+    }
+    expect(() => getFilterValueMap(db, f.document, f.list.id)).toThrow('検索履歴の保存形式');
   } finally {
     db.close();
   }

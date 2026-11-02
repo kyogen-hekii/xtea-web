@@ -83,7 +83,7 @@ import type { RuntimeUser } from './application-filter-history';
 export type { RuntimeUser } from './application-filter-history';
 /** Host-provided authentication, independent of runtime cookies and request parameters. */
 export type AuthenticatedIdentity =
-  | { role: 'owner' }
+  | { role: 'owner'; user: RuntimeUser }
   | { role: 'runtime'; project: string; user: RuntimeUser; menuGrant?: unknown };
 import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
 import { applicationFromV1 } from './application-v1';
@@ -520,6 +520,7 @@ export class ProjectStore {
     const identity = /^xtea-tab:[0-9a-f-]{36}:(.+)$/i.exec(scoped)?.[1] ?? scoped;
     let user: RuntimeUser | undefined;
     let runtime = false;
+    let principalRole: 'owner' | 'runtime' | undefined;
     let menuGrant: unknown;
     if (authentication && this.authenticatedIdentities.size) {
       const matches = [...this.authenticatedIdentities].flatMap((resolve) => {
@@ -528,13 +529,14 @@ export class ProjectStore {
       });
       if (matches.length !== 1) throw new StorageError('認証セッションが終了しました。', 401);
       const authenticated = matches[0]!;
+      principalRole = authenticated.role;
       if (authenticated.role === 'runtime') {
         if (authenticated.project !== project)
           throw new StorageError('プロジェクトが見つかりません。', 404);
         user = authenticated.user;
         runtime = true;
         menuGrant = authenticated.menuGrant;
-      } else user = this.resolveUser?.(project, identity);
+      } else user = authenticated.user;
     } else user = this.resolveUser?.(project, identity);
     if (
       user &&
@@ -557,7 +559,7 @@ export class ProjectStore {
         }
       : undefined;
     if (runtime && !sanitized) throw new StorageError('認証済み利用者を確認してください。', 401);
-    return { user: sanitized, runtime, menuGrant };
+    return { user: sanitized, runtime, menuGrant, principalRole };
   }
   private authenticatedUser(project: string, client: string) {
     return this.authenticatedContext(project, client).user;
@@ -1047,7 +1049,8 @@ export class ProjectStore {
         const reusable =
           previous?.document === active.document.id &&
           previous.revision === active.revision &&
-          isDeepStrictEqual(previous.user, user);
+          isDeepStrictEqual(previous.user, user) &&
+          previous.principalRole === identity.principalRole;
         if (!previous && this.sessions.size >= 1000)
           throw new StorageError(
             '実行セッション数の上限です。不要なセッションを終了してください。',
@@ -1057,6 +1060,7 @@ export class ProjectStore {
           ? structuredClone(previous)
           : newRuntimeSession(db, active.document, active.revision);
         session.user = user;
+        session.principalRole = identity.principalRole;
         bindSession(db, session, active.document, preparation);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         if (!reusable) evaluateLoginScript(db, active.document);

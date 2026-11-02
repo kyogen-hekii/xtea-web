@@ -268,7 +268,8 @@ export function createApp(
   store.registerAuthenticatedIdentity((key) => {
     const runtime = runtimeSessions.identityBySessionKey(key);
     if (runtime) return { role: 'runtime', ...runtime };
-    if (ownerSessions.resolveSessionKey(key)) return { role: 'owner' };
+    const owner = ownerSessions.resolveSessionKey(key);
+    if (owner) return { role: 'owner', user: { ID: owner.id } };
     return undefined;
   });
   // Frame delegation is host-managed; a client-supplied parent is never authority.

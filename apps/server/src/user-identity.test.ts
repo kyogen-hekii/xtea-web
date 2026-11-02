@@ -7,12 +7,11 @@ import { ProjectStore } from '@xtea/storage';
 import { runtimePreloadFixture } from '../../../tests/fixtures/runtime-preload';
 import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
-test('an HTTP runtime cookie, tab, headers and invocation parameters do not supply a user identity', async () => {
+test('the authenticated owner supplies script identity, not runtime cookies, headers or invocation parameters', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-user-api-'));
   try {
-    // The endpoint is owner-protected, but authenticated user attributes are
-    // still not injected into runtime scripts (that work remains in CP2).
-    const store = new ProjectStore(root);
+    // Login through the real owner guard; caller-controlled values are only selectors.
+    const store = new ProjectStore(root, () => ({ ID: 'forged-host-adapter' }));
     const app = createApp(store, ['http://localhost']);
     const f = runtimePreloadFixture();
     f.root.scripts[0]!.text = "instance.returnMap.put('USER', session.getUserID());";
@@ -42,9 +41,8 @@ test('an HTTP runtime cookie, tab, headers and invocation parameters do not supp
     });
     expect(response.status).toBe(200);
     const execution = await response.json();
-    expect(execution.status).toBe('failed');
-    expect(execution.error).toContain('選択・認証');
-    expect(execution.result?.USER).toBeUndefined();
+    expect(execution.status, execution.error).toBe('completed');
+    expect(execution.result?.USER).toBe('test-owner');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

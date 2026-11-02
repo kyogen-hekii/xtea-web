@@ -20,6 +20,8 @@ export type RuntimeSession = {
   attributes: RecordValues;
   /** Never populated from a runtime cookie or invocation parameters. */
   user?: RuntimeUser;
+  /** Host-authenticated role; separates owner preferences from equal runtime IDs. */
+  principalRole?: 'owner' | 'runtime';
   offDates: string[];
   calendarConfigured: boolean;
 };
