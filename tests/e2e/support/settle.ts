@@ -6,7 +6,11 @@ async function poll(page: Page, requireApp: boolean) {
       const state = window as typeof window & {
         __xteaSettle?: { token: number; idle: number };
       };
-      const pending = document.documentElement.dataset.xteaPending;
+      // During a navigation, such as an app-initiated reload after an import, the
+      // document can briefly have no root element: keep polling instead of throwing.
+      const root = document.documentElement;
+      if (!root) return false;
+      const pending = root.dataset.xteaPending;
       if (pending === undefined && !requireApp) return true;
       const previous = state.__xteaSettle?.token === token ? state.__xteaSettle.idle : 0;
       state.__xteaSettle = { token, idle: pending === '0' ? previous + 1 : 0 };
