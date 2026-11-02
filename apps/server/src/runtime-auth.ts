@@ -895,6 +895,8 @@ export class RuntimeSessions {
   private recoveryError?: RuntimeHostError;
   private hostMonitor?: NodeJS.Timeout;
   private runtimeReady = false;
+  /** A later close call cannot erase an earlier unproven drain. */
+  private stopUnproven = false;
   private blocked?: {
     predecessor: HostPredecessor;
     usable: boolean;
@@ -1255,27 +1257,51 @@ export class RuntimeSessions {
       this.attesting = false;
     }
   }
-  /** Call only after HTTP requests and owned executions have drained. */
-  closeRecovery() {
-    if (this.runtimeReady && this.hostIsUsable()) {
-      try {
-        this.host!.writeRecord({
+  /** Same-inode lock succession is itself P1 proof. An unproven drain must
+   * therefore durably block that proof BEFORE releasing the lock, not merely
+   * omit a stopped record. If persistence fails, retain the lock for this host. */
+  closeRecovery(drained = true) {
+    this.stopUnproven ||= !drained;
+    let release = true;
+    try {
+      if (this.stopUnproven && this.host) {
+        release = false;
+        this.host.writeRecord({
           generation: this.recoveryInstance,
           processId: process.pid,
           startedAt: this.recoveryStartedAt,
-          state: 'stopped',
-          ...(this.previousGeneration ? { previousGeneration: this.previousGeneration } : {}),
+          state: 'blocked',
+          predecessor: {
+            generation: this.recoveryInstance,
+            processId: process.pid,
+            startedAt: this.recoveryStartedAt,
+          },
         });
-      } catch {
-        /* A later holder must establish proof or require attestation. */
+        release = true;
+      } else if (this.runtimeReady && this.hostIsUsable()) {
+        try {
+          this.host!.writeRecord({
+            generation: this.recoveryInstance,
+            processId: process.pid,
+            startedAt: this.recoveryStartedAt,
+            state: 'stopped',
+            ...(this.previousGeneration ? { previousGeneration: this.previousGeneration } : {}),
+          });
+        } catch {
+          // This branch already has a successful drain. Ordinary same-inode
+          // succession remains valid even if its redundant stopped write fails.
+        }
+      }
+    } finally {
+      this.runtimeReady = false;
+      this.recoveryAbort.abort();
+      if (this.hostMonitor) clearInterval(this.hostMonitor);
+      this.hostMonitor = undefined;
+      if (release) {
+        this.host?.close();
+        this.host = undefined;
       }
     }
-    this.runtimeReady = false;
-    this.recoveryAbort.abort();
-    if (this.hostMonitor) clearInterval(this.hostMonitor);
-    this.hostMonitor = undefined;
-    this.host?.close();
-    this.host = undefined;
   }
   /** Check the actual path identity; an unlinked POSIX inode may still be
    * locked, so loss revokes every runtime session and never self-recovers. */

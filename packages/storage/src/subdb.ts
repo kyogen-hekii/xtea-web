@@ -27,6 +27,7 @@ import {
 import { pathToFileURL } from 'node:url';
 import {
   copySQLiteSnapshotSync,
+  closeDatabase,
   retainSQLitePending,
   sweepRetainedSQLitePending,
   SQLiteHelperExitUnconfirmed,
@@ -286,8 +287,7 @@ export function unbindSubDb(
     db.exec('COMMIT');
     return !!binding;
   } finally {
-    if (db.isTransaction) db.exec('ROLLBACK');
-    db.close();
+    closeDatabase(db);
   }
 }
 

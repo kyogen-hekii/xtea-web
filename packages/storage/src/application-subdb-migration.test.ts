@@ -651,7 +651,11 @@ test('main XF310 reads remote reference membership, rejects stale bindings and s
   replacement.exec(`UPDATE "${f.lookup.id}" SET TITLE='Remote two'`);
   replacement.close();
   store.bindSubDb(id, 'READ', source, f.document.id);
-  expect(() => store.writeApplicationAggregate(id, aggregate.id, input)).toThrow(/READ/);
+  // A successful rebind in this store retires the retained frame (I05 C9), so the
+  // stale save is refused as a closed screen. A rebind from a separate CLI store,
+  // which cannot close server frames, is refused by the binding check instead
+  // (connection-lifecycle.test.ts).
+  expect(() => store.writeApplicationAggregate(id, aggregate.id, input)).toThrow(/読み直して/);
   const refreshed = store.applicationAggregate(id, aggregate.id, { ID: 'H' });
   expect(refreshed.rows[0]!.values['names.TITLE']).toBe('Remote two');
   expect(

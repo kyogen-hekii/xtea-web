@@ -2,6 +2,7 @@ import { createServer } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vite-plus/test';
@@ -9,6 +10,7 @@ import { ProjectStore } from '@xtea/storage';
 import { concurrencyRecoveryFixture } from '../../../tests/fixtures/concurrency-recovery';
 import { loginServerOwner, testHttpClient } from '../../../tests/fixtures/owner-auth';
 import { startServer } from './start';
+import { RuntimeHostLock, RuntimeSessions, runtimeHostStorage } from './runtime-auth';
 
 test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shutdown admission closes', async () => {
   const listener = createServer();
@@ -100,6 +102,56 @@ test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shu
     }
   } finally {
     client.close();
+    await server.close();
+    vi.unstubAllEnvs();
+  }
+});
+
+test('I05 C3: failed connection drain still closes HTTP/recovery handles without recording a stopped proof', async () => {
+  const listener = createServer();
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const address = listener.address();
+  if (!address || typeof address === 'string') throw Error('No test port');
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
+  const root = mkdtempSync(join(tmpdir(), 'xtea-i05-shutdown-'));
+  const projects = join(root, 'projects');
+  vi.stubEnv('XTEA_PORT', String(address.port));
+  vi.stubEnv('XTEA_DATA_DIR', projects);
+  const original = ProjectStore.prototype.closeExecutions;
+  const drain = vi
+    .spyOn(ProjectStore.prototype, 'closeExecutions')
+    .mockImplementation(async function (this: ProjectStore) {
+      await original.call(this);
+      throw Error('injected connection disposal failure');
+    });
+  const recovery = vi.spyOn(RuntimeSessions.prototype, 'closeRecovery');
+  const preparation = vi.spyOn(RuntimeSessions.prototype, 'prepareRecoveryAtStartup');
+  const server = startServer({ development: true });
+  try {
+    await server.ready;
+    await preparation.mock.results[0]!.value;
+    const holder = preparation.mock.contexts[0] as RuntimeSessions;
+    const lock = Reflect.get(holder, 'host') as RuntimeHostLock;
+    expect(lock.readRecord()?.state).toBe('admitting');
+    await expect(server.close()).rejects.toThrow('Server connection disposal failed');
+    expect(server.server.listening).toBe(false);
+    expect(recovery).toHaveBeenCalledWith(false);
+    const reader = new DatabaseSync(runtimeHostStorage.lockPath(projects), {
+      readOnly: true,
+      timeout: 0,
+    });
+    try {
+      const record = JSON.parse(
+        String(reader.prepare('SELECT payload FROM host_record WHERE singleton=1').get()!.payload),
+      );
+      expect(record.state).toBe('blocked');
+    } finally {
+      reader.close();
+    }
+  } finally {
+    drain.mockRestore();
+    recovery.mockRestore();
+    preparation.mockRestore();
     await server.close();
     vi.unstubAllEnvs();
   }

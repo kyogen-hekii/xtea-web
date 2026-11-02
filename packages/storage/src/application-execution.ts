@@ -77,7 +77,7 @@ import {
   applicationFieldOptions,
   validateAggregateAdditionDraft,
 } from './application-runtime';
-import { bindTransactionGuard, endTransaction } from './sqlite';
+import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
@@ -167,6 +167,30 @@ export class ScriptExecution {
   }
   private stateSequence = 0;
   private stopped = false;
+  private cleanupFailure?: Error;
+  /** Whole-transaction loss is fatal to every frame sharing this connection. */
+  private transactionFailure?: Error;
+  private assertTransactionOwner() {
+    if (this.transactionFailure) throw this.transactionFailure;
+  }
+  private loseTransaction(cause?: unknown) {
+    this.transactionFailure ??= new Error(
+      '取引が失われたため処理を終了しました。' + (cause instanceof Error ? cause.message : ''),
+      { cause },
+    );
+    // Guest code can catch a COMMIT exception. Retire SQL immediately so a
+    // subsequent operator cannot autocommit outside the lost frame stack.
+    try {
+      closeDatabase(this.db);
+    } catch (error) {
+      this.cleanupFailure = new AggregateError([error], 'Lost transaction disposal failed.');
+    }
+    return this.transactionFailure;
+  }
+  /** Host-only drain evidence; terminal UI state alone is not disposal proof. */
+  get disposalFailure() {
+    return this.cleanupFailure;
+  }
   private cancelWaiters = new Set<(error: Error) => void>();
   private outputAbort = new AbortController();
   /** Do not retain a transaction while an asynchronous output adapter is stalled. */
@@ -261,6 +285,8 @@ export class ScriptExecution {
   }
 
   private boundary(): Boundary {
+    this.assertTransactionOwner();
+    if (!this.db.isOpen || !this.db.isTransaction) throw this.loseTransaction();
     const boundary = {
       name: 'frame_' + randomUUID().replaceAll('-', ''),
       session: structuredClone(this.session),
@@ -276,20 +302,26 @@ export class ScriptExecution {
   private endBoundary(boundary: Boundary, rollback = false) {
     if (!boundary.active) return;
     if (this.boundaries.at(-1) !== boundary) throw new Error('取引の復帰順序が不正です。');
-    this.db.exec(
-      (rollback ? 'ROLLBACK TO ' + boundary.name + '; ' : '') + 'RELEASE ' + boundary.name,
-    );
+    // Skipping a lost savepoint alone would leave a reusable parent whose next
+    // SAVEPOINT/RELEASE could become an implicit COMMIT. Retire the whole owner.
+    if (!this.db.isOpen || !this.db.isTransaction) this.loseTransaction();
+    if (!rollback) this.assertTransactionOwner();
+    if (!this.transactionFailure)
+      this.db.exec(
+        (rollback ? 'ROLLBACK TO ' + boundary.name + '; ' : '') + 'RELEASE ' + boundary.name,
+      );
     boundary.active = false;
     this.boundaries.pop();
     if (rollback) {
       for (const id of this.outputs.keys()) if (!boundary.outputs.has(id)) this.outputs.delete(id);
-      recoverNumbering(this.db);
+      if (!this.transactionFailure) recoverNumbering(this.db);
       Object.assign(this.session, structuredClone(boundary.session));
       this.dirty = boundary.dirty;
     }
   }
 
   private rebaseBoundaries(checkpoint = true) {
+    this.assertTransactionOwner();
     for (const boundary of this.boundaries) {
       if (checkpoint) {
         boundary.session = structuredClone(this.session);
@@ -301,6 +333,7 @@ export class ScriptExecution {
   }
 
   private rollback() {
+    this.assertTransactionOwner();
     if (TableEvaluators.inOperation(this.db))
       throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
     if (this.previewDepth) throw new Error('入力確認中は共有取引を取り消せません。');
@@ -1504,6 +1537,7 @@ export class ScriptExecution {
   }
 
   private async dialog(dialog: ScriptDialog, preserveSelection = false) {
+    this.assertTransactionOwner();
     this.authorize?.('presentation');
     if (!preserveSelection) {
       this.offered.clear();
@@ -1795,6 +1829,7 @@ export class ScriptExecution {
   }
   private guard() {
     if (this.stopped) throw new Error('処理を中止しました。');
+    this.assertTransactionOwner();
     this.authorize?.('dispatch');
     const limit = this.state.console?.schedule ? (this.timerLimits.operations ?? 10000) : 10000;
     if (++this.operations > limit) throw new Error('処理のAPI呼出回数が上限を超えました。');
@@ -1814,6 +1849,7 @@ export class ScriptExecution {
     });
   }
   private commit() {
+    this.assertTransactionOwner();
     if (TableEvaluators.inOperation(this.db))
       throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
     if (this.previewDepth) throw new Error('入力確認中は変更を確定できません。');
@@ -1822,7 +1858,12 @@ export class ScriptExecution {
     // No synchronous commit may cross an account/grant revocation observed by
     // the trusted host; a thrown check unwinds through the normal rollback.
     this.authorize?.('commit');
-    endTransaction(this.db, true);
+    try {
+      endTransaction(this.db, true);
+    } catch (error) {
+      if (!this.db.isOpen || !this.db.isTransaction) throw this.loseTransaction(error);
+      throw error;
+    }
     this.dirty = false;
     this.state = { ...this.state, sequence: ++this.stateSequence, commits: this.state.commits + 1 };
     this.checkpoint = structuredClone(this.session);
@@ -3605,9 +3646,10 @@ export class ScriptExecution {
     } catch (error) {
       let failure = error;
       try {
-        if (this.db.isTransaction) endTransaction(this.db, false);
+        endTransaction(this.db, false);
       } catch (recoveryError) {
         failure = recoveryError;
+        this.cleanupFailure = new AggregateError([recoveryError], 'Execution rollback failed.');
       }
       if (this.state.console) {
         const schedule = this.state.console.schedule;
@@ -3632,10 +3674,35 @@ export class ScriptExecution {
     } finally {
       clearTimeout(this.timer);
       if (this.outputs.size) setTimeout(() => this.outputs.clear(), 600000).unref();
-      this.selectionRules?.close();
-      if (!this.keepDatabaseOpen) this.db.close();
-      this.finish();
-      this.emit();
+      const cleanupErrors: unknown[] = [];
+      try {
+        this.selectionRules?.close();
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      try {
+        if (!this.keepDatabaseOpen) closeDatabase(this.db);
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      if (cleanupErrors.length) {
+        this.cleanupFailure = new AggregateError(cleanupErrors, 'Execution disposal failed.');
+        this.outputs.clear();
+        this.state = {
+          ...this.state,
+          status: this.stopped ? 'cancelled' : 'failed',
+          pending: undefined,
+          outputs: undefined,
+          error: [this.state.error, ...cleanupErrors.map(String)].filter(Boolean).join('; '),
+        };
+      }
+      // Cleanup failure must not strand a start/reply/cancel waiter or retain the
+      // project admission lock. A terminal state always reaches its owner.
+      try {
+        this.finish();
+      } finally {
+        this.emit();
+      }
     }
   }
 

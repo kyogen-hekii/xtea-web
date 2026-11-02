@@ -266,9 +266,19 @@ export class AggregateRowAddition {
     this.syncHeader();
     return { ...this.stateWithoutChild(), headerOffer: structuredClone(this.frame.offer.header) };
   }
-  close() {
-    if (this.busy()) void this.call!.execution.cancel().finally(() => this.frame.close());
-    else this.frame.close();
+  private closing?: Promise<void>;
+  close(): Promise<void> | undefined {
+    if (this.closing) return this.closing;
+    if (this.busy()) {
+      this.closing = this.call!.execution.cancel()
+        .then(() => {
+          const failure = this.call!.execution.disposalFailure;
+          if (failure) throw failure;
+        })
+        .finally(() => this.frame.close());
+      return this.closing;
+    }
+    this.frame.close();
   }
 }
 const owners = new WeakMap<AggregateFrame, AggregateRowAddition>();

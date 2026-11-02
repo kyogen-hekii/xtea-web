@@ -98,7 +98,7 @@ import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-r
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
 import { ruleReferencePhases } from '@xtea/model';
 import { StorageError } from './errors';
-import { transaction } from './sqlite';
+import { closeDatabase, transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
@@ -4334,6 +4334,7 @@ export function applicationAggregate(db: DatabaseSync, functionId: string, key: 
   });
 }
 export class AggregateFrame {
+  private rulesClosed = false;
   readonly rules: RuleExecution;
   readonly snapshot: AppAggregate;
   /** Immutable DB snapshot, trusted user input and current guest values are separate. */
@@ -4973,8 +4974,14 @@ export class AggregateFrame {
   }
   close() {
     this.finishRowPreview();
-    this.rules.close();
-    this.db.close();
+    try {
+      if (!this.rulesClosed) {
+        this.rulesClosed = true;
+        this.rules.close();
+      }
+    } finally {
+      closeDatabase(this.db);
+    }
   }
   async writeAsync(input: AggregateWrite, checkOnly = false) {
     if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');

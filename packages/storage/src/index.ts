@@ -75,7 +75,7 @@ import {
   writeApplicationRecord,
   referenceOptions,
 } from './application-runtime';
-import { bindTransactionGuard, openDatabase, transaction } from './sqlite';
+import { bindTransactionGuard, closeDatabase, openDatabase, transaction } from './sqlite';
 import { bindSubDb, unbindSubDb, subDbBindings, checkSubDbFile, subDbPath } from './subdb';
 import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { StorageError } from './errors';
@@ -260,8 +260,7 @@ export class ProjectStore {
           }),
         );
     } finally {
-      if (db.isTransaction) db.exec('ROLLBACK');
-      db.close();
+      closeDatabase(db);
     }
   }
   /** Resolve bind and unbind against the same consistent draft, not bound-row count. */
@@ -289,18 +288,32 @@ export class ProjectStore {
         );
       return { document: definitions[0]!, revision: state.revision };
     } finally {
-      if (db.isTransaction) db.exec('ROLLBACK');
-      db.close();
+      closeDatabase(db);
     }
   }
   /** Local-only operations; deliberately not exposed by an HTTP mutation route. */
   bindSubDb(id: string, subId: string, source: string, document?: string) {
+    this.assertBindingIdle(id);
     const target = this.subDbTarget(id, subId, document);
-    return bindSubDb(this.directory(id), target.document, subId, source, target.revision);
+    const binding = bindSubDb(this.directory(id), target.document, subId, source, target.revision);
+    this.closeAggregateFrames(id);
+    this.invalidateListingCache(id);
+    return binding;
   }
   unbindSubDb(id: string, subId: string, document?: string) {
+    this.assertBindingIdle(id);
     const target = this.subDbTarget(id, subId, document);
-    return unbindSubDb(this.directory(id), subId, target.document, target.revision);
+    const removed = unbindSubDb(this.directory(id), subId, target.document, target.revision);
+    if (removed) {
+      this.closeAggregateFrames(id);
+      this.invalidateListingCache(id);
+    }
+    return removed;
+  }
+  private assertBindingIdle(id: string) {
+    this.assertAcceptingWork();
+    if (this.runningProjects.has(id))
+      throw new StorageError('実行中の処理を終了してからサブDBの接続先を変更してください。', 409);
   }
 
   private readonly sessions = new Map<string, RuntimeSession>();
@@ -383,8 +396,7 @@ export class ProjectStore {
       const active = activeApplication(db);
       return { revision: active.revision, document: structuredClone(active.document) };
     } finally {
-      if (db.isTransaction) db.exec('ROLLBACK');
-      db.close();
+      closeDatabase(db);
     }
   }
   /** Server-internal preparation for a freshly authenticated scope. This method
@@ -411,8 +423,7 @@ export class ProjectStore {
         preload: structuredClone(preparation.summary),
       };
     } finally {
-      if (db.isTransaction) db.exec('ROLLBACK');
-      db.close();
+      closeDatabase(db);
     }
   }
   /** Only explicit direct XF100 reads (refresh nonce) retain the all-row snapshot for paging. */
@@ -445,12 +456,119 @@ export class ProjectStore {
       Object.entries(key).sort(([a], [b]) => a.localeCompare(b)),
     ]);
   }
+  private readonly aggregateExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly aggregateClosures = new Map<Promise<void>, { client: string }>();
+  /** Sticky shutdown proof, not an admission barrier or public replay history.
+   * Retired owners cannot resume; unrelated owners must remain usable. Keep only
+   * bounded text samples, not Error/cause graphs or an ever-growing owner set. */
+  private readonly disposalFailures = {
+    count: 0,
+    recent: [] as { owner: string; message: string }[],
+  };
+  private recordDisposalFailure(owner: string, error: unknown) {
+    this.disposalFailures.count = Math.min(
+      Number.MAX_SAFE_INTEGER,
+      this.disposalFailures.count + 1,
+    );
+    this.disposalFailures.recent.push({
+      owner,
+      message: (error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : 'Unknown disposal failure.'
+      ).slice(0, 1024),
+    });
+    if (this.disposalFailures.recent.length > 32) this.disposalFailures.recent.shift();
+  }
+  private forgetAggregateFrame(key: string) {
+    clearTimeout(this.aggregateExpiryTimers.get(key));
+    this.aggregateExpiryTimers.delete(key);
+    this.aggregateFrames.delete(key);
+  }
+  private retireAggregateFrame(key: string) {
+    const entry = this.aggregateFrames.get(key);
+    if (!entry) return;
+    this.forgetAggregateFrame(key);
+    let work: Promise<void> | undefined;
+    try {
+      work = aggregateRowAddition(entry.frame).close();
+    } catch (error) {
+      this.recordDisposalFailure('aggregate:' + entry.frameId, error);
+      throw error;
+    }
+    if (work) {
+      this.aggregateClosures.set(work, { client: entry.client });
+      void work.then(
+        () => this.aggregateClosures.delete(work),
+        (error) => {
+          this.aggregateClosures.delete(work);
+          this.recordDisposalFailure('aggregate:' + entry.frameId, error);
+        },
+      );
+    }
+    return work;
+  }
+  private scheduleAggregateExpiry(key: string) {
+    clearTimeout(this.aggregateExpiryTimers.get(key));
+    const entry = this.aggregateFrames.get(key)!;
+    this.aggregateExpiryTimers.set(
+      key,
+      setTimeout(
+        () => {
+          try {
+            this.retireAggregateFrame(key);
+          } catch {
+            // retireAggregateFrame already recorded the failure. Contain the
+            // background exception without counting the same owner twice.
+          }
+        },
+        Math.max(1, entry.expires - Date.now()),
+      ).unref(),
+    );
+  }
   private closeAggregateFrames(id: string, client?: string) {
+    const errors: unknown[] = [];
     for (const [key, entry] of this.aggregateFrames)
       if (entry.project === id && (!client || entry.client === client)) {
-        aggregateRowAddition(entry.frame).close();
-        this.aggregateFrames.delete(key);
+        try {
+          this.retireAggregateFrame(key);
+        } catch (error) {
+          errors.push(error);
+        }
       }
+    if (errors.length) throw new AggregateError(errors, 'Aggregate disposal failed.');
+  }
+  private async drainOwners(
+    executions: ScriptExecution[],
+    aggregateKeys: string[],
+    message: string,
+    scope: 'shutdown' | { clientPrefix: string },
+  ) {
+    const results = await Promise.allSettled([
+      ...executions.map(async (execution) => {
+        await execution.cancel(message);
+        // finishExecution records the failure once, before history can vanish.
+        if (execution.disposalFailure) throw execution.disposalFailure;
+      }),
+      ...aggregateKeys.map(async (key) => this.retireAggregateFrame(key)),
+      ...[...this.aggregateClosures]
+        .filter(([, owner]) => scope === 'shutdown' || owner.client.startsWith(scope.clientPrefix))
+        .map(([work]) => work),
+    ]);
+    const errors = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (scope === 'shutdown' && this.disposalFailures.count)
+      errors.push(
+        new AggregateError(
+          this.disposalFailures.recent.map(
+            ({ owner, message }) => new Error(owner + ': ' + message),
+          ),
+          `${this.disposalFailures.count} owner disposal failures recorded; samples limited to 32.`,
+        ),
+      );
+    if (errors.length) throw new AggregateError(errors, 'Runtime connection disposal failed.');
   }
   private readonly runningProjects = new Set<string>();
   private shuttingDown = false;
@@ -919,14 +1037,14 @@ export class ProjectStore {
       initial = applicationFromLegacy(bundle, trees);
     }
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
-    if (project.template !== 'legacy')
-      initial = applicationFromV1(db, this.definition(id), project);
-    // Restored unsaved/design-only projects retain the original initial document identities.
-    if (existsSync(join(this.directory(id), 'initial.json')))
-      initial = applicationSchema.parse(
-        JSON.parse(readFileSync(join(this.directory(id), 'initial.json'), 'utf8')),
-      );
     try {
+      if (project.template !== 'legacy')
+        initial = applicationFromV1(db, this.definition(id), project);
+      // Restored unsaved/design-only projects retain the original initial document identities.
+      if (existsSync(join(this.directory(id), 'initial.json')))
+        initial = applicationSchema.parse(
+          JSON.parse(readFileSync(join(this.directory(id), 'initial.json'), 'utf8')),
+        );
       // Complete additive platform initialization before issuing application
       // snapshots. Later asset/preview reads must not invalidate an inspected
       // plan by creating their own schema; actual asset writes still do.
@@ -936,7 +1054,7 @@ export class ProjectStore {
       }
       return action(db, initial);
     } finally {
-      db.close();
+      closeDatabase(db);
     }
   }
 
@@ -955,8 +1073,7 @@ export class ProjectStore {
         db.exec('COMMIT');
         return allowed;
       } finally {
-        if (db.isTransaction) db.exec('ROLLBACK');
-        db.close();
+        closeDatabase(db);
       }
     } catch {
       return false;
@@ -1227,45 +1344,46 @@ export class ProjectStore {
     }
     this.runningProjects.add(id);
     let observer: ExecutionFrameObserver | undefined;
-    const execution = new ScriptExecution(
-      db,
-      active.document,
-      session,
-      functionId,
-      input.parameters,
-      (state) => {
-        // A detached XF310 wait permits runtime requests. Cancel/failure must not
-        // publish an obsolete session over attributes another request committed.
-        if (!isDeepStrictEqual(structuredClone(this.sessions.get(sessionKey)), publishedBaseline))
-          return;
-        this.sessions.set(sessionKey, state);
-        publishedBaseline = structuredClone(state);
-        this.invalidateListingCache(id);
-      },
-      () => {
-        this.runningProjects.delete(id);
-        this.finishExecution(execution.state.id);
-      },
-      this.checkLists.get(sessionKey)!.dialog,
-      () => this.sessions.get(sessionKey),
-      (state) => {
-        publishedBaseline = structuredClone(state);
-      },
-      false,
-      this.reportAdapters,
-      preparation,
-      this.timerClock,
-      this.timerLeaseMs,
-      this.timerLimits,
-      authorize,
-      authorize
-        ? {
-            enter: (frame) => observer?.enter(frame),
-            leave: (frame) => observer?.leave(frame),
-          }
-        : undefined,
-    );
+    let execution!: ScriptExecution;
     try {
+      execution = new ScriptExecution(
+        db,
+        active.document,
+        session,
+        functionId,
+        input.parameters,
+        (state) => {
+          // A detached XF310 wait permits runtime requests. Cancel/failure must not
+          // publish an obsolete session over attributes another request committed.
+          if (!isDeepStrictEqual(structuredClone(this.sessions.get(sessionKey)), publishedBaseline))
+            return;
+          this.sessions.set(sessionKey, state);
+          publishedBaseline = structuredClone(state);
+          this.invalidateListingCache(id);
+        },
+        () => {
+          this.runningProjects.delete(id);
+          this.finishExecution(execution.state.id);
+        },
+        this.checkLists.get(sessionKey)!.dialog,
+        () => this.sessions.get(sessionKey),
+        (state) => {
+          publishedBaseline = structuredClone(state);
+        },
+        false,
+        this.reportAdapters,
+        preparation,
+        this.timerClock,
+        this.timerLeaseMs,
+        this.timerLimits,
+        authorize,
+        authorize
+          ? {
+              enter: (frame) => observer?.enter(frame),
+              leave: (frame) => observer?.leave(frame),
+            }
+          : undefined,
+      );
       observer = this.executionFrameObserver(
         { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },
         !!authorize,
@@ -1286,15 +1404,37 @@ export class ProjectStore {
       });
       return execution.start();
     } catch (error) {
-      this.executions.delete(execution.state.id);
+      if (execution) this.executions.delete(execution.state.id);
       this.runningProjects.delete(id);
-      if (db.isOpen) db.close();
+      closeDatabase(db);
       throw error;
     }
   }
   private finishExecution(executionId: string) {
     const entry = this.executions.get(executionId);
     if (!entry) return;
+    if (entry.execution.disposalFailure) {
+      this.recordDisposalFailure('execution:' + executionId, entry.execution.disposalFailure);
+      // A borrowed child and its retained parent share the same SQL owner. Do
+      // not let the parent reuse a connection whose child failed to dispose.
+      const owner = entry.execution.state.aggregateOwner;
+      if (owner) {
+        const key = this.aggregateFrameKey(
+          entry.project,
+          entry.client,
+          owner.functionId,
+          owner.key,
+        );
+        const parent = this.aggregateFrames.get(key);
+        if (parent && aggregateRowAddition(parent.frame).ownsExecution(entry.execution)) {
+          try {
+            this.retireAggregateFrame(key);
+          } catch {
+            // Recorded by retirement; never strand the terminal child's waiter.
+          }
+        }
+      }
+    }
     entry.finishedAt = Date.now();
     // Reclaim replay graphs/VM state even if no subsequent request arrives.
     setTimeout(() => this.executions.delete(executionId), 600001).unref();
@@ -1452,47 +1592,47 @@ export class ProjectStore {
     // Install the barrier before the first await, including for already-admitted
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
-    if (this.revokedAuthSessions.size > 50000) throw new Error('Revoked session limit reached.');
+    const limitReached = this.revokedAuthSessions.size > 50000;
     const prefix = `xtea-auth:${sessionKey}:`;
     const owned = [...this.executions.entries()].filter(([, entry]) =>
       entry.client.startsWith(prefix),
     );
     const projects = new Set(owned.map(([, entry]) => entry.project));
-    await Promise.all(
-      owned
-        .filter(([, entry]) => !entry.finishedAt)
-        .map(([, entry]) =>
-          entry.execution.cancel('認証セッションが終了したため処理を中止しました。'),
-        ),
-    );
-    for (const [id] of owned) this.executions.delete(id);
-    for (const [key, entry] of this.aggregateFrames)
-      if (entry.client.startsWith(prefix)) {
-        projects.add(entry.project);
-        entry.frame.close();
-        this.aggregateFrames.delete(key);
-      }
-    for (const key of this.sessions.keys())
-      if (key.startsWith(prefix)) {
-        projects.add(key.slice(key.lastIndexOf(':') + 1));
-        this.sessions.delete(key);
-      }
-    for (const key of this.checkLists.keys())
-      if (key.startsWith(prefix)) this.checkLists.delete(key);
-    for (const project of projects) this.invalidateListingCache(project);
+    const frames = [...this.aggregateFrames].filter(([, entry]) => entry.client.startsWith(prefix));
+    for (const [, entry] of frames) projects.add(entry.project);
+    try {
+      await this.drainOwners(
+        owned.map(([, entry]) => entry.execution),
+        frames.map(([key]) => key),
+        '認証セッションが終了したため処理を中止しました。',
+        { clientPrefix: prefix },
+      );
+    } finally {
+      for (const [id] of owned) this.executions.delete(id);
+      for (const key of this.sessions.keys())
+        if (key.startsWith(prefix)) {
+          projects.add(key.slice(key.lastIndexOf(':') + 1));
+          this.sessions.delete(key);
+        }
+      for (const key of this.checkLists.keys())
+        if (key.startsWith(prefix)) this.checkLists.delete(key);
+      for (const project of projects) this.invalidateListingCache(project);
+    }
+    // Capacity failure blocks new auth admission, but must not skip retirement
+    // of the very owner whose barrier filled the registry.
+    if (limitReached) throw new Error('Revoked session limit reached.');
   }
   /** Graceful shutdown cancels live owners and awaits rollback/connection disposal. */
   async closeExecutions() {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
-    await Promise.all(
-      [...this.executions.values()].map((entry) =>
-        entry.execution.cancel('サーバーを終了するため処理を中止しました。'),
-      ),
+    await this.drainOwners(
+      [...this.executions.values()].map((entry) => entry.execution),
+      [...this.aggregateFrames.keys()],
+      'サーバーを終了するため処理を中止しました。',
+      'shutdown',
     );
-    for (const entry of this.aggregateFrames.values()) entry.frame.close();
-    this.aggregateFrames.clear();
   }
   executionOutput(
     id: string,
@@ -1626,8 +1766,12 @@ export class ProjectStore {
     const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
     for (const [cached, entry] of this.aggregateFrames)
       if (entry.expires < Date.now()) {
-        aggregateRowAddition(entry.frame).close();
-        this.aggregateFrames.delete(cached);
+        try {
+          this.retireAggregateFrame(cached);
+        } catch {
+          // Expired owners are already evicted and their failure recorded. A
+          // request that happens to sweep them must not inherit their failure.
+        }
       }
     const previous = this.aggregateFrames.get(frameKey);
     if (
@@ -1650,8 +1794,7 @@ export class ProjectStore {
     if (previous) {
       if (aggregateRowAddition(previous.frame).busy())
         throw new StorageError('行追加の子処理を終了してください。', 409);
-      previous.frame.close();
-      this.aggregateFrames.delete(frameKey);
+      this.retireAggregateFrame(frameKey);
     }
     if (this.aggregateFrames.size >= 100)
       throw new StorageError('一括編集の入力待ちは100件までです。', 409);
@@ -1673,9 +1816,11 @@ export class ProjectStore {
         sessionBaseline,
         expires: Date.now() + 600000,
       });
+      this.scheduleAggregateExpiry(frameKey);
       return frame.restore();
     } catch (error) {
-      if (db.isOpen) db.close();
+      if (this.aggregateFrames.get(frameKey)?.frame.db === db) this.retireAggregateFrame(frameKey);
+      else closeDatabase(db);
       throw error;
     }
   }
@@ -1809,6 +1954,7 @@ export class ProjectStore {
     addition.attach(call.action, execution);
     this.runningProjects.add(id);
     entry.expires = Date.now() + 600000;
+    this.scheduleAggregateExpiry(key);
     this.executions.set(execution.state.id, {
       project: id,
       client: owner,
@@ -1827,8 +1973,7 @@ export class ProjectStore {
     } catch (error) {
       this.executions.delete(execution.state.id);
       this.runningProjects.delete(id);
-      this.aggregateFrames.delete(key);
-      entry.frame.close();
+      this.retireAggregateFrame(key);
       throw error;
     }
     await first;
@@ -1859,10 +2004,7 @@ export class ProjectStore {
     this.assertRuntimeClient(owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
-    if (entry && entry.expires < Date.now()) {
-      entry.frame.close();
-      this.aggregateFrames.delete(key);
-    }
+    if (entry && entry.expires < Date.now()) this.retireAggregateFrame(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
     if (!isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner)))
@@ -1887,8 +2029,7 @@ export class ProjectStore {
     if (checkOnly) return { checked: true as const };
     // Publish this isolated frame's attributes only after its DB commit.
     this.sessions.set(owner + ':' + id, structuredClone(runtimeSession(entry.frame.db)));
-    this.aggregateFrames.delete(key);
-    entry.frame.close();
+    this.retireAggregateFrame(key);
     this.invalidateListingCache(id);
     return result;
   }

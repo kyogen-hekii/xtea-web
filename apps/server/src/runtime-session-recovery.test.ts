@@ -129,6 +129,138 @@ async function close(h: Awaited<ReturnType<typeof fixture>>) {
   rmSync(h.root, { recursive: true, force: true });
 }
 
+test('RV-I05-1102A-04: another project can authenticate, read, run and log out after an execution disposal failure', async () => {
+  const h = await fixture();
+  try {
+    const start = (client: Awaited<ReturnType<typeof h.login>>, project: string) =>
+      h.app.request(
+        `${origin}/api/projects/${project}/execute/${h.f.root.id}/start`,
+        post(
+          { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+          client.cookie,
+          client.lifetime,
+        ),
+      );
+    const alice = await h.login('alice');
+    const first = await (await start(alice, h.project)).json();
+    expect(first.status, first.error).toBe('waiting');
+    const entries = Reflect.get(h.store, 'executions') as Map<
+      string,
+      { client: string; execution: object }
+    >;
+    const broken = entries.get(first.id)!;
+    Reflect.set(broken.execution, 'selectionRules', {
+      close: () => {
+        throw Error('injected owner disposal failure');
+      },
+    });
+    const cancelled = await h.store.cancelExecution(h.project, first.id, broken.client);
+    expect(cancelled.error).toContain('injected owner disposal failure');
+
+    // Real password/DB login controls, including another principal in A's project.
+    expect(await h.login('bob')).toBeTruthy();
+    const other = await h.login('alice', h.other);
+    expect(h.store.application(h.other).revision).toBe(1);
+    expect(
+      (await h.app.request(origin + '/api/auth/session', { headers: headers(other.cookie) }))
+        .status,
+    ).toBe(200);
+    const secondResponse = await start(other, h.other);
+    expect(secondResponse.status).toBe(200);
+    const second = await secondResponse.json();
+    expect(second.status, second.error).toBe('waiting');
+    const secondEntry = entries.get(second.id)!;
+    const db = Reflect.get(secondEntry.execution, 'db') as DatabaseSync;
+    const logout = await h.app.request(
+      origin + '/api/auth/logout',
+      post({}, other.cookie, other.lifetime),
+    );
+    expect(logout.status).toBe(200);
+    expect(db.isOpen).toBe(false);
+    expect(entries.has(second.id)).toBe(false);
+    await expect(h.store.closeExecutions()).rejects.toThrow('disposal failed');
+  } finally {
+    await h.store.closeExecutions().catch(() => undefined);
+    h.runtimeSessions.closeRecovery(false);
+    vi.restoreAllMocks();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+}, 30000);
+
+test('RV-I05-1102A-01: failed shutdown durably blocks a real successor until P3 owner confirmation', async () => {
+  const h = await fixture();
+  let successor: RuntimeSessions | undefined;
+  const nextStore = new ProjectStore(h.root);
+  try {
+    expect(await h.login('alice')).toBeTruthy();
+    await h.store.closeExecutions();
+    h.runtimeSessions.closeRecovery(false);
+    const reader = new DatabaseSync(runtimeHostStorage.lockPath(h.root), {
+      readOnly: true,
+      timeout: 0,
+    });
+    try {
+      const record = JSON.parse(
+        String(reader.prepare('SELECT payload FROM host_record WHERE singleton=1').get()!.payload),
+      );
+      expect(record.state).toBe('blocked');
+      expect(record.predecessor.generation).toBe(record.generation);
+    } finally {
+      reader.close();
+    }
+    successor = new RuntimeSessions(nextStore);
+    const status = await successor.ownerRecoveryStatus();
+    expect(status.state).toBe('blocked');
+    await expect(successor.login(h.project, 'alice', password)).rejects.toThrow('停止');
+    if (status.state !== 'blocked') throw Error('blocked successor required');
+    expect(await successor.attestStopped(status.revision, 'owner', () => false)).toBe(false);
+    expect(await successor.attestStopped(status.revision, 'owner', () => true)).toBe(true);
+    expect((await successor.ownerRecoveryStatus()).state).toBe('ready');
+    expect(await successor.login(h.project, 'alice', password)).toBeTruthy();
+  } finally {
+    await nextStore.closeExecutions();
+    successor?.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
+test('RV-I05-1102A-01: failed blocked-record persistence retains the lock and cannot be weakened by a later clean-close call', async () => {
+  const h = await fixture();
+  const successors: RuntimeSessions[] = [];
+  const nextStore = new ProjectStore(h.root);
+  const original = RuntimeHostLock.prototype.writeRecord;
+  let fault: ReturnType<typeof vi.spyOn> | undefined;
+  try {
+    await h.login('alice');
+    await h.store.closeExecutions();
+    fault = vi.spyOn(RuntimeHostLock.prototype, 'writeRecord').mockImplementation(function (
+      this: RuntimeHostLock,
+      record,
+    ) {
+      if (record.state === 'blocked') throw Error('blocked host record I/O failure');
+      return original.call(this, record);
+    });
+    expect(() => h.runtimeSessions.closeRecovery(false)).toThrow('blocked host record I/O failure');
+    const denied = new RuntimeSessions(nextStore);
+    successors.push(denied);
+    expect((await denied.ownerRecoveryStatus()).state).toBe('unavailable');
+    await expect(denied.login(h.project, 'alice', password)).rejects.toThrow();
+    fault.mockRestore();
+    // The first failure is sticky: default true is not proof for this old host.
+    h.runtimeSessions.closeRecovery();
+    const blocked = new RuntimeSessions(nextStore);
+    successors.push(blocked);
+    expect((await blocked.ownerRecoveryStatus()).state).toBe('blocked');
+    await expect(blocked.login(h.project, 'alice', password)).rejects.toThrow('停止');
+  } finally {
+    fault?.mockRestore();
+    h.runtimeSessions.closeRecovery(false);
+    await nextStore.closeExecutions();
+    for (const successor of successors) successor.closeRecovery();
+    await close(h);
+  }
+}, 30000);
+
 test('recovery is attempt- and principal-bound; the caller may inspect but not end itself or another user', async () => {
   const h = await fixture();
   try {

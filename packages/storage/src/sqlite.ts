@@ -26,8 +26,8 @@ export { bindTransactionGuard } from './connection-authorization';
 
 export function openDatabase(path: string, readOnly = false): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly, timeout: 5000, enableForeignKeyConstraints: true });
-  db.exec('PRAGMA foreign_keys = ON');
   try {
+    db.exec('PRAGMA foreign_keys = ON');
     recoverNumbering(db, readOnly);
   } catch (error) {
     db.close();
@@ -46,19 +46,89 @@ export function onTransactionRollback(db: DatabaseSync, restore: () => void) {
   transactionRollbacks.set(db, callbacks);
 }
 
+function restoreTransactionEffects(db: DatabaseSync, errors: unknown[]) {
+  const callbacks = transactionRollbacks.get(db) ?? [];
+  // Remove before invoking: a failed callback must neither skip its siblings nor
+  // be replayed by a later cleanup attempt on this connection.
+  transactionRollbacks.delete(db);
+  for (const restore of callbacks.toReversed()) {
+    try {
+      restore();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+}
+
+function throwCleanupErrors(errors: unknown[]) {
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, 'SQLite transaction cleanup failed.');
+}
+
 export function endTransaction(db: DatabaseSync, commit: boolean) {
   if (commit) {
-    authorizeConnection(db);
-    recoverNumbering(db);
-    authorizeConnection(db);
+    try {
+      authorizeConnection(db);
+      recoverNumbering(db);
+      authorizeConnection(db);
+      db.exec('COMMIT');
+    } catch (error) {
+      // BUSY/constraint failures can leave the transaction open for its owner to
+      // roll back. I/O/FULL errors may instead have rolled it back in SQLite.
+      const errors = [error];
+      if (!db.isOpen || !db.isTransaction) restoreTransactionEffects(db, errors);
+      throwCleanupErrors(errors);
+    }
+    transactionRollbacks.delete(db);
+    return;
   }
-  db.exec(commit ? 'COMMIT' : 'ROLLBACK');
-  const callbacks = transactionRollbacks.get(db) ?? [];
-  transactionRollbacks.delete(db);
-  if (!commit) {
-    for (const restore of callbacks.toReversed()) restore();
-    recoverNumbering(db);
+  rollbackTransaction(db, true);
+}
+
+function rollbackTransaction(db: DatabaseSync, recoverAfterRollback: boolean) {
+  const recover =
+    recoverAfterRollback && ((db.isOpen && db.isTransaction) || transactionRollbacks.has(db));
+  const errors: unknown[] = [];
+  try {
+    if (db.isOpen && db.isTransaction) db.exec('ROLLBACK');
+  } catch (error) {
+    errors.push(error);
+    // An unsuccessful rollback must never leave a reusable ambiguous owner.
+    try {
+      if (db.isOpen) db.close();
+    } catch (closeError) {
+      errors.push(closeError);
+    }
   }
+  restoreTransactionEffects(db, errors);
+  if (recover && db.isOpen) {
+    try {
+      recoverNumbering(db);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  throwCleanupErrors(errors);
+}
+
+/** Dispose an owned connection even when rollback or non-SQL cleanup fails.
+ * Closing SQLite also releases every read-only attached snapshot. */
+export function closeDatabase(db: DatabaseSync) {
+  const errors: unknown[] = [];
+  try {
+    // A disposed connection has no next operation to rebase. Durable numbering
+    // is replayed by the next open, not by a closing (possibly read-only) handle.
+    rollbackTransaction(db, false);
+  } catch (error) {
+    errors.push(error);
+  } finally {
+    try {
+      if (db.isOpen) db.close();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  throwCleanupErrors(errors);
 }
 
 /** The callback must finish synchronously; no I/O awaits inside a transaction. */
@@ -70,7 +140,11 @@ export function transaction<T>(db: DatabaseSync, operation: () => T): T {
     endTransaction(db, true);
     return result;
   } catch (error) {
-    if (db.isTransaction) endTransaction(db, false);
+    try {
+      endTransaction(db, false);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'SQLite transaction and rollback failed.');
+    }
     throw error;
   }
 }

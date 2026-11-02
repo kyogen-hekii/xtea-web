@@ -94,9 +94,15 @@ export function startServer(
       server.close((error) => (error ? reject(error) : resolve()));
       if ('closeIdleConnections' in server) server.closeIdleConnections();
     });
-    await store.closeExecutions();
-    await closed;
-    runtimeSessions.closeRecovery();
+    const results = await Promise.allSettled([store.closeExecutions(), closed]);
+    try {
+      const errors = results.flatMap((result) =>
+        result.status === 'rejected' ? [result.reason] : [],
+      );
+      if (errors.length) throw new AggregateError(errors, 'Server connection disposal failed.');
+    } finally {
+      runtimeSessions.closeRecovery(results.every((result) => result.status === 'fulfilled'));
+    }
   };
   return { server, close, ready };
 }
