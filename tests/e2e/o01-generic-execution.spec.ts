@@ -178,7 +178,10 @@ for (const imported of [false, true]) {
       ).status(),
     ).toBe(409);
     expect(snapshot()).toEqual(committed);
-    const unsupported = await (
+    // S26 made executeProgram a default-deny host API: without an owner allowlist the
+    // call is refused inside the run and returns '' as the original does on failure,
+    // so the run completes, starts nothing and leaves data and the active definition.
+    const refused = await (
       await page.request.post(base + '/execute/ExternalProgram/start', {
         data: {
           requestId: randomUUID(),
@@ -187,8 +190,7 @@ for (const imported of [false, true]) {
         },
       })
     ).json();
-    expect(unsupported.status).toBe('failed');
-    expect(unsupported.error).toContain('未対応のSession APIです: executeProgram');
+    expect(refused.status).toBe('completed');
     expect(snapshot()).toEqual(committed);
     expect(await (await page.request.get(base + '/application')).json()).toEqual(active);
     await reloadSettled(page);
