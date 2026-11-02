@@ -15,6 +15,7 @@ const allow = new Set([
   'packages/legacy-import/src/application.ts',
   'packages/legacy-import/src/function-export.ts',
   'packages/legacy-import/src/native-export.ts',
+  'packages/legacy-import/src/project-export.ts',
 ]);
 const modelFile = 'packages/model/src/application.ts';
 const names = /ActiveWhere|RangeKey/;
