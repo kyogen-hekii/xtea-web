@@ -273,3 +273,127 @@ test('sub-DB SQL uses uncommitted main separately, refuses stale/missing binding
     f.close();
   }
 });
+
+test('generated snapshot addWhere shares raw authorization for nested predicates, Count and qualified fields', () => {
+  const f = fixture();
+  try {
+    const input: OperatorRequest = {
+      operation: 'select',
+      table: f.a.id,
+      keys: [],
+      fields: 'ID,LABEL',
+      order: '',
+      distinct: false,
+      additionalWhere: "REMOTE_A.ID IN (SELECT ID FROM REMOTE_B WHERE LABEL='second')",
+    };
+    expect(executeTableOperator(f.db, f.document, input)).toEqual([{ ID: '2', LABEL: 'beta' }]);
+    expect(
+      executeTableOperator(f.db, f.document, { ...input, operation: 'count', fields: '' }),
+    ).toBe(1);
+    expect(
+      executeTableOperator(f.db, f.document, {
+        ...input,
+        additionalWhere: 'AMOUNT>999999999999999999.12',
+      }),
+    ).toEqual([{ ID: '2', LABEL: 'beta' }]);
+    for (const additionalWhere of [
+      'PRIVATE IS NOT NULL',
+      'ID IN (SELECT ID FROM MAIN_T)',
+      'ID IN (SELECT ID FROM REMOTE_OTHER)',
+      'ID IN (SELECT ID FROM secret)',
+      '1=1; DELETE FROM REMOTE_A',
+    ])
+      expect(
+        () => executeTableOperator(f.db, f.document, { ...input, additionalWhere }),
+        additionalWhere,
+      ).toThrow();
+    expect(f.db.prepare('SELECT LABEL FROM ledger').get()?.LABEL).toBe('main lookalike');
+  } finally {
+    f.close();
+  }
+});
+
+test('snapshot views authorize declared same-DB expansion and validate logical uniqueness without source constraints', () => {
+  const f = fixture();
+  try {
+    f.writer
+      .exec(`CREATE VIEW public_view AS SELECT ledger.ID,details.LABEL FROM ledger JOIN details USING(ID);
+      CREATE VIEW nested_view AS SELECT ID,LABEL FROM public_view;
+      CREATE VIEW binary_view AS SELECT ID,BYTES FROM ledger;
+      CREATE VIEW wide_view AS SELECT ID,LABEL,AMOUNT FROM ledger;
+      CREATE VIEW schema_view AS SELECT rootpage AS ID,name AS LABEL FROM sqlite_schema WHERE type='table';
+      CREATE VIEW hidden_view AS SELECT ID,PRIVATE AS LABEL FROM ledger;
+      CREATE VIEW secret_view AS SELECT ID,'secret' AS LABEL FROM secret;
+      CREATE VIEW duplicate_view AS SELECT ID,LABEL FROM public_view UNION ALL SELECT ID,LABEL FROM public_view;`);
+    f.store.bindSubDb(f.project.id, 'READ', join(f.root, 'source.sqlite'));
+    const view = (id: string, physical: string) => ({
+      ...structuredClone(f.b),
+      id,
+      attributes: { DB: 'READ', ModuleID: physical },
+    });
+    const publicView = view('PublicView', 'public_view'),
+      nested = view('NestedView', 'nested_view');
+    const binaryView = {
+      ...view('BinaryView', 'binary_view'),
+      fields: f.a.fields.filter((field) => ['ID', 'BYTES'].includes(field.id)),
+    };
+    const wideView = view('WideView', 'wide_view');
+    f.document.tables.push(publicView, nested, binaryView, wideView);
+    expect(f.run('SELECT ID,LABEL FROM WideView ORDER BY ID')).toEqual([
+      { ID: '1', LABEL: 'alpha' },
+      { ID: '2', LABEL: 'beta' },
+    ]);
+    expect(
+      executeTableOperator(f.db, f.document, {
+        operation: 'select',
+        table: wideView.id,
+        keys: [],
+        fields: '',
+        order: '',
+        distinct: false,
+      }),
+    ).toEqual([
+      { ID: '1', LABEL: 'alpha' },
+      { ID: '2', LABEL: 'beta' },
+    ]);
+    expect(() => f.run('SELECT AMOUNT FROM WideView')).toThrow();
+    expect(f.run('SELECT BYTES FROM BinaryView WHERE ID=1')).toEqual([
+      { BYTES: { $xteaNativeBytes: 'AP8=', kind: 'blob' } },
+    ]);
+    expect(f.run('SELECT ID,LABEL FROM NestedView ORDER BY ID')).toEqual([
+      { ID: '1', LABEL: 'first' },
+      { ID: '2', LABEL: 'second' },
+    ]);
+    expect(
+      executeTableOperator(f.db, f.document, {
+        operation: 'count',
+        table: publicView.id,
+        keys: [],
+        fields: '',
+        order: '',
+        distinct: false,
+        additionalWhere: 'ID=2',
+      }),
+    ).toBe(1);
+    for (const physical of ['hidden_view', 'secret_view', 'duplicate_view']) {
+      const invalid = view('InvalidView', physical);
+      f.document.tables.push(invalid);
+      expect(() => f.run('SELECT ID,LABEL FROM InvalidView'), physical).toThrow();
+      f.document.tables.pop();
+    }
+    const internal = {
+      ...view('DeclaredInternal', 'sqlite_schema'),
+      fields: [{ ...newField('rootpage', 'rootpage'), type: 'INTEGER' }, newField('name', 'name')],
+    };
+    f.document.tables.push(internal, view('SchemaView', 'schema_view'));
+    expect(() => f.run('SELECT ID,LABEL FROM SchemaView')).toThrow();
+    f.document.tables.splice(-2);
+    binaryView.keys = [];
+    expect(() => f.run('SELECT ID FROM BinaryView')).toThrow(/主キー/);
+    // Even a declared dependency does not grant its undeclared columns.
+    f.document.tables.splice(f.document.tables.indexOf(publicView), 1);
+    expect(() => f.run('SELECT ID FROM NestedView')).toThrow();
+  } finally {
+    f.close();
+  }
+});

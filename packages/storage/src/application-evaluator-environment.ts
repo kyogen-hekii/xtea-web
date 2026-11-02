@@ -224,7 +224,7 @@ export const evaluatorEnvironment = `
     }
     write(kind,checkOnly) {
       const event={insert:'C',update:'U',delete:'D'}[kind];
-      const token=this.request('begin',!!checkOnly);
+      const token=this.request('begin',!!checkOnly,kind);
       try {
         for (const field of Object.values(this.cells)) field.setError(false);
         this.references('B'+event);

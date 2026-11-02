@@ -18,6 +18,7 @@ import {
   boundValue,
   normalizeFieldValue,
   guardDelete,
+  preflightDeleteGraph,
   keyCondition,
   normalized,
   validateReferences,
@@ -408,6 +409,7 @@ export class TableEvaluators {
     }
     if (input.action === 'begin') {
       assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
+      if (input.args[1] === 'delete') preflightDeleteGraph(this.db, this.document, table);
       if (!this.db.isTransaction)
         throw new Error('TableEvaluatorの更新には実行中のトランザクションが必要です。');
       if ((atomicOperations.get(this.db)?.length ?? 0) >= 16)

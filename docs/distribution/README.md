@@ -30,6 +30,8 @@ node --test tools/gate-distribution.test.mjs
 - `.scratch/distribution/extracted/`: verified extraction;
 - `.scratch/distribution/current.envelope.json`: archive and manifest SHA-256, exact entry count and extraction verdict.
 
+The staged local sub-DB command is `node server/subdb.mjs bind <project> <subdb-id> <sqlite-file> [--document <system-id>]`, with `list <project>` and `unbind <project> <subdb-id> [--document <system-id>]`. Set `XTEA_DATA_DIR` to the same project directory as the server. The checkout equivalent remains `npm run subdb -- ...`. The packaged command needs the same declared Node/locked dependency prerequisites, but not `tsx` or checkout sources; it exposes no HTTP path/upload endpoint. Windows parity is covered by `tests/e2e/subdb-binding.spec.ts`; Mac operation remains unverified (no runner). This does not approve a distribution profile or include external prerequisites in the archive.
+
 Repeat staging of the **same built bytes, input snapshot, inventory and runtime** gives identical ZIP bytes. This is not a claim of reproducible builds across host paths, different toolchains or platforms. Hidden source maps remain local provenance inputs. They are excluded from staging; their hashes are recorded, and the JavaScript does not reference them. No source map/source content is served in the staged profile.
 
 There is no `release` command. All manifests have `distributionApproved: false`, `ownerLicense: null`, and explicit blockers. A local build can succeed with **declared unresolved legal conditions**, but cannot silently drop a known text or accept an unreviewed input. This separation allows technical inspection while preventing it being mistaken for approval.

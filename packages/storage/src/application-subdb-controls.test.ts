@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { newField, newFunction, newTable } from '@xtea/model';
 import { sessionRatesFixture } from '../../../tests/fixtures/session-rates';
+import { executionFixture } from '../../../tests/fixtures/execution';
 import { ProjectStore } from './index';
 import { copySQLiteSnapshotSync, openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -330,3 +331,38 @@ test('real-applied read-only control tables supply calendar, tax/rates and varia
     missing.close();
   }
 });
+
+test.each(['SessionTable', 'SessionDetailTable'])(
+  'source-prohibited implicit %s snapshot assignment fails before runtime work',
+  (attribute) => {
+    const f = executionFixture('ImplicitLogs');
+    f.document.editorSystem!.subDBs = [{ id: 'LOGS', attributes: { ID: 'LOGS' } }];
+    f.document.attributes[attribute] = f.table.id;
+    f.table.attributes = { DB: 'LOGS', ModuleID: 'rows' };
+    const root = mkdtempSync(join(tmpdir(), 'i04-implicit-log-'));
+    try {
+      const store = new ProjectStore(join(root, 'projects'));
+      const id = store.create({ name: 'Implicit log write refusal' }).id;
+      store.saveApplication(id, 0, f.definition);
+      const path = join(root, 'source.sqlite');
+      const source = new DatabaseSync(path);
+      source.exec('CREATE TABLE rows(ID INTEGER PRIMARY KEY,COUNT INTEGER NOT NULL,NOTE TEXT)');
+      source.close();
+      const binding = store.bindSubDb(id, 'LOGS', path, f.document.id);
+      store.applyApplication(id, 1, f.document.id);
+      const snapshot = join(store.root, id, subDbPath(binding));
+      const before = readFileSync(snapshot);
+      expect(() => store.activeApplication(id)).toThrow(new RegExp(attribute + '.*LOGS'));
+      expect(readFileSync(snapshot)).toEqual(before);
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      try {
+        expect(db.prepare('SELECT * FROM xtea_app_history').all()).toEqual([]);
+        expect(db.prepare('SELECT * FROM xtea_app_versions').all()).toEqual([]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

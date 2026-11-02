@@ -8,7 +8,7 @@ import {
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { compileOperatorWrite } from './application-operator-write-sql';
-import { resolveSubDbTable } from './subdb';
+import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
   driverPromptTrim,
   unpadChar,
@@ -91,9 +91,15 @@ export function executeTableOperator(
     for (const column of outputColumns) {
       if (!column.table || !column.column) continue;
       const table = query.remote.length
-        ? query.remote.find(
+        ? (query.remote.find(
             (item) => item.schema === column.database && item.physical === column.table,
-          )?.table
+          )?.table ??
+          document.tables.find(
+            (item) =>
+              item.attributes.DB &&
+              subDbSchema(document.id, item.attributes.DB) === column.database &&
+              (item.attributes.ModuleID || item.id) === column.table,
+          ))
         : document.tables.find(
             (item) =>
               !item.attributes.DB && physicalTable(db, document.id, item.id) === column.table,
@@ -160,9 +166,9 @@ export function executeTableOperator(
   if (writeOperation) assertMainWrite(db, document.id, table, 'TableOperator');
   const remote =
     !writeOperation && table.attributes.DB ? resolveSubDbTable(db, document, table) : null;
-  if (remote && input.additionalWhere)
-    throw new Error('サブDBのTableOperator追加SQL条件は未対応です。');
-  const from = remote?.from ?? quote(physicalTable(db, document.id, table.id));
+  const from = remote
+    ? remote.from + ' AS ' + quote(table.id)
+    : quote(physicalTable(db, document.id, table.id));
   const physicalFields = table.fields.filter((item) => !item.virtual);
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   if (
@@ -276,14 +282,16 @@ export function executeTableOperator(
           db,
           document,
           'SELECT * FROM ' +
-            table.id +
+            quote(table.id) +
             ' WHERE (' +
             input.additionalWhere.replace(/^\s*AND\s+/i, '') +
             ')',
         )
       : null;
   const extra = compiledExtra?.sql ?? '';
-  const unparsed = compiledExtra?.parserFallback ? observeUnparsedDecimalReads(db, document) : null;
+  const unparsed = compiledExtra?.parserFallback
+    ? observeUnparsedDecimalReads(db, document, compiledExtra.remote)
+    : null;
   const where =
     conditions.length || extra
       ? ' WHERE ' +
@@ -533,7 +541,7 @@ export function executeTableOperator(
       db,
       document,
       () => db.prepare(sql),
-      [],
+      compiledExtra?.ctes ?? [],
       unparsed?.onRead,
       authorized,
     );
@@ -600,7 +608,7 @@ export function executeTableOperator(
     db,
     document,
     () => db.prepare(sql),
-    [],
+    compiledExtra?.ctes ?? [],
     unparsed?.onRead,
     authorized,
   );

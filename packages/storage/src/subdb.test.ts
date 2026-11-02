@@ -408,9 +408,9 @@ test('generated TableOperator select/count resolves managed sub-DB rather than a
             'SELECT LocalRecords.id FROM LocalRecords JOIN RemoteRecords ON LocalRecords.id=RemoteRecords.id',
         }),
       ).toThrow();
-      expect(() =>
+      expect(
         executeTableOperator(db, f.document, { ...request('select'), additionalWhere: 'id=7' }),
-      ).toThrow(/未対応/);
+      ).toEqual([{ id: '7', name: 'wal row' }]);
       db.exec("BEGIN IMMEDIATE; UPDATE records SET name='uncommitted main' WHERE id=7");
       expect(executeTableOperator(db, f.document, request('select', mainTable.id))).toMatchObject([
         { id: '7', name: 'uncommitted main' },

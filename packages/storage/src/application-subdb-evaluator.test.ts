@@ -432,3 +432,38 @@ test('Evaluator rejects unsupported physical mappings and a corrupted managed sn
     f.db.close();
   }
 });
+
+test.each([true, false])(
+  'Evaluator incoming graph preflight precedes guest BD for checkOnly=%s',
+  (checkOnly) => {
+    const f = setup('EarlyIncoming');
+    try {
+      f.rows.references[1]!.enforce = true;
+      f.owner.scripts.push({
+        id: 'probeBD',
+        name: '',
+        event: 'BD',
+        phase: 'BR()',
+        attributes: {},
+        text: "session.setAttribute('bdRan','yes');throw Error('GUEST BD RAN');",
+      });
+      f.store.unbindSubDb(f.id, 'FIRST', f.document.id);
+      const history = f.db.prepare('SELECT * FROM xtea_app_history').all();
+      const versions = f.db.prepare('SELECT * FROM xtea_app_versions').all();
+      f.db.exec('BEGIN IMMEDIATE');
+      const result =
+        f.run(`var e=instance.createTableEvaluator('${f.owner.id}');e.addKeyValue('ID',1);e.next();
+      var error='';try{e.delete(${checkOnly});}catch(e){error=String(e);}session.setAttribute('Result',JSON.stringify(error));`);
+      expect(result).toContain('FIRST');
+      expect(result).not.toContain('GUEST BD RAN');
+      expect(f.session.attributes.bdRan).toBeUndefined();
+      expect(f.db.prepare('SELECT ID FROM ' + f.localOwner).all()).toEqual([{ ID: 1 }]);
+      expect(f.db.prepare('SELECT * FROM xtea_app_history').all()).toEqual(history);
+      expect(f.db.prepare('SELECT * FROM xtea_app_versions').all()).toEqual(versions);
+      expect(TableEvaluators.inOperation(f.db)).toBe(false);
+    } finally {
+      if (f.db.isTransaction) f.db.exec('ROLLBACK');
+      f.db.close();
+    }
+  },
+);

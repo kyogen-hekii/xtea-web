@@ -30,7 +30,7 @@ export default defineConfig({
   fmt: { singleQuote: true, ignorePatterns: ['docs/**', 'package-lock.json'] },
   lint: { ignorePatterns: ['docs/**', 'dist/**', 'test-results/**', '.scratch/**'] },
   pack: {
-    entry: ['apps/server/src/index.ts'],
+    entry: { index: 'apps/server/src/index.ts', subdb: 'tools/subdb.ts' },
     outDir: 'dist/server',
     format: 'esm',
     platform: 'node',

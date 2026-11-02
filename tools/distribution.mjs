@@ -61,9 +61,10 @@ export function dependencyObservation(root, path, entry, reviewed, target = proc
 }
 const assetPattern = /\.(?:ttf|otf|woff2?|wasm|png|jpe?g|gif|svg|webp|ico|pdf|afm|pfb)$/i;
 export function checkoutInputs(root) {
-  const code = ['apps', 'packages']
-    .flatMap((p) => walk(resolve(root, p), p + '/'))
-    .filter((p) => !/(?:^|\/)(?:dist|\.scratch)\//.test(p) && !/\.test\.[^/]+$/.test(p));
+  const code = [
+    ...['apps', 'packages'].flatMap((p) => walk(resolve(root, p), p + '/')),
+    'tools/subdb.ts',
+  ].filter((p) => !/(?:^|\/)(?:dist|\.scratch)\//.test(p) && !/\.test\.[^/]+$/.test(p));
   const assets = ['apps', 'packages', 'tests', 'examples']
     .flatMap((p) => walk(resolve(root, p), p + '/'))
     .filter((p) => assetPattern.test(p));
@@ -221,7 +222,11 @@ function packageOwner(source, catalog) {
 export function classifyBuild(root, inventory) {
   const { catalog } = inventory;
   const files = walk(resolve(root, 'dist'));
-  if (!files.includes('server/index.mjs') || !files.includes('web/index.html'))
+  if (
+    !files.includes('server/index.mjs') ||
+    !files.includes('server/subdb.mjs') ||
+    !files.includes('web/index.html')
+  )
     fail('Missing current build');
   const css = validateCssBuild(
     root,

@@ -284,8 +284,13 @@ export function validateReferences(
 /** Schema inspection uses the same typed bindings, Optional/Acyclic predicates and
  * ordered alias fetches as writes, but never executes business scripts. Callers
  * may bind a complete staged graph inside a rollback-only savepoint. */
-export function validateStoredReferenceGraph(db: DatabaseSync, document: ModelDocument) {
+export function validateStoredReferenceGraph(
+  db: DatabaseSync,
+  document: ModelDocument,
+  affected?: ReadonlySet<string>,
+) {
   for (const table of document.tables) {
+    if (affected && !affected.has(table.id)) continue;
     for (const reference of table.references) {
       const target = document.tables.find((item) => item.id === reference.target);
       if (!target) fail('参照先がありません: ' + reference.target);

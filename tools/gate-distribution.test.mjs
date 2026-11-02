@@ -38,6 +38,7 @@ function fixture(t) {
   };
   const source = 'console.log("project source");\n';
   put('apps/server/src/index.ts', source);
+  put('tools/subdb.ts', source);
   put('apps/web/index.html', '<html></html>');
   put('tests/fixtures/font.ttf', 'fixture font');
   put('tests/fixtures/OFL.txt', 'Actual fixture OFL text');
@@ -128,6 +129,11 @@ function fixture(t) {
       sources: ['../../apps/server/src/index.ts', '../../node_modules/example/index.js'],
       sourcesContent: [source, 'export const x = 1;'],
     }),
+  );
+  put('dist/server/subdb.mjs', source);
+  put(
+    'dist/server/subdb.mjs.map',
+    json({ sources: ['../../tools/subdb.ts'], sourcesContent: [source] }),
   );
   put('dist/web/index.html', '<html></html>');
   const inventory = () => ({
@@ -308,6 +314,11 @@ test('local unresolved legal conditions are explicit, never upgraded to approval
   assert.match(result.files.get('STAGING-ONLY.txt').toString(), /External prerequisites/);
 });
 for (const [name, mutate, pattern] of [
+  [
+    'missing packaged sub-DB CLI',
+    (f) => rmSync(resolve(f.root, 'dist/server/subdb.mjs')),
+    /Missing current build/,
+  ],
   [
     'unclassified shipped WASM',
     (f) => f.put('dist/web/unreviewed.wasm', 'wasm'),

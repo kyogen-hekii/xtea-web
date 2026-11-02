@@ -4391,6 +4391,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Restricted project-user authentication and session lifecycle; original Driver is reference material only."
     },
+    "tools/subdb.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Local SQLite snapshot binding command for declared read-only databases; no verbatim Java. Packaged as a Java-free CLI."
+    },
     "apps/server/src/start.ts": {
       "classification": "ported",
       "originals": [

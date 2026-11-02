@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from '@playwright/test';
 import { newDocument } from '@xtea/model';
 import { chooseFiles, reloadSettled } from './support/settle';
+import { standaloneSubDbCli } from './support/subdb-cli';
 
 test('local WAL snapshot binding is read-only in the browser and survives whole-project restore', async ({
   page,
@@ -139,6 +140,74 @@ test('local WAL snapshot binding is read-only in the browser and survives whole-
     expect(JSON.parse(command(['list', restored]))[0].status).toBe('bound');
   } finally {
     writer.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('packaged and checkout local CLI agree outside the checkout without source or tsx prerequisites', async ({
+  page,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), 'i04-packaged-cli-'));
+  try {
+    const packaged = standaloneSubDbCli(join(root, 'package'));
+    const project = (
+      await (await page.request.post('/api/projects', { data: { name: 'CLI parity' } })).json()
+    ).project;
+    const base = '/api/projects/' + project.id;
+    const state = await (await page.request.get(base + '/application')).json();
+    const document = state.definition.documents.find(
+      (doc: { kind: string }) => doc.kind === 'runtime',
+    );
+    document.editorSystem.subDBs = [{ id: 'READ', attributes: { ID: 'READ', Name: 'jdbc:inert' } }];
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: state.revision, definition: state.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    const source = join(root, 'source.sqlite');
+    const db = new DatabaseSync(source);
+    db.exec(
+      "CREATE TABLE rows(ID INTEGER PRIMARY KEY,VALUE TEXT);INSERT INTO rows VALUES(1,'CLI snapshot')",
+    );
+    db.close();
+    const checkout = [resolve('node_modules/tsx/dist/cli.mjs'), resolve('tools/subdb.ts')];
+    const run = (entry: string[], ...args: string[]) =>
+      JSON.parse(
+        execFileSync(process.execPath, [...entry, ...args], {
+          cwd: root,
+          env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
+          encoding: 'utf8',
+        }),
+      );
+    const bound = run([packaged], 'bind', project.id, 'READ', source, '--document', document.id);
+    expect(run(checkout, 'list', project.id)).toEqual(run([packaged], 'list', project.id));
+    expect(run(checkout, 'bind', project.id, 'READ', source, '--document', document.id)).toEqual(
+      bound,
+    );
+    expect(() =>
+      run(
+        [packaged],
+        'bind',
+        project.id,
+        'READ',
+        join(root, 'missing.sqlite'),
+        '--document',
+        document.id,
+      ),
+    ).toThrow();
+    expect(run([packaged], 'list', project.id)).toEqual(run(checkout, 'list', project.id));
+    expect(run([packaged], 'unbind', project.id, 'READ', '--document', document.id)).toEqual({
+      id: 'READ',
+      removed: true,
+    });
+    expect(run(checkout, 'unbind', project.id, 'READ', '--document', document.id)).toEqual({
+      id: 'READ',
+      removed: false,
+    });
+    expect(run([packaged], 'list', project.id)[0].status).toBe('unsupported');
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

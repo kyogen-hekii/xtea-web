@@ -1,7 +1,8 @@
 import { test, expect } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { executionFixture } from '../../../tests/fixtures/execution';
@@ -1247,4 +1248,218 @@ test('missing bindings and a rebind after inspection fail closed without publica
     }),
   ).toThrow(/差分/);
   expect(f.store.application(f.id).activeRevision).toBeNull();
+});
+
+test('genuine apply and ordinary list reads validate snapshot views without source DDL or writes', () => {
+  const f = setup('AppliedView');
+  const writer = new DatabaseSync(f.source);
+  writer.exec('CREATE VIEW source_view AS SELECT ID,COUNT,NOTE FROM source_rows');
+  writer.close();
+  const base = structuredClone(f.table);
+  base.id += '_Base';
+  base.attributes = { DB: 'READ', ModuleID: 'source_rows' };
+  f.document.tables.push(base);
+  f.table.attributes = { DB: 'READ', ModuleID: 'source_view' };
+  f.store.saveApplication(f.id, 0, f.definition);
+  const binding = f.store.bindSubDb(f.id, 'READ', f.source, f.document.id);
+  const snapshot = join(f.store.root, f.id, subDbPath(binding));
+  const before = readFileSync(snapshot);
+  f.store.applyApplication(f.id, 1, f.document.id);
+  expect(
+    f.store.applicationList(f.id, f.document.id + '_List', {}).records[0]!.values[
+      f.table.id + '.NOTE'
+    ],
+  ).toBe('external');
+  expect(() =>
+    f.store.writeApplicationRecord(f.id, f.document.id + '_Edit', 'create', {
+      definitionRevision: 1,
+      values: { ID: '2', COUNT: '1', NOTE: 'denied' },
+    }),
+  ).toThrow(/READ/);
+  expect(readFileSync(snapshot)).toEqual(before);
+});
+
+test('rebind validates the whole mixed connected graph, ordered aliases and nested/retained callers atomically', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'i04-rebind-graph-'));
+  const store = new ProjectStore(join(root, 'projects'));
+  const id = store.create({ name: 'Mixed rebind graph' }).id;
+  const document = newDocument('runtime', 'MixedGraph', 'Mixed graph');
+  document.editorSystem!.subDBs = ['READ', 'OTHER', 'DISCONNECTED'].map((id) => ({
+    id,
+    attributes: { ID: id },
+  }));
+  const table = (id: string) => ({
+    ...newTable(id, id),
+    fields: ['ID', 'REF'].map((id) => ({
+      ...newField(id, id),
+      type: 'INTEGER',
+      size: 8,
+      nullable: id !== 'ID',
+    })),
+    keys: [{ type: 'PK' as const, fields: ['ID'] }],
+  });
+  const main = table('MainCaller'),
+    bridge = table('RemoteBridge'),
+    leaf = table('RemoteLeaf'),
+    target = table('MainTarget');
+  const ref = (id: string, target: string, fields: string[]) => ({
+    id,
+    target,
+    alias: id,
+    fields,
+    targetFields: ['ID'],
+    displayFields: ['REF'],
+    enforce: true,
+    attributes: {},
+  });
+  main.references = [ref('bridge', bridge.id, ['REF']), ref('leaf', leaf.id, ['bridge.REF'])];
+  bridge.references = [ref('target', target.id, ['REF'])];
+  leaf.references = [ref('target', target.id, ['REF'])];
+  const child = newFunction('NestedReader', bridge, 'XF000');
+  child.table = '';
+  child.scripts = [
+    {
+      id: 'read',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `var op=instance.createTableOperator('Select','${bridge.id}');op.next();instance.returnMap.put('REF',String(op.getValueOf('REF')));`,
+    },
+  ];
+  const caller = newFunction('ParentCaller', main, 'XF000');
+  caller.table = '';
+  caller.scripts = [
+    {
+      id: 'call',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.callFunction('${child.id}');if(instance.returnMap.get('REF')!=='1')throw Error('nested snapshot changed');`,
+    },
+  ];
+  const unrelated = table('UnrelatedSnapshot');
+  document.tables = [main, bridge, leaf, target, unrelated];
+  document.functions = [caller, child];
+  const definition = { formatVersion: 2 as const, documents: [document], mappings: [] };
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  const path = join(store.root, id, 'data.sqlite3');
+  const db = new DatabaseSync(path);
+  const physical = new Map(
+    document.tables.map((t) => [t.id, physicalTable(db, document.id, t.id)]),
+  );
+  for (const name of physical.values()) db.exec('INSERT INTO "' + name + '"(ID,REF) VALUES(1,1)');
+  db.close();
+  const source = join(root, 'bridge.sqlite'),
+    other = join(root, 'leaf.sqlite');
+  for (const [file, name] of [
+    [source, 'bridge_rows'],
+    [other, 'leaf_rows'],
+  ]) {
+    const remote = new DatabaseSync(file!);
+    remote.exec(
+      'CREATE TABLE ' +
+        name +
+        '(ID INTEGER PRIMARY KEY, REF INTEGER); INSERT INTO ' +
+        name +
+        ' VALUES(1,1)',
+    );
+    remote.close();
+  }
+  bridge.attributes = { DB: 'READ', ModuleID: 'bridge_rows' };
+  leaf.attributes = { DB: 'OTHER', ModuleID: 'leaf_rows' };
+  unrelated.attributes = { DB: 'DISCONNECTED', ModuleID: 'leaf_rows' };
+  store.saveApplication(id, 1, definition);
+  const first = store.bindSubDb(id, 'READ', source, document.id);
+  store.bindSubDb(id, 'OTHER', other, document.id);
+  store.bindSubDb(id, 'DISCONNECTED', other, document.id);
+  store.applyApplication(id, 2, document.id, { confirmDestructive: true });
+  store.unbindSubDb(id, 'DISCONNECTED', document.id); // Unrelated graph is deliberately unavailable.
+  const directory = join(store.root, id),
+    snapshot = join(directory, subDbPath(first));
+  const before = readFileSync(snapshot),
+    files = readdirSync(join(directory, 'subdb')).sort();
+  const held = new DatabaseSync(path);
+  try {
+    const attached = resolveSubDbTable(held, document, bridge);
+    // MAIN?remote missing primary, remote?MAIN missing target, then ordered
+    // MAIN?alias?OTHER missing target. Each schema is individually compatible.
+    for (const sql of ['DELETE FROM bridge_rows', 'UPDATE bridge_rows SET REF=99']) {
+      const bad = new DatabaseSync(source);
+      bad.exec(sql);
+      bad.close();
+      expect(() => store.bindSubDb(id, 'READ', source, document.id)).toThrow(/\u53c2\u7167\u5148/);
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [
+            resolve('node_modules/tsx/dist/cli.mjs'),
+            resolve('tools/subdb.ts'),
+            'bind',
+            id,
+            'READ',
+            source,
+            '--document',
+            document.id,
+          ],
+          { env: { ...process.env, XTEA_DATA_DIR: store.root }, encoding: 'utf8', stdio: 'pipe' },
+        ),
+      ).toThrow(/\u53c2\u7167\u5148/);
+      const reset = new DatabaseSync(source);
+      reset.exec('DELETE FROM bridge_rows;INSERT INTO bridge_rows VALUES(1,1)');
+      reset.close();
+      expect(store.subDbs(id).find((row) => row.id === 'READ')!.file).toBe(subDbPath(first));
+      expect(readdirSync(join(directory, 'subdb')).sort()).toEqual(files);
+      expect(readFileSync(snapshot)).toEqual(before);
+      expect(held.prepare('SELECT REF FROM ' + attached.from).get()?.REF).toBe(1);
+      const nested = await store.startExecution(
+        id,
+        caller.id,
+        {
+          definitionRevision: store.activeApplication(id, 'owner').revision,
+          requestId: randomUUID(),
+          parameters: {},
+        },
+        'owner',
+      );
+      expect(nested.status, nested.error).toBe('completed');
+      expect(nested.result?.REF).toBe('1');
+    }
+    store.unbindSubDb(id, 'OTHER', document.id);
+    expect(() => store.bindSubDb(id, 'READ', source, document.id)).toThrow(/OTHER/);
+    expect(store.subDbs(id).find((row) => row.id === 'READ')!.file).toBe(subDbPath(first));
+    store.bindSubDb(id, 'OTHER', other, document.id);
+    // Change the MAIN target and the OTHER snapshot together so only traversal
+    // through the ordered alias exposes a missing OTHER row during READ rebind.
+    const live = new DatabaseSync(path);
+    live.exec('INSERT INTO "' + physical.get(target.id) + '"(ID,REF) VALUES(2,2)');
+    live.close();
+    const badAlias = new DatabaseSync(source);
+    badAlias.exec('UPDATE bridge_rows SET REF=2');
+    badAlias.close();
+    expect(() => store.bindSubDb(id, 'READ', source, document.id)).toThrow(/\u53c2\u7167\u5148/);
+    expect(store.subDbs(id).find((row) => row.id === 'READ')!.file).toBe(subDbPath(first));
+    expect(readdirSync(join(directory, 'subdb')).sort()).toEqual(files);
+    const fixed = new DatabaseSync(source);
+    fixed.exec('UPDATE bridge_rows SET REF=1; INSERT INTO bridge_rows VALUES(2,1)');
+    fixed.close();
+    const second = store.bindSubDb(id, 'READ', source, document.id);
+    expect(second.sha256).not.toBe(first.sha256);
+    expect(held.prepare('SELECT COUNT(*) AS n FROM ' + attached.from).get()?.n).toBe(1);
+    expect(() => resolveSubDbTable(held, document, bridge)).toThrow(/\u4e00\u81f4/);
+    const fresh = new DatabaseSync(path);
+    try {
+      expect(
+        fresh
+          .prepare('SELECT COUNT(*) AS n FROM ' + resolveSubDbTable(fresh, document, bridge).from)
+          .get()?.n,
+      ).toBe(2);
+    } finally {
+      fresh.close();
+    }
+  } finally {
+    held.close();
+  }
 });

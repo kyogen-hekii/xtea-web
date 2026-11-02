@@ -1,12 +1,13 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync, existsSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { newField, newFunction } from '@xtea/model';
 import { filterHistoryFixture } from '../../../tests/fixtures/filter-history';
 import { ProjectStore, type RuntimeUser } from './index';
-import { openDatabase } from './sqlite';
+import { copySQLiteSnapshotSync, openDatabase } from './sqlite';
+import { subDbPath } from './subdb';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { getFilterValueMap, historyEligible, setFilterValue } from './application-filter-history';
@@ -489,3 +490,84 @@ test('imported native options/control configuration use the same canonical defau
     reloaded.definition.documents[0]!.functions.find((fn) => fn.id === 'USER')!.filters[0]!.options,
   ).toBe('VALUE(USER_ATTRIBUTE:EmployeeNo)');
 });
+
+test.each(['VARCHAR', 'CHAR'])(
+  'real-applied %s snapshot history reads only the trusted user and refuses explicit/automatic writes before sidecar effects',
+  (type) => {
+    const f = setup((f) => {
+      for (const field of f.history.fields) field.type = type;
+    });
+    const path = join(f.root, f.id, 'data.sqlite3');
+    const source = f.table.id + '.NOTE';
+    // Leave an autonomous preference from the earlier MAIN assignment. It must
+    // neither override remote history nor become a writable fallback.
+    const main = openDatabase(path);
+    const state = newRuntimeSession(main, f.document, 1);
+    state.user = { ID: 'alice' };
+    bindSession(main, state, f.document);
+    setFilterValue(main, f.document, f.list.id, source, 'stale-main');
+    const physical = physicalTable(main, f.document.id, f.history.id);
+    main
+      .prepare(
+        'INSERT INTO ' +
+          quoteIdentifier(physical) +
+          ' (IDUSER,IDFUNCTION,IDFILTER,TXVALUE) VALUES(?,?,?,?)',
+      )
+      .run('alice', f.list.id, source, 'main shadow');
+    main.close();
+    const snapshotSource = join(f.root, 'history.sqlite');
+    copySQLiteSnapshotSync(path, snapshotSource);
+    const remote = openDatabase(snapshotSource);
+    remote
+      .prepare('UPDATE ' + quoteIdentifier(physical) + ' SET TXVALUE=?')
+      .run(type === 'CHAR' ? 'snapshot'.padEnd(100) : 'snapshot');
+    remote
+      .prepare(
+        'INSERT INTO ' +
+          quoteIdentifier(physical) +
+          ' (IDUSER,IDFUNCTION,IDFILTER,TXVALUE) VALUES(?,?,?,?)',
+      )
+      .run('bob', f.list.id, source, type === 'CHAR' ? 'other-user'.padEnd(100) : 'other-user');
+    if (type === 'CHAR') {
+      // Storage padding is not a different authenticated identity or preference key.
+      for (const user of ['alice', 'bob'])
+        remote
+          .prepare(
+            'UPDATE ' +
+              quoteIdentifier(physical) +
+              ' SET IDUSER=?,IDFUNCTION=?,IDFILTER=? WHERE IDUSER=?',
+          )
+          .run(user.padEnd(100), f.list.id.padEnd(100), source.padEnd(100), user);
+    }
+    remote.close();
+    f.document.editorSystem!.subDBs = [{ id: 'HISTORY', attributes: { ID: 'HISTORY' } }];
+    f.history.attributes = { DB: 'HISTORY', ModuleID: physical };
+    f.store.saveApplication(f.id, 1, f.definition);
+    const binding = f.store.bindSubDb(f.id, 'HISTORY', snapshotSource, f.document.id);
+    f.store.applyApplication(f.id, 2, f.document.id, { confirmDestructive: true });
+    const snapshot = join(f.root, f.id, subDbPath(binding));
+    const before = readFileSync(snapshot),
+      sidecar = readFileSync(path + '.filters');
+    expect(f.defaults()).toMatchObject({ '0': 'snapshot' });
+    expect(f.defaults('bob')).toMatchObject({ '0': 'other-user' });
+    expect(f.defaults('anonymous')).toMatchObject({ '0': '' });
+    expect(() => f.search({ '0': 'C' })).toThrow(/UserFilterValueTable.*HISTORY/);
+    const db = openDatabase(path);
+    const session = newRuntimeSession(db, f.document, 2);
+    session.user = { ID: 'alice' };
+    bindSession(db, session, f.document);
+    try {
+      expect(() => setFilterValue(db, f.document, f.list.id, source, 'denied')).toThrow(/HISTORY/);
+      session.user = undefined;
+      expect(getFilterValueMap(db, f.document, f.list.id)).toEqual({});
+      expect(() => setFilterValue(db, f.document, f.list.id, source, 'ignored')).not.toThrow();
+      expect(db.prepare('SELECT TXVALUE FROM ' + quoteIdentifier(physical)).get()?.TXVALUE).toBe(
+        'main shadow',
+      );
+    } finally {
+      db.close();
+    }
+    expect(readFileSync(snapshot)).toEqual(before);
+    expect(readFileSync(path + '.filters')).toEqual(sidecar);
+  },
+);

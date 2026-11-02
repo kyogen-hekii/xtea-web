@@ -33,6 +33,9 @@ import {
 } from './sqlite';
 import { StorageError } from './errors';
 import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
+import { withOperatorReadAuthorization } from './application-operator-sql';
+import { validateStoredReferenceGraph } from './application-record-values';
+import { activeApplication } from './application-store';
 
 export const subDbDDL = `CREATE TABLE xtea_subdb_bindings (document TEXT NOT NULL, id TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(document,id)) STRICT`;
 export type SubDbBinding = { document: string; id: string; sha256: string; size: number };
@@ -149,15 +152,9 @@ function validateActiveTablesOnRebind(db: DatabaseSync, document: string, id: st
     return;
   const state = db.prepare('SELECT active,document FROM xtea_application WHERE id=1').get();
   if (!state?.active || state.document !== document) return;
-  const row = db
-    .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
-    .get(state.active);
-  if (!row) return fail('有効な定義版がありません。');
-  const definitions = applicationSchema
-    .parse(JSON.parse(String(row.definition)))
-    .documents.filter((item) => item.id === document);
-  if (definitions.length !== 1) return fail('有効な文書定義が不正です。');
-  const active = definitions[0]!;
+  // Use runtime's read-through normalization (including legacy native reference
+  // Order/key identity recovery), without rewriting stored historical revisions.
+  const active = activeApplication(db).document;
   for (const table of active.tables.filter((item) => item.attributes.DB === id)) {
     const binding = db
       .prepare('SELECT definition FROM xtea_table_bindings WHERE document=? AND table_id=?')
@@ -170,6 +167,23 @@ function validateActiveTablesOnRebind(db: DatabaseSync, document: string, id: st
     // marker. A legacy local copy must not bypass validation of the new snapshot.
     validateSubDbSchema(db, active, table);
   }
+  // Validate the entire connected reference component, not just schemas on the
+  // rebound ID. Reverse edges catch retained MAIN callers; forward edges retain
+  // ordered aliases, nested references and other snapshot connections.
+  const affected = new Set(
+    active.tables.filter((table) => table.attributes.DB === id).map((table) => table.id),
+  );
+  let previous = -1;
+  while (previous !== affected.size) {
+    previous = affected.size;
+    for (const table of active.tables)
+      for (const reference of table.references)
+        if (affected.has(table.id) || affected.has(reference.target)) {
+          affected.add(table.id);
+          affected.add(reference.target);
+        }
+  }
+  validateStoredReferenceGraph(db, active, affected);
 }
 
 /** Local control-plane operation. The source is opened read-only by SQLite's online
@@ -340,7 +354,7 @@ function resolveSubDbTableRaw(
   if (/^sqlite_/i.test(physical)) return fail('内部表は指定できません: ' + physical);
   const row = db
     .prepare(
-      `SELECT name FROM ${quote(target.schema)}.sqlite_schema WHERE type='table' AND name=? COLLATE NOCASE`,
+      `SELECT name,type FROM ${quote(target.schema)}.sqlite_schema WHERE type IN ('table','view') AND name=? COLLATE NOCASE`,
     )
     .get(physical);
   if (!row) return fail(id + ' / ' + table.id + ': 物理テーブルがありません。');
@@ -349,8 +363,8 @@ function resolveSubDbTableRaw(
     .prepare(`PRAGMA ${quote(target.schema)}.table_list`)
     .all()
     .find((item) => item.name === actual);
-  if (!listed || listed.type !== 'table')
-    return fail(id + ' / ' + table.id + ': 通常テーブル以外は未対応です。');
+  if (!listed || !['table', 'view'].includes(String(listed.type)))
+    return fail(id + ' / ' + table.id + ': 通常テーブル・ビュー以外は未対応です。');
   const columns = db
     .prepare(`PRAGMA ${quote(target.schema)}.table_info(${quote(actual)})`)
     .all()
@@ -358,7 +372,31 @@ function resolveSubDbTableRaw(
   for (const field of table.fields.filter((item) => !item.virtual))
     if (!columns.includes(field.id))
       return fail(id + ' / ' + table.id + ': 物理項目がありません: ' + field.id);
-  return { schema: target.schema, physical: actual, columns, from: target.table(actual) };
+  const remote = {
+    schema: target.schema,
+    physical: actual,
+    columns,
+    from: target.table(actual),
+    view: row.type === 'view',
+  };
+  if (remote.view) {
+    const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
+    const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+    if (counter !== '*NONE' && columns.includes(counter) && !fields.includes(counter))
+      fields.push(counter);
+    // Shared readers may reread SELECT *. Expose only the declared projection,
+    // while SQLite authorizes its expanded dependencies under the same whitelist
+    // as raw reads. Extra physical view columns are not an unsupported case or
+    // permission to read them. Explicit raw SQL still authorizes its own columns.
+    const projection = 'SELECT ' + fields.map(quote).join(',') + ' FROM ' + remote.from;
+    withOperatorReadAuthorization(db, document, () => db.prepare(projection), [], undefined, {
+      schema: remote.schema,
+      physical: remote.physical,
+      fields,
+    });
+    remote.from = '(' + projection + ')';
+  }
+  return remote;
 }
 
 // Old active bindings may already have been created by a previous release
@@ -454,13 +492,52 @@ function validateResolvedSubDbSchema(
     .filter((column) => Number(column.pk) > 0)
     .sort((a, b) => Number(a.pk) - Number(b.pk))
     .map((column) => String(column.name));
-  if (!keys.length || JSON.stringify(keys) !== JSON.stringify(primaryKey(table)))
+  if (remote.view) {
+    if (!primaryKey(table).length) return fail(table.id + ': 主キーを定義してください。');
+    // Views have no physical constraints: check PK/UNIQUE result semantics.
+    // Modeler.java:10261-10285 defines PK/SK as PRIMARY KEY/UNIQUE; 10326-10358
+    // emits XK as a non-unique index. Nullable SK tuples follow SQL UNIQUE:
+    // any NULL exempts the tuple, while PK values must always be present.
+    // An SK without fields emits no constraint (Modeler.java:10261-10285).
+    for (const key of table.keys.filter((key) => key.type === 'PK' || key.type === 'SK')) {
+      const fields = key.fields.map(quote);
+      if (!fields.length && key.type === 'SK') continue;
+      if (
+        !fields.length ||
+        (key.type === 'PK' &&
+          db
+            .prepare(
+              'SELECT 1 FROM ' +
+                remote.from +
+                ' WHERE ' +
+                fields.map((field) => field + ' IS NULL').join(' OR ') +
+                ' LIMIT 1',
+            )
+            .get()) ||
+        db
+          .prepare(
+            'SELECT 1 FROM ' +
+              remote.from +
+              ' WHERE ' +
+              fields.map((field) => field + ' IS NOT NULL').join(' AND ') +
+              ' GROUP BY ' +
+              fields.join(',') +
+              ' HAVING COUNT(*) > 1 LIMIT 1',
+          )
+          .get()
+      )
+        return fail(table.id + ': ビューのキーが重複しているか主キーがNULLです。');
+    }
+  } else if (!keys.length || JSON.stringify(keys) !== JSON.stringify(primaryKey(table)))
     return fail(table.id + ': 物理主キーが定義と一致しません。');
   for (const field of table.fields.filter((field) => !field.virtual)) {
     const problem = applicationTypeProblem(field);
     if (problem) return fail(field.id + ': ' + problem);
     const column = columns.find((item) => item.name === field.id)!;
-    if (sqliteAffinity(String(column.type ?? '')) !== expectedAffinity(field.type))
+    if (
+      (!remote.view || column.type) &&
+      sqliteAffinity(String(column.type ?? '')) !== expectedAffinity(field.type)
+    )
       return fail(table.id + '/' + field.id + ': 物理型が定義と一致しません。');
     // INTEGER PRIMARY KEY DESC is not a rowid alias and may accept NULL. An
     // actual rowid alias has no separate primary-key index.
@@ -469,7 +546,12 @@ function validateResolvedSubDbSchema(
       keys[0] === field.id &&
       String(column.type).toUpperCase() === 'INTEGER' &&
       !indexes.some((index) => index.origin === 'pk');
-    if ((!field.nullable || keys.includes(field.id)) && !column.notnull && !rowidKey)
+    if (
+      !remote.view &&
+      (!field.nullable || keys.includes(field.id)) &&
+      !column.notnull &&
+      !rowidKey
+    )
       return fail(table.id + '/' + field.id + ': 必須制約がありません。');
   }
   const unique = indexes
@@ -486,6 +568,7 @@ function validateResolvedSubDbSchema(
     });
   unique.push(keys);
   if (
+    !remote.view &&
     table.keys.some(
       (key) =>
         key.type === 'SK' &&

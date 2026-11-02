@@ -1,7 +1,7 @@
 import { constants, type DatabaseSync } from 'node:sqlite';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { resolveSubDbTable } from './subdb';
+import { resolveSubDbTable, subDbSchema } from './subdb';
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
 
 /** Lex and transform a SELECT relation graph; SQLite validates expressions and resolves columns. */
@@ -341,11 +341,54 @@ export function withOperatorReadAuthorization<T>(
   onRead?: (physicalTable: string, field: string, schema?: string) => void,
   remote?: OperatorRemoteRead | readonly OperatorRemoteRead[],
 ): T {
-  const remotes: readonly OperatorRemoteRead[] = remote
+  const requested: readonly OperatorRemoteRead[] = remote
     ? Array.isArray(remote)
       ? remote
       : [remote as OperatorRemoteRead]
     : [];
+  // SQLite authorizes expanded view reads as well as the view's projection.
+  // Only declared relations/fields in the same connection may participate;
+  // stored view SQL is not a grant to arbitrary snapshot tables or columns.
+  const remotes = [...requested];
+  for (const source of requested) {
+    const owner = document.tables.find(
+      (table) =>
+        table.attributes.DB &&
+        subDbSchema(document.id, table.attributes.DB) === source.schema &&
+        (table.attributes.ModuleID || table.id) === source.physical,
+    );
+    if (!owner) continue;
+    const relations = new Map(
+      db
+        .prepare('PRAGMA ' + quote(source.schema) + '.table_list')
+        .all()
+        .map((row) => [String(row.name).toLowerCase(), String(row.type)]),
+    );
+    for (const table of document.tables.filter(
+      (table) => table.attributes.DB === owner.attributes.DB,
+    )) {
+      const physical = table.attributes.ModuleID || table.id;
+      // A view cannot smuggle an internal, virtual or shadow object past the
+      // resolver's ordinary-table/view boundary merely by declaring its name.
+      if (
+        /^sqlite_/i.test(physical) ||
+        !['table', 'view'].includes(relations.get(physical.toLowerCase()) ?? '')
+      )
+        continue;
+      if (remotes.some((item) => item.schema === source.schema && item.physical === physical))
+        continue;
+      const fields = table.fields
+        .filter(
+          (field) =>
+            !field.virtual &&
+            (!field.attributes.PhysicalID || field.attributes.PhysicalID === field.id),
+        )
+        .map((field) => field.id);
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+      if (counter !== '*NONE' && !fields.includes(counter)) fields.push(counter);
+      remotes.push({ schema: source.schema, physical, fields });
+    }
+  }
   const allowed = new Map(
     (remotes.length ? [] : document.tables)
       .filter((t) => !t.attributes.DB)

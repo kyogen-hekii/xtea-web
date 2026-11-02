@@ -6,12 +6,14 @@ import {
   optionTokens,
   promptListDefinition,
   sourceField,
+  unpadChar,
   type ModelDocument,
   type ModelFunction,
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
-import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, controlKeyEquals } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { resolveSessionValue, runtimeSession } from './application-session';
 import { StorageError } from './errors';
 
@@ -23,7 +25,7 @@ export type RuntimeUser = {
   EmailAddress?: string | null;
 };
 
-function historyContext(db: DatabaseSync, document: ModelDocument) {
+function historyContext(db: DatabaseSync, document: ModelDocument, write = false) {
   const id = document.attributes.UserFilterValueTable;
   if (!id) return undefined;
   const table = document.tables.find((item) => item.id === id);
@@ -35,12 +37,14 @@ function historyContext(db: DatabaseSync, document: ModelDocument) {
     throw new StorageError('UserFilterValueTable のテーブル定義を確認してください: ' + id, 422);
   const user = runtimeSession(db).user;
   if (!user) return undefined; // A runtime client cookie is NOT an authenticated user.
-  // History uses an autonomous sidecar: reject before opening it or reading a
-  // legacy local copy of a DB-tagged control table.
-  assertMainWrite(db, document.id, table, 'UserFilterValueTable');
+  // A snapshot can supply initial history, but is never an autonomous writable
+  // preference store. Refuse writes before opening a sidecar or resolving data.
+  if (write) assertMainWrite(db, document.id, table, 'UserFilterValueTable');
   return {
     user: user.ID,
-    table: quote(physicalTable(db, document.id, id)),
+    table: referenceTable(db, document, table),
+    remote: !!table.attributes.DB,
+    definition: table,
     id,
   };
 }
@@ -84,13 +88,27 @@ export function getFilterValueMap(
   const context = historyContext(db, document);
   if (!context) return {};
   const values: RecordValues = Object.create(null);
-  // Preserve imported control-table content as the initial preference snapshot.
+  // Preserve imported content as the initial preference snapshot. Remote CHAR
+  // keys use the shared storage-padding adapter; the trusted user.ID and MAIN
+  // sidecar key/identity policy are unchanged.
   for (const row of db
     .prepare(
-      'SELECT IDFILTER, TXVALUE FROM ' + context.table + ' WHERE IDUSER = ? AND IDFUNCTION = ?',
+      'SELECT IDFILTER, TXVALUE FROM ' +
+        context.table +
+        ' WHERE ' +
+        (context.remote ? controlKeyEquals(context.definition, 'IDUSER') : 'IDUSER = ?') +
+        ' AND ' +
+        (context.remote ? controlKeyEquals(context.definition, 'IDFUNCTION') : 'IDFUNCTION = ?'),
     )
     .all(context.user, String(functionId)))
-    values[String(row.IDFILTER)] = row.TXVALUE == null ? '' : String(row.TXVALUE).trimEnd();
+    values[
+      context.remote &&
+      context.definition.fields.find((field) => field.id === 'IDFILTER')?.type.toUpperCase() ===
+        'CHAR'
+        ? unpadChar(String(row.IDFILTER))
+        : String(row.IDFILTER)
+    ] = row.TXVALUE == null ? '' : String(row.TXVALUE).trimEnd();
+  if (context.remote) return values; // Do not overlay stale MAIN preferences on snapshot data.
   withHistory(db, true, (history) => {
     for (const row of history
       .prepare(
@@ -109,7 +127,7 @@ export function setFilterValue(
   source: unknown,
   value: unknown,
 ) {
-  const context = historyContext(db, document);
+  const context = historyContext(db, document, true);
   if (!context) return;
   if (
     typeof functionId !== 'string' ||

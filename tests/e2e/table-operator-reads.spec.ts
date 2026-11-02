@@ -17,7 +17,7 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
   const writer = new DatabaseSync(source);
   try {
     writer.exec(
-      "PRAGMA journal_mode=WAL; CREATE TABLE records(id INTEGER PRIMARY KEY, name TEXT, secret TEXT); INSERT INTO records VALUES (7,'remote row','hidden'); CREATE TABLE details(id INTEGER PRIMARY KEY, label TEXT); INSERT INTO details VALUES (7,'detail row')",
+      "PRAGMA journal_mode=WAL; CREATE TABLE records(id INTEGER PRIMARY KEY, name TEXT, secret TEXT); INSERT INTO records VALUES (7,'remote row','hidden'); CREATE TABLE details(id INTEGER PRIMARY KEY, label TEXT); INSERT INTO details VALUES (7,'detail row'); CREATE VIEW summary_rows AS SELECT id,label FROM details",
     );
     const f = multiRowFixture('AttachedScript', 4);
     f.document.editorSystem = {
@@ -83,13 +83,18 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         { ...newField('label', 'label'), size: 30 },
       ];
       detail.keys = [{ type: 'PK', fields: ['id'] }];
-      doc.tables.push(remote, detail);
+      const view = structuredClone(detail);
+      view.id = 'RemoteView';
+      view.attributes = { DB: 'REMOTE', ModuleID: 'summary_rows' };
+      doc.tables.push(remote, detail, view);
       const root = doc.functions.find((item) => item.id === f.root.id)!;
       root.scripts[0]!.text = root.scripts[0]!.text.replace(
         "instance.parmMap.put('CONTEXT','keep');",
         `var remote=instance.createTableOperator('Select','RemoteRecords');
          if(remote.execute()!==1 || !remote.next() || remote.getValueOf('name')!=='remote row') throw Error('wrong database');
-         var count=instance.createTableOperator('Count','RemoteRecords');if(count.execute()!==1) throw Error('wrong count');
+         var count=instance.createTableOperator('Count','RemoteRecords');count.addWhere("RemoteRecords.id IN (SELECT id FROM RemoteMore WHERE label='detail row')");if(count.execute()!==1) throw Error('wrong count');
+         var view=instance.createTableOperator('Select','RemoteView');view.addWhere('id=7');if(!view.next() || view.getValueOf('label')!=='detail row')throw Error('wrong view');
+         var hidden=false;try{var unsafe=instance.createTableOperator('Select','RemoteRecords');unsafe.addWhere('secret IS NOT NULL');unsafe.execute();}catch(e){hidden=true;}if(!hidden)throw Error('unsafe extra predicate');
          var raw=instance.createTableOperator('SELECT a.id AS rowid,b.label AS description FROM RemoteRecords a JOIN RemoteMore b ON a.id=b.id');
          if(!raw.next() || raw.getValueOf('description')!=='detail row') throw Error('wrong raw SQL');
          var cross=false;try {instance.createTableOperator('SELECT a.id FROM RemoteRecords a JOIN ${f.table.id} b ON a.id=b.ID').execute();} catch(e) {cross=String(e).includes('異なるDB');}

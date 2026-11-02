@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FunctionPreparation, ModelDocument, RecordValues } from '@xtea/model';
-import { controlKeyEquals } from './application-store';
+import { assertMainWrite, controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { StorageError } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
@@ -75,6 +75,13 @@ export function newRuntimeSession(
   document: ModelDocument,
   revision: number,
 ): RuntimeSession {
+  // Original SessionTable/SessionDetailTable are implicit write targets (help
+  // Table.HTML:56; Session.java:771,2545,2668,2734), never read-only controls.
+  // Keep imported assignments visible but reject before starting runtime work.
+  for (const attribute of ['SessionTable', 'SessionDetailTable']) {
+    const table = document.tables.find((table) => table.id === document.attributes[attribute]);
+    if (table) assertMainWrite(db, document.id, table, attribute);
+  }
   const calendar = controlTable(db, document, 'CalendarTable', ['KBCALENDAR', 'DTOFF']);
   const rows = calendar
     ? db.prepare('SELECT KBCALENDAR, DTOFF FROM ' + calendar.physical + ' LIMIT 100001').all()
