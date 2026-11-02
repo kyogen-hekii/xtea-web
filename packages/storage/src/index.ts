@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
 import { HostFeedbackJournal } from './host-feedback';
 export { HostAccessPolicy, hostPolicySchema } from './host-access';
+export { hostPathWithin, hostPathLexicallyWithin } from './host-path';
+import { HostChooser, type HostChooserInput } from './host-chooser';
 import {
   workspaceInventory,
   putWorkspaceFile,
@@ -25,7 +27,7 @@ import {
   renameSync,
   writeFileSync,
 } from 'node:fs';
-import { join, toNamespacedPath } from 'node:path';
+import { dirname, join, toNamespacedPath } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -335,6 +337,7 @@ export class ProjectStore {
   }
 
   readonly hostAccess: HostAccessPolicy;
+  private readonly hostChooser: HostChooser;
   private readonly hostFeedbackJournal = new HostFeedbackJournal();
   private readonly hostFeedbackGenerations = new Map<string, number>();
   private bindStandaloneHostFeedback(db: DatabaseSync, project: string, client: string) {
@@ -678,6 +681,7 @@ export class ProjectStore {
         throw new RangeError('Invalid timer limit: ' + name);
     this.timerLimits = { ...timerLimits };
     this.hostAccess = new HostAccessPolicy(root);
+    this.hostChooser = new HostChooser(this.hostAccess);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
   }
@@ -1901,6 +1905,35 @@ export class ProjectStore {
     client?: string,
   ) {
     return this.execution(id, executionId, client).outputExcel(input);
+  }
+  chooseExecutionHost(
+    id: string,
+    executionId: string,
+    stepId: string,
+    field: string,
+    input: HostChooserInput,
+    client: string = this.localClient,
+  ) {
+    const execution = this.execution(id, executionId, client);
+    const config = execution.hostChooserField(stepId, field);
+    const scope = JSON.stringify([client, executionId, stepId, field]);
+    const actor = execution.hostActor;
+    const snapshot = { ...config };
+    const selection = { ...input };
+    const result = this.hostChooser.run(id, actor, scope, snapshot, selection);
+    if ('selected' in result) {
+      config.currentFolder =
+        config.kind === 'directory' ? result.selected : dirname(result.selected);
+      execution.rememberHostChoice(stepId, field, result.selected, () => {
+        this.hostChooser.run(id, actor, scope, snapshot, selection);
+      });
+    } else {
+      // Chooser navigation belongs to the retained field, not its ALPHA value.
+      // The same dialog object survives nested prompts and browser reload.
+      config.currentFolder = result.directory;
+      config.filter = result.filter;
+    }
+    return result;
   }
   replyExecution(id: string, executionId: string, input: ExecutionReply, client?: string) {
     return this.execution(id, executionId, client).reply(input);

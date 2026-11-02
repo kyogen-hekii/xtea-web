@@ -1609,6 +1609,7 @@ export function ScriptLauncher({
             )}
             {pending.dialog.kind === 'input' ? (
               <ExecutionInputDialog
+                key={pending.stepId}
                 dialog={pending.dialog}
                 values={values}
                 busy={busy}
@@ -1621,6 +1622,18 @@ export function ScriptLauncher({
                 }}
                 onReply={() => reply(false)}
                 onPrompt={(key) => reply(false, undefined, 'inputPrompt', key)}
+                onChooseHost={(key) => async (input, signal) => {
+                  const response = await fetcher(base + '/runs/' + state!.id + '/host-chooser', {
+                    method: 'POST',
+                    signal,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ stepId: pending.stepId, field: key, ...input }),
+                  });
+                  const data = await response.json();
+                  assertRuntimeFetchActive(fetcher);
+                  if (!response.ok) throw new Error(data.error ?? 'Host chooser failed.');
+                  return data;
+                }}
               />
             ) : null}
             <button className="button subtle" disabled={busy} onClick={() => reply(true)}>

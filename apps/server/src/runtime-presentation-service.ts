@@ -54,6 +54,23 @@ export function containsSecret(bytes: Buffer, secrets: readonly string[]) {
     );
   });
 }
+/** JSON escaping is transport encoding, not redaction: inspect decoded strings. */
+export function containsSecretStrings(value: unknown, secrets: readonly string[]): boolean {
+  if (typeof value === 'string') return secrets.some((secret) => value.includes(secret));
+  if (Array.isArray(value)) return value.some((item) => containsSecretStrings(item, secrets));
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    Object.values(value).some((item) => containsSecretStrings(item, secrets))
+  );
+}
+export function hostChooserPresentation(
+  result: ReturnType<ProjectStore['chooseExecutionHost']>,
+  secrets: readonly string[],
+) {
+  if (containsSecretStrings(result, secrets)) throw missing();
+  return result;
+}
 function shareableAsset(asset: ProjectAsset, secrets: readonly string[]) {
   // Asset path/name are protocol identifiers, not credential provenance. Never
   // remove or rewrite them merely because a configured value is a substring.
@@ -719,6 +736,21 @@ export class RuntimePresentationService {
     )
       throw missing();
     return this.projectRetained(principal, project, client, state.id, state, before);
+  }
+
+  chooseHost(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    stepId: string,
+    field: string,
+    input: Parameters<ProjectStore['chooseExecutionHost']>[4],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const result = this.store.chooseExecutionHost(project, runId, stepId, field, input, client);
+    // A canonical host path cannot be redacted into a different path.
+    return hostChooserPresentation(result, definitionSecrets(before.document));
   }
 
   async reply(

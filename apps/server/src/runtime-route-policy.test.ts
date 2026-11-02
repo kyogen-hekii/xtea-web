@@ -43,6 +43,7 @@ function paths() {
     ['GET', `${base}/runs/${run}`],
     ['DELETE', `${base}/runs/${run}`],
     ['POST', `${base}/runs/${run}/reply`],
+    ['POST', `${base}/runs/${run}/host-chooser`],
     ['POST', `${base}/runs/${run}/query`],
     ['POST', `${base}/runs/${run}/timer/heartbeat`],
     ['POST', `${base}/runs/${run}/timer/stop`],
@@ -175,6 +176,7 @@ test('all registered direct and retained Hono route overlaps are explicitly acco
       'GET /api/projects/:id/execute/:functionId/picker -> GET /api/projects/:id/execute/runs/:executionId',
       'GET /api/projects/:id/execute/:functionId/records -> GET /api/projects/:id/execute/runs/:executionId',
       'GET /api/projects/:id/execute/:functionId/references/:referenceId -> GET /api/projects/:id/execute/runs/:executionId/presentation',
+      'POST /api/projects/:id/execute/:functionId/details/:detailId -> POST /api/projects/:id/execute/runs/:executionId/host-chooser',
       'POST /api/projects/:id/execute/:functionId/details/:detailId -> POST /api/projects/:id/execute/runs/:executionId/query',
       'POST /api/projects/:id/execute/:functionId/details/:detailId -> POST /api/projects/:id/execute/runs/:executionId/reply',
     ]);
@@ -382,6 +384,7 @@ test('real runtime route handlers distinguish a direct function named runs from 
       '/api/projects/:id/execute/runs/:executionId/*',
       '/api/projects/:id/execute/runs/:executionId/presentation',
       '/api/projects/:id/execute/runs/:executionId/reply',
+      '/api/projects/:id/execute/runs/:executionId/host-chooser',
       '/api/projects/:id/execute/runs/:executionId/query',
     ]);
     for (const route of production.routes) {
@@ -459,6 +462,7 @@ test('real runtime route handlers distinguish a direct function named runs from 
     const retained = vi.spyOn(RuntimePresentationService.prototype, 'retained');
     const reply = vi.spyOn(RuntimePresentationService.prototype, 'reply');
     const query = vi.spyOn(RuntimePresentationService.prototype, 'query');
+    const chooseHost = vi.spyOn(RuntimePresentationService.prototype, 'chooseHost');
     const noReference = await host.request(
       'http://localhost' + actualBase + '/runs/references/presentation',
       { headers },
@@ -470,7 +474,7 @@ test('real runtime route handlers distinguish a direct function named runs from 
     expect(reference.mock.calls[0]?.[3]).toBe('runs');
     expect(reference.mock.calls[0]?.[4]).toBe('presentation');
     expect(retained).not.toHaveBeenCalled();
-    for (const selector of ['reply', 'query']) {
+    for (const selector of ['reply', 'query', 'host-chooser']) {
       const response = await host.request(
         'http://localhost' + actualBase + '/runs/details/' + selector,
         { method: 'POST', headers, body: JSON.stringify({ key: { ID: '2' }, query: {} }) },
@@ -479,7 +483,8 @@ test('real runtime route handlers distinguish a direct function named runs from 
       expect(detail.mock.calls.at(-1)?.[3]).toBe('runs');
       expect(detail.mock.calls.at(-1)?.[4]).toBe(selector);
     }
-    expect(detail).toHaveBeenCalledTimes(2);
+    expect(detail).toHaveBeenCalledTimes(3);
+    expect(chooseHost).not.toHaveBeenCalled();
     expect(reply).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();
     reference.mockRestore();
@@ -487,6 +492,7 @@ test('real runtime route handlers distinguish a direct function named runs from 
     retained.mockRestore();
     reply.mockRestore();
     query.mockRestore();
+    chooseHost.mockRestore();
     const deleted = await host.request('http://localhost' + actualBase + '/runs/records', {
       method: 'DELETE',
       headers,

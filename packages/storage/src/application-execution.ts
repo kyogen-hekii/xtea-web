@@ -851,6 +851,35 @@ export class ScriptExecution {
     return this.visibleState();
   }
 
+  private readonly hostChoices = new Map<
+    string,
+    { step: string; path: string; validate: () => void }
+  >();
+  get hostActor() {
+    return `${this.session.principalRole ?? 'local'}:${this.session.user?.ID ?? this.session.id}`;
+  }
+  rememberHostChoice(step: string, field: string, path: string, validate: () => void) {
+    this.hostChoices.set(field, { step, path, validate });
+  }
+
+  /** Selection is auxiliary to a retained input, never a script replay/reply. */
+  hostChooserField(stepId: string, key: string) {
+    this.authorize?.('reply');
+    this.guard();
+    const pending = this.state.pending;
+    if (
+      this.state.status !== 'waiting' ||
+      !pending ||
+      pending.stepId !== stepId ||
+      pending.dialog.kind !== 'input'
+    )
+      throw new StorageError('この入力要求は終了しています。', 409);
+    const field = pending.dialog.fields.find((item) => item.key === key);
+    if (!field?.chooser || field.type !== 'ALPHA' || !field.editable || field.area === -1)
+      throw new StorageError('この項目ではホストを選択できません。', 422);
+    return field.chooser;
+  }
+
   nextState(): Promise<ExecutionState> {
     return this.state.status === 'running'
       ? this.next.promise
@@ -865,6 +894,12 @@ export class ScriptExecution {
       if (!isDeepStrictEqual(input, repeated.input))
         throw new StorageError('同じ入力IDで異なる内容は送信できません。', 409);
       return repeated.result;
+    }
+    // Already consumed replies above stay idempotent even after files change.
+    // Fresh submission of an approved path rechecks its listed identity/grant.
+    for (const [key, choice] of this.hostChoices) {
+      if (!input.cancel && choice.step === input.stepId && input.values[key] === choice.path)
+        choice.validate();
     }
     const originalInput = input;
     const pending = this.state.pending;
@@ -3755,6 +3790,18 @@ export class ScriptExecution {
         if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
         if (parsed.data.kind === 'input') {
           const dialog: ScriptDialog = parsed.data;
+          const choosers = () =>
+            Object.fromEntries(
+              dialog.fields
+                .filter((field) => field.chooser)
+                .map((field) => [
+                  field.key,
+                  {
+                    currentFolder: field.chooser!.currentFolder,
+                    filter: field.chooser!.filter,
+                  },
+                ]),
+            );
           const itemIndexes = () =>
             Object.fromEntries(
               dialog.fields
@@ -3780,6 +3827,7 @@ export class ScriptExecution {
             if (reply.cancel || reply.action !== 'inputPrompt') {
               result = {
                 ...reply,
+                choosers: choosers(),
                 inputItems: itemIndexes(),
                 values: Object.fromEntries(dialog.fields.map((field) => [field.key, field.value])),
               };
@@ -3808,6 +3856,7 @@ export class ScriptExecution {
               if (closeInput) {
                 result = {
                   cancel: true,
+                  choosers: choosers(),
                   inputItems: itemIndexes(),
                   values: Object.fromEntries(
                     dialog.fields.map((field) => [field.key, field.value]),
@@ -3822,6 +3871,7 @@ export class ScriptExecution {
               if (closeInput) {
                 result = {
                   cancel: true,
+                  choosers: choosers(),
                   inputItems: itemIndexes(),
                   values: Object.fromEntries(
                     dialog.fields.map((field) => [field.key, field.value]),

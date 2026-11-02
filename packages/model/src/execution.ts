@@ -39,6 +39,16 @@ export const dialogFieldSchema = z
     key: z.string().max(128),
     parmID: z.string().max(128).optional(),
     prompt: inputPrompterSchema.optional(),
+    chooser: z
+      .object({
+        kind: z.enum(['file', 'directory']),
+        title: z.string().max(1000),
+        extensions: z.string().max(1000),
+        currentFolder: z.string().max(2048),
+        filter: z.number().int().min(-1).max(1000).optional(),
+      })
+      .strict()
+      .optional(),
     caption: z.string().max(1000),
     type: z.enum([
       'ALPHA',

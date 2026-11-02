@@ -1,4 +1,5 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { HostChooser, type HostChooserRequest } from './HostChooser';
 import './ExecutionInputDialog.css';
 import { Notice } from './components';
 import { acceptsRuntimeKey } from './runtime-controls';
@@ -16,6 +17,7 @@ export function ExecutionInputDialog({
   onChange,
   onReply,
   onPrompt,
+  onChooseHost,
 }: {
   dialog: Input;
   values: ScriptParameters;
@@ -25,8 +27,14 @@ export function ExecutionInputDialog({
   onChange: (key: string, value: unknown, itemIndex?: number) => void;
   onReply: () => void;
   onPrompt: (key: string) => void;
+  onChooseHost?: (key: string) => HostChooserRequest;
 }) {
   const id = useId();
+  const [choosing, setChoosing] = useState<string>();
+  const chooserButton = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!choosing) chooserButton.current?.focus();
+  }, [choosing]);
   return (
     <form
       className="input-dialog-form"
@@ -35,6 +43,7 @@ export function ExecutionInputDialog({
         event.preventDefault();
         if (
           !busy &&
+          !choosing &&
           acceptsRuntimeKey(event) &&
           !event.ctrlKey &&
           !event.altKey &&
@@ -45,7 +54,7 @@ export function ExecutionInputDialog({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy) onReply();
+        if (!busy && !choosing) onReply();
       }}
     >
       {error && <Notice id={id + '-error'}>{error}</Notice>}
@@ -60,7 +69,7 @@ export function ExecutionInputDialog({
                 const invalid = !!error && error.includes(field.caption);
                 const props = {
                   id: controlId,
-                  disabled: busy || !field.editable,
+                  disabled: busy || !!choosing || !field.editable,
                   'aria-invalid': invalid,
                   'aria-describedby':
                     [
@@ -141,12 +150,39 @@ export function ExecutionInputDialog({
                         onChange={(event) => onChange(field.key, event.target.value)}
                       />
                     )}
+                    {field.chooser && onChooseHost && (
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        aria-label={field.caption + 'のホストパスを選択'}
+                        disabled={busy || !!choosing || !field.editable}
+                        onClick={(event) => {
+                          chooserButton.current = event.currentTarget;
+                          setChoosing(field.key);
+                        }}
+                      >
+                        ホストから選択
+                      </button>
+                    )}
+                    {field.chooser && choosing === field.key && onChooseHost && (
+                      <HostChooser
+                        key={field.key}
+                        {...field.chooser}
+                        size={field.size}
+                        request={onChooseHost(field.key)}
+                        onSelect={(path) => {
+                          onChange(field.key, path);
+                          setChoosing(undefined);
+                        }}
+                        onCancel={() => setChoosing(undefined)}
+                      />
+                    )}
                     {field.prompt && (
                       <button
                         type="button"
                         className="button secondary small"
                         aria-label={field.caption + 'を検索して選択'}
-                        disabled={busy || !field.editable || !!field.promptDiagnostic}
+                        disabled={busy || !!choosing || !field.editable || !!field.promptDiagnostic}
                         title={field.promptDiagnostic}
                         onClick={() => onPrompt(field.key)}
                       >
@@ -175,7 +211,7 @@ export function ExecutionInputDialog({
       >
         {dialog.message}
       </div>
-      <button className="button primary" disabled={busy} type="submit">
+      <button className="button primary" disabled={busy || !!choosing} type="submit">
         {busy ? '処理しています…' : '確定'}
       </button>
     </form>

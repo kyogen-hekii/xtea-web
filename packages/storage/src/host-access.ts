@@ -11,7 +11,8 @@ import {
   constants,
 } from 'node:fs';
 const realpathSync = fsRealpath.native;
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { hostPathLexicallyWithin, hostPathWithin } from './host-path';
 import { fileURLToPath } from 'node:url';
 import { isIP } from 'node:net';
 import { z } from 'zod';
@@ -273,24 +274,10 @@ function fileBytes(policy: HostPolicy, input: string, db: DatabaseSync) {
   }
   const path = input.startsWith('file:') ? fileURLToPath(input) : input;
   if (!isAbsolute(path) || !safeText(path)) deny('an absolute file path is required.');
-  const within = (folder: string, candidate: string) => {
-    const normalize = (value: string) =>
-      process.platform === 'win32' && value.startsWith('\\\\?\\')
-        ? value.startsWith('\\\\?\\UNC\\')
-          ? '\\\\' + value.slice(8)
-          : value.slice(4)
-        : value;
-    const child = relative(normalize(folder), normalize(candidate));
-    return child !== '' && child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child);
-  };
-  if (!policy.folders.some((folder) => within(folder, path)))
+  if (!policy.folders.some((folder) => hostPathLexicallyWithin(folder, path)))
     deny('file is outside the allowed folders.');
   const real = realpathSync(path);
-  const inside = policy.folders.some((folder) => {
-    // A replaced folder symlink cannot widen a previously canonical grant.
-    if (realpathSync(folder) !== folder) return false;
-    return within(folder, real);
-  });
+  const inside = policy.folders.some((folder) => hostPathWithin(folder, real));
   if (!inside) deny('file is outside the allowed folders.');
   const info = statSync(real);
   if (!info.isFile() || info.size > 8 * 1024 * 1024) deny('file must be regular and at most 8 MB.');

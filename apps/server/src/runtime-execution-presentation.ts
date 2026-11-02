@@ -329,6 +329,15 @@ function runtimeProjection(
       key: str,
       parmID: str.optional(),
       prompt: prompter.optional(),
+      chooser: z
+        .object({
+          kind: z.enum(['file', 'directory']),
+          title: text,
+          extensions: text,
+          currentFolder: z.string().transform(() => ''),
+          filter: num.optional(),
+        })
+        .optional(),
       caption: text,
       type: z.enum([
         'ALPHA',

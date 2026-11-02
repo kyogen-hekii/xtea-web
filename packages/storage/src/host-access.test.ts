@@ -232,6 +232,52 @@ async function smtp(root: string, reject = false) {
     read: () => JSON.parse(readFileSync(file, 'utf8')) as { content: string; commands: string[] },
   };
 }
+test('RV01 shared real ancestry rejects junction targets for browse, edit and mail attachment before delivery', async () => {
+  const f = fixture();
+  try {
+    const allowed = join(f.root, 'allowed');
+    const outside = join(f.root, 'OUTSIDE');
+    mkdirSync(allowed);
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'private.txt'), 'not granted');
+    symlinkSync(outside, join(allowed, 'jump'), process.platform === 'win32' ? 'junction' : 'dir');
+    const server = await smtp(f.root);
+    f.document.attributes = { SmtpHost: '127.0.0.1', SmtpPort: String(server.port) };
+    f.policy.write(
+      'project',
+      0,
+      { programs: [], destinations: [`smtp://127.0.0.1:${server.port}`], folders: [allowed] },
+      'owner',
+    );
+    const path = join(allowed, 'jump', 'private.txt');
+    f.call('browseFile', path);
+    f.call('editFile', path);
+    f.call(
+      'sendMail',
+      'a@example.test',
+      'b@example.test',
+      '',
+      'Denied attachment',
+      'Body',
+      path,
+      'private.txt',
+      'UTF-8',
+    );
+    expect(f.events).toHaveLength(3);
+    expect(
+      f.events.every(
+        (event) => 'message' in event && event.message.includes('outside the allowed folders'),
+      ),
+    ).toBe(true);
+    for (const operation of ['browseFile', 'editFile', 'sendMail'])
+      expect(f.policy.history('project')).toContainEqual(
+        expect.objectContaining({ operation, allowed: 0 }),
+      );
+  } finally {
+    f.db.close();
+  }
+});
+
 test.each([false, true])(
   'SMTP local fixture supports both forms and password-only auth (%s)',
   async (authenticated) => {

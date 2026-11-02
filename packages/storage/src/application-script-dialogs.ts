@@ -65,10 +65,12 @@ class InputField {
       receiveFrom:String(receiveFrom),receiveTo:String(receiveTo)};
   }
   setFileChooser(title,extensions,currentFolder=String(this.state.value??'')) {
-    throw new Error('InputDialog.setFileChooser: native path selection requires an authorized host filesystem adapter (title='+String(title)+', extensions='+String(extensions)+', currentFolder='+String(currentFolder)+'). Browser filenames are not local paths.');
+    if(this.state.type!=='ALPHA')return;
+    this.state.chooser={kind:'file',title:String(title),extensions:String(extensions),currentFolder:String(currentFolder)};
   }
   setDirectoryChooser(title,currentFolder=String(this.state.value??'')) {
-    throw new Error('InputDialog.setDirectoryChooser: native directory selection requires an authorized host filesystem adapter (title='+String(title)+', currentFolder='+String(currentFolder)+'). Browser directory names are not local paths.');
+    if(this.state.type!=='ALPHA')return;
+    this.state.chooser={kind:'directory',title:String(title),extensions:'',currentFolder:String(currentFolder)};
   }
   jFileChooser_actionPerformed() {
     throw new Error('InputDialog chooser approval requires an authorized host filesystem adapter. No native chooser is configured.');
@@ -111,6 +113,8 @@ class InputDialog {
           field.state.value=index<0?null:field.state.items[index].value;
         }
       }
+      for(const field of this.fields) if(field.state.chooser && reply.choosers?.[field.state.key])
+        Object.assign(field.state.chooser,reply.choosers[field.state.key]);
       return reply.cancel ? -1 : 0;
     } finally { this.visible=false; }
   }

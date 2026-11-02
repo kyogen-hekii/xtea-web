@@ -944,6 +944,45 @@ export function createApp(
       );
     })
     .post(
+      '/api/projects/:id/execute/runs/:executionId/host-chooser',
+      retainedJsonBody(
+        z
+          .object({
+            stepId: z.string().max(128),
+            field: z.string().max(128),
+            path: z.string().max(2048).optional(),
+            select: z.string().max(10000).optional(),
+            filter: z.number().int().min(-1).max(1000).optional(),
+          })
+          .strict(),
+      ),
+      (c, next) => {
+        const principal = c.get('principal');
+        if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
+        const { stepId, field, ...input } = c.req.valid('json');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.chooseHost(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('executionId'),
+                stepId,
+                field,
+                input,
+              )
+            : store.chooseExecutionHost(
+                c.req.param('id'),
+                c.req.param('executionId'),
+                stepId,
+                field,
+                input,
+                c.get('runtimeClient'),
+              ),
+        );
+      },
+    )
+    .post(
       '/api/projects/:id/execute/runs/:executionId/reply',
       retainedJsonBody(executionReplySchema),
       async (c, next) => {

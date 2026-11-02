@@ -43,6 +43,7 @@ const retained = new Set([
   'GET ',
   'DELETE ',
   'POST reply',
+  'POST host-chooser',
   'POST query',
   'POST timer/heartbeat',
   'POST timer/stop',

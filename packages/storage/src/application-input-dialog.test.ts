@@ -35,6 +35,40 @@ function setup(prefix = 'InputAPI', script?: string) {
   return { store, id, start, reply };
 }
 
+test('chooser overloads retain title/filter/current value without treating names as browser-local paths', async () => {
+  const f = setup(
+    'ChooserOverloads',
+    `
+    var d=session.getInputDialog();
+    var a=d.addField('File default','ALPHA'); a.setSize(100); a.setValue('/configured/folder'); a.setFileChooser('Open','txt;csv');
+    var b=d.addField('File explicit','ALPHA'); b.setFileChooser('Other','', '/explicit/folder');
+    var c=d.addField('Directory default','ALPHA'); c.setSize(100); c.setValue('/current/folder'); c.setDirectoryChooser('Folder');
+    var e=d.addField('Directory explicit','ALPHA'); e.setDirectoryChooser('Other folder','/explicit/directory');
+    var n=d.addField('Number','NUMERIC'); n.setFileChooser('ignored','txt'); n.setDirectoryChooser('ignored');
+    d.request('Configuration');
+  `,
+  );
+  try {
+    const state = await f.start();
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.pending!.dialog.fields.map((field) => field.chooser)).toEqual([
+      { kind: 'file', title: 'Open', extensions: 'txt;csv', currentFolder: '/configured/folder' },
+      { kind: 'file', title: 'Other', extensions: '', currentFolder: '/explicit/folder' },
+      { kind: 'directory', title: 'Folder', extensions: '', currentFolder: '/current/folder' },
+      {
+        kind: 'directory',
+        title: 'Other folder',
+        extensions: '',
+        currentFolder: '/explicit/directory',
+      },
+      undefined,
+    ]);
+    expect((await f.reply(state, { cancel: true })).status).toBe('completed');
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
 test('RV-S03-09: retained InputDialog Decimal 6/7/8/9 keeps caller empty fallback and formatted setter zero distinct', async () => {
   const fixture = inputDialogDecimalFallbackFixture('RenamedDecimalFallback');
   const f = setup('RenamedDecimalFallback', fixture.root.scripts[0]!.text);
@@ -238,12 +272,8 @@ test.each([
   'd.setWidth(0)',
   'd.setMessageHeight(-1)',
   "d.addField('x','FILE_CHOOSER')",
-  "f.setFileChooser('Open','txt;csv')",
-  "f.setFileChooser('Open','txt','C:/private')",
-  "f.setDirectoryChooser('Folder')",
-  "f.setDirectoryChooser('Folder','/private')",
   'f.jFileChooser_actionPerformed(null)',
-])('invalid or authority-blocked public call is explicit: %s', async (call) => {
+])('invalid public call is explicit: %s', async (call) => {
   const f = setup(
     'Explicit',
     `var d=session.getInputDialog();var f=d.addField('File','ALPHA');f.setValue('initial');

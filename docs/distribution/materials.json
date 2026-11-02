@@ -4670,6 +4670,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/HostChooser.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFInputDialogField.java"],
+      "change": "S23 authorized server-host browser UI; Driver chooser is reference material, no Java body copied."
+    },
     "apps/web/src/ExecutionInputDialog.tsx": {
       "classification": "ported",
       "originals": [
@@ -6756,6 +6761,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/host-path.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "XeadDriver/src/xeadDriver/XFInputDialogField.java"],
+      "change": "Shared real-directory identity ancestry for owner-granted host folders; case-sensitive NTFS safety adaptation, no original Java body copied."
+    },
+    "packages/storage/src/host-chooser.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFInputDialogField.java"],
+      "change": "S23 shared default-deny folders chooser with canonical containment and identity tokens; no Java body copied."
     },
     "packages/storage/src/host-access.ts": {
       "classification": "ported",
