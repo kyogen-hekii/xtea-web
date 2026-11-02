@@ -182,6 +182,51 @@ test('unresolved editable default stays diagnosed on held launch and manual inpu
   await store.cancelExecution(id, state.id, 'owner');
 });
 
+test('a principal without the named attribute gets the same held recovery, not a failed launch', async () => {
+  const f = initialListingFixture('HeldMissingName');
+  f.selection.filters[0]!.options = 'EQ,VALUE(USER_ATTRIBUTE:Name)';
+  const root = newFunction('HeldMissingName_Start', f.table, 'XF000');
+  root.table = '';
+  root.scripts = [
+    {
+      id: 'call',
+      name: 'call',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.callFunction('${f.selection.id}');`,
+    },
+  ];
+  f.document.functions = f.document.functions.map((fn) => (fn.id === root.id ? root : fn));
+  // Like an authenticated owner: an ID, but no Name or EmployeeNo.
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-missing-name-')), () => ({
+    ID: 'owner-id',
+  }));
+  const id = store.create({ name: 'missing name' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  const state = await store.startExecution(
+    id,
+    root.id,
+    { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    'owner',
+  );
+  if (state.pending?.dialog.kind !== 'selection') throw new Error('selection expected');
+  expect(state.pending.dialog.metadata?.diagnostic).toContain('利用者属性が初期化されていません');
+  expect(() => store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner')).toThrow(
+    '利用者属性が初期化されていません',
+  );
+  const page = store.queryExecution(
+    id,
+    state.id,
+    state.pending.stepId,
+    { filters: '{"0":"MANUAL"}' },
+    'owner',
+  );
+  expect(page.total).toBe(0);
+  await store.cancelExecution(id, state.id, 'owner');
+});
+
 test('InitialReadCount validates invalid and boundary values; zero retains unblocked listing', () => {
   const f = initialListingFixture('ReadBoundaries', 3);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-read-boundaries-')));

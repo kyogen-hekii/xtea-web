@@ -343,7 +343,11 @@ test('user attributes resolve documented keys; absent, missing and malformed att
     f.store.applicationFieldOptions(f.id, f.list.id, 'anonymous').filterMetadata?.diagnostic,
   ).toContain('選択・認証');
   f.setUser({ ID: 'alice', Name: '' });
-  expect(() => f.defaults()).toThrow('初期化');
+  // A missing attribute is held as a diagnostic, like an absent user, never an empty default.
+  const missing = f.store.applicationFieldOptions(f.id, f.list.id, 'alice').filterMetadata;
+  expect(missing?.diagnostic).toContain('初期化');
+  expect(missing?.filterDefaults).toEqual({});
+  expect(() => f.search({})).toThrow('初期化');
   expect(f.search({ '0': 'A' }).total).toBe(1); // missing attribute is not silently an empty predicate
   f.list.filters[0]!.options = 'VALUE(USER_ATTRIBUTE:Name)';
   f.store.saveApplication(f.id, 1, f.definition);

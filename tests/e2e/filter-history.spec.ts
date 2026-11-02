@@ -460,10 +460,14 @@ test('missing owner profile defaults are diagnosed, not invented from request at
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
   await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
-  await expect(page.getByRole('alert')).toContainText(
-    '利用者属性が初期化されていません: EmployeeNo',
-  );
-  await expect(page.getByRole('dialog', { name: f.list.name })).toHaveCount(0);
+  // The owner has no EmployeeNo: the editable default is held with its diagnostic and
+  // recoverable by manual input, like an absent user; it is never filled in.
+  const held = page.getByRole('dialog', { name: f.list.name });
+  await expect(held.getByText(/利用者属性が初期化されていません: EmployeeNo/)).toBeVisible();
+  // One run per project at a time: close the held list before forging another start.
+  await held.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(held).toHaveCount(0);
+  await settled(page);
   const input = {
     requestId: randomUUID(),
     definitionRevision: 1,
@@ -473,10 +477,12 @@ test('missing owner profile defaults are diagnosed, not invented from request at
     headers: { 'x-xtea-user': 'another-user' },
     data: input,
   });
-  expect(response.status()).toBe(200);
+  expect(response.status(), await response.text()).toBe(200);
   const result = await response.json();
-  expect(result.status).toBe('failed');
-  expect(result.error).toContain('利用者属性が初期化されていません: EmployeeNo');
+  expect(result.pending.dialog.metadata.diagnostic).toContain(
+    '利用者属性が初期化されていません: EmployeeNo',
+  );
+  expect(result.pending.dialog.metadata.filterDefaults).toEqual({});
   const otherContext = await browser.newContext({
     baseURL: new URL(page.url()).origin,
     storageState: { cookies: [], origins: [] },

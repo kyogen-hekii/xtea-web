@@ -90,7 +90,12 @@ import {
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
-import { boundRuntimePreparation, runtimeApplication, runtimeSession } from './application-session';
+import {
+  boundRuntimePreparation,
+  runtimeApplication,
+  runtimeSession,
+  UnresolvedUserAttribute,
+} from './application-session';
 import { runtimeFunction } from './application-preparation';
 import { saveFilterValues } from './application-filter-history';
 import { RuleExecution, withRules } from './application-rule-execution';
@@ -208,8 +213,7 @@ function filterPreparation(
     // An editable unresolved default is recoverable in the held selector. Keep the diagnostic
     // visible but do not substitute an empty value, nor bypass locked/hidden filter validation.
     if (
-      error instanceof StorageError &&
-      error.message.includes('利用者の選択・認証') &&
+      error instanceof UnresolvedUserAttribute &&
       fn.filters.some(
         (filter) =>
           filter.options.includes('USER_ATTRIBUTE:') &&

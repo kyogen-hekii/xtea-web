@@ -584,6 +584,13 @@ export function sessionApi(
   return methods;
 }
 
+/** A USER_ATTRIBUTE value the current principal cannot supply; an editable filter can recover it. */
+export class UnresolvedUserAttribute extends StorageError {
+  constructor(message: string) {
+    super(message, 422);
+  }
+}
+
 export function resolveSessionValue(db: DatabaseSync, value: string): string {
   if (value.startsWith('VALUE:')) return value.slice('VALUE:'.length).trim();
   if (value.startsWith('USER_ATTRIBUTE:')) {
@@ -592,12 +599,13 @@ export function resolveSessionValue(db: DatabaseSync, value: string): string {
       throw new StorageError('利用者属性の定義を確認してください: ' + name, 422);
     const user = runtimeSession(db).user;
     if (!user)
-      throw new StorageError(
+      throw new UnresolvedUserAttribute(
         'この検索条件には利用者の選択・認証が必要です（S12未接続）: ' + value,
-        422,
       );
     const resolved = user[name as keyof RuntimeUser];
-    if (resolved == null) throw new StorageError('利用者属性が初期化されていません: ' + name, 422);
+    // An authenticated owner has an ID but no Name/EmployeeNo; that is unresolved, not invented.
+    if (resolved == null)
+      throw new UnresolvedUserAttribute('利用者属性が初期化されていません: ' + name);
     return resolved;
   }
   if (!value.startsWith('SESSION_ATTRIBUTE:')) return value;
