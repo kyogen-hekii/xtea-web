@@ -6785,12 +6785,22 @@
     "packages/storage/src/host-java-charset.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java", "temurin8-charset-oracle"],
-      "change": "Stateful Java-compatible charset adapter from committed encoder observations. No JDK code or runtime bundled; optional reference-tool notices retained."
+      "change": "Stateful Java-compatible encoder and decoder adapters from separate committed observations. No JDK code or runtime bundled; optional reference-tool notices retained."
+    },
+    "packages/storage/src/host-java-decoders.ts": {
+      "classification": "project-authored",
+      "originals": ["temurin8-charset-oracle"],
+      "change": "S27 observable Java decoder byte-to-scalar facts for single/double-byte legacy charsets and ISO-2022-JP modes. Separate from unchanged encoder data; no JDK implementation or runtime shipped."
     },
     "packages/storage/src/host-java-charsets.ts": {
       "classification": "project-authored",
       "originals": ["temurin8-charset-oracle"],
       "change": "Generated observable Java encoder byte facts for every encodable BMP scalar, not an inverse WHATWG decoder or copied JDK implementation. Regeneration uses the project-authored HostCharsetOracle fixture; production and ordinary tests need no JVM."
+    },
+    "packages/storage/src/host-http.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "XeadDriver/src/xeadDriver/XFHttpRequest.java", "driver/help/Session.HTML"],
+      "change": "S27 HTTP GET/form POST contract reimplemented in TypeScript with project-authored bounded isolated transport and existing owner destination authorization; no copied Java bodies or dependency."
     },
     "packages/storage/src/host-mail.ts": {
       "classification": "ported",

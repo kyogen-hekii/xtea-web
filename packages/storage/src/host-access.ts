@@ -19,6 +19,7 @@ import { z } from 'zod';
 import type { ModelDocument } from '@xtea/model';
 import { StorageError } from './errors';
 import { smtpSend, mailMessage } from './host-mail';
+import { httpRequest, type HttpResolver } from './host-http';
 import { readWorkspaceFile } from './workspace-files';
 import { webProjectRoot } from './application-system-variants';
 
@@ -317,15 +318,41 @@ export function hostOperation(
   actor: string,
   operation: string,
   args: unknown[],
+  // Host-only test dependency; the Session bridge never supplies this argument.
+  resolver?: HttpResolver,
 ): string | null {
   const context = contexts.get(db);
-  let target = String(args[0] ?? '');
+  let target = ['requestWebService', 'createWebServiceRequest'].includes(operation)
+    ? ''
+    : String(args[0] ?? '');
   let authorized = false;
   try {
     if (!context) deny('no host policy is bound to this project.');
     context.guards?.at(-1)?.();
     context.presenters?.at(-1)?.authorize?.();
     const { policy } = context.policy.read(context.project);
+    if (operation === 'requestWebService' || operation === 'createWebServiceRequest') {
+      // Only the origin enters the audit: query strings may contain application secrets.
+      target = '';
+      const response = httpRequest(
+        { uri: args[0], encoding: args[1], parameters: args[2], headers: args[3] },
+        operation === 'createWebServiceRequest',
+        (origin) => {
+          target = origin;
+          authorized = false;
+          context.guards?.at(-1)?.();
+          context.presenters?.at(-1)?.authorize?.();
+          const current = context.policy.read(context.project).policy;
+          if (!current.destinations.includes(origin)) deny('HTTP destination is not allowlisted.');
+          authorized = true;
+          context.policy.audit(context.project, actor, operation, origin, true, 'request');
+          return current.destinations;
+        },
+        resolver,
+      );
+      context.policy.audit(context.project, actor, operation, target, true, 'completed');
+      return response;
+    }
     if (operation === 'executeProgram') {
       const tokens = target.trim().split(/[ \t\n\r\f]+/);
       const command = tokens.shift()!;
@@ -431,6 +458,12 @@ export function hostOperation(
     }
     deny('unknown host operation.');
   } catch (error) {
+    if (
+      ['requestWebService', 'createWebServiceRequest'].includes(operation) &&
+      error instanceof Error &&
+      error.message.startsWith('HTTP address')
+    )
+      authorized = false;
     // Do not log passwords, message bodies, program arguments or SMTP replies (which
     // may echo AUTH). The user sees a bounded diagnostic, not secret transport state.
     const reason =
@@ -466,6 +499,10 @@ export function hostOperation(
       // Mandatory pre-effect auditing still fails closed above. A second failure
       // while recording that diagnostic cannot escape the API's failure return.
     }
-    return operation === 'executeProgram' ? '' : null;
+    return operation === 'executeProgram'
+      ? ''
+      : operation === 'createWebServiceRequest'
+        ? 'ERROR: ' + reason
+        : null;
   }
 }

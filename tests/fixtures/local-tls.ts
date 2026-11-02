@@ -8,7 +8,24 @@ import { isIPv4 } from 'node:net';
 export function localTlsFixture(directory: string, additionalIpv4: readonly string[] = []) {
   if (additionalIpv4.some((address) => !isIPv4(address)))
     throw new Error('TLS fixture SAN requires literal IPv4 addresses.');
-  const addresses = [...new Set(['127.0.0.1', ...additionalIpv4])];
+  return localTlsIdentityFixture(
+    directory,
+    ['localhost'],
+    [...new Set(['127.0.0.1', ...additionalIpv4])].map((address) =>
+      Buffer.from(address.split('.').map(Number)),
+    ),
+  );
+}
+
+/** Exact SANs for identity tests; IP addresses are their 4/16 network-order bytes.
+ * Each certificate/key is generated locally, never tracked or externally issued. */
+export function localTlsIdentityFixture(
+  directory: string,
+  dnsNames: readonly string[],
+  ipAddresses: readonly Uint8Array[] = [],
+) {
+  if (ipAddresses.some((address) => ![4, 16].includes(address.length)))
+    throw new Error('TLS fixture IP SAN requires 4 or 16 bytes.');
   const der = (tag: number, ...parts: Uint8Array[]) => {
     const body = Buffer.concat(parts);
     const length =
@@ -29,7 +46,9 @@ export function localTlsFixture(directory: string, additionalIpv4: readonly stri
   const oid = (hex: string) => der(6, Buffer.from(hex, 'hex'));
   const integer = (value: number) => der(2, Buffer.from([value]));
   const algorithm = seq(oid('2a864886f70d01010b'), der(5));
-  const name = seq(der(0x31, seq(oid('550403'), der(0x0c, Buffer.from('localhost')))));
+  const name = seq(
+    der(0x31, seq(oid('550403'), der(0x0c, Buffer.from(dnsNames[0] ?? 'local-ip-fixture')))),
+  );
   const utc = (date: Date) =>
     der(
       0x17,
@@ -37,8 +56,8 @@ export function localTlsFixture(directory: string, additionalIpv4: readonly stri
     );
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const san = seq(
-    der(0x82, Buffer.from('localhost')),
-    ...addresses.map((address) => der(0x87, Buffer.from(address.split('.').map(Number)))),
+    ...dnsNames.map((name) => der(0x82, Buffer.from(name))),
+    ...ipAddresses.map((address) => der(0x87, address)),
   );
   const tbs = seq(
     der(0xa0, integer(2)),

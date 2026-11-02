@@ -225,7 +225,16 @@ export class RuleExecution {
       try {
         return methods[input.name]!(...input.args);
       } finally {
-        if (['executeProgram', 'browseFile', 'editFile', 'sendMail'].includes(input.name))
+        if (
+          [
+            'executeProgram',
+            'browseFile',
+            'editFile',
+            'sendMail',
+            'requestWebService',
+            'createWebServiceRequest',
+          ].includes(input.name)
+        )
           this.deadline += Date.now() - began;
       }
     });

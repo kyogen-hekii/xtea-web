@@ -1834,7 +1834,7 @@
       "notBundled": true,
       "notice": "docs/distribution/licenses/temurin8-charset-oracle.txt",
       "noticeSha256": "c88c890d350f969fa6f8b1d243e7730ed0db60a7bf1b8cbf71d528c03030aec8",
-      "modification": "External optional observation tool only. Project-authored fixture records Java Charset encoder bytes; no JDK source or binary is included. Production and ordinary tests use committed byte facts, not a JVM. License evidence retained conservatively; not a legal determination or distribution approval."
+      "modification": "External optional observation tool only. Project-authored fixtures record separate Java Charset encoder and decoder observations; no JDK source or binary is included. Production and ordinary tests use committed byte facts, not a JVM. License evidence retained conservatively; not a legal determination or distribution approval."
     }
   ],
   "recovery": {

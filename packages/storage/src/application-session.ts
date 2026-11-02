@@ -385,7 +385,14 @@ export function sessionApi(
   };
   const methods: Record<string, (...args: unknown[]) => unknown> = {
     ...Object.fromEntries(
-      ['executeProgram', 'browseFile', 'editFile', 'sendMail'].map((name) => [
+      [
+        'executeProgram',
+        'browseFile',
+        'editFile',
+        'sendMail',
+        'requestWebService',
+        'createWebServiceRequest',
+      ].map((name) => [
         name,
         (...args: unknown[]) =>
           hostOperation(

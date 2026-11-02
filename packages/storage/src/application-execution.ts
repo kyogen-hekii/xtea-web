@@ -4901,7 +4901,16 @@ export class ScriptExecution {
       try {
         return vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
       } finally {
-        if (['executeProgram', 'browseFile', 'editFile', 'sendMail'].includes(input.name))
+        if (
+          [
+            'executeProgram',
+            'browseFile',
+            'editFile',
+            'sendMail',
+            'requestWebService',
+            'createWebServiceRequest',
+          ].includes(input.name)
+        )
           deadline += Date.now() - began;
       }
     });

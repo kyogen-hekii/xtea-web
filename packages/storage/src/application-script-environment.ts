@@ -175,6 +175,22 @@ export function scriptHostEnvironment(
     instance.getSession = () => session;
     Object.defineProperty(instance,'session',{get:()=>session});
     for (const name of ${JSON.stringify(methods)}) {
+      // Request state stays in this VM, not in a process-global handle registry.
+      // The host receives only validated values when execute performs the effect.
+      if (name==='createWebServiceRequest') {
+        session[name]=(uri,encoding='UTF-8')=>{
+          const parameters=[], headers=[];
+          return {
+            setParameter(name,value) { parameters.push([String(name),String(value)]); },
+            setHeader(name,value) {
+              const key=String(name), index=headers.findIndex(pair=>pair[0].toLowerCase()===key.toLowerCase());
+              const pair=[key,String(value)]; if(index<0) headers.push(pair); else headers[index]=pair;
+            },
+            execute() { return __parse(__session(__stringify({name,args:[String(uri),String(encoding),parameters,headers]}))); }
+          };
+        };
+        continue;
+      }
       session[name] = (...args) => {
         if (name==='setFilterValue') args=[String(args[0]),String(args[1]),args[2]==null ? null : String(args[2])];
         const value = __parse(__session(__stringify({name,args})));

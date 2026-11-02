@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "javaVersion": "1.8.0_504-b01",
+  "vendor": "Temurin",
+  "charsets": {
+    "ISO-2022-JP": {
+      "count": 14101,
+      "streamUtf8Sha256": "90315538aba414ef7cf39bccafb92146bb23ee8d49bc1f2b938a3b81b7297b03",
+      "samples": [
+        { "hex": "8191", "text": null },
+        { "hex": "8160", "text": null },
+        { "hex": "8790", "text": null },
+        { "hex": "fa40", "text": null },
+        { "hex": "1b284a415c1b2842", "text": "A¥" },
+        { "hex": "1b284a7e1b2842", "text": "‾" },
+        { "hex": "1b284936461b2842", "text": "ｶﾆ" },
+        { "hex": "411b2442467c4b5c1b284242", "text": "A日本B" },
+        { "hex": "1b2442467c0e360f4b5c1b2842", "text": "日ｶ本" },
+        { "hex": "1b2440467c4b5c1b2842", "text": "日本" },
+        { "hex": "1b284a410a5c1b2842", "text": "A\u000a¥" },
+        { "hex": "8fa2b7", "text": null },
+        { "hex": "ff", "text": null },
+        { "hex": "81", "text": null },
+        { "hex": "1b24", "text": null },
+        { "hex": "a1c1", "text": null }
+      ]
+    },
+    "Shift_JIS": {
+      "count": 7070,
+      "streamUtf8Sha256": "ab24b19d1ac4eb279177730924ea5e1f8bb3cefab68f3c1d193fba4ee3fd3558",
+      "samples": [
+        { "hex": "8191", "text": "¢" },
+        { "hex": "8160", "text": "〜" },
+        { "hex": "8790", "text": null },
+        { "hex": "fa40", "text": null },
+        { "hex": "1b284a415c1b2842", "text": "\u001b(JA\\\u001b(B" },
+        { "hex": "1b284a7e1b2842", "text": "\u001b(J~\u001b(B" },
+        { "hex": "1b284936461b2842", "text": "\u001b(I6F\u001b(B" },
+        { "hex": "411b2442467c4b5c1b284242", "text": "A\u001b$BF|K\\\u001b(BB" },
+        { "hex": "1b2442467c0e360f4b5c1b2842", "text": "\u001b$BF|\u000e6\u000fK\\\u001b(B" },
+        { "hex": "1b2440467c4b5c1b2842", "text": "\u001b$@F|K\\\u001b(B" },
+        { "hex": "1b284a410a5c1b2842", "text": "\u001b(JA\u000a\\\u001b(B" },
+        { "hex": "8fa2b7", "text": "召ｷ" },
+        { "hex": "ff", "text": null },
+        { "hex": "81", "text": null },
+        { "hex": "1b24", "text": "\u001b$" },
+        { "hex": "a1c1", "text": "｡ﾁ" }
+      ]
+    },
+    "windows-31j": {
+      "count": 9795,
+      "streamUtf8Sha256": "f9858c009f682d8e4d0d102205776d71b70dcbaaed037ef3bb7b351da1f5ef02",
+      "samples": [
+        { "hex": "8191", "text": "￠" },
+        { "hex": "8160", "text": "～" },
+        { "hex": "8790", "text": "≒" },
+        { "hex": "fa40", "text": "ⅰ" },
+        { "hex": "1b284a415c1b2842", "text": "\u001b(JA\\\u001b(B" },
+        { "hex": "1b284a7e1b2842", "text": "\u001b(J~\u001b(B" },
+        { "hex": "1b284936461b2842", "text": "\u001b(I6F\u001b(B" },
+        { "hex": "411b2442467c4b5c1b284242", "text": "A\u001b$BF|K\\\u001b(BB" },
+        { "hex": "1b2442467c0e360f4b5c1b2842", "text": "\u001b$BF|\u000e6\u000fK\\\u001b(B" },
+        { "hex": "1b2440467c4b5c1b2842", "text": "\u001b$@F|K\\\u001b(B" },
+        { "hex": "1b284a410a5c1b2842", "text": "\u001b(JA\u000a\\\u001b(B" },
+        { "hex": "8fa2b7", "text": "召ｷ" },
+        { "hex": "ff", "text": null },
+        { "hex": "81", "text": null },
+        { "hex": "1b24", "text": "\u001b$" },
+        { "hex": "a1c1", "text": "｡ﾁ" }
+      ]
+    },
+    "EUC-JP": {
+      "count": 13137,
+      "streamUtf8Sha256": "e6d5fea54f795a399d6d24b77bc77a62f201231398157b155b4bb67fe41473d9",
+      "samples": [
+        { "hex": "8191", "text": null },
+        { "hex": "8160", "text": null },
+        { "hex": "8790", "text": null },
+        { "hex": "fa40", "text": null },
+        { "hex": "1b284a415c1b2842", "text": "\u001b(JA\\\u001b(B" },
+        { "hex": "1b284a7e1b2842", "text": "\u001b(J~\u001b(B" },
+        { "hex": "1b284936461b2842", "text": "\u001b(I6F\u001b(B" },
+        { "hex": "411b2442467c4b5c1b284242", "text": "A\u001b$BF|K\\\u001b(BB" },
+        { "hex": "1b2442467c0e360f4b5c1b2842", "text": "\u001b$BF|\u000e6\u000fK\\\u001b(B" },
+        { "hex": "1b2440467c4b5c1b2842", "text": "\u001b$@F|K\\\u001b(B" },
+        { "hex": "1b284a410a5c1b2842", "text": "\u001b(JA\u000a\\\u001b(B" },
+        { "hex": "8fa2b7", "text": "～" },
+        { "hex": "ff", "text": null },
+        { "hex": "81", "text": null },
+        { "hex": "1b24", "text": "\u001b$" },
+        { "hex": "a1c1", "text": "〜" }
+      ]
+    },
+    "windows-1252": {
+      "count": 251,
+      "streamUtf8Sha256": "5b2df34bc5cd434e2fe59bf5935a028fa57782eda471de70c0dc0ce0d3de7913",
+      "samples": [
+        { "hex": "8191", "text": null },
+        { "hex": "8160", "text": null },
+        { "hex": "8790", "text": null },
+        { "hex": "fa40", "text": "ú@" },
+        { "hex": "1b284a415c1b2842", "text": "\u001b(JA\\\u001b(B" },
+        { "hex": "1b284a7e1b2842", "text": "\u001b(J~\u001b(B" },
+        { "hex": "1b284936461b2842", "text": "\u001b(I6F\u001b(B" },
+        { "hex": "411b2442467c4b5c1b284242", "text": "A\u001b$BF|K\\\u001b(BB" },
+        { "hex": "1b2442467c0e360f4b5c1b2842", "text": "\u001b$BF|\u000e6\u000fK\\\u001b(B" },
+        { "hex": "1b2440467c4b5c1b2842", "text": "\u001b$@F|K\\\u001b(B" },
+        { "hex": "1b284a410a5c1b2842", "text": "\u001b(JA\u000a\\\u001b(B" },
+        { "hex": "8fa2b7", "text": null },
+        { "hex": "ff", "text": "ÿ" },
+        { "hex": "81", "text": null },
+        { "hex": "1b24", "text": "\u001b$" },
+        { "hex": "a1c1", "text": "¡Á" }
+      ]
+    }
+  }
+}

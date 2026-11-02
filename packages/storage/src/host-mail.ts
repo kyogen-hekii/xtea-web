@@ -28,6 +28,8 @@ function encode(text: string, charset: string): Buffer {
   if (kind === 'iso-2022-jp') return encodeJavaCharset(text, 'ISO-2022-JP');
   throw new Error('Unsupported mail charset: ' + charset);
 }
+// Shared strict encoder; HTTP and SMTP must not silently replace characters.
+export { encode as encodeHostText };
 const base64Lines = (bytes: Uint8Array) =>
   Buffer.from(bytes)
     .toString('base64')
