@@ -44,7 +44,7 @@ const normalized = (text) => posix.normalize(text.replaceAll('\\', '/')).toLower
 const omitted = (path) =>
   browserSupportInput(path) || browserSpecInput(path) || path === 'tests/e2e/support';
 const ancestors = new Set(['.', 'tests', 'tests/e2e', 'tests/e2e/support']);
-function candidates(file, value) {
+function spelling(value) {
   // URLs, query strings and Windows drive prefixes must not disguise checkout-relative paths.
   let path = value;
   try {
@@ -52,15 +52,32 @@ function candidates(file, value) {
   } catch {
     /* Still inspect the unescaped spelling. */
   }
-  path = path
+  return path
     .replace(/[?#].*$/, '')
     .replace(/^file:\/\//i, '')
     .replaceAll('\\', '/');
+}
+function candidates(file, value) {
+  const path = spelling(value);
   const paths = [normalized(path), normalized(posix.join(posix.dirname(file), path))];
   // Absolute URLs/paths and aliases containing the explicit browser boundary are conservative misses.
   const marker = normalized(path).indexOf('tests/e2e/');
   if (marker >= 0) paths.push(normalized(path).slice(marker));
   return paths;
+}
+
+// Overlapping lookahead starts at EVERY quote, so quotes in comments/regexes cannot swallow a real
+// literal later in the file. Extra strings only produce conservative matches.
+const STRINGS = /(?=(['"`])((?:\\[\s\S]|(?!\1)[^\\])*?)\1)/g;
+
+// Normalized, lower-case checkout paths that each string literal of a file can name. A spelling of
+// only dots and slashes ('', '.', './', '#fff' or '?' once the query is cut) would name the file's
+// own directory from every split('.') or color value.
+export function literalPaths(file, source) {
+  return [...source.matchAll(STRINGS)]
+    .map((match) => decode(match[2]))
+    .filter((value) => !/^[./]*$/.test(spelling(value)))
+    .flatMap((value) => candidates(file, value));
 }
 
 export function assertBrowserInputBoundary(trackedContents) {
@@ -77,10 +94,7 @@ export function assertBrowserInputBoundary(trackedContents) {
     // A lexical rather than semantic restriction: aliases/custom loaders are outside the contract.
     if (/\b(?:import|require)\s*\(\s*(?!\s|['"`])/.test(source))
       throw new Error('nonliteral module dependency');
-    // Overlapping lookahead starts at EVERY quote, so quotes in comments/regexes cannot swallow
-    // a real literal later in the file. Extra strings only produce conservative cache misses.
-    const strings = [...source.matchAll(/(?=(['"`])((?:\\[\s\S]|(?!\1)[^\\])*?)\1)/g)];
-    for (const match of strings) {
+    for (const match of source.matchAll(STRINGS)) {
       const value = decode(match[2]);
       const prefix = source.slice(Math.max(0, match.index - 80), match.index);
       if (

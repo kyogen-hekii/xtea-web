@@ -137,10 +137,11 @@ export async function runCommand({ name, command, args = [], cwd, env, log, logP
 }
 
 // The production plan is also exercised with real offline subprocesses, not mocked verdicts.
-export function gateStages(tier, tasks) {
+// A docs diff runs units only when a unit test reads one of the changed documents.
+export function gateStages(tier, tasks, { docsUnits = false } = {}) {
   const names =
     tier === 'docs'
-      ? ['runtime', 'check']
+      ? ['runtime', 'check', ...(docsUnits ? ['unit'] : [])]
       : tier === 'focused'
         ? ['runtime', 'tooling', 'check', 'build', 'preflight', 'e2e', 'unit']
         : ['runtime', 'tooling', 'check', 'build', 'preflight', 'unit', 'e2e'];

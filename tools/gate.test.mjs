@@ -159,6 +159,10 @@ test('start errors and thrown tasks produce failed stages and skip all later wor
     ['runtime', 'check'],
   );
   assert.deepEqual(
+    gateStages('docs', {}, { docsUnits: true }).map((s) => s.name),
+    ['runtime', 'check', 'unit'],
+  );
+  assert.deepEqual(
     gateStages('full', {}).map((s) => s.name),
     names,
   );

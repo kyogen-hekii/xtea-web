@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Integration gate. The tier follows the diff against --base (default main):
-//   docs  - only docs/** or *.md changed: check.
+//   docs  - only docs/** or *.md changed: check, plus the unit tests that read a changed document.
 //   quick - default: check, build, browser preflight, affected units (or exact-input reuse), related E2E.
 //   full  - --full: every unit test and every E2E spec. Required on the integration tip before main.
+// Affected units = Vitest's import-graph selection from the changed files and from the modules whose
+// path literals name a changed file or its directory (gate-file-readers.mjs).
 // Quick E2E = changed specs + specs importing changed fixtures + --spec args, plus the specs an LLM
 // selector judges affected by the product diff (XTEA_GATE_SELECTOR_MODELS, first model that answers).
 // Infrastructure changes, an "all" answer, or no selector answer run every spec.
@@ -41,6 +43,7 @@ import {
   validatePreflight,
 } from './gate-runner.mjs';
 import { findUnitEvidence, saveUnitEvidence, unitFingerprint } from './gate-unit-cache.mjs';
+import { fileReaders as findFileReaders, unitArguments } from './gate-file-readers.mjs';
 import {
   broadE2EReason,
   exactSpecFilter,
@@ -87,6 +90,20 @@ const tier = flag('full')
     : changed.every(isDocs)
       ? 'docs'
       : 'quick';
+const fileReaders =
+  tier === 'full'
+    ? []
+    : findFileReaders({
+        tracked: git('ls-files', '-z').split('\0').filter(Boolean),
+        changed,
+        read: (path) => {
+          try {
+            return readFileSync(resolve(root, path), 'utf8');
+          } catch {
+            return ''; // A missing tracked file makes the tree dirty; the verdict already fails.
+          }
+        },
+      });
 const SELECTORS = (
   process.env.XTEA_GATE_SELECTOR_MODELS ?? 'openai-codex/gpt-6-luna,openrouter/typesafe/jev-router'
 )
@@ -285,9 +302,10 @@ async function unitStep() {
       return hit;
     }
   }
+  const selection = unitArguments({ full: tier === 'full', changed, readers: fileReaders });
   const result = await run(
     'unit',
-    [vpCli, 'test', 'run', ...(tier === 'full' ? [] : ['--changed', base, '--passWithNoTests'])],
+    [vpCli, 'test', ...selection],
     process.env.XTEA_NATIVE_SAMPLE === undefined
       ? {}
       : { XTEA_NATIVE_SAMPLE: process.env.XTEA_NATIVE_SAMPLE },
@@ -419,6 +437,7 @@ async function browserStep(chosen) {
 
 console.log(`gate ${tier} ${sha.slice(0, 12)} vs ${baseRef} (${changed.length} changed files)`);
 console.log(`runtime ${runtime.node}, SQLite ${runtime.sqlite}, ${runtime.execPath}`);
+if (tier !== 'full') console.log(`unit file readers: ${fileReaders.join(', ') || 'none'}`);
 if (flag('dry-run')) {
   // Show the tier and E2E selection without running anything or writing a verdict.
   if (focus.error) {
@@ -435,7 +454,7 @@ const browserEnv = async () => ({
   XTEA_E2E_PORT: String(await freePort()),
   XTEA_BROWSER_CHANNEL: process.env.XTEA_BROWSER_CHANNEL ?? 'msedge',
 });
-const stages = gateStages(tier, {
+const tasks = {
   runtime: async () => {
     assertGateRuntime();
     if (focus.error) throw new Error(focus.error);
@@ -500,7 +519,8 @@ const stages = gateStages(tier, {
       ),
     );
   },
-});
+};
+const stages = gateStages(tier, tasks, { docsUnits: fileReaders.length > 0 });
 const steps = await executeStages(stages);
 await new Promise((done) => log.end(done));
 copyFileSync(runOut + '.log', out + '.log');
@@ -520,6 +540,7 @@ const verdict = {
   dirty: finalDirty,
   runtime,
   changed,
+  ...(tier === 'full' ? {} : { fileReaders }),
   e2e,
   finishedAt: new Date().toISOString(),
   steps,
