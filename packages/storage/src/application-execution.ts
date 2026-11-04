@@ -510,6 +510,9 @@ export class ScriptExecution {
     if ((!multiple && !continuation) || this.selectionQuery !== queryKey) {
       this.offered.clear();
       this.offeredOrder.clear();
+      // No old offer can resolve a private native column now. A continuation
+      // keeps its prior offers/roots; published Map aliases are never retired.
+      this.selectionRules?.releasePrivateListColumns();
     }
     this.selectionQuery = queryKey;
     // A new search resets row scopes, not the XF100 invocation. Keep its VM, variants,
@@ -4652,7 +4655,9 @@ export class ScriptExecution {
             for (const key of Object.keys(childRefs))
               target.parameters[key] = { $xteaByteArray: true };
             const graph =
-              ownerRules && Object.keys(childRefs).length ? ownerRules.mapGraph() : undefined;
+              ownerRules && Object.keys(childRefs).length
+                ? ownerRules.mapGraph(childRefs)
+                : undefined;
             const transfer = graph
               ? {
                   ...graph,
@@ -4905,7 +4910,13 @@ export class ScriptExecution {
         ? (this.timerLimits.stepMs ?? SCRIPT_STEP_BUDGET_MS)
         : SCRIPT_STEP_BUDGET_MS;
     let deadline = Date.now() + stepMs;
-    vm.runtime.setInterruptHandler(() => this.stopped || Date.now() > deadline);
+    let pendingHostControls = 0;
+    // Asyncify may still unwind the parent after the synchronous prefix of a
+    // child launch. That host work (including a large record load) is not OPEN
+    // guest execution. Cancellation stays interruptible while the host owns it.
+    vm.runtime.setInterruptHandler(
+      () => this.stopped || (pendingHostControls === 0 && Date.now() > deadline),
+    );
     const methods = sessionApi(this.db, this.document, undefined, () => this.markWrite());
     const evaluators = new TableEvaluators(this.db, this.document, functionId, () =>
       this.markWrite(),
@@ -4922,22 +4933,21 @@ export class ScriptExecution {
       if (!Object.hasOwn(methods, input.name))
         throw new Error('未対応のSession APIです: ' + input.name);
       const began = Date.now();
-      try {
-        return vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
-      } finally {
-        if (
-          [
-            'executeProgram',
-            'browseFile',
-            'editFile',
-            'sendMail',
-            'requestWebService',
-            'createWebServiceRequest',
-            'getAddressFromZipNo',
-          ].includes(input.name)
-        )
-          deadline += Date.now() - began;
-      }
+      const response = vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
+      // A thrown refusal/argument error earns no host-time credit.
+      if (
+        [
+          'executeProgram',
+          'browseFile',
+          'editFile',
+          'sendMail',
+          'requestWebService',
+          'createWebServiceRequest',
+          'getAddressFromZipNo',
+        ].includes(input.name)
+      )
+        deadline += Date.now() - began;
+      return response;
     });
     const tableBridge = vm.newFunction('__table', (request) => {
       this.guard();
@@ -4948,17 +4958,30 @@ export class ScriptExecution {
         evaluators.noteWrite();
       return vm.newString(JSON.stringify(result));
     });
-    const controlBridge = vm.newAsyncifiedFunction('__control', async (request) => {
+    const controlBridge = vm.newAsyncifiedFunction('__control', (request) => {
+      // Refused calls must not suspend or replenish the guest's budget.
       this.guard();
       evaluators.assertActive();
       const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
       if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
         throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
-      const result = await this.control(input, depth, functionId);
-      this.guard();
-      // Time spent waiting for human input is not script CPU time.
-      deadline = Date.now() + stepMs;
-      return vm.newString(JSON.stringify(result));
+      const began = Date.now();
+      pendingHostControls++;
+      return (async () => {
+        let completed = false;
+        try {
+          const result = await this.control(input, depth, functionId);
+          this.guard();
+          const response = vm.newString(JSON.stringify(result));
+          completed = true;
+          return response;
+        } finally {
+          pendingHostControls--;
+          // Pause only elapsed successful host work, never renew guest time.
+          // Handler validation/argument errors and quota refusals earn no credit.
+          if (completed) deadline += Date.now() - began;
+        }
+      })();
     });
     for (const [name, handle] of [
       ['__session', sessionBridge],

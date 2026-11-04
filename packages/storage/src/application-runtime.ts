@@ -14,7 +14,7 @@ import {
 } from './application-record-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, SQLOutputValue, StatementSync } from 'node:sqlite';
 import {
   primaryKey,
   unpadChar,
@@ -299,18 +299,22 @@ function revision(
   document: ModelDocument,
   table: ModelTable,
   row: Record<string, SQLOutputValue>,
+  tokenStatement?: StatementSync,
 ): string {
   const key = JSON.stringify(
     primaryKey(table).map((id) =>
       wire(row[id], table.fields.find((field) => field.id === id)?.type === 'CHAR'),
     ),
   );
+  // A list cursor prepares this once, but reads each token live. Never memoize
+  // values: preceding row rules may write records/revisions during the read.
   const token =
-    db
-      .prepare(
+    (
+      tokenStatement ??
+      db.prepare(
         'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
       )
-      .get(document.id, table.id, key)?.token ?? '';
+    ).get(document.id, table.id, key)?.token ?? '';
   return createHash('sha256')
     .update(JSON.stringify([Object.entries(row).map(([key, value]) => [key, wire(value)]), token]))
     .digest('hex');
@@ -320,6 +324,7 @@ function record(
   document: ModelDocument,
   table: ModelTable,
   row: Record<string, SQLOutputValue>,
+  tokenStatement?: StatementSync,
 ): AppRecord {
   const values = Object.fromEntries(
     runtimeTableFields(db, document, table).map((field) => [
@@ -329,7 +334,7 @@ function record(
   );
   return {
     key: Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])),
-    revision: revision(db, document, table, row),
+    revision: revision(db, document, table, row, tokenStatement),
     values,
   };
 }
@@ -1177,8 +1182,11 @@ function* listRecordSteps(
     [...table.scripts, ...fn.scripts].some(
       (script) => hasRuleEvent(script, 'BR') && script.attributes.ReadScope === 'QUERY',
     )
-  )
-    yield [table, fn, {}, 'BR', '', undefined, { ...ambient }, undefined, true, 'QUERY'];
+  ) {
+    const queryScope = { ...ambient };
+    yield [table, fn, {}, 'BR', '', undefined, queryScope, undefined, true, 'QUERY'];
+    rules.releaseListReadScope(queryScope, false);
+  }
   const {
     from: physical,
     where,
@@ -1196,6 +1204,12 @@ function* listRecordSteps(
   if (!nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type) && limit === 1000 && total > limit)
     fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
   const block = ['XF100', 'XF110'].includes(fn.type) && listingReadCount(fn) > 0;
+  // Read-only offers keep detached row-keyed host state, not heavy guest indexes.
+  // XF310 grid rows and the live XF300 tab retain CHECK/summary/reload bindings.
+  // Add-row candidates are reread into new BC/edit scopes, never edited in place.
+  const transientReadScope =
+    !nativeHeaderRead &&
+    (['XF100', 'XF110', 'XF200', 'XF300'].includes(fn.type) || aggregateCandidate);
   if (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type) && total > 1000)
     fail(
       '計算・参照項目の検索は候補1000行までです。物理項目の条件で絞り込んでください。結果を省略せず、処理を中止しました。',
@@ -1213,6 +1227,11 @@ function* listRecordSteps(
       ' LIMIT ? OFFSET ?',
   );
   statement.setReadBigInts(true);
+  // Scope the statement to this cursor/connection, not a global cache or an
+  // authorization context. Count/order/read rules and audit remain unchanged.
+  const tokenStatement = db.prepare(
+    'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+  );
   const records: AppRecord[] = [];
   const lateVirtualCandidates =
     evaluated?.columns.some((column) => column.field.virtual) &&
@@ -1244,7 +1263,7 @@ function* listRecordSteps(
       Date.now() > deadline
     )
       fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
-    const item = record(db, document, table, row);
+    const item = record(db, document, table, row, tokenStatement);
     // Native lists dispatch BR once per source row, never for a zero-row query.
     const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
     // BR sees initialized fields, never the row fetched by the SQL cursor.
@@ -1338,7 +1357,10 @@ function* listRecordSteps(
               : undefined,
           );
     } catch (error) {
-      if (error === SKIP_READ_ROW) continue;
+      if (error === SKIP_READ_ROW) {
+        if (transientReadScope) rules.releaseListReadScope(readScope, false);
+        continue;
+      }
       throw error;
     }
 
@@ -1369,6 +1391,7 @@ function* listRecordSteps(
     };
     lastReadRecord = readRecord;
     if (selected) records.push(readRecord);
+    if (transientReadScope) rules.releaseListReadScope(readScope, selected, displayValues);
   }
   // XF310 header AS keeps the cursor's final row, not the filtered/display tail.
   readCompleted?.(lastReadRecord);

@@ -395,6 +395,7 @@ for (const native of [false, true])
     await detail.getByText('保持している明細の設定', { exact: true }).click();
     await expect(detail.getByText(/keep-visible/)).toBeVisible();
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await settled(page);
     await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
     await reloadSettled(page);
     await page.locator('.function-browser button').filter({ hasText: m.header.id }).click();

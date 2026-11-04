@@ -24,12 +24,21 @@ export type MapTransfer = {
 };
 
 export const mapTransferEnvironment = `
-    const __objectIds=new WeakMap(), __objects=new Map();
+    const __objectIds=new WeakMap(), __objects=new Map(), __transferObjects=new Map();
     let __nextObject=0;
-    const __reference=value=> {
+    // List row-model roots keep their actual native identities in this VM, but
+    // are not a cross-VM graph merely because the host offered/paged a row.
+    // Ordinary Map references publish them, including nested aliases discovered
+    // while exporting. Published objects remain strong even if a Map removes them:
+    // another VM may still retain those input aliases (the existing contract).
+    const __reference=(value,listOnly=false)=> {
       if(value===null || typeof value!=='object') return value;
       let id=__objectIds.get(value);
-      if(!id) { id=__mapNonce+':'+(++__nextObject); __objectIds.set(value,id); __objects.set(id,value); }
+      if(!id) { id=__mapNonce+':'+(++__nextObject); __objectIds.set(value,id); }
+      // A prior private list index may have retired while a script kept the
+      // actual object in a global/variant/closure. Re-publish that same ID/object.
+      __objects.set(id,value);
+      if(!listOnly) __transferObjects.set(id,value);
       return {$ref:id};
     };
     const __replaceMapData=(map,values,epoch)=> {
@@ -47,6 +56,7 @@ export const mapTransferEnvironment = `
         const value=node.long!==undefined?new LongBox(node.long):node.bytes!==undefined?__bytesFromWire(node.bytes):node.byteArray?new XFByteArray(null):node.blob?Object.create(NativeBlob.prototype):node.field?Object.create(ScriptField.prototype):node.map?new ScriptMap():node.array?[]:{};
         __objects.set(id,value); __objectIds.set(value,id);
       }
+      for(const id of Object.keys(graph.nodes)) __transferObjects.set(id,__objects.get(id));
       const deref=value=>value && typeof value==='object' && Object.hasOwn(value,'$ref') ? __objects.get(value.$ref) : value;
       for(const [id,node] of Object.entries(graph.nodes)) {
         const object=__objects.get(id), value=object instanceof ScriptMap?object.data:object;
@@ -113,11 +123,11 @@ export const mapTransferEnvironment = `
       let changed=true, passes=0;
       while(changed) {
         if(++passes>1000) throw Error('Map terminal snapshot did not stabilize');
-        changed=false;const count=__objects.size;
+        changed=false;const count=__transferObjects.size;
         for(const map of Object.values(checkedMaps())) entries(map,true);
         // Include removed values still held by the caller, just like exportGraph.
-        for(const value of __objects.values()) entries(value,true);
-        if(count!==__objects.size) changed=true;
+        for(const value of __transferObjects.values()) entries(value,true);
+        if(count!==__transferObjects.size) changed=true;
       }
       const maps=checkedMaps();
       // The trusted finalizer reads only materialized descriptors, never reruns a
@@ -127,7 +137,7 @@ export const mapTransferEnvironment = `
         return d?.enumerable ? read(object,key,d,false) : undefined;
       });
       const graph={nodes:Object.create(null),parameters:Object.fromEntries(entries(maps.parmMap,false)),returned:Object.fromEntries(entries(maps.returnMap,false)),parametersMapId:__reference(maps.parmMap).$ref,returnedMapId:__reference(maps.returnMap).$ref};
-      for(const [id,value] of __objects) {
+      for(const [id,value] of __transferObjects) {
         const values=Object.fromEntries(entries(value,false));
         const long=value instanceof LongBox?values.text:undefined;
         if(value instanceof LongBox && typeof long!=='string') throw Error('Map Long value cannot be serialized');
@@ -155,10 +165,10 @@ export const mapTransferEnvironment = `
       const graph={nodes:Object.create(null),parameters:roots(parameters),returned:roots(returned),parametersMapId:parameters instanceof ScriptMap ? __reference(parameters).$ref : undefined,returnedMapId:returned instanceof ScriptMap ? __reference(returned).$ref : undefined};
       // Map iteration sees newly discovered nested objects too. Keep removed input objects:
       // their mutations still affect references retained in the calling VM.
-      for(const [id,value] of __objects) graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,long:value instanceof LongBox?value.text:undefined,bytes:value instanceof NativeByteArray?__bytesToWire(value):undefined,byteArray:value instanceof XFByteArray,blob:value instanceof NativeBlob,field:value instanceof ScriptField,values:Object.fromEntries(Object.entries(value instanceof LongBox || value instanceof NativeByteArray?{}:value instanceof ScriptMap?value.data:value).map(([key,item])=>[key,__reference(item)]))};
+      for(const [id,value] of __transferObjects) graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,long:value instanceof LongBox?value.text:undefined,bytes:value instanceof NativeByteArray?__bytesToWire(value):undefined,byteArray:value instanceof XFByteArray,blob:value instanceof NativeBlob,field:value instanceof ScriptField,values:Object.fromEntries(Object.entries(value instanceof LongBox || value instanceof NativeByteArray?{}:value instanceof ScriptMap?value.data:value).map(([key,item])=>[key,__reference(item)]))};
       // A later object's getter can mutate an already visited Map. Capture epochs
       // after all guest callbacks, not alongside each node's earlier entry scan.
-      for(const [id,value] of __objects) if(value instanceof ScriptMap) graph.nodes[id].mapEpoch=value.version;
+      for(const [id,value] of __transferObjects) if(value instanceof ScriptMap) graph.nodes[id].mapEpoch=value.version;
       return graph;
     };
 `;

@@ -75,6 +75,8 @@ export class RuleExecution {
   private deadline = 0;
   private operations = 0;
   private vmFailure?: string;
+  private pendingHostControls = 0;
+  private synchronousTurns = 0;
 
   private countApi() {
     if (++this.operations > 1000) {
@@ -84,6 +86,12 @@ export class RuleExecution {
   }
   private ids = new WeakMap<RecordValues, number>();
   private nativeColumnSnapshots = new WeakMap<RecordValues, MapTransfer['returned']>();
+  /** Completed read rows still support host state lookups without rooting guest
+   * ScriptFields. Transfer aliases share a slot; rebinding revives live lookup. */
+  private retiredListReads = new WeakMap<
+    RecordValues,
+    { snapshot?: { states: string; displayValues: RecordValues } }
+  >();
   private nextId = 0;
   /** Physical row ownership survives header AS execution in a detail scope. */
   private scopeTables = new Map<number, ModelTable>();
@@ -184,6 +192,10 @@ export class RuleExecution {
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
     vm.runtime.setInterruptHandler(() => {
+      // The suspended owner's host turn is not guest work. A synchronous
+      // recovery/serialization turn can invoke guest getters and MUST keep its
+      // own deadline even while the original async control is still pending.
+      if (this.pendingHostControls && !this.synchronousTurns) return false;
       if (Date.now() <= this.deadline) return false;
       this.vmFailure ??= 'ルールの実行時間が上限を超えました。';
       return true;
@@ -222,22 +234,21 @@ export class RuleExecution {
       if (!Object.hasOwn(methods, input.name))
         throw new Error('未対応のSession APIです: ' + input.name);
       const began = Date.now();
-      try {
-        return methods[input.name]!(...input.args);
-      } finally {
-        if (
-          [
-            'executeProgram',
-            'browseFile',
-            'editFile',
-            'sendMail',
-            'requestWebService',
-            'createWebServiceRequest',
-            'getAddressFromZipNo',
-          ].includes(input.name)
-        )
-          this.deadline += Date.now() - began;
-      }
+      const result = methods[input.name]!(...input.args);
+      // A thrown refusal/argument error earns no host-time credit.
+      if (
+        [
+          'executeProgram',
+          'browseFile',
+          'editFile',
+          'sendMail',
+          'requestWebService',
+          'createWebServiceRequest',
+          'getAddressFromZipNo',
+        ].includes(input.name)
+      )
+        this.deadline += Date.now() - began;
+      return result;
     });
     bridge('__table', (input: OperatorRequest) => {
       evaluators.assertActive();
@@ -251,21 +262,31 @@ export class RuleExecution {
         this.countApi();
         const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
         evaluators.assertActive();
-        // Recovery serialization uses synchronous evalCode. Reject before returning
-        // a Promise, so Asyncify cannot suspend that getter or mutate the SQL checkpoint.
+        // Keep rejection synchronous: recovery getters may not create a Promise
+        // or checkpoint. A rejected validation must not replenish its deadline.
         if (['commit', 'rollback'].includes(input.action))
           assertTransactionCheckpointAllowed(this.db);
         if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
+        const began = Date.now(),
+          guestDeadline = this.deadline;
+        this.pendingHostControls++;
         return (async () => {
           this.timerPreviewFailure = undefined;
+          let completed = false;
           try {
-            return vm.newString(JSON.stringify(await this.control!(input)));
+            const response = vm.newString(JSON.stringify(await this.control!(input)));
+            completed = true;
+            return response;
           } catch (error) {
             if (error instanceof TimerPreviewBoundaryError) this.timerPreviewFailure = error;
             throw error;
           } finally {
-            this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+            this.pendingHostControls--;
+            // Child graph/recovery serializers have independent synchronous
+            // deadlines. Never adopt those as a fresh budget for this caller.
+            // Rejected handlers earn no credit even if their errors are caught.
+            this.deadline = guestDeadline + (completed ? Date.now() - began : 0);
           }
         })();
       });
@@ -393,9 +414,11 @@ export class RuleExecution {
    * creates a Promise. Even binding/reset methods can be replaced by guest getters. */
   private serialize(text: string, label = '') {
     const endCheckpoints = beginCheckpointProhibition(this.db);
+    this.synchronousTurns++;
     try {
       return this.eval(text, label);
     } finally {
+      this.synchronousTurns--;
       endCheckpoints();
     }
   }
@@ -508,10 +531,55 @@ export class RuleExecution {
     }`).dispose();
   }
 
+  /** Retire heavy guest indexes, not the row-keyed host state contract. Offered
+   * rows keep a compact host snapshot; globals/closures still hold actual guest
+   * objects. Skipped/query scopes have no later offered-row lookup owner. */
+  releaseListReadScope(scope: RecordValues, offered = true, displayValues?: RecordValues) {
+    const id = this.ids.get(scope);
+    if (!this.vm || id === undefined || this.vmFailure) return;
+    if (offered) {
+      const snapshot = {
+        states: JSON.stringify(this.states(scope, true)),
+        displayValues: structuredClone(displayValues ?? this.binaryDisplayValues(scope)),
+      };
+      const slot = this.retiredListReads.get(scope) ?? {};
+      slot.snapshot = snapshot;
+      this.retiredListReads.set(scope, slot);
+    } else {
+      const slot = this.retiredListReads.get(scope);
+      if (slot) slot.snapshot = undefined;
+    }
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const discarded = offered ? [] : Object.values(this.nativeColumnSnapshots.get(scope) ?? {});
+    this.serialize(
+      `delete __scopes[${id}];` +
+        (discarded.length
+          ? `for(const ref of ${JSON.stringify(discarded)}) if(ref?.$ref && !__transferObjects.has(ref.$ref)) __objects.delete(ref.$ref);`
+          : ''),
+    ).dispose();
+    this.scopeTables.delete(id);
+    this.aggregateCandidateScopes.delete(id);
+  }
+
+  /** Only after the selection owner invalidated all old offers (never a more
+   * block). Host-only native roots no longer address an offer. Published aliases
+   * stay strong for cross-VM callers; guest-held unpublished objects stay alive
+   * naturally and __reference re-registers their original ID when later passed. */
+  releasePrivateListColumns() {
+    if (!this.vm || this.vmFailure) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(
+      `for(const id of __objects.keys()) if(!__transferObjects.has(id)) __objects.delete(id);`,
+    ).dispose();
+  }
+
   /** Retain a row's bindings when host code replaces its values object. */
   transferScope(before: RecordValues, after: RecordValues) {
     const id = this.id(before);
     this.ids.set(after, id);
+    const retired = this.retiredListReads.get(before);
+    if (retired) this.retiredListReads.set(after, retired);
+    else this.retiredListReads.delete(after);
     if (this.headerScope && this.id(this.headerScope) === id) this.headerScope = after;
     if (this.activeDetailScope && this.id(this.activeDetailScope) === id)
       this.activeDetailScope = after;
@@ -551,6 +619,8 @@ export class RuleExecution {
     fromRead?: boolean,
   ) {
     this.retainReadScope(table, values, scope);
+    const retired = this.retiredListReads.get(scope);
+    if (retired) retired.snapshot = undefined;
     const owner = this.document.functions.find((fn) => fn.id === this.functionId);
     const headerTable =
       owner && ['XF310', 'XF390'].includes(owner.type)
@@ -911,7 +981,7 @@ export class RuleExecution {
       return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.serialize(
-      `JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.kind==='column' && cell.isBytea() && cell.binaryValue instanceof XFByteArray).map(cell=>[cell.alias+'.'+cell.definition.id,__reference(cell.binaryValue)])))`,
+      `JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.kind==='column' && cell.isBytea() && cell.binaryValue instanceof XFByteArray).map(cell=>[cell.alias+'.'+cell.definition.id,__reference(cell.binaryValue,true)])))`,
     );
     try {
       this.nativeColumnSnapshots.set(
@@ -929,6 +999,11 @@ export class RuleExecution {
   /** Read-only BYTEA components expose their type label, never transport Base64.
    * Keep the physical value separately for keys, prompts and later writes. */
   binaryDisplayValues(scope: RecordValues): RecordValues {
+    const retired = this.retiredListReads.get(scope)?.snapshot;
+    if (retired) {
+      this.context();
+      return structuredClone(retired.displayValues);
+    }
     if (
       !this.vm ||
       !this.document.tables.some((table) => table.fields.some((field) => field.type === 'BYTEA'))
@@ -1014,6 +1089,10 @@ export class RuleExecution {
   /** Virtual fields assigned by a rule are available to staged read predicates. */
   assignedSources(scope: RecordValues): string[] {
     if (!this.vm) return [];
+    if (this.retiredListReads.get(scope)?.snapshot)
+      return Object.entries(this.states(scope, true))
+        .filter(([, state]) => state.ruleAssigned)
+        .map(([binding]) => binding);
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.serialize(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
       .filter(([,cell]) => cell.ruleAssigned).map(([key]) => key))`);
@@ -1026,6 +1105,13 @@ export class RuleExecution {
 
   states(scope: RecordValues, includeValueOrigin = false): Record<string, FieldState> {
     if (!this.vm) return {};
+    const retired = this.retiredListReads.get(scope)?.snapshot;
+    if (retired) {
+      this.context(); // Closed/failed owners cannot be revived by detached data.
+      const states = JSON.parse(retired.states) as Record<string, FieldState>;
+      if (!includeValueOrigin) for (const state of Object.values(states)) delete state.ruleAssigned;
+      return states;
+    }
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.serialize(
       includeValueOrigin
@@ -1146,10 +1232,19 @@ export class RuleExecution {
     this.serialize(`__restoreGraph(__parse(${JSON.stringify(JSON.stringify(graph))}));`).dispose();
   }
 
-  mapGraph(): MapTransfer {
+  mapGraph(selectedRoots?: MapTransfer['parameters']): MapTransfer {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    // Only trusted server-offered native roots may promote a private row object
+    // for processRow/LINKED. COLUMNS replies promote through the live return Map.
     const result = this.serialize(
-      '__stringify(__exportGraph(instance.parmMap,instance.returnMap))',
+      (selectedRoots
+        ? `for(const ref of Object.values(${JSON.stringify(selectedRoots)})) {
+            if(ref && typeof ref==='object' && Object.hasOwn(ref,'$ref')) {
+              if(!__objects.has(ref.$ref)) throw Error('選択されたネイティブ列が見つかりません。');
+              __reference(__objects.get(ref.$ref));
+            }
+          };`
+        : '') + '__stringify(__exportGraph(instance.parmMap,instance.returnMap))',
     );
     try {
       return JSON.parse(this.vm!.getString(result));
@@ -1514,6 +1609,7 @@ export class RuleExecution {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.retiredListReads = new WeakMap();
     try {
       this.evaluators?.close();
     } finally {
