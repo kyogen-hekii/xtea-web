@@ -6,7 +6,7 @@ import { newField } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { recordExecutionFixture } from '../fixtures/record-execution';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, startAndSettle } from './support/settle';
 
 test('BINARY and BLOB file controls store exact bytes and distinguish empty from NULL across recovery', async ({
   page,
@@ -82,7 +82,36 @@ test('BINARY and BLOB file controls store exact bytes and distinguish empty from
     expect(row.FIXED).toEqual(new Uint8Array([0, 255, 128]));
     expect(row.BLOBVALUE).toEqual(new Uint8Array());
     expect(row.KIND).toBe('blob');
+    // The shared fixture uses fixed READ/AFTER trace keys for one invocation.
+    // Reset only its test log before exercising a second independent invocation.
+    db.prepare('DELETE FROM ' + quoteIdentifier(physicalTable(db, f.document.id, f.log.id))).run();
   } finally {
     db.close();
+  }
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  for (const caption of ['固定バイナリ', '大きいバイナリ'])
+    await dialog.getByRole('button', { name: caption + 'を消去', exact: true }).click();
+  await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await reloadSettled(page);
+  for (const caption of ['固定バイナリ', '大きいバイナリ'])
+    await expect(dialog.getByLabel(caption + 'の状態', { exact: true })).toHaveText('未設定');
+  await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  for (const caption of ['固定バイナリ', '大きいバイナリ']) {
+    await expect(dialog.getByLabel(caption + 'の状態', { exact: true })).toHaveText('設定済み');
+    await dialog.getByRole('button', { name: caption + 'を消去', exact: true }).click();
+  }
+  await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const cleared = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
+  try {
+    const name = quoteIdentifier(physicalTable(cleared, f.document.id, f.table.id));
+    expect(cleared.prepare('SELECT FIXED,BLOBVALUE FROM ' + name).get()).toMatchObject({
+      FIXED: null,
+      BLOBVALUE: null,
+    });
+  } finally {
+    cleared.close();
   }
 });

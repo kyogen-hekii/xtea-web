@@ -16,7 +16,35 @@ import {
   recordTabs,
   recordFieldVisible,
   recordFieldRows,
+  recordZipPredecessor,
 } from './record-controls';
+
+test('ZIP predecessor follows construction order across main/tabs, not array interleaving or rule visibility', () => {
+  const fn = newFunction('Form', newTable('Rows', 'Rows'), 'XF200');
+  fn.tabs = [
+    { id: 'first', caption: 'First', attributes: {} },
+    { id: 'second', caption: 'Second', attributes: {} },
+  ];
+  const field = (source: string, tab?: string): ScreenField => ({
+    source,
+    caption: source,
+    tab,
+    visible: true,
+    options: '',
+  });
+  fn.fields = [
+    field('A'),
+    field('TabAddress', 'first'),
+    field('Postal'),
+    { ...field('Hidden'), visible: false },
+    field('SecondAddress', 'second'),
+    field('LastPostal', 'first'),
+  ];
+  expect(recordZipPredecessor(fn, 'TabAddress')).toBe('Postal');
+  expect(recordZipPredecessor(fn, 'SecondAddress')).toBe('LastPostal');
+  expect(recordZipPredecessor(fn, 'A')).toBeUndefined();
+  expect(recordZipPredecessor(fn, 'Missing')).toBeUndefined();
+});
 
 test('record diagnostics advertise implemented numbering and common successor owners, but retain report-owner warnings', () => {
   const document = newDocument('runtime', 'Successors', 'Successors');
@@ -115,7 +143,7 @@ test('native special-input dispatch and layout options are generic, with unknown
     comment: 'note',
     unknown: ['UNKNOWN', 'FUTURE(x)'],
   });
-  expect(recordInput(field, item).blocked).toContain('住所サービス');
+  expect(recordInput(field, item).blocked).toBe('');
   expect(recordInput({ ...newField('VALUE', 'Value'), type: 'BYTEA' }, item).blocked).toBe('');
   expect(recordInput({ ...newField('VALUE', 'Value'), type: 'BLOB' }, item).blocked).toContain(
     '外部アプリ',

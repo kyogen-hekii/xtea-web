@@ -7,6 +7,7 @@ import {
   nativeBinaryType,
   byteaCompanionSource,
   recordFieldRows,
+  recordZipPredecessor,
   recordButtonKeys,
   screenDialogSize,
   screenItemLayout,
@@ -54,7 +55,7 @@ export function ExecutionRecord({
   onAction: (action: RecordDialog['actions'][number], source?: string) => void;
   onSelect: (action: 'prompt' | 'reference', source: string) => void;
   onControl: (
-    action: 'recordTab' | 'recordList' | 'recordButton',
+    action: 'recordTab' | 'recordList' | 'recordButton' | 'recordZip',
     source: string,
     choice?: number,
   ) => void;
@@ -240,6 +241,35 @@ export function ExecutionRecord({
                         </span>
                         {auto && <span className="muted"> 保存時に採番</span>}
                         <div className="reference-input">
+                          {input.types.includes('ZIPADRS') && (
+                            <button
+                              type="button"
+                              className="button secondary small"
+                              aria-label={caption + 'を郵便番号から検索'}
+                              disabled={
+                                busy ||
+                                binaryReads.pending ||
+                                props.disabled ||
+                                !recordZipPredecessor(fn, item.source)
+                              }
+                              onClick={() => onControl('recordZip', item.source)}
+                              onKeyDown={(event) => {
+                                if (
+                                  event.key === 'Enter' &&
+                                  event.shiftKey &&
+                                  acceptsRuntimeKey(event) &&
+                                  !event.ctrlKey &&
+                                  !event.altKey &&
+                                  !event.metaKey
+                                ) {
+                                  event.preventDefault();
+                                  event.currentTarget.click();
+                                }
+                              }}
+                            >
+                              住所を検索
+                            </button>
+                          )}
                           {list ? (
                             <>
                               <select

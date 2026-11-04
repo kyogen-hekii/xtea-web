@@ -233,6 +233,7 @@ export class RuleExecution {
             'sendMail',
             'requestWebService',
             'createWebServiceRequest',
+            'getAddressFromZipNo',
           ].includes(input.name)
         )
           this.deadline += Date.now() - began;

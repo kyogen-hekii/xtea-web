@@ -392,6 +392,7 @@ export function sessionApi(
         'sendMail',
         'requestWebService',
         'createWebServiceRequest',
+        'getAddressFromZipNo',
       ].map((name) => [
         name,
         (...args: unknown[]) =>

@@ -16,7 +16,8 @@ import { hostPathLexicallyWithin, hostPathWithin } from './host-path';
 import { fileURLToPath } from 'node:url';
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import type { ModelDocument } from '@xtea/model';
+import type { ModelDocument, XmlNode } from '@xtea/model';
+import { parseXml } from '@xtea/legacy-import';
 import { StorageError } from './errors';
 import { smtpSend, mailMessage } from './host-mail';
 import { httpRequest, type HttpResolver } from './host-http';
@@ -31,6 +32,41 @@ export const hostPolicySchema = z
   })
   .strict();
 export type HostPolicy = z.infer<typeof hostPolicySchema>;
+// Session.java:204,3539–3598; Res_ja.java:192–204. No definition endpoint override exists.
+export const zipAddressUrl = 'http://zip.cgis.biz/xml/zip.php?';
+const zipMessages = {
+  FunctionMessage53: 'のWEBサービスを利用できません。ネット接続を確認してください。',
+  FunctionMessage54: '郵便番号の値が無効です。',
+  FunctionMessage65:
+    'zip.cgis.bizのWEBサービスに接続できません。Proxyを使わない設定に切り替えますか？',
+};
+/** Same ZIP_result/value positions as the Driver; shared strict XML parser never fetches entities. */
+export function zipAddressResponse(xml: string, zip: string, notify: (message: string) => void) {
+  const nodes: XmlNode[] = [];
+  const visit = (node: XmlNode) => {
+    nodes.push(node);
+    for (const child of node.children) visit(child);
+  };
+  visit(parseXml(xml, null));
+  const root = nodes.find((node) => node.name === 'ZIP_result');
+  if (!root) throw new Error('ZIP_result要素が見つかりません。');
+  nodes.length = 0;
+  for (const child of root.children) visit(child);
+  const values = nodes.filter((node) => node.name === 'value');
+  if (!values.length) {
+    notify(zipMessages.FunctionMessage54 + '\n' + zip);
+    return '';
+  }
+  return ['state', 'city', 'address', 'company']
+    .map((attribute, index) => {
+      const node = values[index + 4];
+      if (!node) throw new Error('郵便番号サービスの応答形式が不正です。');
+      const value = node.attributes[attribute] ?? '';
+      // Session.java:3562–3576 leaves state/city verbatim.
+      return index >= 2 && value === 'none' ? '' : value;
+    })
+    .join('');
+}
 export type HostPresentation =
   | { message: string }
   | { url: string }
@@ -343,7 +379,10 @@ export function hostOperation(
   resolver?: HttpResolver,
 ): string | null {
   const context = contexts.get(db);
-  let target = ['requestWebService', 'createWebServiceRequest'].includes(operation)
+  const zipLookup = operation === 'getAddressFromZipNo';
+  let target = ['requestWebService', 'createWebServiceRequest', 'getAddressFromZipNo'].includes(
+    operation,
+  )
     ? ''
     : String(args[0] ?? '');
   let authorized = false;
@@ -352,11 +391,25 @@ export function hostOperation(
     context.guards?.at(-1)?.();
     context.presenters?.at(-1)?.authorize?.();
     const { policy } = context.policy.read(context.project);
-    if (operation === 'requestWebService' || operation === 'createWebServiceRequest') {
+    if (zipLookup || operation === 'requestWebService' || operation === 'createWebServiceRequest') {
+      // Session.java:3546–3548: only a nonempty IP activates the proxy, not a port alone.
+      // S27 has no proxy transport; never silently bypass an active system proxy.
+      if (zipLookup && document.attributes.ProxyIP)
+        throw new Error('設定されたProxyには未対応です。住所検索を実行していません。');
+      if (zipLookup && typeof args[0] !== 'string')
+        throw new Error('郵便番号は文字列で指定してください。');
+      const zip = zipLookup ? String(args[0]) : '';
+      let status = 0;
       // Only the origin enters the audit: query strings may contain application secrets.
       target = '';
       const response = httpRequest(
-        { uri: args[0], encoding: args[1], parameters: args[2], headers: args[3] },
+        zipLookup
+          ? {
+              uri: zipAddressUrl + 'zn=' + encodeURIComponent(zip.replaceAll('-', '')),
+              xmlResponse: true,
+              discardErrorBody: true,
+            }
+          : { uri: args[0], encoding: args[1], parameters: args[2], headers: args[3] },
         operation === 'createWebServiceRequest',
         (origin) => {
           target = origin;
@@ -370,9 +423,19 @@ export function hostOperation(
           return current.destinations;
         },
         resolver,
+        zipLookup
+          ? (value) => {
+              status = value;
+              return value < 400;
+            }
+          : undefined,
       );
       context.policy.audit(context.project, actor, operation, target, true, 'completed');
-      return response;
+      return zipLookup
+        ? status >= 400
+          ? ''
+          : zipAddressResponse(response, zip, (message) => context.present?.({ message }))
+        : response;
     }
     if (operation === 'executeProgram') {
       const tokens = target.trim().split(/[ \t\n\r\f]+/);
@@ -480,7 +543,7 @@ export function hostOperation(
     deny('unknown host operation.');
   } catch (error) {
     if (
-      ['requestWebService', 'createWebServiceRequest'].includes(operation) &&
+      ['requestWebService', 'createWebServiceRequest', 'getAddressFromZipNo'].includes(operation) &&
       error instanceof Error &&
       error.message.startsWith('HTTP address')
     )
@@ -498,7 +561,13 @@ export function hostOperation(
     const message =
       operation === 'sendMail'
         ? `Sending mail with subject '${String(args[3] ?? '').slice(0, 200)}' failed.\n\n${reason}`
-        : reason;
+        : zipLookup
+          ? (document.attributes.ProxyIP
+              ? zipAddressUrl + zipMessages.FunctionMessage53
+              : zipMessages.FunctionMessage65 + '\nWebでは設定を自動変更しません。') +
+            '\n' +
+            reason
+          : reason;
     let feedbackUnavailable = false;
     try {
       context?.present?.({ message });
@@ -520,7 +589,7 @@ export function hostOperation(
       // Mandatory pre-effect auditing still fails closed above. A second failure
       // while recording that diagnostic cannot escape the API's failure return.
     }
-    return operation === 'executeProgram'
+    return operation === 'executeProgram' || zipLookup
       ? ''
       : operation === 'createWebServiceRequest'
         ? 'ERROR: ' + reason

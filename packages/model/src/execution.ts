@@ -337,6 +337,7 @@ export const executionReplySchema = z
         'selectionQuery',
         'recordTab',
         'recordList',
+        'recordZip',
         'headerTab',
         'headerButton',
         'headerQuery',

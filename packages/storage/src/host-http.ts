@@ -11,6 +11,10 @@ export type HttpInput = {
   encoding?: unknown;
   parameters?: unknown;
   headers?: unknown;
+  /** Host-only raw XML response decoding, as DOM.parse(InputStream); not a guest option. */
+  xmlResponse?: boolean;
+  /** Host-only ZIP status-before-body contract; public Session GET/POST never set this. */
+  discardErrorBody?: boolean;
 };
 function text(value: unknown) {
   if (typeof value !== 'string') throw new Error('HTTP values must be strings.');
@@ -127,6 +131,9 @@ const transport = String.raw`
   // never the normalized connection address (notably for IPv4-mapped IPv6).
   const req=http.request({protocol:url.protocol,hostname:address,port:url.port||undefined,path:url.pathname+url.search,method:input.method,headers:{...input.headers,host:url.host},servername:net.isIP(originalHost)?'':originalHost,checkServerIdentity,family:net.isIP(address),autoSelectFamily:false,agent:false,maxHeaderSize:16384},res=>{
    if([301,302,303,307,308].includes(res.statusCode)&&res.headers.location){resolve({status:res.statusCode,location:res.headers.location});res.destroy();return;}
+   // ZIP never consumes an HTTP error entity, even if it is truncated or unbounded.
+   // Ordinary GET/POST keep the existing bounded body-reader below.
+   if(input.discardErrorBody&&res.statusCode>=400){res.on('error',()=>{});resolve({status:res.statusCode});res.destroy();return;}
    let size=0;const chunks=[];res.on('data',c=>{size+=c.length;if(size>input.maxBody){res.destroy(Error('HTTP response size limit.'));return;}chunks.push(c);});
    res.on('error',reject);res.on('aborted',()=>reject(Error('HTTP response interrupted.')));res.on('end',()=>resolve({status:res.statusCode,contentType:res.headers['content-type'],body:Buffer.concat(chunks).toString('base64')}));
   });
@@ -146,6 +153,8 @@ export function httpRequest(
   authorize: (origin: string) => readonly string[],
   // Host-only dependency injection: not accepted by Session/script definitions.
   resolver?: HttpResolver,
+  // Additive host-only observer; public GET/POST still return error response bodies.
+  onStatus?: (status: number) => boolean | void,
 ): string {
   const charset = input.encoding === undefined ? 'UTF-8' : text(input.encoding);
   // POST needs a valid form charset even when empty. GET uses its argument
@@ -235,6 +244,7 @@ export function httpRequest(
         headers,
         body,
         maxBody,
+        discardErrorBody: input.discardErrorBody === true,
         timeout: remaining,
         destinations,
         resolved: resolver && !isIP(hostname) ? resolver(hostname) : undefined,
@@ -269,11 +279,26 @@ export function httpRequest(
     const declared = /(?:^|;)\s*charset\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(
       result.contentType ?? '',
     );
-    if (!result.location)
-      return decode(
-        Buffer.from(result.body ?? '', 'base64'),
-        declared?.[1] ?? declared?.[2] ?? charset,
-      );
+    if (!result.location) {
+      if (onStatus?.(result.status) === false) return '';
+      const bytes = Buffer.from(result.body ?? '', 'base64');
+      // XML's BOM/signature/declaration owns its encoding, unlike the public
+      // EntityUtils text APIs whose HTTP charset precedence remains unchanged.
+      const xmlCharset = input.xmlResponse
+        ? bytes[0] === 0xff && bytes[1] === 0xfe
+          ? 'UTF-16LE'
+          : bytes[0] === 0xfe && bytes[1] === 0xff
+            ? 'UTF-16BE'
+            : bytes[0] === 0x3c && bytes[1] === 0
+              ? 'UTF-16LE'
+              : bytes[0] === 0 && bytes[1] === 0x3c
+                ? 'UTF-16BE'
+                : (/^\s*(?:ï»¿)?<\?xml\s[^?]*encoding\s*=\s*["']([^"']+)["']/i.exec(
+                    bytes.subarray(0, 256).toString('latin1'),
+                  )?.[1] ?? 'UTF-8')
+        : undefined;
+      return decode(bytes, xmlCharset ?? declared?.[1] ?? declared?.[2] ?? charset);
+    }
     const next = new URL(result.location, url);
     if (next.origin !== url.origin) {
       headers = Object.create(null);

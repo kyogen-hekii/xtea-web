@@ -1345,6 +1345,7 @@ export class ScriptExecution {
         else if (input.action === 'recordTab') this.recordFrame!.validateTab(input.source ?? '');
         else if (input.action === 'recordList')
           this.recordFrame!.validateList(input.source ?? '', input.choice);
+        else if (input.action === 'recordZip') this.recordFrame!.validateZip(input.source ?? '');
         else if (input.action === 'prompt' || input.action === 'reference')
           this.recordFrame!.selection(input.action, input.source ?? '');
         else if (input.action === 'call') this.recordFrame!.callTarget(input.source ?? '');
@@ -3239,6 +3240,13 @@ export class ScriptExecution {
             checked = false;
             continue;
           }
+          if (action === 'recordZip') {
+            frame.lookupZip(reply.source ?? '');
+            this.endBoundary(attempt);
+            message = '';
+            checked = false;
+            continue;
+          }
           if (action === 'recordList') {
             frame.chooseList(reply.source ?? '', reply.choice);
             this.endBoundary(attempt);
@@ -4925,6 +4933,7 @@ export class ScriptExecution {
             'sendMail',
             'requestWebService',
             'createWebServiceRequest',
+            'getAddressFromZipNo',
           ].includes(input.name)
         )
           deadline += Date.now() - began;

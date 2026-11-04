@@ -114,4 +114,30 @@ for (const imported of [false, true])
       Buffer.from(bytes.toString('base64')).toString('base64'),
     );
     expect(values[f.table.id + '.EXTENSION']).toBe('bin');
+    // Clear is retained across recovery, but cancellation must not persist it.
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+    await dialog.getByRole('button', { name: '添付を消去', exact: true }).click();
+    await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await reloadSettled(page);
+    await expect(dialog.getByLabel('添付の状態', { exact: true })).toHaveText('未設定');
+    await expect(
+      dialog.getByRole('button', { name: '添付をダウンロード', exact: true }),
+    ).toBeDisabled();
+    await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const read = async () =>
+      (
+        await (
+          await page.request.post(base + '/execute/' + f.form.id + '/record', { data: { ID: 'A' } })
+        ).json()
+      ).values;
+    expect((await read())[f.table.id + '.PAYLOAD']).toBe(values[f.table.id + '.PAYLOAD']);
+    expect((await read())[f.table.id + '.EXTENSION']).toBe('bin');
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+    await dialog.getByRole('button', { name: '添付を消去', exact: true }).click();
+    await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const cleared = await read();
+    expect(cleared[f.table.id + '.PAYLOAD']).toBeNull();
+    expect(cleared[f.table.id + '.EXTENSION']).toBe('');
   });

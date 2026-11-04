@@ -25,6 +25,16 @@ export function optionArgument(options: string, name: string): string | undefine
 export function recordFieldVisible(item: ScreenField) {
   return item.visible && !optionTokens(item.options).includes('HIDDEN');
 }
+/** XF200.java:553–653: main visible components, then each tab's components.
+ * Rule visibility and the currently selected tab do not change the original predecessor. */
+export function recordZipPredecessor(fn: ModelFunction, source: string): string | undefined {
+  const fields = [
+    ...fn.fields.filter((item) => !item.tab && recordFieldVisible(item)),
+    ...(fn.tabs ?? []).flatMap((tab) => fn.fields.filter((item) => item.tab === tab.id)),
+  ];
+  const index = fields.findIndex((item) => item.source === source);
+  return index > 0 ? fields[index - 1]!.source : undefined;
+}
 /** XF200_PrimaryTable / XF310_DetailTable: final integer compound-PK field. */
 export function recordAutoDetailField(table: ModelTable): string | undefined {
   const keys = primaryKey(table),
@@ -179,9 +189,7 @@ export function recordInput(field: ModelField, item: ScreenField) {
       ? 'このバイナリ型はまだ対応していません。'
       : kind === 'binary' && field.type !== 'BYTEA'
         ? '外部アプリによるバイナリ編集はまだ対応していません。'
-        : has('ZIPADRS')
-          ? '郵便番号からの住所検索は住所サービスへの接続待ちです。'
-          : '';
+        : '';
   return {
     kind,
     // XF200_PromptCallField keeps the code but displays its KUBUN description;

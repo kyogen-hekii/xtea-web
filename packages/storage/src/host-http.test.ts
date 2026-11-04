@@ -80,6 +80,30 @@ test('GET default deny/null/journal; exact project origin grant; XML query and H
   bindHostProject(f.db, f.policy, 'foreign');
   expect(f.get('/')).toBeNull();
 });
+for (const operation of ['get', 'post'] as const) {
+  test(`RV-R14-1104A-03 public ${operation.toUpperCase()} still returns complete HTTP error bodies`, async () => {
+    const f = await fixture();
+    f.grant();
+    expect(f[operation]('/status')).toBe('local response');
+    expect(f.events).toHaveLength(0);
+  });
+  test.each(['truncated', 'large', 'open'])(
+    `RV-R14-1104A-03 public ${operation.toUpperCase()} still consumes and rejects an invalid HTTP error body: %s`,
+    async (shape) => {
+      const f = await fixture();
+      f.grant();
+      const value = f[operation]('/zip?zn=error-' + shape);
+      if (operation === 'get') expect(value).toBeNull();
+      else expect(value).toMatch(/^ERROR: HTTP/);
+      expect(f.events).toEqual([{ message: expect.stringContaining('HTTP transport failed') }]);
+      expect(f.server.read()[0]).toMatchObject({
+        method: operation.toUpperCase(),
+        url: '/zip?zn=error-' + shape,
+      });
+    },
+    15000,
+  );
+}
 test.each([
   ['UTF-8', '日本', '%E6%97%A5%E6%9C%AC', 'e697a5e69cac'],
   ['UTF-8', '\uFEFFtext', '%EF%BB%BFtext', 'efbbbf74657874'],

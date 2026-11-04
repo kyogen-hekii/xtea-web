@@ -44,6 +44,7 @@ import {
   byteaCompanionSource,
   validByteaExtension,
   recordFieldVisible,
+  recordZipPredecessor,
   recordInternalValue,
   recordInputError,
   recordScalarError,
@@ -100,6 +101,7 @@ import {
   boundRuntimePreparation,
   runtimeApplication,
   runtimeSession,
+  sessionApi,
   UnresolvedUserAttribute,
 } from './application-session';
 import { runtimeFunction } from './application-preparation';
@@ -1945,6 +1947,33 @@ export class RecordInvocation {
           !!states[item.source.replace('.', '_')]?.error),
     );
     if (item?.tab) this.tab = item.tab;
+  }
+
+  validateZip(source: string) {
+    const { document, fn, table } = this.ctx;
+    const item = fn.fields.find((item) => item.source === source);
+    const field = sourceField(document, table, source)?.field;
+    const control = this.dialog().controls[source];
+    const predecessor = recordZipPredecessor(fn, source);
+    if (
+      !item ||
+      !field ||
+      !recordInput(field, item).types.includes('ZIPADRS') ||
+      !control?.visible ||
+      !control.editable ||
+      !control.enabled ||
+      !predecessor
+    )
+      fail('この項目から住所を検索できません: ' + source);
+    return predecessor;
+  }
+
+  lookupZip(source: string) {
+    const predecessor = this.validateZip(source);
+    const zip = this.scope[predecessor];
+    if (!zip) return; // Native button does not call the service for an empty predecessor.
+    const address = sessionApi(this.db, this.ctx.document).getAddressFromZipNo!(zip);
+    if (typeof address === 'string' && address) this.scope[source] = address;
   }
 
   validateList(source: string, choice?: number) {

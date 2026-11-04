@@ -37,7 +37,7 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
   }
 }
 
-export function parseXml(text: string): XmlNode {
+export function parseXml(text: string, expectedRoot: string | null = 'System'): XmlNode {
   const parser = new SaxesParser({ xmlns: false });
   const stack: XmlNode[] = [];
   const siblingCounts = new Map<string, Map<string, number>>();
@@ -94,7 +94,11 @@ export function parseXml(text: string): XmlNode {
       'XMLの形式が正しくありません（' + parser.line + '行 ' + parser.column + '列付近）。',
     );
   }
-  if (!root || root.name !== 'System')
-    throw new LegacyImportError('X-TEAのSystem要素が見つかりません。');
+  if (!root || (expectedRoot !== null && root.name !== expectedRoot))
+    throw new LegacyImportError(
+      expectedRoot === 'System'
+        ? 'X-TEAのSystem要素が見つかりません。'
+        : 'XMLのルート要素が見つかりません。',
+    );
   return root;
 }

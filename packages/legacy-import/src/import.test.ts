@@ -1,7 +1,20 @@
 import { buttonDefinitions, definitionInspection } from '@xtea/model';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
-import { importLegacyFiles, applicationFromLegacy } from './index';
+import { importLegacyFiles, applicationFromLegacy, parseXml } from './index';
+
+test('shared XML parser permits an explicit non-System response root without weakening import or entity limits', () => {
+  expect(
+    parseXml('<ZIP_result><value state="A &amp; B"/></ZIP_result>', null).children[0]!.attributes
+      .state,
+  ).toBe('A & B');
+  expect(() => parseXml('<ZIP_result/>')).toThrow('System');
+  expect(() =>
+    parseXml('<!DOCTYPE ZIP_result SYSTEM "http://never.test/entity"><ZIP_result/>', null),
+  ).toThrow('DOCTYPE');
+  expect(() => parseXml('<ZIP_result>&unknown;</ZIP_result>', null)).toThrow('XML');
+  expect(() => parseXml('<ZIP_result>', null)).toThrow('XML');
+});
 
 const fixture = (name: string) => ({
   name,

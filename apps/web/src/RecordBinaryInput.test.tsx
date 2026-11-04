@@ -1,8 +1,81 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
 import { RecordBinaryInput, useBinaryReadTracker } from './RecordBinaryInput';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+for (const type of ['BYTEA', 'BINARY', 'BLOB']) {
+  test(`${type} upload, cancelled picker, empty bytes, download and clear use the S03 envelope`, async () => {
+    const onChange = vi.fn();
+    const create = vi.fn((_blob: Blob) => 'blob:binary');
+    const revoke = vi.fn();
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = create;
+        static revokeObjectURL = revoke;
+      },
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const control = (value: string | null, disabled = false) => (
+      <RecordBinaryInput
+        type={type}
+        value={value}
+        typeValue="dat"
+        props={{ 'aria-label': 'Payload', disabled }}
+        onChange={onChange}
+      />
+    );
+    const view = render(control(null));
+    const chooser = view.getByLabelText('Payloadを選択');
+    expect((view.getByLabelText('Payloadをダウンロード') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(chooser, { target: { files: [] } });
+    expect(onChange).not.toHaveBeenCalled();
+    for (const bytes of [new Uint8Array([0, 255, 128]), new Uint8Array()]) {
+      const file = new File([bytes], 'payload.dat');
+      Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer });
+      fireEvent.change(chooser, { target: { files: [file] } });
+      const encoded = btoa(String.fromCharCode(...bytes));
+      const wire = type === 'BYTEA' ? btoa(encoded) : encoded;
+      await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(wire, 'dat'));
+      view.rerender(control(wire));
+      fireEvent.click(view.getByLabelText('Payloadをダウンロード'));
+      expect(click).toHaveBeenCalled();
+      const blob = create.mock.calls.at(-1)![0];
+      expect(blob.type).toBe('application/octet-stream');
+      const actual = await new Promise<ArrayBuffer>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.readAsArrayBuffer(blob);
+      });
+      expect(new Uint8Array(actual)).toEqual(bytes);
+      expect(revoke).toHaveBeenLastCalledWith('blob:binary');
+      view.rerender(control(wire, true));
+      expect((chooser as HTMLInputElement).disabled).toBe(true);
+      expect((view.getByLabelText('Payloadを消去') as HTMLButtonElement).disabled).toBe(true);
+      expect((view.getByLabelText('Payloadをダウンロード') as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+      const calls = onChange.mock.calls.length;
+      fireEvent.click(view.getByLabelText('Payloadを消去'));
+      fireEvent.change(chooser, { target: { files: [file] } });
+      expect(onChange).toHaveBeenCalledTimes(calls);
+      fireEvent.click(view.getByLabelText('Payloadをダウンロード'));
+      expect(create).toHaveBeenCalledTimes(bytes.length ? 2 : 4);
+      view.rerender(control(wire));
+      fireEvent.click(view.getByLabelText('Payloadを消去'));
+      expect(onChange).toHaveBeenLastCalledWith(null, '');
+      view.rerender(control(null));
+      expect(view.getByLabelText('Payloadの状態').textContent).toBe('未設定');
+    }
+  });
+}
 
 test('cancel invalidates a held read immediately, re-enables selection, and cannot overwrite a newer file', async () => {
   function Draft() {
