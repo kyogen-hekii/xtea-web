@@ -255,6 +255,20 @@ export class RuntimeSessionCleanup {
       const dispatchedCookie = explicitCookie ?? (!rawCookie && stableCookie ? cookie : undefined);
       const dispatchedAuth =
         authCookie(rawCookie) ?? (!rawCookie && stableCookie ? auth : undefined);
+      // Without complete headers, only the credential known at dispatch names the owner,
+      // and only while the jar is unchanged.
+      const dispatched = () =>
+        dispatchedCookie &&
+        (explicitCookie || stableCookie) &&
+        (!this.requireAuth || dispatchedAuth)
+          ? {
+              ...snapshot,
+              cookie:
+                'xtea-runtime=' +
+                dispatchedCookie +
+                (dispatchedAuth ? '; xtea-auth=' + dispatchedAuth : ''),
+            }
+          : undefined;
       const work = this.track(
         (async () => {
           let headers: Record<string, string>;
@@ -262,20 +276,16 @@ export class RuntimeSessionCleanup {
           try {
             headers = await request.allHeaders();
           } catch (error) {
-            if (
-              !closedTarget(error) ||
-              !dispatchedCookie ||
-              (!explicitCookie && !stableCookie) ||
-              (this.requireAuth && !dispatchedAuth)
-            )
-              throw error;
-            headers = {
-              ...snapshot,
-              cookie:
-                'xtea-runtime=' +
-                dispatchedCookie +
-                (dispatchedAuth ? '; xtea-auth=' + dispatchedAuth : ''),
-            };
+            const known = closedTarget(error) ? dispatched() : undefined;
+            if (!known) throw error;
+            headers = known;
+            completeHeaders = false;
+          }
+          // A request cancelled before the network layer (for example by a reload) reports
+          // only its provisional headers, without the Cookie the browser attaches on dispatch.
+          const provisional = header(headers, 'cookie') ? undefined : dispatched();
+          if (provisional) {
+            headers = provisional;
             completeHeaders = false;
           }
           const owner = (await this.acquire(request.url(), headers))!;

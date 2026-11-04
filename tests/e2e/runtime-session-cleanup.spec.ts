@@ -742,6 +742,65 @@ for (const scenario of [
     );
   });
 
+// A reload can cancel a browser request before the network layer adds its Cookie.
+for (const scenario of ['stable-cookie', 'changed-cookie'] as const)
+  test(`a request with only provisional headers is owned by the dispatch cookie: ${scenario}`, async () => {
+    const origin = 'http://127.0.0.1:43219';
+    const base = origin + '/api/projects/' + randomUUID() + '/execute';
+    const cookie = randomUUID();
+    const tab = randomUUID();
+    const run = randomUUID();
+    const cleanup = new RuntimeSessionCleanup(origin, randomUUID());
+    const events = new EventEmitter();
+    const context = Object.assign(events, {
+      request: {} as APIRequestContext,
+      cookies: async () => [{ name: 'xtea-runtime', value: cookie, path: '/' }],
+      clearCookies: async () => {},
+    }) as unknown as BrowserContext;
+    const stop = await cleanup.watchBrowser(context);
+    if (scenario === 'changed-cookie') await context.clearCookies();
+    const request = {
+      url: () => base + '/runs/' + run + '/host-chooser',
+      headers: () => ({ 'x-xtea-tab': tab }),
+      allHeaders: async () => ({ 'x-xtea-tab': tab }),
+    } as unknown as Request;
+    events.emit('request', request);
+    if (scenario === 'changed-cookie') {
+      await expect(cleanup.drain()).rejects.toThrow('no owning xtea-runtime cookie');
+      stop();
+      return;
+    }
+    events.emit('response', {
+      request: () => request,
+      ok: () => true,
+      headers: () => ({ 'content-type': 'application/json' }),
+      json: async () => ({}),
+    });
+    await cleanup.drain();
+    stop();
+    const calls: string[] = [];
+    const headers = { Cookie: 'xtea-runtime=' + cookie, 'X-Xtea-Tab': tab };
+    await cleanup.finish(
+      cleanupTransport({
+        get: async (url, options) => {
+          calls.push(url);
+          expect(options!.headers).toEqual(headers);
+          return fakeResponse(url, 200, { execution: { id: run, status: 'waiting' } });
+        },
+        delete: async (url, options) => {
+          calls.push(url);
+          expect(options!.headers).toEqual(headers);
+          return fakeResponse(url, 200);
+        },
+        dispose: async () => {
+          calls.push('dispose');
+        },
+      }),
+    );
+    // Assumed headers keep the request unresolved, so the retained run is recovered too.
+    expect(calls).toEqual([base, base + '/runs/' + run, base + '/session', 'dispose']);
+  });
+
 for (const status of [404, 409])
   test(`retained recovery ${status} stays visible, with Session End and disposal attempted`, async () => {
     const origin = 'http://127.0.0.1:43219';
