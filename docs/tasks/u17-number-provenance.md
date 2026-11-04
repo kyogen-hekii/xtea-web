@@ -1,5 +1,15 @@
 # U17 — 共有数値由来の実装調査
 
+## 終了（2026-11-04、D12(c)）
+
+ユーザーの判断で、仕様を変えた。Webの数値は整数・小数（JavaのInteger/Double）を区別せず、原版との差は意図的な仕様差として合わせない。
+
+- このタスクの実装（エンジンの改造版、スクリプト全体の変換）は行わない。
+- 以下の調査記録は、差の根拠として残す。
+- 規則と許容しない差: [ADR 0007](../adr/0007-web-numbers-without-java-boxing.md)。
+- 決定: [M1の判断待ち事項](../milestones/m1-decisions.md) D12。
+- R17の条件6は、ADR 0007の規則で実装する作業として選定できる。
+
 ## Batch 1027b1 resumption
 
 Own the whole unresolved provenance prerequisite, not the parked R17 key UI. Investigate a semantics-preserving Java-free engine/provider or whole-script provenance implementation. Do not change ordinary ECMAScript values or leak tags into public values/user keys; no literal/value/script-name heuristics. Coordinate with S03 binary worker by keeping this investigation in dedicated research/probe modules unless a complete shared contract is demonstrated.

@@ -1263,10 +1263,10 @@
       "id": "E14",
       "area": "Editor",
       "title": "走査・置換・項目検索・しおり",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P02",
       "acceptance": "不変IDを守りながら検索置換し該当箇所へ移動する",
-      "remaining": "条件3: native script方言の完全grammar待ち。E18の共通parse-only SQL adapter（1102bで実装、CREATE TABLE）は利用できるが、条件3に必要な述語・式の文法は未対応（docs/tasks/E18.md）。E04/E11投影とWeb重複項目identityの条件1/2/4/5は統合済み。原版GUI/Mac比較は未検証。identityのみで保守概要に変更が混入する非阻害RV-03は追跡。docs/review/reports/E14-38fa21cc.md参照。",
+      "remaining": "全条件を統合・独立レビュー済み。条件3（SQL述語・式のparse-only文法と表・項目の検査、原版スクリプト方言（Java 8のNashorn、JSR223の既定）とWeb実行の4状態判定）は1104aで統合（docs/review/reports/E14-45927176.md）。文法上の有効性はJava連携・数値意味などの実行時の同等性を示さない。原版GUI/Mac比較は未検証。identityのみで保守概要に変更が混入する非阻害RV-03は追跡。証拠: docs/review/reports/E14-38fa21cc.md、docs/review/reports/E14-45927176.md。",
       "sources": ["driver/help/MainMenu.HTML"],
       "implementationEvidence": [
         "apps/web/src/DefinitionEditor.tsx",
@@ -1276,7 +1276,12 @@
         "docs/tasks/E14.md",
         "docs/review/reports/E14-c26fb11.md",
         "apps/web/src/ApplicationStudio.tsx",
-        "docs/review/reports/E14-38fa21cc.md"
+        "docs/review/reports/E14-38fa21cc.md",
+        "packages/model/src/sql-predicate.ts",
+        "packages/model/src/definition-sql.ts",
+        "packages/model/src/native-script-syntax.ts",
+        "packages/storage/src/application-script-syntax.ts",
+        "docs/review/reports/E14-45927176.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1291,9 +1296,15 @@
           "packages/model/src/definition-scan-identities.test.ts",
           "packages/legacy-import/src/definition-scan-nodes.test.ts",
           "tests/e2e/definition-scan-nodes.spec.ts",
-          "tests/e2e/definition-scan-web-identities.spec.ts"
+          "tests/e2e/definition-scan-web-identities.spec.ts",
+          "packages/model/src/sql-predicate.test.ts",
+          "packages/model/src/definition-sql.test.ts",
+          "packages/model/src/native-script-syntax.test.ts",
+          "packages/storage/src/application-script-syntax.test.ts",
+          "tests/e2e/definition-scan-grammar.spec.ts",
+          "tests/e2e/script-syntax.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全条件を統合・独立レビュー済み。full gate .scratch/gate/0fa6d9806418.json PASS（単体7,715、画面1,427）。原版GUI/Mac比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -1918,7 +1929,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
-      "remaining": "C1.12/13: S03 native BYTEA/BINARY/BLOB field objects, R14 binary editing/view integration remain implementation work (the I02 definition/type-field round trip is implemented, batch 1102b, docs/review/reports/I02-288e7ba5.md). C1.14: the S27 HTTP transport on the S26 destination allowlist is implemented (batch 1103a, docs/review/reports/S27-282edcdd.md); the R14 ZIP-provider bridge, parser and UI remain R14 work (open, selectable). C1.1: read-only SQLite sub-DB candidates are integrated with a browser case (I04: docs/review/reports/I04-31a22507.md); external DB servers are after M1 (D2) (docs/milestones/m1-decisions.md). S19 workspace file C1-C6 are integrated. All available XF390 control/prompt criteria and hidden function-key/batch-key corrections remain integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R14-8b43aa7d.md; docs/tasks/S19-dependency-reconciliation.md.",
+      "remaining": "C1.12/13 native BYTEA/BINARY/BLOB editing on the S03 carriers and C1.14 ZIPADRS lookup (original ZIP_URL and parser through the S27 transport on the S26 destination allowlist; a configured proxy is refused visibly because S27 has no proxy support; desktop editing becomes download/edit/upload) are integrated in batch 1104a (docs/review/reports/R14-ff30cd68.md). The live ZIP provider was not contacted. C1.1: read-only SQLite sub-DB candidates are integrated with a browser case (I04: docs/review/reports/I04-31a22507.md); external DB servers are after M1 (D2) (docs/milestones/m1-decisions.md). S19 workspace file C1-C6 are integrated. All available XF390 control/prompt criteria and hidden function-key/batch-key corrections remain integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R14-8b43aa7d.md; docs/tasks/S19-dependency-reconciliation.md.",
       "sources": ["driver/help/Function200.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/model/src/record-controls.ts",
@@ -1946,7 +1957,9 @@
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
         "apps/web/src/RecordForm.tsx",
-        "docs/record-continuation-runtime.md"
+        "docs/record-continuation-runtime.md",
+        "packages/storage/src/host-access.ts",
+        "docs/review/reports/R14-ff30cd68.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1957,7 +1970,10 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/record-prompt.spec.ts",
           "packages/storage/src/application-record-continuation.test.ts",
-          "tests/e2e/record-continuation.spec.ts"
+          "tests/e2e/record-continuation.spec.ts",
+          "packages/storage/src/zip-address.test.ts",
+          "packages/storage/src/r14-binary-controls.test.ts",
+          "tests/e2e/r14-zip-address.spec.ts"
         ],
         "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
@@ -2028,7 +2044,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "親キーで複数明細を検索しタブ毎の条件を保持する",
-      "remaining": "条件6: missing-key入力とnative numeric boxingはU17の工学課題（整数と小数の型の由来）待ち。整数配列の-0はD4(a)（2026-10-28決定、docs/milestones/m1-decisions.md）で-0のまま。条件1–5の読取継続・通常起動統合は実装済み (docs/review/reports/R17-be99dd95.md)。全原版GUI/Mac比較は未検証。",
+      "remaining": "条件6: missing-key入力はD12(c)（2026-11-04決定、ADR 0007）により、整数・小数を区別しない規則（数値の0は未入力、文字列\"0\"は入力済み）で実装する（open、選定可）。native numeric boxing（Integer/Double）の再現は仕様差として行わない（docs/adr/0007-web-numbers-without-java-boxing.md）。整数配列の-0はD4(a)（2026-10-28決定、docs/milestones/m1-decisions.md）で-0のまま。条件1–5の読取継続・通常起動統合は実装済み (docs/review/reports/R17-be99dd95.md)。全原版GUI/Mac比較は未検証。",
       "sources": ["driver/help/Function300.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
@@ -2748,7 +2764,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "Native BYTEA/BINARY/BLOB physical storage, typed carriers, current/old values, conversions, byte-safe keys, migration/backup and the XF100/XF110/XF200/XF300/XF310/XF290/XF390 consumers are integrated (1027b1). Remaining: U17 numeric provenance (U17 engineering open; the integer-array -0 case follows D4(a), decided 2026-10-28: keep -0); I02 definition round-trip is implemented (batch 1102b, docs/review/reports/I02-288e7ba5.md); xeadServer.Relation and vendor JDBC object classes; native desktop editor; criteria 3-5 are open-ended and must be rewritten as enumerated cases in docs/tasks/S03.md before the next dispatch. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-abfbd27c.md; docs/review/reports/S03-609e9959.md; docs/tasks/S19-dependency-reconciliation.md.",
+      "remaining": "Native BYTEA/BINARY/BLOB physical storage, typed carriers, current/old values, conversions, byte-safe keys, migration/backup and the XF100/XF110/XF200/XF300/XF310/XF290/XF390 consumers are integrated (1027b1). Remaining: U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work; the integer-array -0 case follows D4(a); I02 definition round-trip is implemented (batch 1102b, docs/review/reports/I02-288e7ba5.md); xeadServer.Relation and vendor JDBC object classes; native desktop editor; criteria 3-5 are open-ended and must be rewritten as enumerated cases in docs/tasks/S03.md before the next dispatch. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-abfbd27c.md; docs/review/reports/S03-609e9959.md; docs/tasks/S19-dependency-reconciliation.md.",
       "sources": ["driver/help/Table.HTML"],
       "implementationEvidence": [
         "docs/review/reports/S03-abfbd27c.md",
@@ -3970,7 +3986,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
-      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来、S03のnativeバイナリadapter、native grammar-SQLは実装待ち。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownershipはD7(a)で決定済み（2026-10-28）で、実装待ち。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
+      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来はD12(c)で仕様差（ADR 0007、残件ではない）。S03のnativeバイナリadapter、native grammar-SQLの実行時adapterは実装待ち（E14の検査用parse-only文法は1104aで実装済み）。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownership（D7(a)）は実装済み（1104a）。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -3996,7 +4012,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "有効版を固定し差分検査後にDBへ適用する",
-      "remaining": "外部DB接続/DDLはM1後（D2）。再構築時の管理外CHECK/generated/FK等はD7(a)（2026-10-28決定、docs/milestones/m1-decisions.md）: 保持し、保持できない変更は理由を示して拒否する。未実装（open。保持したままの追加・桁拡張は実装済み）。RangeKeyはD3(a)により適用時に拒否しなくなった（1028a、S08で統合、docs/review/reports/S08-3f474720.md）。参照条件に利用者ごとの動的な値を使う参照の公開は、現行どおり拒否（S12から移管、open）。未対応のSQL default/predicate・物理型は共有adapter待ち。原版GUI/Mac・電源断復旧の比較は未検証。",
+      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否（方針待ち: D11、docs/milestones/m1-decisions.md）。SQL defaultはE18の共通adapterで検査。より広い述語・default式は、E14の共通文法（1104aで統合）を使う工学作業として残る（open、選定可）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
       "sources": ["driver/help/MainMenu.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4006,7 +4022,10 @@
         "apps/web/src/ApplicationMigrationOptions.tsx",
         "apps/web/src/ApplicationStudio.tsx",
         "docs/tasks/O02-evidence.md",
-        "docs/review/reports/O02-0e4996f6.md"
+        "docs/review/reports/O02-0e4996f6.md",
+        "packages/storage/src/application-migration-objects.ts",
+        "packages/storage/src/application-migration-table-sql.ts",
+        "docs/review/reports/O02-23edbcd7.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4017,9 +4036,13 @@
           "packages/storage/src/application-apply-review2.test.ts",
           "apps/server/src/application-apply.test.ts",
           "apps/server/src/application-apply-integration.test.ts",
-          "tests/e2e/application-apply.spec.ts"
+          "tests/e2e/application-apply.spec.ts",
+          "packages/storage/src/application-migration-objects.test.ts",
+          "packages/storage/src/application-migration-table-sql.test.ts",
+          "packages/storage/src/application-migration-defaults.test.ts",
+          "packages/storage/src/application-dynamic-reference-validation.test.ts"
         ],
-        "note": "利用可能な条件1–5は独立レビュー後に統合。記録 docs/review/reports/O02-0e4996f6.md、full gate .scratch/gate/daa215cc5637.json。外部adapter/管理外制約の再構築契約は未解決、原版GUI/Mac比較は未検証。"
+        "note": "D7(a)・動的参照の安全な範囲・default検査を独立レビュー後に統合。full gate .scratch/gate/0fa6d9806418.json PASS（単体7,715、画面1,427）。外部DB（D2）、強制する動的参照（D11）、広い述語・default式（open）は残る。原版GUI/Mac比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -4123,7 +4146,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "全型の境界・文字・大量データを入出力して照合する",
-      "remaining": "Remaining implementation work: S03 native binary field/object and conversion boundaries; U17 numeric provenance. Performance targets follow D6(a) (decided 2026-10-28, docs/milestones/m1-decisions.md): until the user supplies the real data size, use the provisional targets of option (b) (100,000 rows per table, first list display within 2 s, save within 1 s, a typical laptop); not yet measured (open). S19 workspace byte operations and durable file lifetime are integrated; they do not implement native binary field identity. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Available boundary/limit/recovery criteria remain integrated. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/tasks/S19-dependency-reconciliation.md.",
+      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). Open (engineering, continuing): default-all lists (InitialReadCount=0) now read within the unchanged 16 MiB guest heap but take 115 s (Web) / 126 s (imported) against 2 s; per-row BR/AR initialization, live tokens and host/guest binding dominate (options in docs/tasks/O07.md). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
       "sources": [
         "driver/help/System.HTML",
         "driver/help/Table.HTML",
@@ -4135,11 +4158,21 @@
         "packages/storage/src/data-boundaries.test.ts",
         "packages/storage/src/numbering-key-upgrade.test.ts",
         "docs/tasks/O07-evidence.md",
-        "docs/review/reports/O07-e18a75d9.md"
+        "docs/review/reports/O07-e18a75d9.md",
+        "tools/measure-capacity.ts",
+        "docs/tasks/O07.md",
+        "docs/review/reports/O07-6481e252.md"
       ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": ["packages/storage/src/application.test.ts"],
+        "relatedTests": [
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-list-memory.test.ts",
+          "packages/storage/src/application-list-revisions.test.ts",
+          "packages/storage/src/application-binary-launch-budget.test.ts",
+          "packages/storage/src/data-native-binary-boundaries.test.ts",
+          "tests/e2e/native-binary-boundaries.spec.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
