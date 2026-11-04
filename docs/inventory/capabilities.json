@@ -4146,7 +4146,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "全型の境界・文字・大量データを入出力して照合する",
-      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). Open (engineering, continuing): default-all lists (InitialReadCount=0) now read within the unchanged 16 MiB guest heap but take 115 s (Web) / 126 s (imported) against 2 s; per-row BR/AR initialization, live tokens and host/guest binding dominate (options in docs/tasks/O07.md). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
+      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). Default-all lists (InitialReadCount=0) whose definitions run no script now read 100,000 rows in about 0.7 s over HTTP, within the unchanged 16 MiB guest heap (coordinator fix 2026-11-05, docs/review/reports/O07-436b0c81.md). Open (engineering, continuing in batch 1105a): default-all lists with shared and per-row scripts still take about 154 s (Web) / 205 s (imported) against 2 s; host/guest binding and state serialization dominate (docs/tasks/O07.md). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
       "sources": [
         "driver/help/System.HTML",
         "driver/help/Table.HTML",
@@ -4161,7 +4161,8 @@
         "docs/review/reports/O07-e18a75d9.md",
         "tools/measure-capacity.ts",
         "docs/tasks/O07.md",
-        "docs/review/reports/O07-6481e252.md"
+        "docs/review/reports/O07-6481e252.md",
+        "docs/review/reports/O07-436b0c81.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4171,7 +4172,8 @@
           "packages/storage/src/application-list-revisions.test.ts",
           "packages/storage/src/application-binary-launch-budget.test.ts",
           "packages/storage/src/data-native-binary-boundaries.test.ts",
-          "tests/e2e/native-binary-boundaries.spec.ts"
+          "tests/e2e/native-binary-boundaries.spec.ts",
+          "packages/storage/src/application-list-plain.test.ts"
         ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
