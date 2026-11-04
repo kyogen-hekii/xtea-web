@@ -1,5 +1,13 @@
 import './AggregateRowAdditions.css';
-import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import {
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type {
   AggregateAdditionDraft,
@@ -98,6 +106,9 @@ export function AggregateRowAdditions({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const finishing = useRef(false);
+  const requesting = useRef(false);
+  const pending = busy || !!state.child || !!state.offerId;
+  const launchDisabled = disabled || pending;
   const freshChild = useRef<string | undefined>(undefined);
   const opener = useRef<HTMLElement | undefined>(undefined);
   useEffect(() => {
@@ -149,14 +160,15 @@ export function AggregateRowAdditions({
     // finish is scoped to the current child and protected by finishing.current.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [childId, childLive, finishRetry, renderScope.role]);
+  // Lock the owner's draft before paint; restore focus only after its own
+  // follow-up loading (notably choices) has also released the opener.
+  useLayoutEffect(() => onPending(pending), [pending, onPending]);
   useEffect(() => {
-    const pending = busy || !!state.offerId || !!state.child;
-    onPending(pending);
-    if (!pending && opener.current && !opener.current.matches(':disabled')) {
+    if (!pending && !disabled && opener.current && !opener.current.matches(':disabled')) {
       opener.current.focus();
       opener.current = undefined;
     }
-  }, [busy, state.offerId, state.child?.id]);
+  }, [pending, disabled]);
   const route = api.api.projects[':id'].execute[':functionId'].aggregate.add;
   type Operation = {
     [A in AggregateAdditionInput['action']]: Omit<
@@ -165,7 +177,8 @@ export function AggregateRowAdditions({
     >;
   }[AggregateAdditionInput['action']];
   async function request(operation: Operation) {
-    if (!snapshot) return;
+    if (!snapshot || requesting.current) return;
+    requesting.current = true;
     if (
       (['call', 'prompt'].includes(operation.action) ||
         (operation.action === 'list' && !state.offerId)) &&
@@ -229,14 +242,14 @@ export function AggregateRowAdditions({
         if (operation.action === 'cancel') setState({ draft: state.draft });
       }
     } finally {
+      requesting.current = false;
       if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) setBusy(false);
     }
   }
   const send = request;
   useImperativeHandle(promptRef, () => ({
     invoke: (source, row) => {
-      if (!disabled && !busy && !state.child && !state.offerId)
-        void send({ action: 'prompt', source, row, draft });
+      if (!launchDisabled) void send({ action: 'prompt', source, row, draft });
     },
   }));
   async function finish(message?: string) {
@@ -333,9 +346,10 @@ export function AggregateRowAdditions({
                 className="button secondary"
                 data-function-button={button.id ? 'definition-' + button.id : undefined}
                 aria-keyshortcuts={button.id ? shortcuts('definition-' + button.id) : undefined}
-                disabled={disabled || busy || !!state.child || !!state.offerId || !button.enabled}
+                disabled={launchDisabled || !button.enabled}
                 title={button.reason}
                 onClick={() => {
+                  if (launchDisabled || !button.enabled) return;
                   setSearch('');
                   setFilters({});
                   setSelected([]);
@@ -361,13 +375,13 @@ export function AggregateRowAdditions({
             aria-keyshortcuts={shortcuts('definition-' + button.index)}
             title={buttons?.find((slot) => slot.id === String(button.index))?.reason}
             disabled={
-              disabled ||
-              busy ||
-              !!state.child ||
-              !!state.offerId ||
+              launchDisabled ||
               (!!buttons && !buttons.find((slot) => slot.id === String(button.index))?.enabled)
             }
-            onClick={() => void send({ action: 'call', button: button.index, draft })}
+            onClick={() => {
+              if (launchDisabled) return;
+              void send({ action: 'call', button: button.index, draft });
+            }}
           >
             {button.caption || '外部から行を追加'}
           </button>

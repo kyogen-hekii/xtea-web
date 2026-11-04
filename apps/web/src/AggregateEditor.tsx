@@ -123,8 +123,33 @@ export function AggregateEditor({
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
   const detail = fn.details[0];
   const operations = retained?.dialog.operations ?? aggregateOperations(document, fn);
-  const controlBusy = busy || !!retained?.busy || !!previewing || adding || !snapshot;
+  const choicesPending = !retained && requestedChoices.pending;
+  const choicesBusy = !choices.value || choicesPending;
+  // Missing choices block edits, not read-only recovery. A retry fetches only
+  // metadata; intentional snapshot reload keeps its existing discard confirmation.
+  const recoveryBusy =
+    busy ||
+    !!retained?.busy ||
+    !!previewing ||
+    previewExecuting ||
+    adding ||
+    choicesPending ||
+    binaryReads.pending;
+  const recoveryBlocked = () => recoveryBusy || previewExecution.current || binaryReads.isPending();
+  // A retained prepare can still be invalidated by typing/removal. Once execution
+  // starts, or any other operation can replace the draft, keep it locked through
+  // the following choice refresh too (including its pre-effect render).
+  const draftBusy =
+    busy ||
+    (!!retained?.busy && !previewing) ||
+    previewExecuting ||
+    adding ||
+    !snapshot ||
+    choicesBusy;
+  const controlBusy = draftBusy || !!retained?.busy || !!previewing;
   const actionBusy = controlBusy || binaryReads.pending;
+  const removalBusy = draftBusy || binaryReads.pending;
+  const actionsBlocked = () => actionBusy || previewExecution.current || binaryReads.isPending();
   const buttonKeys = retained
     ? definitionButtonKeys(buttonDefinitions(document, fn), 'definition-')
     : {};
@@ -301,6 +326,7 @@ export function AggregateEditor({
       recordAutoDetailField(table) !== key &&
       !detail.columns.some((column) => column.source === table.id + '.' + key && column.visible),
   );
+  const addDisabled = actionBusy || !operations.add || rows.length >= 1000 || missingKey.length > 0;
   function input(drafts = rows): AggregateWrite {
     return {
       offerRevision: snapshot!.offerRevision,
@@ -362,13 +388,7 @@ export function AggregateEditor({
     );
   }
   async function save(check = false) {
-    if (
-      controlBusy ||
-      binaryReads.isPending() ||
-      !snapshot ||
-      !(check ? operations.check : operations.save)
-    )
-      return;
+    if (actionsBlocked() || !snapshot || !(check ? operations.check : operations.save)) return;
     if (retained) {
       retained.submit(input(), check);
       setHeaderBinaryInputs([]);
@@ -417,7 +437,7 @@ export function AggregateEditor({
     drafts = rows,
     headerInput = header,
   ) {
-    if (!snapshot || !operations.add || previewExecution.current || binaryReads.isPending()) return;
+    if (!snapshot || !operations.add || actionsBlocked()) return;
     const version = (rowPreviews.current.get(rowId) ?? 0) + 1;
     rowPreviews.current.set(rowId, version);
     const generation = previewGeneration.current;
@@ -522,15 +542,7 @@ export function AggregateEditor({
    * Existing CHECK/save/DELETE runs detail BD + header BD/AS and owns all persistence.
    * Confirmation is definition-control UX; it never runs a second write engine. */
   function toggleRemoval(row: DraftRow, index: number) {
-    if (
-      previewExecution.current ||
-      binaryReads.isPending() ||
-      busy ||
-      (retained?.busy && !previewing) ||
-      adding ||
-      !snapshot ||
-      !operations.remove
-    )
+    if (removalBusy || previewExecution.current || binaryReads.isPending() || !operations.remove)
       return;
     previewGeneration.current++;
     rowPreviews.current.delete(row.id);
@@ -549,7 +561,12 @@ export function AggregateEditor({
     setMessage('');
   }
   function requestRemoval(button: string) {
-    if (actionBusy || !operations.remove || !selectedRow || selectedRow.operation === 'delete')
+    if (
+      actionsBlocked() ||
+      !operations.remove ||
+      !selectedRow ||
+      selectedRow.operation === 'delete'
+    )
       return;
     setRemoval({ rowId: selectedRow.id, index: rows.indexOf(selectedRow), button });
   }
@@ -558,7 +575,7 @@ export function AggregateEditor({
     setMessage('明細行の削除を取り消しました。');
   }
   function add() {
-    if (!snapshot || !operations.add || previewExecution.current || binaryReads.isPending()) return;
+    if (!snapshot || addDisabled || actionsBlocked()) return;
     const values = Object.fromEntries(
       mapping.map((pair) => [
         pair.detail,
@@ -612,8 +629,9 @@ export function AggregateEditor({
             <button
               type="button"
               className="button danger"
-              disabled={controlBusy}
+              disabled={actionBusy}
               onClick={() => {
+                if (actionsBlocked()) return;
                 const row = rows.find((row) => row.id === removal.rowId);
                 const button = retained?.dialog.buttons?.find(
                   (button) => button.id === removal.button,
@@ -692,6 +710,7 @@ export function AggregateEditor({
                   }
                   title={button.reason}
                   onClick={() => {
+                    if (controlBusy || (button.action !== 'EXIT' && actionsBlocked())) return;
                     if (button.action === 'UPDATE') void save();
                     else if (button.action === 'CHECK') void save(true);
                     else if (button.action === 'ADD_ROW') add();
@@ -760,7 +779,7 @@ export function AggregateEditor({
             ...(operation === 'create' ? { rowId } : {}),
           })),
         }}
-        disabled={busy || !!retained?.busy || !!previewing || !snapshot || binaryReads.pending}
+        disabled={actionBusy}
         retainedRequest={retained?.addition}
         buttons={retained?.dialog.buttons}
         buttonKeys={buttonKeys}
@@ -821,7 +840,26 @@ export function AggregateEditor({
         }}
       />
       {error && <Notice>{error}</Notice>}
-      {choices.error && !adding && <Notice>{choices.error}</Notice>}
+      {choices.error && !adding && (
+        <Notice>
+          <p>{choices.error}</p>
+          {!retained && (
+            <>
+              <p>入力内容は保持しています。候補の読み込みを再試行してください。</p>
+              <button
+                className="button secondary"
+                type="button"
+                disabled={recoveryBusy}
+                onClick={() => {
+                  if (!recoveryBlocked()) requestedChoices.retry();
+                }}
+              >
+                候補の読み込みを再試行
+              </button>
+            </>
+          )}
+        </Notice>
+      )}
       {message && (
         <p className="success-notice" role="status">
           {message}
@@ -835,16 +873,7 @@ export function AggregateEditor({
             void save();
           }}
         >
-          <fieldset
-            disabled={
-              busy ||
-              previewExecuting ||
-              (!!retained?.busy && !previewing) ||
-              adding ||
-              !choices.value
-            }
-            className="aggregate-fieldset"
-          >
+          <fieldset disabled={draftBusy} className="aggregate-fieldset">
             <div className="aggregate-heading">
               <h3>{headerTable.name}</h3>
               {dirty && <span className="pill neutral">未保存</span>}
@@ -859,7 +888,7 @@ export function AggregateEditor({
                 fields={fn.fields}
                 values={header}
                 original={snapshot.header}
-                promptDisabled={!!previewing || !!retained?.busy || binaryReads.pending}
+                promptDisabled={actionBusy}
                 onPrompt={
                   retained
                     ? (source) => retained.prompt(input(), source)
@@ -870,7 +899,7 @@ export function AggregateEditor({
                 locked={[...primaryKey(headerTable), ...mapping.map((pair) => pair.header)]}
                 binaryReads={binaryReads}
                 onChange={(update, binaryField) => {
-                  if (previewExecution.current) return;
+                  if (draftBusy || previewExecution.current) return;
                   previewGeneration.current++;
                   if (binaryField)
                     setHeaderBinaryInputs((current) => [...new Set([...current, binaryField])]);
@@ -890,14 +919,7 @@ export function AggregateEditor({
               <button
                 className="button secondary small"
                 type="button"
-                disabled={
-                  !operations.add ||
-                  binaryReads.pending ||
-                  !!previewing ||
-                  !!retained?.busy ||
-                  rows.length >= 1000 ||
-                  missingKey.length > 0
-                }
+                disabled={addDisabled}
                 title={
                   missingKey.length
                     ? '未対応の行番号自動設定があります: ' + missingKey.join(', ')
@@ -958,7 +980,7 @@ export function AggregateEditor({
                           ? true
                           : undefined
                       }
-                      disabled={!operations.remove || binaryReads.pending}
+                      disabled={!operations.remove || removalBusy}
                       onClick={() => toggleRemoval(row, index)}
                     >
                       {row.operation === 'delete' ? '削除を取り消す' : '行を削除'}
@@ -968,9 +990,7 @@ export function AggregateEditor({
                     <button
                       type="button"
                       className="text-button"
-                      disabled={
-                        !operations.add || !!previewing || !!retained?.busy || binaryReads.pending
-                      }
+                      disabled={!operations.add || actionBusy}
                       onClick={() => void previewRow(row.id, row.values)}
                     >
                       行の初期値・候補を確認
@@ -988,7 +1008,7 @@ export function AggregateEditor({
                         owner="columns"
                         values={row.values}
                         original={row.original}
-                        promptDisabled={!!previewing || !!retained?.busy || binaryReads.pending}
+                        promptDisabled={actionBusy}
                         newRow={row.operation === 'create'}
                         onPrompt={
                           retained
@@ -1014,7 +1034,7 @@ export function AggregateEditor({
                         }
                         binaryReads={binaryReads}
                         onChange={(update, binaryField) => {
-                          if (previewExecution.current) return;
+                          if (draftBusy || previewExecution.current) return;
                           setRows((current) =>
                             current.map((item) =>
                               item.id === row.id
@@ -1046,65 +1066,56 @@ export function AggregateEditor({
             {!rows.length && (
               <p className="muted">明細はありません。「行を追加」から登録できます。</p>
             )}
-            <div className="aggregate-actions">
-              <p>見出しと明細を一度に保存します。</p>
-              <button
-                className="button secondary"
-                type="button"
-                disabled={!operations.check || actionBusy}
-                onClick={() => void save(true)}
-                data-function-button="check"
-              >
-                入力を確認
-              </button>
-              <button
-                className="button secondary"
-                type="button"
-                disabled={busy || !!retained?.busy || previewing > 0 || binaryReads.pending}
-                onClick={() => {
-                  if (!dirty || window.confirm('入力を破棄して最新版を読み込みますか？')) {
-                    setDirty(false);
-                    if (retained) retained.reload();
-                    else setRefresh((value) => value + 1);
-                  }
-                }}
-              >
-                最新版を読み込む
-              </button>
-              <button
-                className="button primary"
-                disabled={
-                  !operations.save ||
-                  !dirty ||
-                  busy ||
-                  retained?.busy ||
-                  previewing > 0 ||
-                  binaryReads.pending
-                }
-              >
-                {busy ? '保存中…' : 'まとめて保存'}
-              </button>
-            </div>
-            {!retained &&
-              fn.buttons
-                .filter(
-                  (button) =>
-                    !['UPDATE', 'CHECK', 'ADD_ROW', 'ADD_SELECTED', 'REMOVE_ROW', 'EXIT'].includes(
-                      button.action,
-                    ) && !button.action.startsWith('CALL_TO_ADD'),
-                )
-                .map((button, index) => (
-                  <button
-                    className="button secondary small"
-                    type="button"
-                    key={index}
-                    disabled
-                    title={'未対応: ' + button.action}
-                  >
-                    {button.caption}（未対応）
-                  </button>
-                ))}
           </fieldset>
+          <div className="aggregate-actions">
+            <p>見出しと明細を一度に保存します。</p>
+            <button
+              className="button secondary"
+              type="button"
+              disabled={!operations.check || actionBusy}
+              onClick={() => void save(true)}
+              data-function-button="check"
+            >
+              入力を確認
+            </button>
+            <button
+              className="button secondary"
+              type="button"
+              disabled={recoveryBusy}
+              onClick={() => {
+                if (recoveryBlocked()) return;
+                if (!dirty || window.confirm('入力を破棄して最新版を読み込みますか？')) {
+                  setDirty(false);
+                  if (retained) retained.reload();
+                  else setRefresh((value) => value + 1);
+                }
+              }}
+            >
+              最新版を読み込む
+            </button>
+            <button className="button primary" disabled={!operations.save || !dirty || actionBusy}>
+              {busy ? '保存中…' : 'まとめて保存'}
+            </button>
+          </div>
+          {!retained &&
+            fn.buttons
+              .filter(
+                (button) =>
+                  !['UPDATE', 'CHECK', 'ADD_ROW', 'ADD_SELECTED', 'REMOVE_ROW', 'EXIT'].includes(
+                    button.action,
+                  ) && !button.action.startsWith('CALL_TO_ADD'),
+              )
+              .map((button, index) => (
+                <button
+                  className="button secondary small"
+                  type="button"
+                  key={index}
+                  disabled
+                  title={'未対応: ' + button.action}
+                >
+                  {button.caption}（未対応）
+                </button>
+              ))}
         </form>
       )}
     </div>

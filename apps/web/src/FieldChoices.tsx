@@ -1,4 +1,4 @@
-import { useEffect, useState, type SelectHTMLAttributes } from 'react';
+import { useCallback, useEffect, useMemo, useState, type SelectHTMLAttributes } from 'react';
 import type { FieldChoices, FieldChoiceMap, RecordValues, PromptListMap } from '@xtea/model';
 import { useApi, errorMessage, readResponse } from './api';
 
@@ -11,6 +11,15 @@ export function useFieldChoices(
 ) {
   const api = useApi();
   const parameterKey = parameters === undefined ? '' : JSON.stringify(parameters);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  // Re-enabling a request is a new generation even if its parameters match.
+  // Consumers must be able to stay locked before the effect clears old choices.
+  const request = useMemo(
+    () => ({}),
+    [id, functionId, refresh, enabled, parameterKey, api, attempt],
+  );
+  const [completedRequest, setCompletedRequest] = useState<object>();
   const [value, setValue] = useState<{
     revision: number;
     header: FieldChoiceMap;
@@ -39,12 +48,15 @@ export function useFieldChoices(
       })
       .catch((error) => {
         if (live) setError(errorMessage(error));
+      })
+      .finally(() => {
+        if (live) setCompletedRequest(request);
       });
     return () => {
       live = false;
     };
-  }, [id, functionId, refresh, enabled, parameterKey, api]);
-  return { value, error };
+  }, [id, functionId, refresh, enabled, parameterKey, api, request]);
+  return { value, error, pending: enabled && completedRequest !== request, retry };
 }
 
 /** Encode option indices so a legitimate empty-string code stays distinct from DB NULL. */
