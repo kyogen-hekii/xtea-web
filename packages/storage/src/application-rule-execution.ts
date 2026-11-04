@@ -22,6 +22,8 @@ import {
   type RecordValues,
   type ModelScript,
   type ScriptParameters,
+  type AppRecord,
+  type AppFieldState,
 } from '@xtea/model';
 import { StorageError, TimerPreviewBoundaryError } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
@@ -90,7 +92,12 @@ export class RuleExecution {
    * ScriptFields. Transfer aliases share a slot; rebinding revives live lookup. */
   private retiredListReads = new WeakMap<
     RecordValues,
-    { snapshot?: { states: string; displayValues: RecordValues } }
+    {
+      snapshot?: {
+        states: string | (() => Record<string, FieldState>);
+        displayValues: RecordValues;
+      };
+    }
   >();
   private nextId = 0;
   /** Physical row ownership survives header AS execution in a detail scope. */
@@ -113,6 +120,9 @@ export class RuleExecution {
   private retainedReadScopes?: Map<string, number>;
   private batchReadScopes = new Map<string, number>();
   private sharedLoaded = false;
+  /** A manually run rule may have installed observable guest getters/prototypes,
+   * even when the applied function itself contains no rules. */
+  private scriptObserved = false;
   private reportDetailScopes = new WeakSet<RecordValues>();
   private reportDetailKeys = new WeakMap<RecordValues, string[]>();
   private reportDetailSources = new WeakMap<RecordValues, Set<string>>();
@@ -559,6 +569,125 @@ export class RuleExecution {
     ).dispose();
     this.scopeTables.delete(id);
     this.aggregateCandidateScopes.delete(id);
+  }
+
+  /** A validated main-list subset with no per-row observer. Column toJSON keeps
+   * raw current/old text; only the reply uses the native NULL/ASCII-trim rules.
+   * Do not use for native objects, virtuals, references, filters or live editors.
+   * The caller restores the final active guest row once after the complete read. */
+  plainListReadPlan(table: ModelTable, fn: ModelFunction) {
+    if (
+      this.closed ||
+      this.vmFailure ||
+      this.scriptObserved ||
+      this.batchEditing ||
+      this.batchScope ||
+      this.retainedReadScopes ||
+      this.functionId !== fn.id ||
+      fn.table !== table.id ||
+      !['XF100', 'XF110'].includes(fn.type) ||
+      this.document.functions.find((owner) => owner.id === this.functionId)?.type !== fn.type ||
+      this.document.scripts.length ||
+      fn.scripts.length ||
+      table.scripts.length ||
+      table.references.length ||
+      fn.filters.length ||
+      table.fields.some(
+        (field) =>
+          field.virtual ||
+          ![
+            'CHAR',
+            'VARCHAR',
+            'LONG VARCHAR',
+            'SMALLINT',
+            'INTEGER',
+            'BIGINT',
+            'DECIMAL',
+            'NUMERIC',
+            'REAL',
+            'DOUBLE',
+            'DATE',
+            'TIME',
+            'TIMESTAMP',
+            'BOOLEAN',
+          ].includes(field.type),
+      )
+    )
+      return;
+    const fields = table.fields.map((field) => ({
+      id: field.id,
+      source: table.id + '.' + field.id,
+      binding: table.id + '_' + field.id,
+      nullReply: ['INTEGER', 'SMALLINT', 'BIGINT'].includes(field.type)
+        ? '0'
+        : ['DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(field.type)
+          ? '0.0'
+          : '',
+      numeric: ['INTEGER', 'SMALLINT', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(
+        field.type,
+      ),
+    }));
+    return (
+      input: RecordValues,
+    ): Pick<AppRecord, 'values' | 'fieldStates' | 'replyValues' | 'replyReadNulls'> => {
+      const values: RecordValues = {},
+        replyValues: RecordValues = {};
+      const fieldStates: Record<string, AppFieldState> = {},
+        replyReadNulls: string[] = [];
+      for (const field of fields) {
+        const raw = input[field.id] ?? null;
+        values[field.source] = raw;
+        // ScriptField.columnReplyValue: nonempty numeric DB text stays exact;
+        // literal columns use Java String.trim, not Unicode whitespace removal.
+        replyValues[field.source] =
+          raw === null || raw === ''
+            ? field.nullReply
+            : field.numeric
+              ? raw
+              : // eslint-disable-next-line no-control-regex -- Java String.trim(), not Unicode trim.
+                raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
+        if (raw === null) replyReadNulls.push(field.source);
+        fieldStates[field.source] = {
+          color: 'black',
+          enabled: true,
+          editable: false,
+          error: '',
+          warning: '',
+          invalid: false,
+          valueList: [],
+        };
+      }
+      // Capture immutable row data now, not mutable DTOs supplied to callers.
+      // Build full origin-aware state only if a late host lookup actually asks.
+      const rawSnapshot = { ...values },
+        replySnapshot = { ...replyValues };
+      this.retiredListReads.set(values, {
+        snapshot: {
+          states: () =>
+            Object.fromEntries(
+              fields.map((field) => [
+                field.binding,
+                {
+                  value: rawSnapshot[field.source]!,
+                  oldValue: rawSnapshot[field.source]!,
+                  replyValue: replySnapshot[field.source]!,
+                  columnOrigin: 'read',
+                  ruleAssigned: false,
+                  error: '',
+                  invalid: false,
+                  warning: '',
+                  editable: false,
+                  enabled: true,
+                  color: 'black',
+                  valueList: [],
+                },
+              ]),
+            ),
+          displayValues: {},
+        },
+      });
+      return { values, fieldStates, replyValues, replyReadNulls };
+    };
   }
 
   /** Only after the selection owner invalidated all old offers (never a more
@@ -1108,7 +1237,8 @@ export class RuleExecution {
     const retired = this.retiredListReads.get(scope)?.snapshot;
     if (retired) {
       this.context(); // Closed/failed owners cannot be revived by detached data.
-      const states = JSON.parse(retired.states) as Record<string, FieldState>;
+      const states: Record<string, FieldState> =
+        typeof retired.states === 'string' ? JSON.parse(retired.states) : retired.states();
       if (!includeValueOrigin) for (const state of Object.values(states)) delete state.ruleAssigned;
       return states;
     }
@@ -1562,6 +1692,7 @@ export class RuleExecution {
   }
 
   private *sources(scripts: ModelScript[], label: string) {
+    if (scripts.length) this.scriptObserved = true;
     const binding = this.reportBinding;
     const wrap = (text: string) => {
       if (binding === undefined) return '(0,eval)(' + JSON.stringify(text) + ')';

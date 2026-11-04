@@ -1240,6 +1240,18 @@ function* listRecordSteps(
     )
       ? evaluated.columns.filter((column) => column.field.virtual).map((column) => column.source)
       : [];
+  const plainRead =
+    !preview &&
+    !ambient &&
+    !nativeHeaderRead &&
+    !aggregateCandidate &&
+    readEvents === 'AR' &&
+    !evaluated &&
+    !Object.keys(reflections).length
+      ? rules.plainListReadPlan(table, fn)
+      : undefined;
+  const selectionKeys = functionKeyFields(fn, table);
+  let plainTailInput: RecordValues | undefined;
   const deadline = Date.now() + 10_000;
   // A bounded XF100 block counts primary-source rows, including those rejected after AR.
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
@@ -1264,6 +1276,22 @@ function* listRecordSteps(
     )
       fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
     const item = record(db, document, table, row, tokenStatement);
+    if (plainRead) {
+      plainTailInput = item.values;
+      lastReadRecord = {
+        ...item,
+        ...plainRead(item.values),
+        selectionKeys: Object.fromEntries(
+          selectionKeys.map((key) => [
+            key,
+            // eslint-disable-next-line no-control-regex -- Original TableOperator uses Java String.trim().
+            item.values[key]?.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '') ?? '',
+          ]),
+        ),
+      };
+      records.push(lastReadRecord);
+      continue;
+    }
     // Native lists dispatch BR once per source row, never for a zero-row query.
     const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
     // BR sees initialized fields, never the row fetched by the SQL cursor.
@@ -1392,6 +1420,17 @@ function* listRecordSteps(
     lastReadRecord = readRecord;
     if (selected) records.push(readRecord);
     if (transientReadScope) rules.releaseListReadScope(readScope, selected, displayValues);
+  }
+  if (plainTailInput && lastReadRecord) {
+    // No per-row observer exists in this plan. Still leave the exact last active
+    // guest column binding for subsequent host/API work, including refreshes.
+    rules.initialize(table, plainTailInput, lastReadRecord.values, plainTailInput);
+    rules.markColumnRead(
+      lastReadRecord.values,
+      table.fields.map((field) => table.id + '.' + field.id),
+    );
+    rules.run([], 'plain list read');
+    rules.releaseListReadScope(lastReadRecord.values);
   }
   // XF310 header AS keeps the cursor's final row, not the filtered/display tail.
   readCompleted?.(lastReadRecord);
