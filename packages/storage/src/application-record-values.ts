@@ -17,7 +17,10 @@ import { referenceTable, runtimeReadProjection } from './application-reference-t
 import { StorageError } from './errors';
 import { applicationSqlValue, comparableSqlValue } from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
-import { compileReferencePredicate } from './application-reference-predicate';
+import {
+  compileReferencePredicate,
+  inspectReferencePredicate,
+} from './application-reference-predicate';
 
 /** Shared value and referential checks for screen writes and script evaluators. */
 export function fail(message: string, field?: string): never {
@@ -288,15 +291,19 @@ export function validateStoredReferenceGraph(
   db: DatabaseSync,
   document: ModelDocument,
   affected?: ReadonlySet<string>,
+  publication = false,
 ) {
   for (const table of document.tables) {
     if (affected && !affected.has(table.id)) continue;
+    const contextual = new Set<ModelReference>();
     for (const reference of table.references) {
       const target = document.tables.find((item) => item.id === reference.target);
       if (!target) fail('参照先がありません: ' + reference.target);
       // Even an empty/null-key dataset must not hide an unsupported predicate.
       try {
-        compileReferencePredicate(db, target, reference);
+        if (publication) {
+          if (inspectReferencePredicate(db, target, reference).dynamic) contextual.add(reference);
+        } else compileReferencePredicate(db, target, reference);
       } catch (error) {
         fail(
           table.id +
@@ -306,6 +313,37 @@ export function validateStoredReferenceGraph(
             (error instanceof Error ? error.message : String(error)),
         );
       }
+    }
+    // Any alias fetched through a dynamic filter is context-dependent, including
+    // indirect descendants. Compute a fixed point independently of declaration
+    // order; no runtime identity, login script, or fabricated matching row exists.
+    if (publication) {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const reference of table.references) {
+          if (contextual.has(reference)) continue;
+          if (
+            reference.fields.some((source) =>
+              [...contextual].some((parent) =>
+                source.startsWith((parent.alias || parent.target) + '.'),
+              ),
+            )
+          ) {
+            contextual.add(reference);
+            changed = true;
+          }
+        }
+      }
+      for (const reference of contextual)
+        if (reference.enforce)
+          fail(
+            table.id +
+              '/' +
+              reference.id +
+              ': 利用者ごとの動的参照条件、またはその別名に依存する強制参照は公開できません。' +
+              '公開時の整合性ポリシーを決定してください。',
+          );
     }
     const statement = db.prepare(
       'SELECT ' +
@@ -324,6 +362,9 @@ export function validateStoredReferenceGraph(
           ]),
       );
       for (const reference of table.references) {
+        // No enforced consumer can depend on this alias (checked above). Its
+        // syntax was validated, but its user-specific rows are not publish-time facts.
+        if (contextual.has(reference)) continue;
         const target = document.tables.find((item) => item.id === reference.target);
         if (!target) fail('参照先がありません: ' + reference.target);
         if (reference.enforce) validateReferences(db, document, table, scope, [], [reference]);

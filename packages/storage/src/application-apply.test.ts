@@ -498,6 +498,33 @@ test('late publication failure rolls back schema, all values, bindings, active a
       definitionRevision: 1,
       values: { DAY: '2028-01-01', TITLE: 'original' },
     });
+    const physical = physicalTable(f.db, f.document.id, 'DAYS');
+    f.db.exec(
+      'CREATE INDEX late_index ON ' +
+        q(physical) +
+        '(TITLE);' +
+        'CREATE VIEW late_view AS SELECT DAY,TITLE FROM ' +
+        q(physical) +
+        ';' +
+        'CREATE TABLE external_audit(v TEXT); CREATE TRIGGER late_audit AFTER UPDATE OF TITLE ON ' +
+        q(physical) +
+        ' BEGIN INSERT INTO external_audit VALUES(NEW.TITLE); END',
+    );
+    const externalSQL = () =>
+      f.db
+        .prepare(
+          "SELECT type,name,sql FROM sqlite_schema WHERE name IN ('late_index','late_view','late_audit') ORDER BY name",
+        )
+        .all();
+    f.db.exec(
+      'ALTER TABLE ' +
+        q(physical) +
+        " ADD COLUMN extension TEXT CONSTRAINT late_guard CHECK(extension IS NULL OR extension='keep');" +
+        'ALTER TABLE ' +
+        q(physical) +
+        " ADD COLUMN derived_day TEXT AS (DAY || '!') VIRTUAL",
+    );
+    const retained = externalSQL();
     f.document.tables[1]!.fields[1]!.type = 'CHAR';
     f.document.tables[1]!.fields[1]!.size = 10;
     f.document.tables[0]!.fields.push({
@@ -530,6 +557,17 @@ test('late publication failure rolls back schema, all values, bindings, active a
     f.db.exec('DROP TRIGGER fail_publish');
     apply(f);
     expect(rows(f.db, f.document.id, 'DAYS')[0]!.TITLE).toBe('original  ');
+    expect(externalSQL()).toEqual(retained);
+    expect(f.db.prepare('SELECT derived_day FROM ' + q(physical)).get()!.derived_day).toBe(
+      '2028-01-01!',
+    );
+    expect(f.db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(physical)!.sql).toContain(
+      "CONSTRAINT late_guard CHECK(extension IS NULL OR extension='keep')",
+    );
+    expect(() => f.db.exec('UPDATE ' + q(physical) + " SET extension='bad'")).toThrow(/CHECK/);
+    expect(f.db.prepare('SELECT TITLE FROM late_view').get()!.TITLE).toBe('original  ');
+    f.db.prepare('UPDATE ' + q(physical) + ' SET TITLE=?').run('after');
+    expect(f.db.prepare('SELECT * FROM external_audit').all()).toEqual([{ v: 'after' }]);
     expect(f.store.application(f.id).activeRevision).toBe(2);
   } finally {
     f.close();
@@ -691,7 +729,7 @@ test('numbering lineage, all journal events, counters, audit and assets survive 
   }
 }, 20000);
 
-test('external connections and unowned physical constraints are visible blockers, never silently dropped or normalized', () => {
+test('external connections stay blocked while unrelated physical CHECK survives a required-field rebuild', () => {
   const f = setup();
   try {
     const physical = physicalTable(f.db, f.document.id, 'DAYS');
@@ -705,9 +743,23 @@ test('external connections and unowned physical constraints are visible blockers
     save(f);
     const before = snapshot(f.db);
     const plan = f.store.planApplication(f.id, f.document.id);
-    expect(plan.changes.flatMap((change) => change.errors).join()).toMatch(/管理外の物理CHECK/);
-    expect(() => apply(f)).toThrow(/管理外の物理CHECK/);
+    expect(plan.changes.flatMap((change) => change.errors)).toEqual([]);
     expect(snapshot(f.db)).toEqual(before);
+    apply(f);
+    expect(
+      f.db
+        .prepare('PRAGMA table_info(' + q(physical) + ')')
+        .all()
+        .find((column) => column.name === 'TITLE')!.notnull,
+    ).toBe(1);
+    expect(f.db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(physical)!.sql).toContain(
+      "CHECK(extension IS NULL OR extension='keep')",
+    );
+    expect(() =>
+      f.db.exec(
+        'INSERT INTO ' + q(physical) + " (DAY,TITLE,extension) VALUES('2028-01-01','kept','bad')",
+      ),
+    ).toThrow(/CHECK/);
     const external = {
       ...f.document.tables[1]!,
       id: 'REMOTE',
@@ -729,6 +781,162 @@ test('external connections and unowned physical constraints are visible blockers
     f.close();
   }
 });
+
+test.each(['CHECK', 'FK'])(
+  'D7 retained %s rejects deliberately invalid stored data without changing schema/active/history',
+  (kind) => {
+    const definition = authoredApplyDefinition();
+    definition.documents[0]!.tables[1]!.fields.push(newField('METRIC', 'Metric'));
+    const f = setup(definition);
+    try {
+      f.store.writeApplicationRecord(f.id, 'DAYS_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { DAY: '2028-01-01', TITLE: 'valid' },
+      });
+      const table = f.document.tables[1]!;
+      const physical = physicalTable(f.db, f.document.id, table.id);
+      f.db.exec('UPDATE ' + q(physical) + " SET METRIC='7'");
+      if (kind === 'CHECK') {
+        f.db.exec(
+          'ALTER TABLE ' +
+            q(physical) +
+            ' ADD COLUMN extension TEXT CONSTRAINT valid_title CHECK(length(TITLE)>0);' +
+            'PRAGMA ignore_check_constraints=ON; UPDATE ' +
+            q(physical) +
+            " SET TITLE=''; PRAGMA ignore_check_constraints=OFF",
+        );
+      } else {
+        f.db.exec(
+          'CREATE TABLE external_parent(ID TEXT PRIMARY KEY); ALTER TABLE ' +
+            q(physical) +
+            ' ADD COLUMN external_key TEXT CONSTRAINT valid_parent REFERENCES external_parent(ID);' +
+            'PRAGMA foreign_keys=OFF; UPDATE ' +
+            q(physical) +
+            " SET external_key='missing'; PRAGMA foreign_keys=ON",
+        );
+      }
+      const metric = table.fields.find((field) => field.id === 'METRIC')!;
+      metric.type = 'INTEGER';
+      metric.size = 10;
+      save(f);
+      const before = snapshot(f.db);
+      expect(
+        f.store
+          .planApplication(f.id, f.document.id)
+          .changes.flatMap((change) => change.errors)
+          .join(),
+      ).toMatch(/CHECK|FOREIGN KEY/);
+      expect(snapshot(f.db)).toEqual(before);
+      expect(() => apply(f)).toThrow(/CHECK|FOREIGN KEY/);
+      expect(snapshot(f.db)).toEqual(before);
+      expect(new ProjectStore(f.root).application(f.id).activeRevision).toBe(1);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+for (const policy of ['IGNORE', 'REPLACE'])
+  for (const placement of ['table', 'column'])
+    test(`RV-O02-1104A-01 ${placement} UNIQUE ON CONFLICT ${policy}: recomputed collisions cannot discard copied rows`, () => {
+      const definition = authoredApplyDefinition();
+      const title = definition.documents[0]!.tables[1]!.fields.find(
+        (field) => field.id === 'TITLE',
+      )!;
+      title.type = 'CHAR';
+      title.size = 2;
+      const f = setup(definition);
+      try {
+        const physical = physicalTable(f.db, f.document.id, 'DAYS');
+        const conflict = 'UNIQUE' + (placement === 'table' ? '(G)' : '') + ' ON CONFLICT ' + policy;
+        f.db.exec(
+          'DROP TABLE ' +
+            q(physical) +
+            '; CREATE TABLE ' +
+            q(physical) +
+            '(DAY TEXT NOT NULL,TITLE TEXT,G TEXT AS (substr(TITLE,-1)) STORED' +
+            (placement === 'column' ? ' CONSTRAINT retained_unique ' + conflict : '') +
+            ',UPDCOUNTER INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(DAY)' +
+            (placement === 'table' ? ',CONSTRAINT retained_unique ' + conflict : '') +
+            ') STRICT',
+        );
+        for (const [DAY, TITLE] of [
+          ['2028-01-01', 'a '],
+          ['2028-01-02', ' a'],
+        ] as const)
+          f.store.writeApplicationRecord(f.id, 'DAYS_EDIT', 'create', {
+            definitionRevision: 1,
+            values: { DAY, TITLE },
+          });
+        const sourceRows = f.db
+          .prepare('SELECT rowid,DAY,TITLE,G,UPDCOUNTER FROM ' + q(physical) + ' ORDER BY DAY')
+          .all();
+        expect(sourceRows.map((row) => [row.TITLE, row.G])).toEqual([
+          ['a ', ' '],
+          [' a', 'a'],
+        ]);
+        const sourceSQL = f.db
+          .prepare('SELECT sql FROM sqlite_schema WHERE name=?')
+          .get(physical)!.sql;
+        const history = f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all();
+        expect(history).toHaveLength(2);
+        title.size = 3; // Both computed G values become one blank; type name is unchanged.
+        save(f);
+        const before = snapshot(f.db);
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.changes.flatMap((change) => change.errors).join()).toMatch(
+          /ユニークキーの重複|UNIQUE/,
+        );
+        expect(snapshot(f.db)).toEqual(before);
+        expect(() => apply(f)).toThrow(/ユニークキーの重複|UNIQUE/);
+        expect(snapshot(f.db)).toEqual(before);
+        expect(
+          f.db
+            .prepare('SELECT rowid,DAY,TITLE,G,UPDCOUNTER FROM ' + q(physical) + ' ORDER BY DAY')
+            .all(),
+        ).toEqual(sourceRows);
+        expect(f.db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(physical)!.sql).toBe(
+          sourceSQL,
+        );
+        expect(f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all()).toEqual(history);
+        expect(new ProjectStore(f.root).application(f.id).activeRevision).toBe(1);
+
+        // A safe counter rebuild still succeeds with all rows and the original
+        // conflict policy. Only the migration INSERT overrides that policy.
+        title.size = 2;
+        f.document.tables[1]!.attributes.UpdateCounter = 'VERSION';
+        save(f);
+        apply(f);
+        const keptSQL = String(
+          f.db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(physical)!.sql,
+        );
+        expect(keptSQL).toContain('CONSTRAINT retained_unique ' + conflict);
+        expect(
+          f.db
+            .prepare('SELECT rowid,DAY,TITLE,G,UPDCOUNTER FROM ' + q(physical) + ' ORDER BY DAY')
+            .all(),
+        ).toEqual(sourceRows);
+        expect(f.db.prepare('SELECT VERSION FROM ' + q(physical)).all()).toEqual([
+          { VERSION: 0 },
+          { VERSION: 0 },
+        ]);
+        expect(f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all()).toEqual(history);
+        const archive = f.db
+          .prepare('SELECT physical FROM xtea_schema_archives WHERE table_id=? AND revision=3')
+          .get('DAYS')!;
+        expect(
+          f.db.prepare('SELECT COUNT(*) AS n FROM ' + q(String(archive.physical))).get()!.n,
+        ).toBe(2);
+        expect(f.store.application(f.id).activeRevision).toBe(3);
+        const inserted = f.db
+          .prepare('INSERT INTO ' + q(physical) + '(DAY,TITLE) VALUES(?,?)')
+          .run('2028-01-03', 'b ');
+        expect(inserted.changes).toBe(policy === 'IGNORE' ? 0 : 1);
+        expect(f.db.prepare('SELECT COUNT(*) AS n FROM ' + q(physical)).get()!.n).toBe(2);
+      } finally {
+        f.close();
+      }
+    });
 
 // Exercise the low-level publication boundary without an HTTP/session wrapper.
 test('invalid definitions cannot be published even with a fresh physical snapshot token', () => {

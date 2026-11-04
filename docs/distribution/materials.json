@@ -7197,6 +7197,16 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-migration-objects.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored SQLite migration ownership/dependency checks for the Web publication contract; conservatively mapped with the storage compatibility implementation. No verbatim Java."
+    },
+    "packages/storage/src/application-migration-table-sql.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored SQLite DDL retention adapter using the shared SQL lexer and SQLite dependency resolution for the Web publication contract; conservative storage compatibility origin mapping, no verbatim Java."
+    },
     "packages/storage/src/application-migration-triggers.ts": {
       "classification": "ported",
       "originals": [

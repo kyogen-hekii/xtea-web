@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { newField, type ApplicationDefinition } from '@xtea/model';
 import { authoredApplyDefinition, importedApplyXml } from '../fixtures/application-apply';
+import { completeReferenceFixture } from '../fixtures/reference-editor';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier as q } from '../../packages/storage/src/application-store';
 import { chooseFiles, reloadSettled } from './support/settle';
@@ -540,6 +541,230 @@ test('review: invalid first publication stays inactive; additive and metadata-on
       { value: 'after' },
       { value: 'x'.repeat(250) },
     ]);
+  } finally {
+    db.close();
+  }
+});
+
+test('D7 inspection names retained index/trigger/views and refused CHECK before confirming a rebuild', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Unmanaged objects' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const definition = authoredApplyDefinition();
+  const doc = definition.documents[0]!;
+  await page.request.put(base + '/application', { data: { revision: 0, definition } });
+  const plan = await (await page.request.get(base + '/application/plan/' + doc.id)).json();
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: doc.id, planToken: plan.planToken },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [fn, values] of [
+    ['DAYS_EDIT', { DAY: '2028-02-29', TITLE: 'parent' }],
+    ['ENTRY_EDIT', { DAY: '2028-02-29', SEQ: '7', NOTE: 'before' }],
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + fn + '/records', {
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  let db = database(project.id);
+  const physical = physicalTable(db, doc.id, 'ENTRIES');
+  db.exec(
+    'CREATE INDEX external_index ON ' +
+      q(physical) +
+      '(NOTE COLLATE NOCASE);' +
+      'CREATE VIEW external_view AS SELECT DAY,SEQ,NOTE FROM ' +
+      q(physical) +
+      ';' +
+      'CREATE VIEW nested_view AS SELECT * FROM external_view;' +
+      'CREATE TABLE external_audit(v TEXT); CREATE TRIGGER external_trigger AFTER UPDATE OF NOTE ON ' +
+      q(physical) +
+      ' BEGIN INSERT INTO external_audit VALUES(NEW.NOTE); END',
+  );
+  const objects = db
+    .prepare(
+      "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name IN ('external_index','external_view','nested_view','external_trigger') ORDER BY name",
+    )
+    .all();
+  const rows = db.prepare('SELECT rowid,* FROM ' + q(physical)).all();
+  db.close();
+  const note = doc.tables[0]!.fields.find((field) => field.id === 'NOTE')!;
+  note.attributes.WebDefault = 'default only';
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await inspect(page);
+  for (const name of [
+    'index external_index',
+    'trigger external_trigger',
+    'view external_view',
+    'view nested_view',
+  ])
+    await expect(dialog(page)).toContainText('保持（SQLそのまま・依存を検査）: ' + name);
+  const inspected = snapshot(project.id);
+  await cancelInspection(page);
+  expect(snapshot(project.id)).toEqual(inspected);
+  await inspect(page);
+  await confirm(page);
+  await expect(dialog(page)).toBeHidden();
+  await reloadSettled(page);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
+  db = database(project.id);
+  try {
+    expect(
+      db
+        .prepare(
+          "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name IN ('external_index','external_view','nested_view','external_trigger') ORDER BY name",
+        )
+        .all(),
+    ).toEqual(objects);
+    expect(db.prepare('SELECT rowid,* FROM ' + q(physical)).all()).toEqual(rows);
+    expect(db.prepare('SELECT * FROM nested_view').all()).toEqual(
+      rows.map(({ DAY, SEQ, NOTE }) => ({ DAY, SEQ, NOTE })),
+    );
+    db.prepare('UPDATE ' + q(physical) + ' SET NOTE=?').run('after');
+    expect(db.prepare('SELECT * FROM external_audit').all()).toEqual([{ v: 'after' }]);
+    db.exec(
+      'ALTER TABLE ' +
+        q(physical) +
+        ' ADD COLUMN extension TEXT CONSTRAINT keep_note CHECK(length(NOTE)>0)',
+    );
+  } finally {
+    db.close();
+  }
+  delete note.attributes.WebDefault;
+  note.type = 'INTEGER';
+  note.size = 10;
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  const beforeRefusal = snapshot(project.id);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('keep_note');
+  await expect(dialog(page)).toContainText('参照列・所有列を保持できません');
+  await expect(dialog(page)).toContainText('変更:');
+  await expect(dialog(page)).toContainText('型変更: NOTE');
+  await expect(
+    dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
+  ).toBeDisabled();
+  // Inspect saves the draft; compare physical state only after that save.
+  const refused = snapshot(project.id);
+  await cancelInspection(page);
+  expect(snapshot(project.id)).toEqual(refused);
+  expect(beforeRefusal.schema).toEqual(refused.schema);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
+});
+
+test('dynamic reference inspection permits the non-enforced subset and visibly refuses enforced alias descendants on empty data', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Dynamic references' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const definition = completeReferenceFixture('Dynamic');
+  const doc = definition.documents[0]!;
+  const table = doc.tables[0]!;
+  table.references[0]!.attributes.FixedWhere = "REGION = 'USER_ATTRIBUTE:Region'";
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('動的参照 ' + table.id + '/');
+  await expect(dialog(page)).toContainText('構文のみ検査');
+  await confirm(page);
+  await expect(dialog(page)).toBeHidden();
+  await reloadSettled(page);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
+  table.references[1]!.enforce = true;
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('公開時の整合性ポリシー');
+  await expect(dialog(page)).toContainText('別名に依存する強制参照');
+  await expect(
+    dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
+  ).toBeDisabled();
+  const before = snapshot(project.id);
+  await cancelInspection(page);
+  expect(snapshot(project.id)).toEqual(before);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
+});
+
+test('D7 applies an unrelated-column type rebuild with an unmanaged CHECK, preserving its SQL and enforcement', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Retained table CHECK' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const definition = authoredApplyDefinition();
+  const doc = definition.documents[0]!;
+  await page.request.put(base + '/application', { data: { revision: 0, definition } });
+  const firstPlan = await (await page.request.get(base + '/application/plan/' + doc.id)).json();
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: doc.id, planToken: firstPlan.planToken },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/DAYS_EDIT/records', {
+        data: { definitionRevision: 1, values: { DAY: '2028-01-01', TITLE: '7' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  let db = database(project.id);
+  const physical = physicalTable(db, doc.id, 'DAYS');
+  const clause = "CONSTRAINT keep_extension CHECK(extension IN ('keep','also'))";
+  db.exec(
+    'ALTER TABLE ' +
+      q(physical) +
+      ' ADD COLUMN extension TEXT ' +
+      clause +
+      '; UPDATE ' +
+      q(physical) +
+      " SET extension='keep'",
+  );
+  const originalSQL = String(
+    db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(physical)!.sql,
+  );
+  const rows = db.prepare('SELECT rowid,DAY,TITLE,extension FROM ' + q(physical)).all();
+  const history = db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all();
+  db.close();
+  const title = doc.tables[1]!.fields.find((field) => field.id === 'TITLE')!;
+  title.type = 'INTEGER';
+  title.size = 10;
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('keep_extension');
+  await expect(dialog(page)).toContainText('保持（句のSQLそのまま）');
+  await expect(dialog(page)).toContainText('型・桁・必須: TITLE');
+  await confirm(page);
+  await expect(dialog(page)).toBeHidden();
+  await reloadSettled(page);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
+  db = database(project.id);
+  try {
+    const afterSQL = String(
+      db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(physical)!.sql,
+    );
+    expect(originalSQL).toContain(clause);
+    expect(afterSQL).toContain(clause);
+    expect(db.prepare('SELECT rowid,DAY,TITLE,extension FROM ' + q(physical)).all()).toEqual(
+      rows.map((row) => ({ ...row, TITLE: 7 })),
+    );
+    expect(db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all()).toEqual(history);
+    expect(() => db.exec('UPDATE ' + q(physical) + " SET extension='bad'")).toThrow(/CHECK/);
+    expect(db.prepare('SELECT extension FROM ' + q(physical)).get()!.extension).toBe('keep');
   } finally {
     db.close();
   }

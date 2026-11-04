@@ -277,7 +277,7 @@ for (const imported of [false, true])
     });
 
 for (const imported of [false, true])
-  test(`session-dependent reference predicates currently fail publication without mutating ${imported ? 'imported' : 'Web'} data`, async () => {
+  test(`non-enforced session-dependent references publish without a guessed identity or mutating ${imported ? 'imported' : 'Web'} data`, async () => {
     const f = setup('ReferenceScope', imported);
     f.entry.references[1]!.attributes.FixedWhere = "STATE = 'USER_ATTRIBUTE:Scope'";
     f.document.scripts.push({
@@ -290,13 +290,11 @@ for (const imported of [false, true])
     });
     const before = f.raw();
     f.store.saveApplication(f.id, 1, f.definition);
-    // Publication validates the full stored reference graph with no runtime
-    // session. Do not guess a principal or weaken that migration validation.
-    expect(() => f.store.applyApplication(f.id, 2, f.document.id)).toThrow(
-      '実行セッションが開始されていません',
-    );
-    expect(f.store.application(f.id).activeRevision).toBe(1);
-    expect(f.raw().tables).toEqual(before.tables);
+    // This alias has no enforced consumer. Publication parses the predicate but
+    // neither evaluates it nor executes LoginScript to fabricate a principal.
+    f.store.applyApplication(f.id, 2, f.document.id);
+    expect(f.store.application(f.id).activeRevision).toBe(2);
+    expect(f.raw()).toEqual(before);
     const visible = await f.run();
     expect(visible.status, visible.error).toBe('completed');
     expect(visible.result?.NAME).toBe('arrived');

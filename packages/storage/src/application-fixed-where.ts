@@ -64,6 +64,7 @@ export function compileFixedWhere(
   table: ModelTable,
   text: string,
   alias?: string,
+  options?: { inspectAttribute: (name: string) => void },
 ) {
   const tokens = tokenize(text);
   const params: SQLInputValue[] = [];
@@ -100,7 +101,9 @@ export function compileFixedWhere(
     if (matches.length !== 1 || matches[0]!.virtual) fail('物理項目を特定できません: ' + id);
     return { field: matches[0]!, sql: (alias ? quote(alias) + '.' : '') + quote(matches[0]!.id) };
   }
+  let dynamicLiteral = false;
   function literal(): string | null {
+    dynamicLiteral = false;
     if (take('NULL')) return null;
     if (take('TRUE')) return 'true';
     if (take('FALSE')) return 'false';
@@ -112,6 +115,14 @@ export function compileFixedWhere(
     const value = token.value.startsWith('USER_ATTRIBUTE:')
       ? 'SESSION_ATTRIBUTE:' + token.value.slice('USER_ATTRIBUTE:'.length)
       : token.value;
+    if (value.startsWith('SESSION_ATTRIBUTE:') && options) {
+      if (!/^SESSION_ATTRIBUTE:[\p{L}\p{N}_.-]+$/u.test(value)) fail('属性名を確認してください。');
+      dynamicLiteral = true;
+      options.inspectAttribute(value.slice('SESSION_ATTRIBUTE:'.length));
+      // Parse/compile only. NULL is a bound placeholder, not a guessed identity;
+      // this query must never be evaluated to validate a stored relationship.
+      return null;
+    }
     return resolveSessionValue(db, value);
   }
   function bound(field: ModelField) {
@@ -158,7 +169,10 @@ export function compileFixedWhere(
       let escape: string | null = null;
       if (take('ESCAPE')) {
         escape = literal();
-        if (escape === null || [...escape].length !== 1) fail('ESCAPEは1文字で指定してください。');
+        // Syntax-only publication cannot assert an attribute's runtime length.
+        // Runtime compilation still enforces the one-character value contract.
+        if (!(options && dynamicLiteral) && (escape === null || [...escape].length !== 1))
+          fail('ESCAPEは1文字で指定してください。');
       }
       const chars = [...(pattern ?? '')];
       const globLiteral = (char: string) => ({ '*': '[*]', '?': '[?]', '[': '[[]' })[char] ?? char;

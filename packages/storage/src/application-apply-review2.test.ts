@@ -90,7 +90,7 @@ test('RV03: imported text/binary/decimal precision widening publishes metadata w
 });
 
 test.each(['char-padding', 'decimal-scale'])(
-  'RV03: %s still requires a value-preserving rebuild, never a metadata-only bypass of CHECK',
+  'D7/RV03: %s rebuild retains an unrelated CHECK and converts values without loss',
   (kind) => {
     const f = fixture();
     try {
@@ -110,11 +110,25 @@ test.each(['char-padding', 'decimal-scale'])(
       const token = applicationPlanToken(f.db, 2, f.document.id);
       const before = f.db.prepare('SELECT rowid,* FROM ' + q(f.physical)).all();
       const plan = f.store.planApplication(f.id, f.document.id);
-      expect(plan.changes.flatMap((change) => change.errors).join()).toMatch(/管理外の物理CHECK/);
-      expect(() => f.apply()).toThrow(/管理外の物理CHECK/);
-      expect(applicationPlanToken(f.db, 2, f.document.id)).toBe(token);
-      expect(f.db.prepare('SELECT rowid,* FROM ' + q(f.physical)).all()).toEqual(before);
-      expect(f.store.application(f.id).activeRevision).toBe(1);
+      expect(plan.changes.flatMap((change) => change.errors)).toEqual([]);
+      expect(applicationPlanToken(f.db, 2, f.document.id)).toBe(token); // inspection rolled back
+      f.apply();
+      expect(f.db.prepare('SELECT rowid,* FROM ' + q(f.physical)).all()).toEqual(
+        before.map((row) => ({
+          ...row,
+          ...(kind === 'char-padding'
+            ? { MEMO: String(row.MEMO).padEnd(120) }
+            : { QTY: '999999999999999999.120' }),
+        })),
+      );
+      expect(
+        f.db.prepare('SELECT COUNT(*) AS n FROM xtea_schema_archives').get()!.n,
+      ).toBeGreaterThan(0);
+      expect(
+        f.db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(f.physical)!.sql,
+      ).toContain('CHECK(external IS NULL)');
+      expect(() => f.db.exec('UPDATE ' + q(f.physical) + " SET external='bad'")).toThrow(/CHECK/);
+      expect(f.store.application(f.id).activeRevision).toBe(2);
     } finally {
       f.db.close();
     }
