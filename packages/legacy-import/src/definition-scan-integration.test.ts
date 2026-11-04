@@ -19,7 +19,7 @@ test('native xeaf projected nested attributes synchronize after selective replac
         <Button Caption="東京" Action="CALL(CHILD)" Future="button"/>
       </Detail>
     </Function>
-    <Function ID="S" Name="Sheet" Type="XF310" HeaderTable="P" DetailTable="P" DetailFixedWhere="東京 = 1" DetailOrderBy="東京"><Column DataSource="P.ID" FieldOptions="CAPTION(東京),HIDDEN"/></Function>
+    <Function ID="S" Name="Sheet" Type="XF310" HeaderTable="P" DetailTable="P" DetailFixedWhere="ID = '東京'" DetailOrderBy="東京"><Column DataSource="P.ID" FieldOptions="CAPTION(東京),HIDDEN"/></Function>
     <Menu ID="M" Name="東京 menu" HelpURL="https://example.org/東京" Future="menu"/>
   </System>`;
   const { bundle, sources } = importLegacyFiles({
@@ -71,28 +71,28 @@ test('native xeaf projected nested attributes synchronize after selective replac
     attributes: { TypeOptions: 'VALUES(A;B)', Future: 'field' },
   });
   const sheet = fieldChanged.functions.find((item) => item.id === 'S')!;
-  expect(sheet.details[0]!.attributes.FixedWhere).toBe('東京 = 1');
-  expect(sheet.attributes.DetailFixedWhere).toBe('東京 = 1');
+  expect(sheet.details[0]!.attributes.FixedWhere).toBe("ID = '東京'");
+  expect(sheet.attributes.DetailFixedWhere).toBe("ID = '東京'");
   const detail = definitionScanEntries(fieldChanged).find(
     (entry) => entry.owner === 'function:S/detail:detail' && entry.attribute === 'FixedWhere',
   )!;
-  const predicate = editDefinitionScanEntry(fieldChanged, detail, '大阪 = 1')!;
+  const predicate = editDefinitionScanEntry(fieldChanged, detail, "ID = '大阪'")!;
   expect(predicate.functions.find((item) => item.id === 'S')!.attributes.DetailFixedWhere).toBe(
-    '大阪 = 1',
+    "ID = '大阪'",
   );
   expect(
     predicate.functions.find((item) => item.id === 'S')!.details[0]!.attributes.FixedWhere,
-  ).toBe('大阪 = 1');
+  ).toBe("ID = '大阪'");
   const reloaded = JSON.parse(JSON.stringify(predicate)) as typeof doc;
   const root = definitionScanEntries(reloaded).find(
     (entry) => entry.owner === 'function:S' && entry.attribute === 'DetailFixedWhere',
   )!;
-  const ordered = editDefinitionScanEntry(reloaded, root, '京都 = 1')!;
+  const ordered = editDefinitionScanEntry(reloaded, root, "ID = '京都'")!;
   expect(ordered.functions.find((item) => item.id === 'S')!.details[0]!.attributes.FixedWhere).toBe(
-    '京都 = 1',
+    "ID = '京都'",
   );
   expect(ordered.functions.find((item) => item.id === 'S')!.attributes.DetailFixedWhere).toBe(
-    '京都 = 1',
+    "ID = '京都'",
   );
   expect(predicate.sourceTree).toBe(source);
   expect(predicate.functions.find((item) => item.id === 'F')!.attributes.Future).toBe('root');

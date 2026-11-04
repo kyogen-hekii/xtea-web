@@ -14,15 +14,34 @@ function preview() {
   return previewDefinitionScan(doc, '東京', 'await (', 'function');
 }
 describe('compile-only scan syntax gate', () => {
-  it('checks only changed script bodies and marks invalid native dialect as unsupported, not schema-valid', async () => {
+  it('checks only changed script bodies and distinguishes original-invalid from Web-unsupported', async () => {
     const data = preview();
     expect(changedScriptBodies(data)).toHaveLength(1);
     const check = vi.fn().mockResolvedValue({ kind: 'invalid', message: 'SyntaxError' });
     expect(await checkScanScriptSyntax(data, check)).toMatchObject({
       status: 'invalid',
-      message: expect.stringContaining('未対応'),
+      message: expect.stringContaining('ECMAScript構文エラー'),
     });
     expect(check).toHaveBeenCalledWith('var a = "await (";');
+  });
+  it('accepts Web-only syntax with a compatibility notice, but still checks later changed bodies', async () => {
+    const data = preview();
+    const warning = { kind: 'web-only', message: 'native difference', line: 1, column: 1 };
+    const check = vi.fn().mockResolvedValue(warning);
+    expect(await checkScanScriptSyntax(data, check)).toMatchObject({
+      status: 'valid',
+      notice: expect.stringContaining('native difference'),
+    });
+    data.changes = [...changedScriptBodies(data), ...changedScriptBodies(data)];
+    check
+      .mockReset()
+      .mockResolvedValueOnce(warning)
+      .mockResolvedValueOnce({ kind: 'invalid', message: 'broken tail' });
+    expect(await checkScanScriptSyntax(data, check)).toMatchObject({ status: 'invalid' });
+  });
+  it('fails closed for an unknown or missing syntax classification', async () => {
+    const check = vi.fn().mockResolvedValue({ kind: undefined });
+    expect(await checkScanScriptSyntax(preview(), check)).toMatchObject({ status: 'unavailable' });
   });
   it('does not execute unrelated SQL/names and fails closed when parser unavailable', async () => {
     const data = preview();

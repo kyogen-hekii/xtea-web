@@ -13,6 +13,7 @@ export * from './timer';
 export * from './report-definition';
 export * from './header-detail-report';
 export * from './script-bindings';
+export * from './native-script-syntax';
 export * from './reference-editing';
 export * from './detail-row-add';
 export * from './detail-row-add-schema';
@@ -72,6 +73,7 @@ export {
 export * from './modeler-name-replace';
 export * from './definition-search';
 export * from './definition-scan';
+export * from './definition-sql';
 export * from './definition-name-replace';
 export * from './definition-history';
 export { recordDeletedDefinitionSources } from './definition-source';

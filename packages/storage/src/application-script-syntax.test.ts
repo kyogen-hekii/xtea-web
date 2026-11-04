@@ -3,8 +3,11 @@ import {
   checkScriptSyntax,
   syntaxSelection,
   type ScriptSyntaxResult,
+  scriptSyntaxActivity,
 } from './application-script-syntax';
+import { nativeGrammarCases } from '../../../tests/fixtures/native-script-grammar';
 
+const validResult = { status: 'valid', line: 1, column: 1, selectionStart: 0, selectionEnd: 0 };
 const invalid = (result: ScriptSyntaxResult) => {
   expect(result.status).toBe('invalid');
   return result as Extract<ScriptSyntaxResult, { status: 'invalid' }>;
@@ -12,28 +15,26 @@ const invalid = (result: ScriptSyntaxResult) => {
 
 describe('checkScriptSyntax compile-only behavior', () => {
   test('accepts ordinary valid code', async () => {
-    expect(await checkScriptSyntax('var x = 1;')).toEqual({ status: 'valid' });
-    expect(await checkScriptSyntax('')).toEqual({ status: 'valid' });
+    expect(await checkScriptSyntax('var x = 1;')).toEqual(validResult);
+    expect(await checkScriptSyntax('')).toEqual(validResult);
   });
 
   test('never executes the submitted text: calls, loops and throws only compile', async () => {
     // If any of these ran, they would throw (undefined host API), hang (infinite loop) or reject.
-    expect(await checkScriptSyntax('cancelWithMessage("検査が実行されました");')).toEqual({
-      status: 'valid',
-    });
-    expect(await checkScriptSyntax('session.cancelWithMessage("x"); instance.commit();')).toEqual({
-      status: 'valid',
-    });
-    expect(await checkScriptSyntax('for(;;){}')).toEqual({ status: 'valid' });
+    expect(await checkScriptSyntax('cancelWithMessage("検査が実行されました");')).toEqual(
+      validResult,
+    );
+    expect(await checkScriptSyntax('session.cancelWithMessage("x"); instance.commit();')).toEqual(
+      validResult,
+    );
+    expect(await checkScriptSyntax('for(;;){}')).toEqual(validResult);
     expect(
       await checkScriptSyntax('while (true) { createTableOperator("UPDATE", "T").execute(); }'),
-    ).toEqual({
-      status: 'valid',
-    });
-    expect(await checkScriptSyntax('throw new Error("never");')).toEqual({ status: 'valid' });
-    expect(await checkScriptSyntax('__control("{}"); __table("{}"); __session("{}");')).toEqual({
-      status: 'valid',
-    });
+    ).toEqual(validResult);
+    expect(await checkScriptSyntax('throw new Error("never");')).toEqual(validResult);
+    expect(await checkScriptSyntax('__control("{}"); __table("{}"); __session("{}");')).toEqual(
+      validResult,
+    );
   }, 20_000);
 
   test('is deterministic and does not leak state between checks', async () => {
@@ -41,8 +42,8 @@ describe('checkScriptSyntax compile-only behavior', () => {
     const second = await checkScriptSyntax('var a = ;');
     expect(second).toEqual(first);
     // A fresh VM per call: earlier text cannot define symbols for later text.
-    expect(await checkScriptSyntax('var defined = 1;')).toEqual({ status: 'valid' });
-    expect(await checkScriptSyntax('defined;')).toEqual({ status: 'valid' }); // still compile-only
+    expect(await checkScriptSyntax('var defined = 1;')).toEqual(validResult);
+    expect(await checkScriptSyntax('defined;')).toEqual(validResult); // still compile-only
   });
 });
 
@@ -122,6 +123,90 @@ describe('checkScriptSyntax diagnostics and positions', () => {
       expect(result.selectionStart ?? 0).toBeLessThanOrEqual(100_000);
     }
   }, 20_000);
+});
+
+describe('original grammar versus Web compile classification', () => {
+  test.each([
+    ['for each (var x in y) {}', 4],
+    ['function square(x) x*x;', 19],
+    ['try {} catch(e if e) {} catch(e) {}', 7],
+    ['function() {}', 0],
+    ['new java.lang.Runnable() {run:function(){}};', 25],
+  ])('original-valid but Web-unsupported: %s', async (text, start) => {
+    expect(await checkScriptSyntax(text)).toMatchObject({
+      status: 'unsupported',
+      message: expect.stringContaining('原版Nashornの構文は有効'),
+      selectionStart: start,
+      line: 1,
+    });
+  });
+  test.each(['const a=1;', 'let a=1;', 'var f=x=>x;'])(
+    'RV-01 Web-only syntax is a positioned compatibility notice: %s',
+    async (text) => {
+      expect(await checkScriptSyntax(text)).toMatchObject({
+        status: 'web-only',
+        message: expect.stringContaining('互換性'),
+        selectionStart: expect.any(Number),
+      });
+    },
+  );
+  test.each(['var x=<a/>;', '# comment', 'for each(var x in y) {} var z=;'])(
+    'both parsers reject: %s',
+    async (text) => {
+      expect(await checkScriptSyntax(text)).toMatchObject({
+        status: 'invalid',
+        selectionStart: expect.any(Number),
+      });
+    },
+  );
+  test('valid in both has an explicit start position', async () => {
+    expect(await checkScriptSyntax('var x="😀";')).toEqual(validResult);
+  });
+});
+
+test.each(nativeGrammarCases)('RV-03 shared checker: $name', async ({ text, native, web }) => {
+  const status = native ? (web ? 'valid' : 'unsupported') : web ? 'web-only' : 'invalid';
+  expect(await checkScriptSyntax(text)).toMatchObject({
+    status,
+    selectionStart: expect.any(Number),
+  });
+  expect(await checkScriptSyntax(text + '\nvar tail = ;')).toMatchObject({ status: 'invalid' });
+});
+test('RV-02 deadline is enforced outside both parsers, reaps the worker and permits a successor', async () => {
+  let started = false;
+  expect(
+    await checkScriptSyntax('function(){}\n'.repeat(150000), {
+      budgetMs: 1,
+      onStarted: () => {
+        started = true;
+      },
+    }),
+  ).toMatchObject({
+    status: 'unavailable',
+    message: expect.stringContaining('時間上限'),
+  });
+  expect(started).toBe(true); // Deadline interrupts an admitted parse, not merely worker startup.
+  expect(scriptSyntaxActivity()).toEqual({ active: 0, running: 0 });
+  expect(await checkScriptSyntax('const successor=1;')).toMatchObject({ status: 'web-only' });
+  expect(scriptSyntaxActivity()).toEqual({ active: 0, running: 0 });
+});
+
+test('RV-02 two live workers and four bounded waiters support normal parallel checks without an unbounded queue', async () => {
+  let peak = 0;
+  const jobs = Array.from({ length: 6 }, () =>
+    checkScriptSyntax('var value=1;', {
+      onStarted: () => {
+        peak = Math.max(peak, scriptSyntaxActivity().running);
+      },
+    }),
+  );
+  expect(await checkScriptSyntax('var overflow=1;')).toMatchObject({
+    status: 'unavailable',
+    message: expect.stringContaining('リソース上限'),
+  });
+  expect((await Promise.all(jobs)).map((result) => result.status)).toEqual(Array(6).fill('valid'));
+  expect(peak).toBeLessThanOrEqual(2);
+  expect(scriptSyntaxActivity()).toEqual({ active: 0, running: 0 });
 });
 
 describe('syntaxSelection mapping', () => {

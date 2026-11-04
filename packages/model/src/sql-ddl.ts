@@ -6,6 +6,9 @@ import {
   type ModelTable,
 } from './application';
 
+/** Shared parse-only SQL entry points; predicate/value profile is separate from DDL quoting. */
+export * from './sql-predicate';
+
 /** Parse-only SQL lexical adapter. No connection, evaluation, or schema mutation. */
 export function sqlTokens(sql: string): string[] {
   if (!sql.trim() || sql.length > 100_000)

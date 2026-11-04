@@ -517,9 +517,16 @@ export function createApp(
       if (result.status === 'unavailable') throw new StorageError(result.message, 503);
       return c.json(
         result.status === 'valid'
-          ? { ok: true as const }
+          ? {
+              ok: true as const,
+              line: result.line,
+              column: result.column,
+              selectionStart: result.selectionStart,
+              selectionEnd: result.selectionEnd,
+            }
           : {
-              ok: false as const,
+              ok: result.status === 'web-only',
+              classification: result.status,
               message: result.message,
               line: result.line,
               column: result.column,

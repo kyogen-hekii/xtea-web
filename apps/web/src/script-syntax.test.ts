@@ -1,5 +1,35 @@
-import { describe, expect, test } from 'vitest';
-import { clampSelection, toDomOffset } from './script-syntax';
+import { describe, expect, test, vi } from 'vitest';
+import { clampSelection, toDomOffset, requestScriptSyntax } from './script-syntax';
+const transport = vi.hoisted(() => ({ reply: {} as unknown }));
+vi.mock('./api', () => ({
+  api: { api: { 'script-syntax': { $post: async () => transport.reply } } },
+  readResponse: async (reply: unknown) => reply,
+}));
+test('RV-01 the client preserves Web-only compatibility metadata and fails closed on contradictory replies', async () => {
+  transport.reply = {
+    ok: true,
+    classification: 'web-only',
+    message: 'compatibility notice',
+    line: 2,
+    column: 3,
+    selectionStart: 5,
+    selectionEnd: 6,
+  };
+  expect(await requestScriptSyntax('const modern=1;')).toEqual({
+    kind: 'web-only',
+    message: 'compatibility notice',
+    line: 2,
+    column: 3,
+    selectionStart: 5,
+    selectionEnd: 6,
+  });
+  transport.reply = { ok: true };
+  expect(await requestScriptSyntax('var common=1;')).toEqual({ kind: 'valid' });
+  transport.reply = { ok: false, classification: 'web-only' };
+  expect(await requestScriptSyntax('const modern=1;')).toMatchObject({ kind: 'unavailable' });
+  transport.reply = { ok: false, classification: 'unknown' };
+  expect(await requestScriptSyntax('var x=;')).toMatchObject({ kind: 'unavailable' });
+});
 
 // requestScriptSyntax is a thin mapping over the shared client; the verdict shape and the
 // compile-only behavior are proven against the real route in apps/server/src/script-syntax.test.ts,

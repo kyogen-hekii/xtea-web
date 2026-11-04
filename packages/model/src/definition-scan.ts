@@ -11,6 +11,7 @@ import { caseInsensitiveSpans } from './modeler-search';
 import { headerCallTarget } from './header-controls';
 import { menuOptionIdentity } from './menu';
 import { isNativeXmlText } from './native-definitions';
+import { changedDefinitionSqlProblems } from './definition-sql';
 
 /** Paths are draft-local; identity and value are rechecked before navigation or writes. */
 export type ScanEntry = {
@@ -237,6 +238,16 @@ export function definitionScanEntries(doc: ModelDocument, scope: ScanScope = 'al
       attr(field, fp, fo, ['ColumnName', 'TypeOptions'], 'table');
     });
     scripts(table.scripts, [...p, 'scripts'], owner, 'table');
+    table.references.forEach((reference, j) => {
+      if (unique(table.references, reference))
+        attr(
+          reference,
+          [...p, 'references', j],
+          `${owner}/reference:${reference.id}`,
+          ['FixedWhere'],
+          'table',
+        );
+    });
   });
   doc.functions.forEach((fn, i) => {
     if (!unique(doc.functions, fn)) return;
@@ -661,7 +672,16 @@ function validActionChanges(before: ModelDocument, after: ModelDocument): boolea
   }
   return true;
 }
-function validChange(before: ModelDocument, after: ModelDocument): boolean {
+function validChange(
+  before: ModelDocument,
+  after: ModelDocument,
+  onProblem?: (message: string) => void,
+): boolean {
+  const sqlProblem = changedDefinitionSqlProblems(before, after)[0];
+  if (sqlProblem) {
+    onProblem?.(sqlProblem.message);
+    return false;
+  }
   if (!modelDocumentSchema.safeParse(after).success || !validActionChanges(before, after))
     return false;
   const errors = (doc: ModelDocument) =>
@@ -680,6 +700,7 @@ export function editDefinitionScanEntry(
   doc: ModelDocument,
   entry: ScanEntry,
   text: string,
+  onProblem?: (message: string) => void,
 ): ModelDocument | null {
   if (
     !isNativeXmlText(text) ||
@@ -701,11 +722,12 @@ export function editDefinitionScanEntry(
     .reduce<unknown>((node, part) => (node as Record<string, unknown>)[part], copy);
   (parent as Record<string, string>)[entry.path.at(-1)!] = text;
   if (!synchronizeNative(copy, doc, entry.path, text, entry.text)) return null;
-  return validChange(doc, copy) ? copy : null;
+  return validChange(doc, copy, onProblem) ? copy : null;
 }
 export function applyDefinitionScan(
   doc: ModelDocument,
   preview: ScanPreview,
+  onProblem?: (message: string) => void,
 ): ModelDocument | null {
   if (
     !preview.changes.length ||
@@ -735,7 +757,7 @@ export function applyDefinitionScan(
     (parent as Record<string, string>)[change.path.at(-1)!] = change.after;
     if (!synchronizeNative(copy, doc, change.path, change.after, change.text)) return null;
   }
-  return validChange(doc, copy) ? copy : null;
+  return validChange(doc, copy, onProblem) ? copy : null;
 }
 /** DialogScanField uses OR of semicolon-separated, whole/prefix/suffix/contains patterns. */
 export function scanFieldDefinitions(doc: ModelDocument, idQuery: string, nameQuery: string) {

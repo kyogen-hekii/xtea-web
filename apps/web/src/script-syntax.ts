@@ -4,7 +4,7 @@ import { api, readResponse } from './api';
 export type ScriptSyntaxVerdict =
   | { kind: 'valid' }
   | {
-      kind: 'invalid';
+      kind: 'invalid' | 'unsupported' | 'web-only';
       message: string;
       /** 1-based engine position; null when the engine reported none. */
       line: number | null;
@@ -19,7 +19,8 @@ export type ScriptSyntaxVerdict =
 type ScriptSyntaxResponse =
   | { ok: true }
   | {
-      ok: false;
+      ok: boolean;
+      classification: 'invalid' | 'unsupported' | 'web-only';
       message: string;
       line: number | null;
       column: number | null;
@@ -32,9 +33,20 @@ export async function requestScriptSyntax(text: string): Promise<ScriptSyntaxVer
   const response = (await readResponse(
     await api.api['script-syntax'].$post({ json: { text } }),
   )) as ScriptSyntaxResponse;
-  if (response.ok) return { kind: 'valid' };
+  if (!('classification' in response))
+    return response.ok === true
+      ? { kind: 'valid' }
+      : { kind: 'unavailable', message: '構文検査の判定を確認できません。' };
+  if (
+    !['invalid', 'unsupported', 'web-only'].includes(response.classification) ||
+    response.ok !== (response.classification === 'web-only')
+  )
+    return {
+      kind: 'unavailable',
+      message: '構文検査の判定を確認できません。下書きは変更していません。',
+    };
   return {
-    kind: 'invalid',
+    kind: response.classification,
     message: response.message,
     line: response.line,
     column: response.column,

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { requestScriptSyntax } from './script-syntax';
-import { checkScanScriptSyntax } from './definition-scan-syntax';
+import { changedScriptBodies, checkScanScriptSyntax } from './definition-scan-syntax';
 import {
   applyDefinitionScan,
   editDefinitionScanEntry,
   definitionScanEntries,
+  definitionSqlPredicates,
   previewDefinitionScan,
   resolveScanHit,
   scanDefinitions,
@@ -39,8 +40,20 @@ export function DefinitionScan({
   const [selected, setSelected] = useState<ScanHit>();
   const [selectionRequest, setSelectionRequest] = useState(0);
   const selectionFocus = useRef(true);
+  const [textEdit, setTextEdit] = useState<{
+    path: string;
+    text: string;
+    document: ModelDocument;
+    revision: number;
+  }>();
+  const textEditRef = useRef(textEdit);
+  textEditRef.current = textEdit;
   const selectHit = (hit: ScanHit, focus = true) => {
     selectionFocus.current = focus;
+    requestGeneration.current++;
+    setChecking(false);
+    setTextEdit(undefined);
+    setValidation('');
     setSelected(hit);
     setSelectionRequest((value) => value + 1);
   };
@@ -48,6 +61,7 @@ export function DefinitionScan({
   const [fieldName, setFieldName] = useState('');
   const [checking, setChecking] = useState(false);
   const [validation, setValidation] = useState('');
+  const [compatibility, setCompatibility] = useState<{ snapshot: string; message: string }>();
   const requestGeneration = useRef(0);
   const context = useRef({
     document,
@@ -58,6 +72,7 @@ export function DefinitionScan({
     sensitive,
     busy,
     preview,
+    selected,
   });
   context.current = {
     document,
@@ -68,6 +83,7 @@ export function DefinitionScan({
     sensitive,
     busy,
     preview,
+    selected,
   };
   useEffect(
     () => () => {
@@ -102,11 +118,17 @@ export function DefinitionScan({
       setValidation(result.message ?? '構文検査を完了できませんでした。');
       return;
     }
-    const next = applyDefinitionScan(latest.document, currentPreview.value);
+    let problem = '';
+    const next = applyDefinitionScan(latest.document, currentPreview.value, (message) => {
+      problem = message;
+    });
     if (next) {
       setPreview(undefined);
+      setCompatibility(
+        result.notice ? { snapshot: JSON.stringify(next), message: result.notice } : undefined,
+      );
       onChange(next);
-    } else setValidation('置換できません。定義の制約または参照を確認してください。');
+    } else setValidation(problem || '置換できません。定義の制約または参照を確認してください。');
   }
   useEffect(() => {
     if (!navigateOwner) return;
@@ -163,9 +185,81 @@ export function DefinitionScan({
       };
     });
   }
+  const guardedText =
+    current &&
+    (definitionSqlPredicates(document).some(
+      (entry) => JSON.stringify(entry.path) === JSON.stringify(current.path),
+    ) ||
+      changedScriptBodies({ changes: [{ ...current, after: current.text, occurrences: 1 }] })
+        .length > 0);
+  const pendingText =
+    textEdit &&
+    textEdit.document === document &&
+    textEdit.revision === externalRevision &&
+    textEdit.path === (current ? JSON.stringify(current.path) : '')
+      ? textEdit
+      : undefined;
+  async function confirmText() {
+    if (!current || !pendingText || busy || checking) return;
+    const staged = pendingText;
+    const generation = ++requestGeneration.current;
+    setChecking(true);
+    setValidation('');
+    const verdict = await checkScanScriptSyntax(
+      { changes: [{ ...current, after: staged.text, occurrences: 1 }] },
+      requestScriptSyntax,
+    );
+    if (generation !== requestGeneration.current) return;
+    setChecking(false);
+    if (
+      context.current.document !== document ||
+      context.current.externalRevision !== externalRevision ||
+      context.current.busy ||
+      context.current.selected !== selected ||
+      context.current.query !== query ||
+      textEditRef.current !== staged
+    ) {
+      setValidation('下書きが変わりました。編集を確認し直してください。');
+      return;
+    }
+    if (verdict.status !== 'valid') {
+      setValidation(verdict.message ?? '構文検査を完了できませんでした。');
+      return;
+    }
+    let problem = '';
+    const next = editDefinitionScanEntry(document, current, staged.text, (message) => {
+      problem = message;
+    });
+    if (!next) {
+      setValidation(problem || '定義の制約または参照を確認してください。');
+      return;
+    }
+    setTextEdit(undefined);
+    setCompatibility(
+      verdict.notice ? { snapshot: JSON.stringify(next), message: verdict.notice } : undefined,
+    );
+    onChange(next);
+    const updated = definitionScanEntries(next).find(
+      (entry) => JSON.stringify(entry.path) === JSON.stringify(current.path),
+    );
+    if (updated)
+      setSelected({ ...updated, documentId: next.id, snapshot: updated.text, start: 0, end: 0 });
+  }
   function changeText(text: string) {
     if (!current || busy) return;
-    const next = editDefinitionScanEntry(document, current, text);
+    setValidation('');
+    if (guardedText) {
+      requestGeneration.current++;
+      setChecking(false);
+      setTextEdit({
+        path: JSON.stringify(current.path),
+        text,
+        document,
+        revision: externalRevision,
+      });
+      return;
+    }
+    const next = editDefinitionScanEntry(document, current, text, setValidation);
     if (next) {
       const updated = definitionScanEntries(next).find(
         (row) => JSON.stringify(row.path) === JSON.stringify(current.path),
@@ -183,7 +277,7 @@ export function DefinitionScan({
       <h3>定義を走査・置換（下書き）</h3>
       <p className="muted">
         システム・サブシステム・メニュー・テーブル・項目・ルール・機能・画面項目・一括項目・タブ・句・明細・行追加候補・ボタン。ID
-        と結合別名は変更しません。元XMLは保持し、スクリプトを実行しません。置換されたスクリプト本文はECMAScript（QuickJS）のコンパイルのみ検査します。旧方言とSQL式の構文互換は未検証です。
+        と結合別名は変更しません。元XMLは保持し、スクリプト・SQLを実行しません。原版Nashornの文法とWebコンパイル、対応するSQL条件式・項目参照を検査します。Web未対応の方言は理由と位置を表示します。Webだけで有効な構文は互換性の注意を表示して反映できます。SQL・スクリプト本文の直接編集は確認するまで下書きに反映しません。
       </p>
       <label>
         検索文字列
@@ -244,7 +338,8 @@ export function DefinitionScan({
           選択した属性を編集（{current.owner} / {current.attribute}）
           <textarea
             aria-label="走査結果の本文"
-            value={current.text}
+            value={pendingText?.text ?? current.text}
+            disabled={busy}
             onChange={(e) => changeText(e.target.value)}
             ref={(node) => {
               if (node && node.dataset.scanSelection !== String(selectionRequest)) {
@@ -255,6 +350,24 @@ export function DefinitionScan({
             }}
           />
         </label>
+      )}
+      {pendingText && (
+        <div>
+          <button type="button" disabled={busy || checking} onClick={() => void confirmText()}>
+            本文の編集を確認
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              requestGeneration.current++;
+              setChecking(false);
+              setTextEdit(undefined);
+              setValidation('');
+            }}
+          >
+            本文の編集をキャンセル
+          </button>
+        </div>
       )}
       <label>
         置換文字列
@@ -314,8 +427,6 @@ export function DefinitionScan({
               ),
             )}
           </ol>
-          {checking && <p role="status">スクリプトを実行せず構文検査しています…</p>}
-          {validation && <p role="alert">{validation}</p>}
           <button
             type="button"
             disabled={busy || checking || !preview.value.changes.length}
@@ -327,6 +438,15 @@ export function DefinitionScan({
           </button>
         </>
       )}
+      {checking && <p role="status">スクリプトを実行せず構文検査しています…</p>}
+      {validation && (pending || pendingText) && <p role="alert">{validation}</p>}
+      {compatibility &&
+        !pendingText &&
+        !pending &&
+        !checking &&
+        compatibility.snapshot === JSON.stringify(document) && (
+          <p role="status">互換性の注意: {compatibility.message}</p>
+        )}
       <details>
         <summary>項目定義を ID・名前で走査</summary>
         <label>

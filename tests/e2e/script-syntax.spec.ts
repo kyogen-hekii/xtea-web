@@ -43,6 +43,39 @@ async function openPanel(panel: ReturnType<Page['locator']>) {
   await panel.locator('summary').click();
 }
 
+test('E14 classifies all four native/Web grammar outcomes without executing', async ({
+  page,
+}, testInfo) => {
+  const { projectId } = await setup(page, testInfo.title);
+  await openFunction(page, projectId, 'SynChk_START');
+  const panel = scriptPanel(page, 0);
+  await openPanel(panel);
+  const text = textareaOf(panel);
+  await text.fill('//😀\r\nfor each (var value in values) {}');
+  await panel.getByRole('button', { name: '構文を検査' }).click();
+  await expect(panel.getByRole('status')).toContainText('Web実行未対応');
+  await expect(panel.getByRole('status')).toContainText('原版Nashornの構文は有効');
+  await panel.getByRole('button', { name: '行2 列5 へ移動' }).click();
+  await expect(text).toBeFocused();
+  expect(
+    await text.evaluate((element: HTMLTextAreaElement) => [
+      element.selectionStart,
+      element.selectionEnd,
+    ]),
+  ).toEqual([9, 13]);
+  await text.fill('const modern = 1;');
+  await panel.getByRole('button', { name: '構文を検査' }).click();
+  await expect(panel.getByRole('status')).toContainText('互換性の注意');
+  await expect(panel.locator('.script-syntax-result')).toHaveClass(/web-only/);
+  await expect(panel.getByRole('status')).not.toContainText('Web実行未対応');
+  await text.fill('const broken = ;');
+  await panel.getByRole('button', { name: '構文を検査' }).click();
+  await expect(panel.locator('.script-syntax-result')).toHaveClass(/invalid/);
+  await text.fill('var common = 1;');
+  await panel.getByRole('button', { name: '構文を検査' }).click();
+  await expect(panel.getByRole('status')).toContainText('構文エラーは見つかりませんでした');
+});
+
 test('checks unsaved text, navigates to the exact UTF-16 position and saves without side effects', async ({
   page,
 }, testInfo) => {

@@ -1,7 +1,8 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
+import { scriptSyntaxActivity } from '../../../packages/storage/src/application-script-syntax';
 import { ProjectStore, SCRIPT_SYNTAX_BODY_LIMIT, SCRIPT_SYNTAX_MAX_TEXT } from '@xtea/storage';
 import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 import { sessionFixture } from '../../../tests/fixtures/session';
@@ -10,6 +11,7 @@ function fixture() {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-syntax-test-')));
   return { store, app: createApp(store, ['http://localhost']) };
 }
+const validResult = { ok: true, line: 1, column: 1, selectionStart: 0, selectionEnd: 0 };
 const json = (body: unknown, method = 'POST') => ({
   method,
   headers: { 'content-type': 'application/json' },
@@ -32,7 +34,7 @@ test('checks current unsaved text compile-only: dangerous bodies never run', asy
   const { store, app } = fixture();
   const response = await app.request('/api/script-syntax', json({ text: 'var x = 1;' }));
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ ok: true });
+  expect(await response.json()).toEqual(validResult);
   expect(response.headers.get('set-cookie')).toBeNull(); // No execution session is opened.
 
   // If any of these were executed instead of compiled, they would throw, hang, or call hosts.
@@ -45,7 +47,7 @@ test('checks current unsaved text compile-only: dangerous bodies never run', asy
   ]) {
     const dangerous = await app.request('/api/script-syntax', json({ text }));
     expect(dangerous.status).toBe(200);
-    expect(await dangerous.json()).toEqual({ ok: true });
+    expect(await dangerous.json()).toEqual(validResult);
   }
   expect(store.list().projects).toHaveLength(0); // The checks created no project or persisted file.
 });
@@ -78,12 +80,110 @@ test('reports the engine position and UTF-16 selection for invalid scripts', asy
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     ok: false,
+    classification: 'invalid',
     message: expect.stringContaining('unexpected token'),
     line: 1,
     column: 26, // code points: the emoji is one column
     selectionStart: 26, // UTF-16 units into the checked text
     selectionEnd: 27,
   });
+});
+
+test('route distinguishes native-valid unsupported syntax from native-invalid modern syntax without state changes', async () => {
+  const { app, store } = fixture();
+  for (const [text, classification] of [
+    ['for each(var x in y) {}', 'unsupported'],
+    ['const x=1;', 'web-only'],
+  ] as const) {
+    const response = await app.request('/api/script-syntax', json({ text }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: classification === 'web-only',
+      classification,
+      line: 1,
+      selectionStart: expect.any(Number),
+      selectionEnd: expect.any(Number),
+    });
+  }
+  expect(store.list().projects).toEqual([]);
+});
+
+test('RV-03 route classifies native setter/block differences and rejects malformed tails', async () => {
+  const { app } = fixture();
+  for (const [text, classification] of [
+    ['var o = { set x() {} };', 'unsupported'],
+    ['"use strict"; { function f() {} }', 'web-only'],
+  ] as const) {
+    const response = await app.request('/api/script-syntax', json({ text }));
+    expect(await response.json()).toMatchObject({
+      classification,
+      selectionStart: expect.any(Number),
+    });
+    const tail = await app.request('/api/script-syntax', json({ text: text + '\nvar tail = ;' }));
+    expect(await tail.json()).toMatchObject({ ok: false, classification: 'invalid' });
+  }
+});
+test.each([
+  ['1 = 2;', 'invalid'],
+  ['1 += 2;', 'invalid'],
+  ['++(1);', 'invalid'],
+  ['--(1);', 'invalid'],
+  ['(1)++;', 'invalid'],
+  ['(1)--;', 'invalid'],
+  ['([x] = y);', 'web-only'],
+  ['({x: x} = y);', 'web-only'],
+  ['x=2; obj.x+=2; ++x; --obj[key]; x++; obj.x--;', 'valid'],
+  ['this=2; this+=2; ++this; --this; this++; this--;', 'unsupported'],
+] as const)('RV-04 HTTP lvalue default/exception: %s', async (text, classification) => {
+  const { app } = fixture();
+  const response = await app.request('/api/script-syntax', json({ text }));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    ok: classification === 'valid' || classification === 'web-only',
+    ...(classification === 'valid' ? {} : { classification }),
+    selectionStart: expect.any(Number),
+    selectionEnd: expect.any(Number),
+  });
+  const tail = await app.request('/api/script-syntax', json({ text: text + '\nvar tail = ;' }));
+  expect(await tail.json()).toMatchObject({ ok: false, classification: 'invalid' });
+});
+
+test.each([
+  '"use strict"\nin obj; with (scope) {}',
+  '"use strict"\ninstanceof obj; with (scope) {}',
+  '("use strict")\nin obj; with (scope) {}',
+  '("use strict")\ninstanceof obj; with (scope) {}',
+  'function f(a,a) { "use strict"\nin obj; with (scope) {} }',
+  'function f(a,a) { ("use strict")\ninstanceof obj; with (scope) {} }',
+])('RV-05 HTTP keyword continuation has no compatibility notice: %s', async (text) => {
+  const { app } = fixture();
+  const response = await app.request('/api/script-syntax', json({ text }));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(validResult);
+  const tail = await app.request('/api/script-syntax', json({ text: text + '\nvar tail = ;' }));
+  expect(await tail.json()).toMatchObject({ ok: false, classification: 'invalid' });
+});
+
+test('RV-02 another HTTP request is answered while a within-limit repetitive check actually runs', async () => {
+  const { app } = fixture();
+  let completed = false;
+  const checking = Promise.resolve(
+    app.request('/api/script-syntax', json({ text: 'function(){}\n'.repeat(150000) })),
+  ).then((response) => {
+    completed = true;
+    return response;
+  });
+  await vi.waitFor(() => expect(scriptSyntaxActivity().running).toBe(1), {
+    timeout: 4000,
+    interval: 1,
+  });
+  const unrelated = await app.request('/api/projects');
+  expect(unrelated.status).toBe(200);
+  expect(completed).toBe(false);
+  const response = await checking;
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ classification: 'unsupported', selectionStart: 0 });
+  expect(scriptSyntaxActivity()).toEqual({ active: 0, running: 0 });
 });
 
 test('rejects malformed requests without asserting any syntax verdict', async () => {

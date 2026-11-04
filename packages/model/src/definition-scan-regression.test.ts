@@ -105,28 +105,28 @@ describe('E14 native projected aliases and atomic actions', () => {
       ...newFunction('SHEET', doc.tables[0]!, 'XF310'),
       details: [newDetail('D', doc.tables[0]!, doc.tables[0]!)],
     };
-    xf310.attributes.DetailFixedWhere = '東京 = 1';
-    xf310.details[0]!.attributes.FixedWhere = '東京 = 1';
+    xf310.attributes.DetailFixedWhere = "F = '東京'";
+    xf310.details[0]!.attributes.FixedWhere = "F = '東京'";
     xf310.attributes.DetailOrderBy = '東京';
     xf310.details[0]!.attributes.OrderBy = '東京';
-    xf310.attributes.HeaderFixedWhere = '東京';
-    xf310.attributes.FixedWhere = '東京';
+    xf310.attributes.HeaderFixedWhere = "F = '東京'";
+    xf310.attributes.FixedWhere = "F = '東京'";
     doc.functions = [xf310];
     const root = find(doc, ['attributes', 'DetailFixedWhere']);
     const rootEdited = selected(doc, '東京', '大阪', root.path);
-    expect(rootEdited.functions[0]!.details[0]!.attributes.FixedWhere).toBe('大阪 = 1');
+    expect(rootEdited.functions[0]!.details[0]!.attributes.FixedWhere).toBe("F = '大阪'");
     const detail = find(doc, ['details', 0, 'attributes', 'OrderBy']);
     const detailEdited = selected(doc, '東京', '京都', detail.path);
     expect(detailEdited.functions[0]!.attributes.DetailOrderBy).toBe('京都');
     expect(detailEdited.functions[0]!.details[0]!.attributes.OrderBy).toBe('京都');
     const predicate = find(doc, ['details', 0, 'attributes', 'FixedWhere']);
     const predicateEdited = selected(doc, '東京', '京都', predicate.path);
-    expect(predicateEdited.functions[0]!.attributes.DetailFixedWhere).toBe('京都 = 1');
+    expect(predicateEdited.functions[0]!.attributes.DetailFixedWhere).toBe("F = '京都'");
     const header = find(doc, ['attributes', 'HeaderFixedWhere']);
     const headerEdited = selected(doc, '東京', '京都', header.path);
     expect(headerEdited.functions[0]!.attributes).toMatchObject({
-      HeaderFixedWhere: '京都',
-      FixedWhere: '京都',
+      HeaderFixedWhere: "F = '京都'",
+      FixedWhere: "F = '京都'",
     });
   });
   it('synchronizes table VIRTUAL option and preserves all other field attributes', () => {

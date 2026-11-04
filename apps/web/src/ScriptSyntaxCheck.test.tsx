@@ -53,6 +53,24 @@ afterEach(() => {
 });
 
 describe('ScriptSyntaxCheck lifetime', () => {
+  test('RV-01 Web-only syntax is a compatibility notice, not an invalid result', async () => {
+    const view = renderCheck({ text: 'const modern=1;', identity: 'ctx:S' });
+    fireEvent.click(button(view));
+    await act(async () => {
+      mocks.resolvers[0]!({
+        kind: 'web-only',
+        message: 'original engine rejects',
+        line: 1,
+        column: 1,
+        selectionStart: 0,
+        selectionEnd: 1,
+      } satisfies ScriptSyntaxVerdict);
+    });
+    expect(view.getByRole('status').textContent).toContain('互換性の注意');
+    expect(view.container.querySelector('.script-syntax-result.web-only')).not.toBeNull();
+    expect(view.container.querySelector('.script-syntax-result.invalid')).toBeNull();
+    expect(view.getByRole('button', { name: '行1 列1 へ移動' })).toBeTruthy();
+  });
   test('resolves a check under StrictMode double-mount: cleanup does not strand the pending state', async () => {
     const view = renderCheck({ text: 'var x = ;', identity: 'ctx:SCRIPT_1' });
     // StrictMode runs effect setup→cleanup→setup; the second setup must re-arm the lifetime.

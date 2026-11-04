@@ -1,5 +1,8 @@
 /** Compile-only script syntax diagnostics for the Editor. The submitted text is never executed. */
-import { getQuickJS, type QuickJSContext } from 'quickjs-emscripten';
+import { Worker } from 'node:worker_threads';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import type { ScriptPosition } from '@xtea/model';
 
 /** Matches the largest script text the definition schema accepts (modelScriptSchema.text). */
 export const SCRIPT_SYNTAX_MAX_TEXT = 2_000_000;
@@ -9,20 +12,22 @@ export const SCRIPT_SYNTAX_MAX_TEXT = 2_000_000;
  */
 export const SCRIPT_SYNTAX_BODY_LIMIT = 13 * 1024 * 1024;
 
+type ScriptSyntaxDiagnostic = {
+  /** Engine name + message, without the position (reported by the dedicated fields). */
+  message: string;
+  /** 1-based line number as reported by the engine, or null when the engine gave none. */
+  line: number | null;
+  /** 1-based code-point column inside the line as reported by the engine, or null. */
+  column: number | null;
+  /** UTF-16 offsets into the checked text for textarea selection; null without position. */
+  selectionStart: number | null;
+  selectionEnd: number | null;
+};
 export type ScriptSyntaxResult =
-  | { status: 'valid' }
-  | {
-      status: 'invalid';
-      /** Engine name + message, without the position (reported by the dedicated fields). */
-      message: string;
-      /** 1-based line number as reported by the engine, or null when the engine gave none. */
-      line: number | null;
-      /** 1-based code-point column inside the line as reported by the engine, or null. */
-      column: number | null;
-      /** UTF-16 offsets into the checked text for textarea selection; null without position. */
-      selectionStart: number | null;
-      selectionEnd: number | null;
-    }
+  | ({ status: 'valid' } & ScriptPosition)
+  | ({ status: 'invalid' } & ScriptSyntaxDiagnostic)
+  | ({ status: 'unsupported' } & ScriptSyntaxDiagnostic)
+  | ({ status: 'web-only' } & ScriptSyntaxDiagnostic)
   /** The checker itself failed (host-side VM failure). Never reported as valid/ordinary error. */
   | { status: 'unavailable'; message: string };
 
@@ -76,58 +81,131 @@ export function syntaxSelection(
  * handle is disposed without executing, no host functions are exposed, and the VM is disposed
  * afterwards: checking cannot run scripts, touch the database, or alter any state.
  */
-export async function checkScriptSyntax(text: string): Promise<ScriptSyntaxResult> {
-  let vm: QuickJSContext | undefined;
-  try {
-    const quickJS = await getQuickJS();
-    vm = quickJS.newContext();
-    vm.runtime.setMemoryLimit(64 * 1024 * 1024); // Larger than the runtime VMs: compiling is the whole job.
-    vm.runtime.setMaxStackSize(256 * 1024); // Deep nesting ends as an ordinary engine syntax error.
-    const deadline = Date.now() + 10_000; // Defense in depth; compilation does not run guest code.
-    vm.runtime.setInterruptHandler(() => Date.now() > deadline);
-    const result = vm.evalCode(text, 'script.js', { type: 'global', compileOnly: true });
-    if (result.error) {
-      const error = result.error;
-      try {
-        const dumped = vm.dump(error) as { name?: string; message?: string };
-        // lineNumber/columnNumber are non-enumerable: vm.dump(error) hides them, getProp reads them.
-        const lineHandle = vm.getProp(error, 'lineNumber');
-        const columnHandle = vm.getProp(error, 'columnNumber');
-        const rawLine = vm.dump(lineHandle);
-        const rawColumn = vm.dump(columnHandle);
-        lineHandle.dispose();
-        columnHandle.dispose();
-        const line =
-          typeof rawLine === 'number' && Number.isInteger(rawLine) && rawLine > 0 ? rawLine : null;
-        const column =
-          typeof rawColumn === 'number' && Number.isInteger(rawColumn) && rawColumn > 0
-            ? rawColumn
-            : null;
-        const selection = syntaxSelection(text, line, column);
-        const message =
-          [dumped.name, dumped.message].filter(Boolean).join(': ') || 'スクリプトの構文エラー';
-        return {
-          status: 'invalid',
-          message,
-          line,
-          column,
-          selectionStart: selection?.selectionStart ?? null,
-          selectionEnd: selection?.selectionEnd ?? null,
-        };
-      } finally {
-        error.dispose();
-      }
-    }
-    // Compiled bytecode: disposed without executing.
-    result.value!.dispose();
-    return { status: 'valid' };
-  } catch {
-    // Host-side failures (out of memory, aborted WASM, …) are not syntax verdicts.
-    return {
-      status: 'unavailable',
-      message: '構文検査を実行できませんでした。時間をおいてもう一度お試しください。',
-    };
-  } finally {
-    vm?.dispose(); // Also disposes the runtime created for this check.
+export const SCRIPT_SYNTAX_BUDGET_MS = 5000;
+let active = 0,
+  running = 0;
+const waiters: { resolve: (admitted: boolean) => void; timer: ReturnType<typeof setTimeout> }[] =
+  [];
+async function reserveSyntaxWorker(): Promise<boolean> {
+  if (active < 2) {
+    active++;
+    return true;
   }
+  if (waiters.length >= 4) return false;
+  return new Promise((resolve) => {
+    const waiter = {
+      resolve,
+      timer: setTimeout(() => {
+        const index = waiters.indexOf(waiter);
+        if (index >= 0) {
+          waiters.splice(index, 1);
+          resolve(false);
+        }
+      }, SCRIPT_SYNTAX_BUDGET_MS),
+    };
+    waiters.push(waiter);
+  });
+}
+function releaseSyntaxWorker() {
+  const next = waiters.shift();
+  if (next) {
+    clearTimeout(next.timer);
+    next.resolve(true);
+  } else active--;
+}
+/** Read-only resource accounting; no script text, project data or parser control is exposed. */
+export const scriptSyntaxActivity = () => ({ active, running });
+export async function checkScriptSyntax(
+  text: string,
+  options: { budgetMs?: number; onStarted?: () => void } = {},
+): Promise<ScriptSyntaxResult> {
+  const unavailable = (message: string): ScriptSyntaxResult => ({ status: 'unavailable', message });
+  if (text.length > SCRIPT_SYNTAX_MAX_TEXT || !(await reserveSyntaxWorker()))
+    return unavailable('構文検査のリソース上限です。時間をおいてもう一度お試しください。');
+  const source = import.meta.url.endsWith('.ts');
+  let worker: Worker;
+  try {
+    const entry = new URL(
+      source ? './application-script-syntax-worker.ts' : './script-syntax-worker.mjs',
+      import.meta.url,
+    );
+    worker = source
+      ? new Worker(
+          `require(require('node:worker_threads').workerData.loader); require(require('node:worker_threads').workerData.entry);`,
+          {
+            eval: true,
+            workerData: {
+              text,
+              loader: createRequire(import.meta.url).resolve('tsx/cjs'),
+              entry: fileURLToPath(entry),
+            },
+            execArgv: [],
+            resourceLimits: {
+              maxOldGenerationSizeMb: 256,
+              maxYoungGenerationSizeMb: 16,
+              stackSizeMb: 2,
+            },
+          },
+        )
+      : new Worker(entry, {
+          workerData: { text },
+          execArgv: [],
+          resourceLimits: {
+            maxOldGenerationSizeMb: 256,
+            maxYoungGenerationSizeMb: 16,
+            stackSizeMb: 2,
+          },
+        });
+  } catch {
+    releaseSyntaxWorker();
+    return unavailable('構文検査ワーカーを開始できませんでした。');
+  }
+  return new Promise((resolve) => {
+    let settled = false,
+      started = false;
+    const finish = async (result: ScriptSyntaxResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        await worker.terminate();
+      } catch {
+        /* already exited */
+      }
+      releaseSyntaxWorker();
+      if (started) running--;
+      resolve(result);
+    };
+    const timeout = () =>
+      void finish(unavailable('構文検査の時間上限を超えました。下書きは変更していません。'));
+    let timer = setTimeout(timeout, SCRIPT_SYNTAX_BUDGET_MS); // Startup is bounded separately.
+
+    worker.on('message', (message: { type: string; result?: ScriptSyntaxResult }) => {
+      if (settled) return;
+      if (message.type === 'started' && !started) {
+        started = true;
+        running++;
+        clearTimeout(timer);
+        timer = setTimeout(
+          timeout,
+          Math.max(
+            1,
+            Math.min(options.budgetMs ?? SCRIPT_SYNTAX_BUDGET_MS, SCRIPT_SYNTAX_BUDGET_MS),
+          ),
+        );
+        try {
+          options.onStarted?.();
+        } catch {
+          void finish(unavailable('構文検査の開始通知を処理できませんでした。'));
+        }
+      } else if (message.type === 'result' && message.result) void finish(message.result);
+    });
+    worker.on(
+      'error',
+      () => void finish(unavailable('構文検査ワーカーのリソース上限または異常終了です。')),
+    );
+    worker.on('exit', () => {
+      if (!settled) void finish(unavailable('構文検査ワーカーが判定なしで終了しました。'));
+    });
+  });
 }

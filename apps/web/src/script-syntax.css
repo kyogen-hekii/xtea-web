@@ -31,7 +31,9 @@
   border-color: #d9a0a0;
   background: #fdf5f5;
 }
-.script-syntax-result.unavailable {
+.script-syntax-result.unavailable,
+.script-syntax-result.unsupported,
+.script-syntax-result.web-only {
   border-color: #d9c78f;
   background: #fdfaf0;
 }

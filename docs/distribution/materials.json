@@ -7000,6 +7000,26 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/native-script-identifiers.ts": {
+      "classification": "ported",
+      "originals": ["UnicodeData/Java8-identifier-properties"],
+      "change": "Modified data: generated compact numeric Unicode 6.2 BMP identifier ranges, using the Java 8 Character category contract. Unicode Data Files and Software License retained in staged notices; no new runtime dependency."
+    },
+    "packages/model/src/native-script-syntax.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Parse-only Java 8 Nashorn compatibility profile implemented with the existing MIT Acorn plugin API; source-backed syntax inventory from Adoptium jdk8u 1358e1b273e2, no Java source text copied or JDK shipped. Runtime execution unchanged."
+    },
+    "packages/model/src/definition-sql.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Canonical definition predicate scope and changed-text validation for atomic Editor scan edits; no SQL execution or original source body copied."
+    },
+    "packages/model/src/sql-predicate.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored pure predicate/value grammar and positional diagnostics matching the shared Web fixed-WHERE adapter; original syntax semantics, no Java parser code copied."
+    },
     "packages/model/src/sql-ddl.ts": {
       "classification": "ported",
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
@@ -7378,6 +7398,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-script-syntax-worker.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Fixed disposable syntax-check worker entry: original grammar parse and QuickJS compile-only, never evaluates submitted text. Parent enforces worker deadline, V8 heap/stack and concurrency limits; runtime script execution unchanged."
     },
     "packages/storage/src/application-script-syntax.ts": {
       "classification": "ported",

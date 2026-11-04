@@ -91,7 +91,8 @@ export function ScriptSyntaxCheck({
           構文を検査
         </button>
         <small className="muted">
-          Webランタイム(QuickJS)で保存前のテキストの構文だけを検査します。保存・実行・修正はしません。Java版エンジンとの完全な互換は保証しません。
+          原版Nashorn（Java
+          8・非scripting）の文法とWebランタイム(QuickJS)のコンパイルを検査します。保存・実行・修正はしません。構文の受理はAPIや実行結果の互換性を保証しません。
         </small>
       </div>
       {pending && <p className="muted script-syntax-pending">構文を検査しています…</p>}
@@ -112,11 +113,22 @@ export function ScriptSyntaxCheck({
 
   function resultBody(verdict: ScriptSyntaxVerdict, checkedText: string) {
     if (verdict.kind === 'valid') return <p>構文エラーは見つかりませんでした。</p>;
-    if (verdict.kind === 'invalid') {
+    if (
+      verdict.kind === 'invalid' ||
+      verdict.kind === 'unsupported' ||
+      verdict.kind === 'web-only'
+    ) {
       const navigable = verdict.line !== null && verdict.selectionStart !== null;
       return (
         <>
-          <p className="script-syntax-message">構文エラー: {verdict.message}</p>
+          <p className="script-syntax-message">
+            {verdict.kind === 'web-only'
+              ? 'Web構文エラーは見つかりませんでした。互換性の注意'
+              : verdict.kind === 'unsupported'
+                ? 'Web実行未対応'
+                : '構文エラー'}
+            : {verdict.message}
+          </p>
           {navigable && (
             <button
               type="button"
