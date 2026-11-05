@@ -52,6 +52,8 @@ for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
       await focusOn(dialog.getByRole('checkbox', { name: '2行を選択', exact: true }));
       await pressFocused(page, 'F6');
       await expect(dialog.getByRole('heading', { name: '選択した対象の確認・編集' })).toBeVisible();
+      await expect(dialog.locator('.runtime-list-read-state')).toHaveCount(0);
+      await expect(dialog.getByRole('table')).not.toHaveAttribute('aria-describedby', /.+/);
       await expect(dialog.getByRole('textbox', { name: '1行 説明', exact: true })).toHaveValue(
         'edit-ready',
       );
@@ -176,6 +178,8 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
   await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
   let dialog = page.getByRole('dialog', { name: f.batch.name });
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  // This regression intentionally edits the whole set; D13 makes that choice explicit.
+  await dialog.getByRole('button', { name: '全件を読む', exact: true }).click();
   for (let offset = 0; offset < 251; offset += 50) {
     if (offset) await dialog.getByRole('button', { name: '次のページ', exact: true }).click();
     // check() is idempotent: on the outgoing, already-selected page it can return

@@ -91,6 +91,7 @@ export class RuleExecution {
   private trustedParser?: QuickJSHandle;
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
+  private listBindingMetadata = new Map<string, string>();
 
   private countApi() {
     if (++this.operations > 1000) {
@@ -559,6 +560,21 @@ export class RuleExecution {
       return false;
     const key = JSON.stringify([table.id, Object.keys(entries), fromRead, denied]);
     let fn = this.listBindingTemplates.get(key);
+    const metadata = JSON.stringify(
+      Object.entries(entries).map(([source, entry]) => [
+        source,
+        Object.fromEntries(
+          Object.entries(entry).filter(([name]) => name !== 'value' && name !== 'previous'),
+        ),
+      ]),
+    );
+    // S03 may change read/carrier/kind metadata within one source/read-mode
+    // family. Replace its code, never accumulate one VM function per row value.
+    if (fn && this.listBindingMetadata.get(key) !== metadata) {
+      fn.dispose();
+      this.listBindingTemplates.delete(key);
+      fn = undefined;
+    }
     if (!fn) {
       const literal = Object.entries(entries)
         .map(([source, entry], index) => {
@@ -580,6 +596,7 @@ export class RuleExecution {
         __setDeniedFieldBindings(${JSON.stringify(denied)});
       })()`);
       this.listBindingTemplates.set(key, fn);
+      this.listBindingMetadata.set(key, metadata);
     }
     this.invokeTrusted(fn, [
       this.id(scope),
@@ -1958,6 +1975,7 @@ export class RuleExecution {
         fn.dispose();
       this.trustedExpressions.clear();
       this.listBindingTemplates.clear();
+      this.listBindingMetadata.clear();
       this.trustedParser?.dispose();
       this.trustedParser = undefined;
       (this.vm ?? this.asyncVm)?.dispose();

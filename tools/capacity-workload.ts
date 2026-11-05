@@ -97,7 +97,8 @@ export function capacityDefinition(unbounded = false, listRules: CapacityListRul
   batch.name = '測定一括';
   batch.attributes.InitialReadCount = unbounded ? '0' : '50';
   if (listRules === 'filtered')
-    for (const fn of [list, batch])
+    for (const fn of [list, batch]) {
+      fn.attributes.InitialListing = 'T';
       fn.filters = [
         {
           source: header.id + '.READ_SCORE',
@@ -106,6 +107,7 @@ export function capacityDefinition(unbounded = false, listRules: CapacityListRul
           options: 'GE,VALUE(1)',
         },
       ];
+    }
   const edit = newFunction('EDIT', header, 'XF200');
   edit.name = '測定編集';
   const inquiry = newFunction('INQUIRY', header, 'XF300');

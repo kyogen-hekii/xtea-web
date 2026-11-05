@@ -331,6 +331,15 @@ for (const both of [false, true])
     await page.goto('/#/projects/' + m.project.id + '/run');
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     const header = page.getByRole('dialog', { name: m.header.name, exact: true });
+    const readState = header.locator('.runtime-list-read-state');
+    await expect(readState).toBeVisible();
+    await expect(readState).toContainText('見出し集計（AS）は全件読取完了後');
+    await expect(readState).toHaveJSProperty('tagName', 'P');
+    await expect(readState).not.toHaveAttribute('role', /status|alert/);
+    await expect(readState).not.toHaveAttribute('aria-live', /.+/);
+    await expect(header.getByRole('table')).toHaveAccessibleDescription(
+      (await readState.innerText()).replace(/\s+/g, ' ').trim(),
+    );
     const firstCheck = header
       .getByRole('row')
       .filter({ has: page.getByRole('cell', { name: 'A row 1', exact: true }) })
@@ -340,6 +349,9 @@ for (const both of [false, true])
     await firstCheck.click();
     await expect(firstCheck).toBeChecked();
     await header.locator('.pagination').getByRole('button', { name: '次へ', exact: true }).click();
+    await expect(header.getByRole('table')).toHaveAccessibleDescription(
+      /読込済み 52件（走査 52行）.*選択・出力は読込済みの行が対象.*読取・見出し集計完了/,
+    );
     const last = header
       .getByRole('row')
       .filter({ has: page.getByRole('cell', { name: 'A row 52', exact: true }) });

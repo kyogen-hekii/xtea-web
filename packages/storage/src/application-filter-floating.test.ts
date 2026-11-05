@@ -110,8 +110,11 @@ for (const type of types) {
         rows: db.prepare('SELECT * FROM ' + rows + ' ORDER BY OWNER,SEQ').all(),
         history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
       });
-      const query = (filters: Record<string, string> = {}, offset = 0) =>
-        store.applicationList(id, f.list.id, { filters: JSON.stringify(filters), offset });
+      const query = (filters: Record<string, string> = {}, offset = 0) => {
+        const q = { filters: JSON.stringify(filters) };
+        store.applicationList(id, f.list.id, { ...q, readAll: true });
+        return store.applicationList(id, f.list.id, { ...q, offset });
+      };
       const seqs = (page: ReturnType<typeof query>) => page.records.map((row) => row.key.SEQ);
       const reflected = (page: ReturnType<typeof query>, value: string, trace: string) => {
         expect(page.records.every((row) => row.values[f.table.id + '.INPUT'] === value)).toBe(true);
@@ -127,6 +130,7 @@ for (const type of types) {
           offset,
           search: '',
           direction: 'asc' as const,
+          ...(offset === 0 ? { readAll: true } : {}),
         };
         if (owner === 'XF110') {
           const next = await store.replyExecution(

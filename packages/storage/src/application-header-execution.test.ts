@@ -470,7 +470,7 @@ test.each(['HEADER', 'ADD', 'CALL'])(
         expect(state.result?.RETURN_CODE).toBe('30');
       } else {
         dialog(state);
-        state = await f.reply(state, { action: 'headerQuery', query: {} });
+        state = await f.reply(state, { action: 'headerQuery', query: { refresh: randomUUID() } });
         state = await f.reply(state, { cancel: true });
         expect(state.status, state.error).toBe('completed');
         const reread =
@@ -590,7 +590,7 @@ test('a failing detail rule aborts the frame and rolls back writes instead of re
   const before = f.snapshot();
   let state = await f.start();
   dialog(state);
-  state = await f.reply(state, { action: 'headerQuery', query: {} });
+  state = await f.reply(state, { action: 'headerQuery', query: { refresh: randomUUID() } });
   expect(state.status).toBe('failed');
   expect(state.error).toContain('query failed');
   expect(f.snapshot()).toEqual(before);
@@ -1160,7 +1160,7 @@ test('ADD shares insertion/removal in parmMap while HEADER and CALL isolate them
       action: 'headerButton',
       source: row.action === 'ADD' ? '1' : row.action === 'HEADER' ? '0' : '2',
     });
-    state = await f.reply(state, { action: 'headerQuery', query: {} });
+    state = await f.reply(state, { action: 'headerQuery', query: { refresh: randomUUID() } });
     state = await f.reply(state, { cancel: true });
     const parameters = JSON.parse(String(state.result?.PARAMETERS));
     expect(parameters.CHILD_CHANGED).toBe(row.state.parameters.CHILD_CHANGED);

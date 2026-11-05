@@ -41,6 +41,7 @@ import {
   applyFormPrompt,
   detailKeyMapping,
   primaryKey,
+  DEFAULT_LIST_PAGE_SIZE,
   sourceField,
   reportDefinition,
   type BatchDialog,
@@ -61,6 +62,7 @@ import { validateHeaderKeyDialogValue } from './application-header-key-input';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError, TimerPreviewBoundaryError } from './errors';
 import { assertMainWrite } from './application-store';
+import { ListReadSnapshot } from './application-list-read-snapshot';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
@@ -243,6 +245,7 @@ export class ScriptExecution {
   private selectionFilterDraft?: RecordValues;
   private selectionReadCount = 0;
   private selectionReadKey = '';
+  private selectionReadSnapshot = new ListReadSnapshot();
   private selectionRules?: RuleExecution;
   private selectionContract?: {
     parameters: ScriptParameters;
@@ -369,6 +372,14 @@ export class ScriptExecution {
     return JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
   }
 
+  private pruneSelectionOffers(functionId: string) {
+    for (const [key, offer] of this.offered)
+      if (currentApplicationRevision(this.db, functionId, offer.key) !== offer.revision) {
+        this.offered.delete(key);
+        this.offeredOrder.delete(key);
+      }
+  }
+
   outputExcel(input: ExcelOutputInput) {
     this.authorize?.('output');
     const pending = this.state.pending;
@@ -381,9 +392,15 @@ export class ScriptExecution {
       throw new StorageError('この出力要求は終了しています。', 409);
     return applicationExcelOutput(
       this.document,
-      pending.dialog,
+      pending.dialog.kind === 'header' && this.headerFrame
+        ? { ...pending.dialog, page: this.headerFrame.outputPage() }
+        : pending.dialog.kind === 'batch' && pending.dialog.stage === 'main'
+          ? { ...pending.dialog, page: this.selectionAllPage ?? this.selectionPage }
+          : pending.dialog,
       input,
-      pending.dialog.kind === 'selection' ? this.selectionPage : undefined,
+      pending.dialog.kind === 'selection'
+        ? (this.selectionAllPage ?? this.selectionPage)
+        : undefined,
       (reference, folder) => resolveOutputAsset(this.db, reference, folder),
     );
   }
@@ -443,6 +460,14 @@ export class ScriptExecution {
       query.refresh ?? null,
       query.remember ?? false,
     ]);
+    if (
+      (query.readAll === true || query.readAll === 'true') &&
+      this.selectionAllPage?.pagedRead &&
+      this.selectionPage?.hasMore &&
+      this.selectionReadKey === queryKey
+    ) {
+      query = { ...query, more: true, offset: this.selectionReadCount };
+    }
     const continuation = query.more === true && !selectionDialog.referenceId;
     // Identical requests are redraw/retry, not another source block. A new refresh
     // token still starts a new search even when all other conditions match.
@@ -468,7 +493,10 @@ export class ScriptExecution {
         query.offset !== this.selectionReadCount
       )
         throw new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
-      const page = { ...this.selectionPage, hasMore: false };
+      const page = {
+        ...this.selectionPage,
+        hasMore: this.selectionPage.pagedRead ? this.selectionPage.hasMore : false,
+      };
       this.selectionPage = page;
       this.selectionLastQuery = query;
       selectionDialog.page = page;
@@ -484,6 +512,12 @@ export class ScriptExecution {
       this.selectionAllRefresh === query.refresh
     ) {
       const offset = query.offset ?? 0;
+      if (
+        this.selectionAllPage.pagedRead &&
+        this.selectionAllPage.hasMore &&
+        offset >= this.selectionAllPage.records.length
+      )
+        throw new StorageError('未読のページです。次のページまたは全件読取を選んでください。', 409);
       const page = {
         ...this.selectionAllPage,
         records: this.selectionAllPage.records.slice(offset, offset + 50),
@@ -493,9 +527,13 @@ export class ScriptExecution {
       if (!multiple) {
         this.offered.clear();
         this.offeredOrder.clear();
-      }
+      } else this.pruneSelectionOffers(selectionDialog.functionId);
       for (const [index, row] of page.records.entries()) {
         const key = this.rowKey(row.key);
+        if (
+          currentApplicationRevision(this.db, selectionDialog.functionId, row.key) !== row.revision
+        )
+          continue;
         const offer = structuredClone(row);
         this.offeredNativeColumns.set(
           offer,
@@ -519,6 +557,7 @@ export class ScriptExecution {
       this.selectionRules?.releasePrivateListColumns();
     }
     this.selectionQuery = queryKey;
+    if (!continuation) this.selectionReadSnapshot.clear();
     // A new search resets row scopes, not the XF100 invocation. Keep its VM, variants,
     // compiled scripts and globals until the selection function actually returns.
     const freshRules =
@@ -552,35 +591,86 @@ export class ScriptExecution {
             query: {
               ...query,
               parameters: JSON.stringify(selectionDialog.parameters),
+              readSnapshot: this.selectionReadSnapshot,
               initialFilters: selectionDialog.metadata?.filterDefaults,
+              pagedRead:
+                ['XF100', 'XF110'].includes(
+                  this.document.functions.find((fn) => fn.id === selectionDialog.functionId)
+                    ?.type ?? '',
+                ) &&
+                Number(
+                  this.document.functions.find((fn) => fn.id === selectionDialog.functionId)
+                    ?.attributes.InitialReadCount ?? 0,
+                ) === 0,
             },
             rules: this.selectionRules!,
           };
-      const all =
-        !selectionDialog.referenceId && read.readCount !== undefined && read.hasMore === undefined
+      const previousRows =
+        continuation && read.pagedRead
+          ? (this.selectionAllPage?.records ?? this.selectionPage?.records ?? [])
+          : [];
+      const pagedRows = read.pagedRead
+        ? orderApplicationRows(
+            this.db,
+            selectionDialog.functionId,
+            {
+              ...query,
+              parameters: JSON.stringify(selectionDialog.parameters),
+              initialFilters: selectionDialog.metadata?.filterDefaults,
+            },
+            [...previousRows, ...read.records],
+            true,
+          )
+        : [];
+      const all = read.pagedRead
+        ? {
+            ...read,
+            records: pagedRows,
+            loadedCount: pagedRows.length,
+            total: read.hasMore ? read.total : pagedRows.length,
+            readCount: (continuation ? this.selectionReadCount : 0) + (read.readCount ?? 0),
+            offset: 0,
+          }
+        : !selectionDialog.referenceId && read.readCount !== undefined && read.hasMore === undefined
           ? read
           : undefined;
-      const page = all ? { ...all, records: all.records.slice(0, 50), offset: 0, limit: 50 } : read;
-      const combined = continuation
+      const displayOffset =
+        read.pagedRead && continuation && query.readAll !== true && query.readAll !== 'true'
+          ? Math.min(
+              previousRows.length,
+              Math.max(
+                0,
+                Math.floor((pagedRows.length - 1) / DEFAULT_LIST_PAGE_SIZE) *
+                  DEFAULT_LIST_PAGE_SIZE,
+              ),
+            )
+          : 0;
+      const page = all
         ? {
-            ...page,
-            records: orderApplicationRows(
-              this.db,
-              selectionDialog.functionId,
-              { ...query, parameters: JSON.stringify(selectionDialog.parameters) },
-              [...this.selectionPage!.records, ...page.records],
-            ),
-            offset: 0,
-            readCount: this.selectionReadCount + (page.readCount ?? page.records.length),
+            ...all,
+            records: all.records.slice(displayOffset, displayOffset + 50),
+            offset: displayOffset,
+            limit: 50,
           }
-        : page;
+        : read;
+      const combined =
+        continuation && !read.pagedRead
+          ? {
+              ...page,
+              records: orderApplicationRows(
+                this.db,
+                selectionDialog.functionId,
+                { ...query, parameters: JSON.stringify(selectionDialog.parameters) },
+                [...this.selectionPage!.records, ...page.records],
+              ),
+              offset: 0,
+              readCount: this.selectionReadCount + (page.readCount ?? page.records.length),
+            }
+          : page;
       // A later read rule may write an earlier row. Keep it visible in the accumulated
       // listing, but do not offer its stale revision for selection without a fresh read.
       const readWrote = changes() !== before;
-      if (readWrote) {
-        this.offered.clear();
-        this.offeredOrder.clear();
-      }
+      if (readWrote || continuation) this.pruneSelectionOffers(selectionDialog.functionId);
       if (
         selectionDialog.referenceId &&
         this.offered.size +
@@ -588,7 +678,18 @@ export class ScriptExecution {
           1000
       )
         throw new StorageError('候補が1000件を超えています。検索条件を絞り込んでください。', 422);
-      const newKeys = new Set(page.records.map((row) => this.rowKey(row.key)));
+      // Distinguish fresh read snapshots from older rows moved into this display
+      // slice by computed sorting. Preserve existing fresh-row/auto-CALL behavior.
+      const freshKeys = new Set(read.records.map((row) => this.rowKey(row.key)));
+      if (read.pagedRead && !multiple) {
+        this.offered.clear();
+        this.offeredOrder.clear();
+      }
+      if (read.pagedRead && all)
+        for (const [index, row] of all.records.entries()) {
+          const key = this.rowKey(row.key);
+          if (this.offered.has(key)) this.offeredOrder.set(key, index);
+        }
       for (const [index, row] of combined.records.entries()) {
         const key = this.rowKey(row.key);
         // Global computed sorting can interleave new rows before old rows. A later
@@ -596,8 +697,8 @@ export class ScriptExecution {
         // every retained row on every block, including blocks without writes, so an
         // invalidated offer cannot revive in a later continuation.
         if (
-          continuation &&
-          !newKeys.has(key) &&
+          (continuation || readWrote) &&
+          !freshKeys.has(key) &&
           currentApplicationRevision(this.db, selectionDialog.functionId, row.key) !== row.revision
         )
           continue;
@@ -725,6 +826,7 @@ export class ScriptExecution {
       selectionFilterDraft: this.selectionFilterDraft,
       selectionReadCount: this.selectionReadCount,
       selectionReadKey: this.selectionReadKey,
+      selectionReadSnapshot: this.selectionReadSnapshot,
       suppressAutoOnNextRead: this.suppressAutoOnNextRead,
     };
   }
@@ -743,10 +845,13 @@ export class ScriptExecution {
     this.selectionFilterDraft = undefined;
     this.selectionReadCount = 0;
     this.selectionReadKey = '';
+    // A nested invocation suspends the parent's snapshot rather than releasing it.
+    this.selectionReadSnapshot = new ListReadSnapshot();
     this.suppressAutoOnNextRead = false;
   }
 
   private closeSelectionRules() {
+    this.selectionReadSnapshot.clear();
     if (this.graphOwner === this.selectionRules) this.graphOwner = undefined;
     this.selectionRules?.close();
     this.selectionRules = undefined;
@@ -3715,7 +3820,7 @@ export class ScriptExecution {
         try {
           capture(frame.rules.mapGraph());
         } finally {
-          frame.rules.close();
+          frame.close();
         }
       }
     }
@@ -3792,7 +3897,7 @@ export class ScriptExecution {
       if (this.outputs.size) setTimeout(() => this.outputs.clear(), 600000).unref();
       const cleanupErrors: unknown[] = [];
       try {
-        this.selectionRules?.close();
+        this.closeSelectionRules();
       } catch (error) {
         cleanupErrors.push(error);
       }

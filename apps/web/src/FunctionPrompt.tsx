@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   sourceField,
@@ -241,6 +249,7 @@ export function FunctionPrompt({
   outputNotice?: ReactNode;
 }) {
   const api = useApi();
+  const readStateId = useId();
   const parameterKey = JSON.stringify(parameters);
   const rowMode = xf100SelectionMode(fn);
   const multiple = rowMode === 'multiple';
@@ -252,6 +261,7 @@ export function FunctionPrompt({
   const [remember, setRemember] = useState(
     initialQuery?.remember === true || initialQuery?.remember === 'true',
   );
+  const moreButton = useRef<HTMLButtonElement>(null);
   const restored = useRef(!!initialPage);
   const cancelQuery = useRef<(() => void) | undefined>(undefined);
   const [search, setSearch] = useState(initialQuery?.search ?? '');
@@ -266,7 +276,9 @@ export function FunctionPrompt({
       return {};
     }
   });
-  const [offset, setOffset] = useState(Number(initialQuery?.offset ?? 0));
+  // A continuation query carries a source cursor; its displayed page may have
+  // a different accepted-row offset. Remounted steps restore the page position.
+  const [offset, setOffset] = useState(Number(initialPage?.offset ?? initialQuery?.offset ?? 0));
   const [sort, setSort] = useState(initialQuery?.sort ?? '');
   const [direction, setDirection] = useState<'asc' | 'desc'>(initialQuery?.direction ?? 'asc');
   const [error, setError] = useState('');
@@ -438,6 +450,7 @@ export function FunctionPrompt({
             value={search}
             onChange={(event) => {
               setSearch(event.target.value);
+              setSearchRequest(crypto.randomUUID());
               setRemember(true);
               setOffset(0);
               setSelectedRows([]);
@@ -451,6 +464,7 @@ export function FunctionPrompt({
             onClick={() => {
               setFilters((values) => ({ ...metadata?.filterDefaults, ...values }));
               setSearched(true);
+              setSearchRequest(crypto.randomUUID());
               setRemember(true);
             }}
           >
@@ -499,6 +513,7 @@ export function FunctionPrompt({
           }
           onChange={(values) => {
             setFilters(values);
+            setSearchRequest(crypto.randomUUID());
             setRemember(true);
             setOffset(0);
             setSelectedRows([]);
@@ -529,7 +544,10 @@ export function FunctionPrompt({
                 trailing={1}
                 className="table-wrap"
               >
-                <table onKeyDown={runtimeRowKeyDown}>
+                <table
+                  onKeyDown={runtimeRowKeyDown}
+                  aria-describedby={page.pagedRead ? readStateId : undefined}
+                >
                   <thead>
                     <tr>
                       {columns.map((column, index) => (
@@ -544,6 +562,7 @@ export function FunctionPrompt({
                             className="text-button"
                             onClick={() => {
                               setSort(column.source);
+                              setSearchRequest(crypto.randomUUID());
                               setDirection(
                                 sort === column.source && direction === 'asc' ? 'desc' : 'asc',
                               );
@@ -675,13 +694,69 @@ export function FunctionPrompt({
                 {!page.records.length && <p className="table-empty">候補がありません。</p>}
               </ScreenTable>
             </RuntimeOutputMenu>
-            {page.hasMore && !declinedMore && (
+            {page.pagedRead && (
+              <p id={readStateId} className="runtime-list-read-state">
+                読込済み {page.loadedCount}件（走査 {page.readCount}
+                行）。選択は表示中の行、出力は読込済みの行が対象です。
+                {page.hasMore
+                  ? ' 未読の行があります。次のページまたは全件読取を選べます。'
+                  : ' 読取完了。'}
+                {' 初回検索時の対象を読みます。追加行・順序変更は再検索で反映します。'}
+                {!!page.missingCount &&
+                  ` 読取時にキーが見つからなかった${page.missingCount}件を除外しました（削除・キー変更など）。`}
+              </p>
+            )}
+            {page.pagedRead && page.hasMore && (
               <button
                 type="button"
                 className="button secondary"
                 disabled={busy}
                 onClick={async () => {
-                  const more = window.confirm('続きを読む（現在の行を保持）しますか？');
+                  try {
+                    const query = {
+                      search,
+                      sort,
+                      direction,
+                      refresh: searchRequest,
+                      remember,
+                      filters: filterKey,
+                      parameters: parameterKey,
+                      offset: page.readCount ?? 0,
+                      more: true,
+                      readAll: true,
+                    };
+                    const next = loadPage
+                      ? await loadPage(query, multiple ? selectedRows : undefined)
+                      : await api.api.projects[':id'].execute[':functionId'].records
+                          .$get({
+                            param: { id, functionId: fn.id },
+                            query: {
+                              ...query,
+                              offset: String(query.offset),
+                              more: 'true',
+                              readAll: 'true',
+                            },
+                          })
+                          .then(readResponse);
+                    setPage(next);
+                    setOffset(next.offset);
+                  } catch (error) {
+                    setError(errorMessage(error));
+                  }
+                }}
+              >
+                全件を読む
+              </button>
+            )}
+            {page.hasMore && !declinedMore && (
+              <button
+                ref={moreButton}
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={async () => {
+                  const more =
+                    page.pagedRead || window.confirm('続きを読む（現在の行を保持）しますか？');
                   if (!more) {
                     setDeclinedMore(true);
                     if (!loadPage) return;
@@ -720,8 +795,9 @@ export function FunctionPrompt({
                       setSelectedRows([
                         { key: next.records[0]!.key, revision: next.records[0]!.revision },
                       ]);
+                    if (next.pagedRead) setOffset(next.offset);
                     setPage(
-                      loadPage
+                      loadPage || next.pagedRead
                         ? next
                         : more
                           ? {
@@ -742,6 +818,7 @@ export function FunctionPrompt({
             )}
             <div className="pagination">
               <span>
+                {page.pagedRead && page.hasMore ? '元データ候補 ' : ''}
                 {page.total}件中 {page.total ? page.offset + 1 : 0}–
                 {page.offset + page.records.length}件
               </span>
@@ -756,8 +833,20 @@ export function FunctionPrompt({
               <button
                 type="button"
                 className="button secondary small"
-                disabled={page.hasMore !== undefined || offset + page.limit >= page.total}
-                onClick={() => setOffset(offset + page.limit)}
+                disabled={
+                  page.pagedRead
+                    ? !page.hasMore && offset + page.limit >= (page.loadedCount ?? 0)
+                    : page.hasMore !== undefined || offset + page.limit >= page.total
+                }
+                onClick={() => {
+                  if (
+                    page.pagedRead &&
+                    page.hasMore &&
+                    offset + page.limit >= (page.loadedCount ?? 0)
+                  )
+                    moreButton.current?.click();
+                  else setOffset(offset + page.limit);
+                }}
               >
                 次へ
               </button>

@@ -24,7 +24,12 @@ import { writeApplicationRecord } from './application-runtime';
 import { migrateLegacyNumbering } from './numbering-migration';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import { ensureNumberingJournal, recoverNumbering } from './numbering-journal';
+import {
+  beginNumberingPreview,
+  ensureNumberingJournal,
+  recoverNumbering,
+} from './numbering-journal';
+import { persistentDataChange } from './connection-persistence';
 
 function setup(
   prefix = 'Sequence',
@@ -58,6 +63,87 @@ function setup(
   return { ...model, store, id, path, db, physical, rows };
 }
 
+test('preview mirrors and pure rollback never claim an independent durable data change', () => {
+  const f = setup('PreviewPersistence');
+  try {
+    const before = persistentDataChange(f.db);
+    f.db.exec('BEGIN IMMEDIATE');
+    const endPreview = beginNumberingPreview(f.db);
+    try {
+      setNextNumber(f.db, f.document, 'PLAIN', 42);
+      expect(
+        (f.rows().find((row) => row.IDNUMBER === 'PLAIN') as Record<string, unknown>).NRCURRENT,
+      ).toBe(42);
+      expect(persistentDataChange(f.db)).toBe(before);
+    } finally {
+      endPreview();
+    }
+    endTransaction(f.db, false);
+    expect(persistentDataChange(f.db)).toBe(before);
+    expect(
+      (f.rows().find((row) => row.IDNUMBER === 'PLAIN') as Record<string, unknown>).NRCURRENT,
+    ).toBe(9);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('a committed reservation is reported even when its first main-DB mirror fails; recovery is durable too', () => {
+  const f = setup('FailedMirrorPersistence');
+  const prepare = f.db.prepare;
+  let fail = true;
+  const spy = vi.spyOn(f.db, 'prepare').mockImplementation((sql) => {
+    if (fail && sql.startsWith('INSERT INTO xtea_app_versions')) {
+      fail = false;
+      throw Error('mirror probe');
+    }
+    return prepare.call(f.db, sql);
+  });
+  try {
+    f.db.exec('BEGIN IMMEDIATE');
+    expect(() => setNextNumber(f.db, f.document, 'PLAIN', 42)).toThrow('mirror probe');
+    const journalCommit = persistentDataChange(f.db);
+    expect(journalCommit).toBeDefined();
+    endTransaction(f.db, false);
+    expect(persistentDataChange(f.db)).toBeDefined();
+    expect(persistentDataChange(f.db)).not.toBe(journalCommit);
+    expect(
+      (f.rows().find((row) => row.IDNUMBER === 'PLAIN') as Record<string, unknown>).NRCURRENT,
+    ).toBe(42);
+    const recovered = persistentDataChange(f.db);
+    recoverNumbering(f.db);
+    expect(persistentDataChange(f.db)).toBe(recovered);
+  } finally {
+    spy.mockRestore();
+    f.db.close();
+  }
+});
+
+test('a fresh connection reports independently committed recovery but not an empty recovery', () => {
+  const f = setup('FreshRecoveryPersistence');
+  let observer: DatabaseSync | undefined;
+  try {
+    f.db.exec('BEGIN IMMEDIATE');
+    setNextNumber(f.db, f.document, 'PLAIN', 42);
+    // Simulate process rollback before the normal helper can recover the journal.
+    f.db.exec('ROLLBACK');
+    observer = new DatabaseSync(f.path);
+    expect(persistentDataChange(observer)).toBeUndefined();
+    recoverNumbering(observer);
+    const recovered = persistentDataChange(observer);
+    expect(recovered).toBeDefined();
+    expect(
+      (f.rows().find((row) => row.IDNUMBER === 'PLAIN') as Record<string, unknown>).NRCURRENT,
+    ).toBe(42);
+    expect(observer.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(1);
+    recoverNumbering(observer);
+    expect(persistentDataChange(observer)).toBe(recovered);
+  } finally {
+    observer?.close();
+    f.db.close();
+  }
+});
+
 test('independent numbering journal does not commit when its trusted connection guard is revoked', () => {
   for (const failureAt of [1, 2]) {
     const f = setup('GuardedNumbers');
@@ -65,6 +151,7 @@ test('independent numbering journal does not commit when its trusted connection 
     try {
       const count = () => journal.prepare('SELECT COUNT(*) AS n FROM events').get()!.n;
       const before = count();
+      const persistentBefore = persistentDataChange(f.db);
       let calls = 0;
       bindTransactionGuard(f.db, () => {
         if (++calls === failureAt) throw Error('revoked');
@@ -72,6 +159,7 @@ test('independent numbering journal does not commit when its trusted connection 
       f.db.exec('BEGIN IMMEDIATE');
       expect(() => getNextNumber(f.db, f.document, 'PLAIN')).toThrow('revoked');
       expect(count()).toBe(before);
+      expect(persistentDataChange(f.db)).toBe(persistentBefore);
       expect(
         (f.rows().find((row) => row.IDNUMBER === 'PLAIN') as Record<string, unknown>).NRCURRENT,
       ).toBe(9);

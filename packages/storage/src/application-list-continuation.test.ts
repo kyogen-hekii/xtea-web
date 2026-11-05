@@ -120,11 +120,11 @@ test('1001 source rows continue without XF310 batch ceiling; zero reads them all
   );
   f.selection.attributes.InitialReadCount = '0';
   persist();
-  const all = store.applicationList(id, f.selection.id, {}, 'owner');
+  const all = store.applicationList(id, f.selection.id, { readAll: true }, 'owner');
   expect(all.readCount).toBe(1001);
   expect(all.records).toHaveLength(50); // Full read, paged presentation.
   expect(all.total).toBe(1001);
-  expect(all.hasMore).toBeUndefined();
+  expect(all.hasMore).toBe(false);
   expect(
     store.applicationList(id, f.selection.id, { offset: 1000 }, 'owner').records[0]!.key.ID,
   ).toBe('1001');
@@ -153,12 +153,20 @@ test('direct zero-count pages a full read without repeating its rules until expl
   );
   const refresh = randomUUID();
   const first = store.applicationList(id, f.observer.id, { refresh }, 'owner');
-  expect(first.readCount).toBe(52);
+  expect(first.readCount).toBe(50);
   expect(first.records).toHaveLength(50);
-  const second = store.applicationList(id, f.observer.id, { refresh, offset: 50 }, 'owner');
+  const second = store.applicationList(
+    id,
+    f.observer.id,
+    { refresh, offset: 50, more: true },
+    'owner',
+  );
   expect(second.records.map((record) => record.key.ID)).toEqual(['51', '52']);
   expect(store.activeApplication(id, 'owner').session.attributes.ReadTimes).toBe('1');
-  expect(store.applicationList(id, f.observer.id, { refresh }, 'owner')).toEqual(first);
+  expect(store.applicationList(id, f.observer.id, { refresh }, 'owner').records).toEqual(
+    first.records,
+  );
+  expect(first.readCount).toBe(50); // an earlier response remains immutable
   store.applicationList(id, f.observer.id, { refresh: randomUUID() }, 'owner');
   expect(store.activeApplication(id, 'owner').session.attributes.ReadTimes).toBe('2');
 });

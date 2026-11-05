@@ -13,6 +13,7 @@ import {
   fsyncSync,
 } from 'node:fs';
 import { recoverNumbering } from './numbering-journal';
+import { bindKnownPersistentDataScopes } from './connection-persistence';
 import {
   callSQLiteHelper,
   retainSQLitePending,
@@ -24,9 +25,15 @@ export { retainSQLitePending, sweepRetainedSQLitePending } from './sqlite-helper
 export { SQLiteHelperExitUnconfirmed } from './sqlite-helper';
 export { bindTransactionGuard } from './connection-authorization';
 
-export function openDatabase(path: string, readOnly = false): DatabaseSync {
+export function openDatabase(
+  path: string,
+  readOnly = false,
+  initialize?: (db: DatabaseSync) => void,
+): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly, timeout: 5000, enableForeignKeyConstraints: true });
   try {
+    bindKnownPersistentDataScopes(db, path);
+    initialize?.(db);
     db.exec('PRAGMA foreign_keys = ON');
     recoverNumbering(db, readOnly);
   } catch (error) {
@@ -132,8 +139,12 @@ export function closeDatabase(db: DatabaseSync) {
 }
 
 /** The callback must finish synchronously; no I/O awaits inside a transaction. */
-export function transaction<T>(db: DatabaseSync, operation: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+export function transaction<T>(
+  db: DatabaseSync,
+  operation: () => T,
+  mode: 'IMMEDIATE' | 'DEFERRED' = 'IMMEDIATE',
+): T {
+  db.exec('BEGIN ' + mode);
   try {
     const result = operation();
     if (result instanceof Promise) throw new Error('Transaction callbacks must be synchronous.');

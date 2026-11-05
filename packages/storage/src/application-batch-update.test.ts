@@ -8,6 +8,7 @@ import {
   type BatchDialog,
   type ExecutionReply,
   type ExecutionState,
+  executeQuerySchema,
   newField,
   newFunction,
   newTable,
@@ -792,8 +793,12 @@ test('251 retained targets are one UPDATE set, including untouched/off-page rows
     action: 'batchQuery',
     query: { offset: 0, search: '', direction: 'asc' },
   });
+  s = await f.reply(s, {
+    action: 'batchQuery',
+    query: executeQuerySchema.parse({ ...f.dialog(s).query, readAll: true }),
+  });
   const page = f.dialog(s).page!;
-  // The full retained read list is offered; main visible pages do not constrain this set.
+  // The explicitly completed retained read list is offered; main visible pages do not constrain this set.
   const all = [...page.records];
   for (let offset = 50; offset < 251; offset += 50) {
     s = await f.reply(s, { action: 'batchQuery', query: { offset, search: '', direction: 'asc' } });

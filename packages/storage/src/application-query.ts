@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { ListReadSnapshot } from './application-list-read-snapshot';
 import { z } from 'zod';
 import {
   fieldOptionDefinition,
@@ -39,6 +40,7 @@ import { compileFixedWhere } from './application-fixed-where';
 import { normalizeFieldValue } from './application-record-values';
 import { filterPromptLists, promptListValue } from './application-prompt-list';
 
+export type { ListReadSnapshot } from './application-list-read-snapshot';
 export type RuntimeQuery = {
   search?: string;
   offset?: number;
@@ -48,6 +50,11 @@ export type RuntimeQuery = {
   filters?: string;
   parameters?: string;
   more?: boolean;
+  readAll?: boolean | 'true' | 'false';
+  /** Server-owned D13 policy; never accepted directly from HTTP. */
+  pagedRead?: boolean;
+  /** Private retained-owner cursor; never accepted from HTTP or returned in a page. */
+  readSnapshot?: ListReadSnapshot;
   /** Explicit user refresh nonce; repeating the same nonce is an idempotent replay. */
   refresh?: string;
   remember?: boolean | 'true' | 'false';

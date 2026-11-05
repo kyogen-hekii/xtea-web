@@ -8,14 +8,22 @@ import {
   type ExecutionReply,
   type ExecuteQuery,
   executeQuerySchema,
+  excelOutputSchema,
   newField,
   validateApplication,
 } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { readXlsxStrings } from '../../../tests/fixtures/read-xlsx';
 import { headerReadCountFixture } from '../../../tests/fixtures/header-read-count';
 import { headerRule } from '../../../tests/fixtures/header-execution';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
+import { listSnapshotRetention } from './application-list-read-snapshot';
 
 function setup(change?: (m: ReturnType<typeof headerReadCountFixture>) => void, rows = 3) {
   const m = headerReadCountFixture('Read' + randomUUID().replaceAll('-', ''));
@@ -118,7 +126,7 @@ test('changed count and exact EOF still offer; restart clears rows but deliberat
   expect((await f.reply(state, { cancel: true })).result).toMatchObject({ READS: 5, SUMMARIES: 1 });
 });
 
-test('zero/empty reads all; full evaluated lists beyond 1000 page and sort retained rows without repeating rules', async () => {
+test('D13 zero starts with a page; explicit read-all retains evaluated lists beyond 1000 and sorts without replay', async () => {
   const f = setup((m) => {
     m.header.details[0]!.attributes.InitialReadCount = '0';
     m.rows.fields.push({ ...newField('V', 'Computed'), virtual: true });
@@ -138,7 +146,23 @@ test('zero/empty reads all; full evaluated lists beyond 1000 page and sort retai
     );
   }, 1002);
   let state = await f.start();
-  expect(header(state).page).toMatchObject({ total: 1002, readCount: 1002, limit: 50 });
+  expect(header(state).page).toMatchObject({
+    total: 1002,
+    readCount: 50,
+    limit: 50,
+    hasMore: true,
+    loadedCount: 50,
+  });
+  state = await f.reply(state, {
+    action: 'headerQuery',
+    query: { offset: 50, more: true, readAll: true },
+  });
+  expect(header(state).page).toMatchObject({
+    total: 1002,
+    readCount: 1002,
+    limit: 50,
+    hasMore: false,
+  });
   state = await f.reply(state, { action: 'headerQuery', query: { offset: 50 } });
   expect(header(state).page?.records[0]!.key.SEQ).toBe('51');
   state = await f.reply(state, { action: 'headerQuery', query: { offset: 0 } });
@@ -151,6 +175,220 @@ test('zero/empty reads all; full evaluated lists beyond 1000 page and sort retai
     READS: 1002,
     SUMMARIES: 1,
   });
+});
+
+for (const imported of [false, true])
+  test(`D13 header ${imported ? 'imported' : 'authored'} pages in one tab owner, preserves checks and runs AS once on complete read`, async () => {
+    const f = setup((m) => {
+      m.header.details[0]!.attributes.InitialReadCount = '0';
+      m.header.details[0]!.attributes.DetailFunction = '';
+      m.header.details[0]!.buttons.push({
+        action: 'OUTPUT',
+        caption: 'Excel',
+        number: '8',
+        position: 6,
+      });
+      m.header.scripts.find((s) => s.phase === 'AS()')!.text +=
+        `\n${m.table.id}_TITLE.setValue('summary '+instance.getVariant('reads'));`;
+      m.header.details[0]!.buttons.push({
+        action: 'RETURN_ROWS',
+        caption: '返信',
+        number: '6',
+        position: 5,
+      });
+      if (imported) {
+        const { bundle, sources } = importLegacyFiles({
+          name: 'Paged header',
+          files: [
+            {
+              name: 'header.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(m.document)).toString('base64'),
+            },
+          ],
+        });
+        const importedDocument = applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+        ).documents[0]!;
+        Object.assign(m.document, importedDocument);
+      }
+    }, 123);
+    let state = await f.start();
+    const first = header(state).page!;
+    expect(header(state).header.values[f.table.id + '.TITLE']).toBe('Parent');
+    expect(first).toMatchObject({ readCount: 50, loadedCount: 50, hasMore: true, pagedRead: true });
+    expect(first.records).toHaveLength(50);
+    const firstRow = first.records[0]!;
+    state = await f.reply(state, {
+      action: 'headerCheck',
+      selection: { key: firstRow.key, revision: firstRow.revision },
+    });
+    state = await f.reply(state, { action: 'headerQuery', query: { offset: 50, more: true } });
+    expect(header(state).page).toMatchObject({
+      offset: 50,
+      readCount: 100,
+      loadedCount: 100,
+      hasMore: true,
+    });
+    expect(header(state).checkedKeys).toHaveLength(1);
+    expect(header(state).header.values[f.table.id + '.TITLE']).toBe('Parent');
+    state = await f.reply(state, { action: 'headerQuery', query: { offset: 0 } });
+    expect(header(state).page?.records).toEqual(first.records);
+    state = await f.reply(state, {
+      action: 'headerQuery',
+      query: { readAll: true },
+    });
+    expect(header(state).page).toMatchObject({
+      offset: 0,
+      readCount: 123,
+      loadedCount: 123,
+      total: 123,
+      hasMore: false,
+    });
+    expect(header(state).header.values[f.table.id + '.TITLE']).toBe('summary 123');
+    const workbook = f.store.outputExecutionExcel(
+      f.id,
+      state.id,
+      excelOutputSchema.parse({
+        stepId: state.pending!.stepId,
+        source: header(state).buttons.find((b) => b.action === 'OUTPUT')!.id,
+        values: {},
+      }),
+      'owner',
+    );
+    expect(
+      Object.values(readXlsxStrings(workbook.bytes)).some((value) => value.endsWith('row 123')),
+    ).toBe(true);
+    expect((await f.reply(state, { cancel: true })).result).toMatchObject({
+      READS: 123,
+      SUMMARIES: 1,
+    });
+  });
+
+for (const action of ['ADD', 'HEADER'] as const)
+  test(`RV-03 ${action} relists after the second D13 page with a clean source cursor`, async () => {
+    const f = setup((m) => {
+      m.header.details[0]!.attributes.InitialReadCount = '0';
+      m.header.attributes.HeaderFunction = m.child.id;
+      m.child.scripts = [
+        headerRule(
+          `instance.returnMap.put('RETURN_CODE','${action === 'ADD' ? '10' : '20'}');`,
+          'execute',
+        ),
+      ];
+    }, 123);
+    let state = await f.start();
+    state = await f.reply(state, { action: 'headerQuery', query: { more: true, offset: 50 } });
+    expect(header(state).page).toMatchObject({ loadedCount: 100, offset: 50 });
+    state = await f.reply(state, { action: 'headerButton', source: action === 'ADD' ? '1' : '0' });
+    expect(state.status, state.error).toBe('waiting');
+    expect(header(state).page).toMatchObject({
+      readCount: 50,
+      loadedCount: 50,
+      offset: 0,
+      hasMore: true,
+    });
+    expect(header(state).query).toMatchObject({ offset: 0 });
+    expect(header(state).query.more).toBeUndefined();
+    expect(header(state).query.readAll).toBeUndefined();
+    state = await f.reply(state, {
+      action: 'headerQuery',
+      query: { ...header(state).query, readAll: true },
+    });
+    expect((await f.reply(state, { cancel: true })).result).toMatchObject({
+      READS: 223,
+      // HEADER-20 also completes the fixture's other (empty, readable) tab.
+      SUMMARIES: action === 'HEADER' ? 2 : 1,
+    });
+  });
+
+for (const all of [false, true])
+  test(`RV-02 XF300 keeps source positions after deletion during ${all ? 'read-all' : 'continuation'}`, async () => {
+    const f = setup((m) => {
+      m.header.details[0]!.attributes.InitialReadCount = '0';
+      m.header.details[0]!.scripts.push(
+        headerRule(
+          `if(Number(${m.rows.id}_SEQ.value)===75){var op=instance.createTableOperator('DELETE','${m.rows.id}');op.addKeyValue('YEAR',2026);op.addKeyValue('OWNER','A');op.addKeyValue('SEQ',1);op.execute();}`,
+          'AR',
+          'AR()',
+        ),
+      );
+    }, 101);
+    let state = await f.start();
+    while (header(state).page!.hasMore)
+      state = await f.reply(state, {
+        action: 'headerQuery',
+        query: all ? { readAll: true } : { more: true, offset: header(state).page!.readCount },
+      });
+    expect(header(state).page).toMatchObject({
+      readCount: 101,
+      loadedCount: 101,
+      missingCount: 0,
+      hasMore: false,
+    });
+    expect((await f.reply(state, { cancel: true })).result).toMatchObject({
+      READS: 101,
+      SUMMARIES: 1,
+    });
+  });
+
+for (const all of [false, true])
+  test(`RV-02 XF300 undone delete/reinsert reports a missing key without repeating a source row (${all ? 'all' : 'more'})`, async () => {
+    const f = setup((m) => {
+      m.header.details[0]!.attributes.InitialReadCount = '0';
+      m.header.details[0]!.scripts.push(
+        headerRule(
+          `if(Number(${m.rows.id}_SEQ.value)===1){var d=instance.createTableOperator('DELETE','${m.rows.id}');d.addKeyValue('YEAR',2026);d.addKeyValue('OWNER','A');d.addKeyValue('SEQ',40);d.execute();}if(Number(${m.rows.id}_SEQ.value)===50){var i=instance.createTableOperator('INSERT','${m.rows.id}');i.addValue('YEAR',2026);i.addValue('OWNER','A');i.addValue('SEQ',40);i.addValue('LABEL','reinserted');i.addValue('COST','40');i.execute();}`,
+          'AR',
+          'AR()',
+        ),
+      );
+    }, 101);
+    let state = await f.start();
+    expect(header(state).page).toMatchObject({
+      readCount: 51,
+      loadedCount: 50,
+      missingCount: 1,
+      hasMore: true,
+    });
+    while (header(state).page!.hasMore)
+      state = await f.reply(state, {
+        action: 'headerQuery',
+        query: all ? { readAll: true } : { more: true, offset: header(state).page!.readCount },
+      });
+    expect(header(state).page).toMatchObject({
+      readCount: 101,
+      loadedCount: 100,
+      missingCount: 1,
+      hasMore: false,
+    });
+    expect((await f.reply(state, { cancel: true })).result).toMatchObject({
+      READS: 100,
+      SUMMARIES: 1,
+    });
+  });
+
+test('RV-06 XF300 tab re-search replaces its key reservation and frame close releases it', async () => {
+  const before = listSnapshotRetention(),
+    f = setup((m) => {
+      m.header.details[0]!.attributes.InitialReadCount = '0';
+    }, 123);
+  try {
+    let s = await f.start();
+    expect(header(s).page!.loadedCount).toBe(50);
+    const held = listSnapshotRetention();
+    expect(held.keys - before.keys).toBe(123);
+    s = await f.reply(s, {
+      action: 'headerQuery',
+      query: { offset: 0, refresh: randomUUID() },
+    });
+    expect(listSnapshotRetention()).toEqual(held);
+    s = await f.reply(s, { cancel: true });
+    expect(s.status, s.error).toBe('completed');
+    expect(listSnapshotRetention()).toEqual(before);
+  } finally {
+    await f.store.closeExecutions();
+  }
 });
 
 test('per-tab count, composite parent conditions and unrelated schema retain their pages and query', async () => {
@@ -559,7 +797,10 @@ test('RV-05 RETURN_ROWS resolves all server-owned checks across pages, rejects f
     action: 'headerCheck',
     selection: { key: first.key, revision: first.revision },
   });
-  state = await f.reply(state, { action: 'headerQuery', query: { filters: '{}', offset: 50 } });
+  state = await f.reply(state, {
+    action: 'headerQuery',
+    query: { filters: '{}', offset: 50, more: true },
+  });
   const last = header(state).page!.records[1]!;
   state = await f.reply(state, {
     action: 'headerCheck',

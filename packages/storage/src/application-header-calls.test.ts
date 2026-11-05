@@ -329,7 +329,8 @@ test('all twenty tabs use their own link, row call, checks and RETURN_ROWS maps;
   expect(dialog(s).checkedKeys).toHaveLength(1);
   s = await checks.reply(s, {
     action: 'headerQuery',
-    query: { search: '', offset: 0, direction: 'asc' },
+    // Fresh LIST action, not an identity-free cached-page redraw.
+    query: { search: '', offset: 0, direction: 'asc', refresh: randomUUID() },
   });
   expect(dialog(s).checkedKeys).toEqual([]);
   const done = await checks.reply(s, { cancel: true });

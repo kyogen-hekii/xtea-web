@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue, StatementSync } from 'node:sqlite';
 import {
   primaryKey,
+  DEFAULT_LIST_PAGE_SIZE,
   unpadChar,
   referenceProblems,
   referenceFetchedFields,
@@ -115,6 +116,7 @@ import { ruleReferencePhases } from '@xtea/model';
 import { StorageError } from './errors';
 import { closeDatabase, transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
+import { ListReadSnapshot } from './application-list-read-snapshot';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
 import { compileReferencePredicate } from './application-reference-predicate';
@@ -1131,9 +1133,12 @@ export function orderApplicationRows(
   functionId: string,
   query: RuntimeQuery,
   records: AppRecord[],
+  preservePhysicalOrder = false,
 ): AppRecord[] {
   const { document, fn, table } = context(db, functionId);
-  const ordering = compileQuery(db, document, table, fn, query).retainedOrder;
+  const compiled = compileQuery(db, document, table, fn, query);
+  if (preservePhysicalOrder && !compiled.evaluated) return records;
+  const ordering = compiled.retainedOrder;
   return selectEvaluated(records, ordering, 0, -1).records;
 }
 function listingReadCount(fn: ModelFunction) {
@@ -1190,6 +1195,7 @@ function* listRecordSteps(
 ): RuleSteps<AppPage> {
   if (
     !preview &&
+    !(query.pagedRead && query.more === true) &&
     ['XF100', 'XF110'].includes(fn.type) &&
     [...table.scripts, ...fn.scripts].some(
       (script) => hasRuleEvent(script, 'BR') && script.attributes.ReadScope === 'QUERY',
@@ -1210,12 +1216,31 @@ function* listRecordSteps(
     filterPromptLists,
     evaluated,
   } = compileQuery(db, document, table, fn, query, condition, !!nativeHeaderRead);
-  const total = Number(
-    db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
-  );
+  const pagedRead = query.pagedRead === true && !preview;
+  const snapshot = pagedRead ? query.readSnapshot : undefined;
+  if (pagedRead && !snapshot) fail('一覧の保持状態がありません。再検索してください。');
+  const keyFields = primaryKey(table);
+  if (snapshot && !query.more) {
+    // XFTableOperator materializes one SELECT before next() runs any row rules.
+    // D13 freezes that query's key membership/order, not a live OFFSET scan.
+    snapshot.capture(db, physical, where, params, ordering, keyFields);
+  }
+  const source = snapshot?.state;
+  if (snapshot && (!source || Number(query.offset ?? 0) !== source.position))
+    throw new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+  const startPosition = source?.position ?? 0;
+  const total = source
+    ? source.keys.length
+    : Number(db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n);
   if (!nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type) && limit === 1000 && total > limit)
     fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
-  const block = ['XF100', 'XF110'].includes(fn.type) && listingReadCount(fn) > 0;
+  if (pagedRead) limit = DEFAULT_LIST_PAGE_SIZE;
+  const block = pagedRead || (['XF100', 'XF110'].includes(fn.type) && listingReadCount(fn) > 0);
+  const pageComplete = () =>
+    pagedRead &&
+    query.readAll !== true &&
+    query.readAll !== 'true' &&
+    records.length >= DEFAULT_LIST_PAGE_SIZE;
   // Read-only offers keep detached row-keyed host state, not heavy guest indexes.
   // XF310 grid rows and the live XF300 tab retain CHECK/summary/reload bindings.
   // Add-row candidates are reread into new BC/edit scopes, never edited in place.
@@ -1267,14 +1292,40 @@ function* listRecordSteps(
   const deadline = Date.now() + 10_000;
   // A bounded XF100 block counts primary-source rows, including those rejected after AR.
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
-  const sourceRows = statement.iterate(
-    ...params,
-    evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type) ? 1000 : limit,
-    (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)) ||
-      (['XF100', 'XF110'].includes(fn.type) && !block)
-      ? 0
-      : (query.offset ?? 0),
-  );
+  function* snapshotRows() {
+    if (!source) return;
+    // Do not reapply mutable WHERE/order expressions. Membership and position
+    // were fixed by the initial SELECT; only the row's current values are live.
+    const row = db.prepare(
+      'SELECT ' +
+        runtimeReadProjection(db, document, table) +
+        ' FROM ' +
+        physical +
+        ' WHERE ' +
+        keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
+    );
+    row.setReadBigInts(true);
+    while (source.position < source.keys.length) {
+      const key = source.keys[source.position++]!;
+      const found = row.get(...key);
+      if (found) yield found;
+      else source.missing++;
+    }
+  }
+  const sourceRows = source
+    ? snapshotRows()
+    : statement.iterate(
+        ...params,
+        pagedRead
+          ? -1
+          : evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)
+            ? 1000
+            : limit,
+        (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)) ||
+          (['XF100', 'XF110'].includes(fn.type) && !block)
+          ? 0
+          : (query.offset ?? 0),
+      );
   let readCount = 0;
   let lastReadRecord: AppRecord | undefined;
   // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
@@ -1302,6 +1353,7 @@ function* listRecordSteps(
         ),
       };
       records.push(lastReadRecord);
+      if (pageComplete()) break;
       continue;
     }
     // Native lists dispatch BR once per source row, never for a zero-row query.
@@ -1432,7 +1484,9 @@ function* listRecordSteps(
     lastReadRecord = readRecord;
     if (selected) records.push(readRecord);
     if (transientReadScope) rules.releaseListReadScope(readScope, selected, displayValues);
+    if (pageComplete()) break;
   }
+  if (source) readCount = source.position - startPosition;
   if (plainTailInput && lastReadRecord) {
     // No per-row observer exists in this plan. Still leave the exact last active
     // guest column binding for subsequent host/API work, including refreshes.
@@ -1447,11 +1501,19 @@ function* listRecordSteps(
   // XF310 header AS keeps the cursor's final row, not the filtered/display tail.
   readCompleted?.(lastReadRecord);
   const choices = screenChoices(db, document, table, fn);
-  const continuation = nativeHeaderRead
-    ? { readCount }
-    : ['XF100', 'XF110'].includes(fn.type)
-      ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
-      : {};
+  const continuation = pagedRead
+    ? {
+        readCount,
+        hasMore: source!.position < total,
+        pagedRead: true,
+        loadedCount: records.length,
+        missingCount: source!.missing,
+      }
+    : nativeHeaderRead
+      ? { readCount }
+      : ['XF100', 'XF110'].includes(fn.type)
+        ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
+        : {};
   // Predicates already ran in source order before each REFLECT. Only ordering
   // remains here: filtering again would compare against the final reflected values.
   // XF300 appends source-order snapshots while reading; it sorts only after header AS.
@@ -1489,7 +1551,7 @@ function* listRecordSteps(
         records,
         evaluatedOrder,
         nativeHeaderRead || ['XF100', 'XF110'].includes(fn.type) ? 0 : (query.offset ?? 0),
-        limit,
+        pagedRead ? -1 : limit,
       ),
       ...(block ? { total } : {}),
       offset: query.offset ?? 0,
@@ -2832,6 +2894,7 @@ export class HeaderInvocation {
   private pages = new Map<string, AppPage>();
   /** Paging is presentation of a completed native listing, never a second read. */
   private allPages = new Map<string, AppPage>();
+  private readSnapshots = new Map<string, ListReadSnapshot>();
   /** XF300 owns one column binding set per tab, not one cell set per fetched row. */
   private detailScopes = new Map<string, RecordValues>();
   /** Checkbox marks per tab, like the original per-tab row models. */
@@ -2868,6 +2931,12 @@ export class HeaderInvocation {
     this.key = supplied.key;
     this.initialKeys = supplied;
     this.rules = new RuleExecution(db, document, fn.id, parameters, transfer);
+  }
+
+  close() {
+    for (const snapshot of this.readSnapshots.values()) snapshot.clear();
+    this.readSnapshots.clear();
+    this.rules.close();
   }
 
   private async readHeader() {
@@ -2986,12 +3055,18 @@ export class HeaderInvocation {
   /** List one tab with its stored search values, without moving the frame's active tab.
    * Internal native flows may require this after a reread disabled the selected tab. */
   private async listTab(id: string) {
-    // Internal rerequeries are new native listings, even if the retained query matches.
+    // Internal rerequeries are new native listings, not a stored continuation.
     this.allPages.delete(id);
     const active = this.tab;
     this.tab = id;
     try {
-      await this.queryCurrentTab(this.queries.get(id) ?? {});
+      await this.queryCurrentTab({
+        ...this.queries.get(id),
+        offset: 0,
+        more: undefined,
+        readAll: undefined,
+        refresh: randomUUID(),
+      });
     } finally {
       this.tab = active;
     }
@@ -3001,6 +3076,8 @@ export class HeaderInvocation {
   private clearTab(id: string) {
     this.pages.delete(id);
     this.allPages.delete(id);
+    this.readSnapshots.get(id)?.clear();
+    this.readSnapshots.delete(id);
     this.checked.delete(id);
   }
 
@@ -3391,6 +3468,8 @@ export class HeaderInvocation {
   private async queryCurrentTab(query: ExecuteQuery): Promise<AppPage> {
     query = {
       ...query,
+      // Omitted identity is an existing owner/page request, not an implicit search.
+      refresh: query.refresh ?? this.queries.get(this.tab)?.refresh,
       search: query.search ?? '',
       offset: Number(query.offset ?? 0),
       direction: query.direction ?? 'asc',
@@ -3405,8 +3484,51 @@ export class HeaderInvocation {
     const { document, fn, headerTable, table, detail } = this.detailCtx();
     const previous = this.queries.get(this.tab);
     const all = this.allPages.get(this.tab);
+    const pagedRead = headerInitialReadCount(detail) === 0;
+    let continuation = pagedRead && (query.more === true || query.more === 'true');
+    const sameQuery = (a: ExecuteQuery | undefined, b: ExecuteQuery) =>
+      !!a &&
+      isDeepStrictEqual(
+        { ...a, offset: 0, more: undefined, readAll: undefined },
+        { ...b, offset: 0, more: undefined, readAll: undefined },
+      );
+    if (
+      pagedRead &&
+      all?.hasMore &&
+      sameQuery(previous, query) &&
+      (query.readAll === true || query.readAll === 'true')
+    ) {
+      query = { ...query, more: true, offset: all.readCount };
+      continuation = true;
+    }
+    if (
+      continuation &&
+      (!all?.hasMore || !sameQuery(previous, query) || Number(query.offset) !== all.readCount)
+    )
+      fail('続きの読取位置が変わりました。再検索してください。');
+    if (
+      pagedRead &&
+      all &&
+      !continuation &&
+      sameQuery(previous, query) &&
+      !(all.hasMore && (query.readAll === true || query.readAll === 'true'))
+    ) {
+      const offset = Number(query.offset ?? 0);
+      if (all.hasMore && offset >= all.records.length)
+        fail('未読のページです。次のページまたは全件読取を選んでください。');
+      const page = {
+        ...all,
+        records: all.records.slice(offset, offset + DEFAULT_LIST_PAGE_SIZE),
+        offset,
+        limit: DEFAULT_LIST_PAGE_SIZE,
+      };
+      this.queries.set(this.tab, { ...query });
+      this.pages.set(this.tab, page);
+      return page;
+    }
     if (
       all &&
+      !all.hasMore &&
       previous &&
       (previous.sort !== query.sort || previous.direction !== query.direction) &&
       (previous.search ?? '') === (query.search ?? '') &&
@@ -3429,11 +3551,7 @@ export class HeaderInvocation {
       this.pages.set(this.tab, page);
       return page;
     }
-    if (
-      all &&
-      Number(query.offset ?? 0) > 0 &&
-      isDeepStrictEqual({ ...previous, offset: 0 }, { ...query, offset: 0 })
-    ) {
+    if (all && !continuation && Number(query.offset ?? 0) > 0 && sameQuery(previous, query)) {
       const offset = Number(query.offset ?? 0);
       const page = { ...all, offset, limit: 50, records: all.records.slice(offset, offset + 50) };
       this.queries.set(this.tab, { ...query });
@@ -3441,11 +3559,7 @@ export class HeaderInvocation {
       return page;
     }
     // Moving back to the first display page is also a redraw, not a native reread.
-    if (
-      all &&
-      Number(previous?.offset ?? 0) > 0 &&
-      isDeepStrictEqual({ ...previous, offset: 0 }, { ...query, offset: 0 })
-    ) {
+    if (all && !continuation && Number(previous?.offset ?? 0) > 0 && sameQuery(previous, query)) {
       const page = { ...all, offset: 0, limit: 50, records: all.records.slice(0, 50) };
       this.queries.set(this.tab, { ...query });
       this.pages.set(this.tab, page);
@@ -3454,7 +3568,7 @@ export class HeaderInvocation {
     this.rules.setDynamicTab(this.tab);
     const scoped = detailFunction(fn, detail);
     const prequeryBr = detailPrequeryBr(table, scoped, detail);
-    if (prequeryBr)
+    if (prequeryBr && !continuation)
       await this.rules.evaluateAsync(
         table,
         scoped,
@@ -3490,16 +3604,22 @@ export class HeaderInvocation {
     // XF300:1543–1719: SQL limits source rows; only rows passing the primary
     // AR/BR() selection advance blockRows. A short/rejected block finishes without
     // another offer. Exact full blocks offer even at EOF (no speculative read).
-    let countUnit = headerInitialReadCount(detail);
-    let fromRow = 0;
-    let records: AppRecord[] = [];
+    let countUnit = pagedRead ? DEFAULT_LIST_PAGE_SIZE : headerInitialReadCount(detail);
+    let fromRow = continuation ? all!.readCount! : 0;
+    let records: AppRecord[] = continuation ? [...all!.records] : [];
     let page!: AppPage;
     const condition = detailCondition(headerTable, table, detail, this.header.values);
+    if (!continuation) {
+      this.readSnapshots.get(this.tab)?.clear();
+      this.readSnapshots.set(this.tab, new ListReadSnapshot());
+    }
     const readQuery = {
       ...query,
+      readSnapshot: this.readSnapshots.get(this.tab),
       more: query.more === true || query.more === 'true',
       offset: 0,
       parameters: JSON.stringify(filters),
+      pagedRead,
     };
     const scope = this.detailScopes.get(this.tab) ?? {};
     this.detailScopes.set(this.tab, scope);
@@ -3535,7 +3655,7 @@ export class HeaderInvocation {
         limit: records.length,
         readCount: fromRow + (block.readCount ?? 0),
       };
-      if (!countUnit || primaryAccepted !== countUnit) break;
+      if (pagedRead || !countUnit || primaryAccepted !== countUnit) break;
       if (!this.checkRead) fail('InitialReadCountの対話には共通実行を使用してください。');
       const reply = await this.checkRead({
         kind: 'headerRead',
@@ -3557,15 +3677,19 @@ export class HeaderInvocation {
       if (reply.choice === 2) countUnit = 0; // Web convenience: read all remaining
     }
     this.rules.setDynamicTab(null);
-    await this.rules.evaluateAsync(
-      headerTable,
-      fn,
-      localValues(headerTable, this.header.values),
-      'AR',
-      'AS()',
-      undefined,
-      this.header.values,
-    );
+    // XF300:1576–1719 runs AS once after the complete native read loop. D13
+    // windows are suspension points, not repeated searches/summaries. Arbitrary
+    // AS SQL/session/external effects cannot safely be deduplicated per prefix.
+    if (!pagedRead || !page.hasMore)
+      await this.rules.evaluateAsync(
+        headerTable,
+        fn,
+        localValues(headerTable, this.header.values),
+        'AR',
+        'AS()',
+        undefined,
+        this.header.values,
+      );
     // XF300:1719–1733: AS precedes the working-row sort. Physical OrderBy remains
     // the original SQL order, even if AR changed those cells' displayed values.
     const compiled = compileQuery(this.db, document, table, scoped, readQuery, condition, true);
@@ -3575,14 +3699,37 @@ export class HeaderInvocation {
         ? selectEvaluated(records, compiled.retainedOrder, 0, -1).records
         : records,
     };
-    page = { ...page, total: page.records.length, offset: 0, limit: 50 };
+    page = {
+      ...page,
+      total: pagedRead && page.hasMore ? page.total : page.records.length,
+      offset: 0,
+      limit: DEFAULT_LIST_PAGE_SIZE,
+      ...(pagedRead ? { loadedCount: page.records.length } : {}),
+    };
     this.allPages.set(this.tab, page);
-    const offset = Number(query.offset ?? 0);
+    const offset =
+      pagedRead && continuation
+        ? query.readAll === true || query.readAll === 'true'
+          ? 0
+          : Math.min(
+              all!.records.length,
+              Math.max(
+                0,
+                Math.floor((page.records.length - 1) / DEFAULT_LIST_PAGE_SIZE) *
+                  DEFAULT_LIST_PAGE_SIZE,
+              ),
+            )
+        : Number(query.offset ?? 0);
     const displayed = { ...page, offset, records: page.records.slice(offset, offset + 50) };
     this.queries.set(this.tab, { ...query, offset });
     this.pages.set(this.tab, displayed);
-    this.checked.set(this.tab, new Set());
+    if (!continuation) this.checked.set(this.tab, new Set());
     return displayed;
+  }
+
+  /** OUTPUT covers the retained read set, never silently just its display slice. */
+  outputPage() {
+    return this.allPages.get(this.tab) ?? this.pages.get(this.tab);
   }
 
   dialog(message = ''): HeaderDialog {

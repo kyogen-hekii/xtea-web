@@ -213,6 +213,17 @@ test('I05 C7: actual SQLITE_BUSY on BEGIN/COMMIT retains only the owning transac
   }
 });
 
+test('connection ownership initialization runs before recovery and closes on failure', () => {
+  const opened: DatabaseSync[] = [];
+  expect(() =>
+    openDatabase(':memory:', false, (db) => {
+      opened.push(db);
+      throw Error('scope initialization failure');
+    }),
+  ).toThrow('scope initialization failure');
+  expect(opened[0]?.isOpen).toBe(false);
+});
+
 test('I05 C4: PRAGMA setup failure closes the newly opened connection', () => {
   const original = DatabaseSync.prototype.exec;
   const opened: DatabaseSync[] = [];

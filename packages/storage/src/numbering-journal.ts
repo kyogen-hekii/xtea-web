@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { modelTableSchema, unpadChar } from '@xtea/model';
 import { StorageError } from './errors';
 import { authorizeConnection } from './connection-authorization';
+import { notePersistentDataChange } from './connection-persistence';
 import {
   canonicalNumberTarget,
   numberKeyMigrationDDL,
@@ -347,8 +348,10 @@ export function recoverNumbering(db: DatabaseSync, readOnly = false) {
       // Ordinary observers need no writer lock. Only pending reservations need one;
       // recheck the entire snapshot after acquiring it, before replaying anything.
       db.exec('BEGIN IMMEDIATE');
+      const before = numberingChanges(db);
       recoverNumberingSnapshot(db, readOnly, true);
       db.exec('COMMIT');
+      if (numberingChanges(db) !== before) notePersistentDataChange(db);
     }
   } catch (error) {
     if (db.isTransaction) db.exec('ROLLBACK');
@@ -492,6 +495,9 @@ export function reserveNumber<T>(
       );
     authorizeConnection(db);
     log.exec('COMMIT');
+    // This reservation is durable even if mirroring or the caller later fails.
+    // Preview-only mirrors above never pass this checkpoint.
+    notePersistentDataChange(db);
     replay(db, log, opened.id);
     if (own) {
       authorizeConnection(db);

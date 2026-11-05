@@ -263,15 +263,20 @@ test('plain async retained reads equal the interpreter; later selection, paging 
       f.id,
       state.id,
       state.pending!.stepId,
-      { offset: 50 },
+      { offset: first.readCount, more: true },
       'owner',
     );
     expect(tail.records.map((row) => row.key.ID)).toEqual(
       Array.from({ length: 11 }, (_, i) => String(i + 51)),
     );
-    expect(f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner')).toEqual(
-      first,
-    );
+    const cached = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
+    expect(cached.records).toEqual(first.records);
+    expect(cached).toMatchObject({
+      readCount: 61,
+      loadedCount: 61,
+      hasMore: false,
+      missingCount: 0,
+    });
     const old = first.records[0]!;
     expect(() =>
       f.store.replyExecution(

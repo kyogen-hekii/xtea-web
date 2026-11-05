@@ -326,6 +326,101 @@ test('cached state getter turns remain interruptible and all native function han
   }
 });
 
+test('same binding family refreshes read/kind metadata without accumulating per-row code', () => {
+  const f = setup('scripted'),
+    rules = f.rules();
+  try {
+    rules.run([], 'metadata entry');
+    const definition = f.table.fields.find((field) => field.id === 'TITLE')!;
+    const first = { 'ITEMS.TITLE': 'same' },
+      second = { 'ITEMS.TITLE': 'same' };
+    const bind = (scope: RecordValues, kind: string, read: boolean) =>
+      rules.bindListTemplate(
+        f.table,
+        scope,
+        {
+          'ITEMS.TITLE': {
+            definition,
+            table: 'ITEMS',
+            alias: 'ITEMS',
+            kind,
+            value: 'same',
+            previous: 'same',
+            read,
+            header: false,
+            headerOwner: false,
+            locked: false,
+            permanent: false,
+          },
+        },
+        {},
+        true,
+      );
+    expect(bind(first, 'column', true)).toBe(true);
+    expect(rules.states(first).ITEMS_TITLE?.editable).toBe(false);
+    expect(bind(second, 'detail110', false)).toBe(true);
+    expect(rules.states(second).ITEMS_TITLE?.editable).toBe(true);
+    expect((Reflect.get(rules, 'listBindingTemplates') as Map<unknown, unknown>).size).toBe(1);
+    expect(rules.states(first).ITEMS_TITLE?.editable).toBe(false);
+    const id = f.table.fields.find((field) => field.id === 'ID')!;
+    const bindNull = (scope: RecordValues, read: boolean) =>
+      rules.bindListTemplate(
+        f.table,
+        scope,
+        {
+          'ITEMS.ID': {
+            definition: id,
+            table: 'ITEMS',
+            alias: 'ITEMS',
+            kind: 'detail110',
+            value: null,
+            previous: null,
+            read,
+            header: false,
+            headerOwner: false,
+            locked: false,
+            permanent: false,
+          },
+        },
+        {},
+        true,
+      );
+    expect(bindNull({ 'ITEMS.ID': null }, true)).toBe(true);
+    rules.run(
+      [
+        {
+          id: 'read-null',
+          name: '',
+          event: '',
+          phase: '',
+          attributes: {},
+          text: "instance.returnMap.put('OLD_READ',ITEMS_ID.getOldValue());",
+        },
+      ],
+      'read origin',
+    );
+    expect(bindNull({ 'ITEMS.ID': null }, false)).toBe(true);
+    rules.run(
+      [
+        {
+          id: 'set-null',
+          name: '',
+          event: '',
+          phase: '',
+          attributes: {},
+          text: "instance.returnMap.put('OLD_SET',ITEMS_ID.getOldValue());",
+        },
+      ],
+      'set origin',
+    );
+    expect(rules.returnMap()).toMatchObject({ OLD_READ: '0', OLD_SET: '' });
+    expect((Reflect.get(rules, 'listBindingTemplates') as Map<unknown, unknown>).size).toBe(2);
+  } finally {
+    rules.close();
+    f.db.close();
+  }
+});
+
 function nativeBindingSetup(imported: boolean, type: 'CLOB' | 'BLOB', initialOwner = 'XF100') {
   let document = newDocument('runtime', 'NativeBinding', 'Native binding');
   const table = newTable('Values', 'Values');

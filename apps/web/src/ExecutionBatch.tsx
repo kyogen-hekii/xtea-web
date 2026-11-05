@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   executeQuerySchema,
   batchButtonKeys,
@@ -46,6 +46,7 @@ export function ExecutionBatch({
 }) {
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
   const table = document.tables.find((table) => table.id === fn.table)!;
+  const readStateId = useId();
   const binaryReads = useBinaryReadTracker();
   const [filters, setFilters] = useState<RecordValues>({
     ...dialog.metadata.filterDefaults,
@@ -161,6 +162,10 @@ export function ExecutionBatch({
       values: filters,
       query: executeQuerySchema.parse({
         ...dialog.query,
+        // Transport state belongs to one read request, never a new search/page move.
+        more: undefined,
+        readAll: undefined,
+        ...(changes.refresh ? { offset: 0 } : {}),
         filters: changes.refresh ? JSON.stringify(filters) : dialog.query?.filters,
         ...changes,
       }),
@@ -273,7 +278,9 @@ export function ExecutionBatch({
               検索
             </button>
             <p>
-              {selected.length}件を選択 / 対象 {dialog.page?.total ?? 0}件
+              {selected.length}件を選択 /{' '}
+              {dialog.page?.pagedRead && dialog.page.hasMore ? '元データ候補' : '対象'}{' '}
+              {dialog.page?.total ?? 0}件
             </p>
           </>
         )}
@@ -416,7 +423,10 @@ export function ExecutionBatch({
           leading={edit ? 1 : 2}
           className="table-scroll batch-table"
         >
-          <table onKeyDown={runtimeRowKeyDown}>
+          <table
+            onKeyDown={runtimeRowKeyDown}
+            aria-describedby={!edit && dialog.page?.pagedRead ? readStateId : undefined}
+          >
             <thead>
               <tr>
                 {!edit && (
@@ -724,7 +734,28 @@ export function ExecutionBatch({
         )}
         {!edit && dialog.page && (
           <div className="modal-actions">
-            {dialog.page.hasMore ? (
+            {dialog.page.pagedRead && (
+              <p id={readStateId} className="runtime-list-read-state">
+                読込済み {dialog.page.loadedCount}件（走査 {dialog.page.readCount}
+                行）。全選択は表示中のページ、CHECK・更新は選択済みの行が対象です。
+                {dialog.page.hasMore ? ' 未読の行があります。' : ' 読取完了。'}
+                {' 初回検索時の対象を読みます。追加行・順序変更は再検索で反映します。'}
+                {!!dialog.page.missingCount &&
+                  ` 読取時にキーが見つからなかった${dialog.page.missingCount}件を除外しました（削除・キー変更など）。`}
+              </p>
+            )}
+            {dialog.page.pagedRead && dialog.page.hasMore && (
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() =>
+                  query({ offset: dialog.page!.readCount ?? 0, more: true, readAll: true })
+                }
+              >
+                全件を読む
+              </button>
+            )}
+            {dialog.page.hasMore && (
               <button
                 className="button secondary"
                 disabled={busy}
@@ -732,7 +763,8 @@ export function ExecutionBatch({
               >
                 続きを読む
               </button>
-            ) : (
+            )}
+            {(!dialog.page.hasMore || dialog.page.pagedRead) && (
               <>
                 <button
                   className="button secondary"
@@ -745,8 +777,23 @@ export function ExecutionBatch({
                 </button>
                 <button
                   className="button secondary"
-                  disabled={busy || dialog.page.offset + rows.length >= dialog.page.total}
-                  onClick={() => query({ offset: dialog.page!.offset + 50, more: undefined })}
+                  disabled={
+                    busy ||
+                    (!dialog.page.hasMore &&
+                      dialog.page.offset + rows.length >=
+                        (dialog.page.pagedRead
+                          ? (dialog.page.loadedCount ?? 0)
+                          : dialog.page.total))
+                  }
+                  onClick={() =>
+                    query(
+                      dialog.page!.pagedRead &&
+                        dialog.page!.hasMore &&
+                        dialog.page!.offset + rows.length >= (dialog.page!.loadedCount ?? 0)
+                        ? { offset: dialog.page!.readCount ?? 0, more: true }
+                        : { offset: dialog.page!.offset + 50, more: undefined },
+                    )
+                  }
                 >
                   次のページ
                 </button>

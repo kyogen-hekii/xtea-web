@@ -11,7 +11,7 @@ import {
   importLegacyFiles,
 } from '@xtea/legacy-import';
 import { ProjectStore } from '@xtea/storage';
-import type { AppPage, AppAggregate, AppRecord } from '@xtea/model';
+import type { AppPage, AppAggregate, AppRecord, ExecutionState } from '@xtea/model';
 import { openDatabase, transaction } from '../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../packages/storage/src/application-store';
 import { startServer } from '../apps/server/src/start';
@@ -34,6 +34,7 @@ let rows = 100_000,
 let requestTimeoutMs = 120_000;
 let workloadFilter: string | undefined;
 let listRules: CapacityListRules = 'none';
+let sparseEvery = 0;
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   if (arg === '--unbounded') unbounded = true;
@@ -43,6 +44,7 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === '--workload') workloadFilter = args[++i]!;
   else if (arg === '--list-rules') listRules = args[++i] as CapacityListRules;
   else if (arg === '--timeout-ms') requestTimeoutMs = Number(args[++i]);
+  else if (arg === '--sparse-every') sparseEvery = Number(args[++i]);
   else
     throw Error(
       'Usage: node --import tsx tools/measure-capacity.ts [--rows 100000] [--runs 5] [--output file.json] [--unbounded] [--workload exact-name] [--timeout-ms 600000] [--list-rules none|scripted|filtered]',
@@ -53,16 +55,18 @@ if (
   rows < 50 ||
   rows > 1_000_000 ||
   !Number.isSafeInteger(runs) ||
-  runs < 3 ||
+  runs < (['LIST-read-all', 'LIST-sparse-first-page'].includes(workloadFilter ?? '') ? 1 : 3) ||
   runs > 30 ||
   !output ||
   !Number.isSafeInteger(requestTimeoutMs) ||
   requestTimeoutMs < 1000 ||
   requestTimeoutMs > 3_600_000
 )
-  throw Error('Expected rows 50..1000000 and runs 3..30.');
+  throw Error('Expected rows 50..1000000 and runs 3..30 (read-all/sparse diagnostics permit 1).');
 const workloads = [
   'LIST-http-list',
+  'LIST-read-all',
+  'LIST-sparse-first-page',
   'BATCH-http-list',
   'INQUIRY-http-list',
   'LIST-browser-first-rows',
@@ -81,12 +85,24 @@ if (
   (listRules !== 'none' &&
     ![
       'LIST-http-list',
+      'LIST-read-all',
+      'LIST-sparse-first-page',
       'LIST-browser-first-rows',
       'BATCH-http-list',
       'BATCH-browser-first-rows',
     ].includes(workloadFilter ?? ''))
 )
   throw Error('--list-rules scripted/filtered requires an exact LIST/BATCH HTTP/browser workload.');
+if (
+  (sparseEvery || workloadFilter === 'LIST-sparse-first-page') &&
+  (![100, 10000].includes(sparseEvery) ||
+    workloadFilter !== 'LIST-sparse-first-page' ||
+    !unbounded ||
+    !['none', 'filtered'].includes(listRules))
+)
+  throw Error(
+    'Sparse diagnostic requires --unbounded --workload LIST-sparse-first-page --sparse-every 100|10000 --list-rules none|filtered.',
+  );
 if (SCRIPT_STEP_BUDGET_MS !== 750)
   throw Error(
     'Run with the production 750ms script budget, not XTEA_SCRIPT_BUDGET_MS test overrides.',
@@ -117,6 +133,21 @@ for (const imported of [false, true]) {
     unbounded,
     listRules,
   );
+  if (sparseEvery) {
+    const doc = definition.documents[0]!;
+    if (listRules === 'filtered')
+      doc.tables[0]!.scripts[0]!.text += `\nITEMS_READ_SCORE.value=ITEMS_ID.value%${sparseEvery}===0?ITEMS_ID.value:0;`;
+    else
+      for (const fn of doc.functions.filter((fn) => ['XF100', 'XF110'].includes(fn.type)))
+        fn.filters = [
+          {
+            source: 'ITEMS.TITLE',
+            caption: 'Department',
+            visible: true,
+            options: 'EQ,VALUE(selected)',
+          },
+        ];
+  }
   if (imported) {
     const { bundle, sources } = importLegacyFiles({
       name: 'Capacity import',
@@ -146,6 +177,8 @@ for (const imported of [false, true]) {
       const insert = db.prepare(`INSERT INTO ${header} (ID,TITLE,AMOUNT) VALUES (?,?,?)`);
       for (let i = 0; i < rows; i++) {
         const row = capacityRow(i);
+        if (sparseEvery && listRules === 'none')
+          row.TITLE = Number(row.ID) % sparseEvery === 0 ? 'selected' : 'other';
         insert.run(BigInt(row.ID), row.TITLE, row.AMOUNT);
       }
       const insertDetail = db.prepare(`INSERT INTO ${detail} (OWNER,SEQ,LABEL) VALUES (?,?,?)`);
@@ -292,6 +325,116 @@ try {
         };
       });
     }
+    await measure(project.kind, 'LIST-sparse-first-page', 2000, async () => {
+      const started = performance.now();
+      const page = await json<AppPage>(
+        endpoint('LIST') + '/records?refresh=' + crypto.randomUUID(),
+      );
+      const ms = performance.now() - started;
+      const matched = Math.floor(rows / sparseEvery),
+        accepted = Math.min(50, matched);
+      const scanned = listRules === 'none' ? accepted : Math.min(rows, 50 * sparseEvery);
+      const hasMore = listRules === 'none' ? matched > accepted : scanned < rows;
+      const expectedKeys = Array.from({ length: accepted }, (_, i) =>
+        String((i + 1) * sparseEvery),
+      );
+      if (
+        page.total !== (hasMore && listRules === 'filtered' ? rows : matched) ||
+        page.loadedCount !== accepted ||
+        page.readCount !== scanned ||
+        page.hasMore !== hasMore ||
+        JSON.stringify(page.records.map((row) => row.key.ID)) !== JSON.stringify(expectedKeys) ||
+        (listRules === 'filtered' &&
+          page.records.some(
+            (row) =>
+              row.values['ITEMS.READ_SCORE'] !== row.key.ID ||
+              row.fieldStates?.['ITEMS.TITLE']?.color !== 'blue',
+          ))
+      )
+        throw Error(
+          'Sparse page correctness mismatch: ' +
+            JSON.stringify({
+              total: page.total,
+              loaded: page.loadedCount,
+              read: page.readCount,
+              keys: page.records.map((row) => row.key.ID),
+            }),
+        );
+      return {
+        ms,
+        detail: {
+          predicate:
+            listRules === 'none'
+              ? 'physical TITLE equality pushed to SQLite'
+              : 'virtual score after per-row AR',
+          every: sparseEvery,
+          expectedMatches: matched,
+          accepted: page.loadedCount,
+          scannedQueryRows: page.readCount,
+          hasMore: page.hasMore,
+        },
+      };
+    });
+    await measure(project.kind, 'LIST-read-all', 2000, async () => {
+      let state = await json<ExecutionState>(endpoint('LIST') + '/start', 'POST', {
+        requestId: crypto.randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      });
+      try {
+        state = await json<ExecutionState>(base + '/execute/runs/' + state.id + '/reply', 'POST', {
+          stepId: state.pending!.stepId,
+          action: 'selectionQuery',
+          values: {},
+          cancel: false,
+          query: {},
+        });
+        if (state.pending?.dialog.kind !== 'selection' || !state.pending.dialog.page)
+          throw Error('No first page');
+        const initial = state.pending.dialog.page;
+        if (!initial.hasMore) {
+          checkPage(initial, rows);
+          return {
+            ms: 0,
+            detail: {
+              initialReadCount: initial.readCount,
+              readCount: initial.readCount,
+              loadedCount: initial.loadedCount,
+              alreadyComplete: true,
+            },
+          };
+        }
+        const start = performance.now();
+        state = await json<ExecutionState>(base + '/execute/runs/' + state.id + '/reply', 'POST', {
+          stepId: state.pending!.stepId,
+          action: 'selectionQuery',
+          values: {},
+          cancel: false,
+          query: { offset: initial.readCount, more: true, readAll: true },
+        });
+        const ms = performance.now() - start;
+        if (state.pending?.dialog.kind !== 'selection' || !state.pending.dialog.page)
+          throw Error('No completed read-all page');
+        const page = state.pending.dialog.page;
+        checkPage(page, rows);
+        if (page.hasMore || page.readCount !== rows || page.loadedCount !== rows)
+          throw Error('Read all did not finish every row');
+        return {
+          ms,
+          detail: {
+            initialReadCount: initial.readCount,
+            readCount: page.readCount,
+            loadedCount: page.loadedCount,
+            offered: page.records.length,
+          },
+        };
+      } finally {
+        const stopped = await request.delete(origin + base + '/execute/runs/' + state.id, {
+          data: {},
+        });
+        if (!stopped.ok()) throw Error('Cannot close read-all owner: ' + (await stopped.text()));
+      }
+    });
     for (const fn of ['LIST', 'BATCH', 'INQUIRY']) {
       await measure(project.kind, fn + '-browser-first-rows', 2000, async () => {
         // Fresh page per sample, same browser/server caches; launch and bootstrap excluded.
@@ -505,6 +648,7 @@ try {
       scriptStepBudgetMs: SCRIPT_STEP_BUDGET_MS,
       workloadFilter,
       listRules,
+      sparseEvery: sparseEvery || undefined,
       requestTimeoutMs,
       scratchRoot: root,
       projects,
@@ -513,9 +657,10 @@ try {
       response: 'HTTP request through complete body; setup/readback excluded',
       browser:
         'menu click through first visible offered row, bootstrap excluded; fresh page, warm server/browser caches',
-      statistics: 'median; nearest-rank p95; raw samples retained',
+      statistics:
+        'median; nearest-rank p95; raw samples retained; read-all/sparse permit a single diagnostic sample, not first-display acceptance',
       defaultUnbounded:
-        'InitialReadCount=0 reads/evaluates all source rows by contract; use --unbounded to measure separately, never silently capped',
+        'InitialReadCount=0 fixture: native and standalone HTTP owners use D13 accepted-row pages and explicit read-all; no source rows are silently capped',
     },
     correctnessPassed: !failed,
     cleanupErrors,

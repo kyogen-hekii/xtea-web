@@ -246,6 +246,9 @@ function runtimeProjection(
       ...metadata(table),
       readCount: num.optional(),
       hasMore: bool.optional(),
+      pagedRead: bool.optional(),
+      loadedCount: num.optional(),
+      missingCount: num.optional(),
     });
   if (standalone) {
     try {
@@ -305,6 +308,7 @@ function runtimeProjection(
       filters: opaqueMap.optional(),
       parameters: opaqueMap.optional(),
       more: z.union([bool, z.enum(['true', 'false'])]).optional(),
+      readAll: z.union([bool, z.enum(['true', 'false'])]).optional(),
       refresh: str.optional(),
       remember: z.union([bool, z.enum(['true', 'false'])]).optional(),
     });

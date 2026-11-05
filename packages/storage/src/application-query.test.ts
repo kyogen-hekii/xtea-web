@@ -121,7 +121,7 @@ test('OR groups and mixed physical/computed search retain all branches without e
   expect(
     store.applicationDetail(id, 'QUERY_INQUIRY', 'tasks', key, { filters: '{"0":"\'\'"}' }).total,
   ).toBe(0);
-  expect(store.applicationList(id, 'QUERY_COMPUTED', {}).total).toBe(102);
+  expect(store.applicationList(id, 'QUERY_COMPUTED', { readAll: true }).total).toBe(102);
 }, 30000);
 
 test('XF100 read blocks advance by source rows even when evaluated conditions discard every displayed row', () => {
@@ -174,7 +174,7 @@ test('computed decimal filters and sorting retain twenty-digit precision and sig
 
 test('XF100 reads all computed candidates beyond 1000 while detail predicates retain their bounds', () => {
   const { store, id } = setup('BOUND', 501);
-  const all = store.applicationList(id, 'BOUND_COMPUTED', {});
+  const all = store.applicationList(id, 'BOUND_COMPUTED', { readAll: true });
   expect(all.readCount).toBe(1002);
   expect(all.total).toBe(944);
   expect(store.applicationList(id, 'BOUND_COMPUTED', { filters: '{"2":"500"}' }).total).toBe(4);

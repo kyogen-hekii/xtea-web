@@ -1170,7 +1170,7 @@ test('reference filters and ordering execute before pagination and preserve all 
   fn.attributes.OrderBy = 'project.TITLE(D)';
   store.saveApplication(id, 1, definition);
   store.applyApplication(id, 2, 'PLAN');
-  expect(store.applicationList(id, fn.id, {}).records[0]!.key.OWNER).toBe('B');
+  expect(store.applicationList(id, fn.id, { readAll: true }).records[0]!.key.OWNER).toBe('B');
   expect(
     store.applicationList(id, fn.id, { offset: 50 }).records.map((row) => row.key.OWNER),
   ).toEqual(['A', 'A']);

@@ -53,8 +53,11 @@ function setup(
           '2028-02-29 12:30:00',
         );
   });
-  const query = (values: Record<string, string | null> = {}, extra = {}) =>
-    store.applicationList(id, f.list.id, { filters: JSON.stringify(values), ...extra });
+  const query = (values: Record<string, string | null> = {}, extra = {}) => {
+    const q = { filters: JSON.stringify(values), ...extra };
+    store.applicationList(id, f.list.id, { ...q, offset: 0, readAll: true });
+    return store.applicationList(id, f.list.id, q);
+  };
   const seqs = (values: Record<string, string | null>) =>
     query(values).records.map((row) => row.key.SEQ);
   return { ...f, store, id, db, rows, query, seqs };
@@ -148,7 +151,7 @@ test('SQL and evaluated OR sequences stay independent when specified filters int
       f.id,
       state.id,
       state.pending!.stepId,
-      { filters: JSON.stringify(values) },
+      { filters: JSON.stringify(values), readAll: true },
       'owner',
     );
     expect(held.total).toBe(130);
@@ -163,13 +166,33 @@ test('SQL and evaluated OR sequences stay independent when specified filters int
     expect(heldLast.records).toHaveLength(30);
     await f.store.cancelExecution(f.id, state.id, 'owner');
 
-    const headerState = await f.store.startExecution(
+    let headerState = await f.store.startExecution(
       f.id,
       f.root.id + '_HEADER',
       { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
       'owner',
     );
     expect(headerState.status, headerState.error).toBe('waiting');
+    const headerRefresh = randomUUID();
+    headerState = await f.store.replyExecution(
+      f.id,
+      headerState.id,
+      {
+        stepId: headerState.pending!.stepId,
+        cancel: false,
+        values: {},
+        action: 'headerQuery',
+        query: {
+          filters: JSON.stringify(values),
+          offset: 0,
+          search: '',
+          direction: 'asc',
+          refresh: headerRefresh,
+          readAll: true,
+        },
+      },
+      'owner',
+    );
     const queried = await f.store.replyExecution(
       f.id,
       headerState.id,
@@ -178,7 +201,13 @@ test('SQL and evaluated OR sequences stay independent when specified filters int
         cancel: false,
         values: {},
         action: 'headerQuery',
-        query: { filters: JSON.stringify(values), offset: 50, search: '', direction: 'asc' },
+        query: {
+          filters: JSON.stringify(values),
+          offset: 50,
+          search: '',
+          direction: 'asc',
+          refresh: headerRefresh,
+        },
       },
       'owner',
     );
@@ -571,6 +600,7 @@ test.each(['BatchGroups', 'RenamedBatchGroups'])(
           filters: JSON.stringify(values),
           offset: 0,
           refresh,
+          readAll: true,
         },
       });
       expect(dialog(state).page!.records.map((row) => row.key)).toEqual(

@@ -185,7 +185,7 @@ function setup(prefix = 'SCOPE', count = 60) {
 
 test('fixed predicates precede totals and pagination and cannot be bypassed by search, parent OR, or direct record keys', () => {
   const { store, id } = setup('RENAMED');
-  const first = store.applicationList(id, 'RENAMED_FILTERED', {});
+  const first = store.applicationList(id, 'RENAMED_FILTERED', { readAll: true });
   expect(first.total).toBe(51);
   expect(first.records).toHaveLength(50);
   expect(first.records[0]!.key.SEQ).toBe('10');

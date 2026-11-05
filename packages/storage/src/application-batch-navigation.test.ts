@@ -7,6 +7,7 @@ import { batchFixture } from '../../../tests/fixtures/batch-list';
 import {
   batchButtons,
   executionReplySchema,
+  executeQuerySchema,
   newField,
   newTable,
   newFunction,
@@ -492,6 +493,11 @@ test('251 targets across pages remain one selected/edit set through NEXT, edit p
     f.seed.scripts[0]!.text = f.seed.scripts[0]!.text.replace('i<=3;', 'i<=251;');
   });
   let state = await f.query(await f.start());
+  // This whole-set navigation regression explicitly completes D13 reading first.
+  state = await f.reply(state, {
+    action: 'batchQuery',
+    query: executeQuerySchema.parse({ ...f.dialog(state).query, readAll: true }),
+  });
   const refresh = f.dialog(state).query!.refresh;
   const offer = f.dialog(state).page!.records[0]!;
   expect(() =>

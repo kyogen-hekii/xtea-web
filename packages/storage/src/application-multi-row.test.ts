@@ -127,7 +127,7 @@ test.each(['two', 'empty-values', 'self', 'repeat'])(
 test('multiple selection crosses pages, validates server offers and clears them when filters change', async () => {
   const f = setup('Pages', 65);
   const state = await f.start();
-  const first = f.query(state);
+  const first = f.query(state, { readAll: true });
   const second = f.query(state, { offset: '50' });
   expect(second.records).toHaveLength(15);
   for (const selections of [

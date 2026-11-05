@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import {
   launchFunction,
@@ -565,7 +565,7 @@ function ApplicationRunnerContent({
     </RuntimeHelpContext.Provider>
   );
 }
-function FunctionRunner({
+export function FunctionRunner({
   id,
   document,
   fn,
@@ -580,6 +580,7 @@ function FunctionRunner({
   onNavigate: (id: string, key?: RecordValues) => void;
   initialKey?: RecordValues;
 }) {
+  const readStateId = useId();
   const [page, setPage] = useState<AppPage>();
   const [search, setSearch] = useState('');
   const [filterValues, setFilterValues] = useState<RecordValues>({});
@@ -590,6 +591,7 @@ function FunctionRunner({
   const [refresh, setRefresh] = useState(0);
   const [readToken, setReadToken] = useState(() => crypto.randomUUID());
   const [declinedMore, setDeclinedMore] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const [searched, setSearched] = useState(fn.type !== 'XF100' || xf100ListsOnOpen(fn));
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<
@@ -720,6 +722,7 @@ function FunctionRunner({
             setSearched(true);
             setRemember(true);
             setReadToken(crypto.randomUUID());
+            setOffset(0);
             setRefresh((value) => value + 1);
           }}
         >
@@ -787,7 +790,7 @@ function FunctionRunner({
             trailing={form || detailTarget ? 1 : 0}
             className="table-wrap"
           >
-            <table>
+            <table aria-describedby={page.pagedRead ? readStateId : undefined}>
               <thead>
                 <tr>
                   {columns.map((column, index) => (
@@ -876,12 +879,57 @@ function FunctionRunner({
             </table>
             {page.records.length === 0 && <div className="table-empty">データがありません。</div>}
           </ScreenTable>
-          {page.hasMore && !declinedMore && (
+          {page.pagedRead && (
+            <p id={readStateId} className="runtime-list-read-state">
+              読込済み {page.loadedCount}件（走査 {page.readCount}
+              行）。選択は表示中、出力は読込済みの行が対象です。
+              {page.hasMore ? ' 未読の行があります。' : ' 読取完了。'}
+              {' 初回検索時の対象を読みます。追加行・順序変更は再検索で反映します。'}
+              {!!page.missingCount &&
+                ` 読取時にキーが見つからなかった${page.missingCount}件を除外しました（削除・キー変更など）。`}
+            </p>
+          )}
+          {page.pagedRead && page.hasMore && (
             <button
               type="button"
               className="button secondary"
               onClick={async () => {
-                if (!window.confirm('続きを読む（現在の行を保持）しますか？')) {
+                try {
+                  const next = await api.api.projects[':id'].execute[':functionId'].records
+                    .$get({
+                      param: { id, functionId: fn.id },
+                      query: {
+                        search,
+                        refresh: readToken,
+                        remember: remember ? 'true' : 'false',
+                        offset: String(page.readCount ?? 0),
+                        sort,
+                        direction,
+                        filters: JSON.stringify(filterValues),
+                        more: 'true',
+                        readAll: 'true',
+                      },
+                    })
+                    .then(readResponse);
+                  // Offset changes run the cached-page effect. Do not expose a
+                  // transient actionable page that the effect immediately clears.
+                  if (next.offset === offset) setPage(next);
+                  else setOffset(next.offset);
+                } catch (error) {
+                  setError(errorMessage(error));
+                }
+              }}
+            >
+              全件を読む
+            </button>
+          )}
+          {page.hasMore && !declinedMore && (
+            <button
+              ref={moreButton}
+              type="button"
+              className="button secondary"
+              onClick={async () => {
+                if (!page.pagedRead && !window.confirm('続きを読む（現在の行を保持）しますか？')) {
                   setDeclinedMore(true);
                   return;
                 }
@@ -891,6 +939,8 @@ function FunctionRunner({
                       param: { id, functionId: fn.id },
                       query: {
                         search,
+                        refresh: readToken,
+                        remember: remember ? 'true' : 'false',
                         offset: String(page.readCount ?? 0),
                         sort,
                         direction,
@@ -899,12 +949,16 @@ function FunctionRunner({
                       },
                     })
                     .then(readResponse);
-                  setPage({
-                    ...next,
-                    records: [...page.records, ...next.records],
-                    offset: 0,
-                    readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
-                  });
+                  if (next.pagedRead) {
+                    if (next.offset === offset) setPage(next);
+                    else setOffset(next.offset);
+                  } else
+                    setPage({
+                      ...next,
+                      records: [...page.records, ...next.records],
+                      offset: 0,
+                      readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
+                    });
                 } catch (error) {
                   setError(errorMessage(error));
                 }
@@ -915,6 +969,7 @@ function FunctionRunner({
           )}
           <div className="pagination">
             <span>
+              {page.pagedRead && page.hasMore ? '元データ候補 ' : ''}
               {page.total}件中 {page.total ? page.offset + 1 : 0}–
               {page.offset + page.records.length}件
             </span>
@@ -927,8 +982,16 @@ function FunctionRunner({
             </button>
             <button
               className="button secondary small"
-              disabled={page.hasMore !== undefined || offset + 50 >= page.total}
-              onClick={() => setOffset(offset + 50)}
+              disabled={
+                page.pagedRead
+                  ? !page.hasMore && offset + 50 >= (page.loadedCount ?? 0)
+                  : page.hasMore !== undefined || offset + 50 >= page.total
+              }
+              onClick={() => {
+                if (page.pagedRead && page.hasMore && offset + 50 >= (page.loadedCount ?? 0))
+                  moreButton.current?.click();
+                else setOffset(offset + 50);
+              }}
             >
               次へ
             </button>
@@ -947,6 +1010,7 @@ function FunctionRunner({
           onClose={() => setEditing(undefined)}
           onSaved={() => {
             setEditing(undefined);
+            setOffset(0);
             setReadToken(crypto.randomUUID());
             setRefresh((value) => value + 1);
             setMessage('データを保存しました。');

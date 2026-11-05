@@ -63,7 +63,6 @@ import {
   type ExecutionState,
   type ModelDocument,
   type ApplicationState,
-  type AppPage,
   type MenuPreparation,
 } from '@xtea/model';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
@@ -89,6 +88,12 @@ import {
   referenceOptions,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, openDatabase, transaction } from './sqlite';
+import {
+  bindPersistentDataScope,
+  persistentDataChange,
+  registerPersistentDataScope,
+  type PersistentDataScope,
+} from './connection-persistence';
 import { bindSubDb, unbindSubDb, subDbBindings, checkSubDbFile, subDbPath } from './subdb';
 import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { StorageError } from './errors';
@@ -133,6 +138,7 @@ export type ExecutionFrameContext = {
   aggregateOwner?: { functionId: string; key: RecordValues };
 };
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
+import { ListInvocation } from './application-list-invocation';
 import { runtimePreparation, runtimeUserPreparation } from './application-preparation';
 import type { ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
@@ -487,14 +493,93 @@ export class ProjectStore {
       closeDatabase(db);
     }
   }
-  /** Only explicit direct XF100 reads (refresh nonce) retain the all-row snapshot for paging. */
   private readonly listingCache = new Map<
     string,
-    { project: string; page: AppPage; expires: number }
+    {
+      project: string;
+      client: string;
+      functionId: string;
+      db: DatabaseSync;
+      reader: ListInvocation;
+      nonceFree: boolean;
+      session: RuntimeSession;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
-  private invalidateListingCache(project: string) {
+  /** Expiry/eviction must not turn a redraw into silent BR/AR replay. */
+  private readonly retiredListings = new Map<string, { project: string; client: string }>();
+  private retireListing(key: string) {
+    const entry = this.listingCache.get(key);
+    if (!entry) return;
+    this.listingCache.delete(key);
+    clearTimeout(entry.timer);
+    this.retiredListings.set(key, { project: entry.project, client: entry.client });
+    try {
+      entry.reader.close();
+    } catch (error) {
+      this.recordDisposalFailure('list:' + key, error);
+      throw new StorageError(
+        '一覧の終了処理に失敗しました。再実行せず状態を確認してください。',
+        503,
+      );
+    }
+  }
+  private readonly persistentScopes = new Map<
+    string,
+    PersistentDataScope & { observed?: object }
+  >();
+  private persistentScope(project: string) {
+    let scope = this.persistentScopes.get(project);
+    if (!scope) {
+      scope = {};
+      this.persistentScopes.set(project, scope);
+    }
+    return scope;
+  }
+  /** Every live-project recovery open installs host/scope ownership first. */
+  private openProjectDatabase(id: string, file = join(this.directory(id), 'data.sqlite3')) {
+    const scope = this.persistentScope(id);
+    // Unpublished creation files use the same ownership hook, but are not live aliases.
+    if (file === join(this.directory(id), 'data.sqlite3')) registerPersistentDataScope(file, scope);
+    return openDatabase(file, false, (db) => {
+      bindHostProject(db, this.hostAccess, id);
+      bindPersistentDataScope(db, scope);
+    });
+  }
+  private invalidatePersistedListings(
+    project: string,
+    db: DatabaseSync,
+    commit = false,
+    origin?: string,
+  ) {
+    const scope = this.persistentScope(project);
+    const change = persistentDataChange(db, scope);
+    if (!commit && change === scope.observed) return;
+    // A list's own rules keep their VM/cursor; only peer cached reads become stale.
+    this.invalidateListings((entry, key) => entry.project === project && key !== origin);
+    scope.observed = change;
+  }
+  private invalidateListingCache(project: string, client?: string) {
+    this.invalidateListings(
+      (entry) => entry.project === project && (!client || entry.client === client),
+    );
+  }
+  private invalidateListings(
+    matches: (entry: { project: string; client: string }, key: string) => boolean,
+  ) {
+    let failure: unknown;
     for (const [key, entry] of this.listingCache)
-      if (entry.project === project) this.listingCache.delete(key);
+      if (matches(entry, key)) {
+        try {
+          this.retireListing(key);
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+    // Explicit data/session changes authorize a new search, not a continuation.
+    for (const [key, entry] of this.retiredListings)
+      if (matches(entry, key)) this.retiredListings.delete(key);
+    if (failure) throw failure;
   }
   private readonly checkLists = new Map<string, { sessionId: string; dialog: CheckList }>();
   private readonly localClient = randomUUID();
@@ -777,7 +862,7 @@ export class ProjectStore {
     const bytes = Buffer.from(base64, 'base64');
     if (!bytes.length || bytes.length > 1024 * 1024 || bytes.toString('base64') !== base64)
       throw new StorageError('コンテンツのサイズまたは形式が不正です', 422);
-    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    const db = this.openProjectDatabase(id);
     try {
       const current = readAssets(db);
       writeAsset(db, current.revision, {
@@ -797,7 +882,7 @@ export class ProjectStore {
   getContent(id: string, path: string) {
     this.get(id);
     if (contentPath(path) !== path) throw new StorageError('安全でないコンテンツパスです', 422);
-    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    const db = this.openProjectDatabase(id);
     try {
       const row = readAssets(db).assets.find((asset) => asset.path === path);
       if (!row) throw new StorageError('関連付けられたコンテンツが見つかりません', 404);
@@ -957,7 +1042,7 @@ export class ProjectStore {
       JSON.stringify({ formatVersion: 1, tables: [] }, null, 2) + '\n',
       { flag: 'wx' },
     );
-    const db = openDatabase(join(staging, 'data.sqlite3'));
+    const db = this.openProjectDatabase(project.id, join(staging, 'data.sqlite3'));
     try {
       transaction(db, () => {
         db.exec('PRAGMA user_version = 1');
@@ -1035,7 +1120,7 @@ export class ProjectStore {
     const bundle = this.legacy(id);
     const file = join(this.directory(id), 'data.sqlite3');
     if (!existsSync(file)) throw new StorageError('データベースが見つかりません。', 500);
-    const db = openDatabase(file);
+    const db = this.openProjectDatabase(id);
     try {
       return action(db, bundle);
     } finally {
@@ -1099,8 +1184,7 @@ export class ProjectStore {
       );
       initial = applicationFromLegacy(bundle, trees);
     }
-    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
-    bindHostProject(db, this.hostAccess, id);
+    const db = this.openProjectDatabase(id);
     try {
       if (project.template !== 'legacy')
         initial = applicationFromV1(db, this.definition(id), project);
@@ -1374,6 +1458,8 @@ export class ProjectStore {
     return this.withApplication(
       id,
       (db) => {
+        // Opening a connection may have committed recovery of an independent journal.
+        this.invalidatePersistedListings(id, db);
         const active = this.cachedAppliedApplication(id, activeApplication(db));
         const key = (client ?? this.localClient) + ':' + id;
         const previous = this.sessions.get(key);
@@ -1394,7 +1480,10 @@ export class ProjectStore {
             '実行セッション数の上限です。不要なセッションを終了してください。',
             422,
           );
-        if (previous && !reusable) this.hostFeedbackJournal.clearClient(id, owner);
+        if (previous && !reusable) {
+          this.invalidateListingCache(id, owner);
+          this.hostFeedbackJournal.clearClient(id, owner);
+        }
         bindCredentialSqlPolicy(db, active.document, identity.runtime);
         const session = reusable
           ? structuredClone(previous)
@@ -1404,11 +1493,16 @@ export class ProjectStore {
         bindSession(db, session, active.document, preparation);
         this.bindStandaloneHostFeedback(db, id, owner);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
-        if (!reusable) evaluateLoginScript(db, active.document);
-        const result = action(db, session, preparation);
-        authorize?.();
-        this.sessions.set(key, session);
-        return result;
+        try {
+          if (!reusable) evaluateLoginScript(db, active.document);
+          this.invalidatePersistedListings(id, db);
+          const result = action(db, session, preparation);
+          authorize?.();
+          this.sessions.set(key, session);
+          return result;
+        } finally {
+          this.invalidatePersistedListings(id, db);
+        }
       },
       [...this.executions.values()].some(
         (entry) => entry.project === id && entry.execution.runtimeIdleAggregate === true,
@@ -1481,6 +1575,7 @@ export class ProjectStore {
     this.get(id);
     if (this.runningProjects.has(id))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+    this.invalidateListingCache(id, client ?? this.localClient);
     this.closeAggregateFrames(id, client ?? this.localClient);
     this.sessions.delete((client ?? this.localClient) + ':' + id);
     this.hostFeedbackJournal.clearClient(id, client ?? this.localClient);
@@ -1550,8 +1645,7 @@ export class ProjectStore {
     let publishedBaseline = structuredClone(session);
     if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
       this.checkLists.set(sessionKey, { sessionId: session.id, dialog: new CheckList() });
-    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
-    bindHostProject(db, this.hostAccess, id);
+    const db = this.openProjectDatabase(id);
     // Initialize the additive asset table before the VM holds a write transaction.
     // Read-only preview requests must not try to migrate via a second connection.
     try {
@@ -1577,14 +1671,16 @@ export class ProjectStore {
         session,
         functionId,
         input.parameters,
-        (state) => {
+        (state, reason) => {
+          // Ordinary commits and independent durable effects can both stale lists.
+          // Keep this independent of session CAS: a stale session cannot undo data.
+          this.invalidatePersistedListings(id, db, reason === 'commit');
           // A detached XF310 wait permits runtime requests. Cancel/failure must not
           // publish an obsolete session over attributes another request committed.
           if (!isDeepStrictEqual(structuredClone(this.sessions.get(sessionKey)), publishedBaseline))
             return;
           this.sessions.set(sessionKey, state);
           publishedBaseline = structuredClone(state);
-          this.invalidateListingCache(id);
         },
         () => {
           this.runningProjects.delete(id);
@@ -1826,9 +1922,15 @@ export class ProjectStore {
     const owned = [...this.executions.entries()].filter(([, entry]) =>
       entry.client.startsWith(prefix),
     );
-    const projects = new Set(owned.map(([, entry]) => entry.project));
+    // Synchronous HTTP readers have no pending guest turn: release their VMs,
+    // snapshots and connections before awaiting native-owner/console drains.
+    let listingFailure: unknown;
+    try {
+      this.invalidateListings((entry) => entry.client.startsWith(prefix));
+    } catch (error) {
+      listingFailure = error;
+    }
     const frames = [...this.aggregateFrames].filter(([, entry]) => entry.client.startsWith(prefix));
-    for (const [, entry] of frames) projects.add(entry.project);
     try {
       await Promise.all([
         consoleDrain,
@@ -1844,13 +1946,12 @@ export class ProjectStore {
       for (const [id] of owned) this.executions.delete(id);
       for (const key of this.sessions.keys())
         if (key.startsWith(prefix)) {
-          projects.add(key.slice(key.lastIndexOf(':') + 1));
           this.sessions.delete(key);
         }
       for (const key of this.checkLists.keys())
         if (key.startsWith(prefix)) this.checkLists.delete(key);
-      for (const project of projects) this.invalidateListingCache(project);
     }
+    if (listingFailure) throw listingFailure;
     // Capacity failure blocks new auth admission, but must not skip retirement
     // of the very owner whose barrier filled the registry.
     if (limitReached) throw new Error('Revoked session limit reached.');
@@ -1860,6 +1961,12 @@ export class ProjectStore {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
+    for (const project of new Set([...this.listingCache.values()].map((entry) => entry.project)))
+      try {
+        this.invalidateListingCache(project);
+      } catch {
+        /* drainOwners reports sticky proof after draining all owners */
+      }
     this.hostFeedbackJournal.clear();
     const consoles = [...this.consoleJobs.values()];
     for (const job of consoles) job.controller.abort();
@@ -1962,48 +2069,105 @@ export class ProjectStore {
     query: Parameters<typeof applicationList>[2],
     client?: string,
   ) {
-    this.assertRuntimeClient(client ?? this.localClient);
-    if (query.refresh && !this.runningProjects.has(id)) {
-      const { state: active } = this.runtimeState(id, client);
-      const fn = active.document.functions.find((item) => item.id === functionId);
+    const owner = client ?? this.localClient;
+    return this.withRuntime(id, owner, (requestDb, session, preparation) => {
+      const { document } = runtimeApplication(requestDb);
+      const fn = document.functions.find((item) => item.id === functionId);
       if (
-        fn?.type === 'XF100' &&
-        (!fn.attributes.InitialReadCount || fn.attributes.InitialReadCount === '0')
-      ) {
-        const key = JSON.stringify([
-          id,
-          client ?? this.localClient,
-          active.session.id,
-          active.revision,
-          functionId,
-          query.refresh,
-          query.remember ?? false,
-          query.search ?? '',
-          query.filters ?? '',
-          query.sort ?? '',
-          query.direction ?? 'asc',
-          query.parameters ?? '',
-        ]);
-        let entry = this.listingCache.get(key);
-        if (!entry || entry.expires <= Date.now()) {
-          const page = this.withRuntime(id, client, (db) =>
-            applicationList(db, functionId, { ...query, offset: 0 }, undefined, true),
+        !fn ||
+        !['XF100', 'XF110'].includes(fn.type) ||
+        Number(fn.attributes.InitialReadCount ?? 0) !== 0
+      )
+        return applicationList(requestDb, functionId, query);
+      const identity = this.authenticatedContext(id, owner);
+      const key = JSON.stringify([
+        id,
+        owner,
+        session.id,
+        session.revision,
+        identity,
+        functionId,
+        query.refresh ?? null,
+        query.remember ?? false,
+        query.search ?? '',
+        query.filters ?? '',
+        query.sort ?? '',
+        query.direction ?? 'asc',
+        query.reverseOrder ?? false,
+        query.parameters ?? '',
+      ]);
+      let entry = this.listingCache.get(key);
+      if (!entry) {
+        // Without a nonce, an explicit condition change back to an earlier value
+        // is a new search. Expiry alone (no current reader) still fails closed.
+        const changedNonceFreeSearch =
+          query.refresh === undefined &&
+          !query.more &&
+          Number(query.offset ?? 0) === 0 &&
+          [...this.listingCache.values()].some(
+            (old) =>
+              old.project === id &&
+              old.client === owner &&
+              old.functionId === functionId &&
+              old.nonceFree,
           );
-          entry = { project: id, page, expires: Date.now() + 300000 };
-          if (this.listingCache.size >= 8)
-            this.listingCache.delete(this.listingCache.keys().next().value!);
+        if (changedNonceFreeSearch) this.retiredListings.delete(key);
+        if (query.more || this.retiredListings.has(key))
+          throw new StorageError(
+            '一覧の保持期間が終了しました。新しい検索で読み直してください。',
+            409,
+          );
+        // A new search in this owner/function retires its previous VM. Other tabs,
+        // clients and functions never borrow that VM or its row globals.
+        for (const [oldKey, old] of this.listingCache)
+          if (old.project === id && old.client === owner && old.functionId === functionId)
+            this.retireListing(oldKey);
+        if (this.listingCache.size >= 8 || this.retiredListings.size >= 1000)
+          throw new StorageError(
+            '保持中の一覧数の上限です。不要な実行セッションを終了してください。',
+            409,
+          );
+        const db = this.openProjectDatabase(id);
+        try {
+          this.bindStandaloneHostFeedback(db, id, owner);
+          bindTransactionGuard(db, this.executionAuthorization(id, owner, identity));
+          const retainedSession = structuredClone(session);
+          bindSession(db, retainedSession, document, preparation);
+          entry = {
+            project: id,
+            client: owner,
+            functionId,
+            session: retainedSession,
+            db,
+            reader: new ListInvocation(db, document, functionId),
+            nonceFree: query.refresh === undefined,
+            timer: setTimeout(() => {
+              try {
+                this.retireListing(key);
+              } catch {
+                /* sticky disposal proof */
+              }
+            }, 300000).unref(),
+          };
           this.listingCache.set(key, entry);
+        } catch (error) {
+          closeDatabase(db);
+          throw error;
         }
-        const offset = query.offset ?? 0;
-        return {
-          ...entry.page,
-          records: entry.page.records.slice(offset, offset + 50),
-          offset,
-          limit: 50,
-        };
       }
-    }
-    return this.withRuntime(id, client, (db) => applicationList(db, functionId, query));
+      Object.assign(entry.session, structuredClone(session));
+      try {
+        const page = entry.reader.query(query);
+        Object.assign(session, structuredClone(entry.session));
+        entry.timer.refresh();
+        return page;
+      } catch (error) {
+        if (entry.reader.failed) this.retireListing(key);
+        throw error;
+      } finally {
+        this.invalidatePersistedListings(id, entry.db, false, key);
+      }
+    });
   }
   applicationPicker(
     id: string,
@@ -2074,8 +2238,7 @@ export class ProjectStore {
       throw new StorageError('一括編集の入力待ちは100件までです。', 409);
     const { state: active, preparation } = this.runtimeState(id, owner);
     const sessionBaseline = structuredClone(this.sessions.get(owner + ':' + id)!);
-    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
-    bindHostProject(db, this.hostAccess, id);
+    const db = this.openProjectDatabase(id);
     try {
       const authorize = this.executionAuthorization(id, owner);
       authorize?.();
@@ -2098,6 +2261,8 @@ export class ProjectStore {
       if (this.aggregateFrames.get(frameKey)?.frame.db === db) this.retireAggregateFrame(frameKey);
       else closeDatabase(db);
       throw error;
+    } finally {
+      this.invalidatePersistedListings(id, db);
     }
   }
   previewAggregateRow(
@@ -2228,6 +2393,7 @@ export class ProjectStore {
         call.functionId,
         call.parameters,
         (session, reason) => {
+          this.invalidatePersistedListings(id, entry.frame.db, reason === 'commit');
           // Explicit common-child commits publish the shared checkpoint, even if the parent is discarded.
           // Ordinary close/rollback leaves uncommitted attributes isolated until aggregate save.
           if (reason === 'commit') {
@@ -2238,7 +2404,6 @@ export class ProjectStore {
         () => {
           release();
           this.finishExecution(execution.state.id);
-          this.invalidateListingCache(id);
         },
         this.checkLists.get(sessionKey)!.dialog,
         undefined,

@@ -211,6 +211,7 @@ export function DetailTable({
   onQuery,
   onPrompt,
   initialQuery = emptyDetailQuery,
+  'aria-describedby': describedBy,
 }: {
   id: string;
   document: ModelDocument;
@@ -229,6 +230,7 @@ export function DetailTable({
   onQuery?: (query: ExecuteQuery) => void;
   onPrompt?: (source: string, values: RecordValues) => void;
   initialQuery?: ExecuteQuery;
+  'aria-describedby'?: string;
 }) {
   const [localPage, setPage] = useState<AppPage>();
   const page = onQuery ? executionPage : localPage;
@@ -249,18 +251,30 @@ export function DetailTable({
     setFilterValues(JSON.parse(initialQuery.filters ?? '{}'));
     setOffset(Number(initialQuery.offset ?? 0));
   }, [initialQuery.filters, initialQuery.offset, onQuery]);
+  useEffect(() => {
+    if (onQuery && executionPage) setOffset(executionPage.offset);
+  }, [onQuery, executionPage?.offset]);
   const table = document.tables.find((item) => item.id === detail.table);
   useEffect(() => {
     let live = true;
     setPage(undefined);
     setError('');
     const cancel = activityTimeout(() => {
+      const searchChanged =
+        search !== (initialQuery.search ?? '') ||
+        JSON.stringify(filterValues) !== (initialQuery.filters ?? '{}');
+      const conditionsChanged =
+        searchChanged ||
+        sort !== (initialQuery.sort ?? '') ||
+        direction !== (initialQuery.direction ?? 'asc');
       const query = {
         search,
-        offset,
+        offset: onQuery && conditionsChanged ? 0 : offset,
         direction,
         ...(sort ? { sort } : {}),
         filters: JSON.stringify(filterValues),
+        // A complete native tab resorts its cached read set without BR/AR/AS.
+        refresh: searchChanged ? crypto.randomUUID() : initialQuery.refresh,
       };
       if (onQuery) {
         if (
@@ -356,7 +370,10 @@ export function DetailTable({
           onClick={() =>
             onQuery({
               search,
-              offset,
+              offset: 0,
+              more: undefined,
+              readAll: undefined,
+              refresh: crypto.randomUUID(),
               direction,
               ...(sort ? { sort } : {}),
               filters: JSON.stringify(filterValues),
@@ -382,7 +399,7 @@ export function DetailTable({
             trailing={Number(canOpen) + Number(!!selectable)}
             className="table-wrap"
           >
-            <table onKeyDown={runtimeRowKeyDown}>
+            <table onKeyDown={runtimeRowKeyDown} aria-describedby={describedBy}>
               <thead>
                 <tr>
                   {columns.map((column, index) => (
@@ -490,7 +507,25 @@ export function DetailTable({
               <div className="table-empty">この見出しに対応する明細はありません。</div>
             )}
           </ScreenTable>
-          <Pagination page={page} onChange={setOffset} />
+          <Pagination
+            page={page}
+            onChange={setOffset}
+            onNextRead={
+              onQuery
+                ? () =>
+                    onQuery({
+                      ...initialQuery,
+                      search,
+                      sort: sort || undefined,
+                      direction,
+                      filters: JSON.stringify(filterValues),
+                      offset: page.readCount,
+                      more: true,
+                      readAll: false,
+                    })
+                : undefined
+            }
+          />
         </>
       )}
     </>
@@ -558,10 +593,19 @@ function DetailCell({
   return <>{label}</>;
 }
 
-function Pagination({ page, onChange }: { page: AppPage; onChange: (offset: number) => void }) {
+function Pagination({
+  page,
+  onChange,
+  onNextRead,
+}: {
+  page: AppPage;
+  onChange: (offset: number) => void;
+  onNextRead?: () => void;
+}) {
   return (
     <div className="pagination">
       <span>
+        {page.pagedRead && page.hasMore ? '元データ候補 ' : ''}
         {page.total}件中 {page.total ? page.offset + 1 : 0}–{page.offset + page.records.length}件
       </span>
       <button
@@ -573,8 +617,20 @@ function Pagination({ page, onChange }: { page: AppPage; onChange: (offset: numb
       </button>
       <button
         className="button secondary small"
-        disabled={page.offset + page.limit >= page.total}
-        onClick={() => onChange(page.offset + page.limit)}
+        disabled={
+          !(page.pagedRead && page.hasMore && onNextRead) &&
+          page.offset + page.limit >= (page.pagedRead ? (page.loadedCount ?? 0) : page.total)
+        }
+        onClick={() => {
+          if (
+            page.pagedRead &&
+            page.hasMore &&
+            page.offset + page.limit >= (page.loadedCount ?? 0) &&
+            onNextRead
+          )
+            onNextRead();
+          else onChange(page.offset + page.limit);
+        }}
       >
         次へ
       </button>

@@ -48,7 +48,11 @@ function setup(prefix: string, configure: (f: ReturnType<typeof filterGroupsFixt
         );
     }
   });
-  const ordinary = (offset = 0) => store.applicationList(id, f.list.id, { offset });
+  // These are full-set filter/REFLECT equivalence checks, not first-window checks.
+  const ordinary = (offset = 0) => {
+    store.applicationList(id, f.list.id, { readAll: true });
+    return store.applicationList(id, f.list.id, { offset });
+  };
   const start = (parameters: Record<string, string> = {}) =>
     store.startExecution(
       id,
@@ -58,7 +62,13 @@ function setup(prefix: string, configure: (f: ReturnType<typeof filterGroupsFixt
     );
   const refresh = randomUUID();
   const retained = async (state: ExecutionState, offset = 0) => {
-    const query = { search: '', direction: 'asc' as const, offset, refresh };
+    const query = {
+      search: '',
+      direction: 'asc' as const,
+      offset,
+      refresh,
+      ...(offset === 0 ? { readAll: true } : {}),
+    };
     if (f.list.type === 'XF110') {
       const next = await store.replyExecution(
         id,
@@ -435,6 +445,19 @@ test.each([
       );
       expect(state.status, state.error).toBe('waiting');
       expect(state.pending?.dialog.kind).toBe('header');
+      const refresh = randomUUID();
+      state = await f.store.replyExecution(
+        f.id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          action: 'headerQuery',
+          query: { search: '', direction: 'asc', offset: 0, refresh, readAll: true },
+        },
+        'owner',
+      );
       for (const [offset, ordinary] of [
         [0, first],
         [50, tail],
@@ -448,7 +471,7 @@ test.each([
             cancel: false,
             values: {},
             action: 'headerQuery',
-            query: { search: '', direction: 'asc', offset },
+            query: { search: '', direction: 'asc', offset, refresh },
           },
           'owner',
         );

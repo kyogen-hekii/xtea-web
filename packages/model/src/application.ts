@@ -495,6 +495,8 @@ export const saveApplicationSchema = z
     definition: applicationSchema,
   })
   .strict();
+/** Existing list/presentation page size, shared by default-all read windows. */
+export const DEFAULT_LIST_PAGE_SIZE = 50;
 export const executeQuerySchema = z.object({
   search: z.string().max(200).default(''),
   offset: z.coerce.number().int().min(0).max(500000).default(0),
@@ -507,6 +509,9 @@ export const executeQuerySchema = z.object({
   filters: z.string().max(20000).optional(),
   parameters: z.string().max(20000).optional(),
   more: z
+    .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
+    .optional(),
+  readAll: z
     .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
     .optional(),
   refresh: z.uuid().optional(),
@@ -731,9 +736,14 @@ export type AppPage = {
   filterDefaults?: RecordValues;
   filterPromptLists?: PromptListMap;
   fieldChoices?: FieldChoiceMap;
-  /** Source rows consumed by this read (not the number passing evaluated filters). */
+  /** Source positions consumed (D13 includes absent snapshot keys), not accepted rows. */
   readCount?: number;
   hasMore?: boolean;
+  /** D13: source candidates may exceed the accepted rows read so far. */
+  pagedRead?: boolean;
+  loadedCount?: number;
+  /** D13: initial-snapshot keys missing when reached (deletion/key change). */
+  missingCount?: number;
 };
 
 export function newDocument(

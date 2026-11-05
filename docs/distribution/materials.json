@@ -4990,6 +4990,11 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Separately scoped runtime presentation, help and image references; no verbatim Java."
     },
+    "packages/storage/src/connection-persistence.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host-only connection evidence for independent durable data changes; no verbatim Java."
+    },
     "packages/storage/src/connection-authorization.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
@@ -7392,6 +7397,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-list-read-snapshot.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored bounded host-key retention for the original materialized list read semantics; no verbatim Java. Conservative original-compatibility mapping."
+    },
+    "packages/storage/src/application-list-invocation.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored retained HTTP adapter for original list rule/read lifecycle, using the common runtime cursor; no verbatim Java. Conservative original-compatibility mapping."
     },
     "packages/storage/src/application-runtime.ts": {
       "classification": "ported",

@@ -16,7 +16,7 @@ import { DetailTable } from './HeaderDetailRunner';
 import { RuntimeOutputMenu } from './RuntimeOutputMenu';
 import { ScreenStructure } from './ScreenLayout';
 import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
-import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { runtimeTabKeyDown, RuntimeHelp } from './runtime-controls';
 import './record-controls.css';
 
@@ -56,6 +56,7 @@ export function ExecutionHeader({
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
   const table = document.tables.find((table) => table.id === fn.table)!;
   const detail = fn.details.find((detail) => detail.id === dialog.tab);
+  const readStateId = useId();
   const container = useRef<HTMLDivElement>(null);
   const queryFocus = useRef<HTMLElement | null>(null);
   const selectable =
@@ -191,6 +192,48 @@ export function ExecutionHeader({
                     </button>
                   ))}
                 </div>
+                {dialog.page?.pagedRead && (
+                  <p id={readStateId} className="runtime-list-read-state">
+                    読込済み {dialog.page.loadedCount}件（走査 {dialog.page.readCount}
+                    行）。選択・出力は読込済みの行が対象です。
+                    {dialog.page.hasMore
+                      ? ' 未読の行があります。見出し集計（AS）は全件読取完了後に実行します。現在の集計値は未完了です。'
+                      : ' 読取・見出し集計完了。'}
+                    {' 初回検索時の対象を読みます。追加行・順序変更は再検索で反映します。'}
+                    {!!dialog.page.missingCount &&
+                      ` 読取時にキーが見つからなかった${dialog.page.missingCount}件を除外しました（削除・キー変更など）。`}
+                  </p>
+                )}
+                {dialog.page?.pagedRead && dialog.page.hasMore && (
+                  <div className="modal-actions">
+                    <button
+                      className="button secondary"
+                      onClick={() =>
+                        search({
+                          ...dialog.query,
+                          offset: dialog.page!.readCount,
+                          more: true,
+                          readAll: false,
+                        })
+                      }
+                    >
+                      次のページを読む
+                    </button>
+                    <button
+                      className="button secondary"
+                      onClick={() =>
+                        search({
+                          ...dialog.query,
+                          offset: dialog.page!.readCount,
+                          more: true,
+                          readAll: true,
+                        })
+                      }
+                    >
+                      全件を読む
+                    </button>
+                  </div>
+                )}
                 <RuntimeOutputMenu
                   actions={dialog.buttons.filter((button) => button.action === 'OUTPUT')}
                   busy={busy}
@@ -203,6 +246,7 @@ export function ExecutionHeader({
                     detail={detail}
                     headerKey={dialog.header.key}
                     executionPage={dialog.page}
+                    aria-describedby={dialog.page?.pagedRead ? readStateId : undefined}
                     onQuery={search}
                     onPrompt={onPrompt}
                     initialQuery={dialog.query}
