@@ -50,12 +50,14 @@ import {
   type ModelDocument,
   type ScriptParameters,
   type ScriptDialog,
+  type ModelField,
   type RecordValues,
 } from '@xtea/model';
 import { scriptHostEnvironment } from './application-script-environment';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { missingReferenceValue } from './application-record-values';
+import { validateHeaderKeyDialogValue } from './application-header-key-input';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError, TimerPreviewBoundaryError } from './errors';
 import { assertMainWrite } from './application-store';
@@ -156,6 +158,8 @@ export class ScriptExecution {
   state: ExecutionState;
   private next = deferred<ExecutionState>();
   private pending?: ReturnType<typeof deferred<ExecutionReply>>;
+  /** Server-owned wait policy, never inferred from a title or caller-supplied metadata. */
+  private headerKeyInput?: ModelField[];
   private replies = new Map<string, { input: ExecutionReply; result: Promise<ExecutionState> }>();
   /** Keep each suspended console tick replayable until its frame finishes. */
   private pinnedReplies = new Map<string, string>();
@@ -1523,7 +1527,13 @@ export class ScriptExecution {
           continue;
         }
         try {
-          values[field.key] = validateInputFieldValue(field, value);
+          values[field.key] = this.headerKeyInput
+            ? validateHeaderKeyDialogValue(
+                field,
+                value,
+                this.headerKeyInput.find((item) => item.id === field.key),
+              )
+            : validateInputFieldValue(field, value);
         } catch (error) {
           throw new StorageError((error as Error).message, 422, field.key);
         }
@@ -1590,7 +1600,11 @@ export class ScriptExecution {
         if (owner === step) this.pinnedReplies.delete(id);
   }
 
-  private async dialog(dialog: ScriptDialog, preserveSelection = false) {
+  private async dialog(
+    dialog: ScriptDialog,
+    preserveSelection = false,
+    headerKeyInput?: ModelField[],
+  ) {
     this.assertTransactionOwner();
     this.authorize?.('presentation');
     if (!preserveSelection) {
@@ -1599,6 +1613,7 @@ export class ScriptExecution {
       this.selectionQuery = '';
     }
     this.pending = deferred<ExecutionReply>();
+    this.headerKeyInput = headerKeyInput;
     this.state = {
       ...this.state,
       status: 'waiting',
@@ -3476,11 +3491,19 @@ export class ScriptExecution {
     transfer: MapTransfer | undefined,
     capture: (graph: MapTransfer) => void,
   ) {
-    const frame = new HeaderInvocation(this.db, functionId, parameters, transfer, async (offer) => {
-      const reply = await this.dialog(offer);
+    const wait = async (offer: ScriptDialog, keys?: ModelField[]) => {
+      const reply = await this.dialog(offer, false, keys);
       this.guard();
       return reply;
-    });
+    };
+    const frame = new HeaderInvocation(
+      this.db,
+      functionId,
+      parameters,
+      transfer,
+      (offer) => wait(offer),
+      (offer, fields) => wait(offer, fields),
+    );
     const parentFrame = this.headerFrame;
     const parentGraphOwner = this.graphOwner;
     this.graphOwner = frame.rules;
@@ -3492,6 +3515,12 @@ export class ScriptExecution {
         () => this.markWrite(),
       );
       let message = await frame.open();
+      if (frame.closedAtEntry) {
+        const result = frame.result();
+        this.endBoundary(boundary);
+        this.commitReturn(result.returnMap, functionId);
+        return result;
+      }
       for (;;) {
         const reply = await this.dialog(frame.dialog(message));
         this.guard();
@@ -3637,15 +3666,24 @@ export class ScriptExecution {
         const failedBefore = this.failedChild;
         let result;
         try {
+          const sharedArguments = button.action === 'ADD' ? frame.rules.mapGraph() : undefined;
           result = await this.invoke(
             target.functionId,
             target.parameters,
             depth + 1,
-            button.action === 'ADD' ? frame.rules.mapGraph() : undefined,
+            sharedArguments,
           );
           this.guard();
-          if (button.action === 'ADD')
-            frame.rules.replaceParameters(result.parameters, result.graph);
+          if (button.action === 'ADD') {
+            // XF300:1983–1985 passes the parent Map; it does not adopt a child's
+            // rebound Map. Shared nodes/epochs still return in either case.
+            if (
+              !result.graph?.parametersMapId ||
+              result.graph.parametersMapId === sharedArguments?.parametersMapId
+            )
+              frame.rules.replaceParameters(result.parameters, result.graph);
+            else frame.rules.applyGraph(result.graph);
+          }
           if (this.failedChild !== failedBefore || String(result.returnMap.RETURN_CODE) === '99')
             throw new Error(
               String(result.returnMap.RETURN_MESSAGE ?? '子の処理が正常に終了しませんでした。'),

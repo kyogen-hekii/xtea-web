@@ -351,17 +351,17 @@ for (const type of ['XF200', 'XF300', 'XF310'] as const) {
     expect(response.request().postDataJSON().parameters).toEqual({});
     const state = await response.json();
     if (type === 'XF300') {
-      // This engine currently requires header keys as invocation arguments. Do not
-      // fabricate keys or silently fall back to a menu preview for FUNCTION startup.
+      // FUNCTION startup reaches the same missing-key wait as a parent call;
+      // do not fabricate keys or fall back to an ordinary menu preview.
       expect(state).toMatchObject({
         functionId: panel.id,
-        status: 'failed',
+        status: 'waiting',
         commits: 0,
-        error: '見出しキーを呼出引数に指定してください: TENANT',
+        pending: { dialog: { kind: 'input', title: panel.name + '・見出しキー' } },
       });
-      await expect(page.getByRole('alert')).toContainText(
-        '見出しキーを呼出引数に指定してください: TENANT',
-      );
+      await expect(
+        page.getByRole('dialog', { name: panel.name + '・見出しキー', exact: true }),
+      ).toBeVisible();
     } else {
       expect(state).toMatchObject({ functionId: panel.id, status: 'waiting' });
       await expect(page.getByRole('dialog')).toBeVisible();

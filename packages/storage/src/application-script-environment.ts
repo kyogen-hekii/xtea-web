@@ -158,9 +158,13 @@ export function scriptHostEnvironment(
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
       executeScript: (text) => { __runDynamicScript(text); },
       callFunction(id) {
-        const child=__xteaControl('call',String(id),this.parmMap.toJSON(),__exportGraph(this.parmMap,this.returnMap));
+        const functionId=String(id), values=this.parmMap.toJSON(), graph=__exportGraph(this.parmMap,this.returnMap);
+        const child=__xteaControl('call',functionId,values,graph);
         __restoreGraph(child.graph);
-        __replaceMapData(this.parmMap,__restoreMap(child.parameters,child.graph?.parameters));
+        // A native owner may rebind its parameter reference (XF300 key input).
+        // Restore shared objects, but never copy a different Map into our retained one.
+        if(!child.graph?.parametersMapId || child.graph.parametersMapId===graph.parametersMapId)
+          __replaceMapData(this.parmMap,__restoreMap(child.parameters,child.graph?.parameters));
         this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');
       },
       setProcessLog: (text) => __xteaControl('log',String(text)),
@@ -200,9 +204,11 @@ export function scriptHostEnvironment(
     session.executeFunction = (id,parameters=null) => {
       const map=parameters===null?new ScriptMap():parameters;
       if(!(map instanceof ScriptMap)) throw new Error('Session.executeFunction requires a Map or null');
-      const child=__xteaControl('sessionCall',String(id),map.toJSON(),__exportGraph(map,{}));
+      const functionId=String(id), values=map.toJSON(), graph=__exportGraph(map,{});
+      const child=__xteaControl('sessionCall',functionId,values,graph);
       __restoreGraph(child.graph);
-      __replaceMapData(map,__restoreMap(child.parameters,child.graph?.parameters));
+      if(!child.graph?.parametersMapId || child.graph.parametersMapId===graph.parametersMapId)
+        __replaceMapData(map,__restoreMap(child.parameters,child.graph?.parameters));
       return __restoreMapObject(child.returnMap,child.graph,'returned');
     };
     Object.defineProperties(session, {

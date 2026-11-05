@@ -1560,6 +1560,26 @@ export class RuleExecution {
     this.replaceMap('parmMap', parameters, graph);
   }
 
+  /** XF300 key entry assigns its dialog-owned Map (XF300:1294). This is a
+   * reference rebind, not replaceParameters' in-place update of a shared Map. */
+  rebindParameters(parameters: RecordValues) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(
+      `instance.parmMap=new ScriptMap(__parse(${JSON.stringify(JSON.stringify(parameters))}));`,
+    ).dispose();
+  }
+
+  /** Native fetch copies qualified arguments by reference before BR (XF300:1273).
+   * Do not round-trip values through JSON: Long/object identity and number types survive. */
+  copyQualifiedParameters(sources: { source: string; key: string }[]) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      const map=instance.parmMap;
+      for(const {source,key} of ${JSON.stringify(sources)})
+        if(map.containsKey(source)) map.put(key,map.get(source));
+    }`).dispose();
+  }
+
   replaceReturnMap(values: ScriptParameters, graph?: MapTransfer) {
     this.replaceMap('returnMap', values, graph);
   }

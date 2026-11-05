@@ -71,6 +71,7 @@ import {
   type AppPage,
   type ModelDocument,
   type ModelTable,
+  type ModelField,
   type ModelFunction,
   type ModelDetail,
   type ScreenField,
@@ -82,6 +83,7 @@ import {
   type RecordDialog,
   type HeaderDialog,
   type HeaderReadDialog,
+  type ScriptDialog,
   type ExecuteQuery,
   type AddRowList,
   type AggregateAdditionDraft,
@@ -126,6 +128,16 @@ import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
 import { filterPromptLists as preparePromptLists } from './application-prompt-list';
 import { reportDetailReadValue, reportReadValue } from './application-report-values';
+import {
+  acceptedHeaderKeys,
+  headerKeyDialogFields,
+  headerKeyFields,
+  headerKeySqlValue,
+  HEADER_KEY_EMPTY,
+  HEADER_KEY_GUIDE,
+  HEADER_KEY_NOT_FOUND,
+  suppliedHeaderKeys,
+} from './application-header-key-input';
 
 /** The original XF300 frame holds 20 detail arrays; a larger definition fails like the original. */
 const MAX_DETAIL_TABS = 20;
@@ -2742,7 +2754,18 @@ function* loadHeaderSteps(
   );
   statement.setReadBigInts(true);
   const rows = statement.all(
-    ...keys.map((field) => boundValue(table, field, prepared[field] ?? null)),
+    ...keys.map((field) =>
+      boundValue(
+        table,
+        field,
+        fn.type === 'XF300'
+          ? headerKeySqlValue(
+              table.fields.find((item) => item.id === field)!,
+              prepared[field] ?? null,
+            )
+          : (prepared[field] ?? null),
+      ),
+    ),
     ...fixed.params,
   );
   if (!rows.length) throw new StorageError('見出しレコードが見つかりません。', 404);
@@ -2814,6 +2837,11 @@ export class HeaderInvocation {
   /** Checkbox marks per tab, like the original per-tab row models. */
   private checked = new Map<string, Set<string>>();
   private key: RecordValues;
+  private initialKeys?: ReturnType<typeof suppliedHeaderKeys>;
+  /** The native dialog and its controls belong to the whole invocation. */
+  private keyInputValues: RecordValues = {};
+  private ownsKeyInputMap = false;
+  closedAtEntry = false;
 
   constructor(
     private db: DatabaseSync,
@@ -2821,6 +2849,7 @@ export class HeaderInvocation {
     parameters: ScriptParameters,
     transfer?: MapTransfer,
     private checkRead?: (offer: HeaderReadDialog) => Promise<ExecutionReply>,
+    private inputKeys?: (offer: ScriptDialog, fields: ModelField[]) => Promise<ExecutionReply>,
   ) {
     this.ctx = context(db, functionId);
     const { document, fn, table } = this.ctx;
@@ -2835,22 +2864,13 @@ export class HeaderInvocation {
         fail((error as Error).message);
       }
     }
-    const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
-    this.key = Object.fromEntries(
-      keys.map((key) => {
-        const value = parameters[table.id + '.' + key] ?? parameters[key];
-        if (
-          value == null ||
-          (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
-        )
-          fail('見出しキーを呼出引数に指定してください: ' + key);
-        return [key, isLongTransfer(value) ? value.$xteaLong : String(value)];
-      }),
-    );
-    this.rules = new RuleExecution(db, document, fn.id, { ...parameters, ...this.key }, transfer);
+    const supplied = suppliedHeaderKeys(table, headerKeyFields(fn, table), parameters);
+    this.key = supplied.key;
+    this.initialKeys = supplied;
+    this.rules = new RuleExecution(db, document, fn.id, parameters, transfer);
   }
 
-  async read() {
+  private async readHeader() {
     const { document, fn, table } = this.ctx;
     this.rules.setDynamicTab(null);
     this.header = await runRuleStepsAsync(
@@ -2863,8 +2883,80 @@ export class HeaderInvocation {
     this.rules.replaceParameters(controls.parameters);
   }
 
+  private closeEntry() {
+    this.closedAtEntry = true;
+    this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '01' });
+  }
+
+  /** All launch/reread paths share fetchHeaderRecord's admission/retry loop.
+   * Decide once per fetch, before BR/SQL, including parameters changed by a rule
+   * before a child-triggered reread (XF300:1956,2051,3542). */
+  async read() {
+    const fields = headerKeyFields(this.ctx.fn, this.ctx.table);
+    const supplied =
+      this.initialKeys ?? suppliedHeaderKeys(this.ctx.table, fields, this.rules.parameterMap());
+    this.initialKeys = undefined;
+    this.rules.copyQualifiedParameters(
+      fields.map((field) => ({ source: this.ctx.table.id + '.' + field.id, key: field.id })),
+    );
+    this.key = supplied.key;
+    let message = HEADER_KEY_GUIDE;
+    for (;;) {
+      if (supplied.required) {
+        if (!this.inputKeys) fail('見出しキーの入力待機を利用できません。');
+        // requestKeyValues clears only its own reusable result Map (XF300:8915),
+        // not its controls and never the original caller's argument Map.
+        if (this.ownsKeyInputMap) this.rules.replaceParameters({});
+        const reply = await this.inputKeys(
+          {
+            kind: 'input',
+            title: this.ctx.fn.name + '・見出しキー',
+            message,
+            options: [],
+            fields: headerKeyDialogFields(fields, this.keyInputValues),
+          },
+          fields,
+        );
+        if (reply.cancel) {
+          this.closeEntry();
+          return;
+        }
+        this.keyInputValues = Object.fromEntries(
+          fields.map((field) => [field.id, String(reply.values[field.id] ?? '')]),
+        );
+        try {
+          this.key = acceptedHeaderKeys(fields, reply.values);
+        } catch (error) {
+          if (!(error instanceof StorageError) || error.message !== HEADER_KEY_EMPTY) throw error;
+          message = HEADER_KEY_EMPTY;
+          continue;
+        }
+        // XF300:1294 rebinds to the dialog's Map; it never clears the caller's Map.
+        // Further requests reuse that owned Map and the dialog's retained controls.
+        if (this.ownsKeyInputMap) this.rules.replaceParameters(this.key);
+        else {
+          this.rules.rebindParameters(this.key);
+          this.ownsKeyInputMap = true;
+        }
+        this.rules.replaceReturnMap({ ...this.rules.returnMap(), ...this.key });
+      }
+      try {
+        await this.readHeader();
+        return;
+      } catch (error) {
+        if (!(error instanceof StorageError) || error.status !== 404) throw error;
+        if (!supplied.required) {
+          this.closeEntry();
+          return;
+        }
+        message = HEADER_KEY_NOT_FOUND;
+      }
+    }
+  }
+
   async open() {
     await this.read();
+    if (this.closedAtEntry) return '';
     // Original execute(): the first tab lists here once (when readable); every other tab
     // starts empty and lists through its first selection or the search button.
     if (this.shouldList(0)) await this.listTab(this.ctx.fn.details[0]!.id);
@@ -3110,6 +3202,7 @@ export class HeaderInvocation {
     const code = String(result.RETURN_CODE ?? '00');
     if (['10', '20', '30'].includes(code)) {
       await this.read();
+      if (this.closedAtEntry) return true;
       await this.listTab(this.tab);
     }
     const returned = this.rules.returnMap();
@@ -3524,6 +3617,7 @@ export class HeaderInvocation {
       (action.startsWith('CALL(') && ['10', '20'].includes(code))
     ) {
       await this.read();
+      if (this.closedAtEntry) return true;
       // Original HEADER-20/CALL-10/20 loop: every readable tab re-lists now; the rest are
       // cleared (rows dropped) and wait for the search button.
       for (const [index, tab] of this.tabs.entries()) {
