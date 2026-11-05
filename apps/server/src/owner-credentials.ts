@@ -52,6 +52,30 @@ const corrupt = () => new OwnerCredentialError('corrupt', '所有者の認証デ
 const exists = () => new OwnerCredentialError('exists', '所有者はすでに作成されています。');
 const busy = () => new OwnerCredentialError('busy', '別の所有者設定処理が実行中です。');
 
+/** Only a positively observed stamp race is retryable, never a general I/O error. */
+class OwnerStampChanged extends OwnerCredentialError {
+  constructor() {
+    super('corrupt', '所有者の認証データを確認できません。');
+  }
+}
+
+function readClosing<T>(read: () => T, close: () => void): T {
+  let result: T;
+  try {
+    result = read();
+  } catch (primary) {
+    try {
+      close();
+    } catch (cleanup) {
+      // A close failure after only a stamp race is itself unknown/fatal.
+      if (primary instanceof OwnerStampChanged) throw cleanup;
+    }
+    throw primary; // Definite validation errors always survive cleanup.
+  }
+  close();
+  return result;
+}
+
 function validateId(id: string) {
   if (
     typeof id !== 'string' ||
@@ -183,6 +207,14 @@ function storeStamp(root: string): StoreStamp | undefined {
       stat.birthtimeNs,
     ].join(':');
   };
+  // Validate the captured main-file observation before any retryable sidecar
+  // read can mask it. A later safe observation cannot erase an unsafe one.
+  const main = fileStamp(file);
+  const shmStamp = (stat: BigIntStats) => {
+    const stamp = fileStamp(stat);
+    if (stat.size === 0n || stat.size > 16n * 1024n * 1024n) throw corrupt();
+    return stamp;
+  };
   const instance = [
     directory.dev,
     directory.ino,
@@ -196,40 +228,47 @@ function storeStamp(root: string): StoreStamp | undefined {
     const sidecar = path + suffix;
     const stat = lstatSync(sidecar, { bigint: true, throwIfNoEntry: false });
     if (!stat) return '-';
-    const checked = fileStamp(stat);
-    if (suffix !== '-shm') return checked;
+    if (suffix !== '-shm') return fileStamp(stat);
+    const checked = shmStamp(stat);
     // SQLite updates the shared-memory file timestamps even on a read. Hash
     // its bounded contents instead, so our own validation does not invalidate
     // the cache while an actual WAL-index change still triggers a recheck.
-    if (stat.size === 0n || stat.size > 16n * 1024n * 1024n) throw corrupt();
     const fd = openSync(sidecar, 'r');
-    try {
-      if (fileStamp(fstatSync(fd, { bigint: true })) !== checked) throw corrupt();
-      const bytes = Buffer.alloc(Number(stat.size));
-      let offset = 0;
-      while (offset < bytes.length) {
-        const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
-        if (!read) throw corrupt();
-        offset += read;
-      }
-      const after = fstatSync(fd, { bigint: true });
-      const current = lstatSync(sidecar, { bigint: true, throwIfNoEntry: false });
-      if (!current || fileStamp(after) !== checked || fileStamp(current) !== checked)
-        throw corrupt();
-      return [
-        stat.dev,
-        stat.ino,
-        stat.mode,
-        stat.nlink,
-        stat.size,
-        stat.birthtimeNs,
-        createHash('sha256').update(bytes).digest('hex'),
-      ].join(':');
-    } finally {
-      closeSync(fd);
-    }
+    return readClosing(
+      () => {
+        if (shmStamp(fstatSync(fd, { bigint: true })) !== checked) throw new OwnerStampChanged();
+        const bytes = Buffer.alloc(Number(stat.size));
+        let offset = 0;
+        while (offset < bytes.length) {
+          const read = readSync(fd, bytes, offset, bytes.length - offset, offset);
+          if (!read) {
+            if (shmStamp(fstatSync(fd, { bigint: true })) !== checked)
+              throw new OwnerStampChanged();
+            throw corrupt();
+          }
+          offset += read;
+        }
+        const after = shmStamp(fstatSync(fd, { bigint: true }));
+        const current = lstatSync(sidecar, { bigint: true, throwIfNoEntry: false });
+        // Validate each observation independently: a missing/changed stamp must
+        // not short-circuit a definite unsafe FD or path observation.
+        const currentStamp = current ? shmStamp(current) : undefined;
+        if (!currentStamp || after !== checked || currentStamp !== checked)
+          throw new OwnerStampChanged();
+        return [
+          stat.dev,
+          stat.ino,
+          stat.mode,
+          stat.nlink,
+          stat.size,
+          stat.birthtimeNs,
+          createHash('sha256').update(bytes).digest('hex'),
+        ].join(':');
+      },
+      () => closeSync(fd),
+    );
   });
-  return { instance, change: [instance, fileStamp(file), ...sidecars].join('|') };
+  return { instance, change: [instance, main, ...sidecars].join('|') };
 }
 
 const readOnlyOwnerDatabase = (file: string) =>
@@ -244,17 +283,41 @@ export class OwnerIdentityCache {
     private readonly openDatabase: (file: string) => DatabaseSync = readOnlyOwnerDatabase,
   ) {}
   current(): OwnerRevision | undefined {
+    let observed = false;
+    let previous: OwnerRevision | undefined;
+    const same = (left: OwnerRevision | undefined, right: OwnerRevision | undefined) =>
+      (!left && !right) || sameOwnerRevision(left, right);
+    const observe = (current: OwnerRevision | undefined) => {
+      // No later snapshot/retry may erase positive evidence of a changed identity.
+      if (observed && !same(previous, current)) throw corrupt();
+      previous = current;
+      observed = true;
+    };
     try {
-      const before = storeStamp(this.root);
-      if (!before) {
-        this.cached = undefined;
-        return undefined;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const before = storeStamp(this.root);
+          if (!before) {
+            observe(undefined);
+            this.cached = undefined;
+            return undefined;
+          }
+          if (this.cached?.stamp.change === before.change) {
+            observe(this.cached.owner);
+            return this.cached.owner;
+          }
+          const { row, stamp } = readStableOwner(this.root, this.openDatabase, before, observe);
+          const result = row ? revision(row, stamp.instance) : undefined;
+          this.cached = { stamp, owner: result };
+          return result;
+        } catch (error) {
+          if (!(error instanceof OwnerStampChanged)) throw error;
+          // After a credential read, retry only if it matches a validated
+          // baseline. Otherwise we cannot prove the stamp was the only problem.
+          if (observed && (!this.cached || !same(previous, this.cached.owner))) throw corrupt();
+        }
       }
-      if (this.cached?.stamp.change === before.change) return this.cached.owner;
-      const { row, stamp } = readStableOwner(this.root, this.openDatabase, before);
-      const result = row ? revision(row, stamp.instance) : undefined;
-      this.cached = { stamp, owner: result };
-      return result;
+      throw corrupt(); // Exhaustion keeps main's permanent session revocation.
     } catch (error) {
       this.cached = undefined;
       throw error;
@@ -343,31 +406,34 @@ function owner(db: DatabaseSync): OwnerRow | undefined {
   return row;
 }
 
-/** Opening a WAL database can create its own sidecars. Validate again against
- * the new snapshot once; a second change or disappearance fails closed. */
+/** Opening a WAL database can create its own sidecars. Keep the existing two
+ * snapshots; only stamp-only churn may retry the whole cache validation. */
 function readStableOwner(
   root: string,
   openDatabase: (file: string) => DatabaseSync,
   initial: StoreStamp,
+  observe: (owner: OwnerRevision | undefined) => void = () => {},
 ): { row: OwnerRow | undefined; stamp: StoreStamp } {
   let before = initial;
   for (let attempt = 0; attempt < 2; attempt++) {
     const file = pathFor(root, false);
     if (!file) throw corrupt();
     const db = openDatabase(file);
-    let row: OwnerRow | undefined;
-    try {
-      schema(db, false);
-      row = owner(db);
-    } finally {
-      db.close();
-    }
+    const row = readClosing(
+      () => {
+        schema(db, false);
+        const current = owner(db);
+        observe(current ? revision(current, before.instance) : undefined);
+        return current;
+      },
+      () => db.close(),
+    );
     const after = storeStamp(root);
     if (!after) throw corrupt();
     if (before.change === after.change) return { row, stamp: after };
     before = after;
   }
-  throw corrupt();
+  throw new OwnerStampChanged();
 }
 
 async function changeOwner(root: string, id: string | undefined, password: string) {

@@ -363,12 +363,14 @@ test('RV-S12-CP1C-01: a same-host different-port iframe cannot initialize a numb
     expect(new URL(origin).hostname).toBe('127.0.0.1');
     expect(new URL(origin).port).not.toBe(String(address.port));
     // Do not read this refused iframe request's raw headers or body: the browser
-    // does not render the refused frame and can finish it in another renderer
-    // process, so Playwright may never receive the extra-info and
-    // allHeaders()/headerValue() wait forever. The server's status is the
+    // does not render the refused frame; finishing it in another renderer
+    // process is one possible reason Playwright may not receive extra-info and
+    // allHeaders()/headerValue() can wait forever. The server's status is the
     // evidence instead: admission answers 401 without a valid xtea-auth cookie,
-    // so 403 proves the browser sent one and the read was refused by origin;
-    // the cookie jar proves nothing was set.
+    // so 403 proves the browser sent one and the read was refused by origin.
+    // The comparison below proves only that the cookie jar did not change: it
+    // cannot see Set-Cookie resetting the same value or rejected by the browser.
+    // The server header check is in apps/server/src/admission.test.ts:155–172.
     const denied = await replied;
     expect(denied.status()).toBe(403);
     expect(await context.cookies(origin)).toEqual(cookiesBefore);

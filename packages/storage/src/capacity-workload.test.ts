@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   applicationFromLegacy,
   exportRuntimeFunctionsXml,
@@ -78,6 +79,34 @@ test.each(['scripted', 'filtered'] as const)(
     );
   },
 );
+
+test('HTTP first-page samples generate a refresh identity inside each measured action and retain correctness checks', () => {
+  const source = readFileSync('tools/measure-capacity.ts', 'utf8');
+  const firstPages = source.slice(
+    source.indexOf("for (const fn of ['LIST', 'BATCH', 'INQUIRY'])"),
+    source.indexOf("await measure(project.kind, 'LIST-sparse-first-page'"),
+  );
+  // The UUID must be evaluated in the action invoked for every sample, not once
+  // per workload. This tool is standalone and must not be imported (it starts a server).
+  expect(firstPages).toMatch(/fn \+ '-http-list', 2000, async \(\) => \{/);
+  expect(firstPages).toContain("endpoint(fn) + '/records?refresh=' + crypto.randomUUID()");
+  expect(firstPages).not.toContain("endpoint(fn) + '/records'");
+  expect(firstPages).toContain('checkPage(page, rows)');
+  expect(firstPages).toContain('readCount: page.readCount');
+  const check = source.slice(
+    source.indexOf('const checkPage ='),
+    source.indexOf('async function idle'),
+  );
+  for (const assertion of [
+    'page.total !== expectedTotal',
+    'page.records.length !== 50',
+    "page.records[0]?.key.ID !== '1'",
+    "page.records[49]?.key.ID !== '50'",
+    'row.fieldStates',
+    'row.values',
+  ])
+    expect(check).toContain(assertion);
+});
 
 test('statistics use median and nearest-rank p95 without mutating samples or dropping outliers', () => {
   const values = [20, 0, 10, 30];

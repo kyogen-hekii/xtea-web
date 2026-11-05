@@ -316,7 +316,7 @@ try {
     for (const fn of ['LIST', 'BATCH', 'INQUIRY']) {
       await measure(project.kind, fn + '-http-list', 2000, async () => {
         const start = performance.now();
-        const page = await json<AppPage>(endpoint(fn) + '/records');
+        const page = await json<AppPage>(endpoint(fn) + '/records?refresh=' + crypto.randomUUID());
         const ms = performance.now() - start;
         checkPage(page, rows);
         return {
