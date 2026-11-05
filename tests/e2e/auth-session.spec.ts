@@ -343,6 +343,7 @@ test('RV-S12-CP1C-01: a same-host different-port iframe cannot initialize a numb
       }
     };
     const before = snapshot();
+    const cookiesBefore = await context.cookies(origin);
     attacker = createHttpServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<iframe src="${origin}${base}/execute"></iframe>`);
@@ -358,16 +359,19 @@ test('RV-S12-CP1C-01: a same-host different-port iframe cannot initialize a numb
       (response) => response.url() === origin + base + '/execute',
     );
     await page.goto(`http://127.0.0.1:${address.port}/`);
-    // Read the raw request headers only after the response: for a quickly
-    // refused iframe navigation, request.allHeaders() alone can wait forever
-    // for extra-info that the browser already delivered with the response.
+    // Same host on another port: same-site, never same-origin.
+    expect(new URL(origin).hostname).toBe('127.0.0.1');
+    expect(new URL(origin).port).not.toBe(String(address.port));
+    // Do not read this refused iframe request's raw headers or body: the browser
+    // does not render the refused frame and can finish it in another renderer
+    // process, so Playwright may never receive the extra-info and
+    // allHeaders()/headerValue() wait forever. The server's status is the
+    // evidence instead: admission answers 401 without a valid xtea-auth cookie,
+    // so 403 proves the browser sent one and the read was refused by origin;
+    // the cookie jar proves nothing was set.
     const denied = await replied;
-    const sent = await denied.request().allHeaders();
-    expect(sent['sec-fetch-site']).toBe('same-site');
-    expect(sent.origin).toBeUndefined();
-    expect(sent.cookie?.includes('xtea-auth=')).toBe(true);
     expect(denied.status()).toBe(403);
-    expect(await denied.headerValue('set-cookie')).toBeNull();
+    expect(await context.cookies(origin)).toEqual(cookiesBefore);
     expect(snapshot()).toEqual(before);
     const normal = page.waitForResponse(
       (response) => response.url() === origin + base + '/execute',
