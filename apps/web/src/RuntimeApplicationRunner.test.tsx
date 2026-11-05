@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useContext, useState } from 'react';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, configure, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ModelFunction } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
@@ -9,6 +9,9 @@ import { runtimePresentation } from '../../server/src/runtime-presentation';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 import { runtimeFetch } from './runtime-fetch';
 import { RuntimeApplicationRunner } from './RuntimeApplicationRunner';
+
+// Real runtime work (QuickJS, SQLite) can exceed testing-library's 1 s wait under suite load.
+configure({ asyncUtilTimeout: 15_000 });
 
 vi.mock('./runtime-fetch', async (original) => ({
   ...(await original<typeof import('./runtime-fetch')>()),

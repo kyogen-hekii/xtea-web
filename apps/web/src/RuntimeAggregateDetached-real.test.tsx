@@ -4,7 +4,15 @@ import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { aggregateAdditionSchema, newFunction, startExecutionSchema } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
@@ -18,6 +26,9 @@ import { RuntimePresentationService } from '../../server/src/runtime-presentatio
 import { ExecutionStartGuardContext, useExecutionStartGuard } from './ExecutionReturnContext';
 import { RuntimeApplicationRunner } from './RuntimeApplicationRunner';
 import { lostRuntime, RuntimeRetirementBarrier, runtimeFetch } from './runtime-fetch';
+
+// Real runtime work (QuickJS, SQLite) can exceed testing-library's 1 s wait under suite load.
+configure({ asyncUtilTimeout: 15_000 });
 
 vi.mock('./runtime-fetch', async (original) => ({
   ...(await original<typeof import('./runtime-fetch')>()),

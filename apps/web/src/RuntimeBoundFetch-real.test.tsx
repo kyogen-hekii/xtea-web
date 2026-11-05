@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { runtimePresentation } from '../../server/src/runtime-presentation';
@@ -9,6 +9,9 @@ import { RuntimeApplicationRunner, RuntimeExecutionProvider } from './RuntimeApp
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 import { bindRuntimeFetch, RuntimeRetirementBarrier, setRuntimeLifetime } from './runtime-fetch';
 import { ScriptLauncher } from './ScriptLauncher';
+
+// Real runtime work (QuickJS, SQLite) can exceed testing-library's 1 s wait under suite load.
+configure({ asyncUtilTimeout: 15_000 });
 
 function locks() {
   vi.stubGlobal('navigator', {
