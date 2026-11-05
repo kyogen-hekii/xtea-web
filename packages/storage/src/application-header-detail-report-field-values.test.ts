@@ -243,13 +243,17 @@ test('XF390 physical scalar conversion: NULL/empty stays raw, exact numerics val
     expect(reportDetailReadValue({ ...field, virtual: true }, null)).toBeNull();
     expect(() => reportReadValue(field, null)).toThrow('NULL'); // header/XF290 unchanged
   }
-  for (const type of literals) {
+  for (const type of literals.filter((type) => type !== 'CLOB')) {
     const field = { ...newField('V', type), type };
     expect(reportDetailReadValue(field, null)).toBe('');
     expect(reportDetailReadValue(field, '')).toBe('');
     expect(reportDetailReadValue(field, '\t 2026-10-20 \r')).toBe('2026-10-20');
     expect(reportDetailReadValue(field, '\u00a0x\u00a0')).toBe('\u00a0x\u00a0');
   }
+  const clob = { ...newField('V', 'Clob'), type: 'CLOB' };
+  expect(reportDetailReadValue(clob, null)).toBeNull();
+  expect(reportDetailReadValue(clob, '')).toBe('');
+  expect(reportDetailReadValue(clob, ' x ')).toBe(' x ');
 });
 
 for (const type of [...integers, ...floats, ...literals])
@@ -272,7 +276,7 @@ for (const type of [...integers, ...floats, ...literals])
       else rules.initializeReportDetailColumns(scope);
       const text = `
         var cell=${f.lines.id}_TEXT;
-        if(cell.value!==${JSON.stringify(expected)} || cell.oldValue!==cell.value) throw Error('read/initialize type '+typeof cell.value+':'+cell.value);
+        if(${type === 'CLOB' && read && raw !== null ? "typeof cell.value!=='string' || !cell.value.startsWith('xtea.NativeClob@')" : 'cell.value!==' + JSON.stringify(expected)} || cell.oldValue!==cell.value) throw Error('read/initialize type '+typeof cell.value+':'+cell.value);
         cell.setOldValue('invalid ignored');if(cell.oldValue!==cell.value) throw Error('old setter');
         ${expected === null ? "try {cell.isValueChanged();throw Error('initial CLOB NULL comparison accepted');} catch(error) {if(!String(error).includes('NULL値')) throw error;}" : "if(cell.valueChanged) throw Error('read/initialize changed');"}
         ${type === 'CLOB' ? "if(cell.getBasicType()!=='CLOB' || cell.getNullValue()!==null || cell.isNull()) throw Error('distinct CLOB basic type');" : ''}

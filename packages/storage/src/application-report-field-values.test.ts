@@ -286,12 +286,17 @@ test('XF290 result-set conversion distinguishes setters, virtuals, NULL, empty a
     expect(() => reportReadValue(field, null)).toThrow('NULL');
     expect(() => reportReadValue(field, '1,234')).toThrow('小数形式');
   }
-  for (const type of ['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'TIME', 'TIMESTAMP']) {
+  for (const type of ['CHAR', 'VARCHAR', 'TEXT', 'TIME', 'TIMESTAMP']) {
     const field = { ...newField('VALUE', type), type };
     expect(reportReadValue(field, '\t hello \r')).toBe('hello');
     expect(reportReadValue(field, '\u00a0hello\u00a0')).toBe('\u00a0hello\u00a0');
     expect(reportReadValue(field, null)).toBe('');
     expect(reportReadValue(field, '')).toBe('');
+  }
+  for (const type of ['CLOB', 'BINARY', 'VARBINARY', 'BLOB']) {
+    const field = { ...newField('VALUE', type), type };
+    expect(reportReadValue(field, 'not a component read')).toBe('');
+    expect(reportReadValue(field, null)).toBe('');
   }
   expect(reportReadValue({ ...newField('DAY', 'Date'), type: 'DATE' }, null)).toBeNull();
   expect(

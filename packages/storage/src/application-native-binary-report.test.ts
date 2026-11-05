@@ -29,6 +29,107 @@ function importedDefinition(document: ModelDocument) {
 }
 
 for (const imported of [false, true])
+  for (const owner of ['XF290', 'XF390'] as const)
+    test(`${imported ? 'imported' : 'Web'} ${owner} binary header text components ignore BINARY and CLOB setters`, async () => {
+      const f =
+        owner === 'XF290'
+          ? reportFixture('BinaryComponent')
+          : headerDetailReportFixture('OtherBinaryComponent', false, 0);
+      f.table.fields.push(
+        { ...newField('RAW', 'Binary'), type: 'BINARY', size: 10 },
+        { ...newField('FILE', 'Blob'), type: 'BLOB', size: 0 },
+        {
+          ...newField('VCLOB', 'Virtual Clob'),
+          type: 'CLOB',
+          virtual: true,
+          attributes: { TypeOptions: 'VIRTUAL' },
+        },
+      );
+      f.edit.fields.push(
+        { source: f.table.id + '.RAW', caption: 'Binary', visible: true, options: '' },
+        { source: f.table.id + '.FILE', caption: 'Blob', visible: true, options: '' },
+      );
+      f.report.phrases = [
+        {
+          id: 'values',
+          attributes: {
+            Block: 'PARAGRAPH',
+            Order: '1',
+            FontID: 'BODY',
+            FontSize: '12',
+            Value: `&Text(BIN=)&DataSource(${f.table.id}.RAW)&Text( BLOB=)&DataSource(${f.table.id}.FILE)&Text( CLOB=)&DataSource(${f.table.id}.VCLOB)`,
+          },
+        },
+      ];
+      f.report.scripts = [
+        reportRule(
+          'before',
+          'BR',
+          '',
+          `
+          ${f.table.id}_RAW.setValue('before-read');
+          ${f.table.id}_VCLOB.setValue('ignored');
+        `,
+        ),
+        reportRule(
+          'after',
+          'AR',
+          'AR()',
+          `
+          const binary=${f.table.id}_RAW,blob=${f.table.id}_FILE,clob=${f.table.id}_VCLOB;
+          if(binary.getValue()!=='' || blob.getValue()!=='' || clob.getValue()!=='')throw Error('unhandled component read/set branch');
+          for(const field of [binary,blob,clob]) {
+            field.setOldValue('ignored');
+            if(field.getOldValue()!==field.getValue() || field.isValueChanged())throw Error('component old/current');
+          }
+          const wait=session.getOptionDialog();wait.addOption('OK');wait.request('binary components');
+          if(binary.getValue()!=='' || blob.getValue()!=='' || clob.getValue()!=='')throw Error('wait changed component');
+        `,
+        ),
+      ];
+      const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-binary-component-')));
+      const id = store.create({ name: 'Binary components' }).id;
+      const definition = imported ? importedDefinition(f.document) : f.definition;
+      store.saveApplication(id, 0, definition);
+      store.applyApplication(id, 1, definition.documents[0]!.id);
+      store.writeApplicationRecord(id, f.edit.id, 'create', {
+        definitionRevision: 1,
+        values: { KEY: 'one', TITLE: 'title', LOOKUP: null, RAW: 'AQI=', FILE: 'AwQ=' },
+      });
+      let state = await store.startExecution(
+        id,
+        f.report.id,
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: { KEY: 'one' },
+        },
+        'owner',
+      );
+      expect(state.pending?.dialog.kind, state.error).toBe('option');
+      expect(store.executionState(id, state.id, 'owner')).toEqual(state);
+      state = await store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          choice: 0,
+        },
+        'owner',
+      );
+      expect(state.status, state.error).toBe('completed');
+      const pdf = await inspectPdf(
+        store.executionOutput(id, state.id, state.outputs![0]!.id, 'owner').bytes,
+      );
+      expect(pdf.text).toMatch(/BIN=\s+BLOB=\s+CLOB=/);
+      const raw = store.applicationRecord(id, f.edit.id, { KEY: 'one' }).values;
+      expect(raw[f.table.id + '.RAW']).toBe('AQI=');
+      expect(raw[f.table.id + '.FILE']).toBe('AwQ=');
+    });
+
+for (const imported of [false, true])
   test(`${imported ? 'imported' : 'Web'} XF290 physical BYTEA produces its companion placeholder in a real PDF without replacing stored bytes`, async () => {
     const f = reportFixture('BinaryReport');
     f.table.fields.push(

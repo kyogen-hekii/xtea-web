@@ -12,6 +12,9 @@ import {
   type ApplicationDefinition,
   type ModelFunction,
   newField,
+  newDocument,
+  newTable,
+  newFunction,
   type RecordValues,
 } from '@xtea/model';
 import {
@@ -322,6 +325,162 @@ test('cached state getter turns remain interruptible and all native function han
     f.db.close();
   }
 });
+
+function nativeBindingSetup(imported: boolean, type: 'CLOB' | 'BLOB', initialOwner = 'XF100') {
+  let document = newDocument('runtime', 'NativeBinding', 'Native binding');
+  const table = newTable('Values', 'Values');
+  table.fields = [
+    { ...newField('ID', 'ID'), nullable: false },
+    { ...newField('DATA', 'Data'), type, size: 0 },
+  ];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  const lookup = { ...structuredClone(table), id: 'Lookup', name: 'Lookup' };
+  table.references = [
+    {
+      id: 'lookup',
+      target: lookup.id,
+      alias: 'ref',
+      fields: ['ID'],
+      targetFields: ['ID'],
+      displayFields: ['DATA'],
+      enforce: false,
+      attributes: {},
+    },
+  ];
+  document.tables = [table, lookup];
+  document.functions = ['XF100', 'XF200', 'XF110', 'XF300', 'XF310'].map((owner) => {
+    const fn = newFunction(owner, table, owner);
+    const fields = ['XF100', 'XF110'].includes(owner) ? fn.columns : fn.fields;
+    fields.push({ source: 'ref.DATA', caption: 'Reference', options: '', visible: true });
+    return fn;
+  });
+  const implicit = newFunction('XF200Implicit', table, 'XF200');
+  implicit.fields = implicit.fields.filter((field) => field.source !== 'Values.DATA');
+  document.functions.push(implicit);
+  if (imported) {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'Native binding',
+      files: [
+        {
+          name: 'native.xeaf',
+          base64: Buffer.from(exportRuntimeFunctionsXml(document)).toString('base64'),
+        },
+      ],
+    });
+    document = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+    ).documents[0]!;
+  }
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-native-templates-')));
+  const id = store.create({ name: 'Native bindings' }).id;
+  store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+  store.applyApplication(id, 1, document.id);
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  bindSession(db, newRuntimeSession(db, document, 1), document);
+  return { db, table: document.tables[0]!, rules: new RuleExecution(db, document, initialOwner) };
+}
+
+for (const imported of [false, true]) {
+  test(`${imported ? 'imported' : 'Web'} CLOB reference NULL/non-NULL alternates read metadata under one nominal template key in one VM`, () => {
+    const f = nativeBindingSetup(imported, 'CLOB'),
+      rules = f.rules;
+    const binding = vi.spyOn(rules, 'bindListTemplate');
+    let vm: unknown;
+    try {
+      for (const value of [null, ' contents ', null, '', 'other']) {
+        const scope: RecordValues = { 'ref.DATA': value };
+        rules.initialize(f.table, { ID: 'A', DATA: 'primary' }, scope);
+        vm ??= Reflect.get(rules, 'vm');
+        expect(Reflect.get(rules, 'vm')).toBe(vm);
+        rules.run(
+          [
+            {
+              id: 'observe',
+              name: '',
+              event: '',
+              phase: '',
+              attributes: {},
+              text: `
+          const field=ref_DATA;
+          if(${JSON.stringify(value)}===null ? field.getValue()!==null : !String(field.getValue()).startsWith('xtea.NativeClob@'))throw Error('stale native read mode');
+          if(field.getOldValue()!==field.getValue() || field.isValueChanged())throw Error('column old/current changed');
+        `,
+            },
+          ],
+          'native observation',
+        );
+      }
+      expect(binding.mock.calls.map((call) => call[2]['ref.DATA']!.read)).toEqual([
+        false,
+        true,
+        false,
+        true,
+        true,
+      ]);
+      const keys = binding.mock.calls.map(([table, , entries, denied, read]) =>
+        JSON.stringify([table.id, Object.keys(entries), read, denied]),
+      );
+      expect(new Set(keys).size).toBe(1);
+      expect(binding.mock.results.every((result) => result.value === false)).toBe(true);
+      expect((Reflect.get(rules, 'listBindingTemplates') as Map<unknown, unknown>).size).toBe(0);
+    } finally {
+      rules.close();
+      f.db.close();
+    }
+  });
+
+  test(`${imported ? 'imported' : 'Web'} same-table declared/implicit XF200 then XF110/XF300/XF310 construction metadata cannot enter a stale template in one VM`, () => {
+    const f = nativeBindingSetup(imported, 'BLOB', 'XF200'),
+      rules = f.rules;
+    const binding = vi.spyOn(rules, 'bindListTemplate');
+    let vm: unknown;
+    try {
+      // Stress the binding boundary beyond normal per-owner VM ownership.
+      // No guest owner/overlay change is claimed: only host metadata/eligibility.
+      for (const owner of ['XF200', 'XF200Implicit', 'XF110', 'XF300', 'XF310']) {
+        Reflect.set(rules, 'functionId', owner);
+        const scope: RecordValues = { 'ref.DATA': 'AQI=' };
+        rules.initialize(f.table, { ID: 'A', DATA: 'AQI=' }, scope);
+        vm ??= Reflect.get(rules, 'vm');
+        expect(Reflect.get(rules, 'vm')).toBe(vm);
+        rules.run(
+          [
+            {
+              id: 'observe',
+              name: '',
+              event: '',
+              phase: '',
+              attributes: {},
+              text: `
+          const field=Values_DATA;let current,failed=false;try{current=field.getValue();}catch(error){failed=true;}
+          if(field.blobComponent!==${owner === 'XF200'} || !!field.implicitTextComponent!==${owner === 'XF200Implicit'})throw Error('stale component construction');
+          ${owner === 'XF200' ? `if(!failed)throw Error('declared Blob component must refuse String cast');` : owner === 'XF110' ? `if(failed || !String(current).startsWith('xtea.NativeBlob@'))throw Error('list native object text');` : `if(failed || current!=='')throw Error('header text component');`}
+        `,
+            },
+          ],
+          'owner metadata',
+        );
+      }
+      expect(binding.mock.calls.map((call) => call[2]['Values.DATA']!.blobComponent)).toEqual([
+        true,
+        false,
+        false,
+        false,
+        false,
+      ]);
+      const keys = binding.mock.calls.map(([table, , entries, denied, read]) =>
+        JSON.stringify([table.id, Object.keys(entries), read, denied]),
+      );
+      expect(new Set(keys).size).toBe(1);
+      expect(binding.mock.results.every((result) => result.value === false)).toBe(true);
+      expect((Reflect.get(rules, 'listBindingTemplates') as Map<unknown, unknown>).size).toBe(0);
+    } finally {
+      rules.close();
+      f.db.close();
+    }
+  });
+}
 
 test('native and editing bind owners decline templates; trusted expression inputs fail closed for object literal semantics', () => {
   const f = setup('scripted'),

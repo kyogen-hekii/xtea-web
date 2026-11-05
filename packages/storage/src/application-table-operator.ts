@@ -110,7 +110,8 @@ export function executeTableOperator(
               !item.attributes.DB && physicalTable(db, document.id, item.id) === column.table,
           );
       const field = table?.fields.find((item) => item.id === column.column);
-      if (field && nativeBinaryType(field.type)) nativeColumns.set(column.name, field.type);
+      if (field && (nativeBinaryType(field.type) || field.type === 'CLOB'))
+        nativeColumns.set(column.name, field.type);
     }
     const rows = runBoundedOperatorRead(
       db,
@@ -132,12 +133,14 @@ export function executeTableOperator(
               : ''
             : options.rawRows
               ? value
-              : nativeColumns.has(key)
-                ? {
-                    $xteaNativeBytes: value,
-                    kind: nativeColumns.get(key) === 'BLOB' ? 'blob' : 'bytes',
-                  }
-                : driverPromptTrim(value),
+              : nativeColumns.get(key) === 'CLOB'
+                ? { $xteaNativeClob: value }
+                : nativeColumns.has(key)
+                  ? {
+                      $xteaNativeBytes: value,
+                      kind: nativeColumns.get(key) === 'BLOB' ? 'blob' : 'bytes',
+                    }
+                  : driverPromptTrim(value),
         ]),
       ),
     );
@@ -647,13 +650,15 @@ export function executeTableOperator(
             : ''
           : options.rawRows
             ? value
-            : nativeBinaryType(selected.find((item) => item.id === key)?.type ?? '')
-              ? {
-                  $xteaNativeBytes: value,
-                  kind:
-                    selected.find((item) => item.id === key)?.type === 'BLOB' ? 'blob' : 'bytes',
-                }
-              : driverPromptTrim(value),
+            : selected.find((item) => item.id === key)?.type === 'CLOB'
+              ? { $xteaNativeClob: value }
+              : nativeBinaryType(selected.find((item) => item.id === key)?.type ?? '')
+                ? {
+                    $xteaNativeBytes: value,
+                    kind:
+                      selected.find((item) => item.id === key)?.type === 'BLOB' ? 'blob' : 'bytes',
+                  }
+                : driverPromptTrim(value),
       ]),
     ),
   );

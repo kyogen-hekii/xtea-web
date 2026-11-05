@@ -392,29 +392,39 @@ export class RuleExecution {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
             // Native byte snapshots must be captured after owner/report flags
             // and the current object have been initialized, not from wire text.
-            if (!inherited && !['BYTEA','BINARY','VARBINARY','BLOB'].includes(spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
+            if (!inherited && !['BYTEA','BINARY','VARBINARY','BLOB','CLOB'].includes(spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
           if (spec.report && (!spec.header || spec.headerOwner)) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
           if (spec.reportColumn) { cell.reportColumn=true; cell.key=spec.reportKey; }
           cell.binaryVisible=!!spec.binaryVisible;
+          cell.blobComponent=!!spec.blobComponent;
+          cell.implicitTextComponent=!!spec.implicitTextComponent;
           // A detail row sees the same header object as the parent, including unsaved changes.
           if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
               (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value))) {
             // Batch BC reinitializes its reference environment on every CHECK,
             // but it does not re-select an unchanged native object. Explicit
             // file choices use applyBinaryInputs even when their bytes are equal.
-            const native=cell.isBytea() || cell.isBlobType();
+            const native=cell.isBytea() || cell.isBlobType() || cell.isClob();
             const keepBatchNative=!fresh && spec.kind==='batch' && native && Object.is(cell.raw,spec.value);
             // BR binds initialized column sentinels before the result-set read.
             // Virtual fields are not read by the SQL cursor and must keep BR
             // assignments and object identity when physical fields are loaded.
-            const keepVirtualNative=!fresh && native && spec.definition.virtual && spec.read===true;
+            // Scalar rebinds still call load (including its guarded getter).
+            // Only an unchanged explicit editable-component/detail setter keeps
+            // its origin/old; fresh/changed scalar inputs and ordinary list
+            // columns still receive normal read coercion.
+            const keepVirtualRead=spec.definition.virtual && spec.read===true &&
+              (native || !fresh && ['screen','batch','detail110','detail310'].includes(cell.kind) && cell.ruleAssigned && Object.is(cell.raw,spec.value));
             const initializedNativeColumn=fresh && native && spec.kind==='column' && spec.read===undefined && spec.value===null;
-            if(!keepBatchNative && !keepVirtualNative) cell.load(spec.value,initializedNativeColumn?false:spec.read ?? fresh);
+            if(keepVirtualRead) {
+              if(fresh) cell.initializeCurrent();
+              if(cell.isDetail()) cell.capturePrevious(cell.raw,true);
+            } else if(!keepBatchNative) cell.load(spec.value,initializedNativeColumn?false:spec.read ?? fresh);
           }
           // A physical BYTEA snapshot is the same object as its just-loaded
           // current value; capture after load, not from the prior placeholder.
-          if(fresh && (cell.isBytea() || cell.isBlobType()) && (spec.read ?? true)) cell.capturePrevious(spec.previous,true);
+          if(fresh && (cell.isBytea() || cell.isBlobType() || cell.isClob()) && (spec.read ?? true)) cell.capturePrevious(spec.previous,true);
           if (spec.kind==='batch') __batchCells[key]=cell;
           if (spec.headerOwner || (spec.header && !__headerCells[key])) {
             __headerCells[key]=cell;
@@ -538,7 +548,8 @@ export class RuleExecution {
       this.retainedReadScopes ||
       Object.values(entries).some(
         (entry) =>
-          ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB'].includes(entry.definition.type) ||
+          // Native read/construction metadata is not immutable across bindings.
+          ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(entry.definition.type) ||
           !this.literalInput(entry.value) ||
           Array.isArray(entry.value) ||
           !this.literalInput(entry.previous) ||
@@ -1004,6 +1015,12 @@ export class RuleExecution {
                 owner?.type === 'XF110' && this.batchEditing && !isBatchScope
                   ? 'detail110'
                   : undefined,
+              // XF200's implicit script/key fields use a different constructor
+              // (XFTextField), even when the declared field is merely HIDDEN.
+              blobComponent:
+                owner?.type === 'XF200' && owner.fields.some((field) => field.source === source),
+              implicitTextComponent:
+                owner?.type === 'XF200' && !owner.fields.some((field) => field.source === source),
               binaryVisible: (() => {
                 if (!owner) return false;
                 if (['XF290', 'XF390'].includes(owner.type) && isHeader) return true;
@@ -1035,7 +1052,7 @@ export class RuleExecution {
                 fromRead &&
                 resolved?.reference &&
                 value === null &&
-                ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB'].includes(definition.type)
+                ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(definition.type)
                   ? false
                   : fromRead,
               locked: (() => {
@@ -1119,6 +1136,7 @@ export class RuleExecution {
     this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
       if (cell.kind === 'column') {
         cell.raw=null; cell.columnOrigin='initialize'; cell.ruleAssigned=false; cell.floatRead=false;
+        if(cell.isClob())cell.clobCurrent=null;
         if(cell.isBytea() || cell.isBlobType()) cell.binaryValue=null;
       }
     }`).dispose();
@@ -1132,7 +1150,7 @@ export class RuleExecution {
       .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if (!cell) return [source,null];
-      cell.load(cell.getNullValue(),false);
+      cell.initializeCurrent();
       return [source,cell.raw==null ? null : String(cell.raw)];
     })))`);
     try {
@@ -1159,7 +1177,7 @@ export class RuleExecution {
     // explicit assignment. Keep identity/control state but reset the value origin.
     this.serialize(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell && (cell.isBytea() || cell.isBlobType()) ? ${JSON.stringify(readNative)} : cell?.isDetail()) cell.load(value,true);
+      if(cell && !cell.definition.virtual && ((cell.isBytea() || cell.isBlobType() || cell.isClob()) ? ${JSON.stringify(readNative)} : cell.isDetail())) cell.load(value,true);
     }`).dispose();
     this.setOld(
       scope,
@@ -1174,7 +1192,8 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell?.isBytea() || cell?.isBlobType()) cell.load(value,false);
+      if(cell?.isDetail() && cell.isClob() && cell.isEditable() && cell.isEnabled() && !cell.isNoUpdate()) cell.setValue(value);
+      else if(cell?.isBytea() || cell?.isBlobType()) cell.load(value,false);
       else if(cell?.isDetail()) cell.columnOrigin='set';
     }`).dispose();
   }
@@ -1405,6 +1424,7 @@ export class RuleExecution {
     this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
       if(cell.kind==='column') {
         cell.color='black'; cell.columnOrigin='initialize'; cell.ruleAssigned=false;
+        if(cell.isClob())cell.clobCurrent=null;
         if(cell.isBytea() || cell.isBlobType()) cell.binaryValue=null;
       }
     }`).dispose();
@@ -1704,6 +1724,32 @@ export class RuleExecution {
     const result = this.serialize('__stringify(instance.returnMap)');
     try {
       return JSON.parse(this.vm!.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
+  /** Text-only implicit BYTEA controls may hold any script text during reads.
+   * Refuse unsupported conversion only for columns an INSERT/UPDATE will write. */
+  assertNativeWriteValues(scope: RecordValues, table: ModelTable, fields: string[]) {
+    const bytea = table.fields.filter(
+      (field) => field.type === 'BYTEA' && fields.includes(field.id),
+    );
+    if (!this.vm || !bytea.length) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this
+      .trustedExpression`Object.values(__scopes[${this.id(scope)}] ?? {}).find(cell=>cell.table===${table.id} && cell.alias===${table.id} && ${bytea.map((field) => field.id)}.includes(cell.definition.id) && cell.byteaTextWritePending())?.definition.id ?? ''`;
+    try {
+      const field = this.vm.getString(result);
+      if (field)
+        throw new StorageError(
+          'BYTEAのテキスト現在値は保存できません。ネイティブbyte[]に置き換えてください: ' +
+            table.id +
+            '.' +
+            field,
+          422,
+          table.id + '.' + field,
+        );
     } finally {
       result.dispose();
     }

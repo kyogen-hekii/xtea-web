@@ -12,7 +12,7 @@ import { sqlValue } from './legacy-data';
  * extension of the Derby xtea-data file's FOR BIT DATA scalar type contract. */
 export function applicationTypeProblem(field: Pick<ModelField, 'type' | 'size' | 'scale'>) {
   if (['DOUBLE', 'REAL', 'TIMETZ', 'TIMESTAMPTZ'].includes(field.type)) return null;
-  if (!nativeBinaryType(field.type)) return dataTypeProblem(field);
+  if (!nativeBinaryType(field.type) && field.type !== 'CLOB') return dataTypeProblem(field);
   if (
     !Number.isSafeInteger(field.size) ||
     field.size < 0 ||
@@ -26,6 +26,15 @@ export function applicationTypeProblem(field: Pick<ModelField, 'type' | 'size' |
 /** The scalar transport is canonical Base64 of the actual stored bytes. It is
  * never the script-facing native value. SQL NULL and an empty BLOB are distinct. */
 export function applicationSqlValue(field: ModelField, value: string | null): SQLInputValue {
+  if (field.type === 'CLOB') {
+    const problem = applicationTypeProblem(field);
+    if (problem) throw new StorageError(field.id + ': ' + problem, 422);
+    if (value === null && !field.nullable)
+      throw new StorageError(field.id + ': NULLにできない項目です。', 422);
+    if (value !== null && field.size > 0 && value.length > field.size)
+      throw new StorageError(field.id + ': 入力桁数を超えています。', 422);
+    return value;
+  }
   if (['DOUBLE', 'REAL', 'TIMETZ', 'TIMESTAMPTZ'].includes(field.type)) {
     if (value === null) {
       if (!field.nullable) throw new StorageError(field.id + ': NULLにできない項目です。', 422);

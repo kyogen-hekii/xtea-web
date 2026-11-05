@@ -9,7 +9,7 @@ export const evaluatorEnvironment = `
       if (this.isNoUpdate() && this.isValueChanged()) this.setError('更新できない項目です。');
       if (this.isTooLong()) this.setError(this.definition.name+': 入力桁数を超えています。');
       if (!this.isError()) {
-        const raw=this.isBytea() || this.isBlobType() ? this.evaluatorTransfer() : this.raw;
+        const raw=this.isBytea() || this.isBlobType() || this.isClob() ? this.evaluatorTransfer() : this.raw;
         const result=this.evaluator.request('checkField',{
           alias:this.alias,field:this.definition.id,value:raw==null?null:String(raw)
         });
@@ -20,7 +20,16 @@ export const evaluatorEnvironment = `
       if (this.isVirtualField()) return;
       if (!(operator instanceof TableOperator) || !operator.rows || operator.index<0 || operator.index>=operator.rows.length)
         throw new Error('TableOperatorの現在行を先に取得してください。');
-      this.load(operator.getValueOf(this.getFieldID()));
+      const value=operator.getValueOf(this.getFieldID());
+      // This public boundary receives JDBC-like guest objects, not wire Base64.
+      // BYTEA follows the source's toString branch; BINARY/Clob retain objects.
+      // No public result-set assignment advances the independent old value.
+      if(this.isBytea() || this.isBlobType()) {
+        this.raw=this.binaryTransfer(value);this.binaryValue=this.isBytea()?String(value):value;
+        this.binaryPending=null;this.binaryReadNull=false;this.ruleAssigned=false;this.columnOrigin='read';
+      } else if(this.isClob()) {
+        this.clobCurrent=value;this.raw=this.clobTransfer();this.ruleAssigned=false;this.columnOrigin='read';
+      } else this.load(value);
     }
     getAutoNumber() {
       if (!this.isAutoNumberField()) return '';
@@ -152,7 +161,7 @@ export const evaluatorEnvironment = `
     values(scoped=false) {
       const result=Object.create(null);
       for (const field of Object.values(this.cells)) if (scoped || field.alias===this.table.id) {
-        const raw=field.isBytea() || field.isBlobType() ? field.evaluatorTransfer() : field.raw;
+        const raw=field.isBytea() || field.isBlobType() || field.isClob() ? field.evaluatorTransfer() : field.raw;
         result[(scoped ? field.alias+'.' : '')+field.definition.id]=raw==null ? null : String(raw);
       }
       return result;

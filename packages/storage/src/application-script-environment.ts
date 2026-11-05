@@ -34,12 +34,14 @@ export function scriptHostEnvironment(
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     const __operatorAtom=value=> {
       if(value instanceof LongBox) return value.toString();
+      if(value instanceof NativeClob) { value.check();return value.text_; }
       if(value instanceof XFByteArray) value=value.getInternalValue();
       if(value instanceof NativeBlob) { value.check();value=value.bytes_; }
       return value instanceof NativeByteArray ? __bytesToWire(value) : value;
     };
     const __operatorPayload=op=>({...op,keys:op.keys.map(key=>({...key,value:__operatorAtom(key.value)})),values:Object.fromEntries(Object.entries(op.values).map(([key,value])=>[key,__operatorAtom(value)]))});
     const __operatorRows=rows=>rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>{
+      if(value && typeof value==='object' && typeof value.$xteaNativeClob==='string')return [key,new NativeClob(value.$xteaNativeClob)];
       if(value && typeof value==='object' && typeof value.$xteaNativeBytes==='string' && ['blob','bytes'].includes(value.kind)) {
         const bytes=__bytesFromWire(value.$xteaNativeBytes);return [key,value.kind==='blob'?new NativeBlob(bytes):bytes];
       }
@@ -123,7 +125,7 @@ export function scriptHostEnvironment(
       BigInt(value.$xteaLong)<=9223372036854775807n ? new LongBox(value.$xteaLong) : value;
     const __encodeLong = (key,value) => value instanceof LongBox ?
       {$xteaLong:value.text} : value instanceof NativeByteArray ? {$xteaBytes:__bytesToWire(value)} :
-      value instanceof XFByteArray ? {$xteaByteArray:true} : value instanceof NativeBlob ? {$xteaBlob:true} : value;
+      value instanceof XFByteArray ? {$xteaByteArray:true} : value instanceof NativeBlob ? {$xteaBlob:true} : value instanceof NativeClob ? {$xteaClob:true} : value;
     const __parse = text => JSON.parse(text,__decodeLong);
     const __stringify = value => JSON.stringify(value,__encodeLong);
     const __mapNonce=${JSON.stringify(randomUUID())};

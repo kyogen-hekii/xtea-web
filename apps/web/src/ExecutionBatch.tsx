@@ -57,6 +57,7 @@ export function ExecutionBatch({
   const [batchValues, setBatchValues] = useState<RecordValues>({ ...dialog.batch?.values });
   const [batchBinaryInputs, setBatchBinaryInputs] = useState<string[]>([]);
   const [rowBinaryInputs, setRowBinaryInputs] = useState<Record<string, string[]>>({});
+  const [rowClobInputs, setRowClobInputs] = useState<Record<string, string[]>>({});
   const [followUp, setFollowUp] = useState(dialog.batch?.followUp?.selected ?? true);
   const batchTable = document.tables.find((table) => table.id === fn.attributes.BatchTable);
   const batchPatch = (): RecordValues => {
@@ -120,6 +121,8 @@ export function ExecutionBatch({
             .filter(([source, value]) => value !== (row.values[source!] ?? null)),
         );
         for (const source of binaryInputs) patch[source] = draft[source] ?? null;
+        for (const source of rowClobInputs[rowKey(row.key)] ?? [])
+          if (dialog.editable[editOffset + index]?.[source]) patch[source] = draft[source] ?? null;
         for (const column of fn.columns) {
           const field = sourceField(document, table, column.source)?.field;
           const companion =
@@ -590,13 +593,20 @@ export function ExecutionBatch({
                                   ? { color: fieldColor(state.color) }
                                   : undefined,
                               }}
-                              onChange={(value) =>
+                              onChange={(value) => {
+                                if (field.type === 'CLOB') {
+                                  const key = rowKey(row.key);
+                                  setRowClobInputs((current) => ({
+                                    ...current,
+                                    [key]: [...new Set([...(current[key] ?? []), column.source])],
+                                  }));
+                                }
                                 setDrafts((current) =>
                                   current.map((draft, i) =>
                                     i === index ? { ...draft, [column.source]: value } : draft,
                                   ),
-                                )
-                              }
+                                );
+                              }}
                               onBinaryChange={(value, extension) => {
                                 const key = rowKey(row.key);
                                 setRowBinaryInputs((current) => ({

@@ -11,6 +11,9 @@ export function reportReadValue(field: ModelField, value: string | null): string
   if (field.virtual) return value;
   // XF290/XF390 header intentionally omits BYTEA from SELECT.
   if (field.type === 'BYTEA') return '<null>';
+  // These basic types have no result-set assignment branch on the report's
+  // text component. Its public setter also has no assignment branch for them.
+  if (['CLOB', 'BINARY', 'VARBINARY', 'BLOB'].includes(field.type)) return '';
   if (['INTEGER', 'SMALLINT', 'BIGINT'].includes(field.type)) {
     if (value === null) throw new Error('PDFの数値読取値がNULLです: ' + field.id);
     if (value === '') return '';
@@ -39,7 +42,9 @@ export function reportReadValue(field: ModelField, value: string | null): string
  * persistence data. Detail literals (including DATE/TIMESTAMP) only ASCII-trim:
  * they are not header XFTextField components and must not acquire slash dates. */
 export function reportDetailReadValue(field: ModelField, value: string | null): string | null {
-  if (field.virtual || field.type === 'BYTEA') return value;
+  // A physical CLOB reaches the guest as a JDBC object, not trimmed contents.
+  // Keep NULL distinct from empty Clob until that object boundary.
+  if (field.virtual || field.type === 'BYTEA' || field.type === 'CLOB') return value;
   if (
     [
       'INTEGER',

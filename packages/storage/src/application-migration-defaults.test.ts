@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { newDocument, newField, newTable } from '@xtea/model';
 import { inspectMigration, executeMigration } from './application-migration';
 import { applicationTypeProblem } from './application-physical-values';
+import { transaction } from './sqlite';
 
 function fixture(expression: string, type = 'VARCHAR', webDefault?: string) {
   const db = new DatabaseSync(':memory:');
@@ -699,12 +700,268 @@ test('explicit Web literal is not reinterpreted as SQL and remains the deliberat
   }
 });
 
+// S03 c37d4064 supplies a real CLOB value adapter. This is a logical CLOB
+// backed explicitly by TEXT, not O02 silently accepting an unknown raw type.
+for (const [expression, expected] of [
+  ['NULL', null],
+  ["'NULL'", 'NULL'],
+  ["''", ''],
+  ["'0123'", '0123'],
+  ["' 日本😀 ''quoted'' '", " 日本😀 'quoted' "],
+  ["(( /* shared grammar */ N'日本😀'))", '日本😀'],
+] as const)
+  test(`integrated CLOB default ${expression} applies through the shared adapter and stores the exact omitted-INSERT value/class`, () => {
+    const f = fixture(expression, 'CLOB');
+    try {
+      const field = f.document.tables[0]!.fields[1]!;
+      expect(applicationTypeProblem(field)).toBeNull();
+      expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+      f.apply();
+      const binding = f.db.prepare('SELECT physical,definition FROM xtea_table_bindings').get()!;
+      const physical = '"' + String(binding.physical) + '"';
+      expect(
+        JSON.parse(String(binding.definition)).fields.find(
+          (item: { id: string }) => item.id === 'V',
+        ).type,
+      ).toBe('CLOB');
+      expect(
+        f.db
+          .prepare('PRAGMA table_info(' + physical + ')')
+          .all()
+          .find((column) => column.name === 'V')!.type,
+      ).toBe('TEXT');
+      f.db.exec('INSERT INTO ' + physical + "(ID) VALUES('omitted')");
+      expect(f.db.prepare('SELECT V,typeof(V) AS storage FROM ' + physical).get()).toEqual({
+        V: expected,
+        storage: expected === null ? 'null' : 'text',
+      });
+      expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+      expect(f.inspect()[0]!.differences).toEqual([]);
+    } finally {
+      f.db.close();
+    }
+  });
+
+for (const type of ['VARCHAR', 'LONG VARCHAR'])
+  test(`integrated ${type} to CLOB and back retypes without trimming Unicode/empty/NULL or changing storage class`, () => {
+    const f = fixture('NULL', type);
+    try {
+      f.apply();
+      const physical =
+        '"' +
+        String(f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) +
+        '"';
+      for (const [id, value, rowid] of [
+        ['null', null, 7],
+        ['empty', '', 19],
+        ['unicode', ' 日本😀 ', 31],
+      ] as const)
+        f.db
+          .prepare('INSERT INTO ' + physical + '(rowid,ID,V) VALUES(?,?,?)')
+          .run(rowid, id, value);
+      const rows = () =>
+        f.db
+          .prepare('SELECT rowid,ID,V,typeof(V) AS storage FROM ' + physical + ' ORDER BY ID')
+          .all();
+      const original = rows();
+      const field = f.document.tables[0]!.fields[1]!;
+      for (const target of ['CLOB', type]) {
+        field.type = target;
+        f.document.tables[0]!.attributes.UpdateCounter =
+          target === 'CLOB' ? 'CLOB_COUNTER' : 'TEXT_COUNTER';
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        expect(rows()).toEqual(original);
+        f.apply();
+        expect(rows()).toEqual(original);
+        expect(
+          JSON.parse(
+            String(f.db.prepare('SELECT definition FROM xtea_table_bindings').get()!.definition),
+          ).fields[1].type,
+        ).toBe(target);
+      }
+    } finally {
+      f.db.close();
+    }
+  });
+
+test('integrated CLOB lossless width change succeeds; lossy narrowing refuses with schema, rows and bindings unchanged', () => {
+  const f = fixture('NULL', 'CLOB');
+  try {
+    f.apply();
+    const physical =
+      '"' + String(f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) + '"';
+    const text = ' 日本😀 ';
+    for (const [id, value] of [
+      ['unicode', text],
+      ['empty', ''],
+      ['null', null],
+    ] as const)
+      f.db.prepare('INSERT INTO ' + physical + '(ID,V) VALUES(?,?)').run(id, value);
+    const rows = () =>
+      f.db
+        .prepare('SELECT rowid,ID,V,typeof(V) AS storage FROM ' + physical + ' ORDER BY ID')
+        .all();
+    const original = rows();
+    const field = f.document.tables[0]!.fields[1]!;
+    field.size = text.length; // S03's size boundary is Java/JS UTF-16 length.
+    expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+    f.apply();
+    expect(rows()).toEqual(original);
+    const schema = f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all();
+    const bindings = f.db.prepare('SELECT * FROM xtea_table_bindings').all();
+    field.size = text.length - 1;
+    expect(
+      f
+        .inspect()
+        .flatMap((change) => change.errors)
+        .join(),
+    ).toMatch(/桁数/);
+    expect(() => f.apply()).toThrow(/桁数/);
+    expect(f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all()).toEqual(schema);
+    expect(f.db.prepare('SELECT * FROM xtea_table_bindings').all()).toEqual(bindings);
+    expect(rows()).toEqual(original);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('integrated CLOB does not reinterpret text as native binary during retype', () => {
+  const f = fixture('NULL', 'CLOB');
+  try {
+    f.apply();
+    const physical =
+      '"' + String(f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) + '"';
+    f.db.prepare('INSERT INTO ' + physical + '(ID,V) VALUES(?,?)').run('text', 'AQI=');
+    const snapshot = () => ({
+      schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+      bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+      rows: f.db.prepare('SELECT * FROM ' + physical).all(),
+    });
+    const before = snapshot();
+    f.document.tables[0]!.fields[1]!.type = 'BLOB';
+    expect(
+      f
+        .inspect()
+        .flatMap((change) => change.errors)
+        .join(),
+    ).toContain('バイナリ');
+    // executeMigration is a low-level publisher; its caller owns rollback.
+    expect(() => transaction(f.db, () => f.apply())).toThrow(/バイナリ/);
+    expect(snapshot()).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('integrated CLOB unmanaged default on an untouched column keeps its exact SQL and omitted-INSERT behavior', () => {
+  const f = fixture('', 'CLOB');
+  try {
+    // Absence, not an explicit empty Default attribute, denotes unmanaged SQL.
+    delete f.document.tables[0]!.fields[1]!.attributes.Default;
+    f.apply();
+    const name = String(f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical);
+    const physical = '"' + name + '"';
+    const raw =
+      " /* clob default */ CONSTRAINT \"keep CLOB default\" DEFAULT (( /* exact */ ' 日本😀 ''external'' ' ))";
+    f.db.exec(
+      'DROP TABLE ' +
+        physical +
+        '; CREATE TABLE ' +
+        physical +
+        '(ID TEXT NOT NULL,V TEXT' +
+        raw +
+        ',UPDCOUNTER INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(ID)) STRICT',
+    );
+    f.db
+      .prepare('INSERT INTO ' + physical + '(rowid,ID,V) VALUES(?,?,?)')
+      .run(41, 'old', ' old 日本 ');
+    const sql = () =>
+      String(f.db.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(name)!.sql);
+    const defaultSQL = () =>
+      f.db
+        .prepare('PRAGMA table_info(' + physical + ')')
+        .all()
+        .find((column) => column.name === 'V')!.dflt_value;
+    const exact = defaultSQL();
+    expect(sql()).toContain(raw);
+    f.document.tables[0]!.attributes.UpdateCounter = 'NEXT_COUNTER'; // Rebuild, leave CLOB untouched.
+    expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+    f.apply();
+    expect(sql()).toContain(raw);
+    expect(defaultSQL()).toBe(exact);
+    f.db.exec('INSERT INTO ' + physical + "(ID) VALUES('omitted')");
+    expect(
+      f.db.prepare('SELECT ID,V,typeof(V) AS storage FROM ' + physical + ' ORDER BY ID').all(),
+    ).toEqual([
+      { ID: 'old', V: ' old 日本 ', storage: 'text' },
+      { ID: 'omitted', V: " 日本😀 'external' ", storage: 'text' },
+    ]);
+    expect(f.inspect()[0]!.differences).toEqual([]);
+    const before = {
+      sql: sql(),
+      bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+      rows: f.db.prepare('SELECT * FROM ' + physical).all(),
+    };
+    f.document.tables[0]!.fields[1]!.type = 'VARCHAR'; // Unmanaged owning-column edits still refuse.
+    expect(
+      f
+        .inspect()
+        .flatMap((change) => change.errors)
+        .join(),
+    ).toContain('DEFAULT');
+    expect(() => f.apply()).toThrow(/DEFAULT/);
+    expect({
+      sql: sql(),
+      bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+      rows: f.db.prepare('SELECT * FROM ' + physical).all(),
+    }).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+});
+
+for (const expression of ['random()', "'日本' || '語'", "CAST('text' AS CLOB)", "X'00ff'"])
+  test(`integrated CLOB still refuses unsupported modeled default ${expression} before mutation`, () => {
+    const f = fixture(expression, 'CLOB');
+    try {
+      expect(applicationTypeProblem(f.document.tables[0]!.fields[1]!)).toBeNull();
+      const before = f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all();
+      const errors = f
+        .inspect()
+        .flatMap((change) => change.errors)
+        .join();
+      expect(errors).toMatch(expression.startsWith('X') ? /バイナリ/ : /既定値SQL/);
+      expect(() => f.apply()).toThrow(expression.startsWith('X') ? /バイナリ/ : /既定値SQL/);
+      expect(f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all()).toEqual(before);
+      expect(f.db.prepare('SELECT * FROM xtea_table_bindings').all()).toEqual([]);
+    } finally {
+      f.db.close();
+    }
+  });
+
+test('integrated CLOB NULL default still obeys the shared required-field constraint', () => {
+  const f = fixture('NULL', 'CLOB');
+  try {
+    f.document.tables[0]!.fields[1]!.nullable = false;
+    const before = f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all();
+    expect(
+      f
+        .inspect()
+        .flatMap((change) => change.errors)
+        .join(),
+    ).toContain('Valueを入力してください');
+    expect(() => f.apply()).toThrow('Valueを入力してください');
+    expect(f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all()).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+});
+
 test.each([
   'FLOAT',
   'DOUBLE PRECISION',
   'TEXT',
   'LONGVARCHAR',
-  'CLOB',
   'NCLOB',
   'NUMBER',
   'DATETIME',

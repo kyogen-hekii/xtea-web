@@ -7,10 +7,14 @@ export const fieldEnvironment = `
   const __reportNumericText=(value,decimal,floating) => (${inputNumericText.toString()})(value,decimal,floating,__javaNumeric);
   const __base64Alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let __byteIdentity=0;
+  // Child VMs have independent counters. A host nonce keeps newly allocated LOB
+  // text distinct from transferred objects; restored objects keep their own ID.
+  const __lobIdentity=()=>(typeof __mapNonce==='string'?__mapNonce.replaceAll('-',''):'')+(++__byteIdentity).toString(16);
   // A guest Java byte[] carrier, not the scalar transport or a project file.
   // Signed indexing, object identity and in-place mutation are retained in the VM.
+  const __byteIdentities=new WeakMap();
   class NativeByteArray extends Int8Array {
-    constructor(...args) { super(...args); Object.defineProperty(this,'__identity',{value:(++__byteIdentity).toString(16)}); }
+    constructor(...args) { super(...args);__byteIdentities.set(this,__lobIdentity());Object.defineProperty(this,'__identity',{get:()=>__byteIdentities.get(this)}); }
     toString() { return '[B@'+this.__identity; }
   }
   const __base64Lookup=new Int16Array(128).fill(-1);
@@ -58,7 +62,10 @@ export const fieldEnvironment = `
   // Mutable java.sql.Blob-like carrier. Positions are JDBC's one-based offsets;
   // replacing/growing its bytes keeps the Blob identity held by old snapshots.
   class NativeBlob {
-    constructor(bytes) { this.bytes_=bytes;this.freed_=false; }
+    constructor(bytes) { this.bytes_=bytes;this.freed_=false;this.identity_=__lobIdentity(); }
+    // Relation buffers JDBC objects, not their byte contents. Keep stable object
+    // text without pretending that SQLite uses a particular vendor JDBC class.
+    toString() { return 'xtea.NativeBlob@'+this.identity_; }
     check() { if(this.freed_) throw Error('解放されたBLOBは使用できません。'); }
     length() { this.check();return this.bytes_.length; }
     getBytes(position,length) {
@@ -121,6 +128,80 @@ export const fieldEnvironment = `
       },flush(){if(closed)throw Error('BLOBストリームは閉じています。');owner.check();},close(){closed=true;}};
     }
   }
+  // JDBC CLOB is a mutable character object, not the STRING basic type. SQLite
+  // stores its text; only script boundaries materialize this portable carrier.
+  class NativeClob {
+    constructor(text) { this.text_=String(text);this.freed_=false;this.identity_=__lobIdentity(); }
+    toString() { return 'xtea.NativeClob@'+this.identity_; }
+    check() { if(this.freed_)throw Error('解放されたCLOBは使用できません。'); }
+    length() { this.check();return this.text_.length; }
+    range(position,length,write=false) {
+      this.check();position=Number(position);length=Number(length);
+      if(!Number.isSafeInteger(position) || position<1 || position>this.text_.length+1 || !Number.isSafeInteger(length) || length<0 || (!write && position-1+length>this.text_.length))throw Error('CLOBの範囲が不正です。');
+      return position-1;
+    }
+    getSubString(position,length) { const start=this.range(position,length,true);return this.text_.slice(start,start+Number(length)); }
+    setString(position,text,offset=0,length=String(text).length-offset) {
+      if(text==null)throw Error('CLOBの文字列がNULLです。');
+      text=String(text);offset=Number(offset);length=Number(length);
+      const start=this.range(position,length,true);
+      if(!Number.isSafeInteger(offset) || offset<0 || offset+length>text.length)throw Error('CLOBの書込範囲が不正です。');
+      this.text_=this.text_.slice(0,start)+text.slice(offset,offset+length)+this.text_.slice(start+length);return length;
+    }
+    position(pattern,start) {
+      this.check();if(pattern instanceof NativeClob) { pattern.check();pattern=pattern.text_; }
+      start=Number(start);if(!Number.isSafeInteger(start) || start<1)throw Error('CLOBの検索条件が不正です。');
+      if(start>this.text_.length+1)return -1;
+      const found=this.text_.indexOf(String(pattern),start-1);return found<0?-1:found+1;
+    }
+    truncate(length) { this.range(1,length);this.text_=this.text_.slice(0,Number(length)); }
+    free() { this.freed_=true; }
+    getCharacterStream(position=1,length=this.text_.length-Number(position)+1) {
+      let cursor=this.range(position,length), end=cursor+Number(length), closed=false;const owner=this;
+      const verify=()=>{owner.check();if(closed)throw Error('CLOBストリームは閉じています。');};
+      return {read(buffer,offset=0,length=buffer?.length-offset) {
+        verify();if(buffer===undefined)return cursor>=Math.min(end,owner.text_.length)?-1:owner.text_.charCodeAt(cursor++);
+        offset=Number(offset);length=Number(length);
+        if(!Array.isArray(buffer) || !Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(length) || length<0 || offset+length>buffer.length)throw Error('CLOBの読取範囲が不正です。');
+        if(length===0)return 0;if(cursor>=Math.min(end,owner.text_.length))return -1;
+        const count=Math.min(length,end-cursor,owner.text_.length-cursor);
+        for(let i=0;i<count;i++)buffer[offset+i]=owner.text_.charAt(cursor++);return count;
+      },skip(count){verify();count=Number(count);if(!Number.isSafeInteger(count) || count<0)throw Error('CLOBの読取範囲が不正です。');const n=Math.min(count,Math.max(0,Math.min(end,owner.text_.length)-cursor));cursor+=n;return n;},ready(){verify();return true;},close(){closed=true;}};
+    }
+    getAsciiStream() {
+      const reader=this.getCharacterStream();
+      const read=()=>{const value=reader.read();return value>255?63:value;};
+      return {read(buffer,offset=0,length=buffer?.length-offset) {
+        reader.ready();
+        if(buffer===undefined)return read();
+        offset=Number(offset);length=Number(length);
+        if(!(buffer instanceof NativeByteArray) || !Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(length) || length<0 || offset+length>buffer.length)throw Error('CLOBの読取範囲が不正です。');
+        let count=0;while(count<length){const value=read();if(value<0)break;buffer[offset+count++]=value;}return count===0&&length>0?-1:count;
+      },skip:count=>reader.skip(count),close:()=>reader.close()};
+    }
+    setCharacterStream(position) {
+      this.range(position,0,true);let cursor=Number(position),closed=false;const owner=this;
+      const verify=()=>{owner.check();if(closed)throw Error('CLOBストリームは閉じています。');};
+      return {write(value,offset=0,length) {
+        verify();let text;
+        if(typeof value==='number')text=String.fromCharCode(value);
+        else if(Array.isArray(value))text=value.map(ch=>typeof ch==='number'?String.fromCharCode(ch):String(ch)).join('');
+        else text=String(value);
+        length=length===undefined?text.length-Number(offset):Number(length);
+        const n=owner.setString(cursor,text,offset,length);cursor+=n;
+      },flush(){verify();},close(){closed=true;}};
+    }
+    setAsciiStream(position) {
+      const writer=this.setCharacterStream(position);
+      return {write(value,offset=0,length=value?.length-offset) {
+        if(typeof value==='number'){writer.write(value&255);return;}
+        if(!(value instanceof NativeByteArray))throw Error('CLOBのASCII書込形式が不正です。');
+        offset=Number(offset);length=Number(length);
+        if(!Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(length) || length<0 || offset+length>value.length)throw Error('CLOBの書込範囲が不正です。');
+        let text='';for(let i=offset;i<offset+length;i++)text+=String.fromCharCode(value[i]&255);writer.write(text);
+      },flush:()=>writer.flush(),close:()=>writer.close()};
+    }
+  }
   // XFUtility.java:3585–3640. setType writes through the actual companion;
   // reading the companion again does not silently change the saved type.
   class XFByteArray {
@@ -146,11 +227,18 @@ export const fieldEnvironment = `
       this.floatRead=false; this.floatValue=0;
       this.binaryValue=null; this.binaryPrevious=null; this.binaryTypeField=null; this.binaryType='null'; this.binaryVisible=false;
       this.binaryPending=null;this.binaryPreviousPending=null;
+      this.clobCurrent=null;this.clobPrevious=null;this.blobComponent=false;
     }
+    isClob() { return this.definition.type==='CLOB' && !this.report; }
+    clobTransfer(value=this.clobCurrent) { if(value instanceof NativeClob) { value.check();return value.text_; }return value==null?null:String(value); }
     isBytea() { return this.definition.type==='BYTEA' && !this.report; }
+    byteaTextComponent() { return this.isBytea() && this.kind==='screen' && this.implicitTextComponent; }
+    byteaTextWritePending() { return this.byteaTextComponent() && this.ruleAssigned && !(this.binaryValue instanceof NativeByteArray) && this.value!==''; }
     isBlobType() { return ['BINARY','VARBINARY','BLOB'].includes(this.definition.type) && !this.report; }
+    binaryTextComponent() { return ['BINARY','VARBINARY','BLOB'].includes(this.definition.type) && (this.report || ['screen','batch','static-header'].includes(this.kind) && !this.blobComponent); }
     evaluatorTransfer() {
-      if(this.isBlobType() && this.binaryValue instanceof NativeBlob) return this.binaryTransfer(this.binaryValue);
+      if(this.isClob()) return this.clobCurrent instanceof NativeClob || this.ruleAssigned ? this.clobTransfer() : this.raw;
+      if(this.isBlobType() && (this.binaryValue instanceof NativeBlob || this.binaryValue instanceof NativeByteArray)) return this.binaryTransfer(this.binaryValue);
       if(!this.ruleAssigned) return this.raw;
       return this.binaryTransfer(this.binaryValue);
     }
@@ -162,28 +250,46 @@ export const fieldEnvironment = `
       if(value==='') return '';
       throw Error('BYTEAの保存にはネイティブbyte[]が必要です。');
     }
+    componentRejectsBinaryRead(pending) {
+      // JDBC BINARY/VARBINARY reads are byte[], but XFBlobField accepts only
+      // Blob (XFUtility:6649–6655). Manual file replacements use the R14 Blob
+      // workflow; neither path rewrites the untouched raw DB byte value.
+      return this.isBlobType() && this.definition.type!=='BLOB' && pending?.read;
+    }
     materializeBinary() {
       const pending=this.binaryPending;if(!pending)return;
       const bytes=this.isBytea() && pending.wire===null && pending.read ? '' : __bytesFromWire(pending.wire);
-      this.binaryValue=this.isBlobType() ? bytes===null?null:new NativeBlob(bytes) : bytes;
+      this.binaryValue=this.isBlobType() ? bytes===null || this.componentRejectsBinaryRead(pending) ? null : new NativeBlob(bytes) : bytes;
       this.binaryPending=null;
-      if(this.binaryPreviousPending && this.binaryPreviousPending.wire===pending.wire) {
+      if(this.binaryPreviousPending && this.binaryPreviousPending.wire===pending.wire && this.binaryPreviousPending.read===pending.read) {
         this.binaryPrevious=this.binaryValue;this.binaryPreviousPending=null;
       }
     }
-    get value() { if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
+    get value() { if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return ['screen','batch','static-header'].includes(this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
     // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
     // persistence rather than accidentally rejecting it as a submitted empty number.
     blobValue() {
       if(['screen','batch','static-header'].includes(this.kind)) {
-        if(this.binaryPending ? this.binaryPending.wire===null : this.binaryValue==null) return '';
+        if(this.binaryPending ? this.binaryPending.wire===null || this.componentRejectsBinaryRead(this.binaryPending) : this.binaryValue==null) return '';
         throw Error('BINARY項目のBlobを文字列に変換できません。');
       }
       return this.binaryValue;
     }
     set value(value) {
+      // XFTextField has no BINARY branch. Only XF200 constructs XFBlobField.
+      if(this.binaryTextComponent())return;
+      if(this.byteaTextComponent()) {
+        // XFTextField accepts BYTEA as trimmed object text; NULL is a no-op.
+        if(value!=null) { this.byteaTextCurrent=this.detailTrim(String(value));this.binaryValue=value;this.ruleAssigned=true; }
+        return;
+      }
+      // The shared editable setter has no CLOB branch (XFUtility:1056–1122).
+      // Detail/column/evaluator CLOB setters remain arbitrary-object setters.
+      if(this.definition.type==='CLOB' && ['screen','batch','static-header'].includes(this.kind)) return;
+      if(this.isClob()) { this.clobCurrent=value;this.raw=this.clobTransfer(value);this.columnOrigin='set';this.ruleAssigned=true;return; }
       this.binaryPending=null;
       if(this.isBlobType()) {
+        this.binaryReadRejected=false;
         this.binaryValue=['screen','batch','static-header'].includes(this.kind) && !(value instanceof NativeBlob) ? null : value;
         this.floatRead=false;this.columnOrigin='set';this.ruleAssigned=true;return;
       }
@@ -300,7 +406,7 @@ export const fieldEnvironment = `
       }
       // Editable components expose empty internal text even for the distinct
       // CLOB basic type; column objects retain its actual NULL sentinel.
-      return raw === null ? type==='CLOB' && ['screen','batch','static-header'].includes(this.kind) ? '' : this.getNullValue() : raw;
+      return raw === null ? (type==='CLOB' || this.report) && ['screen','batch','static-header'].includes(this.kind) ? '' : this.getNullValue() : raw;
     }
     columnValue() {
       const type=this.definition.type;
@@ -338,6 +444,7 @@ export const fieldEnvironment = `
     }
     // DB/display transfer stays exact; the script-facing column getter is Long/Double.
     columnReplyValue() {
+      if(this.isClob()) return this.clobCurrent;
       if(this.isBlobType()) return this.binaryValue==null ? '' : String(this.binaryValue);
       if(this.isBytea()) return this.reportColumn && this.binaryValue instanceof XFByteArray ? this.binaryValue.getExternalValue() : this.binaryValue==null ? '' : String(this.binaryValue);
       return this.detailNumeric() && this.raw!=null && this.raw!=='' ? this.raw : this.columnValue();
@@ -345,8 +452,11 @@ export const fieldEnvironment = `
     // XF310:7810–7818 uses its own NULL-old fallback, not the shared type sentinel
     // (notably CLOB): numeric old NULL is 0, every nonnumeric old NULL is empty text.
     get oldValue() {
+      if(this.byteaTextComponent())return this.byteaTextPrevious ?? '';
+      if(this.binaryTextComponent())return this.kind==='screen' && !this.report ? (this.binaryTextPrevious ?? '') : '';
+      if(this.isClob()) return ['column','batch','static-header'].includes(this.kind)?this.value:this.kind==='screen'?'':this.kind==='detail310'&&this.clobPrevious===null?'':this.clobPrevious;
       if(this.kind==='screen' && this.binaryPreviousPending) {
-        if(this.binaryPreviousPending.wire===null)return '';
+        if(this.binaryPreviousPending.wire===null || this.componentRejectsBinaryRead(this.binaryPreviousPending))return '';
         throw Error(this.isBytea()?'BYTEA旧値を文字列に変換できません。':'BINARY旧値を文字列に変換できません。');
       }
       if(this.isBlobType()) {
@@ -368,6 +478,16 @@ export const fieldEnvironment = `
       return this.report || this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.isDetail() ? this.previousOrigin==='read' ? this.detailValue(this.previous,'read') : this.kind==='detail310' && this.previous===null ? (this.detailNumeric()?0:'') : this.detailValue(this.previous,'set') : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true);
     }
     set oldValue(value) {
+      if(this.byteaTextComponent())return; // Shared BYTEA old setter has no branch.
+      if(this.binaryTextComponent()) {
+        if(this.kind==='screen' && !this.report) {
+          if(value==null)throw Error('BINARY旧値がNULLです。');
+          this.binaryTextPrevious=String(value);
+        }
+        return;
+      }
+      if(this.definition.type==='CLOB' && ['screen','batch','static-header'].includes(this.kind)) return;
+      if(this.isClob()) { if(this.kind!=='column')this.clobPrevious=value;return; }
       if(this.isBlobType()) {
         if(this.kind==='screen') { this.binaryPreviousPending=null;this.binaryPrevious=value instanceof NativeBlob ? value : null; }
         else if(!['column','batch','static-header'].includes(this.kind)) this.binaryPrevious=value;
@@ -384,12 +504,30 @@ export const fieldEnvironment = `
       }
     }
     capturePrevious(value,fromRead) {
+      if(fromRead && this.byteaTextComponent()) {
+        this.byteaTextPrevious=this.value;this.previous=value===undefined?null:value;return;
+      }
+      if(fromRead && this.binaryTextComponent() && this.kind==='screen' && !this.report) {
+        this.binaryTextPrevious='';this.previous=value===undefined?null:value;return;
+      }
+      // Editable detail readers assign old=value even for virtual fields, but
+      // skip result-set conversion. Keep the setter's NULL/type origin as well.
+      if(fromRead && this.isDetail() && this.definition.virtual) {
+        this.previous=this.detailNumeric() && this.raw===null && this.columnOrigin!=='read' ? '' : this.raw;
+        this.previousOrigin=this.columnOrigin;
+        this.binaryPrevious=this.binaryValue;this.binaryPreviousPending=null;this.clobPrevious=this.clobCurrent;
+        return;
+      }
+      if(this.isClob()) {
+        if(!['column','batch','static-header','screen'].includes(this.kind))this.clobPrevious=this.clobCurrent;
+        this.previous=value===undefined?null:value;this.previousOrigin=fromRead?'read':'set';return;
+      }
       if(this.kind==='screen' && fromRead && (this.isBytea() || this.isBlobType())) {
         const snapshot=value===undefined?null:value;
         this.previous=snapshot;this.previousOrigin='read';
         if(snapshot===this.raw && !this.binaryPending) {
           this.binaryPrevious=this.binaryValue;this.binaryPreviousPending=null;
-        } else { this.binaryPrevious=null;this.binaryPreviousPending={wire:snapshot}; }
+        } else { this.binaryPrevious=null;this.binaryPreviousPending={wire:snapshot,read:true}; }
         return;
       }
       if(this.isBlobType()) {
@@ -397,7 +535,10 @@ export const fieldEnvironment = `
         if(fromRead) {
           const snapshot=value===undefined?null:value;
           if(snapshot===this.raw) this.binaryPrevious=this.binaryValue;
-          else { const bytes=__bytesFromWire(snapshot), blob=bytes===null?null:new NativeBlob(bytes); this.binaryPrevious=this.isDetail()?blob===null?'':String(blob):blob; }
+          else {
+            const bytes=__bytesFromWire(snapshot), object=bytes===null?null:this.definition.type==='BLOB'?new NativeBlob(bytes):bytes;
+            this.binaryPrevious=this.isDetail()?object===null?'':String(object):object;
+          }
           this.previous=snapshot;this.previousOrigin='read';
         }
         else this.oldValue=value;
@@ -560,7 +701,34 @@ export const fieldEnvironment = `
         throw new Error('動的候補は1000件以内の文字列配列で指定してください。');
       this.valueList=Array.from(value);
     }
+    initializeCurrent() {
+      this.load(this.getNullValue(),false);
+      // initValue/initialize use the basic-type NULL, not a physical BYTEA read
+      // and not the file-input replacement wrapper produced by load(false).
+      if(this.isBytea() && (this.isDetail() || this.kind==='column')) {
+        this.binaryValue=null;this.binaryPendingColumn=null;
+      }
+    }
     load(value,fromRead=true) {
+      // XF290:1174–1216 / XF390:1870–1908 have no CLOB/BINARY read
+      // branch. These text components stay empty; their setters are no-ops too.
+      if(this.report && ['CLOB','BINARY','VARBINARY','BLOB'].includes(this.definition.type)) return;
+      if(this.binaryTextComponent()) { this.raw=value===undefined?null:value;this.ruleAssigned=false;return; }
+      if(this.byteaTextComponent()) {
+        this.raw=value===undefined?null:value;this.ruleAssigned=false;
+        if(value!=null || fromRead) {
+          this.binaryValue=fromRead ? value==null?'':__bytesFromWire(value) : value;
+          this.byteaTextCurrent=this.detailTrim(String(this.binaryValue));
+        }
+        return;
+      }
+      if(this.isClob()) {
+        const object=value instanceof NativeClob?value:value==null?null:new NativeClob(value);
+        this.raw=object instanceof NativeClob?object.text_:null;
+        this.ruleAssigned=false;this.columnOrigin=fromRead?'read':'initialize';
+        this.clobCurrent=['screen','batch','static-header'].includes(this.kind)?null:fromRead?object===null?'':this.kind==='evaluator'?object:String(object):value;
+        return;
+      }
       // Editable components need raw wire values for UI/persistence, not a byte
       // array merely to open the form. Materialize only on a public BYTEA read;
       // screen BINARY getters retain the native String-cast refusal without it.
@@ -572,10 +740,12 @@ export const fieldEnvironment = `
       }
       if(this.isBlobType()) {
         this.ruleAssigned=false;this.floatRead=false;this.raw=value===undefined?null:value;
-        const bytes=__bytesFromWire(this.raw), blob=bytes===null?null:new NativeBlob(bytes);
-        // Editable components retain the Blob. List/detail readers use the
-        // source's object-to-string branch; evaluator reads retain the object.
-        this.binaryValue=(this.kind==='column' || this.isDetail()) && fromRead ? blob===null?'':String(blob) : blob;
+        const bytes=__bytesFromWire(this.raw), object=bytes===null?null:!fromRead || this.definition.type==='BLOB'?new NativeBlob(bytes):bytes;
+        this.binaryReadRejected=fromRead && ['batch','static-header'].includes(this.kind) && object instanceof NativeByteArray;
+        // ResultSet.getObject distinguishes byte[] from Blob. List/detail reads
+        // stringify either; Evaluator retains either; editable components reject
+        // byte[] at their Blob cast, while raw storage remains byte-exact.
+        this.binaryValue=(this.kind==='column' || this.isDetail() || this.kind==='evaluator' && object===null) && fromRead ? object===null?'':String(object) : ['batch','static-header'].includes(this.kind) && !(object instanceof NativeBlob) ? null : object;
         if(this.isDetail() || this.kind==='column') this.columnOrigin=fromRead?'read':'set';
         return;
       }
@@ -615,13 +785,17 @@ export const fieldEnvironment = `
       this.raw=value===undefined ? null : value;
     }
     toJSON() {
+      if(this.isClob() && (this.ruleAssigned || this.kind==='evaluator')) this.raw=this.evaluatorTransfer();
       // Keep guest byte identity, while exporting only actual byte content to DB.
       // Listing columns intentionally hold a placeholder while raw is the DB value.
-      if(!this.binaryPending && this.isBytea() && this.kind!=='column' && !(this.kind==='evaluator' && !this.ruleAssigned)) {
+      if(!this.binaryPending && this.isBytea() && (!this.byteaTextComponent() || this.ruleAssigned) && !this.byteaTextWritePending() && this.kind!=='column' && !(this.kind==='evaluator' && !this.ruleAssigned)) {
         const internal=this.binaryValue instanceof XFByteArray ? this.binaryValue.getInternalValue() : this.binaryValue;
-        if(!(this.binaryReadNull && internal==='')) this.raw=this.binaryTransfer(this.binaryValue);
+        // Implicit XFTextField current text is a script value, not Base64. Keep
+        // its last physical bytes while collecting; persistWrite refuses a
+        // nonempty text current explicitly, rather than breaking read/wait.
+        if(!(this.binaryReadNull && internal==='')) this.raw=this.byteaTextComponent() && !(internal instanceof NativeByteArray) ? '' : this.binaryTransfer(this.binaryValue);
       }
-      if(!this.binaryPending && this.isBlobType() && this.kind!=='column' && !(this.isDetail() && !this.ruleAssigned && typeof this.binaryValue==='string') && !(this.definition.virtual && typeof this.binaryValue==='string' && this.binaryValue!=='')) this.raw=this.binaryTransfer(this.binaryValue);
+      if(!this.binaryPending && this.isBlobType() && !this.binaryTextComponent() && !(this.binaryReadRejected && !this.ruleAssigned) && this.kind!=='column' && !(this.isDetail() && !this.ruleAssigned && typeof this.binaryValue==='string') && !(this.definition.virtual && typeof this.binaryValue==='string' && this.binaryValue!=='')) this.raw=this.kind==='evaluator'?this.evaluatorTransfer():this.binaryTransfer(this.binaryValue);
       return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,
         ...(this.kind==='column'?{replyValue:this.columnReplyValue(),columnOrigin:this.columnOrigin}:{}),
         ...(['screen','detail110'].includes(this.kind)?{visible:this.isVisible()}:{}),

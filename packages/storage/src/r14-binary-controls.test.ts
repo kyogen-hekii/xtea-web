@@ -27,9 +27,14 @@ for (const type of ['BYTEA', 'BINARY', 'BLOB']) {
         options: '',
       });
       const symbol = f.table.id + '_PAYLOAD';
-      // XF200.java:2995–3007 casts a non-null old byte[]/Blob to String.
-      // Preserve that public failure even after upload/clear; do not invent an old-value carrier.
-      const oldProbe = `var failed=false;try{${symbol}.getOldValue();}catch(e){failed=true;}if(!failed)throw Error('non-null binary old snapshot lost');`;
+      // XFUtility:6649–6655 rejects JDBC BINARY byte[] at the Blob cast.
+      // XF200:2868–2929 then captures component NULL, so :2995–3007 returns
+      // empty old text. BYTEA and BLOB retain their non-NULL String-cast failure,
+      // even after upload/clear; never fabricate an old-value carrier.
+      const oldProbe =
+        type === 'BINARY'
+          ? `if(${symbol}.getOldValue()!=='')throw Error('BINARY rejected-byte[] old must remain empty');`
+          : `var failed=false;try{${symbol}.getOldValue();}catch(e){failed=true;}if(!failed)throw Error('non-null binary old snapshot lost');`;
       f.table.scripts = [
         {
           id: 'retain',

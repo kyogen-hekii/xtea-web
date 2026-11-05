@@ -3993,6 +3993,20 @@ function* persistWriteSteps(
       '子の処理でレコードが変更されています。最新の内容を開き直してください。',
       409,
     );
+  const fields = table.fields.filter((field) => !field.virtual);
+  const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+  if (operation !== 'delete')
+    rules.assertNativeWriteValues(
+      scope,
+      table,
+      fields
+        .filter(
+          (field) =>
+            operation === 'create' ||
+            (!primaryKey(table).includes(field.id) && field.id !== counter),
+        )
+        .map((field) => field.id),
+    );
   let values = prepared.values;
   if (operation === 'create') {
     const detailNumber = recordAutoDetailField(table);
@@ -4019,8 +4033,6 @@ function* persistWriteSteps(
   }
   const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
   const physical = quote(physicalTable(db, document.id, table.id));
-  const fields = table.fields.filter((field) => !field.virtual);
-  const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   const counterExists =
     counter !== '*NONE' &&
     db
@@ -5734,6 +5746,24 @@ function aggregateInputEdits(
     Object.entries(input).filter(([id, value]) => {
       const source = table.id + '.' + id;
       if (explicitBinary.has(id)) return true;
+      // Editable CLOB echoes are setters even when raw text is unchanged: the
+      // physical getter currently holds JDBC object text. Keep stale/protected
+      // echoes under the ordinary offer policy, not a new blanket override.
+      if (
+        currentOffer &&
+        value === offer.values[source] &&
+        offer.fieldStates?.[source]?.editable &&
+        offer.fieldStates[source]?.enabled &&
+        table.fields.some(
+          (field) =>
+            field.id === id &&
+            field.type === 'CLOB' &&
+            !field.virtual &&
+            field.attributes.NoUpdate !== 'T' &&
+            !primaryKey(table).includes(id),
+        )
+      )
+        return true;
       // Presence of an explicit physical NULL is meaningful in XF310: a DB-read
       // NULL has different getter/change semantics from a submitted NULL setter.
       if (
