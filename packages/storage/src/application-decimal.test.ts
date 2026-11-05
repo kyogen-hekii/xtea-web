@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  divideExactDecimalAtScale,
   exactDecimalCanonical,
   exactDecimalKey,
   exactDecimalIs,
@@ -24,6 +25,27 @@ test('base-ten arithmetic compares, orders and aggregates beyond IEEE-754 exactl
   expect(
     exactDecimalKey('999999999999999999.12')! < exactDecimalKey('999999999999999999.13')!,
   ).toBe(true);
+});
+
+test.each([
+  ['4', '3', 0, '1'],
+  ['4.0', '3', 30, '1.' + '3'.repeat(30)],
+  ['-4', '3', 4, '-1.3333'],
+  ['4', '-3', 4, '-1.3333'],
+  ['1', '1000', 2, '0.00'],
+  ['-1', '1000', 2, '0.00'],
+  ['999999999999999999.12', '4', 2, '249999999999999999.78'],
+] as const)(
+  'explicit scaled division %s/%s at %s places truncates to %s',
+  (a, b, scale, expected) => {
+    expect(divideExactDecimalAtScale(a, b, scale)).toBe(expected);
+  },
+);
+test('bounded division refuses zero/bad scale without widening the lossless default arithmetic policy', () => {
+  expect(() => divideExactDecimalAtScale('1', '0', 2)).toThrow(/ゼロ/);
+  for (const scale of [-1, 257, 1.5])
+    expect(() => divideExactDecimalAtScale('1', '3', scale)).toThrow();
+  expect(() => exactDecimalOperation('/', '1', '3')).toThrow(/循環小数/);
 });
 
 test('SQLite scalar, distinct aggregate and sliding window share the exact decimal functions', () => {

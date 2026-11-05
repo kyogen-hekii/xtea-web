@@ -76,7 +76,56 @@ export type SqlDefault = { sql: string } & (
   | { kind: 'current'; name: string }
   | { kind: 'register' }
   | { kind: 'temporal'; type: SqlTemporalType; args: SqlDefault[] }
+  | {
+      kind: 'numeric';
+      operator: '+' | '-' | '*' | '/' | 'ABS' | 'NEGATE' | 'POSITIVE' | 'SQRT' | 'MOD';
+      args: SqlDefault[];
+    }
+  | { kind: 'concat'; args: SqlDefault[] }
+  | { kind: 'cast'; target: string; size: number; scale: number; args: SqlDefault[] }
+  | { kind: 'case'; args: SqlDefault[] }
+  | { kind: 'predicate'; operator: string; args: SqlDefault[] }
+  | { kind: 'scalar'; name: 'COALESCE' | 'NULLIF'; args: SqlDefault[] }
+  | {
+      kind: 'builtin';
+      name: 'LENGTH' | 'SUBSTR' | 'LOCATE' | 'TRIM';
+      mode?: 'BOTH' | 'LEADING' | 'TRAILING';
+      args: SqlDefault[];
+    }
 );
+export const sqlDefaultCastType = (target: string): SqlDefaultType =>
+  ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'DOUBLE'].includes(target)
+    ? 'number'
+    : ['CHAR', 'VARCHAR'].includes(target)
+      ? 'string'
+      : target === 'BOOLEAN'
+        ? 'boolean'
+        : (target as SqlTemporalType);
+const defaultCommonType = (types: SqlDefaultType[]): SqlDefaultType => {
+  const typed = types.filter((type) => type !== 'null');
+  if (!typed.length) throw new Error('DEFAULT: CASE/COALESCEの結果には型付きの値が必要です。');
+  if (typed.some((type) => type !== typed[0]))
+    throw new Error('DEFAULT: 式の結果の型が互換ではありません。');
+  return typed[0]!;
+};
+/** Preserve the original floating numeric family for explicit CAST legality.
+ * CASE conditions and NULLIF's comparison operand do not determine its result. */
+function defaultFloatingNumber(node: SqlDefault): boolean {
+  if (node.kind === 'atom')
+    return node.valueKind === 'number' && node.numericKind === 'approximate';
+  if (node.kind === 'cast') return node.target === 'DOUBLE';
+  if (node.kind === 'builtin') return false;
+  if (node.kind === 'numeric' && node.operator === 'SQRT') return true;
+  const args =
+    node.kind === 'case'
+      ? node.args.filter((_arg, i) => i % 2 === 1 || i === node.args.length - 1)
+      : node.kind === 'scalar' && node.name === 'NULLIF'
+        ? [node.args[0]!]
+        : 'args' in node
+          ? node.args
+          : [];
+  return args.some(defaultFloatingNumber);
+}
 /** Resolve and validate static types before evaluation, including typed NULLs.
  * Numeric unary TIMESTAMP is retained as the explicitly reviewed RV04
  * compatibility path; other slots follow the original binding restrictions. */
@@ -88,6 +137,87 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
     if (node.name === 'CURRENT_TIME') return 'TIME';
     if (node.name === 'CURRENT_TIMESTAMP') return 'TIMESTAMP';
     throw new Error('DEFAULT: 不明なcurrent日時型です。');
+  }
+  if (node.kind === 'numeric') {
+    const types = node.args.map(validateSqlDefaultArguments);
+    const binary = ['+', '-', '*', '/', 'MOD'].includes(node.operator);
+    if (
+      types.some(
+        (type) => type !== 'number' && type !== 'null' && !(binary && type === 'string'),
+      ) ||
+      (types.includes('string') && !types.includes('number'))
+    )
+      throw new Error(
+        'DEFAULT: E18: 数値式の引数の型が不正です。文字列は数値の相手とだけ暗黙変換できます。',
+      );
+    return 'number';
+  }
+  if (node.kind === 'concat') {
+    const types = node.args.map(validateSqlDefaultArguments).filter((type) => type !== 'null');
+    if (types.some((type) => !['string', 'binary'].includes(type)) || new Set(types).size > 1)
+      throw new Error('DEFAULT: 連結の引数の型は同じ文字/バイナリ系列だけです。');
+    return types[0] ?? 'string';
+  }
+  if (node.kind === 'builtin') {
+    const types = node.args.map(validateSqlDefaultArguments);
+    if (node.name === 'LENGTH') return 'number';
+    const stringSlots = node.name === 'LOCATE' || node.name === 'TRIM' ? 2 : 1;
+    if (
+      types.some((type, i) => type !== 'null' && type !== (i < stringSlots ? 'string' : 'number'))
+    )
+      throw new Error('DEFAULT: scalar関数の引数の型が不正です。');
+    return node.name === 'LOCATE' ? 'number' : 'string';
+  }
+  if (node.kind === 'cast') {
+    const source = validateSqlDefaultArguments(node.args[0]!);
+    const target = sqlDefaultCastType(node.target);
+    const allowed =
+      source === 'null' ||
+      source === target ||
+      // CharTypeCompiler:54–65: DOUBLE(string) is not explicit CAST.
+      (source === 'string' && target !== 'binary' && node.target !== 'DOUBLE') ||
+      // BaseTypeCompiler:263–289: explicit numeric -> CHAR only, never
+      // VARCHAR, and floating numeric -> character requires datatype functions.
+      (target === 'string' &&
+        source !== 'binary' &&
+        (source !== 'number' ||
+          (node.target === 'CHAR' && !defaultFloatingNumber(node.args[0]!)))) ||
+      (source === 'TIMESTAMP' && ['DATE', 'TIME'].includes(target)) ||
+      (source === 'DATE' && target === 'TIMESTAMP');
+    if (!allowed) throw new Error('DEFAULT: CASTの引数の型が原本で許可されません。');
+    return target;
+  }
+  if (node.kind === 'predicate') {
+    const types = node.args.map(validateSqlDefaultArguments);
+    if (['AND', 'OR', 'NOT'].includes(node.operator)) {
+      if (types.some((type) => type !== 'boolean' && type !== 'null'))
+        throw new Error('DEFAULT: 条件の引数の型はBOOLEANです。');
+    } else if (types.includes('binary') && !node.operator.startsWith('IS '))
+      throw new Error('DEFAULT: binary比較にはnative比較adapterが必要です。');
+    else if (
+      !node.operator.startsWith('IS ') &&
+      types[0] !== 'null' &&
+      types[1] !== 'null' &&
+      types[0] !== types[1]
+    )
+      throw new Error('DEFAULT: 比較の引数の型が互換ではありません。');
+    return 'boolean';
+  }
+  if (node.kind === 'case') {
+    const types = node.args.map(validateSqlDefaultArguments);
+    for (let i = 0; i < types.length - 1; i += 2)
+      if (types[i] !== 'boolean' && types[i] !== 'null')
+        throw new Error('DEFAULT: CASE WHEN条件の引数の型はBOOLEANです。');
+    return defaultCommonType(types.filter((_type, i) => i % 2 === 1 || i === types.length - 1));
+  }
+  if (node.kind === 'scalar') {
+    const types = node.args.map(validateSqlDefaultArguments);
+    if (node.name === 'NULLIF') {
+      if (types[0] === 'null') throw new Error('DEFAULT: NULLIFの左辺は型付きにしてください。');
+      defaultCommonType(types);
+      return types[0]!;
+    }
+    return defaultCommonType(types);
   }
   if (node.args.length !== 1 && !(node.type === 'TIMESTAMP' && node.args.length === 2))
     throw new Error('DEFAULT: 日時constructorの引数数が不正です。');
@@ -124,6 +254,8 @@ function readDefault(
   tokens: string[],
   start: number,
   depth = 0,
+  argument = false,
+  condition = false,
 ): { node: SqlDefault; end: number } {
   let at = start;
   const fail = (reason: string): never => {
@@ -134,12 +266,316 @@ function readDefault(
   };
   if (depth > 32) fail('括弧・関数は32段までです。');
   if (tokens[at] === '(') {
-    const inner = readDefault(tokens, at + 1, depth + 1);
+    const inner = argument
+      ? readDefaultArgument(tokens, at + 1, depth + 1, condition)
+      : readDefault(tokens, at + 1, depth + 1);
     at = inner.end;
     need(')');
     return { node: inner.node, end: at };
   }
   let value = tokens[at++] ?? '';
+  if (argument && (value === '+' || value === '-') && !/^(?:\d|\.)/.test(tokens[at] ?? '')) {
+    const operand = readDefault(tokens, at, depth + 1, true);
+    return {
+      node: {
+        kind: 'numeric',
+        operator: value === '+' ? 'POSITIVE' : 'NEGATE',
+        args: [operand.node],
+        sql: value + '(' + operand.node.sql + ')',
+      },
+      end: operand.end,
+    };
+  }
+  if (argument && upper(value) === 'NOT' && condition) {
+    const operand = readDefaultArgument(tokens, at, depth + 1, true, 3);
+    return {
+      node: {
+        kind: 'predicate',
+        operator: 'NOT',
+        args: [operand.node],
+        sql: 'NOT (' + operand.node.sql + ')',
+      },
+      end: operand.end,
+    };
+  }
+  if (argument && upper(value) === 'CASE') {
+    const selector =
+      upper(tokens[at]) === 'WHEN' ? undefined : readDefaultArgument(tokens, at, depth + 1);
+    if (selector) at = selector.end;
+    const args: SqlDefault[] = [];
+    while (upper(tokens[at]) === 'WHEN') {
+      at++;
+      const when = readDefaultArgument(tokens, at, depth + 1, !selector);
+      at = when.end;
+      need('THEN');
+      const then = readDefaultArgument(tokens, at, depth + 1);
+      at = then.end;
+      args.push(
+        selector
+          ? {
+              kind: 'predicate',
+              operator: '=',
+              args: [selector.node, when.node],
+              sql: '(' + selector.node.sql + ' = ' + when.node.sql + ')',
+            }
+          : when.node,
+        then.node,
+      );
+      if (args.length > 64) fail('CASEは32分岐までです。');
+    }
+    if (!args.length) fail('CASEにはWHENが必要です。');
+    let otherwise: SqlDefault = { kind: 'atom', valueKind: 'null', sql: 'NULL' };
+    if (upper(tokens[at]) === 'ELSE') {
+      const parsed = readDefaultArgument(tokens, at + 1, depth + 1);
+      at = parsed.end;
+      otherwise = parsed.node;
+    }
+    need('END');
+    args.push(otherwise);
+    return {
+      node: {
+        kind: 'case',
+        args,
+        sql:
+          'CASE ' +
+          args
+            .slice(0, -1)
+            .map((arg, i) => (i % 2 === 0 ? 'WHEN ' : 'THEN ') + arg.sql)
+            .join(' ') +
+          ' ELSE ' +
+          otherwise.sql +
+          ' END',
+      },
+      end: at,
+    };
+  }
+  if (argument && upper(value) === 'CAST' && tokens[at] === '(') {
+    const operand = readDefaultArgument(tokens, at + 1, depth + 1);
+    at = operand.end;
+    need('AS');
+    let target = upper(tokens[at++]) ?? '';
+    if (target === 'INT') target = 'INTEGER';
+    if (target === 'DOUBLE' && upper(tokens[at]) === 'PRECISION') at++;
+    if (
+      ![
+        'SMALLINT',
+        'INTEGER',
+        'BIGINT',
+        'DECIMAL',
+        'NUMERIC',
+        'DOUBLE',
+        'CHAR',
+        'VARCHAR',
+        'DATE',
+        'TIME',
+        'TIMESTAMP',
+        'BOOLEAN',
+      ].includes(target)
+    )
+      fail('このCAST先のSQL変換adapterは未実装です: ' + target);
+    let size = ['DECIMAL', 'NUMERIC'].includes(target) ? 5 : target === 'CHAR' ? 1 : 0,
+      scale = 0;
+    if (tokens[at] === '(') {
+      if (!['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(target))
+        fail('このCAST先には桁数を指定できません。');
+      at++;
+      if (!/^\d+$/.test(tokens[at] ?? '')) fail('CASTの桁数が不正です。');
+      size = Number(tokens[at++]);
+      if (tokens[at] === ',') {
+        if (!['DECIMAL', 'NUMERIC'].includes(target))
+          fail('このCAST先には小数桁を指定できません。');
+        at++;
+        if (!/^\d+$/.test(tokens[at] ?? '')) fail('CASTの小数桁が不正です。');
+        scale = Number(tokens[at++]);
+      }
+      need(')');
+    }
+    if (
+      ['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(target) &&
+      (!size ||
+        size > (target === 'CHAR' ? 254 : target === 'VARCHAR' ? 32672 : 31) ||
+        scale > size)
+    )
+      fail('CASTの精度が範囲外です。');
+    need(')');
+    return {
+      node: {
+        kind: 'cast',
+        target,
+        size,
+        scale,
+        args: [operand.node],
+        sql:
+          'CAST(' +
+          operand.node.sql +
+          ' AS ' +
+          target +
+          (size ? '(' + size + (scale ? ',' + scale : '') + ')' : '') +
+          ')',
+      },
+      end: at,
+    };
+  }
+  if (
+    argument &&
+    ['ABS', 'ABSVAL', 'SQRT', 'MOD', 'COALESCE', 'VALUE', 'NULLIF'].includes(upper(value) ?? '') &&
+    tokens[at] === '('
+  ) {
+    at++;
+    const args: SqlDefault[] = [];
+    do {
+      const operand = readDefaultArgument(tokens, at, depth + 1);
+      at = operand.end;
+      args.push(operand.node);
+      if (args.length > 32) fail('関数の引数は32個までです。');
+    } while (tokens[at] === ',' && ++at > 0);
+    need(')');
+    const name =
+      upper(value) === 'ABSVAL' ? 'ABS' : upper(value) === 'VALUE' ? 'COALESCE' : upper(value)!;
+    if (
+      (['ABS', 'SQRT'].includes(name) && args.length !== 1) ||
+      (['MOD', 'NULLIF'].includes(name) && args.length !== 2) ||
+      (name === 'COALESCE' && args.length < 2)
+    )
+      fail('関数の引数数が不正です。');
+    const sql = name + '(' + args.map((arg) => arg.sql).join(', ') + ')';
+    return {
+      node: ['COALESCE', 'NULLIF'].includes(name)
+        ? { kind: 'scalar', name: name as 'COALESCE' | 'NULLIF', args, sql }
+        : { kind: 'numeric', operator: name as 'ABS' | 'SQRT' | 'MOD', args, sql },
+      end: at,
+    };
+  }
+  if (
+    argument &&
+    ['LENGTH', 'SUBSTR', 'SUBSTRING', 'LOCATE', 'TRIM', 'LTRIM', 'RTRIM'].includes(
+      upper(value) ?? '',
+    ) &&
+    tokens[at] === '('
+  ) {
+    at++;
+    const args: SqlDefault[] = [];
+    const alias = upper(value)!;
+    let name =
+      alias === 'SUBSTRING' ? 'SUBSTR' : ['LTRIM', 'RTRIM'].includes(alias) ? 'TRIM' : alias;
+    let mode: 'BOTH' | 'LEADING' | 'TRAILING' =
+      alias === 'LTRIM' ? 'LEADING' : alias === 'RTRIM' ? 'TRAILING' : 'BOTH';
+    if (alias === 'TRIM') {
+      const specified = ['BOTH', 'LEADING', 'TRAILING'].includes(upper(tokens[at]) ?? '');
+      if (specified) mode = upper(tokens[at++]) as typeof mode;
+      let character: SqlDefault = { kind: 'atom', valueKind: 'string', sql: "' '" };
+      if (upper(tokens[at]) === 'FROM') {
+        at++;
+        const source = readDefaultArgument(tokens, at, depth + 1);
+        at = source.end;
+        args.push(source.node, character);
+      } else {
+        const first = readDefaultArgument(tokens, at, depth + 1);
+        at = first.end;
+        if (upper(tokens[at]) === 'FROM') {
+          character = first.node;
+          at++;
+          const source = readDefaultArgument(tokens, at, depth + 1);
+          at = source.end;
+          args.push(source.node, character);
+        } else {
+          if (specified) fail('TRIMのFROMが必要です。');
+          args.push(first.node, character);
+        }
+      }
+    } else {
+      do {
+        const operand = readDefaultArgument(tokens, at, depth + 1);
+        at = operand.end;
+        args.push(operand.node);
+        if (args.length > 3) fail('関数の引数数が不正です。');
+      } while (tokens[at] === ',' && ++at > 0);
+      if (name === 'TRIM') args.push({ kind: 'atom', valueKind: 'string', sql: "' '" });
+    }
+    need(')');
+    if (
+      (name === 'LENGTH' && args.length !== 1) ||
+      (['SUBSTR', 'LOCATE'].includes(name) && ![2, 3].includes(args.length)) ||
+      (name === 'TRIM' && args.length !== 2)
+    )
+      fail('関数の引数数が不正です。');
+    const sql =
+      name === 'TRIM'
+        ? 'TRIM(' + mode + ' ' + args[1]!.sql + ' FROM ' + args[0]!.sql + ')'
+        : name + '(' + args.map((arg) => arg.sql).join(', ') + ')';
+    return {
+      node: {
+        kind: 'builtin',
+        name: name as 'LENGTH' | 'SUBSTR' | 'LOCATE' | 'TRIM',
+        ...(name === 'TRIM' ? { mode } : {}),
+        args,
+        sql,
+      },
+      end: at,
+    };
+  }
+  if (
+    argument &&
+    !['DATE', 'TIME', 'TIMESTAMP'].includes(upper(value) ?? '') &&
+    identifier(value) &&
+    (tokens[at] === '(' || tokens[at] === '.')
+  ) {
+    if (upper(value) === 'GETCURRENTCONNECTION')
+      fail('DEFAULT_RESTRICTIONのINTERNAL_SQL_ILLEGALで禁止される関数です。');
+    if (
+      [
+        'IDENTITY_VAL_LOCAL',
+        'LENGTH',
+        'SUBSTR',
+        'SUBSTRING',
+        'UPPER',
+        'LOWER',
+        'UCASE',
+        'LCASE',
+        'LTRIM',
+        'RTRIM',
+        'TRIM',
+        'LOCATE',
+        'YEAR',
+        'MONTH',
+        'DAY',
+        'HOUR',
+        'MINUTE',
+        'SECOND',
+        'CHAR',
+        'VARCHAR',
+        'INTEGER',
+        'INT',
+        'SMALLINT',
+        'BIGINT',
+        'DOUBLE',
+        'XMLPARSE',
+        'XMLSERIALIZE',
+        'XMLEXISTS',
+        'XMLQUERY',
+      ].includes(upper(value)!)
+    )
+      fail('native scalar builtinの共有adapterは未実装です: ' + value);
+    fail('schema/Java routineの実行ABI/catalog adapterは未対応です: ' + value);
+  }
+  if (value === '{' && argument && upper(tokens[at]) === 'FN') {
+    if (
+      ['USER', 'CURRENT_USER', 'SESSION_USER', 'CURRENT_ROLE'].includes(upper(tokens[at + 1]) ?? '')
+    ) {
+      const name = upper(tokens[at + 1])!;
+      at += 2;
+      need('(');
+      need(')');
+      need('}');
+      return { node: { kind: 'register', sql: name }, end: at };
+    }
+    if (upper(tokens[at + 1]) === 'LENGTH')
+      fail('JDBC escaped LENGTHの末尾空白除去profileは未対応です。');
+    const operand = readDefault(tokens, at + 1, depth + 1, true);
+    at = operand.end;
+    need('}');
+    return { node: operand.node, end: at };
+  }
   if (value === '{') {
     const type = ({ D: 'DATE', T: 'TIME', TS: 'TIMESTAMP' } as Record<string, SqlTemporalType>)[
       upper(tokens[at++]) ?? ''
@@ -176,7 +612,7 @@ function readDefault(
     at++;
     const argument = () => {
       try {
-        return readDefault(tokens, at, depth + 1);
+        return readDefaultArgument(tokens, at, depth + 1);
       } catch (error) {
         throw new Error(
           'DEFAULT: E18: 日時constructorの式引数には共有SQL adapterが必要です: ' + String(error),
@@ -249,6 +685,69 @@ function readDefault(
       end: at,
     };
   return { node: { kind: 'atom', valueKind, sql: value }, end: at };
+}
+/** Constructor arguments use the same DEFAULT reader plus the original
+ * additive/multiplicative precedence (sqlgrammar.jj:7517–7537). Root DEFAULT
+ * arithmetic/functions remain invalid Derby productions. No SQL is executed. */
+function readDefaultArgument(
+  tokens: string[],
+  start: number,
+  depth: number,
+  condition = false,
+  minimum = condition ? 1 : 4,
+): { node: SqlDefault; end: number } {
+  const precedence = (operator: string | undefined) =>
+    operator === 'OR'
+      ? 1
+      : operator === 'AND'
+        ? 2
+        : ['=', '<>', '<', '>', '<=', '>=', 'IS NULL', 'IS NOT NULL'].includes(operator ?? '')
+          ? 3
+          : operator === '+' || operator === '-'
+            ? 5
+            : operator === '||' || operator === '*' || operator === '/'
+              ? 6
+              : 0;
+  const operation = (at: number): [string, number] => {
+    const one = upper(tokens[at]) ?? '',
+      two = one + (tokens[at + 1] ?? '');
+    if (['||', '<=', '>=', '<>'].includes(two)) return [two, 2];
+    if (condition && one === 'IS') {
+      if (upper(tokens[at + 1]) === 'NULL') return ['IS NULL', 2];
+      if (upper(tokens[at + 1]) === 'NOT' && upper(tokens[at + 2]) === 'NULL')
+        return ['IS NOT NULL', 3];
+    }
+    return [one, 1];
+  };
+  let operations = 0;
+  const binary = (
+    at: number,
+    minimum: number,
+    nesting: number,
+  ): { node: SqlDefault; end: number } => {
+    if (nesting > 32) throw new Error('DEFAULT: 式は32段までです。');
+    let left = readDefault(tokens, at, nesting, true, condition);
+    while (precedence(operation(left.end)[0]) >= minimum) {
+      if (++operations > 32) throw new Error('DEFAULT: 数値式は32演算までです。');
+      const [operator, width] = operation(left.end);
+      const right = operator.startsWith('IS ')
+        ? undefined
+        : binary(left.end + width, precedence(operator) + 1, nesting + 1);
+      const args = right ? [left.node, right.node] : [left.node];
+      const sql = '(' + left.node.sql + ' ' + operator + (right ? ' ' + right.node.sql : '') + ')';
+      left = {
+        node:
+          operator === '||'
+            ? { kind: 'concat', args, sql }
+            : precedence(operator) <= 3
+              ? { kind: 'predicate', operator, args, sql }
+              : { kind: 'numeric', operator: operator as '+' | '-' | '*' | '/', args, sql },
+        end: right?.end ?? left.end + width,
+      };
+    }
+    return left;
+  };
+  return binary(start, minimum, depth);
 }
 export function parseSqlDefault(text: string): SqlDefault {
   // The newline prevents a line comment from swallowing the guard. Keeping the

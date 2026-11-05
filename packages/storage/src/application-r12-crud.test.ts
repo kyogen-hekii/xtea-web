@@ -415,7 +415,7 @@ test('R12 failed mandatory, size, type, scale, duplicates and references retain 
     ['NUM', '99999999999999999.9999'],
     ['DAY', '2023-02-29'],
     ['TIME', '25:00:00'],
-    ['STAMP', '2024-02-29 24:00:00'],
+    ['STAMP', '2024-02-29 24:00:01'],
     ['BOOL', '0'],
     ['FIXED_BIN', 'AA=='],
     ['BIN', 'bad base64'],

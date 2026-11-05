@@ -107,6 +107,24 @@ export function exactDecimalOperation(
   throw new Error('TableOperator SQL: 未対応のDECIMAL演算です: ' + operator);
 }
 
+/** Explicit bounded-scale truncation, never IEEE arithmetic. SQL CAST and
+ * Derby's bound DECIMAL division use ROUND_DOWN (toward zero); this is separate
+ * from exactDecimalOperation's deliberately lossless division contract. */
+export function divideExactDecimalAtScale(left: unknown, right: unknown, scale: number): string {
+  if (!Number.isInteger(scale) || scale < 0 || scale > MAX_SCALE)
+    throw new Error('DECIMAL: 除算の小数桁が範囲外です。');
+  const a = parseExactDecimal(left),
+    b = parseExactDecimal(right);
+  if (b.coefficient === 0n) throw new Error('DECIMAL: ゼロ除算です。');
+  const coefficient =
+    (a.coefficient * 10n ** BigInt(b.scale + scale)) / (b.coefficient * 10n ** BigInt(a.scale));
+  const negative = coefficient < 0n;
+  const digits = (negative ? -coefficient : coefficient).toString().padStart(scale + 1, '0');
+  return (
+    (negative ? '-' : '') + (scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits)
+  );
+}
+
 export function exactDecimalIs(left: unknown, right: unknown): number {
   if (left === null || right === null) return left === null && right === null ? 1 : 0;
   return exactDecimalOperation('cmp', left, right) === 0 ? 1 : 0;

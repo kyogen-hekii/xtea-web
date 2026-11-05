@@ -1,0 +1,109 @@
+import { expect, test } from 'vitest';
+import {
+  isSqlTemporalValue,
+  parseSqlTemporal,
+  sqlOrdinalDate,
+  sqlTimestampTime,
+  sqlTimestampDate,
+} from './sql-temporal';
+
+test.each([
+  ['0001001', '0001-01-01'],
+  ['0001365', '0001-12-31'],
+  ['0004060', '0004-02-29'],
+  ['0099365', '0099-12-31'],
+  ['1500059', '1500-02-28'],
+  ['1500061', '1500-03-01'],
+  ['1500365', '1500-12-30'],
+  ['1500366', '1500-12-31'],
+  ['1582277', '1582-10-04'],
+  ['1582278', '1582-10-15'],
+  ['1582355', '1582-12-31'],
+  ['1583001', '1583-01-01'],
+  ['1600060', '1600-02-29'],
+  ['2028060', '2028-02-29'],
+])('GregorianCalendar ordinal %s -> SQLDate fields %s', (input, expected) => {
+  expect(sqlOrdinalDate(input)).toBe(expected);
+  expect(isSqlTemporalValue('DATE', expected)).toBe(true);
+});
+test.each(['0000001', '0001000', '0001366', '1500060', '1582356', '1582366', '2027366'])(
+  '%s cannot become an original SQLDate',
+  (input) => {
+    expect(() => sqlOrdinalDate(input)).toThrow();
+  },
+);
+test.each([
+  ['TIME', '24:00:00', '24:00:00'],
+  ['TIME', '24.00.00', '24:00:00'],
+  ['TIME', '12 AM', '24:00:00'],
+  ['TIME', '12:00 AM', '24:00:00'],
+  ['TIME', '12:01 AM', '00:01:00'],
+  ['TIME', '12 PM', '12:00:00'],
+  ['TIMESTAMP', '2028-02-29 24:00:00.123', '2028-02-29 24:00:00.123'],
+  ['TIMESTAMP', '2028-02-29-24.00.00', '2028-02-29 24:00:00'],
+  ['DATE', '2028-02-29 24:00:00', '2028-02-29'],
+  ['TIME', '2028-02-29 24:00:00.123', '24:00:00'],
+] as const)(
+  'source temporal %s(%s) retains %s without instant coercion',
+  (type, input, expected) => {
+    expect(parseSqlTemporal(type, input)).toBe(expected);
+    expect(isSqlTemporalValue(type, expected)).toBe(true);
+  },
+);
+test.each([
+  ['TIME', '24:00:01'],
+  ['TIME', '24:01:00'],
+  ['TIME', '25:00:00'],
+  ['TIME', '13 AM'],
+  ['TIME', '12:60 AM'],
+  ['TIMESTAMP', '2028-02-29 24:00:01'],
+  ['DATE', '0000-01-01'],
+  ['DATE', '1500-02-29'],
+  ['DATE', '2027-02-29'],
+] as const)('invalid original %s(%s) refuses', (type, input) => {
+  expect(() => parseSqlTemporal(type, input)).toThrow();
+  expect(isSqlTemporalValue(type, input)).toBe(false);
+});
+test('typed timestamp extraction and binary character time use the original explicit JDBC conversions', () => {
+  expect(parseSqlTemporal('TIME', '2028-02-29 24:00:00', 'TIMESTAMP')).toBe('00:00:00');
+  expect(parseSqlTemporal('TIME', '24:00:00', 'TIME')).toBe('24:00:00');
+  expect(sqlTimestampTime('12 AM', false)).toBe('00:00:00');
+  expect(sqlTimestampTime('24:00:00', true)).toBe('24:00:00');
+});
+
+test.each([
+  ['1582-10-04', '1582-10-04', '1582-10-04'],
+  ['1582-10-05', '1582-10-05', '1582-10-15'],
+  ['1582-10-09', '1582-10-09', '1582-10-19'],
+  ['1582-10-10', '1582-10-10', '1582-10-20'],
+  ['1582-10-14', '1582-10-14', '1582-10-24'],
+  ['1582-10-15', '1582-10-15', '1582-10-15'],
+  ['1582-10-20', '1582-10-20', '1582-10-20'],
+  ['1581-10-10', '1581-10-10', '1581-10-10'],
+  ['1583-10-10', '1583-10-10', '1583-10-10'],
+  ['10/10/1582', '1582-10-10', '1582-10-20'],
+  ['10.10.1582', '1582-10-10', '1582-10-20'],
+  ['1582-10-10 24:00:00', '1582-10-10', '1582-10-20'],
+])('RV02 explicit JDBC DATE %s: typed %s versus character %s', (input, typed, character) => {
+  expect(sqlTimestampDate(input, true)).toBe(typed);
+  expect(sqlTimestampDate(input, false)).toBe(character);
+  expect(parseSqlTemporal('DATE', input)).toBe(typed);
+});
+test('RV02 typed TIMESTAMP.getDate crosses Calendar, but DATE/string/date carriers do not', () => {
+  expect(parseSqlTemporal('DATE', '1582-10-10 24:00:00', 'TIMESTAMP')).toBe('1582-10-20');
+  expect(parseSqlTemporal('DATE', '1582-10-10', 'DATE')).toBe('1582-10-10');
+  expect(parseSqlTemporal('TIMESTAMP', '1582-10-10', 'DATE')).toBe('1582-10-20 00:00:00');
+  expect(parseSqlTemporal('TIMESTAMP', '1582-10-10 24:00:00', 'TIMESTAMP')).toBe(
+    '1582-10-10 24:00:00',
+  );
+  expect(isSqlTemporalValue('DATE', '1582-10-10')).toBe(true);
+  expect(() => sqlTimestampDate('1582-10-32', false)).toThrow();
+});
+
+test.each([
+  ['DATE', 'February 29, 2028'],
+  ['TIME', '午後1時30分'],
+  ['TIMESTAMP', '29 février 2028 13:30:00'],
+] as const)('localized %s(%s) cannot guess DB territory from host locale', (type, input) => {
+  expect(() => parseSqlTemporal(type, input)).toThrow(/DB日時context.*territory/);
+});

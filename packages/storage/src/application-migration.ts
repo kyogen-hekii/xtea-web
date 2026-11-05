@@ -4,7 +4,13 @@ import {
   primaryKey,
   nativeBinaryType,
   javaDoubleString,
+  javaNumericInput,
   parseSqlDefault,
+  parseSqlTemporal,
+  sqlOrdinalDate,
+  sqlTimestampTime,
+  sqlTimestampDate,
+  sqlDefaultCastType,
   validateSqlDefaultArguments,
   type SqlDefault,
   type ModelDocument,
@@ -14,7 +20,12 @@ import {
 import { existsSync } from 'node:fs';
 import { DatabaseSync as SQLite } from 'node:sqlite';
 import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
-import { parseExactDecimal, formatExactDecimal } from './application-decimal';
+import {
+  parseExactDecimal,
+  formatExactDecimal,
+  exactDecimalOperation,
+  divideExactDecimalAtScale,
+} from './application-decimal';
 import { StorageError } from './errors';
 import { validateMigrationTriggers } from './application-migration-triggers';
 import {
@@ -302,90 +313,6 @@ function existingValue(field: ModelField, value: SQLOutputValue | undefined): st
     );
   return wire(value);
 }
-function nativeTemporal(type: string, input: string): string {
-  const text = input.replace(/ +$/, '');
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const date = (value: string): string => {
-    let parts = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T-].*)?$/.exec(value)?.slice(1, 4);
-    if (!parts) {
-      const usa = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
-      const eur = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(value);
-      if (usa) parts = [usa[3]!, usa[1]!, usa[2]!];
-      if (eur) parts = [eur[3]!, eur[2]!, eur[1]!];
-    }
-    if (!parts)
-      throw new StorageError(
-        'E18/S03: DB localeに依存する日時定数には共通のnative日時adapterが必要です: ' + value,
-        422,
-      );
-    if (/^\d{4}-\d{1,2}-\d{1,2}[ T-]/.test(value)) nativeTemporal('TIMESTAMP', value);
-    const [y, m, d] = parts.map(Number);
-    const check = new Date(0);
-    check.setUTCFullYear(y!, m! - 1, d!);
-    check.setUTCHours(0, 0, 0, 0);
-    if (
-      y! < 1 ||
-      y! > 9999 ||
-      check.getUTCFullYear() !== y ||
-      check.getUTCMonth() + 1 !== m ||
-      check.getUTCDate() !== d
-    )
-      throw new StorageError('日時定数の範囲が不正です: ' + value, 422);
-    return String(y).padStart(4, '0') + '-' + pad(m!) + '-' + pad(d!);
-  };
-  const time = (value: string): string => {
-    const fromTimestamp = /^\d{4}-\d{1,2}-\d{1,2}[ T-]/.test(value);
-    if (fromTimestamp) {
-      nativeTemporal('TIMESTAMP', value);
-      value = value
-        .replace(/^\d{4}-\d{1,2}-\d{1,2}[ T-]/, '')
-        .replace(/^(\d{1,2}[:.]\d{1,2}[:.]\d{1,2})(?:\.\d{1,9})?$/, '$1');
-    }
-    const am = /^(\d{1,2})(?::(\d{2}))? (AM|PM)$/.exec(value);
-    const regular = /^(\d{1,2})([:.])(\d{2})(?:\2(\d{2}))?$/.exec(value);
-    let h: number, m: number, s: number;
-    if (am) {
-      h = Number(am[1]);
-      m = Number(am[2] ?? 0);
-      s = 0;
-      if (h > 12) throw new StorageError('時刻の範囲が不正です: ' + value, 422);
-      if (am[3] === 'PM' && h < 12) h += 12;
-      if (am[3] === 'AM' && h === 12) h = m === 0 ? 24 : 0;
-    } else if (regular) {
-      h = Number(regular[1]);
-      m = Number(regular[3]);
-      s = Number(regular[4] ?? 0);
-    } else
-      throw new StorageError(
-        'E18/S03: DB localeに依存する時刻には共通native日時adapterが必要です: ' + value,
-        422,
-      );
-    if (h === 24 && m === 0 && s === 0)
-      throw new StorageError(
-        'E18/S03: 原本の24:00:00には共通時間値adapterが必要です。00:00:00へ暗黙変換しません。',
-        422,
-      );
-    if (h > 23 || m > 59 || s > 59) throw new StorageError('時刻の範囲が不正です: ' + value, 422);
-    return pad(h) + ':' + pad(m) + ':' + pad(s);
-  };
-  if (type === 'DATE') return date(text);
-  if (type === 'TIME') return time(text);
-  const stamp =
-    /^(\d{4}-\d{1,2}-\d{1,2})[ T-](\d{1,2})[:.](\d{1,2})[:.](\d{1,2})(\.\d{1,9})?$/.exec(text);
-  if (!stamp) {
-    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return date(text) + ' 00:00:00';
-    throw new StorageError(
-      'E18/S03: DB localeに依存するtimestampには共通native日時adapterが必要です: ' + text,
-      422,
-    );
-  }
-  return (
-    date(stamp[1]!) +
-    ' ' +
-    time(stamp[2] + ':' + pad(Number(stamp[3])) + ':' + pad(Number(stamp[4]))) +
-    (stamp[5] ?? '')
-  );
-}
 /** Derby numeric operands expose values, not SQL lexemes. Keep decimal scale
  * (BigDecimal.toPlainString), unlike the business-decimal canonical formatter;
  * exponent literals are DOUBLE and use the shared Java string adapter. */
@@ -402,25 +329,970 @@ function nativeNumericText(sql: string, kind: 'exact' | 'approximate'): string {
   const negative = match[1] === '-' && /[1-9]/.test(whole + fraction);
   return (negative ? '-' : '') + whole + (fraction.length ? '.' + fraction : '');
 }
+type NativeNumber = {
+  text: string;
+  numericKind: 'exact' | 'approximate';
+  family: 'integer' | 'bigint' | 'decimal' | 'double';
+  precision: number;
+  scale: number;
+  bits?: number;
+};
+type DefaultNumberType = Omit<NativeNumber, 'text' | 'numericKind'>;
+const decodeDefault = (sql: string): string | null =>
+  /^NULL$/i.test(sql)
+    ? null
+    : /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'/.test(sql)
+      ? sql.slice(sql.indexOf("'") + 1, -1).replaceAll("''", "'")
+      : sql;
+// Java String.trim removes U+0000..U+0020, not Unicode whitespace.
+function trimDefaultText(text: string): string {
+  let start = 0,
+    end = text.length;
+  while (start < end && text.charCodeAt(start) <= 32) start++;
+  while (end > start && text.charCodeAt(end - 1) <= 32) end--;
+  return text.slice(start, end);
+}
+const resultArguments = (node: SqlDefault): SqlDefault[] =>
+  node.kind === 'case'
+    ? node.args.filter((_arg, i) => i % 2 === 1 || i === node.args.length - 1)
+    : node.kind === 'scalar' && node.name === 'NULLIF'
+      ? [node.args[0]!]
+      : 'args' in node
+        ? node.args
+        : [];
+function defaultStringType(node: SqlDefault): { width: number; varying: boolean } {
+  if (node.kind === 'cast' && sqlDefaultCastType(node.target) === 'string')
+    return { width: node.size, varying: node.target === 'VARCHAR' };
+  if (node.kind === 'atom' && node.valueKind === 'string')
+    return { width: decodeDefault(node.sql)!.length, varying: false };
+  if (node.kind === 'register') return { width: 128, varying: true };
+  if (node.kind === 'builtin' && ['TRIM', 'SUBSTR'].includes(node.name)) {
+    const source = defaultStringType(node.args[0]!);
+    const length =
+      node.name === 'SUBSTR' && node.args[2]?.kind === 'atom' && node.args[2].valueKind === 'number'
+        ? Number(node.args[2].sql)
+        : source.width;
+    return { width: Math.min(source.width, length), varying: true };
+  }
+  const types = resultArguments(node)
+    .filter((arg) => validateSqlDefaultArguments(arg) === 'string')
+    .map(defaultStringType);
+  return {
+    width:
+      node.kind === 'concat'
+        ? types.reduce((sum, type) => sum + type.width, 0)
+        : Math.max(0, ...types.map((type) => type.width)),
+    varying: types.some((type) => type.varying),
+  };
+}
+function implicitNumberType(character: SqlDefault, numeric: DefaultNumberType): DefaultNumberType {
+  const width = defaultStringType(character).width;
+  return numeric.family === 'decimal'
+    ? { ...numeric, precision: numeric.precision + 2 * width, scale: numeric.scale + width }
+    : numeric;
+}
+function defaultNumberType(node: SqlDefault): DefaultNumberType {
+  if (node.kind === 'builtin') return { family: 'integer', precision: 10, scale: 0, bits: 32 };
+  if (node.kind === 'cast') {
+    if (['DECIMAL', 'NUMERIC'].includes(node.target))
+      return { family: 'decimal', precision: node.size, scale: node.scale };
+    if (node.target === 'DOUBLE') return { family: 'double', precision: 15, scale: 0 };
+    const bits = node.target === 'SMALLINT' ? 16 : node.target === 'BIGINT' ? 64 : 32;
+    return {
+      family: bits === 64 ? 'bigint' : 'integer',
+      bits,
+      precision: bits === 16 ? 5 : bits === 32 ? 10 : 19,
+      scale: 0,
+    };
+  }
+  if (node.kind === 'atom' && node.valueKind === 'number') {
+    if (node.numericKind === 'approximate') return { family: 'double', precision: 15, scale: 0 };
+    const value = parseExactDecimal(nativeNumericText(node.sql, 'exact'));
+    if (
+      node.sql.includes('.') ||
+      value.coefficient < -9223372036854775808n ||
+      value.coefficient > 9223372036854775807n
+    )
+      return {
+        family: 'decimal',
+        precision:
+          value.coefficient === 0n
+            ? value.scale
+            : Math.max(value.scale, value.coefficient.toString().replace('-', '').length),
+        scale: value.scale,
+      };
+    const bits = value.coefficient >= -2147483648n && value.coefficient <= 2147483647n ? 32 : 64;
+    return {
+      family: bits === 32 ? 'integer' : 'bigint',
+      bits,
+      precision: bits === 32 ? 10 : 19,
+      scale: 0,
+    };
+  }
+  if (node.kind === 'numeric' && node.operator === 'SQRT')
+    return { family: 'double', precision: 15, scale: 0 };
+  const operands = resultArguments(node).filter(
+    (arg) => validateSqlDefaultArguments(arg) === 'number',
+  );
+  let types = operands.map(defaultNumberType);
+  if (
+    node.kind === 'numeric' &&
+    node.args.some((arg) => validateSqlDefaultArguments(arg) === 'string')
+  ) {
+    const numeric = types[0]!;
+    types = node.args.map((arg) => {
+      if (validateSqlDefaultArguments(arg) === 'number') return defaultNumberType(arg);
+      return implicitNumberType(arg, numeric);
+    });
+  }
+  if (!types.length)
+    return node.kind === 'numeric' && node.operator === 'ABS'
+      ? { family: 'double', precision: 15, scale: 0 }
+      : { family: 'integer', bits: 32, precision: 10, scale: 0 };
+  if (node.kind === 'numeric' && ['ABS', 'NEGATE', 'POSITIVE'].includes(node.operator))
+    return types[0]!;
+  if (types.some((type) => type.family === 'double'))
+    return { family: 'double', precision: 15, scale: 0 };
+  if (!types.some((type) => type.family === 'decimal'))
+    return types.reduce((a, b) => (a.precision >= b.precision ? a : b));
+  const a = types[0]!,
+    b = types[1] ?? a;
+  if (node.kind !== 'numeric' || !['+', '-', '*', '/'].includes(node.operator)) {
+    const scale = Math.max(...types.map((type) => type.scale));
+    return {
+      family: 'decimal',
+      precision: Math.min(
+        31,
+        scale + Math.max(...types.map((type) => type.precision - type.scale)),
+      ),
+      scale,
+    };
+  }
+  // NumericTypeCompiler:383–510. Implicit strings are cast to the numeric
+  // side's descriptor (including its extra character width for DECIMAL).
+  const scale =
+    node.operator === '/'
+      ? Math.max(31 - a.precision + a.scale - b.scale, 0)
+      : node.operator === '*'
+        ? a.scale + b.scale
+        : Math.max(a.scale, b.scale);
+  const precision =
+    node.operator === '/'
+      ? scale + a.precision - a.scale + b.precision
+      : node.operator === '*'
+        ? a.precision + b.precision
+        : scale + Math.max(a.precision - a.scale, b.precision - b.scale) + 1;
+  return { family: 'decimal', precision: Math.min(31, precision), scale: Math.min(31, scale) };
+}
+function castDefaultNumber(
+  text: string | null,
+  type: DefaultNumberType,
+  character = false,
+): NativeNumber | null {
+  if (text === null) return null;
+  text = trimDefaultText(text);
+  if (type.family === 'double') {
+    const value = javaNumericInput.parseDouble(text);
+    if (!Number.isFinite(value)) throw new StorageError('DEFAULT: DOUBLE CASTの範囲外です。', 422);
+    return { ...type, text: javaDoubleString(value), numericKind: 'approximate' };
+  }
+  if (character && type.family !== 'decimal' && !/^[+-]?\d+$/.test(text))
+    throw new StorageError('DEFAULT: INTEGERへの文字変換が不正です。', 422);
+  text = text
+    .replace(/^([+-]?)\./, (_match, sign: string) => sign + '0.')
+    .replace(/\.(?=[eE]|$)/, '.0');
+  const value = divideExactDecimalAtScale(text, '1', type.scale);
+  if (type.family === 'decimal') {
+    const whole = value.replace(/^-/, '').split('.')[0]!.replace(/^0+/, '');
+    if (whole.length > type.precision - type.scale)
+      throw new StorageError('DEFAULT: DECIMAL CASTの範囲外です。', 422);
+  } else {
+    const n = BigInt(value),
+      bits = BigInt(type.bits ?? (type.family === 'bigint' ? 64 : 32));
+    if (n < -(2n ** (bits - 1n)) || n >= 2n ** (bits - 1n))
+      throw new StorageError('DEFAULT: 整数CASTの範囲外です。', 422);
+  }
+  return { ...type, text: value, numericKind: 'exact' };
+}
+/** The shared DEFAULT AST's numeric constants use the existing exact arithmetic
+ * adapter. Integer division truncates; INTEGER/BIGINT overflow is not promoted
+ * to SQLite REAL. No project SQL, routines or functions are executed here. */
+function nativeNumber(node: SqlDefault): NativeNumber | null {
+  if (node.kind === 'atom' && node.valueKind === 'null') return null;
+  if (node.kind === 'atom' && node.valueKind === 'number') {
+    const text = nativeNumericText(node.sql, node.numericKind);
+    return { text, numericKind: node.numericKind, ...defaultNumberType(node) };
+  }
+  if (node.kind === 'builtin')
+    return castDefaultNumber(decodeDefault(evaluateDefaultBuiltin(node)), defaultNumberType(node));
+  if (node.kind === 'cast' || node.kind === 'case' || node.kind === 'scalar') {
+    const type = defaultNumberType(node);
+    if (node.kind === 'cast') {
+      const arg = node.args[0]!;
+      let text =
+        validateSqlDefaultArguments(arg) === 'number'
+          ? (nativeNumber(arg)?.text ?? null)
+          : decodeDefault(evaluateNativeDefault(arg));
+      // CastNode:526–544 folds a literal CHAR -> integer via Double.longValue;
+      // an implicit runtime cast instead uses SQLInteger.parseInt (strict).
+      if (
+        validateSqlDefaultArguments(arg) === 'string' &&
+        foldedDefaultConstant(arg) &&
+        ['integer', 'bigint'].includes(type.family) &&
+        text !== null
+      ) {
+        const value = javaNumericInput.parseDouble(text);
+        text = String(
+          Number.isNaN(value)
+            ? 0n
+            : value >= 9223372036854775808
+              ? 9223372036854775807n
+              : value <= -9223372036854775808
+                ? -9223372036854775808n
+                : BigInt(Math.trunc(value)),
+        );
+        return castDefaultNumber(text, type);
+      }
+      return castDefaultNumber(text, type, validateSqlDefaultArguments(arg) === 'string');
+    }
+    const chosen = chooseDefault(node);
+    const value = chosen ? nativeNumber(chosen) : null;
+    // ConditionalNode:268–277 casts only differing type precedence. Same-family
+    // DECIMAL arms retain their value's scale while exposing the merged binder descriptor.
+    return node.kind === 'case' && value?.family === type.family
+      ? { ...value, ...type }
+      : castDefaultNumber(value?.text ?? null, type);
+  }
+  if (node.kind !== 'numeric') throw new StorageError('数値式の引数の型が不正です。', 422);
+  const descriptor = defaultNumberType(node);
+  const values = node.args.map((arg) =>
+    validateSqlDefaultArguments(arg) === 'string'
+      ? castDefaultNumber(
+          decodeDefault(evaluateNativeDefault(arg)),
+          implicitNumberType(
+            arg,
+            defaultNumberType(
+              node.args.find((item) => validateSqlDefaultArguments(item) === 'number')!,
+            ),
+          ),
+          true,
+        )
+      : nativeNumber(arg),
+  );
+  if (values.some((value) => value === null)) return null;
+  const args = values as NativeNumber[];
+  const family = descriptor.family;
+  const left = args[0]!.text,
+    right = args[1]?.text;
+  let text: string;
+  if (family === 'double') {
+    const a = Number(left),
+      b = Number(right);
+    const value =
+      node.operator === 'SQRT'
+        ? Math.sqrt(a)
+        : node.operator === 'POSITIVE'
+          ? a
+          : node.operator === 'ABS'
+            ? Math.abs(a)
+            : node.operator === 'NEGATE'
+              ? -a
+              : node.operator === '+'
+                ? a + b
+                : node.operator === '-'
+                  ? a - b
+                  : node.operator === '*'
+                    ? a * b
+                    : a / b;
+    if (!Number.isFinite(value))
+      throw new StorageError('数値式のDOUBLE計算結果が範囲外です。', 422);
+    text = javaDoubleString(value);
+  } else {
+    const a = parseExactDecimal(left);
+    const scale =
+      node.operator === '*'
+        ? a.scale + parseExactDecimal(right!).scale
+        : right === undefined
+          ? a.scale
+          : Math.max(a.scale, parseExactDecimal(right).scale);
+    if (node.operator === 'ABS' || node.operator === 'NEGATE' || node.operator === 'POSITIVE') {
+      const coefficient =
+        node.operator === 'POSITIVE'
+          ? a.coefficient
+          : node.operator === 'ABS'
+            ? a.coefficient < 0n
+              ? -a.coefficient
+              : a.coefficient
+            : -a.coefficient;
+      text = formatExactDecimal({ coefficient, scale: a.scale });
+    } else if (node.operator === 'MOD') {
+      if (args.some((arg) => arg.family === 'decimal' || arg.family === 'double'))
+        throw new StorageError('DEFAULT: MODには整数の引数が必要です。', 422);
+      if (BigInt(right!) === 0n) throw new StorageError('数値式のゼロ除算です。', 422);
+      text = String(BigInt(left) % BigInt(right!));
+    } else if (node.operator === '/' && family === 'decimal') {
+      text = divideExactDecimalAtScale(left, right!, descriptor.scale);
+    } else if (node.operator === '/' && family !== 'decimal') {
+      if (BigInt(right!) === 0n) throw new StorageError('数値式のゼロ除算です。', 422);
+      text = String(BigInt(left) / BigInt(right!));
+    } else {
+      const result = exactDecimalOperation(node.operator, left, right!);
+      if (result === null) throw new StorageError('数値式のゼロ除算です。', 422);
+      text = String(result);
+    }
+    if (family === 'decimal') {
+      // Retain exact scale for BigDecimal.getString, not just its magnitude.
+      const [whole, fraction = ''] = text.split('.');
+      if (node.operator !== '/') text = whole + (scale ? '.' + fraction.padEnd(scale, '0') : '');
+      // SQLDecimal.plus/minus/times retain BigDecimal's actual value/scale;
+      // the binder's capped 31-digit descriptor is NOT a value truncation.
+      // Precision enforcement belongs to explicit CAST/assignment, not here.
+    } else {
+      const value = BigInt(text);
+      const bits = BigInt(descriptor.bits ?? (family === 'integer' ? 32 : 64));
+      if (value < -(2n ** (bits - 1n)) || value >= 2n ** (bits - 1n))
+        throw new StorageError('数値式の' + family + '計算結果が範囲外です。', 422);
+    }
+  }
+  return { text, numericKind: family === 'double' ? 'approximate' : 'exact', ...descriptor };
+}
+function fixedDefaultLength(node: SqlDefault): number | undefined {
+  const type = validateSqlDefaultArguments(node);
+  if (type === 'string') {
+    const string = defaultStringType(node);
+    return string.varying ? undefined : string.width;
+  }
+  if (type === 'number') {
+    const number = defaultNumberType(node);
+    return number.family === 'decimal'
+      ? Math.floor(number.precision / 2) + 1
+      : number.family === 'integer'
+        ? number.bits === 16
+          ? 2
+          : 4
+        : 8;
+  }
+  return type === 'DATE'
+    ? 4
+    : type === 'TIME'
+      ? 3
+      : type === 'TIMESTAMP'
+        ? 10
+        : type === 'boolean'
+          ? 1
+          : undefined;
+}
+function defaultAscii(node: SqlDefault): boolean {
+  const type = validateSqlDefaultArguments(node);
+  if (type !== 'string') return true;
+  if (node.kind === 'atom')
+    return (decodeDefault(node.sql) ?? '').split('').every((char) => char.charCodeAt(0) <= 127);
+  if (node.kind === 'cast') return defaultAscii(node.args[0]!);
+  return 'args' in node && resultArguments(node).every(defaultAscii);
+}
+function defaultInt(value: NativeNumber | null): number | null {
+  if (!value) return null;
+  const n =
+    value.numericKind === 'approximate'
+      ? Math.trunc(Number(value.text))
+      : Number(BigInt(value.text.split('.')[0]!));
+  if (n < -2147483648 || n > 2147483647 || !Number.isFinite(n))
+    throw new StorageError('DEFAULT: scalar関数のINTEGER引数が範囲外です。', 422);
+  return n;
+}
+function evaluateDefaultBuiltin(node: Extract<SqlDefault, { kind: 'builtin' }>): string {
+  const dynamic = currentDefault(node),
+    source = node.args[0]!;
+  if (node.name === 'LENGTH') {
+    const constant = fixedDefaultLength(source);
+    if (dynamic) {
+      if (constant !== undefined)
+        return (
+          '(CASE WHEN ' +
+          expressionOperand(source) +
+          ' IS NULL THEN NULL ELSE ' +
+          constant +
+          ' END)'
+        );
+      if (!defaultAscii(source))
+        throw new StorageError(
+          'DEFAULT: 動的UTF-16 LENGTHには共通native文字adapterが必要です。',
+          422,
+        );
+      return '(length(' + expressionOperand(source) + '))';
+    }
+    const value = decodeDefault(evaluateNativeDefault(source));
+    if (value === null) return 'NULL';
+    return String(
+      constant ??
+        (validateSqlDefaultArguments(source) === 'binary' ? (value.length - 3) / 2 : value.length),
+    );
+  }
+  if (node.name === 'TRIM') {
+    // TernaryOperatorNode evaluates receiver then trim operand even if NULL.
+    const sourceSQL = expressionOperand(source);
+    if (currentDefault(node.args[1]!))
+      throw new StorageError('DEFAULT: 動的TRIM文字にはnative文字adapterが必要です。', 422);
+    const character = decodeDefault(evaluateNativeDefault(node.args[1]!));
+    if (character === null) return 'NULL';
+    if (character.length !== 1)
+      throw new StorageError('DEFAULT: TRIM文字はUTF-16で1文字です。', 422);
+    if (dynamic)
+      return (
+        '(' +
+        (node.mode === 'LEADING' ? 'ltrim' : node.mode === 'TRAILING' ? 'rtrim' : 'trim') +
+        '(' +
+        sourceSQL +
+        ',' +
+        literal(character) +
+        '))'
+      );
+    let value = decodeDefault(sourceSQL);
+    if (value === null) return 'NULL';
+    if (node.mode !== 'TRAILING') while (value.startsWith(character)) value = value.slice(1);
+    if (node.mode !== 'LEADING') while (value.endsWith(character)) value = value.slice(0, -1);
+    return literal(value);
+  }
+  // Evaluate every argument in source order before the method's NULL checks.
+  // Keep getInt conversion separate: SUBSTR checks NULL first, LOCATE calls
+  // start.getInt first (SQLChar:2375–2400,2450–2487).
+  const sourceSQL = expressionOperand(source);
+  const haystack = node.name === 'LOCATE' ? node.args[1]! : undefined;
+  const haystackSQL = haystack ? expressionOperand(haystack) : undefined;
+  const startNode = node.args[node.name === 'LOCATE' ? 2 : 1];
+  if (
+    (startNode && currentDefault(startNode)) ||
+    (node.args[2] && node.name === 'SUBSTR' && currentDefault(node.args[2]))
+  )
+    throw new StorageError('DEFAULT: 動的文字位置にはnative整数adapterが必要です。', 422);
+  const startValue = startNode ? nativeNumber(startNode) : undefined;
+  const lengthValue =
+    node.name === 'SUBSTR' && node.args[2] ? nativeNumber(node.args[2]) : undefined;
+  if (
+    node.name === 'SUBSTR' &&
+    (sourceSQL === 'NULL' || startValue === null || lengthValue === null)
+  )
+    return 'NULL';
+  const start = startValue === undefined ? 1 : defaultInt(startValue);
+  const length = lengthValue === undefined ? undefined : defaultInt(lengthValue);
+  if (node.name === 'LOCATE' && (sourceSQL === 'NULL' || haystackSQL === 'NULL')) return 'NULL';
+  const from = start ?? 1;
+  if (from < 1)
+    throw new StorageError(
+      dynamic
+        ? 'DEFAULT: 動的NULLと範囲検査の順序を保持するnative文字位置adapterが必要です。'
+        : 'DEFAULT: 文字の開始位置は1以上です。',
+      422,
+    );
+  if (node.name === 'SUBSTR') {
+    const maximum = defaultStringType(source).width,
+      size = length ?? maximum - from + 1;
+    if (from > maximum || size < 0 || size > maximum - from + 1)
+      throw new StorageError(
+        dynamic
+          ? 'DEFAULT: 動的NULLと範囲検査の順序を保持するnative文字位置adapterが必要です。'
+          : 'DEFAULT: SUBSTRの位置/長さが宣言幅の範囲外です。',
+        422,
+      );
+    if (dynamic) {
+      if (!defaultAscii(source))
+        throw new StorageError(
+          'DEFAULT: 動的UTF-16 SUBSTRには共通native文字adapterが必要です。',
+          422,
+        );
+      return '(substr(' + sourceSQL + ',' + from + ',' + size + '))';
+    }
+    const text = decodeDefault(sourceSQL);
+    return literal(text === null ? null : text.slice(from - 1, from - 1 + size));
+  }
+  if (dynamic) {
+    if (!defaultAscii(source) || !defaultAscii(haystack!))
+      throw new StorageError(
+        'DEFAULT: 動的UTF-16 LOCATEには共通native文字adapterが必要です。',
+        422,
+      );
+    const needle = sourceSQL,
+      text = haystackSQL!,
+      found = 'instr(substr(' + text + ',' + from + '),' + needle + ')';
+    return (
+      '(CASE WHEN ' +
+      needle +
+      ' IS NULL OR ' +
+      text +
+      ' IS NULL THEN NULL WHEN ' +
+      needle +
+      " = '' THEN " +
+      from +
+      ' WHEN ' +
+      found +
+      '=0 THEN 0 ELSE ' +
+      found +
+      '+' +
+      (from - 1) +
+      ' END)'
+    );
+  }
+  const needle = decodeDefault(sourceSQL),
+    text = decodeDefault(haystackSQL!);
+  return needle === null || text === null
+    ? 'NULL'
+    : String(needle === '' ? from : text.indexOf(needle, from - 1) + 1);
+}
+function defaultCondition(node: SqlDefault): boolean | null {
+  if (node.kind !== 'predicate') {
+    const value = evaluateNativeDefault(node);
+    return /^NULL$/i.test(value) ? null : /^TRUE$/i.test(value);
+  }
+  const a = node.args[0]!;
+  if (node.operator === 'NOT') {
+    const value = defaultCondition(a);
+    return value === null ? null : !value;
+  }
+  if (['AND', 'OR'].includes(node.operator)) {
+    const left = defaultCondition(a),
+      right = defaultCondition(node.args[1]!);
+    return node.operator === 'AND'
+      ? left === false || right === false
+        ? false
+        : left === null || right === null
+          ? null
+          : true
+      : left === true || right === true
+        ? true
+        : left === null || right === null
+          ? null
+          : false;
+  }
+  const left = decodeDefault(evaluateNativeDefault(a));
+  if (node.operator === 'IS NULL') return left === null;
+  if (node.operator === 'IS NOT NULL') return left !== null;
+  const right = decodeDefault(evaluateNativeDefault(node.args[1]!));
+  if (left === null || right === null) return null;
+  const comparison =
+    validateSqlDefaultArguments(a) === 'number'
+      ? defaultNumberType(a).family === 'double' ||
+        defaultNumberType(node.args[1]!).family === 'double'
+        ? Number(nativeNumber(a)!.text) < Number(nativeNumber(node.args[1]!)!.text)
+          ? -1
+          : Number(nativeNumber(a)!.text) > Number(nativeNumber(node.args[1]!)!.text)
+            ? 1
+            : 0
+        : Number(
+            exactDecimalOperation('cmp', nativeNumber(a)!.text, nativeNumber(node.args[1]!)!.text),
+          )
+      : left.replace(/ +$/, '') < right.replace(/ +$/, '')
+        ? -1
+        : left.replace(/ +$/, '') > right.replace(/ +$/, '')
+          ? 1
+          : 0;
+  return node.operator === '='
+    ? comparison === 0
+    : node.operator === '<>'
+      ? comparison !== 0
+      : node.operator === '<'
+        ? comparison < 0
+        : node.operator === '>'
+          ? comparison > 0
+          : node.operator === '<='
+            ? comparison <= 0
+            : comparison >= 0;
+}
+function chooseDefault(
+  node: Extract<SqlDefault, { kind: 'case' | 'scalar' }>,
+): SqlDefault | undefined {
+  if (node.kind === 'case') {
+    for (let i = 0; i < node.args.length - 1; i += 2)
+      if (defaultCondition(node.args[i]!) === true) return node.args[i + 1];
+    return node.args.at(-1);
+  }
+  if (node.name === 'NULLIF')
+    return defaultCondition({ kind: 'predicate', operator: '=', args: node.args, sql: '' }) === true
+      ? undefined
+      : node.args[0];
+  // CoalesceFunctionNode:258–302 constructs its argument DVD array first;
+  // unsupported/value errors cannot be hidden in later arguments.
+  const values = node.args.map((arg) => decodeDefault(evaluateNativeDefault(arg)));
+  return node.args[values.findIndex((value) => value !== null)];
+}
+function expressionOperand(node: SqlDefault): string {
+  const sql = evaluateNativeDefault(node);
+  return /^(?:N'|(?:DATE|TIME|TIMESTAMP)\s+')/.test(sql) ? literal(decodeDefault(sql)) : sql;
+}
+function evaluateDefaultExpression(
+  node: Exclude<SqlDefault, { kind: 'atom' | 'current' | 'register' | 'numeric' | 'temporal' }>,
+): string {
+  const type = validateSqlDefaultArguments(node);
+  const dynamic = currentDefault(node);
+  if (node.kind === 'builtin') return evaluateDefaultBuiltin(node);
+  if (node.kind === 'case' || node.kind === 'scalar') {
+    if (dynamic) {
+      if (node.kind === 'case')
+        return (
+          '(CASE ' +
+          node.args
+            .slice(0, -1)
+            .map((arg, i) => (i % 2 === 0 ? 'WHEN ' : 'THEN ') + expressionOperand(arg))
+            .join(' ') +
+          ' ELSE ' +
+          expressionOperand(node.args.at(-1)!) +
+          ' END)'
+        );
+      return '(' + node.name + '(' + node.args.map(expressionOperand).join(', ') + '))';
+    }
+    if (type === 'number') return nativeNumber(node)?.text ?? 'NULL';
+    const chosen = chooseDefault(node);
+    if (!chosen) return 'NULL';
+    const sql = evaluateNativeDefault(chosen);
+    if (node.kind === 'scalar' && node.name === 'COALESCE' && type === 'string') {
+      const value = decodeDefault(sql),
+        descriptor = defaultStringType(node);
+      return value === null
+        ? 'NULL'
+        : literal(descriptor.varying ? value : value.padEnd(descriptor.width));
+    }
+    return sql;
+  }
+  if (node.kind === 'predicate') {
+    if (!dynamic) {
+      const result = defaultCondition(node);
+      return result === null ? 'NULL' : result ? 'TRUE' : 'FALSE';
+    }
+    const argTypes = node.args.map(validateSqlDefaultArguments);
+    if (!node.operator.startsWith('IS ') && !['AND', 'OR', 'NOT'].includes(node.operator)) {
+      if (
+        argTypes.some(
+          (argType, i) =>
+            argType === 'number' &&
+            ['decimal', 'double'].includes(defaultNumberType(node.args[i]!).family),
+        )
+      )
+        throw new StorageError(
+          'DEFAULT: 動的DECIMAL/DOUBLE比較にはinsert-timeのnative数値adapterが必要です。',
+          422,
+        );
+      if (argTypes[0] === 'string' && node.args.some((arg) => !defaultAscii(arg)))
+        throw new StorageError('DEFAULT: 動的UTF-16比較にはnative文字比較adapterが必要です。', 422);
+    }
+    const args = node.args.map((arg, i) =>
+      argTypes[i] === 'string' && !node.operator.startsWith('IS ')
+        ? '(rtrim(' + expressionOperand(arg) + ", ' '))"
+        : expressionOperand(arg),
+    );
+    return node.operator === 'NOT'
+      ? '(NOT ' + args[0] + ')'
+      : '(' + args[0] + ' ' + node.operator + (args.length === 2 ? ' ' + args[1] : '') + ')';
+  }
+  if (node.kind === 'concat') {
+    if (dynamic) return '(' + node.args.map(expressionOperand).join(' || ') + ')';
+    const args = node.args.map((arg) => decodeDefault(evaluateNativeDefault(arg)));
+    if (args.includes(null)) return 'NULL';
+    if (type === 'binary') return "X'" + args.map((arg) => arg!.slice(2, -1)).join('') + "'";
+    return literal(args.join(''));
+  }
+  if (type === 'number') {
+    if (dynamic)
+      throw new StorageError(
+        'DEFAULT: 動的な数値CASTにはinsert-timeのnative数値adapterが必要です。',
+        422,
+      );
+    return nativeNumber(node)?.text ?? 'NULL';
+  }
+  const source = validateSqlDefaultArguments(node.args[0]!);
+  if (dynamic) {
+    const arg = expressionOperand(node.args[0]!);
+    if (['DATE', 'TIME', 'TIMESTAMP'].includes(type) && source === type) return arg;
+    if (type === 'string') {
+      const text = 'substr(' + arg + ',1,' + node.size + ')';
+      return node.target === 'CHAR'
+        ? '(' +
+            text +
+            " || substr('" +
+            ' '.repeat(node.size) +
+            "',1,max(0," +
+            node.size +
+            '-length(' +
+            arg +
+            '))))'
+        : '(' + text + ')';
+    }
+    if (source === 'TIMESTAMP' && type === 'DATE') return jdbcDateSQL('(substr(' + arg + ',1,10))');
+    if (source === 'TIMESTAMP' && type === 'TIME') return temporalExpression(node.args[0]!, 'TIME');
+    if (source === 'DATE' && type === 'TIMESTAMP')
+      return '(' + jdbcDateSQL(arg) + " || ' 00:00:00')";
+    throw new StorageError(
+      'DEFAULT: 動的文字列の日時/BOOLEAN変換にはinsert-timeのnative値adapterが必要です。',
+      422,
+    );
+  }
+  let text =
+    source === 'number'
+      ? (nativeNumber(node.args[0]!)?.text ?? null)
+      : decodeDefault(evaluateNativeDefault(node.args[0]!));
+  if (text === null) return 'NULL';
+  if (type === 'string') {
+    if (source === 'boolean') text = text.toLowerCase();
+    if (
+      text.length > node.size &&
+      source !== 'string' &&
+      (node.args[0]!.kind === 'atom' ||
+        !(source === 'number' && defaultNumberType(node.args[0]!).family === 'decimal')) &&
+      /[^ ]/.test(text.slice(node.size))
+    )
+      throw new StorageError('DEFAULT: 固定長値の文字CASTで切捨てが起きます。', 422);
+    return literal(
+      node.target === 'CHAR'
+        ? text.slice(0, node.size).padEnd(node.size)
+        : text.slice(0, node.size),
+    );
+  }
+  if (type === 'boolean') {
+    const trimmed = trimDefaultText(text);
+    if (/^(true|false)$/i.test(trimmed)) return trimmed.toUpperCase();
+    if (/^unknown$/i.test(trimmed)) return 'NULL';
+    throw new StorageError('DEFAULT: BOOLEAN CASTの形式が不正です。', 422);
+  }
+  if (node.args[0]!.kind === 'atom' && source === 'string') text = trimDefaultText(text);
+  return (
+    node.target +
+    ' ' +
+    literal(
+      parseSqlTemporal(
+        type as 'DATE' | 'TIME' | 'TIMESTAMP',
+        text,
+        source === 'DATE' || source === 'TIME' || source === 'TIMESTAMP' ? source : undefined,
+      ),
+    )
+  );
+}
+/** Only validated ISO DATE SQL reaches this emitter. Mirror the common
+ * sqlTimestampDate character/JDBC coercion at INSERT time, not publication. */
+function jdbcDateSQL(sql: string): string {
+  return (
+    '(CASE WHEN ' +
+    sql +
+    ">='1582-10-05' AND " +
+    sql +
+    "<='1582-10-14' THEN '1582-10-' || (CAST(substr(" +
+    sql +
+    ',9,2) AS INTEGER)+10) ELSE ' +
+    sql +
+    ' END)'
+  );
+}
+function temporalExpression(
+  node: SqlDefault,
+  target: 'DATE' | 'TIME' | 'TIMESTAMP',
+  binary = false,
+): string {
+  const source = validateSqlDefaultArguments(node);
+  if (!currentDefault(node)) {
+    const sql = evaluateNativeDefault(node),
+      value = decodeDefault(sql);
+    if (value === null) return 'NULL';
+    if (!binary)
+      return expressionOperand({ kind: 'temporal', type: target, args: [node], sql: '' });
+    return literal(
+      target === 'TIME'
+        ? sqlTimestampTime(value, source === 'TIME')
+        : sqlTimestampDate(value, source === 'DATE'),
+    );
+  }
+  const sql = expressionOperand(node);
+  if (source === target) return sql;
+  if (source === 'TIMESTAMP' && target === 'DATE') return jdbcDateSQL('(substr(' + sql + ',1,10))');
+  if (source === 'TIMESTAMP' && target === 'TIME') {
+    const time = 'substr(' + sql + ',12,8)';
+    return '(CASE WHEN ' + time + "='24:00:00' THEN '00:00:00' ELSE " + time + ' END)';
+  }
+  if (source === 'string' && node.kind === 'case')
+    return (
+      '(CASE ' +
+      node.args
+        .slice(0, -1)
+        .map((arg, i) =>
+          i % 2 === 0
+            ? 'WHEN ' + expressionOperand(arg)
+            : 'THEN ' + temporalExpression(arg, target, binary),
+        )
+        .join(' ') +
+      ' ELSE ' +
+      temporalExpression(node.args.at(-1)!, target, binary) +
+      ' END)'
+    );
+  if (source === 'string' && node.kind === 'cast') {
+    const original = validateSqlDefaultArguments(node.args[0]!);
+    if (original === 'DATE' && node.size >= 10 && target === 'DATE') {
+      const date = '(substr(' + sql + ',1,10))';
+      return binary ? jdbcDateSQL(date) : date;
+    }
+    if (original === 'TIME' && node.size >= 8 && target === 'TIME')
+      return '(substr(' + sql + ',1,8))';
+    if (original === 'TIMESTAMP' && node.args[0]!.kind === 'current' && node.size >= 29)
+      return target === 'DATE'
+        ? binary
+          ? jdbcDateSQL('(substr(' + sql + ',1,10))')
+          : '(substr(' + sql + ',1,10))'
+        : target === 'TIME'
+          ? '(substr(' + sql + ',12,8))'
+          : '(rtrim(' + sql + '))';
+  }
+  if (
+    source === 'string' &&
+    node.kind === 'concat' &&
+    node.args[0]!.kind === 'cast' &&
+    validateSqlDefaultArguments(node.args[0]!.args[0]!) === 'DATE' &&
+    !currentDefault(node.args[1]!)
+  ) {
+    const suffix = decodeDefault(evaluateNativeDefault(node.args[1]!));
+    if (suffix?.startsWith(' ')) {
+      const time = parseSqlTemporal('TIME', suffix.slice(1)),
+        date = temporalExpression(node.args[0]!, 'DATE');
+      return target === 'DATE'
+        ? binary
+          ? jdbcDateSQL(date)
+          : date
+        : target === 'TIME'
+          ? literal(time)
+          : '(' + date + " || ' ' || " + literal(time) + ')';
+    }
+  }
+  throw new StorageError(
+    'DEFAULT: この動的文字/数値の日時変換にはinsert-timeのnative値adapterが必要です。',
+    422,
+  );
+}
+function currentDefault(node: SqlDefault): boolean {
+  if (node.kind === 'builtin' && node.name === 'LENGTH' && node.args[0]!.kind === 'current')
+    return false;
+  return node.kind === 'current' || ('args' in node && node.args.some(currentDefault));
+}
+/** Whether binding replaces this subtree with a ConstantNode. Do not fold
+ * arithmetic/CASE/COALESCE or decimal-target CASTs: their runtime failures
+ * must remain lazy in an unselected CASE arm (CastNode:279–377). */
+function foldedDefaultConstant(node: SqlDefault): boolean {
+  if (node.kind === 'atom') return node.valueKind !== 'null';
+  if (node.kind === 'temporal' && node.args.length === 1) {
+    const arg = node.args[0]!;
+    // UnaryDateTimestampOperatorNode:141–160 replaces literal DATE/TIMESTAMP
+    // with a constant; TIME(string) is a CAST in sqlgrammar.jj:7517–7525.
+    return node.type === 'TIME'
+      ? validateSqlDefaultArguments(arg) === 'string' && foldedDefaultConstant(arg)
+      : foldedDefaultConstant(arg) || (arg.kind === 'atom' && arg.valueKind === 'null');
+  }
+  if (node.kind !== 'cast' || !foldedDefaultConstant(node.args[0]!)) return false;
+  const source = validateSqlDefaultArguments(node.args[0]!);
+  const target = sqlDefaultCastType(node.target);
+  if (source === 'number')
+    return (
+      node.target === 'CHAR' ||
+      (target === 'number' && !['DECIMAL', 'NUMERIC'].includes(node.target))
+    );
+  if (source === 'string')
+    return (
+      !['string', 'binary', 'null'].includes(target) &&
+      !['DECIMAL', 'NUMERIC'].includes(node.target)
+    );
+  return node.target === 'CHAR' || (source === 'boolean' && target === 'boolean');
+}
+function validateDefaultCapabilities(node: SqlDefault): void {
+  if (node.kind === 'atom' && node.valueKind === 'number') nativeNumber(node);
+  if (node.kind === 'atom' && node.valueKind === 'temporal')
+    parseSqlTemporal(node.type, decodeDefault(node.sql)!);
+  if (node.kind === 'register') evaluateNativeDefault(node); // D15, even under NULL/dead CASE arms.
+  if ('args' in node) node.args.forEach(validateDefaultCapabilities);
+  if (
+    node.kind === 'numeric' &&
+    ['+', '-', '*', '/', 'MOD', 'POSITIVE', 'NEGATE'].includes(node.operator) &&
+    node.args.every((arg) => validateSqlDefaultArguments(arg) === 'null')
+  )
+    throw new StorageError(
+      'DEFAULT: NULLだけの数値式は静的数値型を安全に確定できません。型付きCASTを指定してください。',
+      422,
+    );
+  if (
+    node.kind === 'numeric' &&
+    node.operator === 'MOD' &&
+    node.args.some(
+      (arg) =>
+        validateSqlDefaultArguments(arg) === 'number' &&
+        ['decimal', 'double'].includes(defaultNumberType(arg).family),
+    )
+  )
+    throw new StorageError('DEFAULT: MODの引数の型は整数だけです。', 422);
+  if (node.kind === 'temporal' && foldedDefaultConstant(node)) evaluateNativeDefault(node);
+  if (node.kind === 'cast') {
+    const source = validateSqlDefaultArguments(node.args[0]!);
+    const character = sqlDefaultCastType(node.target) === 'string';
+    // CastNode:334–346 binds literal temporal -> CHAR through the JDBC
+    // object's toString(), not SQLDate/SQLTime.getString(). VARCHAR and
+    // non-constant CHAR casts follow the separate runtime getString path.
+    if (
+      node.target === 'CHAR' &&
+      ['DATE', 'TIME', 'TIMESTAMP'].includes(source) &&
+      foldedDefaultConstant(node)
+    )
+      throw new StorageError(
+        'DEFAULT: E18: bind-folded日時のCHAR文字CASTにはJDBC toString/calendar表示adapterが必要です。損失なしcarrierを文字出力として代用しません。',
+        422,
+      );
+    if (character && source === 'TIMESTAMP')
+      throw new StorageError(
+        'DEFAULT: E18: TIMESTAMPの文字CASTにはJDBC getString/calendar表示adapterが必要です。損失なしcarrierを文字出力として代用しません。',
+        422,
+      );
+    if (character && currentDefault(node)) {
+      if ((source === 'DATE' && node.size < 10) || (source === 'TIME' && node.size < 8))
+        throw new StorageError(
+          'DEFAULT: 動的な固定長日時の文字CASTの切捨て/NULL検査にはnative文字adapterが必要です。',
+          422,
+        );
+      if (source === 'number' || source === 'boolean')
+        throw new StorageError(
+          'DEFAULT: 動的数値/BOOLEANの文字CASTにはnative getString adapterが必要です。',
+          422,
+        );
+    }
+    if (foldedDefaultConstant(node)) evaluateDefaultExpression(node);
+  }
+}
 function nativeDefault(node: SqlDefault): string {
   validateSqlDefaultArguments(node);
+  validateDefaultCapabilities(node);
   return evaluateNativeDefault(node);
 }
 function evaluateNativeDefault(node: SqlDefault): string {
   if (node.kind === 'current') return node.name;
   if (node.kind === 'register')
     throw new StorageError(
-      'S12/E18: DB利用者・schema・role registerのWeb公開時の意味が未定義です。利用者の値を推測しません: ' +
+      'D15: SQLiteには原本のDB接続identity/schema/SQL authorization roleがありません。明示的なSQL互換contextの判断待ちです。Webログインから値を推測しません: ' +
         node.sql,
       422,
     );
-  if (node.kind === 'atom') return node.sql;
+  if (node.kind === 'atom')
+    return node.valueKind === 'temporal'
+      ? node.type + ' ' + literal(parseSqlTemporal(node.type, decodeDefault(node.sql)!))
+      : node.sql;
+  if (node.kind === 'numeric') {
+    if (currentDefault(node))
+      throw new StorageError(
+        'DEFAULT: 動的な数値演算にはinsert-timeのnative数値adapterが必要です。',
+        422,
+      );
+    return nativeNumber(node)?.text ?? 'NULL';
+  }
+  if (node.kind !== 'temporal') return evaluateDefaultExpression(node);
   const numericArgs = node.args.map((arg) =>
-    arg.kind === 'atom' && arg.valueKind === 'number' ? arg : undefined,
+    validateSqlDefaultArguments(arg) === 'number' && !currentDefault(arg)
+      ? nativeNumber(arg)
+      : undefined,
   );
   const args = node.args.map(evaluateNativeDefault);
   if (args.some((arg) => /^NULL$/i.test(arg))) return 'NULL';
-  if (args.some((arg) => arg.startsWith('CURRENT_'))) {
+  const decode = (arg: string) => {
+    const quoted = /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'((?:[^']|'')*)'$/i.exec(arg);
+    return quoted ? quoted[1]!.replaceAll("''", "'") : arg;
+  };
+  if (node.args.some(currentDefault)) {
     if (
       (args.length === 1 && args[0] === 'CURRENT_' + node.type) ||
       (args.length === 1 &&
@@ -429,17 +1301,29 @@ function evaluateNativeDefault(node: SqlDefault): string {
       (node.type === 'TIMESTAMP' && args.join(',') === 'CURRENT_DATE,CURRENT_TIME')
     )
       return 'CURRENT_' + node.type;
-    throw new StorageError(
-      'E18: この動的日時constructorには共通clock/cast adapterが必要です: ' + node.sql,
-      422,
-    );
+    // Only AST-derived current values and common-adapter constants enter this
+    // expression. SQLite's clock remains statement-stable at INSERT, including
+    // after reopening; native input text is never executed as SQL.
+    if (node.type === 'TIMESTAMP' && args.length === 2) {
+      const date = temporalExpression(node.args[0]!, 'DATE', true);
+      const time = temporalExpression(node.args[1]!, 'TIME', true);
+      return '(' + date + " || ' ' || " + time + ')';
+    }
+    if (args.length === 1) {
+      const source = validateSqlDefaultArguments(node.args[0]!);
+      if (source === node.type) return args[0]!;
+      if (source === 'TIMESTAMP' && node.type === 'DATE')
+        return jdbcDateSQL('(substr(' + args[0] + ',1,10))');
+      if (source === 'TIMESTAMP' && node.type === 'TIME') {
+        const time = 'substr(' + args[0] + ',12,8)';
+        return '(CASE WHEN ' + time + " = '24:00:00' THEN '00:00:00' ELSE " + time + ' END)';
+      }
+    }
+    if (args.length === 1) return temporalExpression(node.args[0]!, node.type);
+    throw new StorageError('日時constructorのclock引数の型が不正です: ' + node.sql, 422);
   }
-  const decode = (arg: string) => {
-    const quoted = /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'((?:[^']|'')*)'$/i.exec(arg);
-    return quoted ? quoted[1]!.replaceAll("''", "'") : arg;
-  };
   const numeric = numericArgs[0];
-  let value = numeric ? nativeNumericText(numeric.sql, numeric.numericKind) : decode(args[0]!);
+  let value = numeric ? numeric.text : decode(args[0]!);
   if (node.type === 'DATE' && numeric) {
     // DATE uses getInt(), not the seven-digit ordinal-string overload. Retain
     // approximate kind even when Double.toString(1e0) has become "1.0".
@@ -457,17 +1341,12 @@ function evaluateNativeDefault(node: SqlDefault): string {
   } else if (node.type === 'DATE' && /^\d{7}$/.test(value)) {
     const year = Number(value.slice(0, 4)),
       day = Number(value.slice(4));
-    if (year < 1583)
-      throw new StorageError(
-        'E18/S03: 歴史的GregorianCalendarの日序にはnative日時adapterが必要です。',
-        422,
-      );
-    const dayDate = new Date(Date.UTC(year, 0, day));
-    if (day < 1 || day > 366 || dayDate.getUTCFullYear() !== year)
-      throw new StorageError('DATEの年内日序が範囲外です。', 422);
-    value = dayDate.toISOString().slice(0, 10);
+    value = sqlOrdinalDate(String(year).padStart(4, '0') + String(day).padStart(3, '0'));
   } else if (node.type === 'TIMESTAMP' && args.length === 2)
-    value = nativeTemporal('DATE', value) + ' ' + nativeTemporal('TIME', decode(args[1]!));
+    value =
+      sqlTimestampDate(value, validateSqlDefaultArguments(node.args[0]!) === 'DATE') +
+      ' ' +
+      sqlTimestampTime(decode(args[1]!), validateSqlDefaultArguments(node.args[1]!) === 'TIME');
   else if (node.type === 'TIMESTAMP' && /^\d{14}$/.test(value)) {
     value =
       value.slice(0, 4) +
@@ -482,7 +1361,18 @@ function evaluateNativeDefault(node: SqlDefault): string {
       ':' +
       value.slice(12);
   }
-  return node.type + ' ' + literal(nativeTemporal(node.type, value));
+  const source = node.args.length === 1 ? validateSqlDefaultArguments(node.args[0]!) : undefined;
+  return (
+    node.type +
+    ' ' +
+    literal(
+      parseSqlTemporal(
+        node.type,
+        value,
+        source === 'DATE' || source === 'TIME' || source === 'TIMESTAMP' ? source : undefined,
+      ),
+    )
+  );
 }
 function defaultSQL(field: ModelField): string | undefined {
   if (field.attributes.WebDefault !== undefined)
@@ -490,7 +1380,9 @@ function defaultSQL(field: ModelField): string | undefined {
   let native = field.attributes.Default?.trim();
   if (!native) return undefined;
   try {
-    native = nativeDefault(parseSqlDefault(native));
+    const node = parseSqlDefault(native);
+    native = nativeDefault(node);
+    if (currentDefault(node)) return native;
   } catch (error) {
     throw new StorageError(
       field.id +
@@ -524,7 +1416,12 @@ function defaultSQL(field: ModelField): string | undefined {
   const quoted = /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'((?:[^']|'')*)'$/i.exec(native);
   if (quoted) {
     let text = quoted[1]!.replaceAll("''", "'");
-    if (['DATE', 'TIME', 'TIMESTAMP'].includes(field.type)) text = nativeTemporal(field.type, text);
+    if (field.type === 'DATE' || field.type === 'TIME' || field.type === 'TIMESTAMP')
+      text = parseSqlTemporal(
+        field.type,
+        text,
+        /^(DATE|TIME|TIMESTAMP)\s/.exec(native)?.[1] as 'DATE' | 'TIME' | 'TIMESTAMP' | undefined,
+      );
     return literal(convert(field, text));
   }
   if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(native)) {
@@ -547,6 +1444,10 @@ function defaultSQL(field: ModelField): string | undefined {
 function defaultMatches(field: ModelField, physicalSQL: string): boolean {
   const desired = defaultSQL(field);
   if (desired === undefined) return false;
+  // SQLite strips the required outer DEFAULT parentheses in table_info. Exact
+  // generated text equality is safe; never evaluate unmanaged SQL to compare.
+  if (physicalSQL === desired || (desired.startsWith('(') && physicalSQL === desired.slice(1, -1)))
+    return true;
   let actual: SqlDefault;
   try {
     actual = parseSqlDefault(physicalSQL);
@@ -557,7 +1458,7 @@ function defaultMatches(field: ModelField, physicalSQL: string): boolean {
   const contextual = (node: SqlDefault): boolean =>
     node.kind === 'current' ||
     node.kind === 'register' ||
-    (node.kind === 'temporal' && node.args.some(contextual));
+    ('args' in node && node.args.some(contextual));
   if (contextual(actual) || /^(CURRENT_DATE|CURRENT_TIME|CURRENT_TIMESTAMP)$/i.test(desired))
     return actual.kind === 'current' && actual.name === desired.toUpperCase();
   const probe = new SQLite(':memory:');
@@ -891,7 +1792,7 @@ function entries(
       !change.errors.length &&
       table.fields
         .filter((field) => change.additions.includes(field.id))
-        .every((field) => !/^CURRENT_(DATE|TIME|TIMESTAMP)$/.test(defaultSQL(field) ?? ''));
+        .every((field) => !/^(?:CURRENT_(DATE|TIME|TIMESTAMP)$|\()/.test(defaultSQL(field) ?? ''));
     if (additive) rebuild = false;
     let indexChange = false;
     if (columns.length) {

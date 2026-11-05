@@ -2,7 +2,7 @@ import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
-import { newField, type ApplicationDefinition } from '@xtea/model';
+import { newField, newTable, type ApplicationDefinition } from '@xtea/model';
 import { authoredApplyDefinition, importedApplyXml } from '../fixtures/application-apply';
 import { completeReferenceFixture } from '../fixtures/reference-editor';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -52,6 +52,144 @@ async function confirm(page: Page) {
   if (await check.count()) await check.check();
   await dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }).click();
 }
+test('native default values: inspect/apply/copy/reload retain historical dates and end-of-day; DB identity refuses before apply', async ({
+  page,
+}) => {
+  const response = await page.request.post('/api/projects', {
+    data: { name: '共通SQL日時既定値' },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const { project } = await response.json();
+  const definition = authoredApplyDefinition();
+  const document = definition.documents.find((doc) => doc.kind === 'runtime')!;
+  const table = newTable('TEMPORAL_ROWS', '日時既定値');
+  table.fields = [
+    { ...newField('ID', 'ID'), nullable: false },
+    {
+      ...newField('HIST_DATE', '歴史日付'),
+      type: 'DATE',
+      attributes: { Default: "DATE(CAST('1500365' AS VARCHAR(7)))" },
+    },
+    {
+      ...newField('END_TIME', '一日の終端'),
+      type: 'TIME',
+      attributes: { Default: "TIME('12 AM')" },
+    },
+    {
+      ...newField('END_STAMP', '終端日時'),
+      type: 'TIMESTAMP',
+      attributes: { Default: "TIMESTAMP(DATE('2028-02-29'),TIME('24:00:00'))" },
+    },
+    {
+      ...newField('EXPR_DATE', '定数式日付'),
+      type: 'DATE',
+      attributes: { Default: "DATE(CASE WHEN TRUE THEN CAST('1' AS INTEGER)+2 ELSE 1/0 END)" },
+    },
+    {
+      ...newField('DIVISION_DATE', '桁数付き除算'),
+      type: 'DATE',
+      attributes: {
+        Default: 'DATE(1000000000000000000000000000001/2-499999999999999999999999999999+0.5)',
+      },
+    },
+    {
+      ...newField('JDBC_STAMP', '文字日付のJDBC変換'),
+      type: 'TIMESTAMP',
+      attributes: { Default: "TIMESTAMP('1582-10-10',TIME('24:00:00'))" },
+    },
+    {
+      ...newField('TYPED_STAMP', '型付き日付の直接コピー'),
+      type: 'TIMESTAMP',
+      attributes: { Default: "TIMESTAMP(DATE('1582-10-10'),TIME('24:00:00'))" },
+    },
+  ];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  document.tables.push(table);
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('保存版 1', { exact: true })).toBeVisible();
+  await inspect(page);
+  await expect(dialog(page)).toContainText('日時既定値');
+  await confirm(page);
+  await expect(dialog(page)).toBeHidden();
+  let db = database(project.id);
+  const physical = physicalTable(db, document.id, table.id);
+  try {
+    db.exec('INSERT INTO ' + q(physical) + "(ID) VALUES('before')");
+  } finally {
+    db.close();
+  }
+  table.attributes.UpdateCounter = 'NEXT_COUNTER';
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('保存版 2', { exact: true })).toBeVisible();
+  await inspect(page);
+  await expect(dialog(page)).toContainText('テーブル属性変更:');
+  await expect(dialog(page)).toContainText('NEXT_COUNTER');
+  await confirm(page);
+  await expect(dialog(page)).toBeHidden();
+  await reloadSettled(page);
+  db = database(project.id);
+  try {
+    expect(
+      db
+        .prepare('PRAGMA table_info(' + q(physical) + ')')
+        .all()
+        .map((column) => column.name),
+    ).toContain('NEXT_COUNTER');
+    db.exec('INSERT INTO ' + q(physical) + "(ID) VALUES('after')");
+    expect(
+      db
+        .prepare(
+          'SELECT HIST_DATE,END_TIME,END_STAMP,EXPR_DATE,DIVISION_DATE,JDBC_STAMP,TYPED_STAMP FROM ' +
+            q(physical) +
+            ' ORDER BY ID',
+        )
+        .all(),
+    ).toEqual([
+      {
+        HIST_DATE: '1500-12-30',
+        END_TIME: '24:00:00',
+        END_STAMP: '2028-02-29 24:00:00',
+        EXPR_DATE: '1970-01-03',
+        DIVISION_DATE: '1970-01-01',
+        JDBC_STAMP: '1582-10-20 24:00:00',
+        TYPED_STAMP: '1582-10-10 24:00:00',
+      },
+      {
+        HIST_DATE: '1500-12-30',
+        END_TIME: '24:00:00',
+        END_STAMP: '2028-02-29 24:00:00',
+        EXPR_DATE: '1970-01-03',
+        DIVISION_DATE: '1970-01-01',
+        JDBC_STAMP: '1582-10-20 24:00:00',
+        TYPED_STAMP: '1582-10-10 24:00:00',
+      },
+    ]);
+  } finally {
+    db.close();
+  }
+  table.fields.push({
+    ...newField('CONNECTION_USER', 'DB接続利用者'),
+    size: 200,
+    attributes: { Default: 'USER' },
+  });
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('保存版 3', { exact: true })).toBeVisible();
+  const before = snapshot(project.id);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('D15');
+  await expect(
+    dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
+  ).toBeDisabled();
+  await cancelInspection(page);
+  expect(snapshot(project.id)).toEqual(before);
+});
+
 for (const imported of [false, true])
   test(`${imported ? 'imported inventory' : 'authored diary'}: UI save → inspect → cancel/apply → reload preserves complete values, source metadata and history`, async ({
     page,

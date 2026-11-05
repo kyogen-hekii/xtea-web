@@ -4,6 +4,7 @@ import {
   legacyDataExportSchema,
   legacyDataInputSchema,
   dataTypeProblem,
+  isSqlTemporalValue,
   LEGACY_DATA_FILE_LIMIT,
   type DataColumn,
   type DataTable,
@@ -31,13 +32,6 @@ function base64(value: string): Buffer {
   const bytes = Buffer.from(value, 'base64');
   if (bytes.toString('base64') !== value) invalid('Base64の形式が正しくありません。');
   return bytes;
-}
-function validDate(value: string) {
-  return (
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    Number.isFinite(Date.parse(value)) &&
-    new Date(value).toISOString().slice(0, 10) === value
-  );
 }
 export function sqlValue(column: DataColumn, value: string | null): SQLInputValue {
   const problem = dataTypeProblem(column);
@@ -76,16 +70,8 @@ export function sqlValue(column: DataColumn, value: string | null): SQLInputValu
       (whole === '0' ? 0 : whole.length) > column.size - column.scale
     )
       return fail();
-  } else if (column.type === 'DATE') {
-    if (!validDate(value)) return fail();
-  } else if (column.type === 'TIME') {
-    if (!/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value)) return fail();
-  } else if (column.type === 'TIMESTAMP') {
-    if (
-      !/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?$/.test(value) ||
-      !validDate(value.slice(0, 10))
-    )
-      return fail();
+  } else if (column.type === 'DATE' || column.type === 'TIME' || column.type === 'TIMESTAMP') {
+    if (!isSqlTemporalValue(column.type, value)) return fail();
   } else if (column.type === 'BOOLEAN' && value !== 'true' && value !== 'false') return fail();
   return value;
 }

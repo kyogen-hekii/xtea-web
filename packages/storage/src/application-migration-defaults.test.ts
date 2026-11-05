@@ -1,12 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { newDocument, newField, newTable } from '@xtea/model';
+import { newDocument, newField, newTable, parseCreateTable } from '@xtea/model';
+import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { inspectMigration, executeMigration } from './application-migration';
 import { applicationTypeProblem } from './application-physical-values';
 import { transaction } from './sqlite';
 
-function fixture(expression: string, type = 'VARCHAR', webDefault?: string) {
-  const db = new DatabaseSync(':memory:');
+function fixture(expression: string, type = 'VARCHAR', webDefault?: string, path = ':memory:') {
+  const db = new DatabaseSync(path);
   db.exec(
     'CREATE TABLE xtea_table_bindings(document TEXT NOT NULL,table_id TEXT NOT NULL,physical TEXT NOT NULL UNIQUE,definition TEXT NOT NULL,PRIMARY KEY(document,table_id)) STRICT',
   );
@@ -32,6 +36,36 @@ function fixture(expression: string, type = 'VARCHAR', webDefault?: string) {
     inspect: () => inspectMigration(db, document, () => ''),
     apply: () => executeMigration(db, document, 1, () => ''),
   };
+}
+
+function definitionSource(
+  f: ReturnType<typeof fixture>,
+  expression: string,
+  type: string,
+  kind: 'authored' | 'sql' | 'native',
+) {
+  if (kind === 'authored') f.document.tables[0]!.fields[1]!.attributes.Default = expression;
+  if (kind === 'sql')
+    f.document.tables = [
+      parseCreateTable(
+        'CREATE TABLE ROWS (ID VARCHAR(100) PRIMARY KEY,V ' + type + ' DEFAULT ' + expression + ')',
+      ).table,
+    ];
+  if (kind === 'native') {
+    const escaped = expression
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;');
+    const xml = `<System ID="DEFAULTS" Name="Defaults"><Table ID="ROWS" Name="Rows" Custom="kept"><Field ID="ID" Name="ID" Type="VARCHAR" Size="100" Nullable="F" Order="10"/><Field ID="V" Name="Value" Type="${type}" Size="100" Default="${escaped}" Nullable="T" Order="20"/><Key Type="PK" Fields="ID"/></Table></System>`;
+    const { bundle, sources } = importLegacyFiles({
+      name: 'Native defaults',
+      files: [{ name: 'defaults.xeaf', base64: Buffer.from(xml).toString('base64') }],
+    });
+    f.document.tables = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+    ).documents.find((document) => document.kind === 'runtime')!.tables;
+  }
 }
 
 for (const [expression, type, expected] of [
@@ -500,52 +534,760 @@ test.each([
   'CURRENT SCHEMA',
   'CURRENT SQLID',
 ])(
-  'original DB register %s is not guessed from a Web identity (named S12/E18 owner)',
+  'original DB register %s is not guessed from a Web identity (D15 explicit DB context decision)',
   (expression) => {
-    const f = fixture(expression);
+    const f = fixture("'baseline'");
     f.document.tables[0]!.fields[1]!.size = 200; // native schema register requires width >=128
     try {
-      const before = f.db.prepare('SELECT * FROM sqlite_master').all();
+      f.apply();
+      const physical = String(
+        f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+      );
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+      f.document.tables[0]!.fields[1]!.attributes.Default = expression;
+      const snapshot = () => ({
+        schema: f.db.prepare('SELECT * FROM sqlite_master').all(),
+        bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+        rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+      });
+      const before = snapshot();
       expect(
         f
           .inspect()
           .flatMap((change) => change.errors)
           .join(),
-      ).toContain('S12/E18');
-      expect(() => f.apply()).toThrow(/S12\/E18/);
-      expect(f.db.prepare('SELECT * FROM sqlite_master').all()).toEqual(before);
+      ).toContain('D15');
+      expect(() => f.apply()).toThrow(/D15/);
+      expect(snapshot()).toEqual(before);
     } finally {
       f.db.close();
     }
   },
 );
-test.each(['DATE(1+2)', 'DATE(ABS(-1))', "TIMESTAMP(CURRENT_DATE,'12:30:45')"])(
-  'original constructor expression/context %s has a named E18 adapter owner',
+test.each(['DATE(APP.MY_DATE())', "DATE(UPPER('2028-02-29'))", 'DATE(ACOS(0))'])(
+  'open native constructor expression %s stays visibly refused without mutation (not a claim of invalid original SQL)',
   (expression) => {
-    const f = fixture(expression, expression.startsWith('TIMESTAMP') ? 'TIMESTAMP' : 'DATE');
+    const f = fixture('NULL', 'DATE');
     try {
+      f.apply();
+      const physical = String(
+        f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+      );
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+      f.document.tables[0]!.fields[1]!.attributes.Default = expression;
+      const snapshot = () => ({
+        schema: f.db.prepare('SELECT * FROM sqlite_master').all(),
+        bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+        rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+      });
+      const before = snapshot();
       expect(
         f
           .inspect()
           .flatMap((change) => change.errors)
           .join(),
-      ).toContain('E18');
+      ).toMatch(/E18|循環小数/);
+      expect(() => f.apply()).toThrow(/E18|循環小数/);
+      expect(snapshot()).toEqual(before);
     } finally {
       f.db.close();
     }
   },
 );
-test.each(["TIME('24:00:00')", "TIME('12 AM')", "DATE('1500365')", "DATE('February 29, 2028')"])(
-  'original locale/calendar/time value %s names the shared temporal adapter owner, never guesses',
+test.each([
+  "DATE('February 29, 2028')",
+  "TIME('午後1時30分')",
+  "TIMESTAMP('29 février 2028 13:30:00')",
+])(
+  'original localized value %s requires explicit DB territory, never the host locale',
   (expression) => {
-    const f = fixture(expression, expression.startsWith('TIME') ? 'TIME' : 'DATE');
+    const f = fixture(
+      'NULL',
+      expression.startsWith('TIMESTAMP')
+        ? 'TIMESTAMP'
+        : expression.startsWith('TIME')
+          ? 'TIME'
+          : 'DATE',
+    );
     try {
+      f.apply();
+      const physical = String(
+        f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+      );
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+      f.document.tables[0]!.fields[1]!.attributes.Default = expression;
+      const snapshot = () => ({
+        schema: f.db.prepare('SELECT * FROM sqlite_master').all(),
+        bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+        rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+      });
+      const before = snapshot();
       expect(
         f
           .inspect()
           .flatMap((change) => change.errors)
           .join(),
-      ).toContain('E18/S03');
+      ).toContain('DB日時context');
+      expect(() => f.apply()).toThrow(/D15/);
+      expect(snapshot()).toEqual(before);
+    } finally {
+      f.db.close();
+    }
+  },
+);
+
+for (const imported of ['authored', 'sql', 'native'] as const)
+  test.each([
+    ["DATE(LENGTH('🙂'))", 'DATE', '1970-01-02'],
+    ['DATE(LENGTH(4))', 'DATE', '1970-01-04'],
+    ["DATE(LENGTH(DATE('2028-02-29')))", 'DATE', '1970-01-04'],
+    ["DATE(SUBSTR('🙂2028-02-29',3,10))", 'DATE', '2028-02-29'],
+    ["DATE({fn SUBSTRING('🙂2028-02-29',3,10)})", 'DATE', '2028-02-29'],
+    ["DATE(LOCATE('2','🙂2028'))", 'DATE', '1970-01-03'],
+    ["DATE(LOCATE('','abc',NULL))", 'DATE', '1970-01-01'],
+    ["DATE(TRIM(' 2028-02-29 '))", 'DATE', '2028-02-29'],
+    ["DATE(TRIM(BOTH 'x' FROM 'x2028-02-29x'))", 'DATE', '2028-02-29'],
+    ["DATE(TRIM(LEADING FROM ' 2028-02-29'))", 'DATE', '2028-02-29'],
+    ["DATE(RTRIM('2028-02-29 '))", 'DATE', '2028-02-29'],
+    ['DATE(LENGTH(CAST(NULL AS VARCHAR(10))))', 'DATE', null],
+    ['DATE(SUBSTR(CAST(NULL AS VARCHAR(5)),0))', 'DATE', null],
+    ['DATE(SUBSTR(CAST(NULL AS VARCHAR(5)),-1,999))', 'DATE', null],
+    ['DATE(SUBSTR(CAST(NULL AS VARCHAR(5)),2147483648,1))', 'DATE', null],
+    ["DATE(SUBSTR('abc',NULL,2147483648))", 'DATE', null],
+    ["DATE(LOCATE(CAST(NULL AS VARCHAR(5)),'abc',0))", 'DATE', null],
+    ["DATE(LOCATE('a',CAST(NULL AS VARCHAR(5)),-1))", 'DATE', null],
+    ["DATE(TRIM(CAST(NULL AS CHAR(1)) FROM 'abc'))", 'DATE', null],
+    ['DATE(CAST(NULL AS INTEGER)/0)', 'DATE', null],
+    ['DATE(CAST(CAST(2 AS SMALLINT) AS INTEGER))', 'DATE', '1970-01-02'],
+    ["DATE(CAST(CAST('2.9' AS SMALLINT) AS INTEGER))", 'DATE', '1970-01-02'],
+    ['DATE(CAST(CAST(2 AS CHAR(2)) AS INTEGER))', 'DATE', '1970-01-02'],
+    ['DATE(CAST(CAST(02 AS CHAR(1)) AS INTEGER))', 'DATE', '1970-01-02'],
+    ['DATE(LENGTH(CAST(02 AS CHAR(1))))', 'DATE', '1970-01-01'],
+    ["DATE(CAST(DATE('0001-01-01') AS VARCHAR(10)))", 'DATE', '0001-01-01'],
+    ["DATE(CAST(DATE('1582-10-10') AS VARCHAR(10)))", 'DATE', '1582-10-10'],
+    ["TIME(CAST(TIME('24:00:00') AS VARCHAR(8)))", 'TIME', '24:00:00'],
+    [
+      "DATE(CAST(CASE WHEN TRUE THEN DATE('1582-10-10') ELSE DATE('2028-02-29') END AS CHAR(10)))",
+      'DATE',
+      '1582-10-10',
+    ],
+    [
+      "TIME(CAST(CASE WHEN TRUE THEN TIME('24:00:00') ELSE TIME('12:30:45') END AS CHAR(8)))",
+      'TIME',
+      '24:00:00',
+    ],
+    ['DATE(CAST(CAST(NULL AS DATE) AS CHAR(10)))', 'DATE', null],
+    ['TIME(CAST(CAST(NULL AS TIME) AS CHAR(8)))', 'TIME', null],
+    ["DATE(LENGTH(CAST({d '2028-2-29'} AS VARCHAR(10))))", 'DATE', '1970-01-10'],
+    ["DATE(LENGTH(CAST({t '1.02'} AS VARCHAR(8))))", 'DATE', '1970-01-08'],
+    ["TIME(CAST({t '24.00.00'} AS VARCHAR(8)))", 'TIME', '24:00:00'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(99999 AS DECIMAL(2,0)) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(1/0 AS INTEGER) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(DATE(1/0)) END)', 'DATE', '1970-01-02'],
+    ["DATE('2028-' || '02-29')", 'DATE', '2028-02-29'],
+    ["DATE('1'||'2'+3)", 'DATE', '1970-01-15'],
+    ["DATE('1'+2)", 'DATE', '1970-01-03'],
+    ["DATE(('1.99'+1.0)*100)", 'DATE', '1970-10-26'],
+    ['DATE(CAST(1 AS INTEGER))', 'DATE', '1970-01-01'],
+    ["DATE(CAST('2.9' AS INTEGER)*2)", 'DATE', '1970-01-04'],
+    ["DATE(CAST('2028-02-29 padding' AS VARCHAR(10)))", 'DATE', '2028-02-29'],
+    ["DATE(CAST('2028-02-29' AS CHAR(12)))", 'DATE', '2028-02-29'],
+    ["DATE(CAST(' 2028-02-29 ' AS DATE))", 'DATE', '2028-02-29'],
+    ["TIME(CAST(TIMESTAMP('2028-02-29 24:00:00') AS TIME))", 'TIME', '00:00:00'],
+    ["TIMESTAMP(CAST(DATE('2028-02-29') AS TIMESTAMP))", 'TIMESTAMP', '2028-02-29 00:00:00'],
+    [
+      'DATE(1000000000000000000000000000001/2-499999999999999999999999999999+0.5)',
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE(CAST(1000000000000000000000000000001 AS DECIMAL(31,0))/2-499999999999999999999999999999+0.5)',
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE((CASE WHEN TRUE THEN 1000000000000000000000000000001 ELSE CAST(NULL AS DECIMAL(31,0)) END)/2-499999999999999999999999999999+0.5)',
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE(COALESCE(CAST(NULL AS DECIMAL(31,0)),1000000000000000000000000000001)/2-499999999999999999999999999999+0.5)',
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      "DATE('1000000000000000000000000000001'/CAST(2 AS DECIMAL(31,0))-499999999999999999999999999999+0.5)",
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      "DATE(1000000000000000000000000000001/'2'-499999999999999999999999999999+0.5)",
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE(1000000000000000000000000000001/2.0-499999999999999999999999999999+0.5)',
+      'DATE',
+      '1970-01-01',
+    ],
+    ['DATE(CAST(NULL AS DECIMAL(31,0))/2)', 'DATE', null],
+    ['DATE((5/2)+1)', 'DATE', '1970-01-03'],
+    ['DATE((5e0/2)+1)', 'DATE', '1970-01-03'],
+    ["TIMESTAMP(CAST(DATE('1582-10-10') AS TIMESTAMP))", 'TIMESTAMP', '1582-10-20 00:00:00'],
+    ["DATE('1582-10-10')", 'TIMESTAMP', '1582-10-20 00:00:00'],
+    ["DATE(TIMESTAMP('1582-10-10 24:00:00'))", 'DATE', '1582-10-20'],
+    ["DATE('1582-10-10 24:00:00')", 'DATE', '1582-10-10'],
+    ["TIMESTAMP('1582-10-10',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-20 24:00:00'],
+    ["TIMESTAMP(DATE('1582-10-10'),TIME('24:00:00'))", 'TIMESTAMP', '1582-10-10 24:00:00'],
+    ["TIMESTAMP(CAST('1582-10-10' AS DATE),TIME('24:00:00'))", 'TIMESTAMP', '1582-10-10 24:00:00'],
+    ["TIMESTAMP('1582-10-04',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-04 24:00:00'],
+    ["TIMESTAMP('1582-10-05',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-15 24:00:00'],
+    ["TIMESTAMP('1582-10-14',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-24 24:00:00'],
+    ["TIMESTAMP('1582-10-15',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-15 24:00:00'],
+    ["TIMESTAMP('10/10/1582',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-20 24:00:00'],
+    ["TIMESTAMP('10.10.1582',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-20 24:00:00'],
+    ['DATE(4.0/3)', 'DATE', '1970-01-01'],
+    ['DATE((4.0/3)*3)', 'DATE', '1970-01-03'],
+    ['DATE((0.1/3)*1000)', 'DATE', '1970-02-02'],
+    [`DATE(((((0.+0.)+4.0)/3)*1${'0'.repeat(29)}-1${'3'.repeat(28)}0)+1)`, 'DATE', '1970-01-04'],
+    ['DATE(((-4.0/3)*3)+5)', 'DATE', '1970-01-01'],
+    ['DATE((CAST(4 AS DECIMAL(31,0))/3)*6)', 'DATE', '1970-01-06'],
+    ['DATE(CAST(4.0/3 AS DECIMAL(31,29))*3)', 'DATE', '1970-01-03'],
+    ['DATE(SQRT(4))', 'DATE', '1970-01-02'],
+    ['DATE(ABSVAL(-2))', 'DATE', '1970-01-02'],
+    ['DATE(MOD(8,3))', 'DATE', '1970-01-02'],
+    ['DATE(COALESCE(NULL,2))', 'DATE', '1970-01-02'],
+    ['DATE(VALUE(NULL,2))', 'DATE', '1970-01-02'],
+    ['DATE(NULLIF(2,2))', 'DATE', null],
+    ['DATE(NULLIF(2,3))', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 1 ELSE 2 END)', 'DATE', '1970-01-01'],
+    ['DATE(CASE WHEN true THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN 9007199254740993=9007199254740992e0 THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN NULL THEN 9 ELSE 2 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE 10 WHEN 9 THEN 99 WHEN 10 THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN (1+1=2) AND NOT (NULL IS NOT NULL) THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE 1/0 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN CAST(NULL AS INTEGER) ELSE 1 END)', 'DATE', null],
+    ['DATE(1+2)', 'DATE', '1970-01-03'],
+    ['DATE(1+2*3)', 'DATE', '1970-01-07'],
+    ['DATE((1+2)*3)', 'DATE', '1970-01-09'],
+    ['DATE(ABS(-2))', 'DATE', '1970-01-02'],
+    ['DATE(+(ABS(-2)))', 'DATE', '1970-01-02'],
+    ['DATE(-(-2))', 'DATE', '1970-01-02'],
+    ['DATE(5/2)', 'DATE', '1970-01-02'],
+    ['DATE(5.0/2)', 'DATE', '1970-01-02'],
+    ['DATE(2.9e0+0.1e0)', 'DATE', '1970-01-03'],
+    ['DATE(ABS(NULL))', 'DATE', null],
+    ['DATE(NULL+1)', 'DATE', null],
+    ["DATE('0001001')", 'DATE', '0001-01-01'],
+    ["DATE('0099365')", 'DATE', '0099-12-31'],
+    ["DATE('1500365')", 'DATE', '1500-12-30'],
+    ["DATE('1500366')", 'DATE', '1500-12-31'],
+    ["DATE('1582277')", 'DATE', '1582-10-04'],
+    ["DATE('1582278')", 'DATE', '1582-10-15'],
+    ["DATE('1582355')", 'DATE', '1582-12-31'],
+    ["TIME('24:00:00')", 'TIME', '24:00:00'],
+    ["TIME('12 AM')", 'TIME', '24:00:00'],
+    ["'12 AM'", 'TIME', '24:00:00'],
+    ["TIME({ts '2028-02-29 24:00:00'})", 'TIME', '00:00:00'],
+    ["{ts '2028-02-29 24:00:00'}", 'TIME', '00:00:00'],
+    ["TIME('12:00 AM')", 'TIME', '24:00:00'],
+    ["{t '24:00:00'}", 'TIME', '24:00:00'],
+    ["TIMESTAMP('2028-02-29 24:00:00.123')", 'TIMESTAMP', '2028-02-29 24:00:00.123'],
+    ["TIMESTAMP(DATE('2028-02-29'),TIME('12 AM'))", 'TIMESTAMP', '2028-02-29 24:00:00'],
+    ["TIME(TIMESTAMP('2028-02-29 24:00:00.123'))", 'TIME', '00:00:00'],
+    ["DATE(TIMESTAMP('2028-02-29 24:00:00'))", 'DATE', '2028-02-29'],
+    ["TIMESTAMP('2028-02-29','24:00:00')", 'TIMESTAMP', '2028-02-29 00:00:00'],
+    ["TIMESTAMP('2028-02-29',TIME('24:00:00'))", 'TIMESTAMP', '2028-02-29 24:00:00'],
+  ] as const)(
+    `1106a ${imported} %s: apply/add/copy/reopen/omitted INSERT share temporal values`,
+    (expression, type, expected) => {
+      const root = mkdtempSync(join(tmpdir(), 'xtea-default-temporal-'));
+      const path = join(root, 'data.sqlite3');
+      const f = fixture(expression, type, undefined, path);
+      let db = f.db;
+      try {
+        definitionSource(f, expression, type, imported);
+        const table = f.document.tables[0]!;
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        const physical = String(
+          db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        const q = '"' + physical + '"';
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('before')");
+        expect(db.prepare('SELECT V,typeof(V) AS storage FROM ' + q).get()).toEqual({
+          V: expected,
+          storage: expected === null ? 'null' : 'text',
+        });
+        // A new field exercises migration's missing-column DEFAULT copy path.
+        table.fields.push({ ...table.fields[1]!, id: 'ADDED', name: 'Added' });
+        table.attributes.UpdateCounter = 'NEXT_COUNTER';
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        transaction(db, () => f.apply());
+        expect(db.prepare('SELECT V,ADDED FROM ' + q).get()).toEqual({
+          V: expected,
+          ADDED: expected,
+        });
+        db.close();
+        db = new DatabaseSync(path);
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('after')");
+        expect(
+          db.prepare('SELECT V,ADDED,typeof(V) AS storage FROM ' + q + ' ORDER BY ID').all(),
+        ).toEqual([
+          { V: expected, ADDED: expected, storage: expected === null ? 'null' : 'text' },
+          { V: expected, ADDED: expected, storage: expected === null ? 'null' : 'text' },
+        ]);
+        expect(
+          inspectMigration(db, f.document, () => '').flatMap((change) => change.errors),
+        ).toEqual([]);
+        expect(inspectMigration(db, f.document, () => '')[0]!.destructive).toBe(false);
+        const definition = JSON.parse(
+          String(db.prepare('SELECT definition FROM xtea_table_bindings').get()!.definition),
+        );
+        expect(definition.fields[1].attributes.Default).toBe(table.fields[1]!.attributes.Default);
+        if (imported === 'native') expect(definition.attributes.Custom).toBe('kept');
+      } finally {
+        if (db.isOpen) db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+for (const imported of ['authored', 'sql', 'native'] as const)
+  test.each([
+    [
+      "DATE(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN N'1500365' ELSE N'1582278' END)",
+      'DATE',
+      '1500-12-30',
+      '1582-10-15',
+    ],
+    [
+      "DATE(CASE WHEN CAST(CURRENT_DATE AS CHAR(12))='2028-02-29' THEN DATE('1500-12-30') ELSE CURRENT_DATE END)",
+      'DATE',
+      '1500-12-30',
+      '2030-03-01',
+    ],
+    [
+      "DATE(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN DATE('1500-12-30') ELSE CURRENT_DATE END)",
+      'DATE',
+      '1500-12-30',
+      '2030-03-01',
+    ],
+    ['DATE(CAST(CURRENT_DATE AS VARCHAR(10)))', 'DATE', '2028-02-29', '2030-03-01'],
+    ['TIME(CAST(CURRENT_TIME AS VARCHAR(8)))', 'TIME', '23:59:58', '01:02:03'],
+    ['TIME(CAST(CURRENT_TIME AS CHAR(8)))', 'TIME', '23:59:58', '01:02:03'],
+    [
+      "DATE(CASE WHEN SUBSTR(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN CAST(NULL AS VARCHAR(10)) ELSE CAST(CURRENT_DATE AS VARCHAR(10)) END,1,10) IS NULL THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      'DATE',
+      '2028-02-29',
+      '2001-01-01',
+    ],
+    ['DATE(COALESCE(CAST(NULL AS DATE),CURRENT_DATE))', 'DATE', '2028-02-29', '2030-03-01'],
+    [
+      "TIMESTAMP(CAST(CURRENT_DATE AS VARCHAR(10)) || ' 24:00:00')",
+      'TIMESTAMP',
+      '2028-02-29 24:00:00',
+      '2030-03-01 24:00:00',
+    ],
+    [
+      "DATE(CASE WHEN LENGTH(CAST(CURRENT_DATE AS VARCHAR(10)))=10 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      'DATE',
+      '2028-02-29',
+      '2030-03-01',
+    ],
+    [
+      "DATE(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN '1500365' ELSE '1582278' END)",
+      'DATE',
+      '1500-12-30',
+      '1582-10-15',
+    ],
+    [
+      "TIMESTAMP(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN '2028-02-29' ELSE '2030-03-01' END, TIME('12:30:45'))",
+      'TIMESTAMP',
+      '2028-02-29 12:30:45',
+      '2030-03-01 12:30:45',
+    ],
+    [
+      "TIMESTAMP(CURRENT_DATE,'12:30:45')",
+      'TIMESTAMP',
+      '2028-02-29 12:30:45',
+      '2030-03-01 12:30:45',
+    ],
+    [
+      "TIMESTAMP(CAST(CASE WHEN CURRENT_TIME=TIME('23:59:58') THEN DATE('1582-10-10') ELSE DATE('1582-10-14') END AS TIMESTAMP))",
+      'TIMESTAMP',
+      '1582-10-20 00:00:00',
+      '1582-10-24 00:00:00',
+    ],
+    ["DATE(TIMESTAMP(DATE('1582-10-10'),CURRENT_TIME))", 'DATE', '1582-10-20', '1582-10-20'],
+    [
+      "TIMESTAMP('1582-10-10',CURRENT_TIME)",
+      'TIMESTAMP',
+      '1582-10-20 23:59:58',
+      '1582-10-20 01:02:03',
+    ],
+    [
+      "TIMESTAMP(DATE('1582-10-10'),CURRENT_TIME)",
+      'TIMESTAMP',
+      '1582-10-10 23:59:58',
+      '1582-10-10 01:02:03',
+    ],
+    [
+      "TIMESTAMP(CASE WHEN CURRENT_TIME=TIME('23:59:58') THEN '1582-10-10' ELSE '1582-10-14' END,CURRENT_TIME)",
+      'TIMESTAMP',
+      '1582-10-20 23:59:58',
+      '1582-10-24 01:02:03',
+    ],
+    [
+      "TIMESTAMP(CAST(CASE WHEN CURRENT_TIME=TIME('23:59:58') THEN DATE('1582-10-10') ELSE DATE('1582-10-14') END AS VARCHAR(10)),CURRENT_TIME)",
+      'TIMESTAMP',
+      '1582-10-20 23:59:58',
+      '1582-10-24 01:02:03',
+    ],
+    [
+      "TIMESTAMP('1500-12-30',CURRENT_TIME)",
+      'TIMESTAMP',
+      '1500-12-30 23:59:58',
+      '1500-12-30 01:02:03',
+    ],
+    [
+      "TIMESTAMP(CURRENT_DATE,TIME('12 AM'))",
+      'TIMESTAMP',
+      '2028-02-29 24:00:00',
+      '2030-03-01 24:00:00',
+    ],
+    ["DATE(TIMESTAMP(CURRENT_DATE,TIME('24:00:00')))", 'DATE', '2028-02-29', '2030-03-01'],
+    ["TIME(TIMESTAMP(CURRENT_DATE,TIME('24:00:00')))", 'TIME', '00:00:00', '00:00:00'],
+    ["TIME(TIMESTAMP('1500-12-30',CURRENT_TIME))", 'TIME', '23:59:58', '01:02:03'],
+    [
+      'TIMESTAMP(CURRENT_DATE,CURRENT_TIME)',
+      'TIMESTAMP',
+      '2028-02-29 23:59:58',
+      '2030-03-01 01:02:03',
+    ],
+  ] as const)(
+    `1106a ${imported} shared clock composition %s stays dynamic through copy and reopen`,
+    (expression, type, before, after) => {
+      const root = mkdtempSync(join(tmpdir(), 'xtea-default-clock-'));
+      const path = join(root, 'data.sqlite3');
+      const f = fixture(expression, type, undefined, path);
+      let db = f.db;
+      const clock = (date: string, time: string) => {
+        db.function('current_date', () => date);
+        db.function('current_time', () => time);
+        db.function('current_timestamp', () => date + ' ' + time);
+      };
+      try {
+        definitionSource(f, expression, type, imported);
+        clock('2028-02-29', '23:59:58');
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        const physical = String(
+          db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        const q = '"' + physical + '"';
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+        expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(before);
+        f.document.tables[0]!.attributes.UpdateCounter = 'NEW_COUNTER';
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        transaction(db, () => f.apply());
+        expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(before);
+        expect(f.inspect()[0]!.destructive).toBe(false);
+        db.close();
+        db = new DatabaseSync(path);
+        clock('2030-03-01', '01:02:03');
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('new')");
+        expect(
+          db.prepare('SELECT V,typeof(V) AS storage FROM ' + q + ' ORDER BY ID').all(),
+        ).toEqual([
+          { V: after, storage: 'text' },
+          { V: before, storage: 'text' },
+        ]);
+        expect(inspectMigration(db, f.document, () => '')[0]!.destructive).toBe(false);
+      } finally {
+        if (db.isOpen) db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+for (const imported of ['authored', 'native'] as const)
+  test.each([
+    'DATE(MY_DATE())',
+    'DATE(APP.MY_DATE())',
+    'DATE(CASE WHEN TRUE THEN 2 ELSE MY_DATE() END)',
+    'TIMESTAMP(NULL,TIME(MY_DATE()))',
+    "DATE(CASE WHEN FALSE THEN {fn USER()} ELSE '2028-02-29' END)",
+  ])(
+    `${imported}: unavailable routine/context %s refuses without executing imported SQL or mutating state`,
+    (expression) => {
+      const type = expression.startsWith('TIMESTAMP') ? 'TIMESTAMP' : 'DATE';
+      const f = fixture('NULL', type);
+      let calls = 0;
+      try {
+        f.db.function('my_date', () => {
+          calls++;
+          return '2';
+        });
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+        definitionSource(f, expression, type, imported);
+        const snapshot = () => ({
+          schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+          bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+          rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+        });
+        const before = snapshot();
+        expect(
+          f
+            .inspect()
+            .flatMap((change) => change.errors)
+            .join(),
+        ).toMatch(/ABI|D15/);
+        expect(() => f.apply()).toThrow(/ABI|D15/);
+        expect(snapshot()).toEqual(before);
+        expect(calls).toBe(0);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+for (const imported of ['authored', 'sql', 'native'] as const)
+  test.each([
+    "TIME(CAST(TIME('24:00:00') AS CHAR(8)))",
+    "DATE(CAST(DATE('1582-10-10') AS CHAR(10)))",
+    "TIME(CAST({t '24:00:00'} AS CHAR(8)))",
+    "DATE(CAST({d '1582-10-10'} AS CHAR(10)))",
+    "TIME(CAST(CAST('24:00:00' AS TIME) AS CHAR(8)))",
+    "DATE(CAST(CAST('1582-10-10' AS DATE) AS CHAR(10)))",
+    "TIME(CAST(TIME('12:30:45') AS CHAR(8)))",
+    "DATE(CAST(DATE('2028-02-29') AS CHAR(10)))",
+    "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(DATE('1582-10-10') AS CHAR(10))) END)",
+    "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(TIME('24:00:00') AS CHAR(8))) END)",
+    'DATE(CAST(DATE(NULL) AS CHAR(10)))',
+    'DATE(LENGTH(CAST(TIMESTAMP(NULL) AS CHAR(29))))',
+  ])(
+    `RV07 ${imported} bind-folded temporal CHAR refuses atomically and retains metadata: %s`,
+    (expression) => {
+      const type = expression.startsWith('TIME(') ? 'TIME' : 'DATE';
+      const f = fixture('NULL', type);
+      try {
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+        definitionSource(f, expression, type, imported);
+        const metadata = structuredClone(f.document);
+        const snapshot = () => ({
+          schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+          bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+          rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+        });
+        const before = snapshot();
+        expect(
+          f
+            .inspect()
+            .flatMap((change) => change.errors)
+            .join(),
+        ).toContain('JDBC toString/calendar');
+        expect(snapshot()).toEqual(before);
+        expect(() => f.apply()).toThrow('JDBC toString/calendar');
+        expect(snapshot()).toEqual(before);
+        expect(f.document).toEqual(metadata);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+for (const imported of ['authored', 'sql', 'native'] as const)
+  test.each([
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(32768 AS SMALLINT) END)', '整数CAST'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(-32769 AS SMALLINT) END)', '整数CAST'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(2147483648 AS INTEGER) END)', '整数CAST'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(9223372036854775808 AS BIGINT) END)', '整数CAST'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(CAST(32768 AS INTEGER) AS SMALLINT) END)', '整数CAST'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE CAST(CAST('32768' AS INTEGER) AS SMALLINT) END)", '整数CAST'],
+    [
+      'DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(CAST(123 AS SMALLINT) AS CHAR(2))) END)',
+      '文字CAST',
+    ],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE 1e999 END)', 'DOUBLE'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(DATE('2028-02-30')) END)", '日時定数'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(TIME('24:00:01')) END)", '時刻'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(TIMESTAMP('2028-02-30 12:00:00')) END)", '日時定数'],
+    [
+      "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(DATE('2028-02-29') AS CHAR(2))) END)",
+      '文字CAST',
+    ],
+    [
+      "DATE(CASE WHEN LENGTH(CAST(CURRENT_DATE AS VARCHAR(7)))=7 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      '固定長日時',
+    ],
+    [
+      "DATE(CASE WHEN LENGTH(CAST(CURRENT_TIME AS CHAR(7)))=7 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      '固定長日時',
+    ],
+    [
+      "DATE(CASE WHEN LENGTH(CAST(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN TRUE ELSE FALSE END AS VARCHAR(5)))=4 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      'native getString',
+    ],
+    [
+      "DATE(CAST(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN 2 ELSE 3 END AS CHAR(1)))",
+      'native getString',
+    ],
+    ["DATE(LENGTH(CAST(TIMESTAMP('2028-02-29 12:30:45') AS VARCHAR(29))))", 'JDBC getString'],
+    ["DATE(LENGTH(CAST(TIMESTAMP('2028-02-29 24:00:00.120') AS CHAR(29))))", 'JDBC toString'],
+    [
+      "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(TIMESTAMP('2028-02-29 12:30:45') AS VARCHAR(29))) END)",
+      'JDBC getString',
+    ],
+    ['DATE(LENGTH(CAST(TIMESTAMP(NULL) AS VARCHAR(29))))', 'JDBC getString'],
+    ['DATE(CAST(CURRENT_TIMESTAMP AS VARCHAR(29)))', 'JDBC getString'],
+    ["DATE(CAST('2' AS DOUBLE))", 'CASTの引数の型'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE CAST('2' AS DOUBLE) END)", 'CASTの引数の型'],
+    ["DATE(CAST(CAST('2' AS VARCHAR(2)) AS DOUBLE))", 'CASTの引数の型'],
+    ['DATE(CAST(CAST(NULL AS VARCHAR(2)) AS DOUBLE))', 'CASTの引数の型'],
+    ["DATE(CAST('1'||'2' AS DOUBLE))", 'CASTの引数の型'],
+    ['DATE(CAST(2 AS VARCHAR(10)))', 'CASTの引数の型'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(2 AS VARCHAR(10))) END)', 'CASTの引数の型'],
+    ['DATE(CAST(2e0 AS CHAR(10)))', 'CASTの引数の型'],
+    ['DATE(CAST(CAST(2 AS DOUBLE) AS CHAR(10)))', 'CASTの引数の型'],
+    ['DATE(CAST(SQRT(4) AS CHAR(10)))', 'CASTの引数の型'],
+    ['DATE(CAST(CASE WHEN TRUE THEN 2 ELSE 3e0 END AS CHAR(10)))', 'CASTの引数の型'],
+    ['DATE(CAST(COALESCE(2,3e0) AS CHAR(10)))', 'CASTの引数の型'],
+    ['DATE(CAST(CAST(NULL AS DOUBLE) AS CHAR(10)))', 'CASTの引数の型'],
+    ['DATE(SUBSTR(CAST(NULL AS VARCHAR(5)),1/0))', 'ゼロ除算'],
+    ["DATE(SUBSTR('abc',NULL,1/0))", 'ゼロ除算'],
+    ["DATE(LOCATE(CAST(NULL AS VARCHAR(5)),'abc',2147483648))", 'INTEGER引数'],
+    ['DATE(LOCATE(CAST(NULL AS VARCHAR(5)),CAST(1/0 AS CHAR(5)),0))', 'ゼロ除算'],
+    ['DATE(TRIM(CAST(NULL AS CHAR(1)) FROM CAST(1/0 AS CHAR(5))))', 'ゼロ除算'],
+    ["DATE(TRIM('xy' FROM CAST(NULL AS VARCHAR(5))))", 'TRIM文字'],
+    [
+      "DATE(CASE WHEN SUBSTR(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN CAST(NULL AS VARCHAR(10)) ELSE CAST(CURRENT_DATE AS VARCHAR(10)) END,0) IS NULL THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      '動的NULL',
+    ],
+    [
+      "DATE(CASE WHEN LOCATE('x',CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN CAST(NULL AS VARCHAR(10)) ELSE CAST(CURRENT_DATE AS VARCHAR(10)) END,0) IS NULL THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      '動的NULL',
+    ],
+  ])(
+    `RV03–06 ${imported} atomic refusal keeps original metadata and all seeded state: %s`,
+    (expression, reason) => {
+      const f = fixture('NULL', 'DATE');
+      try {
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+        definitionSource(f, expression, 'DATE', imported);
+        const metadata = structuredClone(f.document);
+        const snapshot = () => ({
+          schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+          bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+          rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+        });
+        const before = snapshot();
+        expect(
+          f
+            .inspect()
+            .flatMap((change) => change.errors)
+            .join(),
+        ).toContain(reason);
+        expect(snapshot()).toEqual(before);
+        expect(() => f.apply()).toThrow(reason);
+        expect(snapshot()).toEqual(before);
+        expect(f.document).toEqual(metadata);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+test.each([
+  ['DATE(CASE WHEN FALSE THEN CAST(USER AS INTEGER) ELSE 2 END)', 'DATE'],
+  ['DATE(2147483647+1)', 'DATE'],
+  ['DATE(9223372036854775807+1)', 'DATE'],
+  ['DATE(ABS(-2147483648))', 'DATE'],
+  ['DATE(1/0)', 'DATE'],
+  ['DATE(1.0/3)', 'DATE'],
+  ['DATE(1000000000000000000000000000001/0)', 'DATE'],
+  ['DATE(CAST(-32768 AS SMALLINT)/CAST(-1 AS SMALLINT)+32769)', 'DATE'],
+  ['DATE(NULL/NULL)', 'DATE'],
+  ['DATE((NULL+NULL)/2)', 'DATE'],
+  ['DATE((+NULL)/2)', 'DATE'],
+  ['DATE((CASE WHEN TRUE THEN 4.0 ELSE -NULL END)/3)', 'DATE'],
+  ["TIMESTAMP('1582-10-32',TIME('24:00:00'))", 'TIMESTAMP'],
+  ["TIMESTAMP('1582-10-10',TIME('24:00:01'))", 'TIMESTAMP'],
+  ["DATE(('2'||'.9')+1)", 'DATE'],
+  ["DATE(CASE WHEN FALSE THEN CAST('bad' AS INTEGER) ELSE 2 END)", 'DATE'],
+  ['DATE(CASE WHEN FALSE THEN TRUE ELSE 2 END)', 'DATE'],
+  ['DATE(CASE WHEN TRUE THEN NULL ELSE NULL END)', 'DATE'],
+  ['DATE(COALESCE(2,1/0))', 'DATE'],
+  ['DATE(SQRT(-1))', 'DATE'],
+  [
+    "DATE(CASE WHEN (CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN 0.1 ELSE 0.2 END)=0.1 THEN 2 ELSE 3 END)",
+    'DATE',
+  ],
+  ["DATE(LENGTH(CAST('🙂'||CAST(CURRENT_DATE AS VARCHAR(10)) AS VARCHAR(30))))", 'DATE'],
+  ["DATE(SUBSTR('abc',0,1))", 'DATE'],
+  ["DATE(SUBSTR('abc',1,4))", 'DATE'],
+  ["DATE(TRIM('xy' FROM 'xy2028-02-29xy'))", 'DATE'],
+  ["DATE(LENGTH({d 'bad'}))", 'DATE'],
+  ['DATE(CASE WHEN TRUE THEN 2 ELSE APP.MY_DATE() END)', 'DATE'],
+  [
+    "DATE(CASE WHEN FALSE THEN CAST('February 29, 2028' AS DATE) ELSE DATE('2028-02-29') END)",
+    'DATE',
+  ],
+  ['DATE(MOD(NULL,1.0))', 'DATE'],
+  ['DATE(CAST(1 AS BOOLEAN))', 'DATE'],
+  ['DATE(CAST(1 AS INTEGER(3)))', 'DATE'],
+  ["DATE(CAST('2028-02-29' AS CHAR(255)))", 'DATE'],
+  ["DATE(CAST('1' AS CHAR(1,1)))", 'DATE'],
+  ['TIMESTAMP(NULL,TIME(CASE WHEN FALSE THEN DATE(NULL) ELSE DATE(NULL) END))', 'TIMESTAMP'],
+  ['TIME(1+2)', 'TIME'],
+  ["TIME(+'12:30:00')", 'TIME'],
+  ["DATE(+'2028-02-29')", 'DATE'],
+  ["TIMESTAMP(NULL,TIME(+'12:30:00'))", 'TIMESTAMP'],
+  ['TIMESTAMP(NULL,TIME(1+2))', 'TIMESTAMP'],
+  ["DATE('1500060')", 'DATE'],
+  ["DATE('1582356')", 'DATE'],
+  ["DATE('0001366')", 'DATE'],
+  ["TIME('24:00:01')", 'TIME'],
+  ["TIME('24:01:00')", 'TIME'],
+  ["TIMESTAMP('2028-02-29 24:00:01')", 'TIMESTAMP'],
+] as const)(
+  '1106a original invalid temporal %s preserves complete seeded state on refusal',
+  (expression, type) => {
+    const f = fixture('NULL', type);
+    try {
+      f.apply();
+      const physical = String(
+        f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+      );
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+      f.document.tables[0]!.fields[1]!.attributes.Default = expression;
+      const snapshot = () => ({
+        schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+        bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+        rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+      });
+      const before = snapshot();
+      expect(
+        f
+          .inspect()
+          .flatMap((change) => change.errors)
+          .join(),
+      ).toContain('既定値SQL');
+      expect(() => f.apply()).toThrow(/既定値SQL/);
+      expect(snapshot()).toEqual(before);
     } finally {
       f.db.close();
     }

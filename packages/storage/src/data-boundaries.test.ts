@@ -80,6 +80,7 @@ test('temporal validity and fractions are calendar text, not instants or local-t
   for (const value of ['2000-02-29', '2024-02-29', '9999-12-31'])
     expect(sqlValue(column('DATE'), value)).toBe(value);
   for (const value of [
+    '0000-01-01',
     '1900-02-29',
     '2025-02-29',
     '2024-04-31',
@@ -89,18 +90,21 @@ test('temporal validity and fractions are calendar text, not instants or local-t
     '2024-01-01Z',
   ])
     expect(() => sqlValue(column('DATE'), value)).toThrow();
-  for (const value of ['00:00:00', '23:59:59']) expect(sqlValue(column('TIME'), value)).toBe(value);
-  for (const value of ['24:00:00', '12:60:00', '12:00:60', '12:00:00.1', '12:00:00Z'])
+  for (const value of ['00:00:00', '23:59:59', '24:00:00'])
+    expect(sqlValue(column('TIME'), value)).toBe(value);
+  for (const value of ['24:00:01', '24:01:00', '12:60:00', '12:00:60', '12:00:00.1', '12:00:00Z'])
     expect(() => sqlValue(column('TIME'), value)).toThrow();
   for (const value of [
     '2024-03-10 02:30:00',
     '2024-11-03 01:30:00.0',
     '2024-02-29 23:59:59.123456789',
+    '2024-01-01 24:00:00',
+    '2024-01-01 24:00:00.123456789',
   ])
     expect(sqlValue(column('TIMESTAMP'), value)).toBe(value);
   for (const value of [
     '2024-02-30 12:00:00',
-    '2024-01-01 24:00:00',
+    '2024-01-01 24:00:01',
     '2024-01-01 12:00:00.1234567890',
     '2024-01-01T12:00:00Z',
   ])

@@ -232,6 +232,124 @@ test.each([
   expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(/引数の型/);
 });
 
+test.each([
+  'DATE(1+2)',
+  'DATE(1+2*3)',
+  'DATE((1+2)*3)',
+  'DATE(ABS(-1))',
+  'DATE(-(-2))',
+  'DATE(5/2)',
+  'DATE(ABS(NULL))',
+  'DATE(+(ABS(-2)))',
+])(
+  'shared argument numeric grammar %s remains nested under an original temporal constructor',
+  (text) => {
+    const node = parseSqlDefault(text);
+    expect(validateSqlDefaultArguments(node)).toBe('DATE');
+    expect(
+      parseCreateTable('CREATE TABLE T(V DATE DEFAULT ' + text + ')').table.fields[0]!.attributes
+        .Default,
+    ).toBe(node.sql);
+  },
+);
+test.each([
+  'TIME(1+2)',
+  "DATE(ABS('1'))",
+  "TIME(+'12:30:00')",
+  "DATE(+'2028-02-29')",
+  "TIMESTAMP(NULL,TIME(+'12:30:00'))",
+  'DATE(TRUE+NULL)',
+  'TIMESTAMP(NULL,TIME(1+2))',
+  "DATE(NULL+TIME('12:30:00'))",
+])('numeric AST %s validates types before values/NULL propagation', (text) => {
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(/引数の型/);
+});
+test.each([
+  "DATE('2028-' || '02-29')",
+  "DATE('1'+2)",
+  'DATE(CAST(1 AS INTEGER))',
+  'DATE(CAST(4 AS DECIMAL(31,0))/3)',
+  'DATE(SQRT(4))',
+  'DATE(ABSVAL(-2))',
+  'DATE(MOD(8,3))',
+  'DATE(COALESCE(NULL,2))',
+  'DATE(VALUE(NULL,2))',
+  'DATE(NULLIF(2,3))',
+  'DATE(CASE WHEN (1+1=2) AND NOT (NULL IS NOT NULL) THEN 2 ELSE 3 END)',
+  'DATE(CASE 10 WHEN 9 THEN 99 WHEN 10 THEN 2 ELSE 3 END)',
+  "DATE(LENGTH('🙂'))",
+  "DATE(LOCATE('2','🙂2028'))",
+  "DATE(SUBSTR('🙂2028-02-29',3,10))",
+  "DATE(TRIM(BOTH 'x' FROM 'x2028-02-29x'))",
+  "DATE({fn SUBSTRING('2028-02-29',1,10)})",
+])('case 7 shared argument AST survives CREATE TABLE without a second grammar: %s', (text) => {
+  const node = parseSqlDefault(text);
+  expect(validateSqlDefaultArguments(node)).toBe('DATE');
+  expect(
+    parseCreateTable('CREATE TABLE T(V DATE DEFAULT ' + text + ')').table.fields[0]!.attributes
+      .Default,
+  ).toBe(node.sql);
+});
+test.each([
+  'DATE(CAST(TRUE AS INTEGER))',
+  'DATE(CASE WHEN 1 THEN 2 ELSE 3 END)',
+  'DATE(CASE WHEN TRUE THEN 2 ELSE FALSE END)',
+  'DATE(CASE WHEN TRUE THEN NULL ELSE NULL END)',
+  'TIME(CASE WHEN TRUE THEN DATE(NULL) ELSE DATE(NULL) END)',
+  'DATE(COALESCE(NULL,NULL))',
+  'DATE(SUBSTR(1,1))',
+  "DATE(LOCATE('x',1))",
+  "DATE(TRIM('x' FROM 1))",
+])('case 7 validates every static slot before NULL/branch evaluation: %s', (text) => {
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow();
+});
+
+test.each([
+  ["CAST('2' AS INTEGER)", true],
+  ["CAST('2' AS DECIMAL(5,0))", true],
+  ["CAST('2' AS DOUBLE)", false],
+  ["CAST(CAST('2' AS VARCHAR(2)) AS DOUBLE)", false],
+  ['CAST(CAST(NULL AS VARCHAR(2)) AS DOUBLE)', false],
+  ["CAST(CASE WHEN TRUE THEN '2' ELSE '3' END AS DOUBLE)", false],
+  ["CAST('1'||'2' AS DOUBLE)", false],
+  ['CAST(2 AS DOUBLE)', true],
+  ['CAST(2 AS CHAR(10))', true],
+  ['CAST(2.0 AS CHAR(10))', true],
+  ['CAST(2 AS VARCHAR(10))', false],
+  ['CAST(2e0 AS CHAR(10))', false],
+  ['CAST(CAST(2 AS DOUBLE) AS CHAR(10))', false],
+  ['CAST(SQRT(4) AS CHAR(10))', false],
+  ['CAST(CASE WHEN TRUE THEN 2 ELSE 3e0 END AS CHAR(10))', false],
+  ['CAST(COALESCE(2,3e0) AS CHAR(10))', false],
+  ['CAST(NULLIF(2,3e0) AS CHAR(10))', true],
+  ['CAST(CASE WHEN 1e0=1 THEN 2 ELSE 3 END AS CHAR(10))', true],
+  ['CAST(CAST(NULL AS DOUBLE) AS CHAR(10))', false],
+  ["CAST(DATE('2028-02-29') AS VARCHAR(10))", true],
+  ["CAST(TIME('24:00:00') AS VARCHAR(8))", true],
+] as const)(
+  'RV05 explicit CAST family legality (not datatype-function rules): %s',
+  (cast, allowed) => {
+    const live = parseSqlDefault('DATE(' + cast + ')');
+    const dead = parseSqlDefault('DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(' + cast + ') END)');
+    for (const node of [live, dead]) {
+      if (allowed) expect(validateSqlDefaultArguments(node)).toBe('DATE');
+      else expect(() => validateSqlDefaultArguments(node)).toThrow(/CASTの引数の型/);
+    }
+  },
+);
+
+test('original internal-SQL restriction and JDBC register/length profiles stay distinct', () => {
+  expect(() => parseSqlDefault('DATE(GETCURRENTCONNECTION())')).toThrow(/INTERNAL_SQL_ILLEGAL/);
+  expect(validateSqlDefaultArguments(parseSqlDefault('DATE({fn USER()})'))).toBe('DATE');
+  expect(() => parseSqlDefault("DATE({fn LENGTH('a')})")).toThrow(/escaped LENGTH/);
+  for (const type of ['CHAR(255)', 'VARCHAR(32673)', 'CHAR(1,1)', 'VARCHAR(1,0)'])
+    expect(() => parseSqlDefault("DATE(CAST('1' AS " + type + '))')).toThrow(/CAST/);
+});
+
+test('constructor numeric expressions have a bounded shared-parser operation budget', () => {
+  expect(() => parseSqlDefault('DATE(' + Array(34).fill('1').join('+') + ')')).toThrow(/32演算/);
+});
+
 test('shared default-expression entry point rejects every extra-clause escape, retains atoms only', () => {
   expect(parseSqlDefaultExpression("(( /* exact */ X'00Ff'))")).toBe("X'00Ff'");
   expect(parseSqlDefaultExpression("(( 'name,(value)' ))")).toBe("'name,(value)'");

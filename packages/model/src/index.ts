@@ -7,6 +7,7 @@ export * from './native-xml';
 export * from './legacy-data';
 export * from './application';
 export * from './sql-ddl';
+export * from './sql-temporal';
 export * from './function-definitions';
 export * from './float32';
 export * from './timer';
