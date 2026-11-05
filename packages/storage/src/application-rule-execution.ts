@@ -24,6 +24,7 @@ import {
   type ScriptParameters,
   type AppRecord,
   type AppFieldState,
+  type ModelField,
 } from '@xtea/model';
 import { StorageError, TimerPreviewBoundaryError } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
@@ -70,6 +71,14 @@ type FieldState = {
   valueList: string[] | null;
 };
 
+type BindingEntry = {
+  definition: ModelField;
+  value: unknown;
+  previous: unknown;
+  read?: boolean;
+  [key: string]: unknown;
+};
+
 /** One VM per operation. Record scopes retain field state while sharing the instance. */
 export class RuleExecution {
   private vm?: QuickJSContext;
@@ -79,6 +88,9 @@ export class RuleExecution {
   private vmFailure?: string;
   private pendingHostControls = 0;
   private synchronousTurns = 0;
+  private trustedParser?: QuickJSHandle;
+  private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
+  private listBindingTemplates = new Map<string, QuickJSHandle>();
 
   private countApi() {
     if (++this.operations > 1000) {
@@ -199,6 +211,12 @@ export class RuleExecution {
     if (this.vm) return this.vm;
     const vm = this.asyncVm ?? quickJS.newContext();
     this.vm = vm;
+    const json = vm.getProp(vm.global, 'JSON');
+    try {
+      this.trustedParser = vm.getProp(json, 'parse');
+    } finally {
+      json.dispose();
+    }
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
     vm.runtime.setInterruptHandler(() => {
@@ -431,6 +449,133 @@ export class RuleExecution {
       this.synchronousTurns--;
       endCheckpoints();
     }
+  }
+
+  /** Same synchronous/checkpoint boundary as serialize, but no repeated source
+   * compilation. The captured native parser adds no calls to guest-patched JSON.
+   * Inputs are only flat literal primitives/arrays: their parse and literal
+   * construction semantics agree (no object __proto__ or user toJSON traversal). */
+  private callTrusted(fn: QuickJSHandle, argument: QuickJSHandle) {
+    const vm = this.context();
+    const endCheckpoints = beginCheckpointProhibition(this.db);
+    this.synchronousTurns++;
+    try {
+      return this.unwrap(vm.callFunction(fn, vm.undefined, argument), '');
+    } finally {
+      this.synchronousTurns--;
+      endCheckpoints();
+    }
+  }
+
+  private compileTrusted(expression: string) {
+    const factory = this.serialize(`(__parseTrusted)=>(__payload)=>{
+      const __args=__parseTrusted(__payload); return (${expression});
+    }`);
+    try {
+      return this.callTrusted(factory, this.trustedParser!);
+    } finally {
+      factory.dispose();
+    }
+  }
+
+  private invokeTrusted(fn: QuickJSHandle, inputs: unknown[]) {
+    const argument = this.context().newString(JSON.stringify(inputs));
+    try {
+      return this.callTrusted(fn, argument);
+    } finally {
+      argument.dispose();
+    }
+  }
+
+  private literalInput(input: unknown): boolean {
+    const scalar = (value: unknown) =>
+      value === null ||
+      ['string', 'boolean'].includes(typeof value) ||
+      (typeof value === 'number' && Number.isFinite(value));
+    return scalar(input) || (Array.isArray(input) && input.every(scalar));
+  }
+
+  /** Host-only trusted expression sites, never user script text. Keep all actual
+   * guest operations/getters/JSON.stringify calls, not a cached state result. */
+  trustedExpression(parts: TemplateStringsArray, ...inputs: unknown[]) {
+    if (!inputs.every((input) => this.literalInput(input)))
+      return this.serialize(
+        parts.reduce(
+          (text, part, i) => text + part + (i < inputs.length ? JSON.stringify(inputs[i]) : ''),
+          '',
+        ),
+      );
+    let fn = this.trustedExpressions.get(parts);
+    if (!fn) {
+      fn = this.compileTrusted(
+        parts.reduce(
+          (text, part, i) => text + part + (i < inputs.length ? `__args[${i}]` : ''),
+          '',
+        ),
+      );
+      this.trustedExpressions.set(parts, fn);
+    }
+    return this.invokeTrusted(fn, inputs);
+  }
+
+  /** Compile immutable binding code, NOT shared mutable definition/cell objects.
+   * Each invocation constructs the very same fresh literals and calls activate
+   * again; a held previous row's fields/definition keep their own identities. */
+  bindListTemplate(
+    table: ModelTable,
+    scope: RecordValues,
+    entries: Record<string, BindingEntry>,
+    denied: Record<string, string>,
+    fromRead?: boolean,
+  ): boolean {
+    const owner = this.document.functions.find((fn) => fn.id === this.functionId);
+    if (
+      !owner ||
+      !['XF100', 'XF110'].includes(owner.type) ||
+      owner.table !== table.id ||
+      this.batchEditing ||
+      this.batchFieldScopes.has(scope) ||
+      this.retainedReadScopes ||
+      Object.values(entries).some(
+        (entry) =>
+          ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB'].includes(entry.definition.type) ||
+          !this.literalInput(entry.value) ||
+          Array.isArray(entry.value) ||
+          !this.literalInput(entry.previous) ||
+          Array.isArray(entry.previous),
+      )
+    )
+      return false;
+    const key = JSON.stringify([table.id, Object.keys(entries), fromRead, denied]);
+    let fn = this.listBindingTemplates.get(key);
+    if (!fn) {
+      const literal = Object.entries(entries)
+        .map(([source, entry], index) => {
+          const properties = Object.entries(entry).flatMap(([name, value]) => {
+            if (value === undefined) return [];
+            const expression =
+              name === 'value'
+                ? `__args[1][${index}]`
+                : name === 'previous'
+                  ? `__args[2][${index}]`
+                  : JSON.stringify(value);
+            return [JSON.stringify(name) + ':' + expression];
+          });
+          return JSON.stringify(source) + ':{' + properties.join(',') + '}';
+        })
+        .join(',');
+      fn = this.compileTrusted(`(()=>{
+        __setDeniedFieldBindings({}); __activate(__args[0],{${literal}},false,false);
+        __setDeniedFieldBindings(${JSON.stringify(denied)});
+      })()`);
+      this.listBindingTemplates.set(key, fn);
+    }
+    this.invokeTrusted(fn, [
+      this.id(scope),
+      Object.values(entries).map((entry) => entry.value),
+      Object.values(entries).map((entry) => entry.previous),
+    ]).dispose();
+    return true;
   }
 
   private unwrap(result: { error?: QuickJSHandle; value?: QuickJSHandle }, label: string) {
@@ -959,9 +1104,10 @@ export class RuleExecution {
         ];
       }),
     );
-    this.serialize(
-      `__setDeniedFieldBindings({}); __activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope}); __setDeniedFieldBindings(${JSON.stringify(deniedFields)})`,
-    ).dispose();
+    if (!this.bindListTemplate(table, scope, entries, deniedFields, fromRead))
+      this.serialize(
+        `__setDeniedFieldBindings({}); __activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope}); __setDeniedFieldBindings(${JSON.stringify(deniedFields)})`,
+      ).dispose();
   }
 
   /** XF300:1578–1583/5341: initialize the same column objects before each row BR.
@@ -1050,14 +1196,14 @@ export class RuleExecution {
     // The caller selects which readers ran: primary/XF110/XF300 readers include
     // virtual colors, but XF100 reference readers require result-set membership.
     // Keep color resets separate from S03's physical-value origin/null semantics.
-    this.serialize(`for (const source of ${JSON.stringify(colorSources)}) {
+    this.trustedExpression`(()=>{for (const source of ${colorSources}) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.kind==='column') cell.setColor('black');
     }
-    for (const source of ${JSON.stringify(sources)}) {
+    for (const source of ${sources}) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.kind==='column') cell.columnOrigin='read';
-    }`).dispose();
+    }})()`.dispose();
   }
 
   /** After the native read/reference scripts, connect visible BYTEA fields to the
@@ -1067,7 +1213,7 @@ export class RuleExecution {
     if (!this.vm) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const owner = this.document.functions.find((fn) => fn.id === this.functionId)?.type ?? '';
-    const result = this.serialize(`JSON.stringify((()=>{
+    const result = this.trustedExpression`JSON.stringify((()=>{
       const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={};
       for(const field of fields) {
         if(field.definition.type!=='BYTEA' || !field.definition.attributes?.ByteaTypeField) continue;
@@ -1081,7 +1227,7 @@ export class RuleExecution {
           changed[field.alias+'.'+field.definition.id]=field.raw;
         } else if(field.kind==='column') {
           if(!(field.binaryValue instanceof XFByteArray)) throw Error('BYTEA列値がありません。');
-          if(${JSON.stringify(owner)}==='XF110') field.binaryValue.setTypeColumn(type);
+          if(${owner}==='XF110') field.binaryValue.setTypeColumn(type);
           else field.binaryValue.setType(String(value));
         } else if(field.isDetail()) {
           if(!(field.binaryValue instanceof XFByteArray)) throw Error('BYTEA明細値がありません。');
@@ -1092,7 +1238,7 @@ export class RuleExecution {
         }
       }
       return changed;
-    })())`);
+    })())`;
     try {
       Object.assign(scope, JSON.parse(this.vm.getString(result)) as RecordValues);
     } finally {
@@ -1109,9 +1255,8 @@ export class RuleExecution {
     )
       return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(
-      `JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.kind==='column' && cell.isBytea() && cell.binaryValue instanceof XFByteArray).map(cell=>[cell.alias+'.'+cell.definition.id,__reference(cell.binaryValue,true)])))`,
-    );
+    const result = this
+      .trustedExpression`JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.kind==='column' && cell.isBytea() && cell.binaryValue instanceof XFByteArray).map(cell=>[cell.alias+'.'+cell.definition.id,__reference(cell.binaryValue,true)])))`;
     try {
       this.nativeColumnSnapshots.set(
         scope,
@@ -1140,14 +1285,14 @@ export class RuleExecution {
       return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this
-      .serialize(`JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.isBytea() && cell.binaryVisible).map(cell=>{
+      .trustedExpression`JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.isBytea() && cell.binaryVisible).map(cell=>{
       let label;
       if(cell.kind==='column' || cell.isDetail()) {
         if(!(cell.binaryValue instanceof XFByteArray)) throw Error('BYTEA列値がありません。');
         label=cell.binaryValue.getExternalValue();
       } else label='<'+cell.binaryType+'>';
       return [cell.alias+'.'+cell.definition.id,label];
-    })))`);
+    })))`;
     try {
       return JSON.parse(this.vm!.getString(result)) as RecordValues;
     } finally {
@@ -1243,11 +1388,10 @@ export class RuleExecution {
       return states;
     }
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(
-      includeValueOrigin
-        ? `JSON.stringify(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,cell]) => [key,{...cell.toJSON(),ruleAssigned:cell.ruleAssigned}])))`
-        : `JSON.stringify(__scopes[${this.id(scope)}] ?? {})`,
-    );
+    const result = includeValueOrigin
+      ? this
+          .trustedExpression`JSON.stringify(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,cell]) => [key,{...cell.toJSON(),ruleAssigned:cell.ruleAssigned}])))`
+      : this.trustedExpression`JSON.stringify(__scopes[${this.id(scope)}] ?? {})`;
     try {
       return JSON.parse(this.vm.getString(result));
     } finally {
@@ -1744,6 +1888,12 @@ export class RuleExecution {
     try {
       this.evaluators?.close();
     } finally {
+      for (const fn of [...this.trustedExpressions.values(), ...this.listBindingTemplates.values()])
+        fn.dispose();
+      this.trustedExpressions.clear();
+      this.listBindingTemplates.clear();
+      this.trustedParser?.dispose();
+      this.trustedParser = undefined;
       (this.vm ?? this.asyncVm)?.dispose();
     }
   }

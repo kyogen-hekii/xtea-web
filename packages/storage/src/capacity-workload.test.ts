@@ -1,5 +1,10 @@
 import { expect, test } from 'vitest';
 import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import {
   capacityDefinition,
   capacityRow,
   sampleStatistics,
@@ -33,6 +38,46 @@ test('capacity data is deterministic, distinct, Unicode and valid at the 100000-
     '0',
   );
 });
+
+test.each(['scripted', 'filtered'] as const)(
+  'capacity %s adds generic shared/row rules without changing read-all or physical data',
+  (mode) => {
+    const document = capacityDefinition(true, mode).documents[0]!;
+    expect(document.scripts[0]).toMatchObject({ event: 'ScriptFunctions' });
+    expect(document.tables[0]!.scripts[0]).toMatchObject({ event: 'AR', phase: 'BR()' });
+    for (const fn of document.functions.filter((fn) => ['XF100', 'XF110'].includes(fn.type))) {
+      expect(fn.attributes.InitialReadCount).toBe('0');
+      expect(fn.filters).toHaveLength(mode === 'filtered' ? 1 : 0);
+    }
+    expect(
+      document.tables[0]!.fields.filter((field) => !field.virtual).map((field) => field.id),
+    ).toEqual(['ID', 'TITLE', 'AMOUNT']);
+    const { bundle, sources } = importLegacyFiles({
+      name: 'Rules roundtrip',
+      files: [
+        {
+          name: 'rules.xeaf',
+          base64: Buffer.from(exportRuntimeFunctionsXml(document)).toString('base64'),
+        },
+      ],
+    });
+    const imported = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+    ).documents[0]!;
+    expect(imported.scripts.map((script) => script.text)).toEqual(
+      document.scripts.map((script) => script.text),
+    );
+    expect(
+      imported.tables[0]!.scripts.map((script) => [script.event, script.phase, script.text]),
+    ).toEqual(
+      document.tables[0]!.scripts.map((script) => [script.event, script.phase, script.text]),
+    );
+    expect(imported.tables[0]!.fields.map((field) => [field.id, field.virtual])).toEqual(
+      document.tables[0]!.fields.map((field) => [field.id, field.virtual]),
+    );
+  },
+);
 
 test('statistics use median and nearest-rank p95 without mutating samples or dropping outliers', () => {
   const values = [20, 0, 10, 30];

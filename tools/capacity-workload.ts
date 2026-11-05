@@ -26,7 +26,8 @@ export function sampleStatistics(samples: readonly number[]) {
   };
 }
 
-export function capacityDefinition(unbounded = false) {
+export type CapacityListRules = 'none' | 'scripted' | 'filtered';
+export function capacityDefinition(unbounded = false, listRules: CapacityListRules = 'none') {
   const document = newDocument('runtime', 'CAPACITY', 'Capacity workload');
   const header = newTable('ITEMS', '測定レコード');
   header.fields = [
@@ -35,6 +36,41 @@ export function capacityDefinition(unbounded = false) {
     { ...newField('AMOUNT', '金額'), type: 'DECIMAL', size: 16, scale: 2 },
   ];
   header.keys = [{ type: 'PK', fields: ['ID'] }];
+  if (listRules !== 'none') {
+    document.scripts = [
+      {
+        id: 'shared-list-state',
+        name: 'Shared list state',
+        event: 'ScriptFunctions',
+        phase: '',
+        attributes: {},
+        text: "function capacityColor(id) { return Number(id)%2===0 ? 'blue' : 'black'; }",
+      },
+    ];
+    // Function-scoped native export preserves root/field native attributes;
+    // supply their documented carriers alongside canonical edited properties.
+    document.attributes.ScriptFunctions = document.scripts[0]!.text;
+    header.scripts = [
+      {
+        id: 'read-list-state',
+        name: 'Read list state',
+        event: 'AR',
+        phase: 'BR()',
+        attributes: {},
+        text:
+          'ITEMS_TITLE.setColor(capacityColor(ITEMS_ID.getValue()));' +
+          (listRules === 'filtered' ? '\nITEMS_READ_SCORE.setValue(ITEMS_ID.getValue());' : ''),
+      },
+    ];
+    if (listRules === 'filtered')
+      header.fields.push({
+        ...newField('READ_SCORE', 'Read score'),
+        type: 'INTEGER',
+        size: 10,
+        virtual: true,
+        attributes: { TypeOptions: 'VIRTUAL' },
+      });
+  }
   const detail = newTable('LINES', '測定明細');
   detail.fields = [
     { ...newField('OWNER', '親番号'), type: 'INTEGER', size: 10, nullable: false },
@@ -60,6 +96,16 @@ export function capacityDefinition(unbounded = false) {
   const batch = newFunction('BATCH', header, 'XF110');
   batch.name = '測定一括';
   batch.attributes.InitialReadCount = unbounded ? '0' : '50';
+  if (listRules === 'filtered')
+    for (const fn of [list, batch])
+      fn.filters = [
+        {
+          source: header.id + '.READ_SCORE',
+          caption: 'Read score',
+          visible: true,
+          options: 'GE,VALUE(1)',
+        },
+      ];
   const edit = newFunction('EDIT', header, 'XF200');
   edit.name = '測定編集';
   const inquiry = newFunction('INQUIRY', header, 'XF300');

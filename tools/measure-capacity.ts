@@ -15,7 +15,12 @@ import type { AppPage, AppAggregate, AppRecord } from '@xtea/model';
 import { openDatabase, transaction } from '../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../packages/storage/src/application-store';
 import { startServer } from '../apps/server/src/start';
-import { capacityDefinition, capacityRow, sampleStatistics } from './capacity-workload';
+import {
+  capacityDefinition,
+  capacityRow,
+  sampleStatistics,
+  type CapacityListRules,
+} from './capacity-workload';
 import { SCRIPT_STEP_BUDGET_MS } from '../packages/storage/src/script-budget';
 import { reserveCapacityOutput } from './capacity-output';
 
@@ -28,6 +33,7 @@ let rows = 100_000,
   unbounded = false;
 let requestTimeoutMs = 120_000;
 let workloadFilter: string | undefined;
+let listRules: CapacityListRules = 'none';
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   if (arg === '--unbounded') unbounded = true;
@@ -35,10 +41,11 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === '--runs') runs = Number(args[++i]);
   else if (arg === '--output') output = args[++i]!;
   else if (arg === '--workload') workloadFilter = args[++i]!;
+  else if (arg === '--list-rules') listRules = args[++i] as CapacityListRules;
   else if (arg === '--timeout-ms') requestTimeoutMs = Number(args[++i]);
   else
     throw Error(
-      'Usage: node --import tsx tools/measure-capacity.ts [--rows 100000] [--runs 5] [--output file.json] [--unbounded] [--workload exact-name] [--timeout-ms 600000]',
+      'Usage: node --import tsx tools/measure-capacity.ts [--rows 100000] [--runs 5] [--output file.json] [--unbounded] [--workload exact-name] [--timeout-ms 600000] [--list-rules none|scripted|filtered]',
     );
 }
 if (
@@ -69,6 +76,17 @@ const workloads = [
 ];
 if (workloadFilter && !workloads.includes(workloadFilter))
   throw Error('Unknown workload: ' + workloadFilter);
+if (
+  !['none', 'scripted', 'filtered'].includes(listRules) ||
+  (listRules !== 'none' &&
+    ![
+      'LIST-http-list',
+      'LIST-browser-first-rows',
+      'BATCH-http-list',
+      'BATCH-browser-first-rows',
+    ].includes(workloadFilter ?? ''))
+)
+  throw Error('--list-rules scripted/filtered requires an exact LIST/BATCH HTTP/browser workload.');
 if (SCRIPT_STEP_BUDGET_MS !== 750)
   throw Error(
     'Run with the production 750ms script budget, not XTEA_SCRIPT_BUDGET_MS test overrides.',
@@ -95,7 +113,10 @@ const root = mkdtempSync(join(scratch, 'run-'));
 const store = new ProjectStore(join(root, 'projects'));
 const projects: { kind: string; id: string; documentId: string; detailId: string }[] = [];
 for (const imported of [false, true]) {
-  let definition: import('@xtea/model').ApplicationDefinition = capacityDefinition(unbounded);
+  let definition: import('@xtea/model').ApplicationDefinition = capacityDefinition(
+    unbounded,
+    listRules,
+  );
   if (imported) {
     const { bundle, sources } = importLegacyFiles({
       name: 'Capacity import',
@@ -242,6 +263,16 @@ try {
             last: page.records.at(-1)?.key,
           }),
       );
+    if (
+      listRules !== 'none' &&
+      page.records.some(
+        (row) =>
+          row.fieldStates?.['ITEMS.TITLE']?.color !==
+            (Number(row.key.ID) % 2 === 0 ? 'blue' : 'black') ||
+          (listRules === 'filtered' && row.values['ITEMS.READ_SCORE'] !== row.key.ID),
+      )
+    )
+      throw Error('Scripted list state / evaluated filter result mismatch.');
   };
   async function idle(page: Page) {
     await page.waitForFunction(() => document.documentElement.dataset.xteaPending === '0');
@@ -473,6 +504,7 @@ try {
       initialReadCount: unbounded ? 0 : 50,
       scriptStepBudgetMs: SCRIPT_STEP_BUDGET_MS,
       workloadFilter,
+      listRules,
       requestTimeoutMs,
       scratchRoot: root,
       projects,
