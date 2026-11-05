@@ -4155,7 +4155,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "全型の境界・文字・大量データを入出力して照合する",
-      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). Default-all lists (InitialReadCount=0) whose definitions run no script now read 100,000 rows in about 0.7 s over HTTP, within the unchanged 16 MiB guest heap (coordinator fix 2026-11-05, docs/review/reports/O07-436b0c81.md). Lists with shared and per-row scripts now take about 75 s (Web) / 116 s (imported) after compiled interpreter binding (batch 1105a, docs/review/reports/O07-9793511b.md), still far from 2 s. D13 (user decision 2026-11-05, docs/milestones/m1-decisions.md): default-all lists show a first page and read the rest on demand, with an explicit read-all; XF300 AS runs once when all rows are read. D13 is in progress in batch 1105a (open). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
+      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). D13(a) (user decision 2026-11-05) is integrated in batch 1105a (docs/review/reports/O07-3f834769.md): default-all lists show a first page of 50 rows and read the rest on demand or by an explicit read-all; at 100,000 rows the first page takes 0.2-0.3 s for lists with shared and per-row scripts and for an evaluated filter that accepts every row. Remaining: a script-evaluated filter that accepts few rows must run row rules until 50 rows are accepted (1 row in 100: about 4 s; 1 in 10,000 scans every row), missing the 2 s target; read-all of a scripted list takes about 2 min (124 s Web / 122 s imported), slower than the eager read before D13 (75 s / 116 s) and not yet profiled; the capacity tool's LIST-http-list samples after the first are cached-page redraws. U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
       "sources": [
         "driver/help/System.HTML",
         "driver/help/Table.HTML",
@@ -4172,7 +4172,10 @@
         "docs/tasks/O07.md",
         "docs/review/reports/O07-6481e252.md",
         "docs/review/reports/O07-436b0c81.md",
-        "docs/review/reports/O07-9793511b.md"
+        "docs/review/reports/O07-9793511b.md",
+        "packages/storage/src/application-list-invocation.ts",
+        "packages/storage/src/connection-persistence.ts",
+        "docs/review/reports/O07-3f834769.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4184,7 +4187,15 @@
           "packages/storage/src/data-native-binary-boundaries.test.ts",
           "tests/e2e/native-binary-boundaries.spec.ts",
           "packages/storage/src/application-list-plain.test.ts",
-          "packages/storage/src/application-interpreter-templates.test.ts"
+          "packages/storage/src/application-interpreter-templates.test.ts",
+          "packages/storage/src/application-d13-pagination.test.ts",
+          "packages/storage/src/application-d13-review.test.ts",
+          "packages/storage/src/application-list-snapshot-budget.test.ts",
+          "packages/storage/src/application-list-lifecycle.test.ts",
+          "packages/storage/src/application-list-persistence.test.ts",
+          "packages/storage/src/connection-persistence.test.ts",
+          "tests/e2e/default-all-pagination.spec.ts",
+          "tests/e2e/d13-review.spec.ts"
         ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
