@@ -2605,6 +2605,8 @@ export class ScriptExecution {
         if (!missingReferenceValue(field, text)) key[id] = text;
       }
       const keyInputRequired = keys.some((id) => key[id] == null);
+      let ownsKeyInputMap = false;
+      let keyInputValues: RecordValues = {};
       let keyMessage = '編集する見出しのキーを指定してください。';
       let snapshot: Awaited<ReturnType<typeof loadAggregateAsync>>;
       for (;;) {
@@ -2612,6 +2614,9 @@ export class ScriptExecution {
         // has cancelled the owner, even when that rule suspended in a child.
         if (closing) return cancelledResult();
         if (keyInputRequired) {
+          // XF310:10267–10280 clears the reusable dialog Map, not the borrowed
+          // caller Map. Controls keep their values when a failed read re-shows it.
+          if (ownsKeyInputMap) rules.replaceParameters({});
           const supplied = await this.dialog({
             kind: 'input',
             title: fn.name + '・見出しキー',
@@ -2632,7 +2637,7 @@ export class ScriptExecution {
                 editable: true,
                 size: field.size,
                 decimal: field.scale,
-                value: key[id] ?? '',
+                value: keyInputValues[id] ?? '',
                 comment: '',
                 items: [],
               };
@@ -2640,12 +2645,37 @@ export class ScriptExecution {
           });
           this.guard();
           if (supplied.cancel) {
+            // requestKeyValues returns its own empty Map even on cancel (:1194–1200).
+            if (!ownsKeyInputMap) rules.rebindParameters({});
             const result = closedResult('01');
             this.endBoundary(boundary, true);
             return result;
           }
           for (const id of keys) key[id] = String(supplied.values[id] ?? '');
-          rules.replaceParameters({ ...rules.parameterMap(), ...key });
+          keyInputValues = { ...key };
+          // The native dialog does not return until every key is accepted
+          // (:10193–10204). A blank attempt must not alter RETURN or borrowed args.
+          if (
+            keys.some((id) =>
+              missingReferenceValue(
+                table.fields.find((field) => field.id === id)!,
+                key[id],
+              ),
+            )
+          ) {
+            keyMessage = '見出しのキーを入力してください。';
+            continue;
+          }
+          // XF310:1194 rebinds exactly as XF300:1294. The existing graph-return
+          // guards preserve caller Map identity while still restoring shared nodes.
+          if (ownsKeyInputMap) rules.replaceParameters(key);
+          else {
+            rules.rebindParameters(key);
+            ownsKeyInputMap = true;
+          }
+          // execute copied original arguments to RETURN (:352); input adds keys
+          // there (:1201), without copying those arguments into the dialog Map.
+          rules.mergeReturnMap(key);
         }
         const emptyKey = keys.some((id) =>
           missingReferenceValue(

@@ -1,0 +1,308 @@
+import { expect, test, type Page } from './support/runtime-test';
+import {
+  aggregateKeyInputFixture,
+  aggregateUiAddFixture,
+  keyOwnerCase,
+  keyNestedCase,
+  keyRule,
+} from '../fixtures/aggregate-key-input';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
+
+test.setTimeout(120_000);
+async function seed(page: Page, f: ReturnType<typeof aggregateKeyInputFixture>) {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'XF310 key Map' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  for (const response of [
+    await page.request.put(base + '/application', {
+      data: { revision: 0, definition: f.definition },
+    }),
+    await page.request.post(base + '/application/apply', {
+      data: { revision: 1, documentId: f.document.id },
+    }),
+    await page.request.post(base + '/execute/HeaderEdit/records', {
+      data: { definitionRevision: 1, values: { ...f.key, TITLE: 'parent' } },
+    }),
+    await page.request.post(base + '/execute/LineEdit/records', {
+      data: {
+        definitionRevision: 1,
+        values: { ...f.rowLinks(f.key), [f.number]: '1', TEXT: 'detail' },
+      },
+    }),
+  ])
+    expect(response.ok(), await response.text()).toBe(true);
+  return { base, project };
+}
+async function launch(page: Page, project: { id: string }, rootId: string) {
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.locator('.function-browser button').filter({ hasText: rootId }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+}
+async function fillKeys(
+  page: Page,
+  f: ReturnType<typeof aggregateKeyInputFixture>,
+  values: Record<string, string>,
+) {
+  const keys = page.getByRole('dialog', { name: f.aggregate.name + '・見出しキー', exact: true });
+  for (const [id, value] of Object.entries(values))
+    await keys
+      .getByLabel(f.header.fields.find((field) => field.id === id)!.name, { exact: true })
+      .fill(value);
+  await keys.getByRole('button', { name: '確定', exact: true }).click();
+}
+
+for (const native of [false, true]) {
+  for (const invocation of ['instance', 'session', 'session-separate'] as const) {
+    for (const ending of ['confirmed', 'cancel', 'retry-cancel', 'failure'] as const) {
+      test(`R22 Web/imported=${native} ${invocation} ${ending}: input owns its Map across recovery and return`, async ({
+        page,
+      }) => {
+        const f = aggregateKeyInputFixture(native);
+        keyOwnerCase(f, invocation, ending);
+        const { base, project } = await seed(page, f);
+        await launch(page, project, f.root.id);
+        const keys = page.getByRole('dialog', {
+          name: f.aggregate.name + '・見出しキー',
+          exact: true,
+        });
+        for (const id of Object.keys(f.key))
+          await expect(
+            keys.getByLabel(f.header.fields.find((field) => field.id === id)!.name, {
+              exact: true,
+            }),
+          ).toHaveValue('');
+        const original = (await (await page.request.get(base + '/execute')).json()).execution;
+        await reloadSettled(page);
+        await expect(keys).toBeVisible();
+        expect((await (await page.request.get(base + '/execute')).json()).execution.id).toBe(
+          original.id,
+        );
+        if (ending === 'cancel')
+          await keys.getByRole('button', { name: 'キャンセル', exact: true }).click();
+        else {
+          await fillKeys(page, f, f.otherKey);
+          if (ending !== 'failure') {
+            await expect(keys).toContainText('見つかりません');
+            await reloadSettled(page);
+            for (const [id, value] of Object.entries(f.otherKey))
+              await expect(
+                keys.getByLabel(f.header.fields.find((field) => field.id === id)!.name, {
+                  exact: true,
+                }),
+              ).toHaveValue(value);
+            if (ending === 'retry-cancel')
+              await keys.getByRole('button', { name: 'キャンセル', exact: true }).click();
+            else {
+              await fillKeys(page, f, f.key);
+              const child = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
+              await expect(
+                child.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+              ).toHaveValue('parent');
+              await reloadSettled(page);
+              await expect(
+                child.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+              ).toHaveValue('parent');
+              await child.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+            }
+          }
+        }
+        if (ending === 'failure') {
+          await expect(page.getByRole('alert')).toContainText('key BR failed');
+          await settled(page);
+          const ended = await (
+            await page.request.get(base + '/execute/runs/' + original.id)
+          ).json();
+          expect(ended.logs).toContain('FAILURE_MAP_OK');
+        } else
+          await expect(
+            page.getByRole('status').filter({ hasText: 'Caller Map preserved' }),
+          ).toBeVisible();
+      });
+    }
+  }
+  test(`R22 Web/imported=${native}: rejected blank input then cancel keeps original RETURN arguments`, async ({
+    page,
+  }) => {
+    const f = aggregateKeyInputFixture(native);
+    keyOwnerCase(f, 'instance', 'cancel');
+    const { project } = await seed(page, f);
+    await launch(page, project, f.root.id);
+    const keys = page.getByRole('dialog', { name: f.aggregate.name + '・見出しキー', exact: true });
+    await keys.getByRole('button', { name: '確定', exact: true }).click();
+    await expect(keys).toBeVisible();
+    await keys.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Caller Map preserved' }),
+    ).toBeVisible();
+  });
+  test(`R22 Web/imported=${native}: fully supplied keys bypass input and preserve borrowed arguments`, async ({
+    page,
+  }) => {
+    const f = aggregateKeyInputFixture(native);
+    keyOwnerCase(f, 'instance', 'confirmed', true);
+    const { project } = await seed(page, f);
+    await launch(page, project, f.root.id);
+    const child = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
+    await expect(
+      child.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+    ).toHaveValue('parent');
+    await expect(
+      page.getByRole('dialog', { name: f.aggregate.name + '・見出しキー', exact: true }),
+    ).toHaveCount(0);
+    await child.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Caller Map preserved' }),
+    ).toBeVisible();
+  });
+  test(`R22 Web/imported=${native}: ordinary restored key wait validates blanks and completes with its resolved key`, async ({
+    page,
+  }) => {
+    const f = aggregateKeyInputFixture(native);
+    const { base, project } = await seed(page, f);
+    const started = await (
+      await page.request.post(base + '/execute/' + f.aggregate.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: { KEEP: 'menu' },
+        },
+      })
+    ).json();
+    expect(started.pending.dialog.kind).toBe('input');
+    await page.goto('/#/projects/' + project.id + '/run');
+    const keys = page.getByRole('dialog', { name: f.aggregate.name + '・見出しキー', exact: true });
+    await keys.getByRole('button', { name: '確定', exact: true }).click();
+    await expect(keys).toBeVisible();
+    await fillKeys(page, f, f.key);
+    await expect(
+      page.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+    ).toHaveValue('parent');
+    await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+  });
+}
+
+for (const invocation of ['instance', 'session'] as const) {
+  test(`R22 nested ${invocation}: owned Map survives child wait/reload and RETURN follows the call API`, async ({
+    page,
+  }) => {
+    const f = aggregateKeyInputFixture();
+    keyNestedCase(f, invocation);
+    const { project } = await seed(page, f);
+    await launch(page, project, f.root.id);
+    await fillKeys(page, f, f.key);
+    const nested = page.getByRole('dialog', { name: 'nested key owner', exact: true });
+    await expect(nested).toBeVisible();
+    await reloadSettled(page);
+    await nested.getByRole('button', { name: '確定', exact: true }).click();
+    const aggregate = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
+    await expect(
+      aggregate.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+    ).toHaveValue('parent');
+    await aggregate.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Nested Map preserved' }),
+    ).toBeVisible();
+  });
+}
+
+test('R22 XF300 UI ADD to XF310: rebound child Map never overwrites parent arguments; shared aliases return', async ({
+  page,
+}) => {
+  const f = aggregateUiAddFixture();
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'UI ADD ownership' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [fn, values] of [
+    [f.edit.id, { TENANT: '0', CODE: 'A', TITLE: 'parent' }],
+    ['AggregateAdd_TASK_EDIT', { YEAR: '0', OWNER: 'A', SEQ: '1', LABEL: 'detail' }],
+    ['HeaderEdit', { ...f.childKey, TITLE: 'child parent' }],
+    ['LineEdit', { ...f.childLinks, SLOT: '1', TEXT: 'child detail' }],
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + fn + '/records', {
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  await launch(page, project, f.root.id);
+  const parent = page.getByRole('dialog', { name: f.header.name, exact: true });
+  await parent.getByRole('button', { name: '子の追加処理', exact: true }).click();
+  const keys = page.getByRole('dialog', { name: f.inquiry.name + '・見出しキー', exact: true });
+  await keys.getByLabel('DAY', { exact: true }).fill(f.childKey.DAY!);
+  await reloadSettled(page);
+  await keys.getByRole('button', { name: '確定', exact: true }).click();
+  const child = page.getByRole('dialog', { name: f.inquiry.name, exact: true });
+  await expect(
+    child.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+  ).toHaveValue('child parent');
+  await child.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+  await parent.getByRole('button', { name: '子を呼び出す', exact: true }).click();
+  await expect(parent.getByRole('cell', { name: 'detail', exact: true })).toBeVisible();
+  await parent.getByRole('button', { name: '終了する', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'ADD Map verified' })).toBeVisible();
+});
+
+test('R22 CALL_TO_ADD maps RETURN values from a key-entry child, not its rebound parameters', async ({
+  page,
+}) => {
+  const f = aggregateKeyInputFixture();
+  const child = structuredClone(f.aggregate);
+  child.id = 'AdditionKeys';
+  child.name = '行追加キー';
+  child.scripts = [
+    keyRule(
+      "instance.returnMap.put('RETURN_CODE','00');instance.returnMap.put('PICK','from RETURN');",
+    ),
+  ];
+  f.document.functions.push(child);
+  f.aggregate.buttons.push({
+    action: `CALL_TO_ADD(${child.id}) PUT_FROM(${f.header.id}.TITLE) PUT_TO(EXTRA) GET_FROM(PICK) GET_TO(${f.line.id}.TEXT)`,
+    caption: '外部追加',
+    number: '8',
+    position: 4,
+  });
+  f.root.scripts = [
+    keyRule(
+      `instance.parmMap.put('REGION','north');instance.parmMap.put('DOC','A');instance.parmMap.put('KEEP','caller');instance.callFunction('${f.aggregate.id}');if(instance.parmMap.containsKey('EXTRA') || instance.parmMap.get('KEEP')!=='caller')throw Error('exchange Map leaked');instance.returnMap.put('RETURN_MESSAGE','Exchange Map preserved');`,
+      'execute',
+    ),
+  ];
+  const { project } = await seed(page, f);
+  await launch(page, project, f.root.id);
+  const parent = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
+  await parent.getByRole('button', { name: '外部追加', exact: true }).click();
+  const keys = page.getByRole('dialog', { name: child.name + '・見出しキー', exact: true });
+  for (const [id, value] of Object.entries(f.key))
+    await keys.getByLabel(id, { exact: true }).fill(value);
+  await keys.getByRole('button', { name: '確定', exact: true }).click();
+  const added = page.getByRole('dialog', { name: child.name, exact: true });
+  await added.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+  await expect(
+    parent
+      .getByRole('region', { name: '明細行 2', exact: true })
+      .getByLabel('明細名', { exact: true }),
+  ).toHaveValue('from RETURN');
+  page.once('dialog', (d) => d.accept());
+  await parent.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Exchange Map preserved' }),
+  ).toBeVisible();
+});
