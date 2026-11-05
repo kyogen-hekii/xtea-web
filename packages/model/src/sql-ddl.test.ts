@@ -1,6 +1,14 @@
 import { expect, test } from 'vitest';
 import { newDocument } from './application';
-import { addTableFromSQL, parseCreateTable, sqlTokens } from './sql-ddl';
+import {
+  addTableFromSQL,
+  parseCreateTable,
+  parseSqlDefaultExpression,
+  parseSqlDefault,
+  validateSqlDefaultArguments,
+  sqlTokens,
+  sqlTokenSpans,
+} from './sql-ddl';
 
 test.each([
   'CHAR',
@@ -93,6 +101,163 @@ test('shared-adapter typed/default constants and standard timezone aliases are p
     'テーブル制約',
   );
   expect(() => parseCreateTable('CREATE TABLE T (A INTEGER NULL NOT NULL)')).toThrow('競合');
+});
+test.each(["X''", "X'00ff80'", "x'CAFE'"])(
+  'shared DEFAULT binary atom validates exact hex without evaluation: %s',
+  (atom) => {
+    expect(
+      parseCreateTable('CREATE TABLE T (V VARCHAR DEFAULT ((' + atom + ')))').table.fields[0]!
+        .attributes.Default,
+    ).toBe(atom.replace(/^x/, 'X'));
+  },
+);
+test.each(["X'0'", "X'GG'", "X'00 01'", "X'00''01'", "X'00' || X'01'"])(
+  'shared DEFAULT malformed/executable binary expression stays refused: %s',
+  (atom) => {
+    expect(() => parseCreateTable('CREATE TABLE T (V VARCHAR DEFAULT ' + atom + ')')).toThrow();
+  },
+);
+test.each([
+  ["DATE('2028-02-29')", 'temporal'],
+  ["TIME('12:30:00')", 'temporal'],
+  ["TIMESTAMP('2028-02-29','12:30:00')", 'temporal'],
+  ["TIMESTAMP(DATE('2028-02-29'), TIME('12:30:00'))", 'temporal'],
+  ["{d '2028-02-29'}", 'atom'],
+  ["{t '12:30:00'}", 'atom'],
+  ["{ts '2028-02-29 12:30:00'}", 'atom'],
+  ['CURRENT DATE', 'current'],
+  ['CURRENT TIME', 'current'],
+  ['CURRENT TIMESTAMP', 'current'],
+  ['USER', 'register'],
+  ['CURRENT_USER', 'register'],
+  ['SESSION_USER', 'register'],
+  ['CURRENT_ROLE', 'register'],
+  ['CURRENT SCHEMA', 'register'],
+  ['CURRENT SQLID', 'register'],
+])('bundled Derby original DEFAULT production %s is shared with CREATE TABLE', (text, kind) => {
+  const node = parseSqlDefault(text);
+  expect(node.kind).toBe(kind);
+  expect(
+    parseCreateTable('CREATE TABLE T (V VARCHAR DEFAULT ' + text + ')').table.fields[0]!.attributes
+      .Default,
+  ).toBe(node.sql);
+});
+test.each([
+  ['020280229123045', 'number', 'exact'],
+  ['+020280229123045', 'number', 'exact'],
+  ['020280229123045.', 'number', 'exact'],
+  ['020280229123045.00', 'number', 'exact'],
+  ['020280229123045e0', 'number', 'approximate'],
+  ["'020280229123045'", 'string', undefined],
+  ["'+20280229123045'", 'string', undefined],
+  ["'20280229123045'", 'string', undefined],
+] as const)(
+  'RV04 shared DEFAULT parser keeps argument kind without normalizing source: %s',
+  (source, valueKind, numericKind) => {
+    const text = 'TIMESTAMP(' + source + ')';
+    const node = parseSqlDefault(text);
+    if (node.kind !== 'temporal') throw new Error('missing temporal constructor');
+    expect(node.args[0]).toMatchObject({ kind: 'atom', valueKind, sql: source });
+    expect('numericKind' in node.args[0]! ? node.args[0].numericKind : undefined).toBe(numericKind);
+    expect(
+      parseCreateTable('CREATE TABLE T (V TIMESTAMP DEFAULT ' + text + ')').table.fields[0]!
+        .attributes.Default,
+    ).toBe(text);
+  },
+);
+// TimeTypeCompiler:43–63; TimestampOperatorNode:94–101; unary binding types.
+// Unary numeric TIMESTAMP remains the separately approved RV04 compatibility path.
+const constructorSlots = [
+  [
+    'DATE argument',
+    (arg: string) => 'DATE(' + arg + ')',
+    ['number', 'string', 'DATE', 'TIMESTAMP', 'null'],
+  ],
+  ['TIME argument', (arg: string) => 'TIME(' + arg + ')', ['string', 'TIME', 'TIMESTAMP', 'null']],
+  [
+    'unary TIMESTAMP argument',
+    (arg: string) => 'TIMESTAMP(' + arg + ')',
+    ['number', 'string', 'TIMESTAMP', 'null'],
+  ],
+  [
+    'binary TIMESTAMP first',
+    (arg: string) => 'TIMESTAMP(' + arg + ',TIME(NULL))',
+    ['string', 'DATE', 'null'],
+  ],
+  [
+    'binary TIMESTAMP second',
+    (arg: string) => 'TIMESTAMP(DATE(NULL),' + arg + ')',
+    ['string', 'TIME', 'null'],
+  ],
+] as const;
+const constructorArguments = [
+  ['NULL', 'null'],
+  ["'2028-02-29'", 'string'],
+  ['020280229123045', 'number'],
+  ['1.23e0', 'number'],
+  ['TRUE', 'boolean'],
+  ["X'00'", 'binary'],
+  ['DATE(NULL)', 'DATE'],
+  ['TIME(NULL)', 'TIME'],
+  ['TIMESTAMP(NULL)', 'TIMESTAMP'],
+  ["DATE '2028-02-29'", 'DATE'],
+  ["TIME '01:23:00'", 'TIME'],
+  ["TIMESTAMP '2028-02-29 12:30:45'", 'TIMESTAMP'],
+  ["{d '2028-02-29'}", 'DATE'],
+  ["{t '01:23:00'}", 'TIME'],
+  ["{ts '2028-02-29 12:30:45'}", 'TIMESTAMP'],
+  ['CURRENT_DATE', 'DATE'],
+  ['CURRENT_TIME', 'TIME'],
+  ['CURRENT_TIMESTAMP', 'TIMESTAMP'],
+  ['USER', 'string'],
+  ['CURRENT SCHEMA', 'string'],
+] as const;
+for (const [slot, build, allowed] of constructorSlots)
+  test.each(constructorArguments)(
+    'RV05 static type matrix ' + slot + ': %s is %s',
+    (argument, type) => {
+      const node = parseSqlDefault(build(argument));
+      if (node.kind !== 'temporal') throw new Error('missing constructor');
+      if ((allowed as readonly string[]).includes(type))
+        expect(validateSqlDefaultArguments(node)).toBe(node.type);
+      else expect(() => validateSqlDefaultArguments(node)).toThrow(/引数の型/);
+    },
+  );
+test.each([
+  'TIMESTAMP(NULL,TIME(DATE(NULL)))',
+  'TIMESTAMP(DATE(TIME(NULL)),NULL)',
+  'DATE(TIME(DATE(NULL)))',
+  'TIME(DATE(TIMESTAMP(NULL)))',
+])('RV05 validates every nested constructor before any outer NULL can propagate: %s', (text) => {
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(/引数の型/);
+});
+
+test('shared default-expression entry point rejects every extra-clause escape, retains atoms only', () => {
+  expect(parseSqlDefaultExpression("(( /* exact */ X'00Ff'))")).toBe("X'00Ff'");
+  expect(parseSqlDefaultExpression("(( 'name,(value)' ))")).toBe("'name,(value)'");
+  for (const expression of [
+    '1 NOT NULL',
+    '1) --',
+    "'safe') /* close wrapper */ --",
+    'NULL UNIQUE',
+    '1, injected INTEGER',
+    '1) STRICT; --',
+    '(1+2)',
+    'abs(-2)',
+    'CAST(1 AS INTEGER)',
+    'CASE WHEN TRUE THEN 1 ELSE 0 END',
+    '(SELECT 1)',
+  ])
+    expect(() => parseSqlDefaultExpression(expression)).toThrow();
+});
+test('shared token spans permit a name-only replacement without changing SQL operator/literal adjacency', () => {
+  const sql = `CREATE /* header */ INDEX "名" ON records(VALUE || '!') WHERE VALUE != 'excluded' AND CAST(VALUE AS BLOB)>=X'00'; -- end`;
+  const spans = sqlTokenSpans(sql);
+  for (const token of spans) expect(sql.slice(token.start, token.end)).toBe(token.text);
+  const name = spans.find((token) => token.text === '"名"')!;
+  expect(sql.slice(0, name.start) + '"fresh"' + sql.slice(name.end)).toBe(
+    sql.replace('"名"', '"fresh"'),
+  );
 });
 test('single-statement lexer handles comments and quoted delimiters, refuses malformed input', () => {
   expect(sqlTokens("SELECT ';' /* ; */; -- end")).toEqual(['SELECT', "';'"]);

@@ -492,7 +492,11 @@ test('plans reject concurrent draft/data/schema/constraint changes and atomicall
 });
 
 test('late publication failure rolls back schema, all values, bindings, active and histories; backup restores the pre-apply checkpoint', () => {
-  const f = setup();
+  const definition = authoredApplyDefinition();
+  const title = definition.documents.find((doc) => doc.kind === 'runtime')!.tables[1]!.fields[1]!;
+  title.type = 'CHAR';
+  title.size = 8;
+  const f = setup(definition);
   try {
     f.store.writeApplicationRecord(f.id, 'DAYS_EDIT', 'create', {
       definitionRevision: 1,
@@ -502,8 +506,8 @@ test('late publication failure rolls back schema, all values, bindings, active a
     f.db.exec(
       'CREATE INDEX late_index ON ' +
         q(physical) +
-        '(TITLE);' +
-        'CREATE VIEW late_view AS SELECT DAY,TITLE FROM ' +
+        '(length(TITLE)) WHERE TITLE IS NOT NULL;' +
+        'CREATE VIEW late_view AS SELECT DAY,TITLE,CASE WHEN TITLE IS NULL THEN 0 ELSE length(TITLE) END AS title_size FROM ' +
         q(physical) +
         ';' +
         'CREATE TABLE external_audit(v TEXT); CREATE TRIGGER late_audit AFTER UPDATE OF TITLE ON ' +

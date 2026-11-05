@@ -1,5 +1,5 @@
 import { constants, type DatabaseSync, type SQLOutputValue } from 'node:sqlite';
-import { primaryKey, sqlTokens, type ModelTable } from '@xtea/model';
+import { primaryKey, sqlTokens, type ModelTable, type ModelField } from '@xtea/model';
 import { withSqlPolicy } from './connection-sql-policy';
 
 const q = (name: string) => '"' + name.replaceAll('"', '""') + '"';
@@ -214,6 +214,7 @@ export function retainTableSQL(
   columns: Record<string, SQLOutputValue>[],
   source: Record<string, string>,
   sqlType: (type: string) => string,
+  defaultMatches?: (field: ModelField, expression: string) => boolean,
 ): RetainedTableSQL {
   const sql = String(
     db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(physical)?.sql ??
@@ -479,7 +480,7 @@ export function retainTableSQL(
       } else if (r.take('DEFAULT')) {
         kind = 'DEFAULT';
         keep = false;
-        if (named) throw new Error('名前付きDEFAULTの所有権を確定できません: ' + named);
+        const expressionStart = r.tokens[r.at - 1]!.end;
         if (r.is('(')) r.group();
         else {
           if (!r.take('+')) r.take('-');
@@ -487,6 +488,36 @@ export function retainTableSQL(
           if (!token) throw new Error('DEFAULT値がありません。');
           if (token.text.toUpperCase() === 'X' && r.tokens[r.at]?.text.startsWith("'")) r.at++;
         }
+        const expression = sql.slice(expressionStart, r.tokens[r.at - 1]!.end);
+        // This is stored SQLite DDL, not newly authored native Default SQL.
+        // In particular, unmanaged clauses are retained without executing or
+        // passing them through the narrower native grammar. SQLite validates
+        // the reconstructed DDL; owning-column impacts are checked below.
+        const desired = table.fields.find((field) => !field.virtual && source[field.id] === owner);
+        const prior = old?.fields.find((field) => !field.virtual && field.id === owner);
+        const ownedBefore =
+          prior &&
+          (prior.attributes.Default !== undefined || prior.attributes.WebDefault !== undefined);
+        const unmanagedDefault =
+          !ownedBefore &&
+          (!desired ||
+            (desired.attributes.Default === undefined &&
+              desired.attributes.WebDefault === undefined));
+        keep =
+          unmanagedDefault ||
+          Boolean(
+            desired &&
+            prior &&
+            desired.id === owner &&
+            desired.type === prior.type &&
+            desired.size === prior.size &&
+            desired.scale === prior.scale &&
+            desired.attributes.Default === prior.attributes.Default &&
+            desired.attributes.WebDefault === prior.attributes.WebDefault &&
+            (!defaultMatches || defaultMatches(desired, expression)),
+          );
+        if (named && !keep)
+          throw new Error('名前付きDEFAULTを保持できません: ' + physical + '/' + named);
       } else throw new Error('未対応の列・テーブル制約です: ' + r.tokens[r.at]?.text);
       if (owner && keep) refs.push(owner);
       refs = [...new Set(refs)];

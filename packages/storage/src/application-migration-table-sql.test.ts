@@ -126,7 +126,9 @@ function fixture(
       .flatMap((column) =>
         column.generated
           ? [column.raw]
-          : column.clauses.filter((clause) => clause.keep).map((clause) => clause.raw),
+          : column.clauses
+              .filter((clause) => clause.keep && clause.kind !== 'DEFAULT')
+              .map((clause) => clause.raw),
       )
       .concat(
         layout.constraints
@@ -136,6 +138,149 @@ function fixture(
   };
   return { db, table, document, snapshot, inspect, apply, retainedSQL };
 }
+
+test('D7 unchanged modeled/extension DEFAULT atoms retain exact slices and actual insert behavior', () => {
+  const raw = " /* before default */ CONSTRAINT default_name DEFAULT (( /* literal */ 'seed' ))";
+  const extra = ", extension BLOB DEFAULT (X'00Ff80')";
+  const f = fixture('VALUE TEXT' + raw, extra);
+  try {
+    const before = f.retainedSQL();
+    f.table.fields[2]!.type = 'INTEGER';
+    f.table.fields[2]!.size = 10;
+    const snapshot = f.snapshot();
+    expect(f.inspect()[0]!.errors).toEqual([]);
+    expect(f.snapshot()).toEqual(snapshot);
+    f.apply();
+    expect(f.retainedSQL()).toEqual(before);
+    const sql = String(
+      f.db.prepare("SELECT sql FROM sqlite_master WHERE name='records'").get()!.sql,
+    );
+    expect(sql).toContain(raw);
+    expect(sql).toContain(extra.slice(1));
+    expect(f.inspect()[0]!.action).toBe('reuse');
+    expect(f.inspect()[0]!.destructive).toBe(false);
+    f.db.exec("INSERT INTO records(ID,OTHER) VALUES('new',8)");
+    expect(f.db.prepare("SELECT VALUE,extension FROM records WHERE ID='new'").get()).toEqual({
+      VALUE: 'seed',
+      extension: new Uint8Array([0, 255, 128]),
+    });
+  } finally {
+    f.db.close();
+  }
+});
+
+test.each(['rename', 'remove', 'retype'])(
+  'D7 unmanaged physical DEFAULT owning column %s refuses, rather than silently losing its SQL',
+  (change) => {
+    const f = fixture("VALUE TEXT DEFAULT '1'");
+    try {
+      if (change === 'rename') {
+        f.table.fields[1]!.id = 'NEXT';
+        f.table.fields[1]!.attributes.WebRenameFrom = 'VALUE';
+      } else if (change === 'remove') f.table.fields.splice(1, 1);
+      else {
+        f.table.fields[1]!.type = 'INTEGER';
+        f.table.fields[1]!.size = 10;
+      }
+      const before = f.snapshot();
+      expect(f.inspect()[0]!.errors.join()).toMatch(/DEFAULT records\/VALUE.*変更:/);
+      expect(() => f.apply()).toThrow(/DEFAULT records\/VALUE/);
+      expect(f.snapshot()).toEqual(before);
+    } finally {
+      f.db.close();
+    }
+  },
+);
+
+test.each([
+  ['(1+2)', 3],
+  ['abs(-2)', 2],
+  ['CAST(1 AS INTEGER)', 1],
+  ['CASE WHEN TRUE THEN 1 ELSE 0 END', 1],
+])(
+  'RV01 SQLite physical DEFAULT outside native grammar is kept unnormalized: %s',
+  (expression, expected) => {
+    const f = fixture('VALUE TEXT', ', extension INTEGER DEFAULT (' + expression + ')');
+    try {
+      f.table.fields[2]!.type = 'INTEGER';
+      f.table.fields[2]!.size = 10;
+      const before = f.snapshot();
+      expect(f.inspect()[0]!.errors).toEqual([]);
+      expect(f.snapshot()).toEqual(before);
+      f.apply();
+      expect(
+        String(f.db.prepare("SELECT sql FROM sqlite_master WHERE name='records'").get()!.sql),
+      ).toContain('extension INTEGER DEFAULT (' + expression + ')');
+      f.db.exec("INSERT INTO records(ID,OTHER) VALUES('new',8)");
+      expect(f.db.prepare("SELECT extension FROM records WHERE ID='new'").get()!.extension).toBe(
+        expected,
+      );
+    } finally {
+      f.db.close();
+    }
+  },
+);
+
+test('RV01 untouched datetime and custom-function defaults retain SQL and behavior without evaluating while planning/copying', () => {
+  const f = fixture('VALUE TEXT', ", stamp TEXT /* exact */ DEFAULT (datetime('now'))");
+  try {
+    let calls = 0;
+    f.db.function('probe_default', () => {
+      calls++;
+      return 'fresh';
+    });
+    // SQLite cannot ADD a nonconstant default to a populated table. The test
+    // creates it externally while empty, then puts the original row back.
+    f.db.exec(
+      'DELETE FROM records; ALTER TABLE records ADD COLUMN external TEXT DEFAULT (probe_default());' +
+        "INSERT INTO records(ID,VALUE,OTHER) VALUES('r','a','7')",
+    );
+    calls = 0;
+    const raw = "stamp TEXT /* exact */ DEFAULT (datetime('now'))";
+    const before = f.snapshot();
+    f.table.fields[2]!.type = 'INTEGER';
+    f.table.fields[2]!.size = 10;
+    expect(f.inspect()[0]!.errors).toEqual([]);
+    expect(f.snapshot()).toEqual(before);
+    expect(calls).toBe(0);
+    f.apply();
+    expect(calls).toBe(0);
+    expect(
+      String(f.db.prepare("SELECT sql FROM sqlite_master WHERE name='records'").get()!.sql),
+    ).toContain(raw);
+    f.db.exec("INSERT INTO records(ID,OTHER) VALUES('new',8)");
+    expect(calls).toBe(1);
+    expect(f.db.prepare("SELECT stamp,external FROM records WHERE ID='new'").get()).toMatchObject({
+      stamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
+      external: 'fresh',
+    });
+  } finally {
+    f.db.close();
+  }
+});
+
+test.each(['rename', 'remove', 'retype'])(
+  'RV01 SQLite-only default owning column %s refuses before mutation',
+  (change) => {
+    const f = fixture("VALUE TEXT DEFAULT (datetime('now'))");
+    try {
+      if (change === 'rename') {
+        f.table.fields[1]!.id = 'NEXT';
+        f.table.fields[1]!.attributes.WebRenameFrom = 'VALUE';
+      } else if (change === 'remove') f.table.fields.splice(1, 1);
+      else {
+        f.table.fields[1]!.type = 'INTEGER';
+        f.table.fields[1]!.size = 10;
+      }
+      const before = f.snapshot();
+      expect(f.inspect()[0]!.errors.join()).toContain('DEFAULT records/VALUE');
+      expect(() => f.apply()).toThrow(/DEFAULT records\/VALUE/);
+      expect(f.snapshot()).toEqual(before);
+    } finally {
+      f.db.close();
+    }
+  },
+);
 
 for (const [kind, column, extra, name] of clauses) {
   test(`D7 retain ${kind} across unrelated-column type rebuild: exact sqlite_schema slices and behavior`, () => {
@@ -425,8 +570,9 @@ test('D7 interleaved generated columns retain physical order and positional SELE
         .map((column) => column.name);
     const before = order();
     const original = f.retainedSQL();
-    f.table.fields[2]!.type = 'INTEGER';
-    f.table.fields[2]!.size = 10;
+    // A type change is now a named refusal for SELECT-star dependencies. A
+    // required-column rebuild still exercises the physical-order invariant.
+    f.table.fields[2]!.nullable = false;
     expect(f.inspect()[0]!.errors).toEqual([]);
     f.apply();
     expect(order()).toEqual(before);
@@ -436,7 +582,7 @@ test('D7 interleaved generated columns retain physical order and positional SELE
       { ID: 'r', derived: 'after!', VALUE: 'after', OTHER: '7' },
     ]);
     expect(f.db.prepare('SELECT derived,VALUE,OTHER FROM positional').all()).toEqual([
-      { derived: 'after!', VALUE: 'after', OTHER: 7 },
+      { derived: 'after!', VALUE: 'after', OTHER: '7' },
     ]);
   } finally {
     f.db.close();

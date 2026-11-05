@@ -3,8 +3,10 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
   nativeBinaryType,
-  parseCreateTable,
-  sqlTokens,
+  javaDoubleString,
+  parseSqlDefault,
+  validateSqlDefaultArguments,
+  type SqlDefault,
   type ModelDocument,
   type ModelTable,
   type ModelField,
@@ -29,6 +31,7 @@ import { validateStoredReferenceGraph, normalizeFieldValue } from './application
 import { validateSubDbSchema, subDbTableBindingName } from './subdb';
 
 const q = (name: string) => '"' + name.replaceAll('"', '""') + '"';
+const foldName = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const encode = (_key: string, value: unknown) =>
   typeof value === 'bigint' ? { integer: String(value) } : value;
@@ -299,43 +302,231 @@ function existingValue(field: ModelField, value: SQLOutputValue | undefined): st
     );
   return wire(value);
 }
+function nativeTemporal(type: string, input: string): string {
+  const text = input.replace(/ +$/, '');
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = (value: string): string => {
+    let parts = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T-].*)?$/.exec(value)?.slice(1, 4);
+    if (!parts) {
+      const usa = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+      const eur = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(value);
+      if (usa) parts = [usa[3]!, usa[1]!, usa[2]!];
+      if (eur) parts = [eur[3]!, eur[2]!, eur[1]!];
+    }
+    if (!parts)
+      throw new StorageError(
+        'E18/S03: DB localeに依存する日時定数には共通のnative日時adapterが必要です: ' + value,
+        422,
+      );
+    if (/^\d{4}-\d{1,2}-\d{1,2}[ T-]/.test(value)) nativeTemporal('TIMESTAMP', value);
+    const [y, m, d] = parts.map(Number);
+    const check = new Date(0);
+    check.setUTCFullYear(y!, m! - 1, d!);
+    check.setUTCHours(0, 0, 0, 0);
+    if (
+      y! < 1 ||
+      y! > 9999 ||
+      check.getUTCFullYear() !== y ||
+      check.getUTCMonth() + 1 !== m ||
+      check.getUTCDate() !== d
+    )
+      throw new StorageError('日時定数の範囲が不正です: ' + value, 422);
+    return String(y).padStart(4, '0') + '-' + pad(m!) + '-' + pad(d!);
+  };
+  const time = (value: string): string => {
+    const fromTimestamp = /^\d{4}-\d{1,2}-\d{1,2}[ T-]/.test(value);
+    if (fromTimestamp) {
+      nativeTemporal('TIMESTAMP', value);
+      value = value
+        .replace(/^\d{4}-\d{1,2}-\d{1,2}[ T-]/, '')
+        .replace(/^(\d{1,2}[:.]\d{1,2}[:.]\d{1,2})(?:\.\d{1,9})?$/, '$1');
+    }
+    const am = /^(\d{1,2})(?::(\d{2}))? (AM|PM)$/.exec(value);
+    const regular = /^(\d{1,2})([:.])(\d{2})(?:\2(\d{2}))?$/.exec(value);
+    let h: number, m: number, s: number;
+    if (am) {
+      h = Number(am[1]);
+      m = Number(am[2] ?? 0);
+      s = 0;
+      if (h > 12) throw new StorageError('時刻の範囲が不正です: ' + value, 422);
+      if (am[3] === 'PM' && h < 12) h += 12;
+      if (am[3] === 'AM' && h === 12) h = m === 0 ? 24 : 0;
+    } else if (regular) {
+      h = Number(regular[1]);
+      m = Number(regular[3]);
+      s = Number(regular[4] ?? 0);
+    } else
+      throw new StorageError(
+        'E18/S03: DB localeに依存する時刻には共通native日時adapterが必要です: ' + value,
+        422,
+      );
+    if (h === 24 && m === 0 && s === 0)
+      throw new StorageError(
+        'E18/S03: 原本の24:00:00には共通時間値adapterが必要です。00:00:00へ暗黙変換しません。',
+        422,
+      );
+    if (h > 23 || m > 59 || s > 59) throw new StorageError('時刻の範囲が不正です: ' + value, 422);
+    return pad(h) + ':' + pad(m) + ':' + pad(s);
+  };
+  if (type === 'DATE') return date(text);
+  if (type === 'TIME') return time(text);
+  const stamp =
+    /^(\d{4}-\d{1,2}-\d{1,2})[ T-](\d{1,2})[:.](\d{1,2})[:.](\d{1,2})(\.\d{1,9})?$/.exec(text);
+  if (!stamp) {
+    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return date(text) + ' 00:00:00';
+    throw new StorageError(
+      'E18/S03: DB localeに依存するtimestampには共通native日時adapterが必要です: ' + text,
+      422,
+    );
+  }
+  return (
+    date(stamp[1]!) +
+    ' ' +
+    time(stamp[2] + ':' + pad(Number(stamp[3])) + ':' + pad(Number(stamp[4]))) +
+    (stamp[5] ?? '')
+  );
+}
+/** Derby numeric operands expose values, not SQL lexemes. Keep decimal scale
+ * (BigDecimal.toPlainString), unlike the business-decimal canonical formatter;
+ * exponent literals are DOUBLE and use the shared Java string adapter. */
+function nativeNumericText(sql: string, kind: 'exact' | 'approximate'): string {
+  if (kind === 'approximate') {
+    const value = Number(sql);
+    if (!Number.isFinite(value) || (value === 0 && /[1-9]/.test(sql.split(/[eE]/)[0]!)))
+      throw new StorageError('日時constructorのDOUBLE引数が範囲外です。', 422);
+    return javaDoubleString(value);
+  }
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(sql)!;
+  const whole = (match[2] || '0').replace(/^0+(?=\d)/, '');
+  const fraction = match[3] ?? '';
+  const negative = match[1] === '-' && /[1-9]/.test(whole + fraction);
+  return (negative ? '-' : '') + whole + (fraction.length ? '.' + fraction : '');
+}
+function nativeDefault(node: SqlDefault): string {
+  validateSqlDefaultArguments(node);
+  return evaluateNativeDefault(node);
+}
+function evaluateNativeDefault(node: SqlDefault): string {
+  if (node.kind === 'current') return node.name;
+  if (node.kind === 'register')
+    throw new StorageError(
+      'S12/E18: DB利用者・schema・role registerのWeb公開時の意味が未定義です。利用者の値を推測しません: ' +
+        node.sql,
+      422,
+    );
+  if (node.kind === 'atom') return node.sql;
+  const numericArgs = node.args.map((arg) =>
+    arg.kind === 'atom' && arg.valueKind === 'number' ? arg : undefined,
+  );
+  const args = node.args.map(evaluateNativeDefault);
+  if (args.some((arg) => /^NULL$/i.test(arg))) return 'NULL';
+  if (args.some((arg) => arg.startsWith('CURRENT_'))) {
+    if (
+      (args.length === 1 && args[0] === 'CURRENT_' + node.type) ||
+      (args.length === 1 &&
+        args[0] === 'CURRENT_TIMESTAMP' &&
+        ['DATE', 'TIME'].includes(node.type)) ||
+      (node.type === 'TIMESTAMP' && args.join(',') === 'CURRENT_DATE,CURRENT_TIME')
+    )
+      return 'CURRENT_' + node.type;
+    throw new StorageError(
+      'E18: この動的日時constructorには共通clock/cast adapterが必要です: ' + node.sql,
+      422,
+    );
+  }
+  const decode = (arg: string) => {
+    const quoted = /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'((?:[^']|'')*)'$/i.exec(arg);
+    return quoted ? quoted[1]!.replaceAll("''", "'") : arg;
+  };
+  const numeric = numericArgs[0];
+  let value = numeric ? nativeNumericText(numeric.sql, numeric.numericKind) : decode(args[0]!);
+  if (node.type === 'DATE' && numeric) {
+    // DATE uses getInt(), not the seven-digit ordinal-string overload. Retain
+    // approximate kind even when Double.toString(1e0) has become "1.0".
+    const days =
+      numeric.numericKind === 'approximate'
+        ? BigInt(Math.trunc(Number(value)))
+        : BigInt(value.split('.')[0]!);
+    if (days < 1n || days > 3652059n)
+      throw new StorageError('DATE(number)の日数が範囲外です。', 422);
+    // Derby 10.12 SQLDate.computeDateFunction: 1970-01-01 plus n-1 days.
+    const dayDate = new Date(Date.UTC(1970, 0, 1) + (Number(days) - 1) * 86400000);
+    if (dayDate.getUTCFullYear() > 9999)
+      throw new StorageError('DATE(number)の年が範囲外です。', 422);
+    value = dayDate.toISOString().slice(0, 10);
+  } else if (node.type === 'DATE' && /^\d{7}$/.test(value)) {
+    const year = Number(value.slice(0, 4)),
+      day = Number(value.slice(4));
+    if (year < 1583)
+      throw new StorageError(
+        'E18/S03: 歴史的GregorianCalendarの日序にはnative日時adapterが必要です。',
+        422,
+      );
+    const dayDate = new Date(Date.UTC(year, 0, day));
+    if (day < 1 || day > 366 || dayDate.getUTCFullYear() !== year)
+      throw new StorageError('DATEの年内日序が範囲外です。', 422);
+    value = dayDate.toISOString().slice(0, 10);
+  } else if (node.type === 'TIMESTAMP' && args.length === 2)
+    value = nativeTemporal('DATE', value) + ' ' + nativeTemporal('TIME', decode(args[1]!));
+  else if (node.type === 'TIMESTAMP' && /^\d{14}$/.test(value)) {
+    value =
+      value.slice(0, 4) +
+      '-' +
+      value.slice(4, 6) +
+      '-' +
+      value.slice(6, 8) +
+      ' ' +
+      value.slice(8, 10) +
+      ':' +
+      value.slice(10, 12) +
+      ':' +
+      value.slice(12);
+  }
+  return node.type + ' ' + literal(nativeTemporal(node.type, value));
+}
 function defaultSQL(field: ModelField): string | undefined {
   if (field.attributes.WebDefault !== undefined)
     return literal(convert(field, field.attributes.WebDefault));
   let native = field.attributes.Default?.trim();
   if (!native) return undefined;
   try {
-    // E18 owns the finite SQL-default grammar. Parse without executing SQL, then
-    // require exactly that expression (not extra column/table clauses). Removing
-    // parenthesis tokens is safe only AFTER its real parser accepted the nesting.
-    const parsed = parseCreateTable('CREATE TABLE defaults (value VARCHAR DEFAULT ' + native + ')');
-    const canonical = parsed.table.fields[0]?.attributes.Default;
-    const atoms = (sql: string) =>
-      sqlTokens(sql)
-        .filter((token) => token !== '(' && token !== ')')
-        .map((token) => token.toUpperCase());
-    if (
-      parsed.table.fields.length !== 1 ||
-      parsed.table.keys.length ||
-      !canonical ||
-      json(atoms(native)) !== json(atoms(canonical))
-    )
-      throw new Error('既定値以外の構文です。');
-    native = canonical;
+    native = nativeDefault(parseSqlDefault(native));
   } catch (error) {
     throw new StorageError(
       field.id +
         ': SQLiteで安全に解釈できない既定値SQLです。' +
         '共有SQL adapter: ' +
-        (error instanceof Error ? error.message : String(error)),
+        (error instanceof Error ? error.message : String(error)) +
+        ' 変更: DEFAULT ' +
+        field.id +
+        ' → ' +
+        native,
       422,
     );
   }
   // Native Modeler Default is SQL, not a Web literal. Accept SQLite constants
   // only; never execute an opaque imported SQL fragment or another DB's syntax.
   if (/^(CURRENT_DATE|CURRENT_TIME|CURRENT_TIMESTAMP)$/i.test(native)) return native.toUpperCase();
+  const bytes = /^X'([0-9a-f]*)'$/i.exec(native);
+  if (bytes) {
+    if (!nativeBinaryType(field.type) && !field.type.endsWith('FOR BIT DATA'))
+      throw new StorageError(
+        field.id +
+          ': バイナリSQL既定値には共通バイナリ型adapterが必要です。変更: DEFAULT → ' +
+          native,
+        422,
+      );
+    // E18 validated the hex atom. Validate size/null semantics through exactly
+    // the same adapter as existing bytes; never reinterpret it as text/Base64.
+    convert(field, Buffer.from(bytes[1]!, 'hex').toString('base64'));
+    return native;
+  }
   const quoted = /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'((?:[^']|'')*)'$/i.exec(native);
-  if (quoted) return literal(convert(field, quoted[1]!.replaceAll("''", "'")));
+  if (quoted) {
+    let text = quoted[1]!.replaceAll("''", "'");
+    if (['DATE', 'TIME', 'TIMESTAMP'].includes(field.type)) text = nativeTemporal(field.type, text);
+    return literal(convert(field, text));
+  }
   if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(native)) {
     const number = native
       .replace(/^([+-]?)\./, (_match, sign: string) => sign + '0.')
@@ -348,6 +539,51 @@ function defaultSQL(field: ModelField): string | undefined {
     field.id + ': SQLiteで安全に解釈できない既定値SQLです。Web初期値を明示してください: ' + native,
     422,
   );
+}
+/** Compare physical DEFAULT behavior, not its value after the field adapter has
+ * already normalized it. Probe only the finite shared native grammar in an
+ * isolated SQLite connection: no project tables, functions, triggers or effects.
+ * Unmanaged defaults never call this helper. */
+function defaultMatches(field: ModelField, physicalSQL: string): boolean {
+  const desired = defaultSQL(field);
+  if (desired === undefined) return false;
+  let actual: SqlDefault;
+  try {
+    actual = parseSqlDefault(physicalSQL);
+    nativeDefault(actual); // reject SQLite-only dynamic/locale values such as DATE('now')
+  } catch {
+    return false;
+  }
+  const contextual = (node: SqlDefault): boolean =>
+    node.kind === 'current' ||
+    node.kind === 'register' ||
+    (node.kind === 'temporal' && node.args.some(contextual));
+  if (contextual(actual) || /^(CURRENT_DATE|CURRENT_TIME|CURRENT_TIMESTAMP)$/i.test(desired))
+    return actual.kind === 'current' && actual.name === desired.toUpperCase();
+  const probe = new SQLite(':memory:');
+  try {
+    const signature = (name: string, expression: string) => {
+      probe.exec(
+        'CREATE TABLE ' +
+          name +
+          '(value ' +
+          affinity(field.type) +
+          ' DEFAULT (' +
+          expression +
+          ')) STRICT',
+      );
+      probe.exec('INSERT INTO ' + name + ' DEFAULT VALUES');
+      const statement = probe.prepare('SELECT value,typeof(value) AS storage FROM ' + name);
+      statement.setReadBigInts(true);
+      const row = statement.get()!;
+      return json([row.storage, wire(row.value)]);
+    };
+    return signature('actual', physicalSQL) === signature('expected', desired);
+  } catch {
+    return false;
+  } finally {
+    probe.close();
+  }
 }
 function defaultValue(db: DatabaseSync, field: ModelField): string | null {
   const sql = defaultSQL(field);
@@ -551,7 +787,20 @@ function entries(
       }
       try {
         const desired = defaultSQL(field);
-        if (column && String(column.dflt_value ?? '') !== (desired ?? '')) {
+        // An unchanged definition does not claim ownership of externally added
+        // defaults or normalize their exact spelling on every later inspection.
+        // Explicit default/type/dimension edits still use the typed adapter.
+        const unchangedDefault =
+          prior &&
+          from === field.id &&
+          field.type === prior.type &&
+          field.size === prior.size &&
+          field.scale === prior.scale &&
+          field.attributes.Default === prior.attributes.Default &&
+          field.attributes.WebDefault === prior.attributes.WebDefault &&
+          (desired === undefined ||
+            (column?.dflt_value != null && defaultMatches(field, String(column.dflt_value))));
+        if (column && !unchangedDefault && String(column.dflt_value ?? '') !== (desired ?? '')) {
           change.differences.push('初期値変更: ' + field.id + ' → ' + (desired ?? 'なし'));
           rebuild = true;
           onlyAdditions = false;
@@ -705,7 +954,16 @@ function entries(
           change.errors.push(object + ': 安全な物理置換を確定できません。変更: ' + proposal);
         if (!change.errors.length) {
           try {
-            retained = retainTableSQL(db, physical, table, old, columns, source, affinity);
+            retained = retainTableSQL(
+              db,
+              physical,
+              table,
+              old,
+              columns,
+              source,
+              affinity,
+              defaultMatches,
+            );
             change.differences.push(
               ...retained.decisions.map((object) => '保持（句のSQLそのまま）: ' + object),
             );
@@ -763,8 +1021,8 @@ function entries(
     };
   });
 }
-function fieldSQL(table: ModelTable, field: ModelField, omitNull = false) {
-  const value = defaultSQL(field);
+function fieldSQL(table: ModelTable, field: ModelField, omitNull = false, omitDefault = false) {
+  const value = omitDefault ? undefined : defaultSQL(field);
   return (
     q(field.id) +
     ' ' +
@@ -787,6 +1045,7 @@ function build(db: DatabaseSync, entry: Entry, name: string) {
         table,
         field,
         clauses.some((clause) => clause.kind === 'NOT NULL' || clause.kind === 'NULL'),
+        clauses.some((clause) => clause.kind === 'DEFAULT'),
       ) + clauses.map((clause) => clause.raw).join('')
     );
   });
@@ -1063,7 +1322,7 @@ export function inspectMigration(
   db.exec('SAVEPOINT xtea_inspect');
   try {
     const all = entries(db, document, imported);
-    const objects = inspectObjects(db, all);
+    const objects = inspectObjects(db, document.id, all);
     const staged = stage(db, document.id, all);
     validateGraph(db, document, all, staged);
     const changes = all.map((entry) => entry.change);
@@ -1118,7 +1377,7 @@ export function executeMigration(
   imported: (id: string) => string,
 ) {
   const all = entries(db, document, imported);
-  const objects = inspectObjects(db, all);
+  const objects = inspectObjects(db, document.id, all);
   const staged = stage(db, document.id, all);
   validateGraph(db, document, all, staged);
   if (all.some((entry) => entry.change.errors.length))
@@ -1135,11 +1394,84 @@ function migrationObjectError(error: unknown, all: Entry[]) {
       .join('\n')
   );
 }
-function inspectObjects(db: DatabaseSync, all: Entry[]): MigrationObjects | undefined {
+function inspectObjects(
+  db: DatabaseSync,
+  document: string,
+  all: Entry[],
+): MigrationObjects | undefined {
   if (!all.some((entry) => entry.rebuild || entry.additive || entry.indexChange)) return;
   try {
-    const objects = migrationObjects(db);
+    const ignoredIndexes = new Set<string>();
     for (const entry of all) {
+      const owned = managedPrefixes(document, entry.physical, [
+        entry.table.id,
+        entry.old?.id ?? entry.table.id,
+      ]);
+      for (const index of db.prepare('PRAGMA index_list(' + q(entry.physical) + ')').all()) {
+        const name = String(index.name);
+        if (owned.some((prefix) => name.startsWith(prefix))) ignoredIndexes.add(name);
+      }
+    }
+    const objects = migrationObjects(db, ignoredIndexes);
+    for (const entry of all) {
+      if (entry.rebuild) {
+        const impacts = new Map<string, string>();
+        for (const column of entry.columns) {
+          const name = String(column.name);
+          const desired = entry.table.fields.find(
+            (field) => !field.virtual && entry.source[field.id] === name,
+          );
+          const prior = entry.old?.fields.find((field) => !field.virtual && field.id === name);
+          if (!desired && prior) impacts.set(foldName(name), '項目除去: ' + name);
+          else if (desired && desired.id !== name)
+            impacts.set(foldName(name), '項目改名: ' + name + ' → ' + desired.id);
+          else if (
+            desired &&
+            ((prior && prior.type !== desired.type) ||
+              String(column.type).toUpperCase() !== affinity(desired.type))
+          )
+            impacts.set(foldName(name), '型変更: ' + name + ' → ' + desired.type);
+        }
+        const affected = new Map(objects.objects.map((object) => [object.name, new Set<string>()]));
+        const views = new Map(
+          objects.objects
+            .filter((object) => object.type === 'view')
+            .map((object) => [foldName(object.name), object.name]),
+        );
+        let propagating = true;
+        while (propagating) {
+          propagating = false;
+          for (const object of objects.objects) {
+            const changes = affected.get(object.name)!;
+            for (const dependency of objects.dependencies.get(object.name) ?? []) {
+              const [schema, table, column] = JSON.parse(dependency) as string[];
+              if (schema !== 'main') continue;
+              const impact =
+                foldName(table ?? '') === foldName(entry.physical)
+                  ? impacts.get(foldName(column ?? ''))
+                  : undefined;
+              const parent = views.get(foldName(table ?? ''));
+              // SQLite attributes nested reads to view relations. Propagate the
+              // actual dependency graph, including renamed projected columns;
+              // do not assume an outer alias has the physical column's name.
+              for (const change of [
+                ...(impact ? [impact] : []),
+                ...(parent ? affected.get(parent)! : []),
+              ]) {
+                if (!changes.has(change)) {
+                  changes.add(change);
+                  propagating = true;
+                }
+              }
+            }
+          }
+        }
+        for (const object of objects.objects)
+          for (const impact of affected.get(object.name)!)
+            entry.change.errors.push(
+              object.type + ' ' + object.name + ': 参照列を保持できません。変更: ' + impact,
+            );
+      }
       const related = new Set([entry.physical]);
       let changed = true;
       while (changed) {

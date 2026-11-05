@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { newDocument, newField, newTable, type ModelTable } from '@xtea/model';
 import { inspectMigration, executeMigration } from './application-migration';
-import { unmanagedTableClauses } from './application-migration-objects';
+import { migrationObjects, unmanagedTableClauses } from './application-migration-objects';
 
 function fixture(extra = '', value = 'VALUE TEXT') {
   const db = new DatabaseSync(':memory:');
@@ -271,7 +271,7 @@ test('D7 compatible rebuild preserves exact index/trigger/view SQL, sparse rowid
 
 test.each(
   ['index', 'expression-index', 'view', 'nested-view', 'trigger', 'quoted-view'].flatMap((kind) =>
-    ['rename', 'remove'].map((change) => [kind, change]),
+    ['rename', 'remove', 'retype'].map((change) => [kind, change]),
   ),
 )('D7 %s/%s column dependency cannot disappear or turn into a string', (kind, change) => {
   const f = fixture();
@@ -296,7 +296,13 @@ test.each(
       .join('\n');
     expect(errors).toMatch(/dependent|upstream/);
     expect(errors).toContain('変更:');
-    expect(errors).toMatch(change === 'rename' ? /VALUE.*RENAMED/ : /項目除去.*VALUE/);
+    expect(errors).toMatch(
+      change === 'rename'
+        ? /VALUE.*RENAMED/
+        : change === 'retype'
+          ? /型変更.*VALUE/
+          : /項目除去.*VALUE/,
+    );
     expect(f.snapshot()).toEqual(before);
     expect(() => f.apply()).toThrow();
     expect(f.snapshot()).toEqual(before);
@@ -306,9 +312,12 @@ test.each(
   }
 });
 
-test('D7 compatible type conversion keeps expression index/view/trigger SQL and behavior without rewriting expressions', () => {
+test('D7 unrelated type rebuild keeps expression index/view/trigger SQL and behavior without rewriting expressions', () => {
   const f = fixture();
   try {
+    f.db.exec("ALTER TABLE records ADD COLUMN OTHER TEXT; UPDATE records SET OTHER='7'");
+    f.table.fields.push(newField('OTHER', 'Other'));
+    f.db.prepare('UPDATE xtea_table_bindings SET definition=?').run(JSON.stringify(f.table));
     f.db.exec(
       'CREATE INDEX expr ON records(length(VALUE)) WHERE VALUE IS NOT NULL;' +
         'CREATE VIEW derived AS SELECT ID,VALUE*2 AS doubled FROM records;' +
@@ -339,14 +348,130 @@ test('D7 compatible type conversion keeps expression index/view/trigger SQL and 
       }
     };
     const before = behavior();
-    changes.retype!(f.table);
+    f.table.fields[2]!.type = 'INTEGER';
+    f.table.fields[2]!.size = 10;
     expect(f.inspect()[0]!.errors).toEqual([]);
     f.apply();
     expect(sql()).toEqual(originalSQL);
     expect(behavior()).toEqual(before);
-    expect(f.db.prepare('SELECT rowid,VALUE FROM records').all()).toEqual([
-      { rowid: 31, VALUE: 1 },
+    expect(f.db.prepare('SELECT rowid,VALUE,OTHER FROM records').all()).toEqual([
+      { rowid: 31, VALUE: '1', OTHER: 7 },
     ]);
+  } finally {
+    f.db.close();
+  }
+});
+
+test.each([
+  ['partial predicate', 'CREATE INDEX dependent ON records(ID) WHERE CAST(VALUE AS INTEGER)>0'],
+  [
+    'index expression',
+    'CREATE INDEX dependent ON records(CASE WHEN VALUE IS NULL THEN 0 ELSE length(VALUE) END)',
+  ],
+  [
+    'trigger header',
+    'CREATE TRIGGER dependent AFTER UPDATE OF "value" ON records BEGIN SELECT 1; END',
+  ],
+  [
+    'trigger write',
+    "CREATE TABLE source(v TEXT); CREATE TRIGGER dependent AFTER INSERT ON source BEGIN UPDATE records SET VALUE='2'; END",
+  ],
+  [
+    'trigger insert/default',
+    "CREATE TABLE source(v TEXT); CREATE TRIGGER dependent AFTER INSERT ON source BEGIN INSERT INTO records(ID) VALUES('new'); END",
+  ],
+])('D7 %s is a resolved dependency even without a SELECT of that column', (_kind, sql) => {
+  const f = fixture();
+  try {
+    f.db.exec(sql);
+    changes.retype!(f.table);
+    const before = f.snapshot();
+    const errors = f.inspect()[0]!.errors.join();
+    expect(errors).toContain('dependent');
+    expect(errors).toContain('型変更: VALUE');
+    expect(f.snapshot()).toEqual(before);
+    expect(() => f.apply()).toThrow(/dependent/);
+    expect(f.snapshot()).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('nested view refusals follow resolved relations even when projected column aliases differ', () => {
+  const f = fixture();
+  try {
+    f.db.exec(
+      'CREATE VIEW upstream AS SELECT VALUE AS renamed FROM records; CREATE VIEW dependent AS SELECT renamed AS result FROM upstream; CREATE VIEW third AS SELECT result FROM dependent',
+    );
+    changes.retype!(f.table);
+    const before = f.snapshot();
+    const errors = f.inspect()[0]!.errors.join();
+    for (const name of ['upstream', 'dependent', 'third'])
+      expect(errors).toContain('view ' + name + ': 参照列を保持できません。変更: 型変更: VALUE');
+    expect(() => f.apply()).toThrow(/dependent/);
+    expect(f.snapshot()).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+});
+
+test.each(['keep', 'refuse'])(
+  'RV02 index multi-character operators/BLOB literals keep original source adjacency: %s',
+  (mode) => {
+    const f = fixture();
+    try {
+      f.db.exec(
+        "CREATE INDEX /* header */ dependent ON records((VALUE || '!')) WHERE VALUE != 'excluded' AND VALUE <= 'z' AND CAST(VALUE AS BLOB) >= X'00'",
+      );
+      const sql = String(
+        f.db.prepare("SELECT sql FROM sqlite_master WHERE name='dependent'").get()!.sql,
+      );
+      const behavior = () =>
+        f.db
+          .prepare(
+            "SELECT ID FROM records INDEXED BY dependent WHERE VALUE || '!'='1!' AND VALUE != 'excluded' AND VALUE <= 'z' AND CAST(VALUE AS BLOB) >= X'00'",
+          )
+          .all();
+      const previous = behavior();
+      const before = f.snapshot();
+      if (mode === 'keep') f.table.fields[0]!.attributes.WebDefault = 'next';
+      else changes.retype!(f.table);
+      const errors = f.inspect()[0]!.errors.join();
+      expect(f.snapshot()).toEqual(before);
+      if (mode === 'refuse') {
+        expect(errors).toContain('index dependent: 参照列を保持できません。変更: 型変更: VALUE');
+        expect(() => f.apply()).toThrow(/dependent/);
+        expect(f.snapshot()).toEqual(before);
+      } else {
+        expect(errors).toBe('');
+        f.apply();
+        expect(
+          f.db.prepare("SELECT sql FROM sqlite_master WHERE name='dependent'").get()!.sql,
+        ).toBe(sql);
+        expect(behavior()).toEqual(previous);
+      }
+    } finally {
+      f.db.close();
+    }
+  },
+);
+
+test('D7 index dependency compilation never invokes a function or mutates sqlite_master', () => {
+  const f = fixture();
+  try {
+    let calls = 0;
+    f.db.function('opaque', { deterministic: true }, (_value) => {
+      calls++;
+      return 1;
+    });
+    f.db.exec('CREATE INDEX dependent ON records(opaque(VALUE))');
+    calls = 0;
+    const before = f.snapshot();
+    expect([...migrationObjects(f.db).dependencies.get('dependent')!]).toContain(
+      JSON.stringify(['main', 'records', 'VALUE']),
+    );
+    expect(calls).toBe(0);
+    expect(f.snapshot()).toEqual(before);
   } finally {
     f.db.close();
   }

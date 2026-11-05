@@ -1,5 +1,6 @@
 import { constants, type DatabaseSync } from 'node:sqlite';
-import { sqlTokens } from '@xtea/model';
+import { randomUUID } from 'node:crypto';
+import { sqlTokens, sqlTokenSpans } from '@xtea/model';
 import { withSqlPolicy } from './connection-sql-policy';
 import { validateMigrationTriggers } from './application-migration-triggers';
 import { StorageError } from './errors';
@@ -9,6 +10,7 @@ type SchemaObject = { type: string; name: string; tbl_name: string; sql: string 
 export type MigrationObjects = {
   objects: SchemaObject[];
   dependencies: Map<string, Set<string>>;
+  ignoredIndexes: Set<string>;
 };
 
 /** One schema-wide FK inventory per plan, not a scan of every table for every
@@ -98,40 +100,103 @@ export function unmanagedTableClauses(
  * invokes the real SQLite parser/compiler but does not execute a view, trigger,
  * function, DML statement, or business rule. The observer composes with and
  * restores any credential/read boundary already installed on this connection. */
-export function migrationObjects(db: DatabaseSync): MigrationObjects {
-  const objects = db
-    .prepare(
-      "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE type IN ('view','trigger') ORDER BY type,name",
-    )
-    .all() as SchemaObject[];
+export function migrationObjects(
+  db: DatabaseSync,
+  ignoredIndexes = new Set<string>(),
+): MigrationObjects {
+  const objects = (
+    db
+      .prepare(
+        "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE type IN ('index','view','trigger') AND sql IS NOT NULL ORDER BY type,name",
+      )
+      .all() as SchemaObject[]
+  ).filter((object) => object.type !== 'index' || !ignoredIndexes.has(object.name));
   const dependencies = new Map(objects.map((object) => [object.name, new Set<string>()]));
+  const tableColumns = new Map<string, string[]>(
+    db
+      .prepare("SELECT name FROM sqlite_schema WHERE type='table'")
+      .all()
+      .map((row) => [
+        String(row.name),
+        db
+          .prepare('PRAGMA table_xinfo(' + q(String(row.name)) + ')')
+          .all()
+          .map((column) => String(column.name)),
+      ]),
+  );
+  let indexSource: string | undefined;
   if (dependencies.size !== objects.length) {
     const duplicate = objects.find((object, i) =>
       objects.slice(0, i).some((other) => other.name === object.name),
     )!;
     // SQLite's authorizer reports a source name, not its kind. Do not merge
-    // dependencies of a view and a trigger which share that name.
+    // dependencies of an index/view and a trigger which share that name.
     throw new StorageError(
       '管理外オブジェクト ' +
         duplicate.name +
-        ': 同名のビューとトリガーの列依存を区別できないため、構造変更を拒否しました。',
+        ': 同名の管理外オブジェクトの列依存を区別できないため、構造変更を拒否しました。',
       422,
     );
   }
   withSqlPolicy(
     db,
     (code, table, column, schema, source) => {
-      if (code === constants.SQLITE_READ && source && dependencies.has(source))
-        dependencies.get(source)!.add(JSON.stringify([schema, table, column]));
+      const owner = indexSource ?? source;
+      if (owner && dependencies.has(owner)) {
+        if (code === constants.SQLITE_READ || code === constants.SQLITE_UPDATE)
+          dependencies.get(owner)!.add(JSON.stringify([schema, table, column]));
+        // INSERT depends on every target value, including omitted-column defaults.
+        // The authorizer reports the target table, not individual insert columns.
+        if (code === constants.SQLITE_INSERT)
+          for (const name of tableColumns.get(table ?? '') ?? [])
+            dependencies.get(owner)!.add(JSON.stringify([schema, table, name]));
+      }
       return constants.SQLITE_OK;
     },
     () => {
-      for (const object of objects.filter((object) => object.type === 'view')) {
+      for (const object of objects.filter((object) => object.type !== 'trigger')) {
         try {
-          db.prepare('SELECT * FROM ' + q(object.name));
+          if (object.type === 'index') {
+            // Reuse the shared DDL lexer for the structural header only. SQLite
+            // compiles the original key expressions/WHERE; nothing is evaluated
+            // or created. A fresh name avoids the existing-index short circuit.
+            const spans = sqlTokenSpans(object.sql);
+            const tokens = spans.map((token) => token.text);
+            let at = 0;
+            const need = (word: string) => {
+              if (tokens[at++]?.toUpperCase() !== word) throw new Error(word + ' が必要です。');
+            };
+            need('CREATE');
+            if (tokens[at]?.toUpperCase() === 'UNIQUE') at++;
+            need('INDEX');
+            if (tokens[at]?.toUpperCase() === 'IF') {
+              need('IF');
+              need('NOT');
+              need('EXISTS');
+            }
+            if (!tokens[at] || tokens[at + 1]?.toUpperCase() !== 'ON')
+              throw new Error('索引ヘッダーを確定できません。');
+            const name = spans[at]!;
+            const renamed =
+              object.sql.slice(0, name.start) +
+              q('xtea_inspect_' + randomUUID().replaceAll('-', '')) +
+              object.sql.slice(name.end);
+            indexSource = object.name;
+            try {
+              db.prepare(renamed);
+            } finally {
+              indexSource = undefined;
+            }
+          } else {
+            const view = db.prepare('SELECT * FROM ' + q(object.name));
+            tableColumns.set(
+              object.name,
+              view.columns().map((column) => column.name),
+            );
+          }
         } catch (error) {
           throw new StorageError(
-            'ビュー ' +
+            (object.type === 'view' ? 'ビュー ' : 'index ') +
               object.name +
               ': 依存を検証できません: ' +
               (error instanceof Error ? error.message : String(error)),
@@ -139,14 +204,17 @@ export function migrationObjects(db: DatabaseSync): MigrationObjects {
           );
         }
       }
-      validateMigrationTriggers(db);
+      validateMigrationTriggers(db, (name, table, fields) => {
+        for (const field of fields)
+          dependencies.get(name)?.add(JSON.stringify(['main', table, field]));
+      });
     },
   );
-  return { objects, dependencies };
+  return { objects, dependencies, ignoredIndexes };
 }
 
 export function validateMigrationObjects(db: DatabaseSync, before: MigrationObjects) {
-  const after = migrationObjects(db);
+  const after = migrationObjects(db, before.ignoredIndexes);
   for (const object of before.objects) {
     const current = after.objects.find(
       (item) => item.type === object.type && item.name === object.name,

@@ -46,7 +46,10 @@ function header(sql: string) {
  * effects. Includes triggers on other tables/views which refer to a changed table.
  * OLD/NEW columns, SELECT *, INSERT arity and SQL dependencies are SQLite's job.
  * Opaque functions or unsupported dependencies fail closed before publication. */
-export function validateMigrationTriggers(db: DatabaseSync) {
+export function validateMigrationTriggers(
+  db: DatabaseSync,
+  onHeader?: (name: string, table: string, fields: string[]) => void,
+) {
   const prepared = new Set<string>();
   for (const trigger of db
     .prepare("SELECT name,tbl_name,sql FROM sqlite_schema WHERE type='trigger'")
@@ -63,6 +66,7 @@ export function validateMigrationTriggers(db: DatabaseSync) {
       const names = new Set([...columns.map((column) => fold(String(column.name))), ...rowids]);
       for (const field of of)
         if (!names.has(fold(field))) throw new Error('UPDATE OF の項目がありません: ' + field);
+      onHeader?.(String(trigger.name), table, of);
       const key = table + '\0' + event;
       if (prepared.has(key)) continue;
       const writable = columns

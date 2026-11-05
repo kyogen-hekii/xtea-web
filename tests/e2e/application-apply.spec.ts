@@ -580,7 +580,7 @@ test('D7 inspection names retained index/trigger/views and refused CHECK before 
   db.exec(
     'CREATE INDEX external_index ON ' +
       q(physical) +
-      '(NOTE COLLATE NOCASE);' +
+      '(length(NOTE)) WHERE NOTE IS NOT NULL;' +
       'CREATE VIEW external_view AS SELECT DAY,SEQ,NOTE FROM ' +
       q(physical) +
       ';' +
@@ -629,6 +629,15 @@ test('D7 inspection names retained index/trigger/views and refused CHECK before 
     expect(db.prepare('SELECT * FROM nested_view').all()).toEqual(
       rows.map(({ DAY, SEQ, NOTE }) => ({ DAY, SEQ, NOTE })),
     );
+    expect(
+      db
+        .prepare(
+          'SELECT DAY FROM ' +
+            q(physical) +
+            ' INDEXED BY external_index WHERE length(NOTE)=6 AND NOTE IS NOT NULL',
+        )
+        .all(),
+    ).toEqual(rows.map(({ DAY }) => ({ DAY })));
     db.prepare('UPDATE ' + q(physical) + ' SET NOTE=?').run('after');
     expect(db.prepare('SELECT * FROM external_audit').all()).toEqual([{ v: 'after' }]);
     db.exec(
@@ -650,6 +659,13 @@ test('D7 inspection names retained index/trigger/views and refused CHECK before 
   await expect(dialog(page)).toContainText('参照列・所有列を保持できません');
   await expect(dialog(page)).toContainText('変更:');
   await expect(dialog(page)).toContainText('型変更: NOTE');
+  for (const object of [
+    'index external_index',
+    'view external_view',
+    'view nested_view',
+    'trigger external_trigger',
+  ])
+    await expect(dialog(page)).toContainText(object + ': 参照列を保持できません');
   await expect(
     dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
   ).toBeDisabled();
@@ -696,7 +712,7 @@ test('dynamic reference inspection permits the non-enforced subset and visibly r
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
 });
 
-test('D7 applies an unrelated-column type rebuild with an unmanaged CHECK, preserving its SQL and enforcement', async ({
+test('D7 applies an unrelated-column type rebuild with unmanaged CHECK/default SQL, refusing a later change to its owning column', async ({
   page,
 }) => {
   const { project } = await (
@@ -714,6 +730,21 @@ test('D7 applies an unrelated-column type rebuild with an unmanaged CHECK, prese
       })
     ).ok(),
   ).toBe(true);
+  let db = database(project.id);
+  const physical = physicalTable(db, doc.id, 'DAYS');
+  const clause = "CONSTRAINT keep_extension CHECK(extension IN ('keep','also'))";
+  const defaultClause = "CREATED_AT TEXT /* preserve exactly */ DEFAULT (datetime('now'))";
+  db.exec(
+    'ALTER TABLE ' +
+      q(physical) +
+      ' ADD COLUMN extension TEXT ' +
+      clause +
+      '; ALTER TABLE ' +
+      q(physical) +
+      ' ADD COLUMN ' +
+      defaultClause,
+  );
+  db.close();
   expect(
     (
       await page.request.post(base + '/execute/DAYS_EDIT/records', {
@@ -721,22 +752,12 @@ test('D7 applies an unrelated-column type rebuild with an unmanaged CHECK, prese
       })
     ).ok(),
   ).toBe(true);
-  let db = database(project.id);
-  const physical = physicalTable(db, doc.id, 'DAYS');
-  const clause = "CONSTRAINT keep_extension CHECK(extension IN ('keep','also'))";
-  db.exec(
-    'ALTER TABLE ' +
-      q(physical) +
-      ' ADD COLUMN extension TEXT ' +
-      clause +
-      '; UPDATE ' +
-      q(physical) +
-      " SET extension='keep'",
-  );
+  db = database(project.id);
+  db.exec('UPDATE ' + q(physical) + " SET extension='keep'");
   const originalSQL = String(
     db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(physical)!.sql,
   );
-  const rows = db.prepare('SELECT rowid,DAY,TITLE,extension FROM ' + q(physical)).all();
+  const rows = db.prepare('SELECT rowid,DAY,TITLE,extension,CREATED_AT FROM ' + q(physical)).all();
   const history = db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all();
   db.close();
   const title = doc.tables[1]!.fields.find((field) => field.id === 'TITLE')!;
@@ -759,13 +780,37 @@ test('D7 applies an unrelated-column type rebuild with an unmanaged CHECK, prese
     );
     expect(originalSQL).toContain(clause);
     expect(afterSQL).toContain(clause);
-    expect(db.prepare('SELECT rowid,DAY,TITLE,extension FROM ' + q(physical)).all()).toEqual(
-      rows.map((row) => ({ ...row, TITLE: 7 })),
-    );
+    expect(originalSQL).toContain(defaultClause);
+    expect(afterSQL).toContain(defaultClause);
+    expect(
+      db.prepare('SELECT rowid,DAY,TITLE,extension,CREATED_AT FROM ' + q(physical)).all(),
+    ).toEqual(rows.map((row) => ({ ...row, TITLE: 7 })));
     expect(db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all()).toEqual(history);
     expect(() => db.exec('UPDATE ' + q(physical) + " SET extension='bad'")).toThrow(/CHECK/);
     expect(db.prepare('SELECT extension FROM ' + q(physical)).get()!.extension).toBe('keep');
+    db.exec('INSERT INTO ' + q(physical) + "(DAY,TITLE,extension) VALUES('2028-01-02',8,'also')");
+    expect(
+      db.prepare('SELECT CREATED_AT FROM ' + q(physical) + " WHERE DAY='2028-01-02'").get()!
+        .CREATED_AT,
+    ).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   } finally {
     db.close();
   }
+  doc.tables[1]!.fields.push({
+    ...newField('CREATED_AT', 'Created at'),
+    type: 'INTEGER',
+    size: 10,
+  });
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('DEFAULT ' + physical + '/CREATED_AT');
+  await expect(dialog(page)).toContainText('型変更: CREATED_AT');
+  await expect(
+    dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
+  ).toBeDisabled();
+  const refused = snapshot(project.id);
+  await cancelInspection(page);
+  expect(snapshot(project.id)).toEqual(refused);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
 });

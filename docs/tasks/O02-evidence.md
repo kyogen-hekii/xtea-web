@@ -2,6 +2,226 @@
 
 Scope: `docs/tasks/O02.md`, criteria 1–5. Review1 corrections/dispositions: [O02-review1-evidence.md](O02-review1-evidence.md); remaining RV03/RV06 escalation: [O02-review2-evidence.md](O02-review2-evidence.md); integration E2E corrections: [O02-integration-evidence.md](O02-integration-evidence.md). This is a Web draft/apply contract, **not** an original-GUI comparison or a capability-ledger promotion. No application/sample-specific dispatch was added.
 
+## Batch 1105a round-3 follow-up — RV-O02-1105A-05
+
+The coordinator supplied round-3 review of `3cc6ab7b`, confirming RV04 fixed and identifying one P2: argument types other than numbers were erased by stringification or NULL folding. Checklist/impact was committed before code in `1c69895f`; implementation is `b51dec8a`. This is self-check evidence, not independent acceptance of the new revision.
+
+### Static types before evaluation
+
+The shared DEFAULT AST now records DATE/TIME/TIMESTAMP on typed literal atoms (both JDBC and standard typed spellings), in addition to declared constructor and current-value types. Original `.sql` and persisted Default text remain unchanged. The new shared `validateSqlDefaultArguments` recursively validates the whole tree and returns its static type. `nativeDefault` invokes that pass once before entering a separate evaluator; recursive evaluation cannot erase a type before an enclosing call checks it. The same wrapper is used in publication/default construction and owned-default signature comparison. Unmanaged SQL retention remains outside this parser/evaluator.
+
+| Constructor / position | Allowed static argument types |
+| --- | --- |
+| DATE(arg) | number, string, DATE, TIMESTAMP, contextual NULL |
+| TIME(arg) | string, TIME, TIMESTAMP, contextual NULL |
+| TIMESTAMP(arg) | string, TIMESTAMP, contextual NULL; previously approved RV04 numeric compatibility path retained |
+| TIMESTAMP(first,second), first | string, DATE, contextual NULL |
+| TIMESTAMP(first,second), second | string, TIME, contextual NULL |
+
+Source: Derby 10.12.1.1 TimeTypeCompiler.java:43–63; TimestampOperatorNode.java:76–102; UnaryDateTimestampOperatorNode.java:135–177. Typed NULL keeps its declared type: DATE(NULL) is DATE, not contextual NULL. Thus TIME(DATE(NULL)) refuses before folding, and a TIMESTAMP result cannot be used as the first DATE/string operand of the binary constructor—even if it contains a usable date or is itself NULL. Boolean and binary atoms are also rejected in every inappropriate slot. Current date/time/timestamp nodes receive the same static type as typed literals; DB registers remain static strings and retain the accepted S12/E18 value-context refusal during evaluation.
+
+**Source/profile note, not a silent policy reversal:** the matching UnaryDateTimestampOperatorNode binder also rejects numeric unary TIMESTAMP, whereas the value converter SQLTimestamp.computeTimestampFunction used for RV04 stringifies a numeric operand. The coordinator/review explicitly accepted numeric TIMESTAMP in RV04. This fix preserves that reviewed compatibility behavior and labels the exception rather than undoing it or claiming the stricter binder accepts it. All other matrix slots follow the binding restrictions. TIMESTAMP(CURRENT_DATE) is now correctly classified as a DATE-argument type error, not a pending clock adapter. The valid but unsupported dynamic composition TIMESTAMP(CURRENT_DATE,'12:30:45') remains an E18 clock-adapter case instead.
+
+The additional source was read, not executed, from `https://svn.apache.org/repos/asf/db/derby/code/tags/10.12.1.1/java/engine/org/apache/derby/impl/sql/compile/UnaryDateTimestampOperatorNode.java`; SHA-256 `3d0703abe9d17b378a3220baa11ee315c7e88f9478bec295fc30327f4b19bce5`. Existing TypeCompiler/TimestampOperator source pins remain below. No Java/source-cache modification or new dependency.
+
+### RV05 evidence and checks
+
+- One table-driven matrix has five constructor/argument positions × twenty representative argument forms = **100 cases**. It covers exact/approximate numbers, strings, booleans, bytes, bare NULL, typed-NULL constructors, standard/JDBC typed literals, current temporal nodes and DB registers. Four additional cases put an invalid nested call beneath an enclosing NULL, proving that validating just the parent's apparent result type is insufficient.
+- **Sixteen** real-storage regressions first publish a valid definition and seed an omitted-default row. Both reported examples and typed/current/NULL siblings then refuse inspection and apply by argument type, with exact sqlite_master inventory, bindings, rowid/all values/counter unchanged. They assert a type diagnostic, not a locale-adapter failure.
+- **Eight** positive storage cases show valid typed/untyped NULL combinations still publish and omitted INSERTs store `{V:null, storage:'null'}`. Existing RV04 number/string/scale/approximate regressions all remain passing. No assertions were removed to permit the previously invalid types.
+- Initial targeted units passed, but the first check caught a TypeScript narrowing issue in the JDBC temporal literal branch (`SqlTemporalType | undefined` after the parser's throwing guard). The guarded type is now asserted after that existing runtime validation. Final fresh check is clean apart from the two pre-existing warnings; no repeated blind retry or failed check is recorded as success.
+
+Final selection on code revision `b51dec8a` (11:07–11:09): **699 passed / 17 files**, zero failures/skips/retries. Each exact file below was a separate sequential `npx vitest run <file> --maxWorkers=2` invocation:
+
+| Exact file | Passed |
+| --- | ---: |
+| packages/model/src/sql-ddl.test.ts | 171 |
+| packages/model/src/sql-predicate.test.ts | 52 |
+| packages/model/src/definition-sql.test.ts | 3 |
+| packages/storage/src/application-migration-defaults.test.ts | 187 |
+| packages/storage/src/application-migration-table-sql.test.ts | 98 |
+| packages/storage/src/application-migration-objects.test.ts | 79 |
+| packages/storage/src/application-apply.test.ts | 17 |
+| packages/storage/src/application-apply-review.test.ts | 24 |
+| packages/storage/src/application-apply-review2.test.ts | 6 |
+| apps/server/src/application-apply.test.ts | 1 |
+| apps/server/src/application-apply-integration.test.ts | 3 |
+| packages/storage/src/sql-console.test.ts | 10 |
+| packages/storage/src/connection-sql-policy.test.ts | 16 |
+| packages/storage/src/dormant-attributes-boundary.test.ts | 3 |
+| packages/storage/src/application-controls-boundary.test.ts | 19 |
+| packages/storage/src/application-evaluator-boundaries.test.ts | 7 |
+| packages/storage/src/application-report-component-boundaries.test.ts | 3 |
+
+`npm run check` passed (0 errors; unchanged unused DatabaseSync and unsafe-finally warnings). `git diff --check` passed. No new production file triggers the whole 54-file boundary inventory. RV04's numeric formatter was unchanged, so its numeric-input suite was not repeated for this type-only fix; the numeric default consumers were repeated. No build, browser, gate, Java execution, delegation, ledger/dashboard/mise edit, push or history rewrite for RV05. Same four focused specs and the updated reason are at the top of O02.md; coordinator owns gate JSON and independent re-review.
+
+## Batch 1105a round-2 follow-up — RV-O02-1105A-04
+
+The coordinator supplied round-2 review of `8f396706`: RV01–03 are confirmed fixed; USER/schema/role refusal is accepted as continuing S12/E18 shared-contract engineering, not an external decision. New P2 RV04 concerns numeric value versus source spelling in TIMESTAMP arguments. Checklist/impact was committed first in `1c26dbfb`; implementation is `8ca156f7`. This record is worker self-check evidence, not independent acceptance of the new revision.
+
+### Source meaning and fix
+
+- `sqlgrammar.jj:513–548` parses exact numeric text to Integer, Long or BigDecimal; :11779–11850 parses exponent literals as DOUBLE. `SQLInteger.java:105–110` and `SQLLongint.java:122–127` stringify the numeric value without source leading zeroes/positive sign. `SQLDecimal.java:302–305` uses BigDecimal.toPlainString, retaining fractional scale. `SQLDouble.java:153–158` uses Double.toString. `SQLTimestamp.java:934–945` checks the length of **operand.getString()**, not the source token.
+- The single shared DEFAULT reader now retains atom value kind (number versus string/typed literal/etc.) and exact/approximate numeric kind while preserving `.sql` exactly. No new expression grammar or persisted-definition shape was introduced. nativeDefault uses that typed operand: exact integer/decimal text normalizes the whole-number value but preserves scale; approximate values reuse the existing unchanged `javaDoubleString` adapter (including its existing ADR 0006 limit). Business DECIMAL canonical formatting is deliberately NOT used for argument stringification because stripping `.00` changes the original timestamp overload.
+- `TIMESTAMP(020280229123045)` and `TIMESTAMP(+020280229123045)` store `2028-02-29 12:30:45` after an omitted INSERT. A scale-zero trailing decimal point behaves like BigDecimal's plain integer string. Quoted `'020280229123045'`/`'+20280229123045'` are not normalized and refuse. Exact `.0`/`.00` and approximate exponent forms are not silently turned into a valid 14-digit timestamp. The inverse case also matters: quoted `'09990101000000'` retains its year padding and stores year 0999, while the unquoted number loses that padding and refuses.
+- Sibling DATE audit (`SQLDate.java:876–929`): numeric operands still select getInt/day-offset semantics, preserving exact versus approximate truncation; seven-digit strings still select YYYYDDD. Regression `DATE(02028060)` stores `7522-08-22`, while `DATE('2028060')` stores `2028-02-29`—no digit-shape-based overload inference.
+- Sibling TIME audit found another actual instance of type erasure: `TIME(01.23)` previously reached the European clock-string parser. Original `TimeTypeCompiler.java:43–63` does not allow numeric→TIME conversion. It now visibly refuses, but `TIME('01.23')` still stores `01:23:00`. `TimestampOperatorNode.java:94–101` likewise rejects numeric operands in two-argument TIMESTAMP; tests include a NULL other operand so null propagation cannot bypass type validation. Nested DATE/TIME of valid numeric TIMESTAMP and DATE(number)+TIME(string) composition remain supported.
+- Refusal regressions first publish a valid default and seed a real omitted-default row; failed inspection/apply must preserve the entire sqlite_master inventory, binding definitions and original row/rowid/counter. Success regressions assert omitted INSERT value **and typeof='text'**, original Default metadata text, unchanged inspection schema, and non-destructive reinspection.
+
+Additional read-only upstream source pins, from the same Derby 10.12.1.1 release URL base documented below (downloaded to ignored scratch for audit, never loaded by tests):
+
+| Path below org/apache/derby/ | SHA-256 |
+| --- | --- |
+| iapi/types/SQLInteger.java | 6a1ce29bfe9c7c24a16c74b64d3acff28231f48cc68e79c1ed4a0fe112247c65 |
+| iapi/types/SQLLongint.java | a7a2902275df0e497b80157318f5df0d03cfb24d98fad22b9c512f7716729d27 |
+| iapi/types/SQLDecimal.java | 68cac5ce21b5dfe34e44cf184f93ac017ff15fddee3f2d045196a8fe44d3f256 |
+| iapi/types/SQLDouble.java | 3d448665518bd3bc52cfdf5baab2ded919747c7c77bc6a84903f23b6bfdf58b3 |
+| impl/sql/compile/TimeTypeCompiler.java | ff03d5dea267c2ca90a171d85374379373ce3e8042acdfd23d0c154d97d3e825 |
+| impl/sql/compile/TimestampOperatorNode.java | e7493d54a3b8446941592c7ac6ea5b109f8f4cf43756e020bbb0ca0d93a7a16b |
+
+### RV04 verification
+
+Final fresh selection (10:42–10:45): **704 passed / 18 files**, zero failures/skips/retries. Every row was a separate sequential `npx vitest run <file> --maxWorkers=2` invocation. Earlier 701-test selection preceded the final three source-backed inverse/date-overload test cases and is not substituted for this run.
+
+| Exact file | Passed |
+| --- | ---: |
+| packages/model/src/sql-ddl.test.ts | 67 |
+| packages/model/src/sql-predicate.test.ts | 52 |
+| packages/model/src/definition-sql.test.ts | 3 |
+| packages/model/src/java-numeric-input.test.ts | 133 |
+| packages/storage/src/application-migration-defaults.test.ts | 163 |
+| packages/storage/src/application-migration-table-sql.test.ts | 98 |
+| packages/storage/src/application-migration-objects.test.ts | 79 |
+| packages/storage/src/application-apply.test.ts | 17 |
+| packages/storage/src/application-apply-review.test.ts | 24 |
+| packages/storage/src/application-apply-review2.test.ts | 6 |
+| apps/server/src/application-apply.test.ts | 1 |
+| apps/server/src/application-apply-integration.test.ts | 3 |
+| packages/storage/src/sql-console.test.ts | 10 |
+| packages/storage/src/connection-sql-policy.test.ts | 16 |
+| packages/storage/src/dormant-attributes-boundary.test.ts | 3 |
+| packages/storage/src/application-controls-boundary.test.ts | 19 |
+| packages/storage/src/application-evaluator-boundaries.test.ts | 7 |
+| packages/storage/src/application-report-component-boundaries.test.ts | 3 |
+
+`npm run check` passed freshly (0 errors, the same two existing warnings: unused DatabaseSync in application-apply-review2.test.ts and unsafe finally in application-execution.ts). `git diff --check` passed. No production file/dependency was added, so no new-file distribution mapping or whole-boundary-inventory trigger. No build, browser, gate, Java execution, recursive delegation, ledger/dashboard/mise edit, push or history rewrite occurred for RV04. Same four focused specs remain necessary; the updated command is at the top of O02.md. Coordinator owns fresh focused JSON and independent re-review; no gate verdict is claimed here.
+
+## Batch 1105a round-1 follow-up — supersedes initial grammar/retention conclusions
+
+Independent review `01a1a7f7` of `b09ce477`: **CHANGES REQUIRED** for RV01 (unmanaged defaults were incorrectly grammar-gated), RV02 (token joining corrupted operators/BLOB adjacency), RV03 (typed normalization hid physical default drift). The checklist/impact follow-up was committed in `24200f64` before code. `b3d9c197` fixes the three patterns; the following native-default changes extend that checkpoint. This is implementation/self-check evidence, not the same reviewer's acceptance of these fixes.
+
+### Original backend/default audit
+
+The immutable original sources were only read. Modeler.java:10248–10249 appends the editable Default text verbatim, stored at 28618. Thus it can serialize invalid text too; valid-default scope is constrained by the actual backend, not by a nonexistent Modeler expression validator. Session.java:619–622 loads the configured JDBC URL/user/password and :697–702 connects them. XFUtility.java:171,657–660 selects Derby ClientDriver. Installer Skeleton/Skeleton.xeaf:2 uses `jdbc:derby://localhost/<CURRENT>\\db`; StartDatabase.bat:2–4 starts JavaDB/bin/startNetworkServer.bat. Its bundled JavaDB/lib/derby.jar MANIFEST.MF:5–6 is Derby 10.12.1.1. The root Files/derby.jar manifest is separately older 10.4.2.0; it is not used to infer the bundled server's DEFAULT grammar. This was archive/source reading only, **no Java or original GUI execution**.
+
+Read matching upstream release sources from `https://svn.apache.org/repos/asf/db/derby/code/tags/10.12.1.1/java/engine/org/apache/derby/` into ignored scratch (source-audit download, never used by tests). Paths and SHA-256:
+
+| Relative upstream path | SHA-256 |
+| --- | --- |
+| impl/sql/compile/sqlgrammar.jj | 778cfa53b555b6c2437e27b09849f717a9139df3b747fbce6e1e439cc600cc05 |
+| impl/sql/compile/ColumnDefinitionNode.java | ffa44b65c59f9ab8ebb7667e48db629eac9f5391f5ec926666bf0b18b547650b |
+| iapi/types/SQLDate.java | c0dfcabbe56f378570bb889302c532c403ab52c61127910c1123575df73ef657 |
+| iapi/types/SQLTime.java | aba7d823821d94bd55fe5d256b2778df893a455789ad83b2025f6cebca18dda7 |
+| iapi/types/SQLTimestamp.java | 93c3a284887b2332372e5711784b75998f8886c1c54973684bd6f90fe5507cd0 |
+| iapi/sql/compile/CompilerContext.java | 56b51b977468db3eedaf2e4ec8a55181fcdf1843efbe2ab8d37c38a9760f4eb7 |
+
+The complete finite form → citation → acceptance/owner table is in O02.md, “Original DEFAULT forms and dispositions”. `sqlgrammar.jj:11573–11737` admits NULL, literals, current datetime/registers and DATE/TIME/TIMESTAMP constructors; :11649–11668 explicitly rejects other root functions. Literal branches include numeric, quoted string, hex, JDBC datetime escapes and boolean. :7505–7570 permits expression arguments inside temporal constructors: do **not** confuse an unsupported constructor argument with generally valid root arithmetic. `ColumnDefinitionNode.java:592–629` and `CompilerContext.java:114–119` disallow column references, subqueries and unnamed bind parameters. Root arithmetic/CASE/general CAST/arbitrary functions/sequences are therefore correctly refused, **not remaining O02 work**. External JDBC dialects remain D2.
+
+`XFUtility.java:728–761` resolves filter-field VALUE/USER/SESSION defaults, not physical SQL DEFAULT. :902–970 builds row-operation literals and specially preserves CURRENT_TIMESTAMP for DATETIME; it does not map SQL USER/schema/role to a Web identity. The actual original SQL registers are DB-connection values. Options/recommendations and explicit **S12/E18** refusal are in O02.md, without a new m1-decisions entry. Known DB-locale/historic-calendar/24-hour value boundaries name **E18/S03**; expression/routine/dynamic-clock constructor argument boundaries name **E18**. No guessed locale, publication principal, 24→00 collapse, stored procedure or sequence call was introduced.
+
+### Changes and regression evidence
+
+- **RV01:** ownership is decided before applying native grammar restrictions. Stored unmanaged DEFAULT slices, including SQLite-only datetime('now'), arithmetic, CASE, CAST and functions, bypass native parsing and normalization. SQLite validates reconstructed table DDL. Tests keep exact text, copy all old values, perform future omitted INSERTs, and refuse owning-column rename/remove/retype. A project-local probe function proves planning and row copying never evaluate retained default functions (a later ordinary omitted INSERT still does). The formerly incorrect four refusal assertions were replaced with successful exact-retention/behavior assertions, not deleted.
+- **RV02:** shared `sqlTokenSpans` locates the index-name range. Dependency inspection replaces only that range and prepares every other byte as originally written. Regression includes `||`, `!=`, `<=`, `>=`, comments and X'00' literals, actual forced-index results after a safe rebuild, and a named type-change refusal before mutation. No expression-token joining or extra grammar remains.
+- **RV03:** a spelling difference in owned defaults is compared by actual SQLite INSERT results (value and typeof) in an isolated in-memory connection using the intended physical affinity. No project functions/tables/triggers/identity are available there. Only the finite validated context-free grammar can be probed; current values are handled symbolically, and SQLite-only dynamic expressions or unknown functions cannot be mistaken for constants. BOOLEAN TRUE/FALSE versus typed text, CHAR padding, exact DECIMAL text, REAL precision, native BLOB versus Base64 text, timestamp spelling, affinity-equivalent BIGINT/DOUBLE, DATE/TIME/TIMESTAMP and NULL all have omitted-INSERT/copy regressions. Entries and retained-clause decisions share this same comparison.
+- **Native defaults:** one `readDefault` grammar is shared by parseCreateTable and parseSqlDefault/parseSqlDefaultExpression. It adds the original's spaced current forms, JDBC datetime escapes, finite temporal constructors and context registers. The storage adapter transforms only that validated AST through common scalar/byte/temporal conversion; it never executes a native SQL fragment. Context-free constructors, explicit ISO/USA/European formats, source-backed DATE numeric/ordinal and TIMESTAMP 14-digit/composition, NULL and supported current casts are tested. Registers and genuine missing temporal/context/argument semantics have visible named owners.
+- Browser apply extends the actual unrelated-column conversion case: externally added datetime('now') SQL and CHECK survive with exact text, old values/history and future default behavior; adding a definition change to that default's column then disables apply with the object/change reason. No UI/control/helper production changes.
+
+The first fresh browser run on `5eee746a` exposed missing transitive refusal diagnostics: SQLite attributes an outer view's reads to the underlying view relation, so the upstream object was correctly refused but the outer view had no own error. This was triaged before rerun. Inspection now propagates impacts over the actual resolved view graph, including renamed projected columns; a three-level alias regression proves the pattern. The browser assertions were retained, not weakened. That initial run was 5 passed / 1 failed / 2 not run, not a pass.
+
+### Final follow-up verification
+
+On final code revision `3a3d185e` (04:53–04:58), **629 tests passed / 24 files**, zero skips/retries. Every file was run separately and sequentially as `npx vitest run <file> --maxWorkers=2`. This is the same exact 24-path inventory listed in the initial-batch verification table below, with updated counts: table-sql **98**, defaults **132**, objects **79**, model sql-ddl **59**; all other listed counts are unchanged. After correcting the historical ordinal fixture from invalid original `1500060` to valid-but-calendar-dependent `1500365`, the defaults file alone was freshly rerun, still **132 passed**; no production behavior changed.
+
+- `npm run check`: **pass**, 0 errors, only the two pre-existing warnings (unused DatabaseSync in application-apply-review2.test.ts; unsafe finally in application-execution.ts). The new startsWith warning from an intermediate self-check was fixed.
+- `npm run build`: **pass** freshly on `3a3d185e`, `current-build-local` / not distribution approval. Ignored log `.scratch/o02-rv-final-build.log`.
+- `$env:XTEA_E2E_PORT='4606'; npx playwright test tests/e2e/application-apply.spec.ts --workers=1 --max-failures=1 --retries=0 --forbid-only`: **8 passed**, fresh final browser run after that build. Same full spec also passed on `77e23155` after the transitive-view fix. No other browser spec was run by this worker under the coordinator's machine-load restriction.
+- `git diff --check`: pass. No new production file/dependency, ledger/dashboard/mise edit, push, history rewrite, Java execution or delegation. The six selected static/boundary/policy suites ran freshly as part of the 24-file selection; the new-file trigger for the whole 54-file boundary inventory does not apply.
+- No worker `npm run gate` or gate JSON is claimed. The updated four-spec focused command is in O02.md; coordinator owns that verdict, re-review by `01a1a7f7`, and integration full. D11 and D2 are unchanged. The explicit S12/E18 and E18/S03 context/value owners are documented dispositions, not invented milestone decisions or native GUI/Mac verification.
+
+Commits on top of b09ce477: `24200f64` checklist/source audit, `b3d9c197` RV01–03 fixes, `5eee746a` original-default adapter/inventory/browser coverage, `77e23155` transitive view aliases, `3a3d185e` exact versus approximate numeric DATE argument fidelity. The final record/fixture commit is supplied in the worker handoff.
+
+The earlier sections below describe **b09ce477 and predecessors**, not the corrected unmanaged-default policy or the current native-default inventory.
+
+## Batch 1105a — expression/default retention and dependency refusal
+
+Implementation/self-check evidence only. Checklist/impact committed first in `82397e3f`; ledger/dashboard untouched. No worker delegation, third-party dependency or production-file addition. Source reread: immutable `XeadModeler/Modeler.java:10221–10355` and installer `Files/help/Table.HTML:55–68` (Shift_JIS decoded into ignored scratch); D7(a) supplies the stronger Web keep-or-refuse policy, not native destructive DDL parity.
+
+### Exact case-7 inventory (not a claim that E14 is general SQLite SQL)
+
+| Expression-bearing physical object | Keep / refuse / parser authority |
+| --- | --- |
+| Column/table CHECK; STORED/VIRTUAL generated definitions | Existing SQLite prepare/authorizer resolves every owning/referenced column, including generated chains. Keep exact slices and constraint behavior for unrelated rebuilds. Drop/rename/retype of an owning/read column refuses by clause/change; unknown functions/relations/quoted identifiers fail closed. Existing broad SQLite expressions are not regressed to the narrower FixedWhere profile. |
+| Partial-index WHERE and index key expressions (function, CASE, CAST, collation, order) | Shared `sqlTokens` reads only the CREATE INDEX header; SQLite compiles all expression/predicate tokens under a fresh name, without creating an index or executing a function. Keep the byte-identical original sqlite_master SQL and actual forced-index query results on an unrelated type rebuild. Changed resolved columns now refuse before publication, not merely after trying to recreate the index. Managed PK/SK/XK indexes remain under the existing key adapter. |
+| Views, nested views and trigger bodies | SQLite compilation resolves reads; UPDATE writes, INSERT targets including omitted defaults, and UPDATE OF header columns now count too. Keep exact SQL/effects on unrelated rebuilds. Referenced drop/rename/retype refuses even where SQLite itself could still compile changed semantics. Header spelling is ASCII-case folded like SQLite, not Unicode-folded guesses. Unresolvable/ambiguous objects fail closed. |
+| Native/physical DEFAULT expressions | `parseSqlDefaultExpression` is a small shared wrapper around E18's existing parseCreateTable grammar, replacing O02's private wrapper and validating retained physical defaults as well. Fragment-local parenthesis balance prevents a closing parenthesis plus end-of-line comment from escaping the surrounding validation DDL; extra clauses/columns/statements remain refused. Validated unchanged atom clauses (including named clauses) keep their exact whitespace/comments/parentheses. Typed edits still regenerate through the value adapter. New X'hex' atoms preserve exact hex spelling and real BLOB behavior via the existing binary adapter. Reinspection is idempotent; externally changed/missing owned defaults are not mistaken for unchanged spelling. Unmodeled physical defaults are retained/refused as unmanaged clauses (including owning-column rename/remove/retype); deliberately removing a model-owned defaulted field still works and archives every old value. Dedicated regressions cover both ownership paths. |
+| Arithmetic/function/CAST/CASE/subquery/sequence defaults; richer native FixedWhere | Still explicit **unsupported**, not parsed/executed or silently rewritten. E14's actual `sql-predicate.ts` grammar is the finite runtime profile; `sql-predicate.test.ts` explicitly rejects arithmetic, functions, exponents and quoted physical identifiers. It cannot provide the broad expression capability assumed by the dispatch premise. E18 likewise rejects these default expressions. Tests prove complete pre-mutation schema/rows/bindings preservation on refusal for both modeled and unmanaged physical defaults. Further widening needs E14/E18's shared grammar/evaluation contract; no second O02 expression grammar or guessed numeric/function semantics was introduced. |
+
+`application-migration-objects.test.ts` covers ordinary/expression/partial indexes, views/nested views/quoted views and triggers across rename/remove/retype. Dedicated header/write/INSERT-default tests prevent read-only dependency capture from missing named changed columns. A function counter plus complete sqlite_master/row snapshot proves dependency discovery itself neither evaluates the function nor mutates schema/data. The successful unrelated-column INTEGER conversion compares original object SQL, view values, trigger audit and forced expression-index results before/after. `application-migration-table-sql.test.ts` retains the existing CHECK/generated/FK/UNIQUE/COLLATE matrix; new default cases compare exact original raw slices and actual omitted-column insert values, then reinspection must be reuse/non-destructive. Deliberately unsupported default expressions refuse with DEFAULT object, source expression and proposed change.
+
+The genuine late active-pointer failure in `application-apply.test.ts` now retains `length(TITLE)` partial-index SQL and a CASE view expression, in addition to CHECK, generated column, trigger and full backup/schema/rows/active/history assertions. It uses CHAR widening (same logical type) because changing a column's type while an unmanaged object names it is intentionally a refusal now; independent existing tests still cover actual type conversions and unrelated-column conversions. The positional SELECT-star case similarly uses a required-column rebuild and still verifies physical order and actual positional mirror values. These existing-consumer changes are policy adaptations, not deleted regression assertions.
+
+### Physical-type/common-adapter inventory
+
+| Raw model type(s) | Current O02 behavior / owner of remaining work |
+| --- | --- |
+| BYTEA, BINARY, VARBINARY, BLOB | Already supported by integrated S03 `application-physical-values.ts` / `nativeBinaryType`; no S03 production edit. New SQL X'hex' defaults use this same adapter, not text/Base64 reinterpretation. Tests cover 20 native/FOR BIT DATA → native carrier copies, preserving sparse rowids, NULL, empty and non-text bytes; invalid narrowing refuses. |
+| CHAR/VARCHAR/LONG VARCHAR FOR BIT DATA | Existing shared lossless scalar adapter; BLOB physical affinity and bytes retained. VARCHAR FOR BIT DATA is also exercised with the native migration/default matrix. |
+| CHAR/VARCHAR/LONG VARCHAR; SMALLINT/INTEGER/BIGINT; DECIMAL/NUMERIC; DATE/TIME/TIMESTAMP; BOOLEAN; DOUBLE/REAL; TIMETZ/TIMESTAMPTZ | Existing common typed storage/conversion adapters remain in use; no O02 alias implementations or weakening of validation. |
+| FLOAT, DOUBLE PRECISION, NUMBER | Raw strings still visibly refused. S03 owns common numeric/value semantics and E14/E18 own import/type normalization. CREATE TABLE's existing DOUBLE PRECISION → DOUBLE normalization is available; no raw-string alias is guessed by O02. |
+| TEXT, LONGVARCHAR, CLOB, NCLOB | Raw strings refused by the same field/type error. S03 owns common text/value normalization; E14/E18 own DDL canonicalization (TEXT → LONG VARCHAR already exists when imported through parseCreateTable). |
+| DATETIME | Raw string refused; S03 temporal value contract / E14/E18 canonical import. No presumed timezone or TIMESTAMP alias. |
+| JSON, XML, SQLXML, ARRAY, STRUCT, JAVA_OBJECT, OTHER | Raw strings refused; S03 common structured/opaque value/storage contract (and E14/E18 type import), not silent TEXT serialization. |
+
+All 15 named unsupported raw types are asserted in real planner/apply tests with unchanged sqlite_master state. Arbitrary other unknown type strings use the same generic explicit error. Definitions remain editable; this inventory does not claim their missing value adapters are implemented. D11 enforced dynamic references and D2 external connection/DDL are unchanged blockers.
+
+### Worker verification (coordinator gate still required)
+
+The load window prohibited build/check/browser/gate before 04:25. Every Vitest invocation used **one file and --maxWorkers=1**, sequentially; no capacity/timing measurement, check, build, browser or gate was run. Formatting only targeted the changed TS/spec files. The coordinator's focused scope adds `sql-console.spec.ts` because `parseCreateTable` also reaches SQLTools → addTableFromSQL, plus existing model/sql-console unit consumers. No new labels/controls or browser helper was added.
+
+Final fresh selection on code revision `e6aefb68` (03:59–04:05): **550 passed / 24 files**, no skips/retries. Each row below was a separate `npx vitest run <file> --maxWorkers=1` invocation, in the listed order; the PowerShell loop stopped on any nonzero exit. Earlier runs (including 544 tests on `971bda9f`) are not substituted for this final selection.
+
+| File (relative to repository root) | Passed |
+| --- | ---: |
+| packages/storage/src/application-migration-table-sql.test.ts | 94 |
+| packages/storage/src/application-migration-defaults.test.ts | 77 |
+| packages/storage/src/application-migration-objects.test.ts | 76 |
+| packages/model/src/sql-ddl.test.ts | 42 |
+| packages/model/src/sql-predicate.test.ts | 52 |
+| packages/model/src/definition-sql.test.ts | 3 |
+| packages/storage/src/sql-console.test.ts | 10 |
+| packages/storage/src/application-apply.test.ts | 17 |
+| packages/storage/src/application-apply-review.test.ts | 24 |
+| packages/storage/src/application-apply-review2.test.ts | 6 |
+| apps/server/src/application-apply.test.ts | 1 |
+| apps/server/src/application-apply-integration.test.ts | 3 |
+| packages/storage/src/application-dynamic-reference-validation.test.ts | 36 |
+| packages/storage/src/application-fixed-where.test.ts | 8 |
+| packages/storage/src/application-reference-report.test.ts | 16 |
+| packages/storage/src/application-native-binary-review.test.ts | 10 |
+| packages/storage/src/application-dormant-metadata.test.ts | 6 |
+| packages/storage/src/subdb.test.ts | 12 |
+| packages/storage/src/data-native-binary-boundaries.test.ts | 9 |
+| packages/storage/src/dormant-attributes-boundary.test.ts | 3 |
+| packages/storage/src/application-controls-boundary.test.ts | 19 |
+| packages/storage/src/application-report-component-boundaries.test.ts | 3 |
+| packages/storage/src/application-evaluator-boundaries.test.ts | 7 |
+| packages/storage/src/connection-sql-policy.test.ts | 16 |
+
+`git diff --check` passed. Targeted formatting: `npx vp fmt` with the eleven changed TS/spec paths only. All 54 repo-wide boundary-containing test files were inventoried; six relevant boundary/policy suites above ran freshly. No production file was added, so the task's new-production-file trigger for running the whole 54-file set did not apply. Type/lint/build and the four selected browser specs have **not** run in this worker; coordinator focused gate/review/integration full remain required, with no verdict JSON claimed here.
+
+Initial diagnostics were a zero-arity test-only function registered then called with one argument (fixed to a one-argument callback), and old retained-clause/positional test assumptions: the test inspector now excludes DEFAULT from the older unrelated-clause comparison while new cases explicitly compare DEFAULT raw text, and referenced-type preservation expectations became the requested named refusals with compatible required/default rebuilds retained. No retry, skipped case or failed run is presented as a pass.
+
 ## RV-O02-1104A-01 — conflict-safe copy fix after independent round 1
 
 The coordinator supplied the independent review of `d48717f5`: CHANGES REQUIRED for one P1. It confirmed the dynamic-reference refusal/no-evaluation/default handling; case 7 remains an **engineering dependency on E14**, not a new product decision. This fix is implementation/self-check evidence, not independent acceptance of the new revision.
