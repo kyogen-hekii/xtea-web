@@ -2041,10 +2041,10 @@
       "id": "R17",
       "area": "実行画面・呼出",
       "title": "XF300の見出し・複数明細表示",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P06",
       "acceptance": "親キーで複数明細を検索しタブ毎の条件を保持する",
-      "remaining": "条件6: missing-key入力はD12(c)（2026-11-04決定、ADR 0007）により、整数・小数を区別しない規則（数値の0は未入力、文字列\"0\"は入力済み）で実装する（open、選定可）。native numeric boxing（Integer/Double）の再現は仕様差として行わない（docs/adr/0007-web-numbers-without-java-boxing.md）。整数配列の-0はD4(a)（2026-10-28決定、docs/milestones/m1-decisions.md）で-0のまま。条件1–5の読取継続・通常起動統合は実装済み (docs/review/reports/R17-be99dd95.md)。全原版GUI/Mac比較は未検証。",
+      "remaining": "条件1–6は実装済み。条件6（1105a）: D12(c)・ADR 0007により、数値の0（0.0・-0を含む）と空の文字・日付キーを未入力、文字列\"0\"を入力済みとして、メニュー・一覧・親・子・再読取の全経路で同じ判定を行う。未入力時のキー入力・取消・再試行と、呼出元Mapを子の再束縛で上書きしないことを含む（docs/review/reports/R17-fd2301df.md）。整数配列の-0はD4(a)で-0のまま。全原版GUI/Mac比較は未検証。",
       "sources": ["driver/help/Function300.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
@@ -2055,7 +2055,9 @@
         "docs/inventory/r17-tabs-verification.json",
         "tests/e2e/header-read-count.spec.ts",
         "packages/storage/src/application-header-read-count.test.ts",
-        "docs/review/reports/R17-be99dd95.md"
+        "docs/review/reports/R17-be99dd95.md",
+        "packages/storage/src/application-header-key-input.ts",
+        "docs/review/reports/R17-fd2301df.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2066,7 +2068,9 @@
           "packages/storage/src/header-detail.test.ts",
           "tests/e2e/header-detail.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
-          "tests/e2e/header-execution.spec.ts"
+          "tests/e2e/header-execution.spec.ts",
+          "packages/storage/src/application-header-key-input.test.ts",
+          "tests/e2e/header-key-input.spec.ts"
         ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 2026-09-20: HeaderInvocationとHeaderDialogで見出し・タブ・検索・ページを保持。見出し/明細のRuleStepsを非同期駆動し、読取入力待ちとoldValueを試験した。2026-09-22: 20タブ/共通呼出内のタブ別時点は377d676を独立2回で確認、M08を含む統合候補で全308単体/37file・全Edge50件成功。原版55件は注入list/clear入口・限定Swing通知の比較で、execute/SQL/GUI本体の同一証明ではない。旧54と歴史24両側全値は統括別比較で保持。a522の通信ECONNRESET原因未確定。InitialReadCount、キー入力/U17、通常起動の全統合と全原版照合は残る。"
       },
@@ -2190,10 +2194,10 @@
       "id": "R22",
       "area": "実行画面・呼出",
       "title": "XF310の採番・集計・親削除",
-      "status": "implemented",
+      "status": "partial",
       "workPackage": "P07",
       "acceptance": "明細処理後の集計・行番号・削除順を再現する",
-      "remaining": "配布版GUI・Macでの採番、全AS、親削除、取消・失敗・競合の原版比較は未検証。実装受入と独立レビュー: docs/review/reports/R22-1c8c578c.md。",
+      "remaining": "XF310の見出しキー入力は、入力したキーを現在の（借りている可能性のある）Mapに書き込む。原版はダイアログのMapへ参照を付け替える（XF310.java:1191–1201）ので、呼出元Mapの内容が変わりうる。R17（1105a）の独立レビューで既存の欠陥と確認（docs/review/reports/R17-fd2301df.md）。open、選定可。配布版GUI・Macでの採番、全AS、親削除、取消・失敗・競合の原版比較は未検証。実装受入と独立レビュー: docs/review/reports/R22-1c8c578c.md。",
       "sources": ["driver/help/Function310.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
@@ -4012,7 +4016,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "有効版を固定し差分検査後にDBへ適用する",
-      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否（方針待ち: D11、docs/milestones/m1-decisions.md）。SQL defaultはE18の共通adapterで検査。より広い述語・default式は、E14の共通文法（1104aで統合）を使う工学作業として残る（open、選定可）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
+      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否（方針待ち: D11、docs/milestones/m1-decisions.md）。1105a: 再構築時、管理外のCHECK・生成列・部分索引の条件・索引式・ビュー・トリガー・DEFAULTは元の文面のまま保持し、それらが読む列の削除・改名・型変更は変更前に対象と理由を示して拒否する。所有するdefaultは、原版のDerby文法が出せる形（NULL、型付きリテラル、JDBC日時リテラル、CURRENT DATE/TIME/TIMESTAMP、引数の型を検査したDATE/TIME/TIMESTAMP）を共通文法で受け付ける。原版が出せない計算式・CASE・副問い合わせは拒否で正しい（docs/review/reports/O02-94cb9550.md）。USER系のdefault（接続の利用者はWebの利用者ではない）はS12/E18、ロケール・暦や複雑な引数はE18/S03の共通adapter待ちで、理由を示して拒否（工学的な残件）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
       "sources": ["driver/help/MainMenu.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4025,7 +4029,8 @@
         "docs/review/reports/O02-0e4996f6.md",
         "packages/storage/src/application-migration-objects.ts",
         "packages/storage/src/application-migration-table-sql.ts",
-        "docs/review/reports/O02-23edbcd7.md"
+        "docs/review/reports/O02-23edbcd7.md",
+        "docs/review/reports/O02-94cb9550.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4146,7 +4151,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "全型の境界・文字・大量データを入出力して照合する",
-      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). Default-all lists (InitialReadCount=0) whose definitions run no script now read 100,000 rows in about 0.7 s over HTTP, within the unchanged 16 MiB guest heap (coordinator fix 2026-11-05, docs/review/reports/O07-436b0c81.md). Open (engineering, continuing in batch 1105a): default-all lists with shared and per-row scripts still take about 154 s (Web) / 205 s (imported) against 2 s; host/guest binding and state serialization dominate (docs/tasks/O07.md). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
+      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). Default-all lists (InitialReadCount=0) whose definitions run no script now read 100,000 rows in about 0.7 s over HTTP, within the unchanged 16 MiB guest heap (coordinator fix 2026-11-05, docs/review/reports/O07-436b0c81.md). Lists with shared and per-row scripts now take about 75 s (Web) / 116 s (imported) after compiled interpreter binding (batch 1105a, docs/review/reports/O07-9793511b.md), still far from 2 s. D13 (user decision 2026-11-05, docs/milestones/m1-decisions.md): default-all lists show a first page and read the rest on demand, with an explicit read-all; XF300 AS runs once when all rows are read. D13 is in progress in batch 1105a (open). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
       "sources": [
         "driver/help/System.HTML",
         "driver/help/Table.HTML",
@@ -4162,7 +4167,8 @@
         "tools/measure-capacity.ts",
         "docs/tasks/O07.md",
         "docs/review/reports/O07-6481e252.md",
-        "docs/review/reports/O07-436b0c81.md"
+        "docs/review/reports/O07-436b0c81.md",
+        "docs/review/reports/O07-9793511b.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4173,7 +4179,8 @@
           "packages/storage/src/application-binary-launch-budget.test.ts",
           "packages/storage/src/data-native-binary-boundaries.test.ts",
           "tests/e2e/native-binary-boundaries.spec.ts",
-          "packages/storage/src/application-list-plain.test.ts"
+          "packages/storage/src/application-list-plain.test.ts",
+          "packages/storage/src/application-interpreter-templates.test.ts"
         ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
