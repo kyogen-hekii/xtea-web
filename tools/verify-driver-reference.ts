@@ -2,15 +2,18 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 // Research only: no dependency on Java in the Web application or its ordinary tests.
-const [labArg, sourceArg, outputArg] = process.argv.slice(2);
+const [labArg, sourceArg, outputArg, ...options] = process.argv.slice(2);
+if (options.length > 1 || options.some((option) => option !== '--outcomes'))
+  throw new Error('Unknown reference probe option; only --outcomes is supported.');
+const outcomeProfile = options.includes('--outcomes');
 if (!labArg || !sourceArg || !outputArg)
   throw new Error(
-    'Usage: tsx tools/verify-driver-reference.ts <XTeaLab> <Driver source root> <output.json>',
+    'Usage: tsx tools/verify-driver-reference.ts <XTeaLab> <Driver source root> <output.json> [--outcomes]',
   );
 const lab = resolve(labArg),
   source = resolve(sourceArg),
@@ -47,6 +50,24 @@ function run(tool: string, args: string[]) {
 }
 const logs: { tool: string; warnings: string }[] = [];
 const harness = fileURLToPath(new URL('./reference-probe/DriverProbe.java', import.meta.url));
+const probeHash = hash(harness);
+const repository = resolve(dirname(harness), '..', '..');
+const revisionResult = spawnSync('git', ['rev-parse', 'HEAD'], {
+  cwd: repository,
+  encoding: 'utf8',
+});
+const revision = revisionResult.status === 0 ? revisionResult.stdout.trim() : null;
+const historicalProbe = revision
+  ? spawnSync('git', ['show', revision + ':tools/reference-probe/DriverProbe.java'], {
+      cwd: repository,
+      maxBuffer: 4 * 1024 * 1024,
+    })
+  : null;
+const probeRevision =
+  historicalProbe?.status === 0 &&
+  createHash('sha256').update(historicalProbe.stdout).digest('hex') === probeHash
+    ? revision
+    : null;
 const binaryClasses = join(work, 'binary-classes'),
   sourceClasses = join(work, 'source-classes');
 mkdirSync(binaryClasses);
@@ -72,6 +93,7 @@ function probe(classes: string[], name: string) {
     [...classes, dependencyPath].join(delimiter),
     'xeadDriver.DriverProbe',
     result,
+    ...(outcomeProfile ? ['--outcomes'] : []),
   ]);
   return JSON.parse(readFileSync(result, 'utf8')) as Record<string, unknown>;
 }
@@ -131,6 +153,7 @@ for (const name of jars)
 for (const name of sourceNames)
   if (hash(join(sourceDirectory, name)) !== sourceHashes[name])
     throw new Error('Original source changed: ' + name);
+if (hash(harness) !== probeHash) throw new Error('Probe source changed during capture.');
 writeFileSync(
   output,
   JSON.stringify(
@@ -142,7 +165,33 @@ writeFileSync(
         architecture: process.arch,
         java: readFileSync(join(lab, 'runtime', 'release'), 'utf8'),
       },
-      probeSha256: hash(harness),
+      probeSha256: probeHash,
+      o09Provenance: {
+        versions: { binary: binary.version, pinned: pinned.version },
+        probe: {
+          path: 'tools/reference-probe/DriverProbe.java',
+          revision: probeRevision,
+          sha256: probeHash,
+        },
+        injected: {
+          children:
+            'PromptSession.executeFunction supplies fixed child maps and selected DB effects; method-specific scope is retained in each result.',
+          database:
+            'Fresh temporary Derby; authored tables and rows; no original application DB opened.',
+          display:
+            'Swing constructors/login/native windows bypassed; real components with recording or no-op display adapters. Per-case scope describes further injection.',
+        },
+        exactCommand: JSON.stringify([
+          process.execPath,
+          ...process.execArgv,
+          ...process.argv.slice(1),
+        ]),
+        commandFormat: 'argv-json',
+        evidence: [
+          'tools/reference-probe/DriverProbe.java:23',
+          'tools/verify-driver-reference.ts:9',
+        ],
+      },
       jarHashes,
       sourceHashes,
       encodings,

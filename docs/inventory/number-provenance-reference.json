@@ -1200,5 +1200,34 @@
     "No original GUI or project was opened and no original file was written.",
     "Nashorn ECMA 5.1 behavior outside the enumerated cases is not promoted to a language-wide guarantee.",
     "The contract and architecture options are proposals, not an implementation or approval. R17 key input remains parked and U17 remains unresolved."
-  ]
+  ],
+  "o09Provenance": {
+    "versions": {
+      "engine": "1.8.0_504"
+    },
+    "probe": {
+      "path": "tools/reference-probe/NumberProvenanceProbe.java",
+      "revision": "d771c662dbf62a8dadd6608a3cf4f12c0719304c",
+      "sha256": "017a8e217cdf274ced4ec2f8d77367b7791ba036859f4ecd203d823e8b2c540b",
+      "snapshot": "tests/fixtures/reference-probe/017a8e217cdf274ced4ec2f8d77367b7791ba036859f4ecd203d823e8b2c540b.java"
+    },
+    "injected": {
+      "children": "The isolated probe executes Nashorn Object conversion, real Java HashMap operations and a temporary Derby DB. Its CallBoundary is a callFunction-equivalent forwarder, not the original Driver Session implementation.",
+      "database": "Fresh temporary Derby (recorded in evidenceLimits).",
+      "display": "unknown"
+    },
+    "exactCommand": null,
+    "commandStatus": "unknown: repository records a replay recipe, not the exact historical invocation",
+    "replayCommand": "node --import tsx tools/verify-number-provenance.ts \"<XTeaLab-with-runtime>\" \"<pinned-XeadDriver-root>\" \".scratch/o09/numbers.json\"",
+    "inputSnapshots": [
+      {
+        "path": "docs/inventory/xf300-key-boxing-blocker.json",
+        "snapshot": "tests/fixtures/reference-probe/70055531b670b9662b08160d6d4097aac2ce65b5ac9db1bc3081f0caeeed56db.capture",
+        "sha256": "70055531b670b9662b08160d6d4097aac2ce65b5ac9db1bc3081f0caeeed56db"
+      }
+    ],
+    "evidence": [
+      "tools/verify-number-provenance.ts:23"
+    ]
+  }
 }

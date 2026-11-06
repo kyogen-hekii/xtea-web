@@ -1072,6 +1072,61 @@ public final class DriverProbe {
     }
     return text.append('"').toString();
   }
+  /** Optional outcome profile. Actual Evaluator SQL/counter checks, never authored update SQL.
+   * Cancellation here is explicit transaction rollback, NOT a native window Cancel action. */
+  static List<Object> evaluatorOutcomes(Session session, Connection auto, Connection manual,
+      XFScriptable instance, Document document) throws Exception {
+    String name = "OUTCOME_ROWS";
+    try (Statement sql = auto.createStatement()) {
+      sql.execute("CREATE TABLE " + name + " (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60), UPDCOUNTER INT DEFAULT 0)");
+      sql.execute("INSERT INTO " + name + " VALUES ('A',3,'initial',0)");
+    }
+    Document authored = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(
+      new ByteArrayInputStream(table(name, "").getBytes(StandardCharsets.UTF_8)));
+    document.getDocumentElement().appendChild(document.importNode(authored.getDocumentElement(), true));
+    // getElementsByTagName is live, but rebind explicitly so both versions see the authored table.
+    set(session, "tableList", document.getElementsByTagName("Table"));
+    List<Object> output = new ArrayList<Object>();
+    for (String scenario : Arrays.asList("normal", "failure", "cancel", "conflict")) {
+      manual.rollback();
+      try (Statement sql = auto.createStatement()) {
+        sql.execute("UPDATE " + name + " SET LABEL='initial',UPDCOUNTER=0 WHERE ID='A'");
+      }
+      List<Map<String,Object>> before = rows(auto, "SELECT * FROM " + name + " ORDER BY ID");
+      XFTableEvaluator evaluator = new XFTableEvaluator(instance, name);
+      evaluator.addKeyValue("ID", "A");
+      if (!evaluator.next()) throw new IllegalStateException("Outcome fixture row missing");
+      List<Map<String,Object>> otherWriter = null;
+      if (scenario.equals("conflict")) {
+        // Release Derby read locks but retain the ORIGINAL Evaluator's loaded counter.
+        manual.commit();
+        try (Statement sql = auto.createStatement()) {
+          sql.execute("UPDATE " + name + " SET LABEL='other writer',UPDCOUNTER=UPDCOUNTER+1 WHERE ID='A'");
+        }
+        otherWriter = rows(auto, "SELECT * FROM " + name + " ORDER BY ID");
+      }
+      String value = "saved";
+      if (scenario.equals("failure")) {
+        StringBuilder tooLong = new StringBuilder();
+        for (int i=0; i<61; i++) tooLong.append('x');
+        value = tooLong.toString();
+      }
+      evaluator.setValueOf(name + "_LABEL", value);
+      trace.clear();
+      int count = evaluator.update(false);
+      List<String> events = new ArrayList<String>(trace);
+      List<Map<String,Object>> inside = rows(manual, "SELECT * FROM " + name + " ORDER BY ID");
+      String error = evaluator.getFieldOf(name + "_LABEL").getError();
+      if (scenario.equals("normal")) manual.commit();
+      manual.rollback();
+      output.add(map("case",scenario,
+        "scope","original XFTableEvaluator read/update/counter SQL; fresh authored Derby table; failure is field length validation; cancel is explicit transaction rollback, not GUI cancellation; conflict retains a stale evaluator across a second connection commit",
+        "before",before,"otherWriter",otherWriter,"count",count,"trace",events,"fieldError",error,
+        "inside",inside,"afterCallerRollback",rows(auto, "SELECT * FROM " + name + " ORDER BY ID")));
+    }
+    return output;
+  }
+
   public static void main(String[] args) throws Exception {
     Class.forName("org.apache.derby.jdbc.EmbeddedDriver");
     String url = "jdbc:derby:" + Files.createTempDirectory("xtea-driver-probe-").resolve("db").toString() + ";create=true";
@@ -1221,6 +1276,8 @@ public final class DriverProbe {
       output.put("xf100SingleSelectionExits",singleSelectionExits(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf100MultiRows",multiRows((Unsafe)unsafeField.get(null)));
       output.put("checkLists",checkLists(session,(Unsafe)unsafeField.get(null)));
+      if (args.length > 1 && args[1].equals("--outcomes"))
+        output.put("evaluatorOutcomes",evaluatorOutcomes(session,auto,manual,instance,document));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
     }

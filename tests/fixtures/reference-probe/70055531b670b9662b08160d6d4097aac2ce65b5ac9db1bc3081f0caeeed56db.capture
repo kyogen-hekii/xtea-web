@@ -1,0 +1,343 @@
+{
+  "format": "xtea-open-implementation-blocker-evidence",
+  "id": "U17",
+  "status": "unresolved-unapproved-not-reviewed",
+  "checkpoint": "21ab4a814ddf9ae19de90259f61b646809e784bd",
+  "base": "494a0866a40f28c5666ff310d81eed9defafe116",
+  "workerSession": "01a0c4f5-027a-77f6-a786-e9e1d6d7eb04",
+  "workerModel": "openai-codex/gpt-5.6-sol xhigh",
+  "sourceComparisonPath": "../xtea-web-r17-keys/.scratch/key-probe/driver-key-reference.json",
+  "sourceComparisonSha256": "d9333d852d838359298347c5b2f6582a91ba9d30b35c5d55d6adf555fa06acdf",
+  "probeSha256": "45a0e0b1b3d2e53a38ebbd6817df8b1bb687d1bd133cd6084713d67ed0c0b41c",
+  "driverJarHashes": {
+    "xteadrv.jar": "3b4c39c49dc4aa1c816570e80fb27e4c50bf99652f51e20a7cdc06f398d83754"
+  },
+  "sourceHashes": {
+    "Session.java": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d",
+    "XF300.java": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b",
+    "XFUtility.java": "4ace0c3b3e3a4e6ff8ad25c7d12fd8833c85dbd0da772c320b9686e2d03767b1"
+  },
+  "environment": {
+    "platform": "win32",
+    "architecture": "x64",
+    "java": "JAVA_VERSION=\"1.8.0_504\"\nOS_NAME=\"Windows\"\nOS_VERSION=\"5.2\"\nOS_ARCH=\"amd64\"\nSOURCE=\".:git:1358e1b273e2+\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nBUILD_SOURCE=\"git:e6ba7dec3d07654074559310376a3ae89da5f4ac\"\nBUILD_SOURCE_REPO=\"https://github.com/adoptium/temurin-build.git\"\nSOURCE_REPO=\"https://github.com/adoptium/jdk8u.git\"\nFULL_VERSION=\"1.8.0_504-b01\"\nSEMANTIC_VERSION=\"8.0.504+1\"\nBUILD_INFO=\"OS: Windows Server 2022 Version: 10.0\"\nJVM_VARIANT=\"Hotspot\"\nJVM_VERSION=\"25.504-b01\"\nIMAGE_TYPE=\"JDK\"\n"
+  },
+  "all10KeyCasesBinaryPinnedEqual": true,
+  "otherTopLevelKeysPreserved": [
+    "database",
+    "scope",
+    "version",
+    "numbering",
+    "numberEdges",
+    "autoNumber",
+    "evaluator",
+    "clear",
+    "fieldControls",
+    "evaluatorFieldControls",
+    "xf200Buttons",
+    "xf300Controls",
+    "xf300Actions",
+    "xf300RowActions",
+    "xf200Actions",
+    "xf200InsertActions",
+    "xf200Prompts",
+    "xf200RuleCalls",
+    "xf100ColumnValues",
+    "returnRouting",
+    "xf100NullReturns",
+    "xf100SingleSelectionExits",
+    "xf100MultiRows",
+    "checkLists"
+  ],
+  "countClarification": "24 other top-level keys (including metadata), not23 arrays. The worker prose count23 is not used as the actual count.",
+  "globalComparedBehaviorEqual": false,
+  "preexistingGlobalDifferences": [
+    "fieldControls.field.oldValue",
+    "fieldControls.field.valueList",
+    "fieldControls.cleared.clearListError",
+    "checkLists"
+  ],
+  "originalFilesUnchanged": true,
+  "selectedCases": {
+    "binary": [
+      {
+        "case": "caller-integer-zero",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "java.lang.Integer"
+        },
+        "outcome": "returned",
+        "dialogRequests": [
+          {
+            "requestKeyValuesCalled": "",
+            "requestIndexBefore": -1,
+            "isVisibleBefore": false
+          },
+          {
+            "request": 1,
+            "attempt": 1,
+            "presented": [
+              {
+                "field": "TENANT",
+                "internalText": "0"
+              },
+              {
+                "field": "CODE",
+                "internalText": ""
+              }
+            ],
+            "messageShown": "＊キー値を入力して「OK」を押してください。",
+            "messageAfterClick": "＊キー値を入力して「OK」を押してください。",
+            "keyMapAfterClick": {
+              "CODE": "A",
+              "TENANT": "2026"
+            },
+            "closed": true
+          },
+          {
+            "requestKeyValuesReturned": "yes",
+            "isVisibleAfter": false,
+            "keyMapSize": 2
+          }
+        ],
+        "parmMapAfter": {
+          "CODE": "A",
+          "TENANT": "2026"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": "2026",
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [
+          "BR/ parmMap={\"CODE\":\"A\",\"TENANT\":\"2026\"}",
+          "AR/BR() parmMap={\"CODE\":\"A\",\"TENANT\":\"2026\"}",
+          "AR/AR() parmMap={\"CODE\":\"A\",\"TENANT\":\"2026\"}"
+        ],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      },
+      {
+        "case": "caller-string-zero",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "java.lang.String"
+        },
+        "outcome": "exception",
+        "exception": "NullPointerException",
+        "dialogRequests": [],
+        "parmMapAfter": {
+          "TENANT": "0",
+          "CODE": "A"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": "0",
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [
+          "BR/ parmMap={\"TENANT\":\"0\",\"CODE\":\"A\"}"
+        ],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      },
+      {
+        "case": "caller-double-zero",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "java.lang.Double"
+        },
+        "outcome": "exception",
+        "exception": "NullPointerException",
+        "dialogRequests": [],
+        "parmMapAfter": {
+          "TENANT": 0,
+          "CODE": "A"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": 0,
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [
+          "BR/ parmMap={\"TENANT\":0.0,\"CODE\":\"A\"}"
+        ],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      },
+      {
+        "case": "caller-explicit-null",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "null"
+        },
+        "outcome": "exception",
+        "exception": "NullPointerException",
+        "dialogRequests": [],
+        "parmMapAfter": {
+          "TENANT": null,
+          "CODE": "A"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": null,
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      }
+    ],
+    "pinned": [
+      {
+        "case": "caller-integer-zero",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "java.lang.Integer"
+        },
+        "outcome": "returned",
+        "dialogRequests": [
+          {
+            "requestKeyValuesCalled": "",
+            "requestIndexBefore": -1,
+            "isVisibleBefore": false
+          },
+          {
+            "request": 1,
+            "attempt": 1,
+            "presented": [
+              {
+                "field": "TENANT",
+                "internalText": "0"
+              },
+              {
+                "field": "CODE",
+                "internalText": ""
+              }
+            ],
+            "messageShown": "＊キー値を入力して「OK」を押してください。",
+            "messageAfterClick": "＊キー値を入力して「OK」を押してください。",
+            "keyMapAfterClick": {
+              "CODE": "A",
+              "TENANT": "2026"
+            },
+            "closed": true
+          },
+          {
+            "requestKeyValuesReturned": "yes",
+            "isVisibleAfter": false,
+            "keyMapSize": 2
+          }
+        ],
+        "parmMapAfter": {
+          "CODE": "A",
+          "TENANT": "2026"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": "2026",
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [
+          "BR/ parmMap={\"CODE\":\"A\",\"TENANT\":\"2026\"}",
+          "AR/BR() parmMap={\"CODE\":\"A\",\"TENANT\":\"2026\"}",
+          "AR/AR() parmMap={\"CODE\":\"A\",\"TENANT\":\"2026\"}"
+        ],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      },
+      {
+        "case": "caller-string-zero",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "java.lang.String"
+        },
+        "outcome": "exception",
+        "exception": "NullPointerException",
+        "dialogRequests": [],
+        "parmMapAfter": {
+          "TENANT": "0",
+          "CODE": "A"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": "0",
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [
+          "BR/ parmMap={\"TENANT\":\"0\",\"CODE\":\"A\"}"
+        ],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      },
+      {
+        "case": "caller-double-zero",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "java.lang.Double"
+        },
+        "outcome": "exception",
+        "exception": "NullPointerException",
+        "dialogRequests": [],
+        "parmMapAfter": {
+          "TENANT": 0,
+          "CODE": "A"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": 0,
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [
+          "BR/ parmMap={\"TENANT\":0.0,\"CODE\":\"A\"}"
+        ],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      },
+      {
+        "case": "caller-explicit-null",
+        "scope": "original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation",
+        "parameterTypes": {
+          "CODE": "java.lang.String",
+          "TENANT": "null"
+        },
+        "outcome": "exception",
+        "exception": "NullPointerException",
+        "dialogRequests": [],
+        "parmMapAfter": {
+          "TENANT": null,
+          "CODE": "A"
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "TENANT": null,
+          "CODE": "A"
+        },
+        "isClosing": false,
+        "readEvents": [],
+        "closeEvents": [],
+        "pendingRowsOnAuto": []
+      }
+    ]
+  },
+  "evidenceLimits": [
+    "Native Integer/Double/String/null caller types and input-required/fetch/error-entry branches observed via real Nashorn -> XF300 getParmMap/callFunction -> Session.executeFunction.",
+    "FunctionError38/5 GUI continuations are interrupted by headless/stubbed paths; final01/99 and their transaction effects in those same cases are source-derived, not continuously observed.",
+    "Web wrong0.0 flow at checkpoint is documented/code-based; no coordinator browser acceptance of21ab4a8. Dedicated15 units are worker execution; earlier262/3 results belong to ebf8c9a.",
+    "This is not a new independent review or a compatibility exception. ADR0006 does not permit this control-flow difference."
+  ]
+}

@@ -1,0 +1,525 @@
+package xeadDriver;
+
+import java.io.ByteArrayInputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.script.ScriptEngineManager;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
+import sun.misc.Unsafe;
+
+/** Calls installed Driver methods, not copies of their algorithms. Uses only a fresh temporary DB. */
+public final class DriverProbe {
+  static final List<String> trace = new ArrayList<String>();
+  static void set(Object target, String name, Object value) throws Exception {
+    Field field = member(target.getClass(),name);
+    field.setAccessible(true);
+    field.set(target, value);
+  }
+  static Object get(Object target, String name) throws Exception {
+    Field field = member(target.getClass(),name);
+    field.setAccessible(true);
+    return field.get(target);
+  }
+  static Field member(Class<?> type,String name) throws Exception {
+    for (Class<?> current=type;current!=null;current=current.getSuperclass()) {
+      try { return current.getDeclaredField(name); } catch(NoSuchFieldException missing) { }
+    }
+    throw new NoSuchFieldException(name);
+  }
+  /** Run the original save action; replace GUI/validation/event dependencies, not its control flow. */
+  static class ActionDialog extends XF200 {
+    Session probeSession; Connection connection; List<String> events; boolean reject;
+    ActionDialog() { super(null,0); }
+    public void setCursor(java.awt.Cursor cursor) { }
+    void resetFieldError() { events.add("reset"); }
+    int checkFieldValueErrors(String event) { events.add(event); return reject?1:0; }
+    synchronized boolean hasNoErrorWithKey(String operation) { events.add("key:"+operation); return true; }
+    public XFTableOperator createTableOperator(String sql) {
+      events.add("write");
+      try { return new XFTableOperator(probeSession,new StringBuffer(),sql,false); }
+      catch(Exception e) { throw new IllegalStateException(e); }
+    }
+    public void commit() { events.add("commit"); try { connection.commit(); } catch(Exception e) { throw new IllegalStateException(e); } }
+    public void rollback() { events.add("rollback"); try { connection.rollback(); } catch(Exception e) { throw new IllegalStateException(e); } }
+    void closeFunction() { events.add("close"); }
+    public void cancelWithException(Exception error) { throw new IllegalStateException(error); }
+    public void cancelWithScriptException(javax.script.ScriptException error,String name) { throw new IllegalStateException(error); }
+  }
+  static class ActionTable extends XF200_PrimaryTable {
+    ActionDialog owner; boolean closing;
+    ActionTable() { super(null,null); }
+    String getSQLToUpdate() { return "UPDATE PROBE_ROWS SET LABEL='saved' WHERE ID='A'"; }
+    String getSQLToInsert() { return "INSERT INTO PROBE_ROWS (ID,LABEL) VALUES ('INSERTED','saved')"; }
+    public int runScript(String event,String phase) throws javax.script.ScriptException {
+      owner.events.add(event);
+      if(closing) try { set(owner,"isClosing",true); } catch(Exception e) { throw new IllegalStateException(e); }
+      return 0;
+    }
+  }
+  static class PromptSession extends Session {
+    java.util.HashMap<String,Object> answer; Map<String,Object> received; List<String> events; Runnable effect;
+    PromptSession() { super((String[])null,null); }
+    public java.util.HashMap<String,Object> executeFunction(String id,java.util.HashMap<String,Object> parameters) {
+      received=map("function",id,"parameters",new LinkedHashMap<String,Object>(parameters));
+      if(events!=null) events.add("child:"+id);
+      if(effect!=null) effect.run();
+      return answer;
+    }
+  }
+  static class PromptDialog extends XF200 {
+    String returnTarget;
+    PromptDialog() { super(null,0); }
+    public String getFunctionID() { return "PROBE_PARENT"; }
+    public void returnTo(String id) { returnTarget=id; }
+  }
+  /** Original request/OK/cancel logic, with only native window operations replaced. */
+  static class CheckListWindow extends XFCheckListDialog {
+    String action; List<String> selected; List<Object> presented;
+    CheckListWindow() { super(null); }
+    public void setTitle(String title) { }
+    public void setLocation(int x,int y) { }
+    public void setPreferredSize(java.awt.Dimension size) { }
+    public void pack() { }
+    public void setVisible(boolean visible) {
+      if(!visible) return;
+      try {
+        javax.swing.DefaultListModel<javax.swing.JCheckBox> model=(javax.swing.DefaultListModel<javax.swing.JCheckBox>)get(this,"listModel");
+        java.util.HashMap<String,String> keys=(java.util.HashMap<String,String>)get(this,"textKeyMap");
+        presented=new ArrayList<Object>();
+        for(int i=0;i<model.size();i++) {
+          javax.swing.JCheckBox box=model.get(i);
+          String key=keys.get(box.getText());
+          presented.add(map("key",key,"label",box.getText(),"selected",box.isSelected()));
+          if(selected!=null) box.setSelected(selected.contains(key));
+        }
+        if(action.equals("cancel")) jButtonCancel_actionPerformed(null);
+        else jButtonOK_actionPerformed(null);
+      } catch(Exception error) { throw new IllegalStateException(error); }
+    }
+  }
+  static List<Object> checkLists(Session session,Unsafe unsafe) throws Exception {
+    CheckListWindow dialog=(CheckListWindow)unsafe.allocateInstance(CheckListWindow.class);
+    javax.swing.DefaultListModel<javax.swing.JCheckBox> model=new javax.swing.DefaultListModel<javax.swing.JCheckBox>();
+    set(dialog,"listModel",model);set(dialog,"jList",new javax.swing.JList<javax.swing.JCheckBox>(model));
+    set(dialog,"session_",session);set(dialog,"scrSize",new java.awt.Dimension(1024,768));set(dialog,"width_",300);
+    set(dialog,"textKeyMap",new java.util.HashMap<String,String>());set(dialog,"initialSelectKeyList",new ArrayList<String>());
+    set(dialog,"checkedKeyList","");
+    List<Object> output=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("initial-ascending","explicit-descending","reused","empty","cancel","duplicate","empty-key")) {
+      dialog.clear();dialog.action=scenario.equals("cancel")?"cancel":"ok";dialog.selected=null;
+      dialog.addRow(" B ","Beta",true);dialog.addRow("A","Alpha");dialog.addRow("C","Gamma",true);
+      if(!scenario.equals("reused")) dialog.sortList(!scenario.equals("explicit-descending"));
+      if(scenario.equals("explicit-descending")) { dialog.setListSelected(";A;;unknown;C;");dialog.selected=Arrays.asList("C","B"); }
+      if(scenario.equals("empty")) dialog.selected=new ArrayList<String>();
+      if(scenario.equals("duplicate")) {
+        dialog.addRow("B","ignored",false);dialog.addRow("D","Beta",true);dialog.addRow(" E ","  spaced  ",true);
+      }
+      if(scenario.equals("empty-key")) { dialog.clear();dialog.addRow("", "Empty", true); }
+      int before=dialog.getRowCount(), reply=dialog.request(scenario);
+      String selected=dialog.getListSelected();boolean hasB=dialog.isSelected("B");
+      dialog.clear();
+      output.add(map("case",scenario,"rowsBefore",before,"presented",dialog.presented,"reply",reply,
+        "selected",selected,"hasB",hasB,"rowsAfter",dialog.getRowCount(),"selectedAfterClear",dialog.getListSelected()));
+    }
+    return output;
+  }
+  static XF200_Field promptField(Unsafe unsafe,XF200 dialog,String id,String value) throws Exception {
+    XF200_Field field=(XF200_Field)unsafe.allocateInstance(XF200_Field.class);
+    set(field,"component",new XFTextField("STRING",60,0,"","","Dialog"));
+    set(field,"dataType","CHAR");set(field,"dataTypeOptions","");set(field,"fieldOptions","");set(field,"tabIndex",-1);
+    set(field,"dataSourceName","PROBE_ROWS."+id);set(field,"dialog_",dialog);
+    field.setValue(value);field.setOldValue(value);
+    return field;
+  }
+  static List<Object> promptActions(Session session,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("selected","cancel","null","return-to")) {
+      PromptSession selected=(PromptSession)unsafe.allocateInstance(PromptSession.class);
+      for(Field field:Session.class.getDeclaredFields()) if(!Modifier.isStatic(field.getModifiers())) {
+        field.setAccessible(true);field.set(selected,field.get(session));
+      }
+      selected.answer=new java.util.HashMap<String,Object>();
+      selected.answer.put("RETURN_CODE",scenario.equals("cancel")?"01":"00");
+      selected.answer.put("VALUE",scenario.equals("null")?null:"selected value");
+      if(scenario.equals("return-to")) selected.answer.put("RETURN_TO","PROBE_PARENT");
+      PromptDialog dialog=(PromptDialog)unsafe.allocateInstance(PromptDialog.class);
+      set(dialog,"session_",selected);set(dialog,"referTableList",new ArrayList<XF200_ReferTable>());
+      ArrayList<XF200_Field> fields=new ArrayList<XF200_Field>();
+      fields.add(promptField(unsafe,dialog,"ID","source key"));fields.add(promptField(unsafe,dialog,"LABEL","unsaved value"));
+      set(dialog,"fieldList",fields);
+      org.w3c.dom.Element element=DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("Field");
+      element.setAttribute("DataSource","PROBE_ROWS.LABEL");
+      element.setAttribute("FieldOptions","PROMPT_CALL(PROBE_LOOKUP),PROMPT_CALL_TO_PUT(PROBE_ROWS.ID),PROMPT_CALL_TO_PUT_TO(LOOKUP.ID),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(PROBE_ROWS.LABEL)");
+      java.lang.reflect.Constructor<?> constructor=XF200_PromptCallField.class.getDeclaredConstructors()[0];
+      constructor.setAccessible(true);
+      XF200_PromptCallField prompt=(XF200_PromptCallField)(constructor.getParameterCount()==4
+        ? constructor.newInstance(element,"PROBE_LOOKUP",true,dialog)
+        : constructor.newInstance(element,"PROBE_LOOKUP",true,dialog,""));
+      ((javax.swing.JButton)get(prompt,"jButton")).doClick();
+      output.add(map("case",scenario,"scope","original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call",selected.received,"value",fields.get(1).getValue(),"oldValue",fields.get(1).getOldValue(),"returnTo",dialog.returnTarget));
+    }
+    return output;
+  }
+  static List<Object> recordRuleCalls(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("success","cancel","commit","failure-code")) {
+      manual.rollback();try(Statement statement=auto.createStatement()) { statement.execute("DELETE FROM PROBE_PENDING"); }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      final PromptSession child=(PromptSession)unsafe.allocateInstance(PromptSession.class);
+      for(Field f:Session.class.getDeclaredFields()) if(!Modifier.isStatic(f.getModifiers())) { f.setAccessible(true);f.set(child,f.get(session)); }
+      child.answer=new java.util.HashMap<String,Object>();
+      child.answer.put("RETURN_CODE",scenario.equals("cancel")?"01":scenario.equals("failure-code")?"99":scenario.equals("commit")?"10":"00");
+      child.answer.put("VALUE","child value");
+      if(scenario.equals("commit")) child.effect=()->{
+        try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 8");child.commit(); }
+        catch(Exception error) { throw new IllegalStateException(error); }
+      };
+      PromptDialog dialog=(PromptDialog)unsafe.allocateInstance(PromptDialog.class);
+      set(dialog,"session_",child);set(dialog,"parmMap_",new java.util.HashMap<String,Object>());set(dialog,"variantMap",new java.util.HashMap<String,Object>());
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("PARENT_ONLY","old");set(dialog,"returnMap_",returned);
+      XF200_Field field=promptField(unsafe,dialog,"LABEL","before");
+      javax.script.ScriptEngine engine=new ScriptEngineManager().getEngineByName("nashorn");
+      engine.put("instance",dialog);engine.put("field",field);
+      engine.eval("instance.getParmMap().put('ID','source');instance.setVariant('held',field);field.setValue('draft');instance.callFunction('CHILD');var retained=instance.getVariant('held')===field;var resumed='after child';");
+      Map<String,Object> result=map("case",scenario,"scope","original XF200.callFunction from Nashorn; injected child execution and fields, real Session commit and temporary Derby; no input dialog/full GUI",
+        "call",child.received,"returnMap",dialog.getReturnMap(),"value",field.getValue(),"oldValue",field.getOldValue(),"sameField",engine.get("retained"),"resumed",engine.get("resumed"));
+      manual.rollback();result.put("afterParentRollback",rows(auto,"SELECT * FROM PROBE_PENDING ORDER BY ID"));output.add(result);
+    }
+    return output;
+  }
+  static List<Object> recordActions(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> result=new ArrayList<Object>();
+    manual.rollback();
+    for(String scenario:Arrays.asList("save","check","invalid","closing")) {
+      try(Statement statement=auto.createStatement()) {
+        statement.execute("DELETE FROM PROBE_PENDING"); statement.execute("UPDATE PROBE_ROWS SET LABEL='initial' WHERE ID='A'");
+      }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      ActionDialog dialog=(ActionDialog)unsafe.allocateInstance(ActionDialog.class);
+      dialog.probeSession=session;dialog.connection=manual;dialog.events=new ArrayList<String>();dialog.reject=scenario.equals("invalid");
+      ActionTable table=(ActionTable)unsafe.allocateInstance(ActionTable.class);table.owner=dialog;table.closing=scenario.equals("closing");
+      set(dialog,"primaryTable_",table); set(dialog,"messageList",new ArrayList<String>());
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("RETURN_CODE","21");set(dialog,"returnMap_",returned);
+      set(dialog,"isCheckOnly",scenario.equals("check"));
+      dialog.doButtonActionUpdate();
+      Map<String,Object> item=map("case",scenario,"scope","original doButtonActionUpdate; authored SQL, injected validators/events/GUI and commit adapter", "trace",dialog.events,"returnCode",returned.get("RETURN_CODE"),
+        "inside",rows(manual,"SELECT LABEL FROM PROBE_ROWS WHERE ID='A'"));
+      manual.rollback();
+      item.put("afterCallerRollback",rows(auto,"SELECT LABEL FROM PROBE_ROWS WHERE ID='A'"));
+      item.put("parentRowsAfterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));
+      result.add(item);
+    }
+    return result;
+  }
+  static List<Object> insertActions(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> result=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("save","check","invalid","closing","after-insert","after-failure-code")) {
+      manual.rollback();
+      try(Statement statement=auto.createStatement()) {
+        statement.execute("DELETE FROM PROBE_PENDING");statement.execute("DELETE FROM PROBE_ROWS WHERE ID='INSERTED'");
+      }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      ActionDialog dialog=(ActionDialog)unsafe.allocateInstance(ActionDialog.class);
+      dialog.probeSession=session;dialog.connection=manual;dialog.events=new ArrayList<String>();dialog.reject=scenario.equals("invalid");
+      ActionTable table=(ActionTable)unsafe.allocateInstance(ActionTable.class);table.owner=dialog;table.closing=scenario.equals("closing");
+      set(dialog,"primaryTable_",table);set(dialog,"messageList",new ArrayList<String>());
+      org.w3c.dom.Element definition=DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("Function");
+      definition.setAttribute("ContinueAdd",scenario.startsWith("after-")?"T":"F");
+      set(dialog,"functionElement_",definition);set(dialog,"functionAfterInsert",scenario.startsWith("after-")?"PROBE_AFTER":"");
+      ArrayList<XF200_Field> fields=new ArrayList<XF200_Field>();
+      XF200_Field key=promptField(unsafe,dialog,"ID","INSERTED");
+      set(key,"fieldID_","ID");set(key,"isKey",true);set(key,"autoNumberKey","");fields.add(key);
+      set(dialog,"fieldList",fields);
+      PromptSession child=(PromptSession)unsafe.allocateInstance(PromptSession.class);
+      child.answer=new java.util.HashMap<String,Object>();child.answer.put("RETURN_CODE",scenario.equals("after-failure-code")?"99":"00");
+      child.answer.put("ID","ignored child key");child.events=dialog.events;set(dialog,"session_",child);
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("RETURN_CODE","11");set(dialog,"returnMap_",returned);
+      set(dialog,"isCheckOnly",scenario.equals("check"));
+      dialog.doButtonActionInsert();
+      Map<String,Object> item=map("case",scenario,"scope","original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace",dialog.events,"returnMap",returned,"child",child.received,"inside",rows(manual,"SELECT ID,LABEL FROM PROBE_ROWS WHERE ID='INSERTED'"));
+      manual.rollback();
+      item.put("afterCallerRollback",rows(auto,"SELECT ID,LABEL FROM PROBE_ROWS WHERE ID='INSERTED'"));
+      item.put("parentRowsAfterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));result.add(item);
+    }
+    try(Statement statement=auto.createStatement()) { statement.execute("DELETE FROM PROBE_ROWS WHERE ID='INSERTED'"); }
+    return result;
+  }
+  static Map<String,Object> fieldControls(Session session, Unsafe unsafe) throws Exception {
+    List<Object> booleans = new ArrayList<Object>();
+    for (String options : Arrays.asList("BOOLEAN(T;F)", "BOOLEAN(Y)", "BOOLEAN(1;0)")) {
+      XFCheckBox check = new XFCheckBox(options);
+      List<Object> values = new ArrayList<Object>();
+      for (String value : Arrays.asList(check.getTrueValue(), check.getFalseValue(), "?")) {
+        check.setValue(value);
+        values.add(map("input",value,"internal",check.getInternalValue(),"selected",check.isSelected()));
+      }
+      booleans.add(map("options",options,"trueValue",check.getTrueValue(),"falseValue",check.getFalseValue(),"values",values));
+    }
+    XF200 dialog = (XF200)unsafe.allocateInstance(XF200.class);
+    set(dialog,"session_",session); set(dialog,"fieldList",new ArrayList<XF200_Field>());
+    set(dialog,"operatorList",new ArrayList<XFTableOperator>()); set(dialog,"processLog",new StringBuffer());
+    set(dialog,"exceptionStream",System.err);
+    List<Object> choices = new ArrayList<Object>();
+    for (String options : Arrays.asList("VALUES(first;second;日本語)","VALUES(first;;second;)","KUBUN(STATUS)")) {
+      for (boolean nullable : new boolean[]{false,true}) {
+        XF200_ComboBox box = new XF200_ComboBox("PROBE_ROWS.ID",options,dialog,null,nullable);
+        javax.swing.JComboBox<?> items = (javax.swing.JComboBox<?>)get(box,"jComboBox");
+        List<Object> displayed = new ArrayList<Object>();
+        for (int i=0;i<items.getItemCount();i++) {
+          box.setSelectedIndex(i);
+          displayed.add(map("value",box.getInternalValue(),"label",box.getExternalValue()));
+        }
+        choices.add(map("options",options,"nullable",nullable,"items",displayed));
+      }
+    }
+    XFTextField text = new XFTextField("STRING",20,0,"","","Dialog");
+    text.setEditable(false);
+    XF200_Field field = (XF200_Field)unsafe.allocateInstance(XF200_Field.class);
+    set(field,"component",text); set(field,"dataType","CHAR");
+    set(field,"dialog_",dialog); set(field,"jPanelField",new javax.swing.JPanel());
+    set(field,"dataTypeOptions",""); set(field,"fieldOptions",""); set(field,"tabIndex",-1);
+    org.w3c.dom.Element element = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("Field");
+    element.setAttribute("DataSource","PROBE_ROWS.ID"); set(field,"functionFieldElement_",element);
+    set(field,"jLabelField",new javax.swing.JLabel()); set(field,"errorMessage",""); set(field,"warningMessage","");
+    field.setOldValue("before"); field.setValue("after");
+    field.setEditable(false); field.setEnabled(false); field.setColor("red");
+    field.setValueList(new String[]{"after","other"});
+    field.setError("first error"); field.setError("second error"); field.setError("first error");
+    field.setWarning("first warning"); field.setWarning("second warning"); field.setWarning("first warning");
+    String[] valueList = field.getValueList();
+    Map<String,Object> state = map("value",field.getValue(),"oldValue",field.getOldValue(),"changed",field.isValueChanged(),
+      "editable",field.isEditable(),"enabled",field.isEnabled(),"color",field.getColor(),"valueList",valueList == null ? null : Arrays.asList(valueList),
+      "error",field.getError(),"warning",field.getWarning());
+    field.setError(false);
+    String clearListError = "";
+    try { field.setValueList(null); } catch (Exception error) { clearListError = error.getClass().getSimpleName(); }
+    String[] remaining = field.getValueList();
+    Map<String,Object> cleared = map("error",field.getError(),"warning",field.getWarning(),"valueList",remaining == null ? null : Arrays.asList(remaining),"clearListError",clearListError);
+    return map("booleans",booleans,"choices",choices,"field",state,"cleared",cleared,
+      "description",session.getUserVariantDescription("STATUS","A"),"unknownDescription",session.getUserVariantDescription("STATUS","missing"));
+  }
+  static Map<String, Object> map(Object... pairs) {
+    Map<String, Object> map = new LinkedHashMap<String, Object>();
+    for (int i = 0; i < pairs.length; i += 2) map.put(String.valueOf(pairs[i]), pairs[i + 1]);
+    return map;
+  }
+  static List<Map<String, Object>> rows(Connection connection, String sql) throws Exception {
+    List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+    try (Statement statement = connection.createStatement(); ResultSet result = statement.executeQuery(sql)) {
+      while (result.next()) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        for (int i = 1; i <= result.getMetaData().getColumnCount(); i++)
+          row.put(result.getMetaData().getColumnName(i), result.getObject(i));
+        rows.add(row);
+      }
+    }
+    return rows;
+  }
+  static String field(String id, String type, int size, int order) {
+    return "<Field ID='" + id + "' Name='" + id + "' Type='" + type + "' Size='" + size
+      + "' Decimal='0' Nullable='F' Order='" + order + "'/>";
+  }
+  static String table(String id, String counter) {
+    StringBuilder xml = new StringBuilder("<Table ID='" + id + "' Name='" + id + "' UpdateCounter='" + counter + "'>");
+    xml.append(field("ID", "CHAR", 8, 0)).append(field("QUANTITY", "INTEGER", 8, 1)).append(field("LABEL", "VARCHAR", 60, 2));
+    xml.append("<Key Type='PK' Fields='ID'/>");
+    int order = 0;
+    for (String event : Arrays.asList("BR", "AR", "BC", "AC", "BU", "AU", "BD", "AD")) {
+      List<String> phases = Arrays.asList("");
+      if (Arrays.asList("BC", "BU", "BD", "AR").contains(event)) phases = Arrays.asList("BR()", "AR()");
+      for (String phase : phases) {
+        String label = event + "/" + phase;
+        xml.append("<Script Name='").append(label).append("' EventP='").append(event)
+          .append("' EventR='").append(phase).append("' Order='").append(order++)
+          .append("' Text=\"instance.setProcessLog('").append(label).append("');\"/>");
+        xml.append("<Script Name='held' Hold='T' EventP='").append(event)
+          .append("' EventR='").append(phase).append("' Order='").append(order++)
+          .append("' Text=\"throw new Error('Hold script must not run');\"/>");
+      }
+    }
+    return xml.append("</Table>").toString();
+  }
+  static String json(Object value) {
+    if (value == null) return "null";
+    if (value instanceof Number || value instanceof Boolean) return String.valueOf(value);
+    if (value instanceof Map) {
+      List<String> entries = new ArrayList<String>();
+      for (Object item : ((Map<?, ?>) value).entrySet()) {
+        Map.Entry<?, ?> entry = (Map.Entry<?, ?>) item;
+        entries.add(json(String.valueOf(entry.getKey())) + ":" + json(entry.getValue()));
+      }
+      return "{" + String.join(",", entries) + "}";
+    }
+    if (value instanceof Iterable) {
+      List<String> entries = new ArrayList<String>();
+      for (Object item : (Iterable<?>) value) entries.add(json(item));
+      return "[" + String.join(",", entries) + "]";
+    }
+    StringBuilder text = new StringBuilder("\"");
+    for (char c : String.valueOf(value).toCharArray()) {
+      if (c == '"' || c == '\\') text.append('\\').append(c);
+      else if (c < 32) text.append(String.format("\\u%04x", (int) c));
+      else text.append(c);
+    }
+    return text.append('"').toString();
+  }
+  public static void main(String[] args) throws Exception {
+    Class.forName("org.apache.derby.jdbc.EmbeddedDriver");
+    String url = "jdbc:derby:" + Files.createTempDirectory("xtea-driver-probe-").resolve("db").toString() + ";create=true";
+    try (Connection auto = DriverManager.getConnection(url); Connection manual = DriverManager.getConnection(url)) {
+      manual.setAutoCommit(false);
+      try (Statement statement = auto.createStatement()) {
+        statement.execute("CREATE TABLE PROBE_NUMBERS (IDNUMBER VARCHAR(16) PRIMARY KEY, NRCURRENT INT, NRNUMDIGIT INT, TXPREFIX VARCHAR(8), FGWITHCD CHAR(1), UPDCOUNTER INT)");
+        statement.execute("INSERT INTO PROBE_NUMBERS VALUES ('PLAIN',9,1,'P','F',0),('CHECK',0,3,'C','T',0)");
+        statement.execute("CREATE TABLE PROBE_PENDING (ID INT PRIMARY KEY)");
+        statement.execute("CREATE TABLE PROBE_CHOICES (IDUSERKUBUN CHAR(16), KBUSERKUBUN CHAR(8), TXUSERKUBUN VARCHAR(40), SQLIST INT, PRIMARY KEY(IDUSERKUBUN,KBUSERKUBUN))");
+        statement.execute("INSERT INTO PROBE_CHOICES VALUES ('STATUS','Z',' 最後 ',20),('STATUS','A',' 受付 ',10),('OTHER','A','別区分',1)");
+        statement.execute("CREATE TABLE PROBE_AUTO (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60), UPDCOUNTER INT DEFAULT 0)");
+        for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE"))
+          statement.execute("CREATE TABLE " + name + " (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60)" +
+            (name.equals("PROBE_NONE") ? "" : "," + (name.equals("PROBE_ROWS") ? "UPDCOUNTER" : "VERSION") + " INT DEFAULT 0") + ")");
+      }
+      String xml = "<System><Table ID='PROBE_NUMBERS'/><Table ID='PROBE_CHOICES'/>" + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE")
+        + table("PROBE_AUTO", "").replace("ID='ID' Name='ID'", "ID='ID' Name='ID' TypeOptions='AUTO_NUMBER(PLAIN)'") + "</System>";
+      DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+      factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+      Document document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+      // Bypass only the Swing constructor and login. DB/numbering/evaluator methods remain original.
+      Field unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
+      unsafeField.setAccessible(true);
+      Session session = (Session) ((Unsafe) unsafeField.get(null)).allocateInstance(Session.class);
+      for (Field field : Session.class.getDeclaredFields())
+        if (!Modifier.isStatic(field.getModifiers()) && field.getType() == String.class) set(session, field.getName(), "");
+      set(session, "domDocument", document);
+      set(session, "tableList", document.getElementsByTagName("Table"));
+      set(session, "databaseName", url);
+      set(session, "numberingTable", "PROBE_NUMBERS");
+      set(session, "userVariantsTable", "PROBE_CHOICES");
+      set(session, "systemFont", "Dialog");
+      set(session, "connectionAutoCommit", auto);
+      set(session, "connectionManualCommit", manual);
+      set(session, "scriptEngineManager", new ScriptEngineManager());
+      set(session, "sessionID", "probe");
+      XFScriptable instance = (XFScriptable) Proxy.newProxyInstance(DriverProbe.class.getClassLoader(), new Class<?>[] { XFScriptable.class }, (proxy, method, values) -> {
+        String name = method.getName();
+        if (name.equals("getSession")) return session;
+        if (name.equals("createTableOperator")) return values.length == 1
+          ? new XFTableOperator(session, null, (String) values[0])
+          : new XFTableOperator(session, null, (String) values[0], (String) values[1]);
+        if (name.equals("setProcessLog")) { trace.add(String.valueOf(values[0])); return null; }
+        if (name.equals("getExceptionStream")) return System.err;
+        if (name.startsWith("cancel") || name.equals("setErrorAndCloseFunction")) throw new IllegalStateException(name + ": " + Arrays.toString(values));
+        if (name.equals("getFunctionID")) return "PROBE";
+        if (name.equals("getProcessLog")) return new StringBuffer();
+        if (name.equals("toString")) return "DriverProbe";
+        throw new UnsupportedOperationException("Probe does not provide " + name);
+      });
+      Map<String, Object> output = map("database", "fresh temporary Derby", "scope", "original methods; GUI constructor bypassed",
+        "version", DialogAbout.class.getField("VERSION").get(null));
+      List<Object> numbers = new ArrayList<Object>();
+      try (Statement statement = manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 1"); }
+      numbers.add(map("case", "wrap-first", "value", session.getNextNumber("PLAIN")));
+      numbers.add(map("case", "wrap-next", "value", session.getNextNumber("PLAIN")));
+      numbers.add(map("case", "check-zero", "value", session.getNextNumber("CHECK")));
+      manual.rollback();
+      numbers.add(map("case", "after-business-rollback", "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS ORDER BY IDNUMBER"), "businessRows", rows(auto, "SELECT * FROM PROBE_PENDING")));
+      session.setNextNumber("PLAIN", 27);
+      manual.rollback();
+      numbers.add(map("case", "reset-beyond-width", "value", session.getNextNumber("PLAIN"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      output.put("numbering", numbers);
+      List<Object> numberEdges = new ArrayList<Object>();
+      for (Object[] edge : new Object[][] {
+        {"WIDTH0",9,0,"W","F",0}, {"NEGATIVE",-9,3,"N","F",0},
+        {"MAXIMUM",2147483647,10,"X","F",0}, {"WRAP3",999,3,"R","F",0},
+        {"NEGATIVECD",-1,2,"C","T",0}, {"COUNTERMAX",5,3,"U","F",2147483647}
+      }) {
+        try (java.sql.PreparedStatement statement = auto.prepareStatement("INSERT INTO PROBE_NUMBERS VALUES (?,?,?,?,?,?)")) {
+          for (int i=0; i<edge.length; i++) statement.setObject(i+1, edge[i]);
+          statement.executeUpdate();
+        }
+        String id = String.valueOf(edge[0]);
+        List<Map<String,Object>> before = rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='" + id + "'");
+        String first = session.getNextNumber(id), second = session.getNextNumber(id);
+        numberEdges.add(map("id", id, "before", before, "values", Arrays.asList(first, second), "after", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='" + id + "'")));
+      }
+      output.put("numberEdges", numberEdges);
+      XFTableEvaluator automatic = new XFTableEvaluator(instance, "PROBE_AUTO");
+      automatic.setValueOf("PROBE_AUTO_QUANTITY", 3); automatic.setValueOf("PROBE_AUTO_LABEL", "auto");
+      Map<String,Object> autoNumber = map("before", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'"));
+      trace.clear(); int checked = automatic.insert(true);
+      autoNumber.put("check", map("count", checked, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM PROBE_AUTO"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      trace.clear(); int created = automatic.insert(false);
+      autoNumber.put("create", map("count", created, "trace", new ArrayList<String>(trace), "value", automatic.getValueOf("PROBE_AUTO_ID"), "rows", rows(manual, "SELECT * FROM PROBE_AUTO"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      manual.rollback();
+      autoNumber.put("rollback", map("rows", rows(auto, "SELECT * FROM PROBE_AUTO"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      output.put("autoNumber", autoNumber);
+      List<Object> evaluations = new ArrayList<Object>();
+      for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE")) {
+        XFTableEvaluator evaluator = new XFTableEvaluator(instance, name);
+        evaluator.setValueOf(name + "_ID", "A"); evaluator.setValueOf(name + "_QUANTITY", 3); evaluator.setValueOf(name + "_LABEL", "initial");
+        trace.clear();
+        int count = evaluator.insert(true);
+        evaluations.add(map("table", name, "operation", "insert(true)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        trace.clear(); count = evaluator.insert(false);
+        evaluations.add(map("table", name, "operation", "insert(false)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.commit();
+        evaluator.clear(); evaluator.addKeyValue("ID", "A");
+        trace.clear(); count = evaluator.select(); boolean next = evaluator.next();
+        evaluations.add(map("table", name, "operation", "select/next", "count", count, "next", next, "trace", new ArrayList<String>(trace), "valueType", evaluator.getValueOf(name + "_QUANTITY").getClass().getName()));
+        evaluator.setValueOf(name + "_QUANTITY", 4);
+        trace.clear(); count = evaluator.update(true);
+        evaluations.add(map("table", name, "operation", "update(true)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        trace.clear(); count = evaluator.update(false);
+        evaluations.add(map("table", name, "operation", "update(false)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.commit();
+        evaluator.clear(); evaluator.addKeyValue("ID", "A"); evaluator.select(); evaluator.next();
+        trace.clear(); count = evaluator.delete(false);
+        evaluations.add(map("table", name, "operation", "delete(false)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.rollback();
+        evaluator.clear(); evaluator.addKeyValue("ID", "A"); evaluator.select(); evaluator.next();
+        trace.clear(); count = evaluator.delete(true);
+        evaluations.add(map("table", name, "operation", "delete(true)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.rollback();
+      }
+      output.put("evaluator", evaluations);
+      XFTableEvaluator retained = new XFTableEvaluator(instance, "PROBE_ROWS");
+      retained.addKeyValue("ID", "A"); retained.clear(); retained.addKeyValue("ID", "B");
+      output.put("clear", map("sqlAfterClear", retained.getSQLToSelect(), "selected", retained.select()));
+      output.put("fieldControls",fieldControls(session,(Unsafe)unsafeField.get(null)));
+      XFTableEvaluator_Field field = new XFTableEvaluator(instance, "PROBE_ROWS").getFieldOf("PROBE_ROWS_LABEL");
+      field.setValue("after"); field.setOldValue("before");
+      field.setEditable(false); field.setEnabled(false); field.setColor("red");
+      field.setValueList(new String[]{"after","other"});
+      field.setError("first error"); field.setError("second error"); field.setError("first error");
+      field.setWarning("first warning"); field.setWarning("second warning"); field.setWarning("first warning");
+      Map<String,Object> evaluatorField = map("value",field.getValue(),"oldValue",field.getOldValue(),"changed",field.isValueChanged(),
+        "editable",field.isEditable(),"enabled",field.isEnabled(),"color",field.getColor(),"valueList",Arrays.asList(field.getValueList()),
+        "error",field.getError(),"warning",field.getWarning());
+      field.setError(false); field.setValueList(null);
+      output.put("evaluatorFieldControls",map("field",evaluatorField,"cleared",map("error",field.getError(),"warning",field.getWarning(),"valueList",Arrays.asList(field.getValueList()))));
+      output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
+      output.put("xf200RuleCalls",recordRuleCalls(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("checkLists",checkLists(session,(Unsafe)unsafeField.get(null)));
+      manual.rollback();
+      Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
+    }
+  }
+}

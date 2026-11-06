@@ -574,5 +574,27 @@
         "doubleBits": ""
       }
     ]
+  },
+  "o09Provenance": {
+    "versions": {
+      "engine": "1.8.0_504"
+    },
+    "probe": {
+      "path": "tools/reference-probe/NumberShadowOracle.java",
+      "revision": "072ef1fcacc158b3bbe07c80701532c805570744",
+      "sha256": "e8ffb955fb94a55f52faefa43f1e379dbe37ef2579d4985d759e3481e41e2847",
+      "snapshot": "tests/fixtures/reference-probe/e8ffb955fb94a55f52faefa43f1e379dbe37ef2579d4985d759e3481e41e2847.java"
+    },
+    "injected": {
+      "children": "No Driver child; Nashorn numeric-expression oracle only.",
+      "database": "None; pure Nashorn expression oracle.",
+      "display": "None; command-line oracle."
+    },
+    "exactCommand": null,
+    "commandStatus": "unknown: repository records a replay recipe, not the exact historical invocation",
+    "replayCommand": "node --import tsx tools/verify-number-shadow-oracle.ts \"<checksum-verified-JDK8-root>\" \".scratch/o09/shadow.json\"",
+    "evidence": [
+      "tools/verify-number-shadow-oracle.ts:11"
+    ]
   }
 }

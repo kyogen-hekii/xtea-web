@@ -4295,5 +4295,29 @@
     "Swing constructor and login bypassed",
     "No original application DB opened",
     "Authored evaluator, numbering and selected XF200 field components; full screen lifecycle, refer, output and concurrency are not compared"
-  ]
+  ],
+  "o09Provenance": {
+    "versions": {
+      "binary": "1.3.36",
+      "pinned": "1.3.34"
+    },
+    "probe": {
+      "path": "tools/reference-probe/DriverProbe.java",
+      "revision": "b3657896534d572fd045d6b3cfb2127aaf147942",
+      "sha256": "93a60894b817534eb14caf8d97278755bcfccb77d2f80a51068329aeb196271f",
+      "snapshot": "tests/fixtures/reference-probe/93a60894b817534eb14caf8d97278755bcfccb77d2f80a51068329aeb196271f.java"
+    },
+    "injected": {
+      "children": "Fixed child responses and adapters where applicable; exact per-method boundaries in the cited capture note and historical probe.",
+      "database": "Fresh temporary Derby; no original application DB opened.",
+      "display": "Swing constructors/windows bypassed; real components with injected display/logging adapters. Not a whole GUI comparison."
+    },
+    "exactCommand": null,
+    "commandStatus": "unknown: repository records a replay recipe, not the exact historical invocation",
+    "replayCommand": "node --import tsx tools/verify-driver-reference.ts \"<XTeaLab-with-runtime>\" \"<pinned-XeadDriver-root>\" \".scratch/o09/fresh.json\"",
+    "evidence": [
+      "docs/inventory/driver-db-reference.md:13",
+      "docs/inventory/driver-column-value-reference.md:3"
+    ]
+  }
 }

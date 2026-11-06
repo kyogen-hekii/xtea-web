@@ -1,5 +1,26 @@
 {
   "format": "xtea-open-implementation-blocker-evidence",
+  "o09Provenance": {
+    "versions": {
+      "binary": "1.3.36",
+      "pinned": "1.3.34"
+    },
+    "probe": {
+      "path": "unknown",
+      "revision": null,
+      "sha256": "45a0e0b1b3d2e53a38ebbd6817df8b1bb687d1bd133cd6084713d67ed0c0b41c"
+    },
+    "injected": {
+      "children": "Key-input dialog fields/handlers and caller maps; selectedCases retain the recorded method boundary.",
+      "database": "Fresh temporary Derby select; no original application DB.",
+      "display": "Window operations, screen rectangle and BR evaluation injected; cancelWithException throws before original continuation."
+    },
+    "exactCommand": null,
+    "commandStatus": "unknown: historical capture source/probe bytes and exact invocation are not committed",
+    "evidence": [
+      "docs/inventory/xf300-key-boxing-blocker.json:86"
+    ]
+  },
   "id": "U17",
   "status": "unresolved-unapproved-not-reviewed",
   "checkpoint": "21ab4a814ddf9ae19de90259f61b646809e784bd",
