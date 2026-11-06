@@ -36,6 +36,20 @@ function binary32(n: bigint, d: bigint, negative: boolean): number {
   return bits.getFloat32(0);
 }
 
+/** Embed these same reviewed rounding helpers in isolated SQL readers. */
+export function float32FunctionSource(): string {
+  return (
+    'const decimal = ' +
+    decimal.toString() +
+    ';\nconst hex = ' +
+    hex.toString() +
+    ';\nconst bits = new DataView(new ArrayBuffer(4));\n' +
+    Object.entries({ roundedRatio, binary32, parseFiniteFloat32 })
+      .map(([name, fn]) => 'const ' + name + ' = ' + fn.toString() + ';')
+      .join('\n')
+  );
+}
+
 /** Finite Java Float lexemes, rounded once from the exact rational input. Invalid
  * syntax or overflow returns NaN/Infinity for the caller's existing error policy. */
 export function parseFiniteFloat32(text: string): number {

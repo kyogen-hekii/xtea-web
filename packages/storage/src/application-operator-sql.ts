@@ -4,6 +4,8 @@ import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
+import { sqlNativeFunctionNames } from './sql-native-functions';
+import { sqlQueryAggregateNames } from './sql-query-aggregates';
 
 /** Lex and transform a SELECT relation graph; SQLite validates expressions and resolves columns. */
 function tokenize(text: string): string[] {
@@ -140,6 +142,7 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
     expect: boolean;
     names: Map<string, string | null>;
     ctes: Set<string>;
+    joinGroup?: boolean;
   }[] = [{ from: false, expect: false, names: new Map(), ctes: new Set() }];
   const qualifiers: { index: number; scopes: typeof scopes }[] = [];
   const ends = new Set([
@@ -159,6 +162,9 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
     const t = tokens[i]!;
     const scope = scopes.at(-1)!;
     if (t === '(') {
+      let ahead = i + 1;
+      while (tokens[ahead] === '(') ahead++;
+      const joinGroup = scope.expect && !['SELECT', 'WITH', 'VALUES'].includes(word(tokens[ahead]));
       if (scope.expect) {
         scope.expect = false;
         let depth = 1;
@@ -172,12 +178,20 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
         if (identifier(tokens[aliasAt]))
           scope.names.set(idText(tokens[aliasAt]!).toUpperCase(), null);
       }
-      scopes.push({ from: false, expect: false, names: new Map(), ctes: new Set() });
+      scopes.push({
+        from: joinGroup,
+        expect: joinGroup,
+        names: new Map(),
+        ctes: new Set(),
+        joinGroup,
+      });
       continue;
     }
     if (t === ')') {
       if (scopes.length === 1) throw new Error('TableOperator SQL: 括弧が不正です。');
-      scopes.pop();
+      const closed = scopes.pop()!;
+      if (closed.joinGroup)
+        for (const [name, value] of closed.names) scopes.at(-1)!.names.set(name, value);
       continue;
     }
     if (word(t) === 'WITH') {
@@ -444,8 +458,8 @@ export function withOperatorReadAuthorization<T>(
     'unixepoch',
     'xtea_number_key',
     'xtea_timestamp_key',
-    'xtea_sql_compare',
-    'xtea_sql_like',
+    ...sqlNativeFunctionNames(),
+    ...sqlQueryAggregateNames,
     'xtea_fixed_char_key',
     'xtea_fixed_scalar_error',
     'xtea_fixed_unique',

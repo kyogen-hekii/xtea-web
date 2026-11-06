@@ -6,9 +6,12 @@ export { sqlNativeLog } from './sql-native-log';
 import {
   javaDoubleString,
   javaNumericInput,
+  parseFiniteFloat32,
+  float32FunctionSource,
+  createJavaNumericInput,
+  sqlTemporalFunctionSource,
   sqlExtractTemporal,
-  parseSqlTemporal,
-  sqlOrdinalDate,
+  parseSqlTemporalConstructor,
   type SqlTemporalFamily,
   type SqlTemporalField,
   sqlTimestampDate,
@@ -24,7 +27,11 @@ import {
 
 /** Stateless Derby value adapters, also reusable by SQL predicate consumers.
  * No source SQL, routine body, project or connection identity is evaluated. */
-export type SqlNativeNumberType = DerbyNumericType;
+export type SqlNativeNumberType = DerbyNumericType & {
+  sourceFamily?: DerbyNumericType['family'];
+  /** Local binder provenance, never a persisted definition or row descriptor. */
+  foldedConstant?: boolean;
+};
 /** NumberDataType.normalizeDOUBLE: SQL values never retain negative zero.
  * Keep this separate from the general Java/ADR formatting adapter. */
 const sqlDoubleText = (value: number): string => javaDoubleString(value === 0 ? 0 : value);
@@ -33,7 +40,7 @@ export function sqlNativeNumber(
   type: SqlNativeNumberType,
   args: (string | null)[],
 ): string | null {
-  if (operator === 'MOD' && ['decimal', 'double'].includes(type.family))
+  if (operator === 'MOD' && ['decimal', 'real', 'double'].includes(type.family))
     throw new Error('DEFAULT: MODの引数の型は整数だけです。');
   if (args.includes(null)) return null;
   return evaluateDerbyNumeric(
@@ -42,8 +49,10 @@ export function sqlNativeNumber(
     (args as string[]).map((text) => ({
       ...type,
       text,
-      numericKind: type.family === 'double' ? 'approximate' : 'exact',
+      numericKind: ['real', 'double'].includes(type.family) ? 'approximate' : 'exact',
     })),
+    (message) => new Error(message),
+    javaDoubleString,
   ).text;
 }
 export function sqlNativeNumberCast(
@@ -58,10 +67,51 @@ export function sqlNativeNumberCast(
   while (start < end && text.charCodeAt(start) <= 32) start++;
   while (end > start && text.charCodeAt(end - 1) <= 32) end--;
   text = text.slice(start, end);
+  if (character && text !== text.trim())
+    throw new Error('DEFAULT: 数値文字変換にはJava trim以外の空白を使えません。');
+  if (type.family === 'real') {
+    // CastNode:544–557 folds CHAR via Float.valueOf; :724–728 folds
+    // numeric constants via getDouble. Runtime SQLReal.setFrom:478–490
+    // instead calls getFloat for exact DVDs, double-first for String/SQLDouble.
+    const doubleFirst = type.foldedConstant
+      ? !character
+      : character || type.sourceFamily === 'double';
+    const value = doubleFirst
+      ? Math.fround(javaNumericInput.parseDouble(text))
+      : parseFiniteFloat32(text);
+    // A bind-folded Float.valueOf has already rounded to float: normalizeREAL
+    // (float), unlike normalizeREAL(double), permits rounding to zero.
+    if (
+      !Number.isFinite(value) ||
+      (value === 0 && Number(text) !== 0 && !(type.foldedConstant && character))
+    )
+      throw new Error('DEFAULT: REAL CASTの範囲外です。');
+    return sqlDoubleText(value);
+  }
   if (type.family === 'double') {
     const value = javaNumericInput.parseDouble(text);
     if (!Number.isFinite(value)) throw new Error('DEFAULT: DOUBLE CASTの範囲外です。');
     return sqlDoubleText(value);
+  }
+  if (
+    !character &&
+    ['real', 'double'].includes(type.sourceFamily ?? '') &&
+    ['integer', 'bigint'].includes(type.family)
+  ) {
+    const value = Number(text),
+      bits = type.bits ?? (type.family === 'bigint' ? 64 : 32);
+    if (!Number.isFinite(value)) throw new Error('DEFAULT: 浮動数値の整数CASTが範囲外です。');
+    if (bits === 32) return String(sqlNativeInt(text, true));
+    const upper = bits === 16 ? 32768 : 9223372036854775808,
+      lower = bits === 16 ? -32769 : -9223372036854775808;
+    if (value > upper || value < lower)
+      throw new Error('DEFAULT: 浮動数値の整数CASTが範囲外です。');
+    if (bits === 16) return String(BigInt.asIntN(16, BigInt(Math.trunc(value))));
+    return value >= 9223372036854775808
+      ? '9223372036854775807'
+      : value <= -9223372036854775808
+        ? '-9223372036854775808'
+        : String(BigInt(Math.trunc(value)));
   }
   if (character && type.family !== 'decimal' && !/^[+-]?\d+$/.test(text))
     throw new Error('DEFAULT: INTEGERへの文字変換が不正です。');
@@ -97,22 +147,7 @@ export function sqlNativeTemporal(
     if (date.getUTCFullYear() > 9999) throw new Error('DEFAULT: DATE(number)の年が範囲外です。');
     return date.toISOString().slice(0, 10);
   }
-  if (target === 'DATE' && source === 'string' && /^\d{7}$/.test(value))
-    return sqlOrdinalDate(value);
-  if (target === 'TIMESTAMP' && source !== 'cast-string' && /^\d{14}$/.test(value))
-    value =
-      value.slice(0, 4) +
-      '-' +
-      value.slice(4, 6) +
-      '-' +
-      value.slice(6, 8) +
-      ' ' +
-      value.slice(8, 10) +
-      ':' +
-      value.slice(10, 12) +
-      ':' +
-      value.slice(12);
-  return parseSqlTemporal(
+  return parseSqlTemporalConstructor(
     target,
     value,
     ['DATE', 'TIME', 'TIMESTAMP'].includes(source) ? (source as SqlTemporalFamily) : undefined,
@@ -381,6 +416,12 @@ export function sqlNativeCompare(kind: string, a: string | null, b: string | nul
   if (['decimal', 'integer', 'bigint'].includes(kind))
     return Number(exactDecimalOperation('cmp', a, b));
   if (kind === 'double') return Number(a) < Number(b) ? -1 : Number(a) > Number(b) ? 1 : 0;
+  if (kind === 'real') {
+    const type = { family: 'real' as const, precision: 7, scale: 0 };
+    const x = Number(sqlNativeNumberCast(a, type)),
+      y = Number(sqlNativeNumberCast(b, type));
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
   if (kind === 'string') return sqlNativeCompareText(a, b);
   const comparable = (value: string) =>
     kind === 'TIMESTAMP'
@@ -431,11 +472,58 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
   if (bound.has(db)) return;
   bindSqlPredicateFunctions(db);
   const text = sqlNativeText;
+  db.function('xtea_sql_blob', { deterministic: true }, (hex) => {
+    if (typeof hex !== 'string' || !/^(?:[0-9a-f]{2})*$/i.test(hex))
+      throw new Error('SQL binary carrierの形式が不正です。');
+    return Buffer.from(hex, 'hex');
+  });
+  db.function(
+    'xtea_sql_input',
+    { deterministic: true, useBigIntArguments: true },
+    (target, value) => {
+      if (value === null) return null;
+      if (target === 'BOOLEAN') return text(value) === 'true' || text(value) === '1' ? 1 : 0;
+      if (
+        [
+          'BINARY',
+          'VARBINARY',
+          'LONGVARBINARY',
+          'BLOB',
+          'BYTEA',
+          'CHAR FOR BIT DATA',
+          'VARCHAR FOR BIT DATA',
+        ].includes(String(target).toUpperCase()) &&
+        !(value instanceof Uint8Array)
+      )
+        throw new Error('BINARY入力はraw-byte carrierを指定してください。');
+      if (target === 'REAL') {
+        const number = Number(value);
+        if (!Number.isFinite(number) || number !== Math.fround(number))
+          throw new Error('REAL列にはcanonical binary32値が必要です。');
+        return sqlDoubleText(number);
+      }
+      return typeof value === 'bigint' ? String(value) : value;
+    },
+  );
+  db.function(
+    'xtea_sql_value',
+    { deterministic: true, useBigIntArguments: true },
+    (value, kind) => {
+      if (value === null) return null;
+      if (kind === 'boolean') return value === 0n || value === 0 ? 'false' : 'true';
+      return kind === 'string' ? text(value) : value;
+    },
+  );
+  db.function('xtea_sql_real_key', { deterministic: true, useBigIntArguments: true }, (value) =>
+    value === null
+      ? null
+      : Number(sqlNativeNumberCast(text(value), { family: 'real', precision: 7, scale: 0 })),
+  );
   const bytes = (value: string | null) => (value === null ? null : sqlNativeTextBytes(value));
   const descriptor = (value: unknown): SqlNativeNumberType => {
     const type = JSON.parse(String(value)) as SqlNativeNumberType;
     if (
-      !['integer', 'bigint', 'decimal', 'double'].includes(type.family) ||
+      !['integer', 'bigint', 'decimal', 'real', 'double'].includes(type.family) ||
       !Number.isInteger(type.precision) ||
       !Number.isInteger(type.scale) ||
       type.precision < 0 ||
@@ -458,8 +546,11 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
         : [text(left), text(right)],
     );
   });
-  db.function('xtea_sql_number_cast', { deterministic: true }, (type, character, value) =>
-    sqlNativeNumberCast(text(value), descriptor(type), character === 1),
+  db.function(
+    'xtea_sql_number_cast',
+    { deterministic: true, useBigIntArguments: true },
+    (type, character, value) =>
+      sqlNativeNumberCast(text(value), descriptor(type), Number(character) === 1),
   );
   db.function('xtea_sql_extract', { deterministic: true }, (field, source, value) => {
     if (
@@ -538,9 +629,15 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
       throw new Error('DEFAULT: 固定長値の文字CASTで切捨てが起きます。');
     return bytes(target === 'CHAR' ? source.slice(0, width).padEnd(width) : source.slice(0, width));
   });
-  db.function('xtea_sql_length', { deterministic: true }, (fixed, value) =>
-    value === null ? null : String(Number(fixed) < 0 ? text(value)!.length : Number(fixed)),
-  );
+  db.function('xtea_sql_length', { deterministic: true }, (fixed, value) => {
+    if (value === null) return null;
+    if (Number(fixed) === -2) {
+      if (!(value instanceof Uint8Array))
+        throw new Error('LENGTH(binary)にはraw-byte carrierが必要です。');
+      return String(value.length);
+    }
+    return String(Number(fixed) < 0 ? text(value)!.length : Number(fixed));
+  });
   db.function(
     'xtea_sql_substring',
     { deterministic: true },
@@ -557,4 +654,78 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
     bytes(sqlNativeTrim(text(value), text(character), String(mode))),
   );
   bound.add(db);
+}
+
+/** Derive authorization names from actual catalog registration, not a second
+ * allowlist which can silently omit newly implemented functions. */
+export function sqlNativeFunctionNames(): string[] {
+  const names: string[] = [];
+  bindSqlNativeFunctions({
+    function(name: string) {
+      names.push(name);
+    },
+  } as unknown as DatabaseSync);
+  return names;
+}
+
+/** Catalog-owned isolated-reader bridge. Add new catalog helpers here once;
+ * predicate lowering and both child programs consume the same registration. */
+export function sqlNativeFunctionSource(): string {
+  const helpers = {
+    sqlDoubleText,
+    sqlNativeNumber,
+    sqlNativeNumberCast,
+    sqlNativeTemporal,
+    sqlNativeTextBytes,
+    sqlNativeText,
+    sqlNativeInt,
+    sqlNativeSubstring,
+    sqlNativeLocate,
+    sqlNativeTrim,
+    sqlNativeLike,
+    sqlNativeExp,
+    sqlNativeLog,
+    sqlNativeSysfun,
+    sqlNativeBoolean,
+    sqlNativeCompareText,
+    sqlNativeCompare,
+    sqlNativeIn,
+    bindSqlPredicateFunctions,
+    bindSqlNativeFunctions,
+  };
+  const source =
+    float32FunctionSource() +
+    '\n' +
+    sqlTemporalFunctionSource() +
+    '\n' +
+    'const javaNumericInput = (' +
+    createJavaNumericInput.toString() +
+    ')(javaDoubleString);\n' +
+    'const bound = new WeakSet();\n' +
+    Object.entries(helpers)
+      .map(([name, fn]) => 'const ' + name + ' = ' + fn.toString() + ';')
+      .join('\n');
+  // Vite's test transform and tsx's production loader qualify imported function
+  // references in toString(). Link only these reviewed imports to the same
+  // embedded helpers, never arbitrary properties or caller-provided source.
+  const imports = [
+    'javaDoubleString',
+    'javaNumericInput',
+    'parseFiniteFloat32',
+    'sqlExtractTemporal',
+    'parseSqlTemporal',
+    'parseSqlTemporalConstructor',
+    'sqlTimestampDate',
+    'sqlTimestampTime',
+    'divideExactDecimalAtScale',
+    'exactDecimalOperation',
+    'evaluateDerbyNumeric',
+    'normalizeDerbyDecimal',
+    'sqlNativeExp',
+    'sqlNativeLog',
+  ];
+  return source.replace(
+    new RegExp('(?:__vite_ssr_import_\\d+__|import_[\\w$]+)\\.(' + imports.join('|') + ')\\b', 'g'),
+    '$1',
+  );
 }

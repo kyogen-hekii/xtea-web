@@ -14,6 +14,7 @@ import {
   sqlDefaultCastType,
   sqlDefaultClob,
   validateSqlDefaultArguments,
+  validateSqlImplicitNumericCast,
   type SqlDefault,
   type ModelDocument,
   type ModelTable,
@@ -372,7 +373,11 @@ function defaultCastSize(node: Extract<SqlDefault, { kind: 'cast' }>): number {
   const source = validateSqlDefaultArguments(node.args[0]!);
   if (source === 'number') {
     const type = defaultNumberType(node.args[0]!);
-    return type.precision + 1 + (type.scale > 0 ? 1 : 0);
+    // G:6965–6973 -> CastNode:224–266: omitted datatype-function length
+    // uses internal precision, sign and (only for scale > 0) a decimal point.
+    // NumericTypeCompiler.getCastToCharWidth is the separate implicit path.
+    const precision = type.family === 'double' ? 52 : type.family === 'real' ? 23 : type.precision;
+    return precision + 1 + (type.scale > 0 ? 1 : 0);
   }
   if (source === 'string')
     return Math.min(defaultStringType(node.args[0]!).width, node.target === 'CHAR' ? 254 : 32672);
@@ -417,6 +422,7 @@ function defaultStringType(node: SqlDefault): { width: number; varying: boolean 
   };
 }
 function implicitNumberType(character: SqlDefault, numeric: DefaultNumberType): DefaultNumberType {
+  validateSqlImplicitNumericCast(character, ['real', 'double'].includes(numeric.family));
   const width = defaultStringType(character).width;
   return numeric.family === 'decimal'
     ? { ...numeric, precision: numeric.precision + 2 * width, scale: numeric.scale + width }
@@ -435,8 +441,8 @@ function defaultNumberType(node: SqlDefault): DefaultNumberType {
   if (node.kind === 'cast' || node.kind === 'input') {
     if (['DECIMAL', 'NUMERIC'].includes(node.target))
       return { family: 'decimal', precision: node.size, scale: node.scale };
-    if (node.target === 'DOUBLE' || node.target === 'REAL')
-      return { family: 'double', precision: 15, scale: 0 };
+    if (node.target === 'REAL') return { family: 'real', precision: 7, scale: 0 };
+    if (node.target === 'DOUBLE') return { family: 'double', precision: 15, scale: 0 };
     const bits = node.target === 'SMALLINT' ? 16 : node.target === 'BIGINT' ? 64 : 32;
     return {
       family: bits === 64 ? 'bigint' : 'integer',
@@ -493,6 +499,8 @@ function defaultNumberType(node: SqlDefault): DefaultNumberType {
     return types[0]!;
   if (types.some((type) => type.family === 'double'))
     return { family: 'double', precision: 15, scale: 0 };
+  if (types.some((type) => type.family === 'real'))
+    return { family: 'real', precision: 7, scale: 0 };
   if (!types.some((type) => type.family === 'decimal'))
     return types.reduce((a, b) => (a.precision >= b.precision ? a : b));
   const a = types[0]!,
@@ -528,10 +536,16 @@ function castDefaultNumber(
   text: string | null,
   type: DefaultNumberType,
   character = false,
+  sourceFamily?: DefaultNumberType['family'],
+  foldedConstant = false,
 ): NativeNumber | null {
   if (text === null) return null;
-  const value = sqlNativeNumberCast(text, type, character)!;
-  return { ...type, text: value, numericKind: type.family === 'double' ? 'approximate' : 'exact' };
+  const value = sqlNativeNumberCast(text, { ...type, sourceFamily, foldedConstant }, character)!;
+  return {
+    ...type,
+    text: value,
+    numericKind: ['real', 'double'].includes(type.family) ? 'approximate' : 'exact',
+  };
 }
 /** The shared DEFAULT AST's numeric constants use the existing exact arithmetic
  * adapter. Integer division truncates; INTEGER/BIGINT overflow is not promoted
@@ -605,7 +619,13 @@ function nativeNumber(node: SqlDefault): NativeNumber | null {
         );
         return castDefaultNumber(text, type);
       }
-      return castDefaultNumber(text, type, validateSqlDefaultArguments(arg) === 'string');
+      return castDefaultNumber(
+        text,
+        type,
+        validateSqlDefaultArguments(arg) === 'string',
+        validateSqlDefaultArguments(arg) === 'number' ? defaultNumberType(arg).family : undefined,
+        foldedDefaultConstant(node),
+      );
     }
     const chosen = chooseDefault(node);
     const value = chosen ? nativeNumber(chosen) : null;
@@ -647,15 +667,20 @@ function fixedDefaultLength(node: SqlDefault): number | undefined {
     const string = defaultStringType(node);
     return string.varying ? undefined : string.width;
   }
+  // Binary width is a maximum, not the runtime byte count. The native dynamic
+  // LENGTH callback's -2 descriptor must never become a constant SQL value.
+  if (type === 'binary') return undefined;
   if (type === 'number') {
     const number = defaultNumberType(node);
     return number.family === 'decimal'
       ? Math.floor(number.precision / 2) + 1
-      : number.family === 'integer'
-        ? number.bits === 16
-          ? 2
-          : 4
-        : 8;
+      : number.family === 'real'
+        ? 4
+        : number.family === 'integer'
+          ? number.bits === 16
+            ? 2
+            : 4
+          : 8;
   }
   return type === 'DATE'
     ? 4
@@ -679,6 +704,50 @@ export function fixedNumericBinding(node: SqlDefault) {
       node.kind === 'builtin' && node.name === 'LENGTH'
         ? fixedDefaultLength(node.args[0]!)
         : undefined,
+  };
+}
+/** Generic row-expression bridge to the DEFAULT binder and native catalog.
+ * Only the compiler supplies input SQL; authored SQL never enters this seam. */
+export function lowerSqlNativeExpression(
+  node: SqlDefault,
+  input: (slot: number, target: string) => string,
+) {
+  const attach = (value: SqlDefault): SqlDefault =>
+    value.kind === 'input'
+      ? { ...value, sql: input(value.slot, value.target) }
+      : 'args' in value
+        ? { ...value, args: value.args.map(attach) }
+        : value;
+  const bound = bindDefaultCaseResults(attach(node), true);
+  validateSqlDefaultArguments(bound);
+  const refusePendingBinary = (value: SqlDefault): void => {
+    if (
+      value.kind === 'builtin' &&
+      value.name === 'LENGTH' &&
+      validateSqlDefaultArguments(value.args[0]!) === 'binary'
+    )
+      throw new StorageError(
+        'LENGTH(binary): C7の共有catalog adapter統合待ちです。述語では拒否します。',
+        422,
+      );
+    if (value.kind === 'concat' && validateSqlDefaultArguments(value) === 'binary')
+      throw new StorageError(
+        'CONCAT(binary): C7の共有raw-byte catalog adapter統合待ちです。UTF-16で代用しません。',
+        422,
+      );
+    if ('args' in value) value.args.forEach(refusePendingBinary);
+  };
+  refusePendingBinary(bound);
+  validateDefaultCapabilities(bound);
+  const type = validateSqlDefaultArguments(bound);
+  const descriptor = type === 'number' ? defaultNumberType(bound) : undefined;
+  const string =
+    type === 'string' ? { ...defaultStringType(bound), clob: sqlDefaultClob(bound) } : undefined;
+  return {
+    sql: type === 'number' ? numericOperand(bound) : expressionOperand(bound),
+    type,
+    descriptor,
+    string,
   };
 }
 export function fixedNumericConstant(node: SqlDefault): DerbyNumber | null {
@@ -709,8 +778,11 @@ function evaluateDefaultBuiltin(node: Extract<SqlDefault, { kind: 'builtin' }>):
       validateSqlDefaultArguments(source) === 'string'
         ? stringOperand(source)
         : expressionOperand(source);
-    if (node.name === 'LENGTH')
-      return '(xtea_sql_length(' + (fixedDefaultLength(source) ?? -1) + ',' + sourceSQL + '))';
+    if (node.name === 'LENGTH') {
+      const descriptor =
+        validateSqlDefaultArguments(source) === 'binary' ? -2 : (fixedDefaultLength(source) ?? -1);
+      return '(xtea_sql_length(' + descriptor + ',' + sourceSQL + '))';
+    }
     if (node.name === 'TRIM')
       return (
         '(xtea_sql_trim(' +
@@ -737,13 +809,13 @@ function evaluateDefaultBuiltin(node: Extract<SqlDefault, { kind: 'builtin' }>):
         ',' +
         number(start, '1') +
         ',' +
-        (start && defaultNumberType(start).family === 'double' ? 1 : 0) +
+        (start && ['real', 'double'].includes(defaultNumberType(start).family) ? 1 : 0) +
         '))'
       );
     const length = node.args[2];
     const flags =
-      (start && defaultNumberType(start).family === 'double' ? 1 : 0) |
-      (length && defaultNumberType(length).family === 'double' ? 2 : 0);
+      (start && ['real', 'double'].includes(defaultNumberType(start).family) ? 1 : 0) |
+      (length && ['real', 'double'].includes(defaultNumberType(length).family) ? 2 : 0);
     return (
       '(xtea_sql_substring(' +
       sourceSQL +
@@ -895,7 +967,11 @@ function evaluateDefaultBuiltin(node: Extract<SqlDefault, { kind: 'builtin' }>):
 }
 function defaultComparisonKind(args: SqlDefault[]): string {
   if (args.some((arg) => validateSqlDefaultArguments(arg) === 'number'))
-    return args.some((arg) => defaultNumberType(arg).family === 'double') ? 'double' : 'decimal';
+    return args.some((arg) => defaultNumberType(arg).family === 'double')
+      ? 'double'
+      : args.some((arg) => defaultNumberType(arg).family === 'real')
+        ? 'real'
+        : 'decimal';
   return args.map(validateSqlDefaultArguments).find((type) => type !== 'null') ?? 'string';
 }
 function defaultCondition(node: SqlDefault): boolean | null {
@@ -944,12 +1020,7 @@ function defaultCondition(node: SqlDefault): boolean | null {
   if (left === null || right === null) return null;
   const type = validateSqlDefaultArguments(a);
   const numeric = type === 'number';
-  const kind = numeric
-    ? defaultNumberType(a).family === 'double' ||
-      defaultNumberType(node.args[1]!).family === 'double'
-      ? 'double'
-      : 'decimal'
-    : type;
+  const kind = numeric ? defaultComparisonKind(node.args) : type;
   const comparison = sqlNativeCompare(
     kind,
     numeric ? nativeNumber(a)!.text : left,
@@ -987,6 +1058,7 @@ function chooseDefault(
 /** Numeric SQL is TEXT between shared native operations; never SQLite REAL.
  * Static type descriptors stay separate from the value's BigDecimal scale. */
 function numericOperand(node: SqlDefault): string {
+  if (node.kind === 'input') return node.sql;
   if (!currentDefault(node)) return literal(nativeNumber(node)?.text ?? null);
   const type = defaultNumberType(node);
   const cast = (arg: SqlDefault, force = false) => {
@@ -995,7 +1067,12 @@ function numericOperand(node: SqlDefault): string {
     if (!force && source === 'number' && defaultNumberType(arg).family === type.family) return sql;
     return (
       '(xtea_sql_number_cast(' +
-      literal(JSON.stringify(type)) +
+      literal(
+        JSON.stringify({
+          ...type,
+          sourceFamily: source === 'number' ? defaultNumberType(arg).family : undefined,
+        }),
+      ) +
       ',' +
       (source === 'string' ? 1 : 0) +
       ',' +
@@ -1065,6 +1142,7 @@ function numericOperand(node: SqlDefault): string {
   );
 }
 function stringOperand(node: SqlDefault): string {
+  if (validateSqlDefaultArguments(node) === 'binary') return expressionOperand(node);
   if (!currentDefault(node)) {
     const value = decodeDefault(evaluateNativeDefault(node));
     return value === null ? 'NULL' : "X'" + Buffer.from(value, 'utf16le').toString('hex') + "'";
@@ -1089,7 +1167,7 @@ function evaluateDefaultExpression(
     const args = node.args.map((arg) =>
       node.name === 'RAND' &&
       validateSqlDefaultArguments(arg) === 'number' &&
-      defaultNumberType(arg).family === 'double' &&
+      ['real', 'double'].includes(defaultNumberType(arg).family) &&
       !foldedDefaultConstant(arg)
         ? '(xtea_sql_integer_get(' + numericOperand(arg) + ',1))'
         : '(xtea_sql_number_cast(' + type + ',0,' + numericOperand(arg) + '))',
@@ -1223,9 +1301,7 @@ function evaluateDefaultExpression(
     if (!node.operator.startsWith('IS ') && !['AND', 'OR', 'NOT'].includes(node.operator)) {
       const numeric = argTypes.includes('number');
       const kind = numeric
-        ? node.args.some((arg) => defaultNumberType(arg).family === 'double')
-          ? 'double'
-          : 'decimal'
+        ? defaultComparisonKind(node.args)
         : (argTypes.find((type) => type !== 'null') ?? 'string');
       const args = node.args.map((arg) =>
         validateSqlDefaultArguments(arg) === 'null'
@@ -1250,6 +1326,11 @@ function evaluateDefaultExpression(
       : '(' + args[0] + ' ' + node.operator + (args.length === 2 ? ' ' + args[1] : '') + ')';
   }
   if (node.kind === 'concat') {
+    if (dynamic && type === 'binary')
+      throw new StorageError(
+        'CONCAT(binary): 共有catalogのraw-byte adapterが未提供です。UTF-16で代用しません。',
+        422,
+      );
     if (dynamic) return '(xtea_sql_concat(' + node.args.map(stringOperand).join(',') + '))';
     const args = node.args.map((arg) => decodeDefault(evaluateNativeDefault(arg)));
     if (args.includes(null)) return 'NULL';
@@ -1268,6 +1349,7 @@ function evaluateDefaultExpression(
   if (dynamic) {
     const arg =
       source === 'string' ? stringOperand(node.args[0]!) : expressionOperand(node.args[0]!);
+    if (source === 'null') return arg;
     if (['DATE', 'TIME', 'TIMESTAMP'].includes(type) && source === type) return arg;
     if (type === 'string') {
       const value =
@@ -1418,7 +1500,11 @@ function currentDefault(node: SqlDefault): boolean {
     return true;
   if (node.kind === 'builtin' && node.name === 'LENGTH' && node.args[0]!.kind === 'current')
     return false;
-  return node.kind === 'current' || ('args' in node && node.args.some(currentDefault));
+  return (
+    node.kind === 'input' ||
+    node.kind === 'current' ||
+    ('args' in node && node.args.some(currentDefault))
+  );
 }
 /** Whether binding replaces this subtree with a ConstantNode. Do not fold
  * arithmetic/CASE/COALESCE or decimal-target CASTs: their runtime failures
@@ -1489,7 +1575,7 @@ function validateDefaultCapabilities(node: SqlDefault): void {
     node.args.some(
       (arg) =>
         validateSqlDefaultArguments(arg) === 'number' &&
-        ['decimal', 'double'].includes(defaultNumberType(arg).family),
+        ['decimal', 'real', 'double'].includes(defaultNumberType(arg).family),
     )
   )
     throw new StorageError('DEFAULT: MODの引数の型は整数だけです。', 422);
@@ -1502,6 +1588,15 @@ function validateDefaultCapabilities(node: SqlDefault): void {
         422,
       );
     const character = sqlDefaultCastType(node.target) === 'string';
+    if (
+      source === 'number' &&
+      defaultNumberType(node.args[0]!).family === 'real' &&
+      (character || ['DECIMAL', 'NUMERIC'].includes(node.target))
+    )
+      throw new StorageError(
+        'REAL getStringの文字/DECIMAL CASTには共有Float文字表示adapterが必要です。lossless数値carrierで代用しません。',
+        422,
+      );
     // CastNode:334–346 binds literal temporal -> CHAR through the JDBC
     // object's toString(), not SQLDate/SQLTime.getString(). VARCHAR and
     // non-constant CHAR casts follow the separate runtime getString path.
@@ -1564,11 +1659,10 @@ function nativeDefault(node: SqlDefault): string {
   return evaluateNativeDefault(bound);
 }
 function evaluateNativeDefault(node: SqlDefault): string {
-  if (node.kind === 'input')
-    throw new StorageError(
-      '行入力の値はSQL引数として束縛してください。DEFAULT評価で値を推測しません。',
-      422,
-    );
+  if (node.kind === 'input') {
+    if (!node.sql) throw new StorageError('行入力は検証済みcompilerから束縛してください。', 422);
+    return node.sql;
+  }
   if (node.kind === 'current') return node.name;
   if (node.kind === 'register')
     throw new StorageError(
@@ -1633,7 +1727,9 @@ function evaluateNativeDefault(node: SqlDefault): string {
           ',' +
           literal(source === 'string' && node.type === 'TIME' ? 'cast-string' : source) +
           ',' +
-          (source === 'number' && defaultNumberType(arg).family === 'double' ? 1 : 0) +
+          (source === 'number' && ['real', 'double'].includes(defaultNumberType(arg).family)
+            ? 1
+            : 0) +
           ',' +
           (source === 'number' ? numericOperand(arg) : stringOperand(arg)) +
           '))'

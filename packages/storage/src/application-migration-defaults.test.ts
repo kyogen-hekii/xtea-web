@@ -903,10 +903,48 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ['DATE(SMALLINT(2))', 'DATE', '1970-01-02'],
     ['DATE(BIGINT(2))', 'DATE', '1970-01-02'],
     ["DATE(DOUBLE('2.9'))", 'DATE', '1970-01-02'],
+    ["DATE(DOUBLE('1')+CAST(1 AS REAL))", 'DATE', '1970-01-02'],
+    ["DATE(DOUBLE(CAST('1' AS VARCHAR(20)))+DOUBLE(1))", 'DATE', '1970-01-02'],
+    ["DATE(CAST(CAST('1' AS CLOB(20)) AS VARCHAR(20))+1)", 'DATE', '1970-01-02'],
+    ["DATE(DOUBLE(CAST(CAST('1' AS CLOB(20)) AS VARCHAR(20)))+1)", 'DATE', '1970-01-02'],
+    // SQLBinary.getLength(): byte count, never the dynamic callback's -2 tag.
+    ["DATE(LENGTH(X'01020304')+3)", 'DATE', '1970-01-07'],
+    ["DATE(LENGTH(X'')+1)", 'DATE', '1970-01-01'],
+    ["DATE(LENGTH(X'ff')+1)", 'DATE', '1970-01-02'],
+    ["DATE(LENGTH(X'ff0080')+1)", 'DATE', '1970-01-04'],
     ['DATE(LENGTH(CHAR(2)))', 'DATE', '1970-01-11'],
     ['DATE(LENGTH(CHAR(SMALLINT(2))))', 'DATE', '1970-01-06'],
     ['DATE(LENGTH(CHAR(BIGINT(2))))', 'DATE', '1970-01-20'],
-    ['DATE(LENGTH(CHAR(DOUBLE(2))))', 'DATE', '1970-01-16'],
+    // G:6965–6973 -> CastNode:224–266: datatype-function length is
+    // precision+1+(scale>0?1:0). TypeId:77–89 gives DOUBLE internal precision 52.
+    // NumericTypeCompiler.getCastToCharWidth(54) is a separate implicit path.
+    ['DATE(LENGTH(CHAR(DOUBLE(2))))', 'DATE', '1970-02-22'],
+    ['DATE(LENGTH(CHAR(CAST(2 AS DECIMAL(4,0)))))', 'DATE', '1970-01-05'],
+    ['DATE(LENGTH(CHAR(CAST(2 AS DECIMAL(4,2)))))', 'DATE', '1970-01-06'],
+    ['DATE(LENGTH(CHAR(DOUBLE(2),54)))', 'DATE', '1970-02-23'],
+    // CastNode:544–557 / 724–728 versus SQLReal:478–490: bind-folded
+    // numeric constants differ from numeric row/expression DVDs. SQL CHAR ->
+    // REAL is illegal (CharTypeCompiler:54–65); legal DOUBLE(string) stays double-first.
+    [
+      'DATE(CASE WHEN CAST(CAST(1.000000059604644775390625000001 AS REAL) AS DOUBLE)=1 THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+    ],
+    [
+      "DATE(CASE WHEN CAST(CAST(DOUBLE('1.000000059604644775390625000001') AS REAL) AS DOUBLE)=1 THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+    ],
+    [
+      'DATE(CASE WHEN CAST(CAST(1.000000059604644775390625000001+0 AS REAL) AS DOUBLE)=1.0000001192092896 THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+    ],
+    [
+      "DATE(CASE WHEN CAST(CAST(DOUBLE('1.000000059604644775390625000001'||'') AS REAL) AS DOUBLE)=1 THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+    ],
     ['DATE({fn LENGTH(CHAR(2))})', 'DATE', '1970-01-01'],
     ["DATE(LENGTH(VARCHAR('🙂')))", 'DATE', '1970-01-02'],
     ["DATE(YEAR(DATE('1970-01-01'))-1968)", 'DATE', '1970-01-02'],
@@ -1043,6 +1081,37 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ],
     [
       'DATE(CASE YEAR(CURRENT_DATE) WHEN NOT IN (2029,2030) THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    ['DATE(LENGTH(CHAR(DOUBLE(YEAR(CURRENT_DATE)))))', 'DATE', '1970-02-22', '1970-02-22'],
+    [
+      'DATE(LENGTH(CHAR(CAST(YEAR(CURRENT_DATE) AS DECIMAL(4,0)))))',
+      'DATE',
+      '1970-01-05',
+      '1970-01-05',
+    ],
+    [
+      'DATE(CASE WHEN CAST(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1.000000059604644775390625000001 ELSE -1.000000059604644775390625000001 END AS REAL) AS DOUBLE)=1.0000001192092896 THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST(CAST(1.000000059604644775390625000001 AS REAL) AS DOUBLE)+1 ELSE CAST(CAST(1.000000059604644775390625000001 AS REAL) AS DOUBLE)+2 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "DATE(DOUBLE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '1' ELSE '2' END)+1)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "DATE(DOUBLE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST('1' AS CLOB(20)) ELSE CAST('2' AS CLOB(20)) END AS VARCHAR(20)))+1)",
       'DATE',
       '1970-01-02',
       '1970-01-03',
@@ -1608,7 +1677,38 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ],
     ['DATE(LENGTH(CAST(TIMESTAMP(NULL) AS VARCHAR(29))))', 'JDBC getString'],
     ['DATE(CAST(CURRENT_TIMESTAMP AS VARCHAR(29)))', 'JDBC getString'],
+    ["DATE(CAST('1' AS CLOB(20))+1)", 'CLOBから数値'],
+    ["DATE(1+COALESCE(CAST('1' AS CLOB(20)),CAST(NULL AS CLOB(20))))", 'CLOBから数値'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE TRIM(CAST('1' AS CLOB(20)))+1 END)", 'CLOBから数値'],
+    [
+      "DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST('1' AS CLOB(20)) ELSE CAST('2' AS CLOB(20)) END+1)",
+      'CLOBから数値',
+    ],
+    ["DATE('1'+DOUBLE(1))", '文字からREAL/DOUBLE'],
+    ["DATE(DOUBLE(1)+'1')", '文字からREAL/DOUBLE'],
+    ["DATE('1'+CAST(1 AS REAL))", '文字からREAL/DOUBLE'],
+    ["DATE(CAST(1 AS REAL)+'1')", '文字からREAL/DOUBLE'],
+    ['DATE(CAST(NULL AS VARCHAR(20))+CAST(1 AS REAL))', '文字からREAL/DOUBLE'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE '1'+DOUBLE(1) END)", '文字からREAL/DOUBLE'],
+    [
+      "DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '1' ELSE '2' END+CAST(1 AS REAL))",
+      '文字からREAL/DOUBLE',
+    ],
+    [
+      "DATE(CAST(1 AS REAL)+(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '1' ELSE '2' END))",
+      '文字からREAL/DOUBLE',
+    ],
+    [
+      "DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '1' ELSE '2' END+DOUBLE(1))",
+      '文字からREAL/DOUBLE',
+    ],
+    [
+      "DATE(DOUBLE(1)+(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '1' ELSE '2' END))",
+      '文字からREAL/DOUBLE',
+    ],
     ["DATE(CAST('2' AS DOUBLE))", 'CASTの引数の型'],
+    ["DATE(CAST('1.000000059604644775390625000001' AS REAL))", 'CASTの引数の型'],
+    ["DATE(CAST('1'||'2' AS REAL))", 'CASTの引数の型'],
     ["DATE(CASE WHEN TRUE THEN 2 ELSE CAST('2' AS DOUBLE) END)", 'CASTの引数の型'],
     ["DATE(CAST(CAST('2' AS VARCHAR(2)) AS DOUBLE))", 'CASTの引数の型'],
     ['DATE(CAST(CAST(NULL AS VARCHAR(2)) AS DOUBLE))', 'CASTの引数の型'],

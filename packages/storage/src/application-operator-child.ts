@@ -1,13 +1,8 @@
 import { numberKey } from './application-sql';
-import { javaDoubleString, sqlTimestampComparisonKey } from '@xtea/model';
+import { javaDoubleString } from '@xtea/model';
 import { registerDerbyPredicateFunctions } from './application-derby-compare';
-import {
-  sqlNativeText,
-  sqlNativeCompareText,
-  sqlNativeCompare,
-  sqlNativeLike,
-  bindSqlPredicateFunctions,
-} from './sql-native-functions';
+import { sqlNativeFunctionSource } from './sql-native-functions';
+import { registerDerbyQueryAggregates } from './sql-query-aggregates';
 import {
   parseExactDecimal,
   formatExactDecimal,
@@ -34,12 +29,7 @@ const __name = (fn, name) => Object.defineProperty(fn, 'name', { value: name, co
 const { DatabaseSync, constants } = require('node:sqlite');
 ${numberKey.toString()}
 ${javaDoubleString.toString()}
-${sqlTimestampComparisonKey.toString()}
-const sqlNativeText = ${sqlNativeText.toString()};
-${sqlNativeCompareText.toString()}
-${sqlNativeCompare.toString()}
-${sqlNativeLike.toString()}
-${bindSqlPredicateFunctions.toString()}
+${sqlNativeFunctionSource()}
 ${registerDerbyPredicateFunctions.toString()}
 const MAX_DIGITS = 2048;
 const MAX_SCALE = 256;
@@ -58,6 +48,9 @@ ${exactDecimalKey.toString()}
 ${exactRangeEvaluate.toString()}
 ${registerExactDecimalFunctions.toString()}
 ${registerExactRangeFunctions.toString()}
+const queryAggregateConnections = new WeakSet();
+${registerDerbyQueryAggregates.toString()}
+const bindQueryAggregates = db => registerDerbyQueryAggregates(db, { compare:sqlNativeCompare,cast:sqlNativeNumberCast,text:sqlNativeText,exact:exactDecimalOperation,divide:divideExactDecimalAtScale,normalize:normalizeDerbyDecimal,numeric:evaluateDerbyNumeric,double:javaDoubleString,key:exactDecimalKey,timestamp:sqlTimestampComparisonKey });
 `;
 
 export const operatorReadSource =
@@ -76,7 +69,8 @@ function operatorRead(input, ready = () => {}) {
       value === null ? null : numberKey(String(value), Number(scale)));
     db.function('xtea_upper', { deterministic: true }, (value) =>
       value === null ? null : String(value).toUpperCase());
-    bindSqlPredicateFunctions(db);
+    bindSqlNativeFunctions(db);
+    bindQueryAggregates(db);
     registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey);
     registerDerbyNumericFunctions(db, undefined, javaDoubleString);
     registerExactDecimalFunctions(db);
@@ -140,7 +134,8 @@ try {
     value === null ? null : numberKey(String(value), Number(scale)));
   db.function('xtea_upper', { deterministic: true }, (value) =>
     value === null ? null : String(value).toUpperCase());
-  bindSqlPredicateFunctions(db);
+  bindSqlNativeFunctions(db);
+  bindQueryAggregates(db);
   registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey);
   registerDerbyNumericFunctions(db, undefined, javaDoubleString);
   registerExactDecimalFunctions(db);

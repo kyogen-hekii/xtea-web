@@ -219,6 +219,149 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'AUDIT-S30-1106C-01/02 %s all four counterexamples are diagnosed in six E14 scopes and never stage old data',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      for (const table of f.document.tables)
+        table.fields.push(
+          { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+          { ...newField('C', 'CLOB'), type: 'CLOB', size: 20 },
+        );
+      const saved = f.store.saveApplication(f.id, 1, f.definition);
+      expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+      f.store.applyApplication(f.id, 2, f.document.id);
+      const db = openDatabase(join(f.root, f.id, 'data.sqlite3'));
+      try {
+        const physical = String(
+          db
+            .prepare('SELECT physical FROM xtea_table_bindings WHERE table_id=?')
+            .get(f.document.tables[0]!.id)!.physical,
+        );
+        db.exec('UPDATE ' + quote(physical) + " SET ID=1,C='1'");
+      } finally {
+        db.close();
+      }
+      const source = f.document.tables[0]!.id;
+      let revision = 2;
+      for (const [type, text, reason] of [
+        ['CLOB', 'C+ID=2', 'CLOBから数値'],
+        [
+          'CLOB',
+          'ID=(SELECT d.C+0 FROM (SELECT CAST(C AS CLOB(20)) AS C FROM ' + source + ') d)',
+          'CLOBから数値',
+        ],
+        ['VARCHAR', 'C+CAST(ID AS REAL)=2', '文字からREAL/DOUBLE'],
+        ['VARCHAR', 'CAST(ID AS DOUBLE)+C=2', '文字からREAL/DOUBLE'],
+      ]) {
+        for (const table of f.document.tables)
+          table.fields.find((field) => field.id === 'C')!.type = type!;
+        for (const [, mutate] of scopes) mutate(f.document, text!);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const rejected = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = rejected.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues, text).toHaveLength(6);
+        expect(issues.every((issue) => issue.message.includes(reason!))).toBe(true);
+        expect(new ProjectStore(f.root).application(f.id).definition).toEqual(rejected.definition);
+        const before = f.snapshot();
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.blockingIssues.filter((issue) => issue.code === 'sql-predicate')).toHaveLength(
+          6,
+        );
+        expect(plan.planToken).toBe('');
+        expect(plan.changes).toEqual([]);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(reason);
+        expect(f.store.application(f.id).activeRevision).toBe(2);
+        expect(f.snapshot()).toEqual(before);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV-S30-1106C-08/09/10 %s derived bindings publish in six scopes and invalid aliases/correlation never stage',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      const fn = f.document.functions[0]!;
+      const rows = f.store.applicationList(f.id, fn.id, {}).records;
+      const source = f.document.tables[0]!.id;
+      const valid =
+        '1=(SELECT MOD(d.N,2) FROM (SELECT 2+1 AS N FROM ' + source + ' i FETCH FIRST ROW ONLY) d)';
+      for (const [, mutate] of scopes) mutate(f.document, valid);
+      f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+      const saved = f.store.saveApplication(f.id, 1, f.definition);
+      expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+      expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+      expect(f.store.planApplication(f.id, f.document.id).blockingIssues).toEqual([]);
+      f.store.applyApplication(f.id, 2, f.document.id);
+      expect(f.store.applicationList(f.id, fn.id, {}).records).toEqual(rows);
+      let revision = 2;
+      for (const invalid of [
+        '1=(SELECT d.K FROM (VALUES (1)) d(K) CROSS JOIN (VALUES (2)) D(K))',
+        'EXISTS (SELECT d.K FROM ' +
+          source +
+          ' s CROSS JOIN (SELECT s.TENANT AS K FROM ' +
+          source +
+          ' i) d)',
+      ]) {
+        for (const [, mutate] of scopes) mutate(f.document, invalid);
+        const rejected = f.store.saveApplication(f.id, revision++, f.definition);
+        expect(rejected.issues.filter((issue) => issue.code === 'sql-predicate')).toHaveLength(6);
+        const before = f.snapshot();
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.blockingIssues.filter((issue) => issue.code === 'sql-predicate')).toHaveLength(
+          6,
+        );
+        expect(plan.planToken).toBe('');
+        expect(plan.changes).toEqual([]);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          /固定検索条件.*位置/s,
+        );
+        expect(f.snapshot()).toEqual(before);
+        expect(f.store.application(f.id).activeRevision).toBe(2);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV-S30-1106C-04 %s authored/imported publication accepts parentheses inside projection strings in every predicate scope',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      const fn = f.document.functions[0]!;
+      const rows = f.store.applicationList(f.id, fn.id, {}).records;
+      expect(rows).toHaveLength(1);
+      let revision = 1;
+      for (const projection of ["')'", "'('", "LENGTH(')')", "LENGTH('a'')(')"]) {
+        const text = 'EXISTS (SELECT ' + projection + ' FROM ' + f.document.tables[0]!.id + ' p)';
+        for (const [, mutate] of scopes) mutate(f.document, text);
+        // The negative-scope fixture intentionally used an empty candidate
+        // mapping. Positive apply needs an independently valid add-row list.
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        expect(
+          saved.issues.filter((issue) => issue.code === 'sql-predicate'),
+          text,
+        ).toEqual([]);
+        expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+        expect(f.store.planApplication(f.id, f.document.id).blockingIssues, text).toEqual([]);
+        f.store.applyApplication(f.id, revision, f.document.id);
+        expect(f.store.application(f.id).activeRevision).toBe(revision);
+        expect(f.store.applicationList(f.id, fn.id, {}).records, text).toEqual(rows);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
 test('an invalid predicate retained in an old active revision is never grandfathered during no-op reapply', () => {
   const f = setup(false);
   try {

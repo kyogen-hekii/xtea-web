@@ -15,6 +15,357 @@ import { compileFixedWhere } from './application-fixed-where';
 import { executeTableOperator } from './application-table-operator';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { referenceTable } from './application-reference-table';
+import { runBoundedOperatorRead } from './application-operator-isolate';
+
+test('RV-S30-1106C-06..10 widths, REAL ConstantNode/DVD paths and derived binding in main and both actual children', async () => {
+  const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+  helper.reset();
+  const db = openDatabase(':memory:');
+  const table = newTable('RECORDS', 'Records');
+  table.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+    { ...newField('N', 'Exact'), type: 'DECIMAL', size: 31, scale: 30 },
+    { ...newField('T', 'Character'), type: 'VARCHAR', size: 64 },
+  ];
+  const aux = newTable('AUX', 'Auxiliary');
+  aux.fields = [{ ...newField('K', 'K'), type: 'INTEGER', size: 10 }];
+  const document = newDocument('runtime', 'BindingPaths', 'Binding paths');
+  document.tables = [table, aux];
+  // Independent IEEE facts: midpoint is 1+2^-24; the exact decimal is just
+  // above it, but its binary64 representation is the exact midpoint.
+  const midpoint = '1.000000059604644775390625000001';
+  const rows = [
+    { ID: '1', N: midpoint, T: midpoint },
+    { ID: '2', N: '-' + midpoint, T: '-' + midpoint },
+    { ID: '3', N: null, T: null },
+  ];
+  db.exec(
+    'CREATE TABLE RECORDS(ID INTEGER,N TEXT,T TEXT); CREATE TABLE AUX(K INTEGER); INSERT INTO AUX VALUES(1)',
+  );
+  for (const row of rows)
+    db.prepare('INSERT INTO RECORDS VALUES(?,?,?)').run(Number(row.ID), row.N, row.T);
+  const before = db.prepare('SELECT * FROM RECORDS ORDER BY ID').all();
+  const cases: [string, number[]][] = [
+    ['LENGTH(CHAR(DOUBLE(ID)))=53', [1, 2, 3]],
+    ['LENGTH(CHAR(CAST(ID AS DECIMAL(4,0))))=5', [1, 2, 3]],
+    ['LENGTH(CHAR(CAST(ID AS DECIMAL(4,2))))=6', [1, 2, 3]],
+    ['LENGTH(CHAR(DOUBLE(ID),54))=54', [1, 2, 3]],
+    ['LENGTH(CHAR(SMALLINT(ID)))=6', [1, 2, 3]],
+    ['LENGTH(CHAR(BIGINT(ID)))=20', [1, 2, 3]],
+    [`ID=1 AND CAST(CAST(${midpoint} AS REAL) AS DOUBLE)=1`, [1]],
+    [`ID=1 AND CAST(CAST(DOUBLE('${midpoint}') AS REAL) AS DOUBLE)=1`, [1]],
+    ['CAST(CAST(N AS REAL) AS DOUBLE)=1.0000001192092896', [1]],
+    ['CAST(CAST(DOUBLE(T) AS REAL) AS DOUBLE)=1', [1]],
+    ['CAST(CAST(N AS REAL) AS DOUBLE)=-1.0000001192092896', [2]],
+    ['CAST(CAST(DOUBLE(T) AS REAL) AS DOUBLE)=-1', [2]],
+    [`ID=1 AND CAST(CAST(${midpoint}+0 AS REAL) AS DOUBLE)=1.0000001192092896`, [1]],
+    [`ID=1 AND CAST(CAST(DOUBLE('${midpoint}'||'') AS REAL) AS DOUBLE)=1`, [1]],
+    [`CASE WHEN ID=1 THEN CAST(CAST(${midpoint} AS REAL) AS DOUBLE) ELSE 0 END=1`, [1]],
+    ['CAST(N AS REAL) IS NULL', [3]],
+    ['ID=(SELECT MOD(d.N,2) FROM (SELECT ID+1 AS N FROM RECORDS WHERE ID=2) d)', [1]],
+    ['ID=(SELECT MOD(COALESCE(d.N,0),2) FROM (SELECT ID+1 AS N FROM RECORDS WHERE ID=2) d)', [1]],
+    ['ID=(SELECT SUM(d.N) FROM (SELECT (SELECT K FROM AUX) AS N FROM RECORDS WHERE ID=2) d)', [1]],
+    [
+      'ID IN (SELECT d.K FROM (SELECT ID AS K FROM RECORDS i WHERE EXISTS (SELECT K FROM AUX a WHERE a.K=i.ID)) d)',
+      [1],
+    ],
+    ['ID IN (SELECT i.ID FROM RECORDS i WHERE i.ID=RECORDS.ID)', [1, 2, 3]],
+    ['ID IN (SELECT d.K FROM (SELECT ID AS K FROM RECORDS d) d)', [1, 2, 3]],
+    ['ID IN (SELECT d.K FROM (VALUES (1)) d(K) UNION SELECT d.K FROM (VALUES (2)) d(K))', [1, 2]],
+  ];
+  try {
+    for (const [text, ids] of cases) {
+      const expected = rows.filter((row) => ids.includes(Number(row.ID)));
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document);
+      const sql = 'SELECT ID,N,T FROM RECORDS r WHERE ' + query.sql + ' ORDER BY ID';
+      expect(
+        db
+          .prepare(sql)
+          .all(...query.params)
+          .map((row) => ({ ...row, ID: String(row.ID) })),
+        'main: ' + text,
+      ).toEqual(expected);
+      const fallbacks = helper.counts().fallbacks;
+      expect(runBoundedOperatorRead(db, sql, query.params), 'persistent: ' + text).toEqual(
+        expected,
+      );
+      expect(helper.counts().fallbacks).toBe(fallbacks);
+      helper.fallbackOnce();
+      expect(runBoundedOperatorRead(db, sql, query.params), 'one-shot: ' + text).toEqual(expected);
+      expect(helper.counts().fallbacks).toBe(fallbacks + 1);
+    }
+    // CastNode's CHAR -> REAL Float.valueOf branch is an adapter contract,
+    // not a claim that SQL REAL(...) or explicit CHAR -> REAL is legal:
+    // G:7484–7498 / CharTypeCompiler:54–65 exclude those public forms.
+    const adapterCases = [
+      { character: true, foldedConstant: true, text: midpoint, expected: '1.0000001192092896' },
+      { character: true, foldedConstant: false, text: midpoint, expected: '1.0' },
+      { character: false, foldedConstant: true, text: midpoint, expected: '1.0' },
+      { character: false, foldedConstant: false, text: midpoint, expected: '1.0000001192092896' },
+      { character: true, foldedConstant: true, text: '1e-50', expected: '0.0' },
+    ];
+    for (const profile of adapterCases) {
+      const sql =
+        'SELECT ID,N,T FROM RECORDS WHERE ID=1 AND xtea_sql_number_cast(?,?,?)=? ORDER BY ID';
+      const params = [
+        JSON.stringify({
+          family: 'real',
+          precision: 7,
+          scale: 0,
+          sourceFamily: 'decimal',
+          foldedConstant: profile.foldedConstant,
+        }),
+        Number(profile.character),
+        profile.text,
+        profile.expected,
+      ];
+      expect(
+        db
+          .prepare(sql)
+          .all(...params)
+          .map((row) => ({ ...row, ID: String(row.ID) })),
+      ).toEqual([rows[0]]);
+      const fallbacks = helper.counts().fallbacks;
+      expect(runBoundedOperatorRead(db, sql, params)).toEqual([rows[0]]);
+      expect(helper.counts().fallbacks).toBe(fallbacks);
+      helper.fallbackOnce();
+      expect(runBoundedOperatorRead(db, sql, params)).toEqual([rows[0]]);
+      expect(helper.counts().fallbacks).toBe(fallbacks + 1);
+    }
+    const counts = helper.counts();
+    expect(counts.starts).toBeGreaterThan(0);
+    expect(counts.fallbacks).toBe(cases.length + adapterCases.length);
+    for (const text of [
+      `CAST('${midpoint}' AS REAL)=1`,
+      `REAL('${midpoint}')=1`,
+      'CAST(T AS REAL)=1',
+      'ID=(SELECT MOD(d.N,2) FROM (SELECT CAST(ID AS DECIMAL(4,0)) AS N FROM RECORDS WHERE ID=2) d)',
+      'ID=(SELECT MOD(d.N,2) FROM (SELECT CAST(ID AS REAL) AS N FROM RECORDS WHERE ID=2) d)',
+      'ID=(SELECT CASE WHEN TRUE THEN 1 ELSE MOD(d.N,2) END FROM (SELECT CAST(ID AS DECIMAL(4,0)) AS N FROM RECORDS) d)',
+      'ID=(SELECT d.K FROM (VALUES (1)) d(K) CROSS JOIN (VALUES (2)) D(K))',
+      'ID=(SELECT d.K FROM (VALUES (1)) d(K), RECORDS d)',
+      'ID=(SELECT d.ID FROM RECORDS d CROSS JOIN (VALUES (2)) d(K))',
+      'ID IN (SELECT d.K FROM (SELECT RECORDS.ID AS K FROM RECORDS i WHERE i.ID=1) d)',
+      'ID IN (SELECT d.K FROM RECORDS s CROSS JOIN (SELECT s.ID AS K FROM RECORDS i) d)',
+      'ID IN (SELECT d.K FROM (SELECT N AS K FROM AUX) d)',
+      'ID IN (SELECT d.K FROM (SELECT ID AS K FROM RECORDS i WHERE EXISTS (SELECT K FROM AUX a WHERE a.K=RECORDS.ID)) d)',
+    ])
+      expect(
+        () => compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document),
+        text,
+      ).toThrow();
+    // Rejected source never reaches main or either child, even in a dead arm.
+    expect(helper.counts()).toEqual(counts);
+    expect(db.prepare('SELECT * FROM RECORDS ORDER BY ID').all()).toEqual(before);
+  } finally {
+    helper.reset();
+    db.close();
+  }
+});
+
+test.each(['CLOB', 'VARCHAR'] as const)(
+  'AUDIT-S30-1106C-01/02 %s counterexamples refuse for main/persistent/one-shot routes before SQL, legal bridges still replay',
+  async (type) => {
+    const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+    helper.reset();
+    const beforeCounts = helper.counts();
+    const db = openDatabase(':memory:');
+    const table = newTable('AUDIT_ROWS', 'Audit rows');
+    table.fields = [
+      { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+      { ...newField('C', 'C'), type, size: 20 },
+    ];
+    db.exec(
+      "CREATE TABLE AUDIT_ROWS(ID INTEGER,C TEXT); INSERT INTO AUDIT_ROWS VALUES(1,'1'),(2,NULL)",
+    );
+    const before = db.prepare('SELECT * FROM AUDIT_ROWS ORDER BY ID').all();
+    const read = (mode: 'main' | 'persistent' | 'one-shot', text: string) => {
+      // Every route must bind definitions first, including diagnostics replayed
+      // in either actual child; a refused definition never launches a read.
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true });
+      const sql = 'SELECT ID,C FROM AUDIT_ROWS r WHERE ' + query.sql + ' ORDER BY ID';
+      if (mode === 'main')
+        return db
+          .prepare(sql)
+          .all(...query.params)
+          .map((row) => ({ ...row, ID: String(row.ID) }));
+      if (mode === 'one-shot') helper.fallbackOnce();
+      const fallbacks = helper.counts().fallbacks;
+      const result = runBoundedOperatorRead(db, sql, query.params);
+      expect(helper.counts().fallbacks).toBe(fallbacks + (mode === 'one-shot' ? 1 : 0));
+      return result;
+    };
+    try {
+      for (const mode of ['main', 'persistent', 'one-shot'] as const) {
+        for (const text of [
+          'LENGTH(C)=1',
+          'CAST(C AS VARCHAR(20))+ID=2',
+          'DOUBLE(CAST(C AS VARCHAR(20)))+ID=2',
+          'ID=(SELECT LENGTH(d.C) FROM (SELECT SUBSTR(C,1) AS C FROM AUDIT_ROWS WHERE ID=1) d)',
+        ])
+          expect(read(mode, text), mode + ': ' + text).toEqual([{ ID: '1', C: '1' }]);
+        expect(read(mode, 'C IS NULL')).toEqual([{ ID: '2', C: null }]);
+        const counts = helper.counts();
+        const invalid = [
+          'C+CAST(ID AS REAL)=2',
+          'CAST(ID AS DOUBLE)+C=2',
+          'CASE WHEN FALSE THEN C+CAST(ID AS REAL) ELSE 2 END=2',
+          'ID=(SELECT C+d.N FROM (SELECT CAST(ID AS DOUBLE) AS N FROM AUDIT_ROWS WHERE ID=1) d)',
+        ];
+        if (type === 'CLOB')
+          invalid.push(
+            'C+ID=2',
+            'ID=(SELECT d.C+0 FROM (SELECT CAST(C AS CLOB(20)) AS C FROM AUDIT_ROWS) d)',
+            'ID=(SELECT d.C+0 FROM (SELECT C FROM AUDIT_ROWS UNION ALL SELECT C FROM AUDIT_ROWS) d)',
+            'TRIM(C)+ID=2',
+          );
+        for (const text of invalid)
+          expect(() => read(mode, text), mode + ': ' + text).toThrow(
+            /CLOBから数値|文字からREAL\/DOUBLE/,
+          );
+        expect(helper.counts()).toEqual(counts);
+      }
+      expect(helper.counts().starts).toBeGreaterThan(0);
+      expect(helper.counts().fallbacks - beforeCounts.fallbacks).toBe(5);
+      expect(db.prepare('SELECT * FROM AUDIT_ROWS ORDER BY ID').all()).toEqual(before);
+    } finally {
+      helper.reset();
+      db.close();
+    }
+  },
+);
+
+const quantifiedProfiles = (['CHAR', 'VARCHAR', 'TIMESTAMP'] as const).flatMap((type) =>
+  ['=', '<>', '!=', '<', '>', '<=', '>='].flatMap((operator) =>
+    ['ANY', 'SOME', 'ALL'].map((quantifier) => ({
+      type,
+      column: type === 'TIMESTAMP' ? ('STAMP' as const) : ('LABEL' as const),
+      operator,
+      quantifier,
+    })),
+  ),
+);
+test.each(quantifiedProfiles)(
+  'RV-S30-1106C-05 raw main/persistent/one-shot $type $operator $quantifier: padding/fractions, NULL, empty and UNKNOWN',
+  async ({ type, column, operator, quantifier }) => {
+    const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+    helper.reset();
+    const beforeCounts = helper.counts();
+    const db = openDatabase(':memory:');
+    const table = newTable('QUANTIFIED', 'Quantified comparisons');
+    table.fields = [
+      { ...newField('ID', 'ID'), type: 'INTEGER' },
+      { ...newField('LABEL', 'Label'), type: type === 'TIMESTAMP' ? 'VARCHAR' : type, size: 8 },
+      { ...newField('STAMP', 'Timestamp'), type: 'TIMESTAMP', size: 29 },
+    ];
+    // Independent source oracle: SQLChar compares blank-padded UTF-16 and
+    // SQLTimestamp compares nanoseconds, so .1 == .10, .0 == no fraction.
+    const rows = [
+      { ID: '1', LABEL: 'a', STAMP: '2028-02-29 12:30:00.1' },
+      { ID: '2', LABEL: 'a ', STAMP: '2028-02-29 12:30:00' },
+      { ID: '3', LABEL: 'b', STAMP: '2028-02-29 12:30:00.10' },
+      { ID: '4', LABEL: null, STAMP: '2028-02-29 12:30:00.0' },
+      { ID: '5', LABEL: 'a\t', STAMP: null },
+    ];
+    db.exec('CREATE TABLE QUANTIFIED(ID INTEGER,LABEL TEXT,STAMP TEXT)');
+    for (const row of rows)
+      db.prepare('INSERT INTO QUANTIFIED VALUES(?,?,?)').run(Number(row.ID), row.LABEL, row.STAMP);
+    const snapshot = db.prepare('SELECT * FROM QUANTIFIED ORDER BY ID').all();
+    const nullId = column === 'LABEL' ? '4' : '5';
+    const peers = column === 'LABEL' ? ['1', '2'] : ['1', '3'];
+    const sets = [
+      peers,
+      [...peers, nullId],
+      [nullId],
+      [],
+      rows.map((row) => row.ID).filter((id) => id !== nullId),
+    ];
+    const compare = (left: string | null, right: string | null): boolean | null => {
+      if (left === null || right === null) return null;
+      let order: number;
+      if (column === 'STAMP') {
+        const rank = (value: string) => (value.endsWith('.1') || value.endsWith('.10') ? 1 : 0);
+        order = rank(left) - rank(right);
+      } else {
+        const width = Math.max(left.length, right.length);
+        const a = left.padEnd(width, ' '),
+          b = right.padEnd(width, ' ');
+        order = a < b ? -1 : a > b ? 1 : 0;
+      }
+      return operator === '='
+        ? order === 0
+        : operator === '<>' || operator === '!='
+          ? order !== 0
+          : operator === '<'
+            ? order < 0
+            : operator === '>'
+              ? order > 0
+              : operator === '<='
+                ? order <= 0
+                : order >= 0;
+    };
+    try {
+      let cells = 0;
+      for (const ids of sets) {
+        const members = rows.filter((row) => ids.includes(row.ID));
+        const states = rows.map((row) => {
+          const values = members.map((member) => compare(row[column], member[column]));
+          return quantifier === 'ALL'
+            ? values.includes(false)
+              ? false
+              : values.includes(null)
+                ? null
+                : true
+            : values.includes(true)
+              ? true
+              : values.includes(null)
+                ? null
+                : false;
+        });
+        for (const not of [false, true]) {
+          const condition =
+            column +
+            ' ' +
+            operator +
+            ' ' +
+            quantifier +
+            ' (SELECT q.' +
+            column +
+            ' FROM QUANTIFIED q WHERE ' +
+            (ids.length ? 'q.ID IN (' + ids.join(',') + ')' : 'q.ID<0') +
+            ')';
+          const text = not ? 'NOT (' + condition + ')' : condition;
+          const expected = rows.filter((_row, index) => states[index] === !not);
+          const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true });
+          const sql = 'SELECT ID,LABEL,STAMP FROM QUANTIFIED r WHERE ' + query.sql + ' ORDER BY ID';
+          const main = db
+            .prepare(sql)
+            .all(...query.params)
+            .map((row) => ({ ...row, ID: String(row.ID) }));
+          expect(main, 'main: ' + text).toEqual(expected);
+          const fallbacks = helper.counts().fallbacks;
+          expect(runBoundedOperatorRead(db, sql, query.params), 'persistent: ' + text).toEqual(
+            expected,
+          );
+          expect(helper.counts().fallbacks).toBe(fallbacks);
+          helper.fallbackOnce();
+          expect(runBoundedOperatorRead(db, sql, query.params), 'one-shot: ' + text).toEqual(
+            expected,
+          );
+          expect(helper.counts().fallbacks).toBe(fallbacks + 1);
+          cells++;
+        }
+      }
+      expect(cells).toBe(10);
+      expect(helper.counts().starts).toBeGreaterThan(beforeCounts.starts);
+      expect(helper.counts().fallbacks - beforeCounts.fallbacks).toBe(cells);
+      expect(db.prepare('SELECT * FROM QUANTIFIED ORDER BY ID').all()).toEqual(snapshot);
+    } finally {
+      helper.reset();
+      db.close();
+    }
+  },
+);
 
 function setup(
   prefix = 'AttachedEval',
@@ -24,6 +375,7 @@ function setup(
     timestamps?: boolean;
     booleans?: boolean;
     numbers?: boolean;
+    reals?: boolean;
     texts?: boolean;
   } = {},
 ) {
@@ -56,6 +408,8 @@ function setup(
     lookup.fields.push({ ...newField('STAMP', 'Timestamp'), type: 'TIMESTAMP', size: 29 });
   if (options.booleans)
     lookup.fields.push({ ...newField('ENABLED', 'Enabled'), type: 'BOOLEAN', size: 5 });
+  if (options.reals)
+    lookup.fields.push({ ...newField('NREAL', 'REAL value'), type: 'REAL', size: 7 });
   if (options.numbers)
     lookup.fields.push(
       { ...newField('APPROX', 'Approximate'), type: 'DOUBLE', size: 15 },
@@ -161,6 +515,10 @@ function setup(
     b.exec(
       "ALTER TABLE source_catalog ADD COLUMN APPROX REAL; ALTER TABLE source_catalog ADD COLUMN BIG INTEGER; ALTER TABLE source_catalog ADD COLUMN EXACT TEXT; UPDATE source_catalog SET APPROX=9007199254740992.0,BIG=CASE ID WHEN 1 THEN 9007199254740992 ELSE 9007199254740993 END,EXACT=CASE ID WHEN 1 THEN '9007199254740992.000' ELSE '9007199254740992.001' END",
     );
+  if (options.reals)
+    b.exec(
+      'ALTER TABLE source_catalog ADD COLUMN NREAL REAL; UPDATE source_catalog SET NREAL=CASE ID WHEN 1 THEN 16777216 ELSE 1 END',
+    );
   if (options.texts) {
     b.prepare('UPDATE source_catalog SET LABEL=? WHERE ID=1').run('😀');
     b.prepare('UPDATE source_catalog SET LABEL=? WHERE ID=2').run('a\t');
@@ -177,6 +535,7 @@ function setup(
         (options.timestamps ? ',STAMP' : '') +
         (options.booleans ? ',ENABLED' : '') +
         (options.numbers ? ',APPROX,BIG,EXACT' : '') +
+        (options.reals ? ',NREAL' : '') +
         ' FROM base_catalog',
     );
   b.close();
@@ -253,6 +612,109 @@ function setup(
     snapshots: [first, second].map((item) => join(store.root, id, subDbPath(item))),
   };
 }
+
+test('S30 K1/K2 REAL and character coercion replay identically in main/persistent/one-shot readers with immutable snapshots', () => {
+  const f = setup('RealCoercion', { views: true, reals: true });
+  try {
+    const bytes = f.snapshots.map((path) => readFileSync(path));
+    f.rows.references[0]!.displayFields = ['LABEL', 'FLAG', 'NREAL'];
+    const expected = [{ ID: '1', LABEL: 'snapshot catalog', FLAG: '1', NREAL: '16777216' }];
+    const execute = (where: string, fail = false) => {
+      f.rows.references[0]!.attributes.FixedWhere = where;
+      const compiled = compileFixedWhere(f.db, f.lookup, where, 'r', undefined, f.document);
+      const main = () =>
+        f.db
+          .prepare(
+            'SELECT ID,LABEL,FLAG,NREAL FROM ' +
+              referenceTable(f.db, f.document, f.lookup) +
+              ' r WHERE ID=1 AND ' +
+              compiled.sql,
+          )
+          .all(...compiled.params)
+          .map((row) =>
+            Object.fromEntries(Object.entries(row).map(([key, value]) => [key, String(value)])),
+          );
+      const sql = evaluatorDiagnostic(f.db, f.document, f.rows, {
+        kind: 'reference',
+        index: 0,
+        values: { [f.rows.id + '.REF']: '1' },
+      });
+      const persistent = () => {
+        try {
+          return f.run(
+            `var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();var rows=[];while(op.next())rows.push({ID:String(op.getValueOf('ID')),LABEL:String(op.getValueOf('LABEL')),FLAG:String(op.getValueOf('FLAG')),NREAL:String(op.getValueOf('NREAL'))});session.setAttribute('Result',JSON.stringify({count,rows}));`,
+          );
+        } catch (error) {
+          throw new Error(where + '\n' + sql, { cause: error });
+        }
+      };
+      const one = () =>
+        executeTableOperator(
+          f.db,
+          f.document,
+          {
+            operation: 'Select',
+            table: '',
+            keys: [],
+            order: '',
+            fields: '',
+            distinct: false,
+            sqlText: sql,
+          },
+          '',
+          { rawRows: true },
+        );
+      if (fail) {
+        expect(main, where).toThrow();
+        expect(persistent, where).toThrow();
+        expect(one, where).toThrow();
+      } else {
+        expect(main(), where).toEqual(expected);
+        expect(persistent(), where).toEqual({ count: 1, rows: expected });
+        const rows = one();
+        expect(Array.isArray(rows)).toBe(true);
+        if (Array.isArray(rows))
+          expect(
+            rows.map((row) =>
+              Object.fromEntries(Object.keys(expected[0]!).map((key) => [key, String(row[key])])),
+            ),
+            where,
+          ).toEqual(expected);
+      }
+    };
+    f.session.attributes.Skip = '1';
+    for (const where of [
+      `ID IN (SELECT d.K FROM (SELECT ID AS K,LABEL AS L FROM ${f.lookup.id}) d WHERE d.L='snapshot catalog')`,
+      `ID IN (SELECT d.K FROM (SELECT ID AS K FROM ${f.lookup.id} UNION VALUES (NULL)) d WHERE d.K=1)`,
+      `ID IN ((SELECT ID AS N FROM ${f.lookup.id} ORDER BY N DESC FETCH FIRST ROW ONLY) UNION VALUES (1) ORDER BY N FETCH FIRST ROW ONLY)`,
+      `ID IN (SELECT a.ID FROM (${f.lookup.id} a JOIN ${f.lookup.id} b ON a.ID=b.ID) WHERE a.ID=1)`,
+      "ID+1=(SELECT LOCATE('.',CHAR(d.N)) FROM (VALUES (1) UNION ALL VALUES (CAST(2 AS DECIMAL(4,2)))) d(N) WHERE d.N=1)",
+      'ID=(SELECT d.K FROM (VALUES (2),(1)) d(K) ORDER BY d.K DESC OFFSET SESSION_ATTRIBUTE:Skip ROWS FETCH FIRST ROW ONLY)',
+      'CAST(NREAL+1 AS DOUBLE)=16777216',
+      'NREAL=16777217',
+      'NREAL IN (16777217)',
+      'LENGTH(NREAL+1)=4',
+      'CAST(NREAL+CAST(1 AS DOUBLE) AS DOUBLE)=16777217',
+      `ID=(SELECT CAST(AVG(NREAL) AS INTEGER)/8388608 FROM ${f.lookup.id} p)`,
+      'MOD(CAST(CHAR(ID) AS VARCHAR(8)),ID)=0',
+      'CAST(CHAR(ID) AS VARCHAR(8))+ID=2',
+    ])
+      execute(where);
+    for (const where of [
+      'NREAL/0>0',
+      'NREAL/CAST(1000000000000000000000000000000 AS REAL)/CAST(1000000000000000000000000000000 AS REAL)>0',
+      'NREAL*CAST(1000000000000000000000000000000 AS REAL)*100>0',
+      'MOD(LABEL,ID)=0',
+    ])
+      execute(where, true);
+    expect(f.snapshots.map((path) => readFileSync(path))).toEqual(bytes);
+    expect(f.db.prepare('SELECT LABEL FROM ' + f.localLookup).all()).toEqual([
+      { LABEL: 'local catalog' },
+    ]);
+  } finally {
+    f.db.close();
+  }
+});
 
 test.each(['XTEA_SQ_1', 'xTeA_sQ_1'])(
   'RV-S30-1106B-03/04 view reference execution and bounded diagnostic replay preserve correlation with %s',
@@ -407,6 +869,161 @@ test('RV-S30-1106B-05 expression BETWEEN diagnostics replay with aligned binds i
       { LABEL: 'local catalog' },
     ]);
     expect(f.snapshots.map((path) => readFileSync(path))).toEqual(bytes);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('1106c full native catalog registration replays typed functions in main, persistent and one-shot view readers', () => {
+  const f = setup('CatalogBridge', {
+    views: true,
+    timestamps: true,
+    booleans: true,
+    numbers: true,
+  });
+  try {
+    const before = f.snapshots.map((path) => readFileSync(path));
+    const expected = {
+      ID: '1',
+      LABEL: 'snapshot catalog',
+      FLAG: '1',
+      STAMP: '2028-02-29 12:30:00.1',
+      ENABLED: 'true',
+      APPROX: '9007199254740992',
+      BIG: '9007199254740992',
+      EXACT: '9007199254740992.000',
+    };
+    const predicates = [
+      "TRIM(SUBSTR(LABEL,1,8)) = 'snapshot'",
+      "LOCATE('catalog',LABEL) = 10",
+      '{fn LENGTH(LABEL)} = 16',
+      "LABEL || CHAR(ID) = 'snapshot catalog1'",
+      'YEAR(STAMP)=2028',
+      'SECOND(STAMP)=0.1',
+      "TIME(STAMP)=TIME('12:30:00')",
+      "CAST(ENABLED AS CHAR(5))='true'",
+      'CASE WHEN ENABLED THEN ID ELSE 0 END=1',
+      "COALESCE(NULLIF(LABEL,'snapshot catalog'),'missing')='missing'",
+      'SYSFUN.SIGN(EXACT)=1',
+      '{fn FLOOR(EXACT)}=9007199254740992.0',
+      'CASE WHEN ID=1 THEN BIG ELSE 1/0 END=9007199254740992',
+      "CASE WHEN ID=1 THEN CAST('1' AS INTEGER)+ID ELSE 0 END=2",
+      `ID=(SELECT COUNT(*) FROM ${f.lookup.id} i WHERE i.ID=1)`,
+      `ID=(SELECT SUM(i.ID) FROM ${f.lookup.id} i WHERE i.ID=1)`,
+      `ID=(SELECT AVG(i.ID) FROM ${f.lookup.id} i WHERE i.ID=1)`,
+      `ID=(SELECT MIN(i.ID) FROM ${f.lookup.id} i)`,
+      `ID=(SELECT MAX(i.ID) FROM ${f.lookup.id} i WHERE i.ID=1)`,
+      `ID IN (SELECT i.FLAG FROM ${f.lookup.id} i GROUP BY i.FLAG HAVING COUNT(*)>=1)`,
+      `ID IN (SELECT i.ID FROM ${f.lookup.id} i LEFT JOIN ${f.lookup.id} p ON p.ID=i.ID WHERE p.ID=1)`,
+      `ID IN (SELECT i.ID FROM ${f.lookup.id} i ORDER BY i.ID FETCH FIRST ROW ONLY)`,
+      'ID=ANY (VALUES (1),(CAST(NULL AS INTEGER)))',
+      `ID<ALL (SELECT i.ID FROM ${f.lookup.id} i WHERE i.ID>1)`,
+      'ID IN (VALUES (1),(2) UNION VALUES (1))',
+      'ID IN (VALUES (1),(1) INTERSECT ALL VALUES (1),(2))',
+      'ID IN (VALUES (1),(1) EXCEPT ALL VALUES (1))',
+    ];
+    const fields = Object.keys(expected);
+    f.rows.references[0]!.displayFields = fields.filter((name) => name !== 'ID');
+    for (const where of predicates) {
+      f.rows.references[0]!.attributes.FixedWhere = where;
+      const compiled = compileFixedWhere(f.db, f.lookup, where, 'r', undefined, f.document);
+      const statement = f.db.prepare(
+        'SELECT ' +
+          fields.map((name) => 'r.' + quote(name)).join(',') +
+          ' FROM ' +
+          referenceTable(f.db, f.document, f.lookup) +
+          ' r WHERE r.ID=1 AND ' +
+          compiled.sql,
+      );
+      statement.setReadBigInts(true);
+      const main = statement.all(...compiled.params);
+      expect(
+        main.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).map(([k, v]) => [k, v === null ? null : String(v)]),
+          ),
+        ),
+        where,
+      ).toEqual([expected]);
+      const sql = evaluatorDiagnostic(f.db, f.document, f.rows, {
+        kind: 'reference',
+        index: 0,
+        values: { [f.rows.id + '.REF']: '1' },
+      });
+      let persistent: unknown;
+      try {
+        persistent = f.run(
+          `var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();var rows=[];while(op.next()){var r={};${fields.map((name) => `r.${name}=String(op.getValueOf('${name}'));`).join('')}rows.push(r);}session.setAttribute('Result',JSON.stringify({count,rows}));`,
+        );
+      } catch (error) {
+        throw new Error(where, { cause: error });
+      }
+      expect(persistent, where).toEqual({ count: 1, rows: [expected] });
+      const oneShot = executeTableOperator(
+        f.db,
+        f.document,
+        {
+          operation: 'Select',
+          table: '',
+          keys: [],
+          order: '',
+          fields: '',
+          distinct: false,
+          sqlText: sql,
+        },
+        '',
+        { rawRows: true },
+      );
+      expect(Array.isArray(oneShot)).toBe(true);
+      if (Array.isArray(oneShot))
+        expect(
+          oneShot.map((row) =>
+            Object.fromEntries(
+              fields.map((name) => [name, row[name] === null ? null : String(row[name])]),
+            ),
+          ),
+          where,
+        ).toEqual([expected]);
+    }
+    const overflow = `ID=(SELECT SUM(2147483647) FROM ${f.lookup.id} i)`;
+    f.rows.references[0]!.attributes.FixedWhere = overflow;
+    const bad = compileFixedWhere(f.db, f.lookup, overflow, 'r', undefined, f.document);
+    expect(() =>
+      f.db
+        .prepare(
+          'SELECT ID FROM ' + referenceTable(f.db, f.document, f.lookup) + ' r WHERE ' + bad.sql,
+        )
+        .all(...bad.params),
+    ).toThrow('範囲外');
+    const diagnostic = evaluatorDiagnostic(f.db, f.document, f.rows, {
+      kind: 'reference',
+      index: 0,
+      values: { [f.rows.id + '.REF']: '1' },
+    });
+    expect(() =>
+      f.run(`var op=instance.createTableOperator(${JSON.stringify(diagnostic)});op.execute();`),
+    ).toThrow('範囲外');
+    expect(() =>
+      executeTableOperator(
+        f.db,
+        f.document,
+        {
+          operation: 'Select',
+          table: '',
+          keys: [],
+          order: '',
+          fields: '',
+          distinct: false,
+          sqlText: diagnostic,
+        },
+        '',
+        { rawRows: true },
+      ),
+    ).toThrow('範囲外');
+    expect(f.snapshots.map((path) => readFileSync(path))).toEqual(before);
+    expect(f.db.prepare('SELECT LABEL FROM ' + f.localLookup).all()).toEqual([
+      { LABEL: 'local catalog' },
+    ]);
   } finally {
     f.db.close();
   }

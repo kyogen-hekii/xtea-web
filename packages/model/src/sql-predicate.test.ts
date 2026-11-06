@@ -12,6 +12,122 @@ table.fields = [
 ];
 const scope = { table };
 
+test('RV-S30-1106C-08/09/10 derived typing waits for binding; aliases and correlation respect query boundaries', () => {
+  const other = {
+    ...newTable('AUX', 'Auxiliary'),
+    fields: [{ ...newField('K', 'K'), type: 'INTEGER' }],
+  };
+  const scoped = { table, tables: [table, other] };
+  for (const text of [
+    'ID=(SELECT MOD(d.N,2) FROM (SELECT ID+1 AS N FROM 記録 WHERE ID=2) d)',
+    'ID=(SELECT SUM(d.N) FROM (SELECT (SELECT K FROM AUX) AS N FROM 記録 WHERE ID=2) d)',
+    'ID IN (SELECT d.K FROM (SELECT ID AS K FROM 記録 i WHERE EXISTS (SELECT K FROM AUX a WHERE a.K=i.ID)) d)',
+    'ID IN (SELECT d.K FROM (SELECT ID AS K FROM 記録 d) d)',
+    'ID IN (SELECT d.K FROM (VALUES (1)) d(K) UNION SELECT d.K FROM (VALUES (2)) d(K))',
+    'ID IN (SELECT i.ID FROM 記録 i WHERE i.ID=記録.ID)',
+  ])
+    expect(parseSqlPredicate(text, scoped), text).not.toBeNull();
+  for (const text of [
+    'ID=(SELECT d.K FROM (VALUES (1)) d(K) CROSS JOIN (VALUES (2)) D(K))',
+    'ID=(SELECT d.ID FROM 記録 d CROSS JOIN (VALUES (2)) d(K))',
+    'ID=(SELECT d.K FROM (VALUES (1)) d(K), 記録 d)',
+    'ID=(SELECT d.K FROM ((VALUES (1)) d(K) CROSS JOIN (VALUES (2)) d(K)))',
+    'ID IN (SELECT d.K FROM (SELECT 記録.ID AS K FROM 記録 i WHERE i.ID=1) d)',
+    'ID IN (SELECT d.K FROM 記録 s CROSS JOIN (SELECT s.ID AS K FROM 記録 i) d)',
+    'ID IN (SELECT d.K FROM (SELECT AMOUNT AS K FROM AUX) d)',
+    'ID IN (SELECT d.K FROM (SELECT ID AS K FROM 記録 i WHERE EXISTS (SELECT K FROM AUX a WHERE a.K=記録.ID)) d)',
+  ])
+    expect(() => parseSqlPredicate(text, scoped), text).toThrow(SqlParseError);
+});
+
+test('AUDIT-S30-1106C-01/02 E14 retains CLOB projection lineage and checks known implicit floating casts', () => {
+  const scoped = {
+    table: {
+      ...table,
+      fields: [
+        ...table.fields,
+        { ...newField('C', 'CLOB'), type: 'CLOB', size: 20 },
+        { ...newField('V', 'VARCHAR'), type: 'VARCHAR', size: 20 },
+      ],
+    },
+  };
+  for (const text of [
+    'LENGTH(C)=1',
+    'CAST(C AS VARCHAR(20))+ID=2',
+    'DOUBLE(V)+ID=2',
+    'ID=(SELECT LENGTH(d.C) FROM (SELECT SUBSTR(C,1) AS C FROM 記録) d)',
+  ])
+    expect(parseSqlPredicate(text, scoped), text).not.toBeNull();
+  expect(parseSqlExpression('COALESCE(C,CAST(NULL AS CLOB(20)))', scoped)).toMatchObject({
+    type: 'CLOB',
+  });
+  for (const text of [
+    'C+ID=2',
+    'ID=(SELECT d.C+0 FROM (SELECT CAST(C AS CLOB(20)) AS C FROM 記録) d)',
+    'ID=(SELECT d.C+0 FROM (SELECT TRIM(C) AS C FROM 記録) d)',
+    'V+CAST(ID AS REAL)=2',
+    'CAST(ID AS DOUBLE)+V=2',
+    'CAST(NULL AS VARCHAR(20))+CAST(ID AS REAL) IS NULL',
+    'CASE WHEN FALSE THEN V+CAST(ID AS DOUBLE) ELSE 1 END=1',
+  ])
+    expect(() => parseSqlPredicate(text, scoped), text).toThrow(
+      /CLOBから数値|文字からREAL\/DOUBLE/,
+    );
+});
+
+test.each([
+  "EXISTS (SELECT ')' FROM 記録 q)",
+  "EXISTS (SELECT '(' FROM 記録 q)",
+  "ID IN (SELECT LENGTH(')') FROM 記録 q)",
+  "ID IN (SELECT LENGTH('(') FROM 記録 q)",
+  "TEXT IN (SELECT '(literal)' FROM 記録 q)",
+  "TEXT IN (SELECT 'a'')(' FROM 記録 q)",
+])('RV-S30-1106C-04 projection string contents are not nesting tokens: %s', (text) => {
+  expect(parseSqlPredicate(text, scope)).not.toBeNull();
+});
+
+test('RV-S30-1106C-03 comma operands own their JOIN trees and ON scope', () => {
+  expect(
+    parseSqlPredicate(
+      'ID=(SELECT COUNT(*) FROM 記録 a, 記録 b RIGHT JOIN 記録 c ON b.ID=c.ID)',
+      scope,
+    ),
+  ).toMatchObject({
+    kind: 'comparison',
+    right: {
+      kind: 'subquery',
+      query: {
+        alias: 'a',
+        joins: [
+          {
+            type: 'CROSS',
+            groupedFrom: {
+              first: { alias: 'b' },
+              joins: [{ type: 'RIGHT', alias: 'c' }],
+            },
+          },
+        ],
+      },
+    },
+  });
+  for (const text of [
+    'EXISTS (SELECT 1 FROM 記録 a, 記録 b RIGHT JOIN 記録 c ON b.ID=c.ID AND c.ID=記録.ID)',
+    'ID IN (SELECT a.ID FROM 記録 a JOIN 記録 b USING(ID), 記録 c JOIN 記録 d USING(ID))',
+    'ID IN (SELECT ID FROM 記録 a LEFT JOIN 記録 b USING(ID) RIGHT JOIN 記録 c USING(ID))',
+    'ID IN (SELECT ID FROM (SELECT ID FROM 記録 d) a JOIN 記録 b USING(ID))',
+  ])
+    expect(parseSqlPredicate(text, scope), text).not.toBeNull();
+  for (const text of [
+    'EXISTS (SELECT 1 FROM 記録 a, 記録 b RIGHT JOIN 記録 c ON a.ID=c.ID)',
+    'EXISTS (SELECT 1 FROM 記録 a, 記録 b RIGHT JOIN 記録 c ON EXISTS (SELECT 1 FROM 記録 d WHERE d.ID=a.ID))',
+    'EXISTS (SELECT 1 FROM 記録 a, (記録 b JOIN 記録 c ON a.ID=c.ID))',
+    'ID IN (SELECT ID FROM 記録 a JOIN 記録 b USING(ID), 記録 c JOIN 記録 d USING(ID))',
+    'ID IN (SELECT a.ID FROM 記録 a JOIN 記録 b USING(ID) JOIN 記録 c ON ID=c.ID)',
+    'ID IN (SELECT a.ID FROM 記録 a JOIN (記録 b JOIN 記録 c ON b.ID=c.ID) USING(ID))',
+  ])
+    expect(() => parseSqlPredicate(text, scope), text).toThrow(SqlParseError);
+});
+
 test.each([
   'FLAG IN (SELECT TRUE FROM 記録)',
   'FLAG NOT IN (SELECT false FROM 記録)',
@@ -30,8 +146,6 @@ test.each([
 test.each([
   'ID IN (SELECT TRUE FROM 記録)',
   'TEXT = (SELECT FALSE FROM 記録)',
-  'ID IN (SELECT NULL FROM 記録)',
-  "TEXT IN (SELECT 'true' FROM 記録)",
   'ID IN (SELECT SESSION_ATTRIBUTE:Dynamic FROM 記録)',
 ])('projected literal types are never borrowed from the compared field: %s', (text) => {
   expect(() => parseSqlPredicate(text, scope)).toThrow(SqlParseError);
@@ -124,6 +238,37 @@ test.each([
     expect(diagnostic.position.end).toBeLessThanOrEqual(text.length);
     expect(diagnostic.message).toContain('位置');
   }
+});
+
+test('S30 K3 untyped NULL keeps contextual typing while derived/set output names and bound parameters retain syntax', () => {
+  expect(parseSqlPredicate('ID IN (SELECT NULL FROM 記録)', scope)).toMatchObject({ kind: 'in' });
+  expect(parseSqlPredicate('ID IN (VALUES (NULL),(1))', scope)).toMatchObject({ kind: 'in' });
+  expect(
+    parseSqlPredicate(
+      'ID IN (SELECT d.N FROM (SELECT ID AS N,TEXT AS T FROM 記録) d ORDER BY d.N FETCH FIRST ROW ONLY)',
+      scope,
+    ),
+  ).toMatchObject({ kind: 'in' });
+  expect(
+    parseSqlPredicate(
+      'ID IN (SELECT ID AS N FROM 記録 UNION SELECT ID AS M FROM 記録 ORDER BY N OFFSET ? ROWS FETCH FIRST ? ROWS ONLY)',
+      { ...scope, parameters: true },
+    ),
+  ).toMatchObject({ kind: 'in' });
+  expect(() => parseSqlPredicate('ID IN (SELECT ID FROM 記録 OFFSET 1+1 ROWS)', scope)).toThrow(
+    SqlParseError,
+  );
+  for (const register of ['USER', 'CURRENT_USER', 'SESSION_USER', 'CURRENT_ROLE'])
+    expect(() =>
+      parseSqlPredicate(`ID IN (SELECT ID AS ${register} FROM 記録 ORDER BY ${register})`, scope),
+    ).toThrow('D15');
+});
+
+test('typed character projection keeps its own type rather than borrowing the outer field', () => {
+  expect(parseSqlPredicate("TEXT IN (SELECT 'true' FROM 記録)", scope)).toMatchObject({
+    kind: 'in',
+  });
+  expect(() => parseSqlPredicate("ID IN (SELECT 'true' FROM 記録)", scope)).toThrow(SqlParseError);
 });
 
 test('AST keeps precedence, exact literals, parameter references and original Unicode offsets without resolving values', () => {

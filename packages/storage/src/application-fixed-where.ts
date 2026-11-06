@@ -3,12 +3,14 @@ import {
   parseSqlPredicate,
   parseSqlTemporal,
   parseSqlDefault,
+  sqlTokenSpans,
   newField,
-  type SqlDefault,
   type SqlTemporalFamily,
   type SqlExpression,
+  type SqlDefault,
   type SqlPredicate,
   type SqlSelect,
+  type SqlFrom,
   type ModelDocument,
   type ModelField,
   type ModelTable,
@@ -18,12 +20,17 @@ import { bindQueryValue, orderedExpression, registerQueryFunctions } from './app
 import { resolveSessionValue } from './application-session';
 import { StorageError } from './errors';
 import { assertRuntimeReadFields, referenceTable } from './application-reference-table';
-import { fixedNumericBinding, fixedNumericConstant } from './application-migration';
+import {
+  lowerSqlNativeExpression,
+  fixedNumericConstant,
+  fixedNumericBinding,
+} from './application-migration';
+import { registerDerbyQueryAggregates } from './sql-query-aggregates';
 import type { DerbyNumericType } from './application-decimal';
 /** Executable single-relation readers must use this same explicit FROM alias. */
 export const FIXED_WHERE_ALIAS = 'xtea_base';
 const numeric = (field: ModelField) =>
-  ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'DOUBLE'].includes(field.type);
+  ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(field.type);
 function fail(message: string): never {
   throw new StorageError('固定検索条件: ' + message, 422);
 }
@@ -36,49 +43,128 @@ export function compileFixedWhere(
   table: ModelTable,
   text: string,
   alias?: string,
-  options?: { inspectAttribute?: (name: string) => void; logicalTables?: boolean },
+  options?: {
+    inspectAttribute?: (name: string) => void;
+    logicalTables?: boolean;
+    parameters?: readonly SQLInputValue[] | Readonly<Record<string, SQLInputValue>>;
+  },
   document?: ModelDocument,
 ) {
   const params: SQLInputValue[] = [];
   let tree: SqlPredicate | null;
   try {
-    tree = parseSqlPredicate(text, { table, tables: document?.tables });
+    tree = parseSqlPredicate(text, {
+      table,
+      tables: document?.tables,
+      parameters: options?.parameters !== undefined,
+    });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
   if (!tree) return { sql: '', params };
+  const parameterPositions = new Set<number>();
+  const visitedParameters = new WeakSet<object>();
+  const collect = (value: unknown): void => {
+    if (!value || typeof value !== 'object' || visitedParameters.has(value)) return;
+    visitedParameters.add(value);
+    const node = value as Record<string, unknown>;
+    if (node.kind === 'parameter') parameterPositions.add(Number(node.start));
+    for (const child of Object.values(node)) if (child && typeof child === 'object') collect(child);
+  };
+  collect(tree);
+  const parameterOrder = [...parameterPositions].sort((a, b) => a - b);
+  function parameter(node: Extract<SqlExpression, { kind: 'parameter' }>): SQLInputValue {
+    const supplied = options?.parameters;
+    if (!supplied) fail('SQL parameterが未提供です: ' + node.name);
+    const key = Array.isArray(supplied) ? parameterOrder.indexOf(node.start) : node.name;
+    const value = (supplied as Record<string | number, SQLInputValue>)[key];
+    if (value === undefined) fail('SQL parameterが未提供です: ' + node.name);
+    return value;
+  }
   registerQueryFunctions(db);
+  registerDerbyQueryAggregates(db);
   const numericField = (type: DerbyNumericType): ModelField => ({
     ...newField('SQL式', 'SQL式'),
     type:
       type.family === 'decimal'
         ? 'DECIMAL'
-        : type.family === 'double'
-          ? 'DOUBLE'
-          : type.family === 'bigint'
-            ? 'BIGINT'
-            : 'INTEGER',
+        : type.family === 'real'
+          ? 'REAL'
+          : type.family === 'double'
+            ? 'DOUBLE'
+            : type.family === 'bigint'
+              ? 'BIGINT'
+              : type.bits === 16
+                ? 'SMALLINT'
+                : 'INTEGER',
     size: type.precision,
     scale: type.scale,
     nullable: true,
     virtual: false,
   });
   function fieldOf(node: SqlExpression): ModelField | undefined {
-    if (node.kind === 'computed')
-      return numericField(fixedNumericBinding(node.expression).descriptor);
+    if (node.kind === 'computed') {
+      node.inputs.forEach(fieldOf); // Credential checks include unselected CASE arms.
+      const bound = lowerSqlNativeExpression(expressionDescriptors(node), () => 'NULL');
+      return bound.descriptor
+        ? numericField(bound.descriptor)
+        : {
+            ...newField('SQL式', 'SQL式'),
+            type:
+              bound.type === 'string'
+                ? bound.string?.clob
+                  ? 'CLOB'
+                  : bound.string?.varying
+                    ? 'VARCHAR'
+                    : 'CHAR'
+                : bound.type === 'boolean'
+                  ? 'BOOLEAN'
+                  : bound.type,
+            size: bound.string?.width ?? 30,
+            nullable: true,
+          };
+    }
     if (node.kind === 'literal' && node.valueType === 'boolean')
       return { ...newField('SQL定数', 'SQL定数'), type: 'BOOLEAN', size: 5 };
     if (node.kind === 'literal' && node.valueType === 'number')
       return numericField(fixedNumericConstant(parseSqlDefault(node.value!))!);
-    if (node.kind === 'subquery') return fieldOf(node.query.value);
+    if (node.kind === 'aggregate') return aggregateBinding(node).field;
+    if (node.kind === 'subquery') return queryField(node.query);
     if (node.kind !== 'field') return undefined;
+    if (node.query)
+      return (
+        queryField(node.query, undefined, node.queryIndex ?? 0) ?? {
+          ...newField(node.field, node.field),
+          type: 'VARCHAR',
+          size: 1,
+        }
+      );
     const owner =
       node.table === table.id ? table : document?.tables.find((item) => item.id === node.table);
     if (!owner) fail('定義内のテーブルを特定できません: ' + node.table);
     if (document) assertRuntimeReadFields(db, document, owner, [node.field]);
     return owner.fields.find((field) => field.id === node.field)!;
   }
+  function queryField(query: SqlSelect, fallback?: ModelField, index = 0): ModelField | undefined {
+    if (query.wrapped) return queryField(query.wrapped, fallback, index);
+    if (query.outputs) return fieldOf(query.outputs[index]!.value) ?? fallback;
+    if (query.set) {
+      const left = queryField(query.set.left),
+        right = queryField(query.set.right);
+      return left ? common(left, right) : (right ?? fallback);
+    }
+    return (
+      (query.values ?? [query.value])
+        .map(fieldOf)
+        .filter((field): field is ModelField => !!field)
+        .reduce<ModelField | undefined>(
+          (left, right) => (left ? common(left, right) : right),
+          undefined,
+        ) ?? fallback
+    );
+  }
   let selectDepth = 0;
+  let derivedBinding = 0;
   let rootQualifier: string | undefined;
   const aliases = new Map<number, string>();
   function root() {
@@ -109,18 +195,22 @@ export function compileFixedWhere(
     if (node.kind !== 'field') fail('一次テーブルの物理項目を指定してください。');
     const field = fieldOf(node)!;
     const qualifier = node.binding ? sqlAlias(node.binding) : alias || selectDepth ? root() : '';
-    return { field, sql: (qualifier ? qualifier + '.' : '') + quote(field.id) };
+    return {
+      field,
+      sql: (qualifier ? qualifier + '.' : '') + quote(node.query ? node.field : field.id),
+    };
   }
   function key(field: ModelField, sql: string) {
     if (field.type === 'TIMESTAMP') return 'xtea_timestamp_key(' + sql + ')';
     if (field.type === 'DOUBLE') return 'xtea_derby_double_key(' + sql + ')';
+    if (field.type === 'REAL') return 'xtea_sql_real_key(' + sql + ')';
     if (numeric(field)) return 'xtea_decimal_canonical(' + sql + ', -1)';
     return ['CHAR', 'VARCHAR', 'TEXT', 'LONGVARCHAR', 'LONG VARCHAR', 'CLOB'].includes(field.type)
       ? 'xtea_fixed_char_key(' + sql + ')'
       : orderedExpression(field, sql);
   }
   function comparison(field: ModelField, left: string, right: string, operator: string) {
-    if (numeric(field) && field.type !== 'DOUBLE')
+    if (numeric(field) && !['REAL', 'DOUBLE'].includes(field.type))
       return '(xtea_decimal_cmp(' + left + ', ' + right + ') ' + operator + ' 0)';
     return ['CHAR', 'VARCHAR', 'TEXT', 'LONGVARCHAR', 'LONG VARCHAR', 'CLOB'].includes(field.type)
       ? "(xtea_sql_compare('string', " + left + ', ' + right + ') ' + operator + ' 0)'
@@ -129,11 +219,21 @@ export function compileFixedWhere(
   function common(left: ModelField, right?: ModelField) {
     if (!right) return left;
     if (numeric(left) && numeric(right))
-      return {
-        ...left,
-        type: left.type === 'DOUBLE' || right.type === 'DOUBLE' ? 'DOUBLE' : 'DECIMAL',
-        scale: Math.max(left.scale, right.scale),
-      };
+      return numericField(
+        fixedNumericBinding({
+          kind: 'scalar',
+          name: 'COALESCE',
+          args: [left, right].map((field, index) => ({
+            kind: 'input',
+            slot: index,
+            target: field.type,
+            size: field.size,
+            scale: field.scale,
+            sql: '',
+          })),
+          sql: '',
+        }).descriptor,
+      );
     if (
       left.type !== right.type &&
       !(
@@ -142,64 +242,152 @@ export function compileFixedWhere(
       )
     )
       fail('項目間の比較には同じ型を指定してください。');
+    if (['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(left.type))
+      return {
+        ...left,
+        type:
+          left.type === 'CLOB' || right.type === 'CLOB'
+            ? 'CLOB'
+            : left.type === 'CHAR' && right.type === 'CHAR'
+              ? 'CHAR'
+              : 'VARCHAR',
+        size: Math.max(left.size, right.size),
+      };
     return left;
   }
-  function computed(node: Extract<SqlExpression, { kind: 'computed' }>): string {
-    const emit = (value: SqlDefault): string => {
-      if (value.kind === 'input') return column(node.inputs[value.slot]!).sql;
-      if (value.kind === 'atom') {
-        if (value.valueKind === 'number' || value.valueKind === 'null') {
-          const number = fixedNumericConstant(value);
-          params.push(
-            number === null
-              ? null
-              : number.family === 'double'
-                ? Number(number.text)
-                : number.family === 'decimal'
-                  ? number.text
-                  : BigInt(number.text),
-          );
-        } else if (value.valueKind === 'temporal')
-          params.push(
-            parseSqlTemporal(
-              value.type,
-              value.sql.slice(value.sql.indexOf("'") + 1, -1).replaceAll("''", "'"),
-            ),
-          );
-        else
-          params.push(
-            value.valueKind === 'boolean'
-              ? value.sql.toLowerCase()
-              : value.sql.slice(value.sql.indexOf("'") + 1, -1).replaceAll("''", "'"),
-          );
-        return '?';
+  function expressionDescriptors(node: Extract<SqlExpression, { kind: 'computed' }>): SqlDefault {
+    const visit = (expression: SqlDefault): SqlDefault => {
+      if (expression.kind === 'input') {
+        const field = fieldOf(node.inputs[expression.slot]!)!;
+        return { ...expression, target: field.type, size: field.size, scale: field.scale };
       }
-      const binding = fixedNumericBinding(value);
-      if (value.kind === 'builtin' && value.name === 'LENGTH') {
-        const sql = emit(value.args[0]!);
-        params.push(binding.length ?? null);
-        return 'xtea_derby_length(' + sql + ', ?)';
-      }
-      if (value.kind !== 'numeric') fail('この型付き式のadapterは未対応です。');
-      params.push(JSON.stringify({ operator: value.operator, ...binding }));
-      const operands = value.args.map(emit);
-      return (
-        'xtea_derby_' +
-        (binding.descriptor.family === 'bigint' ? 'integer' : binding.descriptor.family) +
-        '(?, ' +
-        operands[0] +
-        ', ' +
-        (operands[1] ?? 'NULL') +
-        ')'
-      );
+      return 'args' in expression
+        ? { ...expression, args: expression.args.map(visit) }
+        : expression;
     };
-    return emit(node.expression);
+    return visit(node.expression);
+  }
+  function aggregateBinding(node: Extract<SqlExpression, { kind: 'aggregate' }>) {
+    const source = node.operand ? fieldOf(node.operand) : undefined;
+    if (node.name === 'COUNT')
+      return {
+        field: numericField({ family: 'integer', precision: 10, scale: 0, bits: 32 }),
+        source,
+        descriptor: {
+          kind:
+            source && numeric(source)
+              ? source.type === 'DOUBLE'
+                ? 'double'
+                : source.type === 'REAL'
+                  ? 'real'
+                  : 'decimal'
+              : source?.type === 'TIMESTAMP'
+                ? 'TIMESTAMP'
+                : 'string',
+          distinct: node.distinct,
+        },
+      };
+    if (!source) fail('集約の引数には型が必要です。');
+    const number = numeric(source)
+      ? fixedNumericBinding({
+          kind: 'input',
+          slot: 0,
+          target: source.type,
+          size: source.size,
+          scale: source.scale,
+          sql: '',
+        }).descriptor
+      : undefined;
+    let result = number;
+    if (number?.family === 'decimal' && ['SUM', 'AVG'].includes(node.name)) {
+      const scale = node.name === 'AVG' ? Math.max(number.scale, 4) : number.scale;
+      result = {
+        ...number,
+        scale,
+        precision: Math.min(
+          31,
+          node.name === 'SUM'
+            ? 2 * (number.precision - number.scale) + scale
+            : number.precision - number.scale + scale + 1,
+        ),
+      };
+    }
+    return {
+      field: result && ['SUM', 'AVG'].includes(node.name) ? numericField(result) : source,
+      source,
+      descriptor: {
+        kind:
+          number?.family ??
+          (['CHAR', 'VARCHAR', 'LONGVARCHAR', 'LONG VARCHAR', 'TEXT', 'CLOB'].includes(source.type)
+            ? 'string'
+            : source.type),
+        source: number,
+        result,
+        distinct: node.distinct,
+      },
+    };
+  }
+  function aggregate(node: Extract<SqlExpression, { kind: 'aggregate' }>): string {
+    const bound = aggregateBinding(node);
+    params.push(JSON.stringify(bound.descriptor));
+    const operand = node.operand ? value(node.operand, bound.source).sql : '1';
+    return 'xtea_query_result(xtea_query_' + node.name.toLowerCase() + '(?,' + operand + '))';
+  }
+  function computed(node: Extract<SqlExpression, { kind: 'computed' }>): string {
+    const lowered = lowerSqlNativeExpression(
+      expressionDescriptors(node),
+      (slot, target) => "xtea_sql_input('" + target + "',xtea_input_" + slot + '())',
+    );
+    // Parameterize only compiler-produced literals, never rewrite authored SQL.
+    // This preserves repeated placeholder order in CASE/BETWEEN and leaves SQL
+    // identifiers (including quoted field names) structurally intact.
+    const tokens = sqlTokenSpans(lowered.sql);
+    let sql = '',
+      end = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]!;
+      sql += lowered.sql.slice(end, token.start);
+      const input = /^xtea_input_(\d+)$/.exec(token.text);
+      if (input && tokens[i + 1]?.text === '(' && tokens[i + 2]?.text === ')') {
+        sql += value(node.inputs[Number(input[1])]!).sql;
+        end = tokens[i + 2]!.end;
+        i += 2;
+        continue;
+      }
+      const prefix = token.text.toUpperCase();
+      const next = tokens[i + 1];
+      if (next?.text.startsWith("'") && ['X', 'N', 'DATE', 'TIME', 'TIMESTAMP'].includes(prefix)) {
+        const text = next.text.slice(1, -1).replaceAll("''", "'");
+        params.push(text);
+        sql += prefix === 'X' ? 'xtea_sql_blob(?)' : '?';
+        end = next.end;
+        i++;
+        continue;
+      }
+      if (token.text.startsWith("'")) {
+        params.push(token.text.slice(1, -1).replaceAll("''", "'"));
+        sql += '?';
+      } else if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token.text)) {
+        params.push(Number(token.text));
+        sql += '?';
+      } else sql += token.text;
+      end = token.end;
+    }
+    sql += lowered.sql.slice(end);
+    // Native text intermediates are UTF-16 blobs; predicates expose the same
+    // logical typed carrier as stored fields before comparison/key generation.
+    params.push(lowered.type);
+    return 'xtea_sql_value(' + sql + ',?)';
   }
   function value(node: SqlExpression, context?: ModelField): { field: ModelField; sql: string } {
     if (node.kind === 'field') return column(node);
     if (node.kind === 'computed') return { field: fieldOf(node)!, sql: computed(node) };
-    if (node.kind === 'subquery')
-      return { field: fieldOf(node)!, sql: select(node.query, 'scalar') };
+    if (node.kind === 'aggregate') return { field: fieldOf(node)!, sql: aggregate(node) };
+    if (node.kind === 'subquery') {
+      const field = fieldOf(node) ??
+        context ?? { ...newField('NULL', 'NULL'), type: 'VARCHAR', size: 1 };
+      return { field, sql: select(node.query, 'scalar', field) };
+    }
     if (node.kind === 'literal' && node.valueType === 'number') {
       const number = fixedNumericConstant(parseSqlDefault(node.value!))!;
       params.push(
@@ -214,71 +402,441 @@ export function compileFixedWhere(
     if (!context) fail('値の型を確定できません。');
     return { field: context, sql: bound(context, node, false) };
   }
-  function select(query: SqlSelect, mode: 'exists' | 'scalar' | 'in', field?: ModelField): string {
-    const target =
-      document?.tables.find((table) => table.id === query.table) ??
-      (query.table === table.id ? table : undefined);
-    if (!target) fail('定義内のテーブルを特定できません: ' + query.table);
-    // No raw physical/schema identifiers can enter this resolver.
-    const from =
-      document && !options?.inspectAttribute && !options?.logicalTables
-        ? referenceTable(db, document, target)
-        : quote(target.id);
-    const queryAlias = sqlAlias(query.binding);
+  const fingerprint = (node: unknown): string =>
+    JSON.stringify(node, (name, value) =>
+      ['start', 'end', 'sql'].includes(name)
+        ? undefined
+        : value && typeof value === 'object' && value.kind === 'field' && value.query
+          ? { ...value, query: undefined }
+          : value,
+    );
+  const hasAggregate = (node: SqlExpression): boolean =>
+    node.kind === 'aggregate' || (node.kind === 'computed' && node.inputs.some(hasAggregate));
+  function predicateExpressions(node: SqlPredicate): SqlExpression[] {
+    if ('operands' in node) return node.operands.flatMap(predicateExpressions);
+    if (node.kind === 'not') return predicateExpressions(node.operand);
+    if (node.kind === 'exists')
+      return [{ kind: 'subquery', query: node.query, start: node.start, end: node.end }];
+    if (node.kind === 'quantified')
+      return [node.left, { kind: 'subquery', query: node.query, start: node.start, end: node.end }];
+    return [node.left, ...('right' in node ? [node.right] : 'values' in node ? node.values : [])];
+  }
+  function validateGrouping(query: SqlSelect) {
+    const nestedOn = (source: SqlFrom): (SqlPredicate | null)[] =>
+      source.groupedFrom
+        ? [
+            ...nestedOn(source.groupedFrom.first),
+            ...source.groupedFrom.joins.flatMap((join) => [join.on, ...nestedOn(join)]),
+          ]
+        : [];
+    for (const condition of [
+      query.where,
+      ...nestedOn(query),
+      ...(query.joins ?? []).flatMap((join) => [join.on, ...nestedOn(join)]),
+    ])
+      if (condition && predicateExpressions(condition).some(hasAggregate))
+        fail('WHERE/ONには集約関数を指定できません。');
+    if (query.group?.some(hasAggregate)) fail('GROUP BYには集約関数を指定できません。');
+    const expressions = [
+      ...(query.outputs ?? [{ value: query.value }]).map((output) => output.value),
+      ...(query.having ? predicateExpressions(query.having) : []),
+      ...(query.order ?? []).filter((item) => !item.ordinal).map((item) => item.value),
+    ];
+    if (!query.group?.length && !expressions.some(hasAggregate) && !query.having) return;
+    const groups = new Set((query.group ?? []).map(fingerprint));
+    const fromBindings = (source: SqlFrom): number[] =>
+      source.groupedFrom
+        ? [
+            ...fromBindings(source.groupedFrom.first),
+            ...source.groupedFrom.joins.flatMap(fromBindings),
+          ]
+        : [source.binding];
+    const bindings = new Set([
+      ...fromBindings(query),
+      ...(query.joins ?? []).flatMap(fromBindings),
+    ]);
+    const visitQuery = (nested: SqlSelect): void => {
+      if (nested.set) {
+        visitQuery(nested.set.left);
+        visitQuery(nested.set.right);
+        return;
+      }
+      (nested.values ?? [nested.value]).forEach(visit);
+      for (const condition of [
+        nested.where,
+        nested.having,
+        ...(nested.joins ?? []).map((join) => join.on),
+      ])
+        if (condition) predicateExpressions(condition).forEach(visit);
+      nested.group?.forEach(visit);
+      nested.order?.forEach((item) => visit(item.value));
+    };
+    const visit = (node: SqlExpression): void => {
+      if (groups.has(fingerprint(node)) || node.kind === 'aggregate') return;
+      if (node.kind === 'field' && bindings.has(node.binding ?? 0))
+        fail('集約しない項目はGROUP BYに指定してください: ' + node.field);
+      if (node.kind === 'subquery') visitQuery(node.query);
+      if (node.kind === 'computed') node.inputs.forEach(visit);
+    };
+    expressions.forEach(visit);
+  }
+  function ordering(field: ModelField, sql: string): string {
+    const kind = numeric(field)
+      ? field.type === 'DOUBLE'
+        ? 'double'
+        : field.type === 'REAL'
+          ? 'real'
+          : 'decimal'
+      : ['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type)
+        ? 'string'
+        : field.type;
+    params.push(kind, field.size);
+    return 'xtea_query_order(?,?,' + sql + ')';
+  }
+  function select(
+    query: SqlSelect,
+    mode: 'exists' | 'scalar' | 'in' | 'relation',
+    field?: ModelField,
+  ): string {
+    if (!query.set && !query.wrapped) validateGrouping(query);
+    const valueName = quote('xtea_scalar_value');
+    const names = Array.from({ length: query.outputs?.length ?? 1 }, (_, index) =>
+      index ? quote('xtea_scalar_value_' + (index + 1)) : valueName,
+    );
+    const descriptor = queryField(query, field) ?? {
+      ...newField('NULL', 'NULL'),
+      type: 'VARCHAR',
+      size: 1,
+    };
+    const relation = (source: SqlFrom): string => {
+      const { table: id, binding } = source;
+      if (source.derived) {
+        const columns = source.derivedColumns ?? [source.derivedColumn!];
+        return (
+          '(SELECT ' +
+          columns
+            .map(
+              (name, index) =>
+                (index ? quote('xtea_scalar_value_' + (index + 1)) : valueName) +
+                ' AS ' +
+                quote(name),
+            )
+            .join(',') +
+          ' FROM ' +
+          select(source.derived, 'relation') +
+          ') AS ' +
+          sqlAlias(binding)
+        );
+      }
+      if (source.groupedFrom)
+        return (
+          '(' +
+          relation(source.groupedFrom.first) +
+          source.groupedFrom.joins
+            .map(
+              (join) =>
+                ' ' +
+                join.type +
+                ' JOIN ' +
+                relation(join) +
+                (join.on ? ' ON ' + predicate(join.on) : ''),
+            )
+            .join('') +
+          ')'
+        );
+      const target =
+        document?.tables.find((item) => item.id === id) ?? (id === table.id ? table : undefined);
+      if (!target) fail('定義内のテーブルを特定できません: ' + id);
+      return (
+        (document && !options?.inspectAttribute && !options?.logicalTables
+          ? referenceTable(db, document, target)
+          : quote(target.id)) +
+        ' AS ' +
+        sqlAlias(binding)
+      );
+    };
+    const coerce = (
+      source: ModelField | undefined,
+      target: ModelField | undefined,
+      emit: () => string,
+    ): string => {
+      if (
+        source &&
+        target &&
+        source.type === target.type &&
+        source.size === target.size &&
+        source.scale === target.scale
+      )
+        return emit();
+      if (source && target && numeric(source) && numeric(target)) {
+        const type = fixedNumericBinding({
+          kind: 'input',
+          slot: 0,
+          target: target.type,
+          size: target.size,
+          scale: target.scale,
+          sql: '',
+        }).descriptor;
+        const from = fixedNumericBinding({
+          kind: 'input',
+          slot: 0,
+          target: source.type,
+          size: source.size,
+          scale: source.scale,
+          sql: '',
+        }).descriptor;
+        params.push(JSON.stringify({ ...type, sourceFamily: from.family }), 0);
+        return 'xtea_sql_number_cast(?,?,' + emit() + ')';
+      }
+      if (
+        source &&
+        target &&
+        ['CHAR', 'VARCHAR'].includes(source.type) &&
+        ['CHAR', 'VARCHAR'].includes(target.type)
+      ) {
+        params.push(target.type, target.size, 0);
+        const sql = 'xtea_sql_character(?,?,?,' + emit() + ')';
+        params.push('string');
+        return 'xtea_sql_value(' + sql + ',?)';
+      }
+      return emit();
+    };
+    const projection = (node: SqlExpression, target = descriptor): string => {
+      const type = fieldOf(node);
+      return coerce(type, target, () => {
+        if (type) return value(node, type).sql;
+        params.push(literal(node).value);
+        return '?';
+      });
+    };
     selectDepth++;
-    // Even EXISTS projections are checked for protected fields; never silently drop one.
-    let value: string;
-    if (query.value.kind === 'field') value = column(query.value).sql;
-    else if (query.value.kind === 'subquery') value = select(query.value.query, 'scalar');
-    else if (query.value.kind === 'computed') value = computed(query.value);
-    else if (query.value.kind === 'literal' && query.value.valueType === 'boolean')
-      value = bound(fieldOf(query.value)!, query.value, false);
-    else {
-      // Only EXISTS accepts untyped projections. Its result ignores this value;
-      // still resolve attributes and bind them without guessing a column type.
-      params.push(literal(query.value).value);
-      value = '?';
+    let sql: string;
+    if (query.wrapped)
+      sql = 'SELECT ' + names.join(',') + ' FROM ' + select(query.wrapped, 'relation', descriptor);
+    else if (query.set) {
+      const set = query.set;
+      const arm = (child: SqlSelect) => {
+        const column = coerce(queryField(child), descriptor, () => valueName);
+        return (
+          '(SELECT ' +
+          column +
+          ' AS ' +
+          valueName +
+          ' FROM ' +
+          select(child, 'relation', descriptor) +
+          ')'
+        );
+      };
+      const left = arm(set.left),
+        right = arm(set.right);
+      if (set.operator === 'UNION') {
+        sql =
+          'SELECT ' +
+          valueName +
+          ' FROM ' +
+          left +
+          ' UNION ALL SELECT ' +
+          valueName +
+          ' FROM ' +
+          right;
+        if (!set.all)
+          sql =
+            'SELECT ' + valueName + ' FROM (' + sql + ') GROUP BY ' + key(descriptor!, valueName);
+      } else {
+        const a = sqlAlias(-++derivedBinding),
+          b = sqlAlias(-++derivedBinding),
+          ordinal = quote('xtea_set_ordinal');
+        const ranked = (source: string) =>
+          '(SELECT ' +
+          valueName +
+          ',row_number() OVER (PARTITION BY ' +
+          key(descriptor!, valueName) +
+          ') AS ' +
+          ordinal +
+          ' FROM ' +
+          source +
+          ')';
+        const lhs = ranked(left),
+          rhs = ranked(right);
+        sql =
+          'SELECT ' +
+          a +
+          '.' +
+          valueName +
+          ' AS ' +
+          valueName +
+          ' FROM ' +
+          lhs +
+          ' AS ' +
+          a +
+          (set.operator === 'EXCEPT' ? ' LEFT' : ' INNER') +
+          ' JOIN ' +
+          rhs +
+          ' AS ' +
+          b +
+          ' ON ' +
+          key(descriptor!, a + '.' + valueName) +
+          ' IS ' +
+          key(descriptor!, b + '.' + valueName) +
+          (set.all ? ' AND ' + a + '.' + ordinal + '=' + b + '.' + ordinal : '');
+        if (set.operator === 'EXCEPT') sql += ' WHERE ' + b + '.' + ordinal + ' IS NULL';
+        if (!set.all)
+          sql =
+            'SELECT ' + valueName + ' FROM (' + sql + ') GROUP BY ' + key(descriptor!, valueName);
+      }
+      sql = 'SELECT ' + valueName + ' FROM (' + sql + ')';
+    } else if (query.values) {
+      sql = query.values
+        .map((node) => 'SELECT ' + projection(node) + ' AS ' + valueName)
+        .join(' UNION ALL ');
+      sql = 'SELECT ' + valueName + ' FROM (' + sql + ')';
+    } else {
+      sql =
+        'SELECT ' +
+        (query.outputs ?? [{ value: query.value }])
+          .map(
+            (output, index) =>
+              projection(output.value, queryField(query, undefined, index) ?? descriptor) +
+              ' AS ' +
+              names[index],
+          )
+          .join(',') +
+        ' FROM ' +
+        relation(query);
+      for (const join of query.joins ?? [])
+        sql +=
+          ' ' +
+          join.type +
+          ' JOIN ' +
+          relation(join) +
+          (join.on ? ' ON ' + predicate(join.on) : '');
+      if (query.where) sql += ' WHERE ' + predicate(query.where);
+      if (query.group?.length)
+        sql +=
+          ' GROUP BY ' +
+          query.group
+            .map((node) => {
+              const item = value(node);
+              return key(item.field, item.sql);
+            })
+            .join(',');
+      if (query.having) sql += ' HAVING ' + predicate(query.having);
     }
-    if (mode === 'in') value = key(field!, value);
-    const where = query.where ? predicate(query.where) : '';
+    if (query.distinct && descriptor)
+      sql =
+        'SELECT ' +
+        names.join(',') +
+        ' FROM (' +
+        sql +
+        ') GROUP BY ' +
+        names
+          .map((name, index) => key(queryField(query, undefined, index) ?? descriptor, name))
+          .join(',');
+    if (query.order?.length) {
+      sql +=
+        ' ORDER BY ' +
+        query.order
+          .map((item) => {
+            if (item.ordinal)
+              return (
+                ordering(
+                  queryField(query, undefined, item.column ?? 0) ?? descriptor!,
+                  names[item.column ?? 0]!,
+                ) +
+                (item.descending ? ' DESC' : ' ASC') +
+                ' NULLS ' +
+                item.nulls
+              );
+            if (query.distinct) {
+              const index = (query.outputs ?? [{ value: query.value }]).findIndex(
+                (output) => fingerprint(output.value) === fingerprint(item.value),
+              );
+              if (index < 0) fail('DISTINCTのORDER BY式は投影した値を指定してください。');
+              return (
+                ordering(queryField(query, undefined, index) ?? descriptor!, names[index]!) +
+                (item.descending ? ' DESC' : ' ASC') +
+                ' NULLS ' +
+                item.nulls
+              );
+            }
+            const orderField = fieldOf(item.value)!;
+            // Compile arguments in placeholder order: kind/width precede the value.
+            const kind = numeric(orderField)
+              ? orderField.type === 'DOUBLE'
+                ? 'double'
+                : orderField.type === 'REAL'
+                  ? 'real'
+                  : 'decimal'
+              : ['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(
+                    orderField.type,
+                  )
+                ? 'string'
+                : orderField.type;
+            params.push(kind, orderField.size);
+            return (
+              'xtea_query_order(?,?,' +
+              value(item.value, orderField).sql +
+              ')' +
+              (item.descending ? ' DESC' : ' ASC') +
+              ' NULLS ' +
+              item.nulls
+            );
+          })
+          .join(',');
+    }
+    if (query.fetch !== undefined || query.offset !== undefined) {
+      const bound = (node: SqlExpression | undefined, absent: SQLInputValue): string => {
+        let raw: SQLInputValue = absent;
+        if (node?.kind === 'parameter') raw = parameter(node);
+        else if (node?.kind === 'literal') raw = node.value === null ? null : BigInt(node.value!);
+        else if (node) raw = literal(node).value;
+        params.push(raw);
+        return '?';
+      };
+      const part = (which: number) =>
+        'xtea_query_bound(' +
+        bound(query.offset, 0n) +
+        ',' +
+        bound(query.fetch, null) +
+        ',' +
+        (query.jdbcLimit ? 1 : 0) +
+        ',' +
+        which +
+        ',' +
+        (query.fetch ? 1 : 0) +
+        ')';
+      sql += ' LIMIT ' + part(1) + ' OFFSET ' + part(0);
+    }
     selectDepth--;
-    const source = ' FROM ' + from + ' AS ' + queryAlias + (where ? ' WHERE ' + where : '');
-    // Derby SubqueryNode:651–664 removes DISTINCT in IN/EXISTS: multiplicity
-    // cannot affect their truth value. A scalar DISTINCT needs UNIQUE cardinality.
-    if (mode === 'scalar' && query.distinct) {
-      const valueName = quote('xtea_scalar_value');
+    if (mode === 'scalar' && query.distinct)
       return (
         '(SELECT xtea_fixed_unique_value(xtea_fixed_unique(' +
         valueName +
-        ', ' +
-        // Derby checks the projected values before outer comparison coercion.
-        // In particular, DOUBLE comparison must not collapse exact BIGINT/DECIMAL.
-        key(fieldOf(query.value)!, valueName) +
-        ')) FROM (SELECT ' +
-        value +
-        ' AS ' +
-        valueName +
-        source +
+        ',' +
+        key(descriptor!, valueName) +
+        ')) FROM (' +
+        sql +
         '))'
       );
-    }
-    // Aggregate a local derived column, not the projection expression itself:
-    // MAX(outer.ID) would otherwise bind as an OUTER aggregate in SQLite.
     if (mode === 'scalar')
       return (
         '(SELECT CASE count(*) WHEN 0 THEN NULL WHEN 1 THEN max(' +
-        quote('xtea_scalar_value') +
-        ') ELSE xtea_fixed_scalar_error() END FROM (SELECT ' +
-        value +
-        ' AS ' +
-        quote('xtea_scalar_value') +
-        source +
-        ' LIMIT 2))'
+        valueName +
+        ') ELSE xtea_fixed_scalar_error() END FROM (' +
+        sql +
+        '))'
       );
-    return '(SELECT ' + value + source + ')';
+    if (mode === 'in')
+      return '(SELECT ' + key(field!, valueName) + ' AS ' + valueName + ' FROM (' + sql + '))';
+    return '(' + sql + ')';
   }
   function literal(node: SqlExpression): { value: string | null; dynamic: boolean } {
     if (node.kind === 'literal') return { value: node.value, dynamic: false };
+    if (node.kind === 'parameter') {
+      const raw = parameter(node);
+      if (raw instanceof Uint8Array) fail('BINARY parameterには共有型付きbyte adapterが必要です。');
+      return { value: raw === null ? null : String(raw), dynamic: true };
+    }
     if (node.kind !== 'attribute') fail('定数または属性値を指定してください。');
     // XFUtility.java:777–838 resolves BOTH prefixes through getAttribute.
     if (options?.inspectAttribute) {
@@ -313,6 +871,45 @@ export function compileFixedWhere(
     if (node.kind === 'not') return '(NOT ' + predicate(node.operand) + ')';
     if (node.kind === 'exists') return '(EXISTS ' + select(node.query, 'exists') + ')';
     const left = value(node.left);
+    if (node.kind === 'quantified') {
+      const descriptor = common(left.field, queryField(node.query));
+      const truth = quote('xtea_quantified_truth'),
+        row = sqlAlias(-++derivedBinding);
+      const test = comparison(
+        descriptor,
+        left.sql,
+        row + '.' + quote('xtea_scalar_value'),
+        node.operator,
+      );
+      const source = select(node.query, 'relation', descriptor);
+      const all = node.quantifier === 'ALL',
+        decisive = all ? 0 : 1;
+      return (
+        '(SELECT CASE WHEN count(*)=0 THEN ' +
+        (all ? 1 : 0) +
+        ' WHEN ' +
+        (all ? 'min' : 'max') +
+        '(' +
+        truth +
+        ')=' +
+        decisive +
+        ' THEN ' +
+        decisive +
+        ' WHEN count(' +
+        truth +
+        ')<>count(*) THEN NULL ELSE ' +
+        (all ? 1 : 0) +
+        ' END FROM (SELECT ' +
+        test +
+        ' AS ' +
+        truth +
+        ' FROM ' +
+        source +
+        ' AS ' +
+        row +
+        '))'
+      );
+    }
     if (node.kind === 'null') return '(' + left.sql + (node.not ? ' IS NOT NULL)' : ' IS NULL)');
     if (node.kind === 'comparison') {
       const right = value(node.right, left.field);

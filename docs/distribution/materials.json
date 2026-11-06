@@ -7729,6 +7729,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Project-authored stateless SQLite callbacks sharing source-defined native SQL numeric/temporal and UTF-16 value semantics; no imported SQL or Java routine execution. No third-party dependency or verbatim Java. Conservative compatibility origin mapping."
     },
+    "packages/storage/src/sql-query-aggregates.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored bounded query-aggregate adapter for source-defined Derby SUM/AVG/COUNT/MIN/MAX, exact numeric and UTF-16 ordering. Shared project helpers, no verbatim Java or new dependency. Conservative compatibility mapping, not distribution approval."
+    },
     "packages/storage/src/sqlite.ts": {
       "classification": "ported",
       "originals": [

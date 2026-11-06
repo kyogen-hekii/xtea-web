@@ -127,7 +127,7 @@ export function divideExactDecimalAtScale(left: unknown, right: unknown, scale: 
 }
 
 export type DerbyNumericType = {
-  family: 'integer' | 'bigint' | 'decimal' | 'double';
+  family: 'integer' | 'bigint' | 'decimal' | 'real' | 'double';
   precision: number;
   scale: number;
   bits?: number;
@@ -136,7 +136,16 @@ export type DerbyNumber = DerbyNumericType & { text: string; numericKind: 'exact
 /** BinaryOperatorNode's DECIMAL result boundary (SQLDecimal.setWidth).
  * Shared by arithmetic and explicit native casts; unary values are not narrowed. */
 export function normalizeDerbyDecimal(text: string, type: DerbyNumericType): string {
-  const result = divideExactDecimalAtScale(text, '1', type.scale);
+  // BinaryArithmeticOperatorNode synthesizes character -> DECIMAL descriptors
+  // wider than the public 31-digit type (scale includes declared CHAR width).
+  // Such operands are internal, immediately consumed by a bound arithmetic
+  // operator. Keep their exact value compact instead of allocating thousands
+  // of immaterial zeroes; public CAST/result descriptors keep their full scale.
+  const scale =
+    type.precision > 31 && type.scale > 31
+      ? Math.min(type.scale, parseExactDecimal(text).scale)
+      : type.scale;
+  const result = divideExactDecimalAtScale(text, '1', scale);
   if (
     result.replace(/^-/, '').split('.')[0]!.replace(/^0+/, '').length >
     type.precision - type.scale
@@ -157,11 +166,11 @@ export function evaluateDerbyNumeric(
   const left = args[0]!.text,
     right = args[1]?.text;
   let text: string;
-  if (family === 'double') {
+  if (family === 'double' || family === 'real') {
     const a = Number(left),
       b = Number(right);
     if (operator === '/' && b === 0) throw failure('数値式のゼロ除算です。');
-    const value =
+    let value =
       operator === 'SQRT'
         ? Math.sqrt(a)
         : operator === 'POSITIVE'
@@ -181,6 +190,13 @@ export function evaluateDerbyNumeric(
     if (value === 0 && a !== 0 && (operator === '/' || (operator === '*' && b !== 0)))
       throw failure('数値式のDOUBLE計算結果が範囲外です。');
     if (!Number.isFinite(value)) throw failure('数値式のDOUBLE計算結果が範囲外です。');
+    if (family === 'real') {
+      const narrowed = Math.fround(value);
+      if (!Number.isFinite(narrowed) || (narrowed === 0 && value !== 0))
+        throw failure('数値式のREAL計算結果が範囲外です。');
+      value = narrowed;
+    }
+    // This is the lossless numeric carrier, not SQLReal.getString() output.
     text = formatDouble(value === 0 ? 0 : value);
   } else {
     const a = parseExactDecimal(left);
@@ -201,7 +217,11 @@ export function evaluateDerbyNumeric(
             : -a.coefficient;
       text = formatExactDecimal({ coefficient, scale: a.scale });
     } else if (operator === 'MOD') {
-      if (args.some((arg) => arg.family === 'decimal' || arg.family === 'double'))
+      if (
+        args.some(
+          (arg) => arg.family === 'decimal' || arg.family === 'double' || arg.family === 'real',
+        )
+      )
         throw failure('DEFAULT: MODには整数の引数が必要です。');
       if (BigInt(right!) === 0n) throw failure('数値式のゼロ除算です。');
       text = String(BigInt(left) % BigInt(right!));
@@ -232,7 +252,11 @@ export function evaluateDerbyNumeric(
         throw failure('数値式の' + family + '計算結果が範囲外です。');
     }
   }
-  return { text, numericKind: family === 'double' ? 'approximate' : 'exact', ...descriptor };
+  return {
+    text,
+    numericKind: family === 'double' || family === 'real' ? 'approximate' : 'exact',
+    ...descriptor,
+  };
 }
 
 export function exactDecimalIs(left: unknown, right: unknown): number {

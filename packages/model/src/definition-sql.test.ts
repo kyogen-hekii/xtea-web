@@ -133,6 +133,41 @@ test('subqueries use the same editor scope for header/detail/reference and reval
   expect(doc.functions[0]!.attributes.HeaderFixedWhere).toBe('ID IN (SELECT QID FROM Q)');
 });
 
+test('RV-S30-1106C-03/04 E14 edits/scans retain joined comma operands and literal parentheses', () => {
+  const doc = fixture();
+  const text =
+    "ID=(SELECT COUNT(*) FROM P a, Q b RIGHT JOIN Q c ON b.QID=c.QID) AND EXISTS (SELECT ')' FROM Q q)";
+  doc.functions[0]!.attributes.HeaderFixedWhere = text;
+  const entry = definitionScanEntries(doc).find((row) => row.attribute === 'HeaderFixedWhere')!;
+  const before = structuredClone(doc);
+  expect(editDefinitionScanEntry(doc, entry, text)).not.toBeNull();
+  expect(editDefinitionScanEntry(doc, entry, text.replace('b.QID=c.QID', 'a.ID=c.QID'))).toBeNull();
+  const next = applyDefinitionScan(doc, previewDefinitionScan(doc, "SELECT ')'", "SELECT '('"))!;
+  expect(next.functions[0]!.attributes.HeaderFixedWhere).toBe(
+    text.replace("SELECT ')'", "SELECT '('"),
+  );
+  expect(definitionSqlProblems(next)).toEqual([]);
+  expect(doc).toEqual(before);
+});
+
+test('RV-S30-1106C-08/09/10 E14 derived MOD, duplicate aliases and correlation use the shared scope rules', () => {
+  const doc = fixture();
+  const entry = definitionScanEntries(doc).find((row) => row.attribute === 'HeaderFixedWhere')!;
+  const valid = 'ID=(SELECT MOD(d.N,2) FROM (SELECT ID+1 AS N FROM P WHERE ID=2) d)';
+  expect(editDefinitionScanEntry(doc, entry, valid)).not.toBeNull();
+  doc.functions[0]!.attributes.HeaderFixedWhere = valid;
+  expect(definitionSqlProblems(doc)).toEqual([]);
+  const next = applyDefinitionScan(doc, previewDefinitionScan(doc, 'ID+1', 'ID+3'))!;
+  expect(next.functions[0]!.attributes.HeaderFixedWhere).toContain('ID+3');
+  for (const sql of [
+    'ID=(SELECT d.K FROM (VALUES (1)) d(K) CROSS JOIN (VALUES (2)) D(K))',
+    'ID IN (SELECT d.K FROM (SELECT P.ID AS K FROM Q q) d)',
+    'ID IN (SELECT d.K FROM P s CROSS JOIN (SELECT s.ID AS K FROM Q q) d)',
+  ])
+    expect(editDefinitionScanEntry(doc, entry, sql), sql).toBeNull();
+  expect(doc.functions[0]!.attributes.HeaderFixedWhere).toBe(valid);
+});
+
 test('ordinary editing diagnoses every scope through E14, including retained invalid text, without resolving attributes', () => {
   const doc = fixture();
   doc.functions[0]!.attributes.HeaderFixedWhere = 'ID = USER';

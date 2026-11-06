@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
+import { newDocument, newTable, newField } from '@xtea/model';
+import { transformTypedOperatorSql } from './application-operator-typed-sql';
+import { registerDerbyQueryAggregates } from './sql-query-aggregates';
 import {
   divideExactDecimalAtScale,
   exactDecimalCanonical,
@@ -11,6 +14,47 @@ import {
   registerDerbyNumericFunctions,
   type DerbyNumericType,
 } from './application-decimal';
+
+test('S30 K3 bounded LIMIT grammar preserves DECIMAL typing, source literals and private-call boundaries', () => {
+  const db = new DatabaseSync(':memory:'),
+    document = newDocument('runtime', 'TypedBounds', 'typed bounds'),
+    table = newTable('Q', 'Q');
+  table.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+    { ...newField('N', 'N'), type: 'DECIMAL', size: 20, scale: 2 },
+  ];
+  document.tables = [table];
+  db.exec(
+    "CREATE TABLE Q(ID INTEGER,N TEXT); INSERT INTO Q VALUES(1,'999999999999999999.12'),(2,'999999999999999999.13')",
+  );
+  registerExactDecimalFunctions(db);
+  registerDerbyQueryAggregates(db);
+  try {
+    const sql = transformTypedOperatorSql(
+      document,
+      "SELECT ID,N,1.9e9 AS markerValue,'1900000001' AS label FROM Q WHERE N>999999999999999999.12 ORDER BY N LIMIT xtea_query_bound(0,1,0,1,1) OFFSET xtea_query_bound(0,1,0,0,1)",
+      new Map([['Q', table]]),
+    );
+    expect(db.prepare(sql).all()).toEqual([
+      { ID: 2, N: '999999999999999999.13', markerValue: 1900000000, label: '1900000001' },
+    ]);
+    const ordinary = transformTypedOperatorSql(
+      document,
+      'SELECT xtea_query_bound(0,2,0,1,1) AS N FROM Q LIMIT 1',
+      new Map([['Q', table]]),
+    );
+    expect(db.prepare(ordinary).all()).toEqual([{ N: 2 }]);
+    expect(() =>
+      transformTypedOperatorSql(
+        document,
+        'SELECT N FROM Q LIMIT xtea_query_bound(0,(SELECT ID FROM Q),0,1,1)',
+        new Map([['Q', table]]),
+      ),
+    ).toThrow();
+  } finally {
+    db.close();
+  }
+});
 
 test('base-ten arithmetic compares, orders and aggregates beyond IEEE-754 exactly', () => {
   expect(exactDecimalOperation('cmp', '999999999999999999.13', '999999999999999999.12')).toBe(1);

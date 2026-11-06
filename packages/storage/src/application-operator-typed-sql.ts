@@ -1,6 +1,11 @@
 import sqlParser from 'node-sql-parser';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { exactDecimalOperation } from './application-decimal';
+import { sqlNativeFunctionNames } from './sql-native-functions';
+import { sqlQueryAggregateNames } from './sql-query-aggregates';
+const nativeFunctions = new Set(
+  [...sqlNativeFunctionNames(), ...sqlQueryAggregateNames].map((name) => name.toUpperCase()),
+);
 
 // Work on parsed expression trees, never SQL token adjacency: decimal types
 // follow resolved relation bindings through aliases, correlated queries and CTEs.
@@ -19,6 +24,69 @@ type Scope = {
 };
 const key = (name: unknown) => String(name).toUpperCase();
 const parser = new sqlParser.Parser();
+
+/** node-sql-parser omits SQLite LIMIT/OFFSET scalar expressions. The predicate
+ * compiler emits only this private five-literal bound ABI. Mask that finite
+ * grammar, not arbitrary expressions/reads; resolved authorization still sees
+ * the restored call. Markers avoid original numeric values and quoted data. */
+function encodeRowBounds(text: string) {
+  const tokens = sqlTokens(text),
+    calls = new Map<string, string>();
+  const numeric = new Set(
+    (
+      tokens
+        .map((token) => (/^['"`[]/.test(token) ? ' ' : token))
+        .join('')
+        .match(/[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/g) ?? []
+    ).map(Number),
+  );
+  let marker = 1900000000;
+  for (let i = 0; i < tokens.length; i++) {
+    if (key(tokens[i]) !== 'XTEA_QUERY_BOUND') continue;
+    let before = i - 1;
+    while (/^\s+$/.test(tokens[before] ?? '')) before--;
+    if (!['LIMIT', 'OFFSET'].includes(key(tokens[before]))) continue;
+    let open = i + 1;
+    while (/^\s+$/.test(tokens[open] ?? '')) open++;
+    if (tokens[open] !== '(') continue;
+    let end = open + 1;
+    for (; end < tokens.length && tokens[end] !== ')' && tokens[end] !== '('; end++);
+    if (tokens[end] !== ')') continue;
+    const parts: string[] = [''];
+    for (const token of tokens.slice(open + 1, end)) {
+      if (token === ',') parts.push('');
+      else parts[parts.length - 1] += token;
+    }
+    if (
+      parts.length !== 5 ||
+      !parts.every((value) =>
+        /^(?:NULL|'(?:[^']|'')*'|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/i.test(
+          value.trim(),
+        ),
+      )
+    )
+      continue;
+    while (numeric.has(marker) || text.includes(String(marker))) marker++;
+    const id = String(marker++);
+    calls.set(id, tokens.slice(i, end + 1).join(''));
+    tokens.splice(i, end - i + 1, id);
+  }
+  return { sql: tokens.join(''), calls };
+}
+function restoreRowBounds(text: string, calls: Map<string, string>): string {
+  const tokens = sqlTokens(text);
+  for (let i = 0; i < tokens.length; i++)
+    if (/^\d+$/.test(tokens[i]!)) {
+      let end = i + 1;
+      while (/^\d+$/.test(tokens[end] ?? '')) end++;
+      const value = tokens.slice(i, end).join(''),
+        call = calls.get(value);
+      if (call) {
+        tokens.splice(i, end - i, call);
+      } else i = end - 1;
+    }
+  return tokens.join('');
+}
 
 // The parser reads COUNT(DISTINCT expression), but does not accept the same
 // SQLite grammar for SUM/AVG/TOTAL/MIN/MAX. Encode only that grammar into a
@@ -542,6 +610,9 @@ function visitExpr(
           }
         }
       }
+      // Already typed/lowered by the shared Derby catalog. Never send their
+      // UTF-16 or exact-number carriers through another SQLite conversion.
+      if (nativeFunctions.has(name)) return 'other';
       if (['XTEA_DERBY_INTEGER', 'XTEA_DERBY_DECIMAL'].includes(name))
         return name === 'XTEA_DERBY_DECIMAL' ? 'decimal' : 'other';
       if (
@@ -733,8 +804,9 @@ export function transformTypedOperatorSql(
   let ast: Node;
   const nullOrder = encodeNullOrdering(parseDialectAggregateDistinct(text));
   const window = encodeWindowFrames(nullOrder.sql);
+  const bounds = encodeRowBounds(window.sql);
   try {
-    ast = parser.astify(window.sql, {
+    ast = parser.astify(bounds.sql, {
       database: 'sqlite',
     }) as unknown as Node;
   } catch (error) {
@@ -1116,7 +1188,10 @@ export function transformTypedOperatorSql(
   visitQuery(ast);
   return restoreNullOrdering(
     restoreWindowFrames(
-      parser.sqlify(ast as Parameters<typeof parser.sqlify>[0], { database: 'sqlite' }),
+      restoreRowBounds(
+        parser.sqlify(ast as Parameters<typeof parser.sqlify>[0], { database: 'sqlite' }),
+        bounds.calls,
+      ),
       window.frames,
     ),
     nullOrder.markers,

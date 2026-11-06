@@ -124,7 +124,7 @@ export type SqlDefault = { sql: string } & (
     }
 );
 export const sqlDefaultCastType = (target: string): SqlDefaultType =>
-  ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'DOUBLE'].includes(target)
+  ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(target)
     ? 'number'
     : ['CHAR', 'VARCHAR', 'CLOB'].includes(target)
       ? 'string'
@@ -134,7 +134,7 @@ export const sqlDefaultCastType = (target: string): SqlDefaultType =>
 /** Preserve long-character result lineage without erasing its original
  * binder restrictions. Conditions/NULLIF comparison arms are not results. */
 export function sqlDefaultClob(node: SqlDefault): boolean {
-  if (node.kind === 'cast') return node.target === 'CLOB';
+  if (node.kind === 'input' || node.kind === 'cast') return node.target === 'CLOB';
   if (node.kind === 'builtin')
     return ['SUBSTR', 'TRIM'].includes(node.name) && sqlDefaultClob(node.args[0]!);
   if (node.kind === 'concat') return node.args.some(sqlDefaultClob);
@@ -145,6 +145,18 @@ export function sqlDefaultClob(node: SqlDefault): boolean {
   if (node.kind === 'scalar')
     return node.name === 'NULLIF' ? sqlDefaultClob(node.args[0]!) : node.args.some(sqlDefaultClob);
   return false;
+}
+/** BinaryArithmeticOperatorNode:141–196 binds an ordinary implicit CAST,
+ * not a datatype function. Call again after provisional inputs are resolved. */
+export function validateSqlImplicitNumericCast(character: SqlDefault, floating: boolean): void {
+  if (sqlDefaultClob(character))
+    throw new Error(
+      'DEFAULT: CLOBTypeCompiler:46–58: CLOBから数値への暗黙変換は原本で許可されません。',
+    );
+  if (floating)
+    throw new Error(
+      'DEFAULT: CharTypeCompiler:54–65: 文字からREAL/DOUBLEへの暗黙変換は原本で許可されません。DOUBLE(文字)を明示してください。',
+    );
 }
 const defaultCommonType = (types: SqlDefaultType[]): SqlDefaultType => {
   const typed = types.filter((type) => type !== 'null');
@@ -159,7 +171,7 @@ function defaultFloatingNumber(node: SqlDefault): boolean {
   if (node.kind === 'input') return ['DOUBLE', 'REAL'].includes(node.target);
   if (node.kind === 'atom')
     return node.valueKind === 'number' && node.numericKind === 'approximate';
-  if (node.kind === 'cast') return node.target === 'DOUBLE';
+  if (node.kind === 'cast') return ['REAL', 'DOUBLE'].includes(node.target);
   if (node.kind === 'builtin') return false;
   if (node.kind === 'sysfun') return node.name !== 'SIGN';
   if (node.kind === 'extract')
@@ -214,10 +226,9 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
   if (node.kind === 'numeric') {
     const types = node.args.map(validateSqlDefaultArguments);
     const binary = ['+', '-', '*', '/', 'MOD'].includes(node.operator);
-    if (node.args.some(sqlDefaultClob))
-      throw new Error(
-        'DEFAULT: CLOBTypeCompiler:46–58: CLOBから数値への暗黙変換は原本で許可されません。',
-      );
+    for (const [index, arg] of node.args.entries())
+      if (types[index] === 'string')
+        validateSqlImplicitNumericCast(arg, node.args.some(defaultFloatingNumber));
     if (
       types.some(
         (type) => type !== 'number' && type !== 'null' && !(binary && type === 'string'),
@@ -278,7 +289,7 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
       // CharTypeCompiler:54–65: DOUBLE(string) is not explicit CAST.
       (source === 'string' &&
         target !== 'binary' &&
-        (node.target !== 'DOUBLE' || node.datatypeFunction)) ||
+        (!['REAL', 'DOUBLE'].includes(node.target) || node.datatypeFunction)) ||
       // BaseTypeCompiler:263–289: explicit numeric -> CHAR only, never
       // VARCHAR, and floating numeric -> character requires datatype functions.
       (target === 'string' &&
@@ -407,6 +418,10 @@ function readDefault(
     return { node: inner.node, end: at };
   }
   let value = tokens[at++] ?? '';
+  if (argument && identifier(value) && tokens[at] === '(' && tokens.resolveInput) {
+    const input = tokens.resolveInput(start);
+    if (input) return input;
+  }
   if (argument && (value === '+' || value === '-') && !/^(?:\d|\.)/.test(tokens[at] ?? '')) {
     const operand = readDefault(tokens, at, depth + 1, true);
     return {
@@ -582,6 +597,7 @@ function readDefault(
         'BIGINT',
         'DECIMAL',
         'NUMERIC',
+        'REAL',
         'DOUBLE',
         'CHAR',
         'VARCHAR',
@@ -915,7 +931,13 @@ function readDefault(
         upper(tokens[at + 1]) ?? '',
       )
     ) {
-      const parsed = readDefault(['SYSFUN', '.', ...tokens.slice(at + 1)], 0, depth + 1, true);
+      const rewritten: SqlValueTokens = ['SYSFUN', '.', ...tokens.slice(at + 1)];
+      if (tokens.resolveInput)
+        rewritten.resolveInput = (index) => {
+          const input = tokens.resolveInput!(index + at - 1);
+          return input ? { ...input, end: input.end - at + 1 } : undefined;
+        };
+      const parsed = readDefault(rewritten, 0, depth + 1, true);
       at += parsed.end - 1;
       need('}');
       return { node: parsed.node, end: at };

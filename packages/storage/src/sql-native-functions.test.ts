@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from './sqlite';
+import type { SqlDefault } from '@xtea/model';
+import { lowerSqlNativeExpression } from './application-migration';
 import {
   bindSqlNativeFunctions,
   sqlNativeNumber,
@@ -24,6 +26,186 @@ import {
   sqlNativeLog,
   type SqlNativeNumberType,
 } from './sql-native-functions';
+test('S30 K1 REAL uses the shared exact binary32 parser, double-first source paths, arithmetic rounding and strict range/zero boundaries', () => {
+  const real: SqlNativeNumberType = { family: 'real', precision: 7, scale: 0 };
+  // SQLReal:359–455,655–814; midpoint is 1+2^-24. Decimal/long getFloat
+  // round directly; string/SQLDouble explicitly narrow a parsed double.
+  const midpoint = '1.000000059604644775390625000001';
+  expect(sqlNativeNumberCast(midpoint, { ...real, sourceFamily: 'decimal' })).toBe(
+    '1.0000001192092896',
+  );
+  expect(sqlNativeNumberCast(midpoint, { ...real, sourceFamily: 'double' })).toBe('1.0');
+  expect(sqlNativeNumberCast(midpoint, real, true)).toBe('1.0');
+  // Bind-time ConstantNodes take the opposite paths from row DVDs.
+  expect(
+    sqlNativeNumberCast(midpoint, { ...real, sourceFamily: 'decimal', foldedConstant: true }),
+  ).toBe('1.0');
+  expect(sqlNativeNumberCast(midpoint, { ...real, foldedConstant: true }, true)).toBe(
+    '1.0000001192092896',
+  );
+  expect(sqlNativeNumberCast('1e-50', { ...real, foldedConstant: true }, true)).toBe('0.0');
+  expect(() =>
+    sqlNativeNumberCast('1e-50', { ...real, sourceFamily: 'double', foldedConstant: true }),
+  ).toThrow('REAL');
+  expect(sqlNativeNumberCast('4611686293305294849', { ...real, sourceFamily: 'bigint' })).toBe(
+    '4.611686568183202E18',
+  );
+  expect(sqlNativeNumberCast('4611686293305294849', { ...real, sourceFamily: 'double' })).toBe(
+    '4.611686018427388E18',
+  );
+  expect(sqlNativeNumber('+', real, ['16777216', '1'])).toBe('1.6777216E7');
+  expect(sqlNativeNumber('+', real, ['16777216', '3'])).toBe('1.677722E7');
+  expect(sqlNativeNumber('/', real, ['1', '3'])).toBe('0.3333333432674408');
+  expect(sqlNativeNumber('NEGATE', real, ['0'])).toBe('0.0');
+  expect(sqlNativeNumberCast('-0', real)).toBe('0.0');
+  expect(
+    sqlNativeNumberCast('2147483648', {
+      family: 'integer',
+      bits: 32,
+      precision: 10,
+      scale: 0,
+      sourceFamily: 'real',
+    }),
+  ).toBe('2147483647');
+  expect(
+    sqlNativeNumberCast('32768', {
+      family: 'integer',
+      bits: 16,
+      precision: 5,
+      scale: 0,
+      sourceFamily: 'real',
+    }),
+  ).toBe('-32768');
+  expect(
+    sqlNativeNumberCast('9223372036854775808', {
+      family: 'bigint',
+      bits: 64,
+      precision: 19,
+      scale: 0,
+      sourceFamily: 'real',
+    }),
+  ).toBe('9223372036854775807');
+  expect(sqlNativeNumber('+', real, [null, '1'])).toBeNull();
+  expect(sqlNativeCompare('real', '16777216', '16777217')).toBe(0);
+  expect(sqlNativeCompare('double', '16777216', '16777217')).toBe(-1);
+  for (const args of [
+    ['1.401298464324817E-45', '2'],
+    ['3.4028234663852886E38', '0.5'],
+  ])
+    expect(() => sqlNativeNumber('/', real, args)).toThrow('REAL');
+  expect(() => sqlNativeNumber('*', real, ['3.4028234663852886E38', '2'])).toThrow('REAL');
+  expect(() => sqlNativeNumber('/', real, ['1', '0'])).toThrow('ゼロ除算');
+  for (const value of ['NaN', 'Infinity', '1E-50', '1E39'])
+    expect(() => sqlNativeNumberCast(value, real, true)).toThrow('REAL');
+  expect(() => sqlNativeNumber('MOD', real, ['1', '2'])).toThrow('整数');
+});
+
+test('AUDIT-S30-1106C-01/02 shared row binder preserves CLOB descriptors and ordinary implicit CAST legality', () => {
+  const clob: SqlDefault = { kind: 'input', slot: 0, target: 'CLOB', size: 20, scale: 0, sql: '' };
+  const one: SqlDefault = { kind: 'atom', valueKind: 'number', numericKind: 'exact', sql: '1' };
+  const nullClob: SqlDefault = {
+    kind: 'cast',
+    target: 'CLOB',
+    size: 20,
+    scale: 0,
+    args: [{ kind: 'atom', valueKind: 'null', sql: 'NULL' }],
+    sql: '',
+  };
+  const strings: SqlDefault[] = [
+    clob,
+    { kind: 'scalar', name: 'COALESCE', args: [clob, nullClob], sql: '' },
+    { kind: 'builtin', name: 'SUBSTR', args: [clob, one], sql: '' },
+    {
+      kind: 'builtin',
+      name: 'TRIM',
+      mode: 'BOTH',
+      args: [clob, { kind: 'atom', valueKind: 'string', sql: "' '" }],
+      sql: '',
+    },
+    { kind: 'concat', args: [clob, { kind: 'atom', valueKind: 'string', sql: "'x'" }], sql: '' },
+  ];
+  for (const value of strings) {
+    expect(lowerSqlNativeExpression(value, () => 'NULL').string?.clob).toBe(true);
+    expect(() =>
+      lowerSqlNativeExpression(
+        { kind: 'numeric', operator: '+', args: [value, one], sql: '' },
+        () => 'NULL',
+      ),
+    ).toThrow('CLOBから数値');
+    const bridge: SqlDefault = {
+      kind: 'cast',
+      target: 'VARCHAR',
+      size: 20,
+      scale: 0,
+      args: [value],
+      sql: '',
+    };
+    expect(lowerSqlNativeExpression(bridge, () => 'NULL').string?.clob).toBe(false);
+    expect(() =>
+      lowerSqlNativeExpression(
+        { kind: 'numeric', operator: '+', args: [bridge, one], sql: '' },
+        () => 'NULL',
+      ),
+    ).not.toThrow();
+  }
+  const text: SqlDefault = { ...clob, target: 'VARCHAR' };
+  for (const target of ['REAL', 'DOUBLE']) {
+    const number: SqlDefault = { kind: 'input', slot: 1, target, size: 7, scale: 0, sql: '' };
+    for (const args of [
+      [text, number],
+      [number, text],
+    ])
+      expect(() =>
+        lowerSqlNativeExpression({ kind: 'numeric', operator: '+', args, sql: '' }, () => 'NULL'),
+      ).toThrow('文字からREAL/DOUBLE');
+  }
+  expect(() =>
+    lowerSqlNativeExpression(
+      {
+        kind: 'numeric',
+        operator: '+',
+        args: [
+          {
+            kind: 'cast',
+            datatypeFunction: true,
+            target: 'DOUBLE',
+            size: 0,
+            scale: 0,
+            args: [text],
+            sql: '',
+          },
+          one,
+        ],
+        sql: '',
+      },
+      () => 'NULL',
+    ),
+  ).not.toThrow();
+});
+
+test('S30 K5 binary bridge passes odd/high raw bytes and NULL unchanged, never through UTF-16 text', () => {
+  const db = openDatabase(':memory:');
+  try {
+    for (const hex of ['', 'ff', '00ff80', 'ff00feff00']) {
+      const expected = Buffer.from(hex, 'hex');
+      const row = db
+        .prepare(
+          "SELECT xtea_sql_input('BLOB',xtea_sql_value(xtea_sql_blob(?),'binary')) AS v,xtea_sql_length(-2,xtea_sql_blob(?)) AS n",
+        )
+        .get(hex, hex)!;
+      expect(row.v).toEqual(new Uint8Array(expected));
+      expect(row.n).toBe(String(expected.length));
+    }
+    expect(
+      db.prepare("SELECT xtea_sql_value(NULL,'binary') AS v,xtea_sql_length(-2,NULL) AS n").get(),
+    ).toEqual({ v: null, n: null });
+    expect(() => db.prepare("SELECT xtea_sql_input('BLOB','not bytes')").get()).toThrow('raw-byte');
+    expect(() => db.prepare("SELECT xtea_sql_length(-2,'not bytes')").get()).toThrow('raw-byte');
+  } finally {
+    db.close();
+  }
+});
+
 const integer: SqlNativeNumberType = { family: 'integer', precision: 10, scale: 0, bits: 32 };
 const decimal: SqlNativeNumberType = { family: 'decimal', precision: 31, scale: 0 };
 test.each([

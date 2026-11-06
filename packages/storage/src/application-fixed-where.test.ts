@@ -12,11 +12,83 @@ import {
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { compileFixedWhere } from './application-fixed-where';
 import { inspectReferencePredicate } from './application-reference-predicate';
+import { runBoundedOperatorRead } from './application-operator-isolate';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { bindSession, newRuntimeSession } from './application-session';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+
+test('RV-S30-1106C-03 comma/JOIN precedence preserves empty operands, ON scope and full rows', async () => {
+  const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+  helper.reset();
+  const db = new DatabaseSync(':memory:');
+  const document = newDocument('runtime', 'CommaJoins', 'Comma joins');
+  const root = newTable('R', 'Results');
+  root.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER' }, newField('NOTE', 'Note')];
+  const sources = ['A', 'B', 'C', 'D'].map((id) => ({
+    ...newTable(id, id),
+    fields: [{ ...newField('K', 'Key'), type: 'INTEGER' }],
+  }));
+  document.tables = [root, ...sources];
+  db.exec(
+    "CREATE TABLE R(ID INTEGER,NOTE TEXT); INSERT INTO R VALUES(0,'zero'),(1,'one'),(2,NULL);",
+  );
+  for (const table of sources) db.exec('CREATE TABLE ' + table.id + '(K INTEGER)');
+  db.exec('INSERT INTO B VALUES(1); INSERT INTO C VALUES(1); INSERT INTO D VALUES(1)');
+  const rows = [
+    { ID: 0, NOTE: 'zero' },
+    { ID: 1, NOTE: 'one' },
+    { ID: 2, NOTE: null },
+  ];
+  const run = (text: string) => {
+    const query = compileFixedWhere(db, root, text, 'r', { logicalTables: true }, document);
+    const sql = 'SELECT r.* FROM R r WHERE ' + query.sql + ' ORDER BY ID';
+    const values = db.prepare(sql).all(...query.params);
+    const raw = values.map((row) => ({ ...row, ID: String(row.ID) }));
+    const fallbacks = helper.counts().fallbacks;
+    expect(runBoundedOperatorRead(db, sql, query.params), 'persistent: ' + text).toEqual(raw);
+    expect(helper.counts().fallbacks).toBe(fallbacks);
+    helper.fallbackOnce();
+    expect(runBoundedOperatorRead(db, sql, query.params), 'one-shot: ' + text).toEqual(raw);
+    expect(helper.counts().fallbacks).toBe(fallbacks + 1);
+    return values;
+  };
+  try {
+    for (const [from, count] of [
+      ['A a, B b RIGHT JOIN C c ON b.K=c.K', 0],
+      ['B b RIGHT JOIN A a ON b.K=a.K, C c RIGHT JOIN D d ON c.K=d.K', 0],
+      ['B b LEFT JOIN A a ON b.K=a.K, C c RIGHT JOIN D d ON c.K=d.K', 1],
+      ['A a LEFT JOIN B b ON a.K=b.K, C c RIGHT JOIN D d ON c.K=d.K', 0],
+      ['B b, A a RIGHT JOIN C c ON a.K=c.K', 1],
+      ['B b LEFT JOIN C c USING(K), A a RIGHT JOIN D d USING(K)', 1],
+    ] as const)
+      expect(run('ID=(SELECT COUNT(*) FROM ' + from + ')'), from).toEqual([rows[count]]);
+    expect(
+      run('ID IN (SELECT b.K FROM B b LEFT JOIN C c USING(K), A a RIGHT JOIN D d USING(K))'),
+    ).toEqual([rows[1]]);
+    expect(run('ID IN (SELECT K FROM (SELECT b.K FROM B b) x JOIN C c USING(K))')).toEqual([
+      rows[1],
+    ]);
+    expect(() => run('ID IN (SELECT K FROM B b JOIN C c USING(K), B d JOIN D e USING(K))')).toThrow(
+      '曖昧',
+    );
+    expect(() => run('ID=(SELECT COUNT(*) FROM A a, B b RIGHT JOIN C c ON a.K=c.K)')).toThrow(
+      'JOIN ON',
+    );
+    expect(() => run('ID=(SELECT COUNT(*) FROM A a, B b JOIN C c ON COUNT(*)>0)')).toThrow(
+      'WHERE/ON',
+    );
+    // The projection pre-scan also runs here, not only in the standalone parser.
+    expect(run("EXISTS (SELECT ')' FROM C q)")).toEqual(rows);
+    expect(run("ID=(SELECT LENGTH(')') FROM C q)")).toEqual([rows[1]]);
+    expect(db.prepare('SELECT * FROM R ORDER BY ID').all()).toEqual(rows);
+    expect(db.prepare('SELECT * FROM A').all()).toEqual([]);
+  } finally {
+    helper.reset();
+    db.close();
+  }
+});
 
 function expressionFixture() {
   const db = new DatabaseSync(':memory:');
@@ -53,6 +125,752 @@ function expressionFixture() {
   };
   return { db, table, run, session, document };
 }
+
+test('S30 K1 REAL row arithmetic/promotion, comparison/IN, aggregates and NULL preserve every source-defined value', () => {
+  const db = new DatabaseSync(':memory:'),
+    document = newDocument('runtime', 'RealRules', 'REAL rules'),
+    table = newTable('F', 'floats');
+  table.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+    { ...newField('R', 'R'), type: 'REAL', size: 7 },
+    { ...newField('S', 'S'), type: 'REAL', size: 7 },
+    { ...newField('D', 'D'), type: 'DOUBLE', size: 15 },
+  ];
+  document.tables = [table];
+  db.exec('CREATE TABLE F(ID INTEGER,R REAL,S REAL,D REAL)');
+  // IEEE binary32 values prescribed by SQLReal, not results sampled from Web.
+  const rows = [
+    [1, 16777216, 1, 1],
+    [2, 0.10000000149011612, 0.20000000298023224, 0.2],
+    [3, 1, 3, 3],
+    [4, 0, 0, 0],
+    [5, null, 2, 2],
+  ];
+  const insert = db.prepare('INSERT INTO F VALUES(?,?,?,?)');
+  for (const row of rows) insert.run(...row);
+  const run = (text: string) => {
+    try {
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document);
+      return db
+        .prepare('SELECT ID,R,S,D FROM F r WHERE ' + query.sql + ' ORDER BY ID')
+        .all(...query.params)
+        .map(Object.values);
+    } catch (error) {
+      throw new Error(text, { cause: error });
+    }
+  };
+  const cases: [string, number[]][] = [
+    ['CAST(R+S AS DOUBLE)=16777216', [1]],
+    ['CAST(R+S AS DOUBLE)=0.300000011920928955078125', [2]],
+    ['CAST(R-S AS DOUBLE)=16777215', [1]],
+    ['CAST(R*S AS DOUBLE)=3', [3]],
+    ['CASE WHEN ID=3 THEN CAST(R/S AS DOUBLE) ELSE 0 END=0.3333333432674408', [3]],
+    ['CAST(R+D AS DOUBLE)=16777217', [1]],
+    ['CAST(R+D AS DOUBLE)=0.30000000149011613', [2]],
+    ['CAST(R+CAST(1 AS DECIMAL(10,0)) AS DOUBLE)=16777216', [1]],
+    ['CAST(R AS DOUBLE)=16777217', []],
+    ['R=16777217', [1]],
+    ['R IN (16777217)', [1]],
+    ['R BETWEEN 16777217 AND 16777217', [1]],
+    ['R=(SELECT CAST(16777217 AS INTEGER) FROM F i FETCH FIRST ROW ONLY)', [1]],
+    ['LENGTH(R)=4', [1, 2, 3, 4]],
+    ['LENGTH(R+S)=4', [1, 2, 3, 4]],
+    ['CAST(ABS(-R) AS DOUBLE)=CAST(R AS DOUBLE)', [1, 2, 3, 4]],
+    ['CAST(R AS INTEGER)=16777216', [1]],
+    ['CAST(R AS DOUBLE)=(SELECT CAST(SUM(R) AS DOUBLE) FROM F i)', [1]],
+    ['ID=(SELECT CAST(AVG(R)/CAST(4194304 AS REAL) AS INTEGER) FROM F i)', [1]],
+    ['ID=(SELECT COUNT(DISTINCT R) FROM F i)', [4]],
+    ['ID=(SELECT i.ID FROM F i ORDER BY i.R FETCH FIRST ROW ONLY)', [4]],
+    ['ID=(SELECT i.ID FROM F i ORDER BY i.R DESC FETCH FIRST ROW ONLY)', [5]],
+    ['R+S IS NULL', [5]],
+    ['R=CAST(NULL AS REAL)', []],
+    ['CAST(CASE WHEN ID=1 THEN R ELSE CAST(0 AS DOUBLE) END AS DOUBLE)=16777216', [1]],
+  ];
+  try {
+    for (const [text, ids] of cases)
+      expect(run(text), text).toEqual(rows.filter((row) => ids.includes(Number(row[0]))));
+    expect(
+      run('ID=1 AND CAST(CAST(1.000000059604644775390625000001 AS REAL) AS DOUBLE)=1'),
+    ).toEqual([rows[0]]);
+    expect(
+      run(
+        'ID=1 AND CAST(CAST(CAST(1.000000059604644775390625000001 AS DOUBLE) AS REAL) AS DOUBLE)=1',
+      ),
+    ).toEqual([rows[0]]);
+    db.prepare('UPDATE F SET R=? WHERE ID=1').run(1.401298464324817e-45);
+    for (const expression of ['R/CAST(2 AS REAL)', 'R*CAST(0.5 AS REAL)'])
+      expect(
+        () => run('CASE WHEN ID=1 THEN ' + expression + ' ELSE 1 END>0'),
+        expression,
+      ).toThrow();
+    db.prepare('UPDATE F SET R=? WHERE ID IN (1,2)').run(3.4028234663852886e38);
+    db.exec('UPDATE F SET R=NULL WHERE ID>2');
+    expect(() => run('ID=(SELECT SUM(R) FROM F i)')).toThrow();
+    expect(run('R=(SELECT AVG(R) FROM F i)')).toEqual([
+      [1, 3.4028234663852886e38, 1, 1],
+      [2, 3.4028234663852886e38, 0.20000000298023224, 0.2],
+    ]);
+    for (const expression of ['R+R', 'R*2', 'R/0'])
+      expect(
+        () => run('CASE WHEN ID=1 THEN ' + expression + ' ELSE 1 END>0'),
+        expression,
+      ).toThrow();
+    for (const expression of ['CHAR(R)', 'CAST(R AS DECIMAL(10,2))'])
+      expect(() => run(expression + ' IS NULL'), expression).toThrow();
+  } finally {
+    db.close();
+  }
+});
+
+test('S30 K2 implicit character numeric matrix covers both positions, MOD, width, NULL order, range and atomic failures', () => {
+  const db = new DatabaseSync(':memory:'),
+    document = newDocument('runtime', 'Coercion', 'coercion'),
+    table = newTable('C', 'coercion');
+  table.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+    { ...newField('T', 'T'), type: 'VARCHAR', size: 40 },
+    { ...newField('U', 'U'), type: 'CHAR', size: 40 },
+    ...(['I', 'S', 'B', 'E', 'R', 'D'] as const).map((id) => ({
+      ...newField(id, id),
+      type: (
+        { I: 'INTEGER', S: 'SMALLINT', B: 'BIGINT', E: 'DECIMAL', R: 'REAL', D: 'DOUBLE' } as const
+      )[id],
+      size: id === 'E' ? 12 : 19,
+      scale: id === 'E' ? 2 : 0,
+    })),
+  ];
+  document.tables = [table];
+  db.exec(
+    'CREATE TABLE C(ID INTEGER,T TEXT,U TEXT,I INTEGER,S INTEGER,B INTEGER,E TEXT,R REAL,D REAL)',
+  );
+  const strings = [
+    '2',
+    null,
+    '-3',
+    'bad',
+    '2147483648',
+    '0',
+    ' 2 ',
+    '2.5',
+    '32768',
+    '9223372036854775808',
+    '2e2',
+    '\u00a02\u00a0',
+  ];
+  const rows = strings.map((text, index) => [
+    index + 1,
+    text,
+    text === null ? null : text.padEnd(40),
+    index === 3 || index === 5 ? null : 5,
+    5,
+    5,
+    '5.00',
+    5,
+    5,
+  ]);
+  const insert = db.prepare('INSERT INTO C VALUES(?,?,?,?,?,?,?,?,?)');
+  for (const row of rows) insert.run(...row);
+  const run = (text: string) => {
+    try {
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document);
+      return db
+        .prepare('SELECT ID,T,U,I,S,B,E,R,D FROM C r WHERE ' + query.sql + ' ORDER BY ID')
+        .all(...query.params)
+        .map(Object.values);
+    } catch (error) {
+      throw new Error(text, { cause: error });
+    }
+  };
+  const select = (expression: string, id: number, expected: string, op = '=') => {
+    const sql = `ID=${id} AND CASE WHEN ID=${id} THEN ${expression} ELSE NULL END ${op} ${expected}`;
+    expect(run(sql), sql).toEqual([rows[id - 1]]);
+  };
+  try {
+    // BinaryArithmeticOperatorNode:141–196 inserts an ordinary numeric CAST;
+    // CharTypeCompiler:54–65 disallows floating destinations, even with NULL
+    // or a dead CASE arm. Exact integer/DECIMAL destinations remain legal.
+    for (const numeric of ['I', 'S', 'B', 'E']) {
+      const text = numeric === 'E' ? 'CAST(T AS VARCHAR(8))' : 'T';
+      for (const [operator, left, right] of [
+        ['+', '7', '7'],
+        ['-', '-3', '3'],
+        ['*', '10', '10'],
+        [
+          '/',
+          ['I', 'S', 'B'].includes(numeric) ? '0' : '0.4',
+          ['I', 'S', 'B'].includes(numeric) ? '2' : '2.5',
+        ],
+      ]) {
+        select(`${text}${operator}${numeric}`, 1, left!);
+        select(`${numeric}${operator}${text}`, 1, right!);
+      }
+    }
+    for (const numeric of ['I', 'S', 'B']) {
+      select(`MOD(T,${numeric})`, 1, '2');
+      select(`MOD(${numeric},T)`, 1, '1');
+      select(`MOD(U,${numeric})`, 1, '2');
+      select(`MOD(${numeric},U)`, 1, '1');
+      for (const [operator, expected] of [
+        ['+', '7'],
+        ['-', '-3'],
+        ['*', '10'],
+        ['/', '0'],
+      ])
+        select(`U${operator}${numeric}`, 1, expected!);
+    }
+    select('MOD(T,CAST(I AS INTEGER))', 1, '2');
+    select('CHAR(CAST(T AS VARCHAR(8))+E)', 1, "'7.0000000000'");
+    select('T+I', 7, '7');
+    select('DOUBLE(T)+D', 8, '7.5');
+    select('DOUBLE(T)+R', 8, '7.5');
+    for (const numeric of ['I', 'S', 'B']) {
+      select(`T+${numeric}`, 3, '2');
+      select(`${numeric}-T`, 3, '8');
+      select(`T*${numeric}`, 3, '-15');
+      select(`${numeric}/T`, 3, '-1');
+      select(`MOD(T,${numeric})`, 3, '-3');
+      select(`MOD(${numeric},T)`, 3, '2');
+    }
+    select('CAST(T AS VARCHAR(8))+E', 8, '7.5');
+    select('DOUBLE(T)+D', 11, '205');
+    select('CAST(T AS VARCHAR(8))+E', 11, '205');
+    for (const expression of ['T+I', 'I+T', 'T/I', 'I/T', 'MOD(T,I)', 'MOD(I,T)', 'T+E'])
+      select(expression, 2, 'NULL', 'IS');
+    for (const expression of ['I/T', 'T/I', 'MOD(I,T)', 'MOD(T,I)'])
+      select(expression, 6, 'NULL', 'IS');
+    for (const [expression, id] of [
+      ['T+I', 4],
+      ['I+T', 4],
+      ['MOD(T,I)', 4],
+      ['MOD(I,T)', 4],
+      ['T+I', 5],
+      ['T+S', 9],
+      ['T+B', 10],
+      ['T+I', 8],
+      ['MOD(T,I)', 8],
+      ['T+I', 11],
+      ['DOUBLE(T)+D', 12],
+      ['CAST(T AS VARCHAR(8))+E', 12],
+    ] as const)
+      expect(
+        () => run(`CASE WHEN ID=${id} THEN ${expression} ELSE NULL END IS NULL`),
+        expression,
+      ).toThrow();
+    for (const numeric of ['R', 'D'])
+      for (const text of ['T', 'U'])
+        for (const expression of [
+          ...['+', '-', '*', '/'].flatMap((op) => [
+            `${text}${op}${numeric}`,
+            `${numeric}${op}${text}`,
+          ]),
+          `MOD(${text},${numeric})`,
+          `MOD(${numeric},${text})`,
+        ]) {
+          expect(() => run(expression + '=7'), expression).toThrow();
+          expect(() => run('ID=2 AND ' + expression + ' IS NULL'), expression).toThrow();
+          expect(
+            () => run('CASE WHEN FALSE THEN ' + expression + ' ELSE 1 END=1'),
+            expression,
+          ).toThrow();
+        }
+    for (const numeric of ['E', 'R', 'D'])
+      for (const expression of [`MOD(T,${numeric})`, `MOD(${numeric},T)`])
+        expect(() => run(expression + ' IS NULL'), expression).toThrow();
+    for (const expression of ['T+T', 'MOD(T,U)'])
+      expect(() => run(expression + ' IS NULL'), expression).toThrow();
+    expect(
+      db.prepare('SELECT ID,T,U,I,S,B,E,R,D FROM C ORDER BY ID').all().map(Object.values),
+    ).toEqual(rows);
+  } finally {
+    db.close();
+  }
+});
+
+test.each(['CLOB', 'VARCHAR'] as const)(
+  'AUDIT-S30-1106C-01/02 %s lineage and implicit cast legality fail before main execution',
+  (type) => {
+    const db = new DatabaseSync(':memory:');
+    const table = newTable('AUDIT_ROWS', 'Audit rows');
+    table.fields = [
+      { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+      { ...newField('C', 'C'), type, size: 20 },
+    ];
+    db.exec(
+      "CREATE TABLE AUDIT_ROWS(ID INTEGER,C TEXT); INSERT INTO AUDIT_ROWS VALUES(1,'1'),(2,NULL)",
+    );
+    const before = db.prepare('SELECT * FROM AUDIT_ROWS ORDER BY ID').all();
+    const run = (text: string) => {
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true });
+      return db
+        .prepare('SELECT ID,C FROM AUDIT_ROWS r WHERE ' + query.sql + ' ORDER BY ID')
+        .all(...query.params);
+    };
+    try {
+      for (const text of [
+        'LENGTH(C)=1',
+        'CAST(C AS VARCHAR(20))+ID=2',
+        'DOUBLE(CAST(C AS VARCHAR(20)))+ID=2',
+        'ID=(SELECT LENGTH(d.C) FROM (SELECT C FROM AUDIT_ROWS WHERE ID=1) d)',
+        'ID=(SELECT LENGTH(d.C) FROM (SELECT COALESCE(C,CAST(NULL AS ' +
+          type +
+          '(20))) AS C FROM AUDIT_ROWS WHERE ID=1) d)',
+      ])
+        expect(run(text), text).toEqual([{ ID: 1, C: '1' }]);
+      const invalid = [
+        'C+CAST(ID AS REAL)=2',
+        'CAST(ID AS DOUBLE)+C=2',
+        'CASE WHEN FALSE THEN C+CAST(ID AS REAL) ELSE 2 END=2',
+        'ID=(SELECT C+d.N FROM (SELECT CAST(ID AS REAL) AS N FROM AUDIT_ROWS WHERE ID=1) d)',
+      ];
+      if (type === 'CLOB')
+        invalid.push(
+          'C+ID=2',
+          'ID=(SELECT d.C+0 FROM (SELECT CAST(C AS CLOB(20)) AS C FROM AUDIT_ROWS) d)',
+          'ID=(SELECT d.C+0 FROM (SELECT SUBSTR(C,1) AS C FROM AUDIT_ROWS) d)',
+          'ID=(SELECT d.C+0 FROM (SELECT C FROM AUDIT_ROWS UNION ALL SELECT C FROM AUDIT_ROWS) d)',
+          'COALESCE(C,CAST(NULL AS CLOB(20)))+ID=2',
+          'TRIM(C)+ID=2',
+        );
+      for (const text of invalid)
+        expect(() => run(text), text).toThrow(/CLOBから数値|文字からREAL\/DOUBLE/);
+      expect(db.prepare('SELECT * FROM AUDIT_ROWS ORDER BY ID').all()).toEqual(before);
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test('S30 K3 typed derived FROM, join parentheses, set suffix/coercions, NULL VALUES and BIGINT paging bounds', () => {
+  const { db, table, document, session } = expressionFixture();
+  session.attributes.Skip = '1';
+  session.attributes.Take = '2';
+  const rows = [
+    [1, 'T  ', 'Alpha%_*?[x]', null, '-999999999999999999.12', '0.000', 'true'],
+    [2, '   ', 'alpha', '2028-02-29', '-0.00', '0.000', 'false'],
+    [3, 'F  ', "x' OR ID > 0 --", '2028-03-01', '999999999999999999.12', '1.000', 'true'],
+    [4, null, null, null, '999999999999999999.13', '2.000', null],
+  ];
+  const run = (
+    text: string,
+    parameters?:
+      | readonly (string | number | bigint | null)[]
+      | Readonly<Record<string, string | number | bigint | null>>,
+  ) => {
+    try {
+      const query = compileFixedWhere(
+        db,
+        table,
+        text,
+        'r',
+        { logicalTables: true, parameters },
+        document,
+      );
+      return db
+        .prepare(
+          'SELECT ID,FLAG,TEXT,DAY,AMOUNT,OTHER,ENABLED FROM records r WHERE ' +
+            query.sql +
+            ' ORDER BY ID',
+        )
+        .all(...query.params)
+        .map(Object.values);
+    } catch (error) {
+      throw new Error(text, { cause: error });
+    }
+  };
+  // G:4978–5168,8228–8342 (literal/parameter only, not arithmetic),
+  // RowCountResultSet:190–245 (OFFSET before FETCH, JDBC 0 means all).
+  const cases: [string, number[]][] = [
+    ['ID IN (VALUES (NULL),(1),(3))', [1, 3]],
+    ['ID NOT IN (VALUES (NULL),(1))', []],
+    ['ID=ALL (VALUES (NULL))', []],
+    ['ID=ALL (VALUES (NULL) EXCEPT VALUES (NULL))', [1, 2, 3, 4]],
+    [
+      'ID=(SELECT d.K FROM (SELECT ID AS K FROM RECORDS ORDER BY ID DESC FETCH FIRST 2 ROWS ONLY) d ORDER BY d.K FETCH FIRST ROW ONLY)',
+      [3],
+    ],
+    ['ID IN (SELECT d.K FROM (VALUES (1),(3)) AS d(K))', [1, 3]],
+    ['ID=(SELECT d.N FROM (SELECT ID+1 AS N FROM RECORDS WHERE ID=2) d)', [3]],
+    ['ID=(SELECT MOD(d.N,2) FROM (SELECT ID+1 AS N FROM RECORDS WHERE ID=2) d)', [1]],
+    ["ID=(SELECT d.K FROM (SELECT ID AS K,FLAG AS F FROM RECORDS) d WHERE d.F='F')", [3]],
+    ['ID=(SELECT LENGTH(d.V) FROM (SELECT ID,FLAG FROM RECORDS) d(N,V) WHERE d.N=3)', [3]],
+    ["ID=(SELECT LOCATE(' ',d.V) FROM (SELECT ID,FLAG FROM RECORDS) d(N,V) WHERE d.N=3)", [2]],
+    [
+      'ID=(SELECT d.N FROM (SELECT ID AS N,ID*2 AS M FROM RECORDS ORDER BY 2 DESC FETCH FIRST ROW ONLY) d)',
+      [4],
+    ],
+    [
+      'ID=(SELECT COUNT(*) FROM (SELECT DISTINCT FLAG AS F,ENABLED AS B FROM RECORDS) d WHERE d.F IS NULL)',
+      [1],
+    ],
+    ['ID=(SELECT d.N FROM (SELECT ID,ID FROM RECORDS) d(N,M) WHERE d.M=2)', [2]],
+    ['ID IN (SELECT a.ID FROM (RECORDS a INNER JOIN RECORDS b ON a.ID=b.ID) WHERE b.ID=2)', [2]],
+    [
+      'ID IN (SELECT a.ID FROM ((RECORDS a LEFT JOIN RECORDS b ON a.ID=b.ID) INNER JOIN RECORDS c ON c.ID=a.ID) WHERE c.ID=3)',
+      [3],
+    ],
+    [
+      'ID IN ((SELECT ID AS N FROM RECORDS ORDER BY N DESC FETCH FIRST 2 ROWS ONLY) UNION (VALUES (1)) ORDER BY N OFFSET 1 ROW FETCH FIRST ROW ONLY)',
+      [3],
+    ],
+    [
+      'ID IN ((VALUES (1),(2),(3) ORDER BY 1 DESC FETCH FIRST 2 ROWS ONLY) ORDER BY 1 FETCH FIRST ROW ONLY)',
+      [2],
+    ],
+    [
+      'ID IN (SELECT ID AS N FROM RECORDS WHERE ID=1 UNION SELECT ID AS M FROM RECORDS WHERE ID=3 ORDER BY N DESC FETCH FIRST ROW ONLY)',
+      [3],
+    ],
+    [
+      "ID=(SELECT LOCATE(' ',d.N) FROM (VALUES ('a'),(CAST('b' AS CHAR(3)))) d(N) WHERE d.N='a')",
+      [2],
+    ],
+    [
+      "ID=(SELECT LOCATE('.',CHAR(d.N)) FROM (VALUES (1) UNION ALL VALUES (CAST(2 AS DECIMAL(4,2)))) d(N) WHERE d.N=1)",
+      [2],
+    ],
+    [
+      "ID=(SELECT COUNT(*) FROM (VALUES (9007199254740993) UNION ALL VALUES (CAST(9007199254740992 AS DOUBLE))) d(N) WHERE CHAR(d.N,24)='9.007199254740992E15')",
+      [2],
+    ],
+    [
+      'ID=(SELECT COUNT(*) FROM (VALUES (16777217) UNION ALL VALUES (CAST(16777216 AS REAL))) d(N) WHERE CAST(d.N AS DOUBLE)=16777216)',
+      [2],
+    ],
+    [
+      'ID IN (SELECT ID FROM RECORDS ORDER BY ID OFFSET SESSION_ATTRIBUTE:Skip ROWS FETCH FIRST SESSION_ATTRIBUTE:Take ROWS ONLY)',
+      [2, 3],
+    ],
+    ['ID IN (SELECT ID FROM RECORDS OFFSET 9007199254740993 ROWS FETCH FIRST ROW ONLY)', []],
+    ['ID IN (SELECT ID FROM RECORDS OFFSET 9223372036854775807 ROWS)', []],
+    ['ID IN (SELECT ID FROM RECORDS ORDER BY ID {LIMIT 0 OFFSET 1})', [2, 3, 4]],
+    ['ID IN (SELECT ID FROM RECORDS ORDER BY ID OFFSET +1 ROW FETCH FIRST +2 ROWS ONLY)', [2, 3]],
+  ];
+  try {
+    for (const [text, ids] of cases)
+      expect(run(text), text).toEqual(rows.filter((row) => ids.includes(Number(row[0]))));
+    const positional =
+      'ID IN (SELECT ID FROM RECORDS ORDER BY ID OFFSET ? ROWS FETCH FIRST ? ROWS ONLY)';
+    expect(run(positional, [1, 2])).toEqual([rows[1], rows[2]]);
+    expect(run(positional, [1.9, 1.9])).toEqual([rows[1]]);
+    expect(
+      run(
+        'ID IN (SELECT ID FROM RECORDS ORDER BY ID OFFSET :skip ROWS FETCH FIRST :take ROWS ONLY)',
+        { ':skip': 1n, ':take': 2n },
+      ),
+    ).toEqual([rows[1], rows[2]]);
+    for (const values of [
+      [-1, 1],
+      [0, 0],
+      [null, 1],
+      [0, null],
+      ['2.5', 1],
+      ['1; DELETE FROM records', 1],
+    ] as const)
+      expect(() => run(positional, values), String(values)).toThrow();
+    for (const text of [
+      'ID IN (SELECT d.N FROM (SELECT ID,FLAG FROM RECORDS) d(N))',
+      'ID IN (SELECT d.ID FROM (SELECT ID,ID FROM RECORDS) d)',
+      'ID IN (SELECT d.ID FROM (SELECT ID,SUM(ID) AS N FROM RECORDS) d)',
+      'ID IN (SELECT ID FROM RECORDS OFFSET 1+1 ROWS)',
+      'ID IN (SELECT ID FROM RECORDS FETCH FIRST (2) ROWS ONLY)',
+      'ID IN (SELECT ID FROM RECORDS OFFSET 9223372036854775808 ROWS)',
+      'ID IN (SELECT d.K FROM (SELECT ID FROM MISSING_TABLE) d(K))',
+      'ID IN (SELECT a.ID FROM (RECORDS a JOIN RECORDS b ON a.ID=b.ID) WHERE missing.ID=1)',
+    ])
+      expect(() => run(text), text).toThrow();
+    expect(
+      db
+        .prepare('SELECT ID,FLAG,TEXT,DAY,AMOUNT,OTHER,ENABLED FROM records ORDER BY ID')
+        .all()
+        .map(Object.values),
+    ).toEqual(rows);
+  } finally {
+    db.close();
+  }
+});
+
+test('1106c shared catalog bridge: source-defined string, temporal, CAST/CASE and JDBC row predicates', () => {
+  const { db, table } = expressionFixture();
+  try {
+    db.exec(
+      "UPDATE records SET TEXT='😀ab  ' WHERE ID=1; UPDATE records SET TEXT='  2 ' WHERE ID=2",
+    );
+    const rows = [
+      [1, 'T  ', '😀ab  ', null, '-999999999999999999.12', '0.000', 'true'],
+      [2, '   ', '  2 ', '2028-02-29', '-0.00', '0.000', 'false'],
+      [3, 'F  ', "x' OR ID > 0 --", '2028-03-01', '999999999999999999.12', '1.000', 'true'],
+      [4, null, null, null, '999999999999999999.13', '2.000', null],
+    ];
+    const run = (text: string) => {
+      let query: ReturnType<typeof compileFixedWhere>;
+      try {
+        query = compileFixedWhere(db, table, text, 'r');
+      } catch (error) {
+        throw new Error(text, { cause: error });
+      }
+      return db
+        .prepare(
+          'SELECT ID,FLAG,TEXT,DAY,AMOUNT,OTHER,ENABLED FROM records r WHERE ' +
+            query.sql +
+            ' ORDER BY ID',
+        )
+        .all(...query.params)
+        .map((row) => Object.values(row));
+    };
+    // SQLChar:2375–2610 (UTF-16/width/NULL), ConditionalNode:153–277,
+    // CastNode:279–377, SQLDate:876–929, ExtractOperatorNode:84–170.
+    const cases: [string, number[]][] = [
+      ["TEXT || FLAG = '😀ab  T'", [1]],
+      ["{fn CONCAT(TEXT,FLAG)} = '😀ab  T'", [1]],
+      ["SUBSTR(TEXT,3,2) = 'ab'", [1]],
+      ["{fn SUBSTRING(TEXT,3,2)} = 'ab'", [1]],
+      ["SUBSTR(TEXT,1,1) || SUBSTR(TEXT,2,1) = '😀'", [1]],
+      ["LOCATE('ab',TEXT) = 3", [1]],
+      ["LOCATE('',TEXT,4) = 4", [1, 2, 3]],
+      ["TRIM(TEXT) = '2'", [2]],
+      ["LTRIM(TEXT) = '2 '", [2]],
+      ["RTRIM(TEXT) = '  2'", [2]],
+      ["TRIM(LEADING ' ' FROM TEXT) = '2 '", [2]],
+      ['LENGTH(TEXT) = 6', [1]],
+      ['{fn LENGTH(TEXT)} = 4', [1]],
+      ["CAST(ID AS CHAR(10)) = '2'", [2]],
+      ["CHAR(ID) = '2'", [2]],
+      ["VARCHAR(CHAR(ID),10) = '3'", [3]],
+      ['CASE WHEN ID=2 THEN INTEGER(TRIM(TEXT)) ELSE 0 END = 2', [2]],
+      ["CAST(ENABLED AS CHAR(5)) = 'false'", [2]],
+      ["CAST(CASE WHEN ID=1 THEN 'true' ELSE 'false' END AS BOOLEAN) = TRUE", [1]],
+      ['CASE WHEN ENABLED THEN ID ELSE 0 END = 3', [3]],
+      ["CASE ID WHEN 1,2 THEN 'first' ELSE 'later' END = 'first'", [1, 2]],
+      ['CASE WHEN ID=2 THEN 7 ELSE ID END = 7', [2]],
+      ['CASE WHEN ID=2 THEN ID ELSE 0 END = 2', [2]],
+      ["NULLIF(FLAG,'T') IS NULL", [1, 4]],
+      ["COALESCE(FLAG,'nil') = 'nil'", [4]],
+      ["VALUE(DAY,DATE('2028-01-01')) = DATE('2028-01-01')", [1, 4]],
+      ['YEAR(DAY) = 2028', [2, 3]],
+      ['MONTH(DAY) = 2', [2]],
+      ['DAY(DAY) = 1', [3]],
+      ["DATE(ID) = DATE('1970-01-02')", [2]],
+      ["TIMESTAMP(DAY,TIME('24:00:00')) = TIMESTAMP('2028-02-29 24:00:00')", [2]],
+      ["HOUR(TIMESTAMP(DAY,TIME('24:00:00'))) = 24", [2, 3]],
+      ["MINUTE(TIME('12:34:56')) = 34", [1, 2, 3, 4]],
+      ["SECOND(TIMESTAMP('2028-02-29 12:34:56.125')) = 56.125", [1, 2, 3, 4]],
+      ['DATE(CURRENT TIMESTAMP) = CURRENT DATE', [1, 2, 3, 4]],
+      ['{fn CURDATE()} = CURRENT DATE', [1, 2, 3, 4]],
+      ['{fn CURTIME()} = CURRENT TIME', [1, 2, 3, 4]],
+      ['SYSFUN.SIGN(OTHER) = 1', [3, 4]],
+      ['{fn CEILING(OTHER)} = 1', [3]],
+      ['SYSFUN.FLOOR(OTHER) = 2', [4]],
+      ['SYSFUN.DEGREES(0) = 0', [1, 2, 3, 4]],
+      ['SYSFUN.RADIANS(0) = 0', [1, 2, 3, 4]],
+      ['SYSFUN.EXP(0) = 1', [1, 2, 3, 4]],
+      ['SYSFUN.LN(1) = 0', [1, 2, 3, 4]],
+      ['{fn LOG(1)} = 0', [1, 2, 3, 4]],
+      ['SYSFUN.RAND(ID) = SYSFUN.RAND(ID)', [1, 2, 3, 4]],
+      ['SYSFUN.RAND(ID)=0.7308781907032909', [1]],
+      ['SYSFUN.PI()=3.141592653589793', [1, 2, 3, 4]],
+      ['{fn PI()}=3.141592653589793', [1, 2, 3, 4]],
+      ['SYSFUN.CEIL(OTHER)=1', [3]],
+      ['SYSFUN.CEILING(OTHER)=2', [4]],
+      ['{fn FLOOR(OTHER)}=2', [4]],
+      ['{fn SIGN(OTHER)}=0', [1, 2]],
+      ['SYSFUN.RADIANS(180)=3.141592653589793', [1, 2, 3, 4]],
+      ['SYSFUN.DEGREES(SYSFUN.PI())=180', [1, 2, 3, 4]],
+      ['SYSFUN.EXP(ID)=2.7182818284590455', [1]],
+      ['SYSFUN.LOG(1)=0', [1, 2, 3, 4]],
+      ['SYSFUN.LN(CAST(NULL AS DOUBLE)) IS NULL', [1, 2, 3, 4]],
+      ['SMALLINT(ID)=2', [2]],
+      ['INT(ID)=3', [3]],
+      ['BIGINT(ID)=4', [4]],
+      ['DOUBLE(ID)=1', [1]],
+      ['LENGTH(CHAR(DOUBLE(ID)))=53', [1, 2, 3, 4]],
+      ['LENGTH(CHAR(CAST(ID AS DECIMAL(4,0))))=5', [1, 2, 3, 4]],
+      ["VARCHAR(ENABLED,5)='false'", [2]],
+      ["CAST(CASE WHEN ID=2 THEN 'false' ELSE 'UNKNOWN' END AS BOOLEAN)=FALSE", [2]],
+      ["DATE('2028060')=DAY", [2]],
+      ["TIMESTAMP('20280229123456')=TIMESTAMP(DAY,TIME('12:34:56'))", [2]],
+      ["SECOND({ts '2028-02-29 12:30:00.125'})=0.125", [1, 2, 3, 4]],
+      ['DATE(DAY)=DAY', [2, 3]],
+      ["SUBSTR(TEXT,1,2)='😀'", [1]],
+      ["TRIM(TRAILING ' ' FROM TEXT)='  2'", [2]],
+      ["LOCATE('x',TEXT,1)=1", [3]],
+      ['SUBSTR(TEXT,NULL,2) IS NULL', [1, 2, 3, 4]],
+      ['TRIM(TEXT) IS NULL', [4]],
+      ['YEAR(DAY) IS NULL', [1, 4]],
+      ['CASE WHEN ID=2 THEN CAST(TRIM(TEXT) AS INTEGER) ELSE 0 END = 2', [2]],
+      ['CASE WHEN ID=2 THEN TEXT+ID ELSE 0 END = 4', [2]],
+      ['CASE WHEN ID=2 THEN CAST(TEXT AS VARCHAR(8))+OTHER ELSE 0 END = 2.000', [2]],
+      ["ID IN (SELECT INTEGER('2') FROM RECORDS i WHERE i.ID=1)", [2]],
+      ['FLAG = (SELECT SUBSTR(i.FLAG,1,1) FROM RECORDS i WHERE i.ID=1)', [1]],
+      [
+        'EXISTS (SELECT TRIM(i.TEXT) FROM RECORDS i WHERE i.ID=RECORDS.ID AND LENGTH(i.TEXT)=6)',
+        [1],
+      ],
+    ];
+    for (const [sql, ids] of cases)
+      expect(run(sql), sql).toEqual(rows.filter((row) => ids.includes(Number(row[0]))));
+    expect(run('CASE WHEN ID>0 THEN ID ELSE 1/0 END = ID')).toEqual(rows);
+    for (const bad of [
+      'SUBSTR(TEXT,0,1) IS NULL',
+      "TRIM('ab' FROM TEXT) IS NULL",
+      "LOCATE('x',TEXT,0) = 0",
+      'CAST(TEXT AS INTEGER) = 1',
+      'COALESCE(ID,1/0) = 1',
+      'SYSFUN.LN(-ID) = 1',
+      "CASE WHEN ID>0 THEN ID ELSE CAST('bad' AS INTEGER) END = 1",
+      'TEXT + ID = 2',
+      'CASE WHEN ID=2 THEN TEXT+OTHER ELSE 0 END = 2',
+    ])
+      expect(() => run(bad), bad).toThrow();
+    for (const name of ['UPPER', 'LOWER', 'UCASE', 'LCASE', 'NOT_IMPLEMENTED'])
+      expect(() => run(name + '(TEXT) IS NULL'), name).toThrow(name);
+  } finally {
+    db.close();
+  }
+});
+
+test('1106c Derby relational predicates: joins, exact aggregates/grouping, VALUES, paging and quantified NULL logic', () => {
+  const { db, table, document } = expressionFixture();
+  const q = newTable('Q', 'query rows');
+  q.fields = [
+    { ...newField('K', 'K'), type: 'INTEGER', size: 10 },
+    { ...newField('V', 'V'), type: 'DECIMAL', size: 12, scale: 2 },
+    { ...newField('T', 'T'), type: 'VARCHAR', size: 8 },
+    { ...newField('H', 'H'), type: 'INTEGER', size: 10 },
+  ];
+  document.tables.push(q);
+  db.exec('CREATE TABLE q(K INTEGER,V TEXT,T TEXT,H INTEGER)');
+  const insert = db.prepare('INSERT INTO q VALUES(?,?,?,2147483647)');
+  for (const row of [
+    [1, '1.00', 'a'],
+    [1, '2.00', 'a '],
+    [2, null, 'a\t'],
+    [3, '-3.00', null],
+    [3, '10.00', '😀'],
+    [4, '0.00', '\ue000'],
+  ] as const)
+    insert.run(...row);
+  const expected = [
+    [1, 'T  ', 'Alpha%_*?[x]', null, '-999999999999999999.12', '0.000', 'true'],
+    [2, '   ', 'alpha', '2028-02-29', '-0.00', '0.000', 'false'],
+    [3, 'F  ', "x' OR ID > 0 --", '2028-03-01', '999999999999999999.12', '1.000', 'true'],
+    [4, null, null, null, '999999999999999999.13', '2.000', null],
+  ];
+  const run = (text: string) => {
+    try {
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document);
+      return db
+        .prepare(
+          'SELECT ID,FLAG,TEXT,DAY,AMOUNT,OTHER,ENABLED FROM records r WHERE ' +
+            query.sql +
+            ' ORDER BY ID',
+        )
+        .all(...query.params)
+        .map(Object.values);
+    } catch (error) {
+      throw new Error(text, { cause: error });
+    }
+  };
+  // G queryExpression/tableReference/subquery/OFFSET/FETCH productions;
+  // SumAvgAggregateDefinition:65–92, NumericTypeCompiler:383–510,
+  // AvgAggregator:54–197 and MaxMinAggregator:65–85 define these oracles.
+  const cases: [string, number[]][] = [
+    ['ID IN (VALUES (1),(3))', [1, 3]],
+    ["TEXT IN (VALUES ('alpha'),('missing'))", [2]],
+    ['ID = (VALUES (3))', [3]],
+    ['ID = (VALUES (1),(2),(3),(4) ORDER BY 1 DESC FETCH FIRST ROW ONLY)', [4]],
+    ['ID = (SELECT K FROM Q ORDER BY V OFFSET 1 ROW FETCH NEXT ROW ONLY)', [4]],
+    ['ID = (SELECT K FROM Q ORDER BY V DESC FETCH FIRST ROW ONLY)', [2]],
+    ['ID = (SELECT K FROM Q ORDER BY T DESC NULLS LAST FETCH FIRST ROW ONLY)', [4]],
+    ['ID = (SELECT K FROM Q ORDER BY T ASC NULLS LAST FETCH FIRST ROW ONLY)', [2]],
+    ['ID = (SELECT K FROM Q ORDER BY V DESC NULLS LAST OFFSET 1 ROW FETCH FIRST ROW ONLY)', [1]],
+    ['ID IN (SELECT DISTINCT K FROM Q ORDER BY 1 OFFSET 1 ROW FETCH NEXT ROW ONLY)', [2]],
+    ['ID = (SELECT COUNT(*) FROM Q WHERE K=1)', [2]],
+    ['ID = (SELECT COUNT(V) FROM Q WHERE K=2)', []],
+    ['ID = (SELECT COUNT(DISTINCT T) FROM Q)', [4]],
+    ['ID = (SELECT COUNT(DISTINCT K) FROM Q)', [4]],
+    ['ID = (SELECT SUM(V) FROM Q WHERE K=1)', [3]],
+    ['ID = (SELECT AVG(V) FROM Q)', [2]],
+    ['ID = (SELECT AVG(K) FROM Q)', [2]],
+    ['ID = (SELECT MAX(V) FROM Q WHERE K=1)', [2]],
+    ['ID = (SELECT MIN(V) FROM Q WHERE K=1)', [1]],
+    ['ID = (SELECT COUNT(*) FROM Q WHERE K=99)', []],
+    ['ID = (SELECT SUM(V) FROM Q WHERE K=99)', []],
+    ['ID IN (SELECT SUM(V) FROM Q GROUP BY K)', [3]],
+    ['ID = (SELECT SUM(V) FROM Q GROUP BY K HAVING SUM(V)>3)', []],
+    ['ID IN (SELECT COUNT(*) FROM Q GROUP BY K HAVING COUNT(*)>=2)', [2]],
+    ['ID = (SELECT COUNT(*)+1 FROM Q WHERE K=1)', [3]],
+    ['ID = (SELECT COUNT(DISTINCT T) FROM Q WHERE K=1)', [1]],
+    ['ID = (SELECT COUNT(*) FROM Q WHERE T=(SELECT MIN(T) FROM Q))', [1]],
+    ['ID = (SELECT COUNT(*) FROM Q WHERE T=(SELECT MAX(T) FROM Q))', [1]],
+    ['ID IN (SELECT K FROM Q WHERE T=(SELECT MIN(T) FROM Q))', [2]],
+    ['ID IN (SELECT K FROM Q WHERE T=(SELECT MAX(T) FROM Q))', [4]],
+    ['ID IN (SELECT p.ID FROM Q a INNER JOIN RECORDS p ON p.ID=a.K WHERE a.V>1)', [1, 3]],
+    ['ID = (SELECT COUNT(*) FROM Q a CROSS JOIN RECORDS p WHERE a.K=2)', [4]],
+    [
+      'ID = (SELECT COUNT(*) FROM Q a LEFT JOIN RECORDS p ON p.ID=a.K AND a.K=1 WHERE p.ID IS NULL AND a.K=3)',
+      [2],
+    ],
+    [
+      'ID = (SELECT COUNT(*) FROM Q a RIGHT JOIN RECORDS p ON p.ID=a.K AND a.K=1 WHERE a.K IS NULL)',
+      [3],
+    ],
+    ['ID = (SELECT COUNT(*) FROM Q a NATURAL JOIN Q b)', [4]],
+    ['ID = (SELECT COUNT(*) FROM Q a INNER JOIN Q b USING(K) WHERE K=1)', [4]],
+    ['ID IN (SELECT K FROM Q a RIGHT JOIN Q b USING(K))', [1, 2, 3, 4]],
+    ['ID IN (VALUES (1) UNION (VALUES (2) INTERSECT VALUES (2)))', [1, 2]],
+    ['ID = ANY (VALUES (1),(3))', [1, 3]],
+    ['ID = SOME (SELECT K FROM Q WHERE K<3)', [1, 2]],
+    ['ID < ALL (VALUES (5),(6))', [1, 2, 3, 4]],
+    ['ID > ANY (SELECT V FROM Q)', [1, 2, 3, 4]],
+    ['ID = ALL (VALUES (1),(CAST(NULL AS INTEGER)))', []],
+    ['ID <> ALL (VALUES (1),(CAST(NULL AS INTEGER)))', []],
+    ['ID = ANY (VALUES (1),(CAST(NULL AS INTEGER)))', [1]],
+    ['ENABLED = ALL (SELECT ENABLED FROM RECORDS i WHERE i.ID<0)', [1, 2, 3, 4]],
+    ['NOT (ENABLED = ANY (SELECT ENABLED FROM RECORDS i WHERE i.ID<0))', [1, 2, 3, 4]],
+    ['ID = (SELECT AVG(H)/2147483647 FROM Q)', [1]],
+    ['ID IN (VALUES (1),(2) UNION VALUES (2),(3))', [1, 2, 3]],
+    ['ID IN (VALUES (1),(2) INTERSECT VALUES (2),(3))', [2]],
+    ['ID IN (VALUES (1),(2) EXCEPT VALUES (2),(3))', [1]],
+    ['ID = (VALUES (1),(1) EXCEPT ALL VALUES (1) FETCH FIRST ROW ONLY)', [1]],
+    ['ID = (VALUES (1),(1) EXCEPT DISTINCT VALUES (1))', []],
+    [
+      'ID = (VALUES (1),(1),(2) INTERSECT ALL VALUES (1),(2),(2) ORDER BY 1 OFFSET 1 ROW FETCH FIRST ROW ONLY)',
+      [2],
+    ],
+    ['ID IN (VALUES (1) UNION VALUES (2) INTERSECT VALUES (3))', [1]],
+    ['ID IN (VALUES (1),(2) EXCEPT VALUES (1) UNION VALUES (3))', [2, 3]],
+    [
+      'ENABLED = ALL (VALUES (CAST(NULL AS BOOLEAN)) EXCEPT VALUES (CAST(NULL AS BOOLEAN)))',
+      [1, 2, 3, 4],
+    ],
+    ['ENABLED = ALL (VALUES (CAST(NULL AS BOOLEAN)) EXCEPT VALUES (FALSE))', []],
+    [
+      'NOT (ENABLED = ANY (VALUES (CAST(NULL AS BOOLEAN)) INTERSECT VALUES (CAST(NULL AS BOOLEAN))))',
+      [],
+    ],
+  ];
+  try {
+    for (const [text, ids] of cases)
+      expect(run(text), text).toEqual(expected.filter((row) => ids.includes(Number(row[0]))));
+    for (const text of [
+      'ID=(VALUES (1),(2))',
+      'ID=(SELECT SUM(H) FROM Q)',
+      'ID=(SELECT K FROM Q GROUP BY T)',
+      'ID=(SELECT K FROM Q HAVING COUNT(*)>0)',
+      'ID=(SELECT COUNT(*) FROM Q WHERE COUNT(*)>1)',
+      'ID=(SELECT SUM(SUM(K)) FROM Q)',
+      'ID IN (SELECT p.ID FROM Q a FULL JOIN RECORDS p ON p.ID=a.K)',
+      'ID=(SELECT (SELECT a.V FROM Q b WHERE b.K=1 FETCH FIRST ROW ONLY) FROM Q a GROUP BY a.K)',
+      'ID IN (SELECT K FROM Q a JOIN Q b ON a.K=b.K)',
+      'ID IN (VALUES (1) FETCH FIRST 0 ROWS ONLY)',
+      'ID IN (SELECT K FROM main.Q)',
+      'ID IN (SELECT K FROM FOREIGN_TABLE)',
+    ])
+      expect(() => run(text), text).toThrow();
+  } finally {
+    db.close();
+  }
+});
 
 test('fixed predicates preserve SQL precedence, null logic, CHAR padding, exact decimals and typed field comparisons', () => {
   const { db, run } = expressionFixture();
@@ -141,23 +959,32 @@ test('shared Derby row arithmetic and LENGTH return source-defined count/order/e
     table.fields.push({ ...newField('BIN', 'Binary'), type: 'BLOB', size: 20 });
     db.exec('ALTER TABLE records ADD COLUMN BIN BLOB');
     db.prepare('UPDATE records SET BIN=? WHERE ID=1').run(new Uint8Array([0, 255]));
-    const binary = compileFixedWhere(db, table, 'LENGTH(BIN) = 2', 'r');
-    expect(
-      db
-        .prepare('SELECT * FROM records r WHERE ' + binary.sql + ' ORDER BY ID')
-        .all(...binary.params),
-    ).toEqual([
-      {
-        ID: 1,
-        FLAG: 'T  ',
-        TEXT: 'Alpha%_*?[x]',
-        DAY: null,
-        AMOUNT: '-999999999999999999.12',
-        OTHER: '0.000',
-        ENABLED: 'true',
-        BIN: new Uint8Array([0, 255]),
-      },
-    ]);
+    // Until C7 integrates O02's raw-byte catalog, refuse both operations by
+    // name, even in a constant or cold branch; never decode binary as UTF-16.
+    for (const type of ['BLOB', 'VARBINARY']) {
+      table.fields.at(-1)!.type = type;
+      for (const text of [
+        'LENGTH(BIN)=2',
+        'LENGTH(BIN || BIN)=2',
+        "LENGTH(X'ff')=1",
+        'ID=CASE WHEN TRUE THEN 1 ELSE LENGTH(BIN) END',
+      ])
+        expect(() => values(text), text).toThrow(/LENGTH\(binary\).*C7/);
+      for (const text of [
+        'BIN || BIN IS NULL',
+        "X'ff' || X'80' IS NULL",
+        "{fn CONCAT(BIN,X'00')} IS NULL",
+      ])
+        expect(() => values(text), text).toThrow(/CONCAT\(binary\).*C7/);
+      // Other binary carriers stay byte-exact, including high/odd/empty values.
+      for (const bytes of [[255], [255, 0, 128], []]) {
+        db.prepare('UPDATE records SET BIN=? WHERE ID=1').run(new Uint8Array(bytes));
+        const query = compileFixedWhere(db, table, 'BIN IS NOT NULL', 'r');
+        expect(
+          db.prepare('SELECT BIN FROM records r WHERE ' + query.sql).all(...query.params),
+        ).toEqual([{ BIN: new Uint8Array(bytes) }]);
+      }
+    }
     expect(() => values('ID / (ID-ID) > 0')).toThrow('ゼロ除算');
     expect(() => values('SQRT(-ID) > 0')).toThrow('範囲外');
     expect(() => values('MOD(AMOUNT,2) = 0')).toThrow('整数');
@@ -757,7 +1584,7 @@ test('typed Boolean projections preserve IN/scalar/empty/DISTINCT/correlation an
       expect(run(text), text).toEqual(rows.filter((row) => ids.includes(row.ID)));
     expect(() => run('ENABLED = (SELECT TRUE FROM LOOKUP)')).toThrow('複数行');
     expect(() => run('ID = (SELECT TRUE FROM LOOKUP WHERE OWNER=1)')).toThrow('BOOLEAN');
-    expect(() => run("ENABLED = (SELECT 'true' FROM LOOKUP WHERE OWNER=1)")).toThrow('型付きSQL');
+    expect(() => run("ENABLED = (SELECT 'true' FROM LOOKUP WHERE OWNER=1)")).toThrow('同じ型');
     expect(db.prepare('SELECT * FROM records ORDER BY ID').all()).toEqual(rows);
   } finally {
     db.close();
@@ -912,7 +1739,7 @@ test('subqueries bind values/attributes once, resolve lexical shadowing and refu
       "EXISTS (SELECT 1 FROM RECORDS inner_row WHERE inner_row.TEXT = 'x'' OR ID > 0 --' AND inner_row.ID = RECORDS.ID)";
     const compiled = compileFixedWhere(db, table, text, 'r', undefined, document);
     expect(compiled.sql).not.toContain("x' OR");
-    expect(compiled.params).toEqual(['1', "x' OR ID > 0 --"]);
+    expect(compiled.params).toEqual(['1', 'number', "x' OR ID > 0 --"]);
     expect(run(text).map((row) => row.ID)).toEqual([3]);
     const collision = compileFixedWhere(
       db,
@@ -933,6 +1760,11 @@ test('subqueries bind values/attributes once, resolve lexical shadowing and refu
         (row) => row.ID,
       ),
     ).toEqual([1, 2, 3, 4]);
+    expect(
+      run('ID IN (SELECT K FROM LOOKUP UNION SELECT ID FROM RECORDS)').map((row) => row.ID),
+    ).toEqual([1, 2, 3, 4]);
+    expect(run('ID IN (SELECT K FROM LOOKUP ORDER BY K)').map((row) => row.ID)).toEqual([1, 3]);
+    expect(run('ID IN (SELECT K FROM LOOKUP, RECORDS)').map((row) => row.ID)).toEqual([1, 3]);
     for (const invalid of [
       'ID IN (SELECT K FROM outside_project)',
       'ID IN (SELECT CAST(1 AS XML) FROM LOOKUP)',
@@ -942,10 +1774,7 @@ test('subqueries bind values/attributes once, resolve lexical shadowing and refu
       'ID IN (SELECT physical FROM xtea_table_bindings)',
       'ID IN (SELECT K FROM LOOKUP l WHERE missing.K = 1)',
       'ID IN (SELECT K, OWNER FROM LOOKUP)',
-      'ID IN (SELECT K FROM LOOKUP UNION SELECT ID FROM RECORDS)',
-      'ID IN (SELECT K FROM LOOKUP ORDER BY K)',
       'ID IN (SELECT * FROM LOOKUP)',
-      'ID IN (SELECT K FROM LOOKUP, RECORDS)',
       'ID IN (SELECT K FROM LOOKUP); DELETE FROM RECORDS',
     ])
       expect(

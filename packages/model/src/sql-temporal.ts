@@ -173,6 +173,50 @@ export function parseSqlTemporal(
   );
 }
 
+/** Context-free constructor spellings, distinct from DATE/TIMESTAMP literals.
+ * SQLDate.computeDateFunction accepts YYYYDDD; SQLTimestamp accepts 14 digits. */
+export function parseSqlTemporalConstructor(
+  type: SqlTemporalFamily,
+  value: string,
+  source?: SqlTemporalFamily,
+): string {
+  if (!source && type === 'DATE' && /^\d{7}$/.test(value)) return sqlOrdinalDate(value);
+  if (!source && type === 'TIMESTAMP' && /^\d{14}$/.test(value))
+    value =
+      value.slice(0, 4) +
+      '-' +
+      value.slice(4, 6) +
+      '-' +
+      value.slice(6, 8) +
+      ' ' +
+      value.slice(8, 10) +
+      ':' +
+      value.slice(10, 12) +
+      ':' +
+      value.slice(12);
+  return parseSqlTemporal(type, value, source);
+}
+
+/** Same reviewed helpers for isolated SQLite readers, not another calendar implementation. */
+export function sqlTemporalFunctionSource(): string {
+  return Object.entries({
+    pad,
+    leap,
+    daysInMonth,
+    isSqlDate,
+    isSqlTemporalValue,
+    sqlOrdinalDate,
+    sqlTimestampDate,
+    sqlTimestampTime,
+    sqlTimestampComparisonKey,
+    parseSqlTemporal,
+    parseSqlTemporalConstructor,
+    sqlExtractTemporal,
+  })
+    .map(([name, fn]) => 'const ' + name + ' = ' + fn.toString() + ';')
+    .join('\n');
+}
+
 export type SqlTemporalField = 'YEAR' | 'MONTH' | 'DAY' | 'HOUR' | 'MINUTE' | 'SECOND';
 /** ExtractOperatorNode:84–170, SQLTimestamp:684–785. Read encoded fields,
  * not JDBC Calendar/string presentation. Character operands implicitly cast
