@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { javaDoubleString } from '@xtea/model';
 
 // Exact base-10 arithmetic for definition-backed DECIMAL/NUMERIC SQL expressions.
 // SQLite's NUMERIC affinity and SUM/AVG operators pass through IEEE-754; never
@@ -123,6 +124,115 @@ export function divideExactDecimalAtScale(left: unknown, right: unknown, scale: 
   return (
     (negative ? '-' : '') + (scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits)
   );
+}
+
+export type DerbyNumericType = {
+  family: 'integer' | 'bigint' | 'decimal' | 'double';
+  precision: number;
+  scale: number;
+  bits?: number;
+};
+export type DerbyNumber = DerbyNumericType & { text: string; numericKind: 'exact' | 'approximate' };
+/** BinaryOperatorNode's DECIMAL result boundary (SQLDecimal.setWidth).
+ * Shared by arithmetic and explicit native casts; unary values are not narrowed. */
+export function normalizeDerbyDecimal(text: string, type: DerbyNumericType): string {
+  const result = divideExactDecimalAtScale(text, '1', type.scale);
+  if (
+    result.replace(/^-/, '').split('.')[0]!.replace(/^0+/, '').length >
+    type.precision - type.scale
+  )
+    throw new Error('DEFAULT: DECIMAL CASTの範囲外です。');
+  return result;
+}
+/** Single numeric executor for DEFAULT, native callbacks and typed predicates.
+ * Retains O02 binary DECIMAL setWidth and NumberDataType DOUBLE normalization. */
+export function evaluateDerbyNumeric(
+  operator: string,
+  descriptor: DerbyNumericType,
+  args: DerbyNumber[],
+  failure: (message: string) => Error = (message) => new Error(message),
+  formatDouble: (value: number) => string = javaDoubleString,
+): DerbyNumber {
+  const family = descriptor.family;
+  const left = args[0]!.text,
+    right = args[1]?.text;
+  let text: string;
+  if (family === 'double') {
+    const a = Number(left),
+      b = Number(right);
+    if (operator === '/' && b === 0) throw failure('数値式のゼロ除算です。');
+    const value =
+      operator === 'SQRT'
+        ? Math.sqrt(a)
+        : operator === 'POSITIVE'
+          ? a
+          : operator === 'ABS'
+            ? Math.abs(a)
+            : operator === 'NEGATE'
+              ? -a
+              : operator === '+'
+                ? a + b
+                : operator === '-'
+                  ? a - b
+                  : operator === '*'
+                    ? a * b
+                    : a / b;
+    // SQLDouble checks multiply/divide underflow, not exact +/- cancellation.
+    if (value === 0 && a !== 0 && (operator === '/' || (operator === '*' && b !== 0)))
+      throw failure('数値式のDOUBLE計算結果が範囲外です。');
+    if (!Number.isFinite(value)) throw failure('数値式のDOUBLE計算結果が範囲外です。');
+    text = formatDouble(value === 0 ? 0 : value);
+  } else {
+    const a = parseExactDecimal(left);
+    const scale =
+      operator === '*'
+        ? a.scale + parseExactDecimal(right!).scale
+        : right === undefined
+          ? a.scale
+          : Math.max(a.scale, parseExactDecimal(right).scale);
+    if (operator === 'ABS' || operator === 'NEGATE' || operator === 'POSITIVE') {
+      const coefficient =
+        operator === 'POSITIVE'
+          ? a.coefficient
+          : operator === 'ABS'
+            ? a.coefficient < 0n
+              ? -a.coefficient
+              : a.coefficient
+            : -a.coefficient;
+      text = formatExactDecimal({ coefficient, scale: a.scale });
+    } else if (operator === 'MOD') {
+      if (args.some((arg) => arg.family === 'decimal' || arg.family === 'double'))
+        throw failure('DEFAULT: MODには整数の引数が必要です。');
+      if (BigInt(right!) === 0n) throw failure('数値式のゼロ除算です。');
+      text = String(BigInt(left) % BigInt(right!));
+    } else if (operator === '/' && family === 'decimal') {
+      text = divideExactDecimalAtScale(left, right!, descriptor.scale);
+    } else if (operator === '/') {
+      if (BigInt(right!) === 0n) throw failure('数値式のゼロ除算です。');
+      text = String(BigInt(left) / BigInt(right!));
+    } else {
+      const result = exactDecimalOperation(operator, left, right!);
+      if (result === null) throw failure('数値式のゼロ除算です。');
+      text = String(result);
+    }
+    if (family === 'decimal') {
+      const [whole, fraction = ''] = text.split('.');
+      if (operator !== '/') text = whole + (scale ? '.' + fraction.padEnd(scale, '0') : '');
+      if (['+', '-', '*', '/'].includes(operator)) {
+        try {
+          text = normalizeDerbyDecimal(text, descriptor);
+        } catch (error) {
+          throw failure(error instanceof Error ? error.message : String(error));
+        }
+      }
+    } else {
+      const value = BigInt(text),
+        bits = BigInt(descriptor.bits ?? (family === 'integer' ? 32 : 64));
+      if (value < -(2n ** (bits - 1n)) || value >= 2n ** (bits - 1n))
+        throw failure('数値式の' + family + '計算結果が範囲外です。');
+    }
+  }
+  return { text, numericKind: family === 'double' ? 'approximate' : 'exact', ...descriptor };
 }
 
 export function exactDecimalIs(left: unknown, right: unknown): number {
@@ -314,6 +424,114 @@ export function registerExactRangeFunctions(db: DatabaseSync): void {
     options as unknown as Parameters<DatabaseSync['aggregate']>[1],
   );
   db.function('xtea_range_eval', { useBigIntArguments: true }, exactRangeEvaluate);
+}
+
+/** Private typed ABI shared with the bounded SQL child; metadata never becomes SQL. */
+export function registerDerbyNumericFunctions(
+  db: DatabaseSync,
+  failure: (message: string) => Error = (message) => new Error(message),
+  formatDouble: (value: number) => string = javaDoubleString,
+): void {
+  for (const family of ['integer', 'decimal', 'double']) {
+    db.function(
+      'xtea_derby_' + family,
+      { deterministic: true, useBigIntArguments: true },
+      (metadata, left, right) => {
+        try {
+          const binding = JSON.parse(String(metadata)) as {
+            operator: string;
+            descriptor: DerbyNumericType;
+            operands: DerbyNumericType[];
+          };
+          const valid = (type: DerbyNumericType) =>
+            type &&
+            ['integer', 'bigint', 'decimal', 'double'].includes(type.family) &&
+            Number.isInteger(type.precision) &&
+            type.precision >= 0 &&
+            type.precision <= 31 &&
+            Number.isInteger(type.scale) &&
+            type.scale >= 0 &&
+            type.scale <= 31 &&
+            (type.bits === undefined || [16, 32, 64].includes(type.bits));
+          if (
+            !valid(binding.descriptor) ||
+            !Array.isArray(binding.operands) ||
+            !binding.operands.every(valid) ||
+            !['+', '-', '*', '/', 'ABS', 'NEGATE', 'POSITIVE', 'SQRT', 'MOD'].includes(
+              binding.operator,
+            )
+          )
+            throw new Error('型付き数値式のdescriptorを確認してください。');
+          const unary = ['ABS', 'NEGATE', 'POSITIVE', 'SQRT'].includes(binding.operator);
+          if (
+            binding.operands.length !== (unary ? 1 : 2) ||
+            (family === 'integer'
+              ? !['integer', 'bigint'].includes(binding.descriptor.family)
+              : family !== binding.descriptor.family)
+          )
+            throw new Error('型付き数値式の引数・結果の型が不一致です。');
+          if (
+            binding.operator === 'MOD' &&
+            binding.operands.some((type) => type.family === 'decimal' || type.family === 'double')
+          )
+            throw new Error('MODの引数の型は整数だけです。');
+          const values = unary ? [left] : [left, right];
+          if (values.some((value) => value === null)) return null;
+          const args: DerbyNumber[] = values.map((value, index) => {
+            const text = String(value);
+            parseExactDecimal(text); // resource/format bound, also for public attempts to call the private ABI
+            return {
+              ...binding.operands[index]!,
+              text,
+              numericKind: binding.operands[index]!.family === 'double' ? 'approximate' : 'exact',
+            };
+          });
+          const result = evaluateDerbyNumeric(
+            binding.operator,
+            binding.descriptor,
+            args,
+            failure,
+            formatDouble,
+          );
+          return result.family === 'double'
+            ? Number(result.text)
+            : result.family === 'decimal'
+              ? result.text
+              : BigInt(result.text);
+        } catch (error) {
+          throw failure(error instanceof Error ? error.message : String(error));
+        }
+      },
+    );
+  }
+  db.function(
+    'xtea_derby_double_key',
+    { deterministic: true, useBigIntArguments: true },
+    (value) => {
+      if (value === null) return null;
+      const result = Number(value);
+      if (!Number.isFinite(result)) throw failure('DOUBLE比較値が範囲外です。');
+      return result;
+    },
+  );
+  db.function(
+    'xtea_derby_length',
+    { deterministic: true, useBigIntArguments: true },
+    (value, fixed) => {
+      if (
+        fixed !== null &&
+        (!Number.isInteger(Number(fixed)) || Number(fixed) < 0 || Number(fixed) > 2147483647)
+      )
+        throw failure('LENGTHの宣言幅が範囲外です。');
+      return value === null
+        ? null
+        : fixed !== null
+          ? Number(fixed)
+          : value instanceof Uint8Array
+            ? value.byteLength
+            : String(value).length;
+    },
+  );
 }
 
 export function registerExactDecimalFunctions(db: DatabaseSync): void {

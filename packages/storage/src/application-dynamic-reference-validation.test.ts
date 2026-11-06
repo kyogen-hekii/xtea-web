@@ -238,7 +238,9 @@ for (const imported of [false, true]) {
     "UNKNOWN = 'USER_ATTRIBUTE:Scope'",
     "STATE = 'USER_ATTRIBUTE:'",
     'STATE = USER_ATTRIBUTE:Scope; DELETE FROM target',
-    "STATE LIKE 'USER_ATTRIBUTE:Pattern' ESCAPE NULL",
+    // Shared Derby LIKE treats NULL ESCAPE as a runtime value error. A
+    // constant multi-unit escape is the binder/syntax refusal, even on no rows.
+    "STATE LIKE 'USER_ATTRIBUTE:Pattern' ESCAPE 'ab'",
   ])
     test(`O02 ${imported ? 'imported' : 'Web'} empty dynamic syntax fails closed: ${predicate}`, () => {
       const f = graph(imported, true);
@@ -246,10 +248,14 @@ for (const imported of [false, true]) {
         f.entry.references[1]!.attributes.FixedWhere = predicate;
         f.save();
         const before = f.raw();
+        const plan = f.store.planApplication(f.id, f.document.id);
+        // S30 C2: syntax is a definition blocker, before schema staging/graph reads.
+        expect(plan.changes).toEqual([]);
+        expect(plan.planToken).toBe('');
         expect(
-          f.store
-            .planApplication(f.id, f.document.id)
-            .changes.flatMap((change) => change.errors)
+          plan.blockingIssues
+            .filter((issue) => issue.code === 'sql-predicate')
+            .map((issue) => issue.message)
             .join(),
         ).toContain(f.entry.id + '/');
         expect(() => f.apply()).toThrow();

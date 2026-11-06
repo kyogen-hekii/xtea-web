@@ -569,78 +569,86 @@ test('numeric RANGE frames use exact DECIMAL distance, peers, partitions and dir
   }
 });
 
-test('decimal RANGE matches native SQLite NULL peer/rank semantics across directions, placements, frames and exclusions', () => {
-  const { db, run, table, physical, insert } = fixture('NULL_RANGE_MATRIX');
-  try {
-    const update = db.prepare(`UPDATE ${physical} SET A=? WHERE ID=?`);
-    transaction(db, () => {
-      insert.run(6, 'C    ', '1.00', null, null);
-      insert.run(7, 'C    ', '1.00', null, null);
-      for (const [id, value] of [
-        [1, null],
-        [2, '-0.5'],
-        [3, '0.5'],
-        [4, '0.5'],
-        [5, null],
-        [6, '1.0'],
-        [7, null],
-      ] as const)
-        update.run(value, id);
-    });
-    // All non-NULL values and offsets are exactly representable in binary64.
-    // The native REAL window is the oracle only for this small differential
-    // matrix; the preceding guest test checks 20-digit DECIMAL precision.
-    const frames = [
-      'UNBOUNDED PRECEDING AND 0.5 FOLLOWING',
-      '0.5 PRECEDING AND UNBOUNDED FOLLOWING',
-      '0.5 PRECEDING AND 0.5 FOLLOWING',
-      'CURRENT ROW AND 0.5 FOLLOWING',
-      '0.5 PRECEDING AND CURRENT ROW',
-      'UNBOUNDED PRECEDING AND CURRENT ROW',
-      'CURRENT ROW AND UNBOUNDED FOLLOWING',
-      'UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING',
-      '1 PRECEDING AND 0.5 PRECEDING',
-      '0.5 FOLLOWING AND 1 FOLLOWING',
-    ];
-    const exclusions = [
-      '',
-      ' EXCLUDE NO OTHERS',
-      ' EXCLUDE CURRENT ROW',
-      ' EXCLUDE GROUP',
-      ' EXCLUDE TIES',
-    ];
-    const guestRows = (sql: string, column: string) =>
-      run(`
+// Keep the complete 204-query oracle matrix, but isolate each direction/NULL
+// placement under the existing test budget instead of one >30s synchronous case.
+// No SQL/script timeout, resource bound or expected result is relaxed.
+test.each([
+  ['ASC', 'FIRST'],
+  ['ASC', 'LAST'],
+  ['DESC', 'FIRST'],
+  ['DESC', 'LAST'],
+])(
+  'decimal RANGE matches native SQLite NULL peer/rank semantics for %s NULLS %s across frames and exclusions',
+  (direction, placement) => {
+    const { db, run, table, physical, insert } = fixture('NULL_RANGE_MATRIX');
+    try {
+      const update = db.prepare(`UPDATE ${physical} SET A=? WHERE ID=?`);
+      transaction(db, () => {
+        insert.run(6, 'C    ', '1.00', null, null);
+        insert.run(7, 'C    ', '1.00', null, null);
+        for (const [id, value] of [
+          [1, null],
+          [2, '-0.5'],
+          [3, '0.5'],
+          [4, '0.5'],
+          [5, null],
+          [6, '1.0'],
+          [7, null],
+        ] as const)
+          update.run(value, id);
+      });
+      // All non-NULL values and offsets are exactly representable in binary64.
+      // The native REAL window is the oracle only for this small differential
+      // matrix; the preceding guest test checks 20-digit DECIMAL precision.
+      const frames = [
+        'UNBOUNDED PRECEDING AND 0.5 FOLLOWING',
+        '0.5 PRECEDING AND UNBOUNDED FOLLOWING',
+        '0.5 PRECEDING AND 0.5 FOLLOWING',
+        'CURRENT ROW AND 0.5 FOLLOWING',
+        '0.5 PRECEDING AND CURRENT ROW',
+        'UNBOUNDED PRECEDING AND CURRENT ROW',
+        'CURRENT ROW AND UNBOUNDED FOLLOWING',
+        'UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING',
+        '1 PRECEDING AND 0.5 PRECEDING',
+        '0.5 FOLLOWING AND 1 FOLLOWING',
+      ];
+      const exclusions = [
+        '',
+        ' EXCLUDE NO OTHERS',
+        ' EXCLUDE CURRENT ROW',
+        ' EXCLUDE GROUP',
+        ' EXCLUDE TIES',
+      ];
+      const guestRows = (sql: string, column: string) =>
+        run(`
       const q=session.createTableOperator(${JSON.stringify(sql)}); const rows=[];
       while(q.next()) rows.push(q.getValueOf(${JSON.stringify(column)}));
       session.setAttribute('Result',JSON.stringify(rows));
     `);
-    for (const direction of ['ASC', 'DESC'])
-      for (const placement of ['FIRST', 'LAST']) {
-        const order = `${direction} NULLS ${placement}`;
-        const nativeOrder = db
-          .prepare(`SELECT ID FROM ${physical} ORDER BY CAST(A AS REAL) ${order},ID`)
-          .all();
-        expect(guestRows(`SELECT ID FROM ${table.id} ORDER BY A ${order},ID`, 'ID'), order).toEqual(
-          nativeOrder.map((row) => String(row.ID)),
-        );
-        for (const frame of frames)
-          for (const exclusion of exclusions) {
-            const range = `RANGE BETWEEN ${frame}${exclusion}`;
-            const native = db
-              .prepare(
-                `SELECT ID,SUM(ID) OVER(ORDER BY CAST(A AS REAL) ${order} ${range}) AS N FROM ${physical} ORDER BY ID`,
-              )
-              .all();
-            const expected = native.map((row) => (row.N == null ? '' : String(row.N)));
-            const sql = `SELECT ID,SUM(ID) OVER(ORDER BY A ${order} ${range}) AS N FROM ${table.id} ORDER BY ID`;
-            expect(guestRows(sql, 'N'), `${order} ${range}`).toEqual(expected);
-          }
-      }
-  } finally {
-    db.close();
-  }
-});
+      const order = `${direction} NULLS ${placement}`;
+      const nativeOrder = db
+        .prepare(`SELECT ID FROM ${physical} ORDER BY CAST(A AS REAL) ${order},ID`)
+        .all();
+      expect(guestRows(`SELECT ID FROM ${table.id} ORDER BY A ${order},ID`, 'ID'), order).toEqual(
+        nativeOrder.map((row) => String(row.ID)),
+      );
+      for (const frame of frames)
+        for (const exclusion of exclusions) {
+          const range = `RANGE BETWEEN ${frame}${exclusion}`;
+          const native = db
+            .prepare(
+              `SELECT ID,SUM(ID) OVER(ORDER BY CAST(A AS REAL) ${order} ${range}) AS N FROM ${physical} ORDER BY ID`,
+            )
+            .all();
+          const expected = native.map((row) => (row.N == null ? '' : String(row.N)));
+          const sql = `SELECT ID,SUM(ID) OVER(ORDER BY A ${order} ${range}) AS N FROM ${table.id} ORDER BY ID`;
+          expect(guestRows(sql, 'N'), `${order} ${range}`).toEqual(expected);
+        }
+    } finally {
+      db.close();
+    }
+  },
+);
 
 test('COUNT(ID) is a SELECT cursor, including grouped rows; only constructor COUNT(*) is scalar', () => {
   const { db, run, table } = fixture('COUNT_RESULT');

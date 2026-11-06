@@ -339,7 +339,14 @@ export function compileQuery(
       virtual: source.field.virtual,
     });
   });
-  const fixed = compileFixedWhere(db, table, functionFixedWhere(fn), 'xtea_base');
+  const fixed = compileFixedWhere(
+    db,
+    table,
+    functionFixedWhere(fn),
+    'xtea_base',
+    undefined,
+    document,
+  );
   const before: string[] = [
     ...(parent ? [parent.sql] : []),
     ...(fixed.sql ? [fixed.sql] : []),

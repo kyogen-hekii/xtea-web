@@ -259,7 +259,14 @@ function exactOperand(node: Node): Node {
   }
   if (node.type === 'function') {
     const name = functionName(node);
-    if (name.startsWith('XTEA_DECIMAL_') || name === 'XTEA_RANGE_EVAL') return node;
+    if (
+      name.startsWith('XTEA_DECIMAL_') ||
+      name === 'XTEA_RANGE_EVAL' ||
+      name === 'XTEA_FIXED_UNIQUE' ||
+      name === 'XTEA_FIXED_UNIQUE_VALUE' ||
+      name.startsWith('XTEA_DERBY_')
+    )
+      return node;
     const args = node.args?.value as Node[] | undefined;
     if (name === 'ABS' && args?.length === 1)
       return expression('xtea_decimal_abs', [exactOperand(args[0]!)]);
@@ -535,9 +542,29 @@ function visitExpr(
           }
         }
       }
+      if (['XTEA_DERBY_INTEGER', 'XTEA_DERBY_DECIMAL'].includes(name))
+        return name === 'XTEA_DERBY_DECIMAL' ? 'decimal' : 'other';
+      if (
+        [
+          'XTEA_DERBY_DOUBLE',
+          'XTEA_DERBY_DOUBLE_KEY',
+          'XTEA_DERBY_LENGTH',
+          'XTEA_DECIMAL_CMP',
+          'XTEA_DECIMAL_IS',
+          'XTEA_SQL_COMPARE',
+          'XTEA_SQL_LIKE',
+        ].includes(name)
+      )
+        return 'other';
+      if (name === 'XTEA_DECIMAL_CANONICAL') return 'decimal';
       if (!kinds.includes('decimal')) return 'other';
       // Evaluator diagnostics already render a typed comparison as a sortable
       // fixed-scale key. It returns text, not a DECIMAL expression to recast.
+      if (
+        (name === 'XTEA_FIXED_UNIQUE' && args.length === 2) ||
+        (name === 'XTEA_FIXED_UNIQUE_VALUE' && args.length === 1)
+      )
+        return kinds[0]!;
       if (name === 'XTEA_NUMBER_KEY' && args.length === 2) {
         node.args.value[0] = exactOperand(args[0]!);
         return 'other';

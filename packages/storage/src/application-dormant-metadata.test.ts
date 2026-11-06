@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { newField, newFunction, newTable } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { compileReferencePredicate } from './application-reference-predicate';
+import { FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -31,7 +32,11 @@ test('S08 paired reference predicate keeps FixedWhere independent of dormant met
     const annotated = compileReferencePredicate(db, target, ref);
     expect(annotated).toEqual(plain);
     expect(
-      db.prepare('SELECT STATE FROM data WHERE ' + annotated.sql).all(...annotated.params),
+      db
+        .prepare(
+          'SELECT STATE FROM data AS ' + quote(FIXED_WHERE_ALIAS) + ' WHERE ' + annotated.sql,
+        )
+        .all(...annotated.params),
     ).toEqual([{ STATE: 'allowed' }]);
     ref.attributes.FixedWhere = 'STATE = (SELECT 1)';
     expect(() => compileReferencePredicate(db, target, ref)).toThrow('固定検索条件');

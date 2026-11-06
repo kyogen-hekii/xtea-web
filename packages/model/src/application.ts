@@ -16,6 +16,7 @@ import { batchConfiguration } from './batch-grouping';
 import { rowAdditionProblems } from './detail-row-add';
 import { headerInitialReadCount } from './header-controls';
 import { referenceProblems } from './reference-editing';
+import { definitionSqlProblems } from './definition-sql';
 import { functionScriptContexts, scriptTargetProblems, tableScriptContexts } from './script-events';
 
 /**
@@ -689,6 +690,8 @@ export type ScreenField = z.infer<typeof screenFieldSchema>;
 export type RecordValues = z.infer<typeof recordValuesSchema>;
 export type RecordWrite = z.infer<typeof recordWriteSchema>;
 export type DefinitionIssue = {
+  /** Stable category for publication policy; do not dispatch on translated messages. */
+  code?: 'sql-predicate';
   document: string;
   target: string;
   severity: 'error' | 'warning';
@@ -889,6 +892,16 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
     ) => issues.push({ document: document.id, target, severity, message });
     if (definition.documents.filter((item) => item.id === document.id).length !== 1)
       issue(document.id, '文書IDが重複しています。');
+    for (const problem of definitionSqlProblems(document)) {
+      const owners = problem.path[0] === 'functions' ? document.functions : document.tables;
+      issues.push({
+        document: document.id,
+        target: owners[Number(problem.path[1])]?.id ?? document.id,
+        severity: 'error',
+        code: 'sql-predicate',
+        message: '固定検索条件: ' + problem.message,
+      });
+    }
     const launch = document.kind === 'runtime' ? launchFunction(document) : undefined;
     if (launch?.error) issue('WebStartFunction', launch.error);
     for (const value of duplicate(document.tables.map((item) => item.id)))

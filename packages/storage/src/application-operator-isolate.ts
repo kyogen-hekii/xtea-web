@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { oneShotOperatorSource } from './application-operator-child';
+import { oneShotOperatorBootstrap, oneShotOperatorSource } from './application-operator-child';
 import { callSQLiteHelper } from './sqlite-helper';
 import { credentialSqlRules } from './connection-sql-policy';
 
@@ -98,8 +98,8 @@ export function runBoundedOperatorRead(
     if (!result.rows) throw new Error('TableOperator SQL: SQLite隔離実行が異常終了しました。');
     return result.rows;
   }
-  const child = spawnSync(process.execPath, ['-e', oneShotOperatorSource], {
-    input: JSON.stringify(input),
+  const child = spawnSync(process.execPath, ['-e', oneShotOperatorBootstrap], {
+    input: JSON.stringify({ source: oneShotOperatorSource, input }),
     encoding: 'utf8',
     timeout: 2_000,
     maxBuffer: 24_000_000,

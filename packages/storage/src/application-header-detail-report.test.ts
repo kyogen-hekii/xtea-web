@@ -274,7 +274,9 @@ test.each(['font', 'rule', 'fixed', 'width'])(
       if (kind === 'font') f.second.attributes.FontID = 'missing';
       if (kind === 'rule')
         f.lines.scripts.push(reportRule('fail', 'AR', 'AR()', "throw Error('detail failure');"));
-      if (kind === 'fixed') f.first.attributes.FixedWhere = 'MISSING=1';
+      // Malformed definitions now refuse at publication. This valid, row-dependent
+      // predicate must still fail after shared work starts and roll everything back.
+      if (kind === 'fixed') f.first.attributes.FixedWhere = 'SEQ / (SEQ-SEQ) > 0';
       if (kind === 'width') f.first.columns[0]!.attributes!.Width = '0';
     });
     const state = await f.start();

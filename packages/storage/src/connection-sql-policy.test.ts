@@ -1,6 +1,6 @@
 import { constants, DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { oneShotOperatorSource } from './application-operator-child';
+import { oneShotOperatorBootstrap, oneShotOperatorSource } from './application-operator-child';
 import { expect, test } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,7 @@ import {
 import { withOperatorReadAuthorization } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { executeTableOperator } from './application-table-operator';
+import { compileFixedWhere } from './application-fixed-where';
 import { bindSession, newRuntimeSession } from './application-session';
 import {
   runtimeReadProjection,
@@ -82,6 +83,33 @@ test('C3.11 resolved-column guard blocks direct, aliases, expression, CTE, joins
     expect(db.prepare('SELECT PASSWORD FROM p_orders').get()?.PASSWORD).toBe(
       'ordinary-business-value',
     );
+  } finally {
+    db.close();
+  }
+});
+
+test('S30 subqueries refuse credential predicates/projections during compilation and cannot name other definitions or physical tables', () => {
+  const { db, document } = fixture();
+  try {
+    bindCredentialSqlPolicy(db, document, true);
+    const table = document.tables[1]!;
+    const compile = (text: string) =>
+      compileFixedWhere(db, table, text, undefined, undefined, document);
+    for (const text of [
+      'ID IN (SELECT TXPASSWORD FROM People)',
+      "EXISTS (SELECT 1 FROM People u WHERE u.TXPASSWORD = 'guess')",
+      'EXISTS (SELECT TXPASSWORD FROM People)',
+      'EXISTS (SELECT LENGTH(TXPASSWORD) FROM People)',
+      'ID IN (SELECT IDUSER FROM p_users)',
+      'ID IN (SELECT ID FROM OtherDocument.Orders)',
+      'ID IN (SELECT physical FROM xtea_table_bindings)',
+    ])
+      expect(() => compile(text), text).toThrow();
+    const allowed = compile("EXISTS (SELECT IDUSER FROM People u WHERE u.TXNAME = 'Alice')");
+    expect(
+      db.prepare('SELECT ID,PASSWORD FROM p_orders WHERE ' + allowed.sql).all(...allowed.params),
+    ).toEqual([{ ID: '1', PASSWORD: 'ordinary-business-value' }]);
+    expect(db.prepare('SELECT count(*) n FROM p_users').get()!.n).toBe(1);
   } finally {
     db.close();
   }
@@ -290,15 +318,18 @@ test.each(['STORED', 'VIRTUAL'] as const)(
         expect(() => runBoundedOperatorRead(db, 'SELECT ' + column + ' FROM p_users')).toThrow(
           /prohibited/,
         );
-        const child = spawnSync(process.execPath, ['-e', oneShotOperatorSource], {
+        const child = spawnSync(process.execPath, ['-e', oneShotOperatorBootstrap], {
           input: JSON.stringify({
-            snapshot: Buffer.from(
-              (db as DatabaseSync & { serialize(): Uint8Array }).serialize(),
-            ).toString('base64'),
-            credentialRules: rules,
-            sql: 'SELECT ' + column + ' FROM p_users',
-            params: [],
-            attachments: [],
+            source: oneShotOperatorSource,
+            input: {
+              snapshot: Buffer.from(
+                (db as DatabaseSync & { serialize(): Uint8Array }).serialize(),
+              ).toString('base64'),
+              credentialRules: rules,
+              sql: 'SELECT ' + column + ' FROM p_users',
+              params: [],
+              attachments: [],
+            },
           }),
           encoding: 'utf8',
           timeout: 5000,

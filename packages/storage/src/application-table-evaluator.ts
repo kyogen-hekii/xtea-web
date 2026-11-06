@@ -36,7 +36,7 @@ import { StorageError } from './errors';
 import { fieldChoices, validateFieldChoices } from './application-field-options';
 import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
-import { compileFixedWhere } from './application-fixed-where';
+import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { onTransactionRollback } from './sqlite';
@@ -232,7 +232,14 @@ export class TableEvaluators {
         if (!target) throw new Error('TableEvaluatorの参照先・条件を確認してください。');
         if (target.attributes.DB) this.from(target);
         if (ref.attributes.FixedWhere)
-          compileFixedWhere(this.db, target, ref.attributes.FixedWhere);
+          compileFixedWhere(
+            this.db,
+            target,
+            ref.attributes.FixedWhere,
+            FIXED_WHERE_ALIAS,
+            undefined,
+            this.document,
+          );
         return {
           ...ref,
           alias: ref.alias || ref.target,
@@ -398,7 +405,9 @@ export class TableEvaluators {
         throw new Error('参照キーの対応を確認してください。');
       const predicates = [ref.attributes.FixedWhere]
         .filter((text): text is string => !!text)
-        .map((text) => compileFixedWhere(this.db, target, text));
+        .map((text) =>
+          compileFixedWhere(this.db, target, text, FIXED_WHERE_ALIAS, undefined, this.document),
+        );
       const statement = this.db.prepare(
         'SELECT ' +
           runtimeReadProjection(this.db, this.document, target, [
@@ -408,6 +417,8 @@ export class TableEvaluators {
           ]) +
           ' FROM ' +
           this.from(target) +
+          ' AS ' +
+          quote(FIXED_WHERE_ALIAS) +
           ' WHERE ' +
           keys.map((id) => quote(id) + ' = ?').join(' AND ') +
           predicates.map((predicate) => ' AND (' + predicate.sql + ')').join(''),

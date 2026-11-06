@@ -91,6 +91,8 @@ export type SqlDefault = { sql: string } & (
     }
   | { kind: 'current'; name: string }
   | { kind: 'register' }
+  /** Typed row input; only the predicate reader supplies these, never DEFAULT text. */
+  | { kind: 'input'; slot: number; target: string; size: number; scale: number }
   | { kind: 'temporal'; type: SqlTemporalType; args: SqlDefault[] }
   | {
       kind: 'numeric';
@@ -154,6 +156,7 @@ const defaultCommonType = (types: SqlDefaultType[]): SqlDefaultType => {
 /** Preserve the original floating numeric family for explicit CAST legality.
  * CASE conditions and NULLIF's comparison operand do not determine its result. */
 function defaultFloatingNumber(node: SqlDefault): boolean {
+  if (node.kind === 'input') return ['DOUBLE', 'REAL'].includes(node.target);
   if (node.kind === 'atom')
     return node.valueKind === 'number' && node.numericKind === 'approximate';
   if (node.kind === 'cast') return node.target === 'DOUBLE';
@@ -177,6 +180,24 @@ function defaultFloatingNumber(node: SqlDefault): boolean {
  * compatibility path; other slots follow the original binding restrictions. */
 export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
   if (node.kind === 'atom') return node.valueKind === 'temporal' ? node.type : node.valueKind;
+  if (node.kind === 'input') {
+    if (['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(node.target))
+      return 'string';
+    if (
+      [
+        'BINARY',
+        'VARBINARY',
+        'LONGVARBINARY',
+        'BLOB',
+        'BYTEA',
+        'CHAR FOR BIT DATA',
+        'VARCHAR FOR BIT DATA',
+      ].includes(node.target)
+    )
+      return 'binary';
+    if (node.target === 'REAL') return 'number';
+    return sqlDefaultCastType(node.target);
+  }
   if (node.kind === 'register') return 'string';
   if (node.kind === 'current') {
     if (node.name === 'CURRENT_DATE') return 'DATE';
@@ -359,8 +380,11 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
 }
 /** The bundled Derby DEFAULT productions, not a general SQL expression grammar.
  * This one reader is shared by CREATE TABLE and standalone native defaults. */
+type SqlValueTokens = string[] & {
+  resolveInput?: (at: number) => { node: SqlDefault; end: number } | undefined;
+};
 function readDefault(
-  tokens: string[],
+  tokens: SqlValueTokens,
   start: number,
   depth = 0,
   argument = false,
@@ -725,6 +749,10 @@ function readDefault(
       },
       end: at,
     };
+  }
+  if (argument && identifier(value) && tokens[at] !== '(' && tokens.resolveInput) {
+    const input = tokens.resolveInput(start);
+    if (input) return input;
   }
   if (
     argument &&
@@ -1130,7 +1158,7 @@ function readDefault(
  * additive/multiplicative precedence (sqlgrammar.jj:7517–7537). Root DEFAULT
  * arithmetic/functions remain invalid Derby productions. No SQL is executed. */
 function readDefaultArgument(
-  tokens: string[],
+  tokens: SqlValueTokens,
   start: number,
   depth: number,
   condition = false,
@@ -1304,6 +1332,15 @@ function readDefaultArgument(
     return left;
   };
   return binary(start, minimum, depth, seed);
+}
+/** The SAME value reader as DEFAULT, with explicit typed row bindings. No SQL executes. */
+export function readSqlValueTokens(
+  values: string[],
+  start: number,
+  resolveInput: NonNullable<SqlValueTokens['resolveInput']>,
+): { node: SqlDefault; end: number } {
+  const tokens: SqlValueTokens = Object.assign(values, { resolveInput });
+  return readDefaultArgument(tokens, start, 0);
 }
 export function parseSqlDefault(text: string): SqlDefault {
   // The newline prevents a line comment from swallowing the guard. Keeping the

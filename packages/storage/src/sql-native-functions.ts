@@ -17,17 +17,14 @@ import {
 import {
   divideExactDecimalAtScale,
   exactDecimalOperation,
-  parseExactDecimal,
+  evaluateDerbyNumeric,
+  normalizeDerbyDecimal,
+  type DerbyNumericType,
 } from './application-decimal';
 
 /** Stateless Derby value adapters, also reusable by SQL predicate consumers.
  * No source SQL, routine body, project or connection identity is evaluated. */
-export type SqlNativeNumberType = {
-  family: 'integer' | 'bigint' | 'decimal' | 'double';
-  precision: number;
-  scale: number;
-  bits?: number;
-};
+export type SqlNativeNumberType = DerbyNumericType;
 /** NumberDataType.normalizeDOUBLE: SQL values never retain negative zero.
  * Keep this separate from the general Java/ADR formatting adapter. */
 const sqlDoubleText = (value: number): string => javaDoubleString(value === 0 ? 0 : value);
@@ -39,78 +36,15 @@ export function sqlNativeNumber(
   if (operator === 'MOD' && ['decimal', 'double'].includes(type.family))
     throw new Error('DEFAULT: MODの引数の型は整数だけです。');
   if (args.includes(null)) return null;
-  const [left, right] = args as string[];
-  if (type.family === 'double') {
-    const a = Number(left),
-      b = Number(right);
-    if (operator === '/' && b === 0) throw new Error('DEFAULT: 数値式のゼロ除算です。');
-    const result =
-      operator === 'SQRT'
-        ? Math.sqrt(a)
-        : operator === 'ABS'
-          ? Math.abs(a)
-          : operator === 'NEGATE'
-            ? -a
-            : operator === 'POSITIVE'
-              ? a
-              : operator === '+'
-                ? a + b
-                : operator === '-'
-                  ? a - b
-                  : operator === '*'
-                    ? a * b
-                    : a / b;
-    // SQLDouble:726–731,772–789 checks underflow for multiply/divide,
-    // not legitimate cancellation in plus/minus.
-    if (result === 0 && a !== 0 && (operator === '/' || (operator === '*' && b !== 0)))
-      throw new Error('DEFAULT: DOUBLE計算結果が範囲外です。');
-    if (!Number.isFinite(result)) throw new Error('DEFAULT: DOUBLE計算結果が範囲外です。');
-    return sqlDoubleText(result);
-  }
-  const a = parseExactDecimal(left!);
-  const scale =
-    operator === '*'
-      ? a.scale + parseExactDecimal(right!).scale
-      : right === undefined
-        ? a.scale
-        : Math.max(a.scale, parseExactDecimal(right).scale);
-  let text: string;
-  if (['ABS', 'NEGATE', 'POSITIVE'].includes(operator)) {
-    text =
-      operator === 'ABS'
-        ? left!.replace(/^-/, '')
-        : operator === 'NEGATE'
-          ? left!.startsWith('-')
-            ? left!.slice(1)
-            : '-' + left
-          : left!;
-    if (parseExactDecimal(text).coefficient === 0n) text = text.replace(/^-/, '');
-  } else if (operator === 'MOD' || (operator === '/' && type.family !== 'decimal')) {
-    if (BigInt(right!) === 0n) throw new Error('DEFAULT: 数値式のゼロ除算です。');
-    text = String(
-      operator === 'MOD' ? BigInt(left!) % BigInt(right!) : BigInt(left!) / BigInt(right!),
-    );
-  } else if (operator === '/') text = divideExactDecimalAtScale(left!, right!, type.scale);
-  else {
-    const result = exactDecimalOperation(operator as '+' | '-' | '*', left!, right!);
-    if (result === null) throw new Error('DEFAULT: 数値式のゼロ除算です。');
-    text = String(result);
-  }
-  if (type.family === 'decimal' && operator !== '/') {
-    const [whole, fraction = ''] = text.split('.');
-    text = whole + (scale ? '.' + fraction.padEnd(scale, '0') : '');
-  } else if (type.family !== 'decimal') {
-    const value = BigInt(text),
-      bits = BigInt(type.bits ?? (type.family === 'integer' ? 32 : 64));
-    if (value < -(2n ** (bits - 1n)) || value >= 2n ** (bits - 1n))
-      throw new Error('DEFAULT: 整数計算結果が範囲外です。');
-  }
-  // BinaryOperatorNode:625–636 normalizes every variable-length numeric
-  // result, after the SQLDecimal operation and before any parent consumes it.
-  // Unary operators do not have this BinaryOperatorNode boundary.
-  return type.family === 'decimal' && ['+', '-', '*', '/'].includes(operator)
-    ? sqlNativeNumberCast(text, type)
-    : text;
+  return evaluateDerbyNumeric(
+    operator,
+    type,
+    (args as string[]).map((text) => ({
+      ...type,
+      text,
+      numericKind: type.family === 'double' ? 'approximate' : 'exact',
+    })),
+  ).text;
 }
 export function sqlNativeNumberCast(
   text: string | null,
@@ -134,19 +68,12 @@ export function sqlNativeNumberCast(
   text = text
     .replace(/^([+-]?)\./, (_match, sign: string) => sign + '0.')
     .replace(/\.(?=[eE]|$)/, '.0');
+  if (type.family === 'decimal') return normalizeDerbyDecimal(text, type);
   const result = divideExactDecimalAtScale(text, '1', type.scale);
-  if (type.family === 'decimal') {
-    if (
-      result.replace(/^-/, '').split('.')[0]!.replace(/^0+/, '').length >
-      type.precision - type.scale
-    )
-      throw new Error('DEFAULT: DECIMAL CASTの範囲外です。');
-  } else {
-    const n = BigInt(result),
-      bits = BigInt(type.bits ?? (type.family === 'bigint' ? 64 : 32));
-    if (n < -(2n ** (bits - 1n)) || n >= 2n ** (bits - 1n))
-      throw new Error('DEFAULT: 整数CASTの範囲外です。');
-  }
+  const n = BigInt(result),
+    bits = BigInt(type.bits ?? (type.family === 'bigint' ? 64 : 32));
+  if (n < -(2n ** (bits - 1n)) || n >= 2n ** (bits - 1n))
+    throw new Error('DEFAULT: 整数CASTの範囲外です。');
   return result;
 }
 export function sqlNativeTemporal(
@@ -479,11 +406,30 @@ export function sqlNativeIn(
   }
   return unknown ? null : false;
 }
+/** The same predicate ABI in main connections and both bounded SQL children.
+ * Closure-free except for the pure text/comparison/LIKE helpers embedded there. */
+export function bindSqlPredicateFunctions(db: DatabaseSync): void {
+  const text = sqlNativeText;
+  db.function('xtea_sql_like', { deterministic: true }, (value, pattern, hasEscape, escape) => {
+    const result = sqlNativeLike(
+      text(value),
+      text(pattern),
+      hasEscape === 1 ? text(escape) : undefined,
+    );
+    return result === null ? null : Number(result);
+  });
+  db.function(
+    'xtea_sql_compare',
+    { deterministic: true, useBigIntArguments: true },
+    (kind, left, right) => sqlNativeCompare(String(kind), text(left), text(right)),
+  );
+}
 const bound = new WeakSet<DatabaseSync>();
 /** Called for each fresh/reopened platform connection; callbacks capture no DB,
  * session, project, clock or mutable value. SQLite evaluates arguments eagerly. */
 export function bindSqlNativeFunctions(db: DatabaseSync): void {
   if (bound.has(db)) return;
+  bindSqlPredicateFunctions(db);
   const text = sqlNativeText;
   const bytes = (value: string | null) => (value === null ? null : sqlNativeTextBytes(value));
   const descriptor = (value: unknown): SqlNativeNumberType => {
@@ -566,19 +512,8 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
     const result = sqlNativeBoolean(text(value));
     return result === null ? null : Number(result);
   });
-  db.function('xtea_sql_like', { deterministic: true }, (value, pattern, hasEscape, escape) => {
-    const result = sqlNativeLike(
-      text(value),
-      text(pattern),
-      hasEscape === 1 ? text(escape) : undefined,
-    );
-    return result === null ? null : Number(result);
-  });
   db.function('xtea_sql_sysfun', { deterministic: true, varargs: true }, (name, ...args) => {
     return sqlNativeSysfun(String(name) as SqlNativeSysfun, args.map(text));
-  });
-  db.function('xtea_sql_compare', { deterministic: true }, (kind, left, right) => {
-    return sqlNativeCompare(String(kind), text(left), text(right));
   });
   db.function('xtea_sql_in', { deterministic: true, varargs: true }, (kind, ...args) => {
     const left = text(args.pop());

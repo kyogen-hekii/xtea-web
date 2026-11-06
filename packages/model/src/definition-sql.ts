@@ -60,10 +60,36 @@ export function definitionSqlPredicates(document: ModelDocument): PredicateDefin
   );
   return result;
 }
-function tableSnapshot(document: ModelDocument, id: string): Pick<ModelTable, 'id' | 'fields'>[] {
+function tableSnapshot(document: ModelDocument, id?: string): Pick<ModelTable, 'id' | 'fields'>[] {
   return document.tables
-    .filter((table) => table.id === id)
+    .filter((table) => id === undefined || table.id === id)
     .map(({ id, fields }) => ({ id, fields }));
+}
+function parseDefinitionPredicate(document: ModelDocument, entry: PredicateDefinition): void {
+  if (!entry.text.trim()) return;
+  const tables = tableSnapshot(document, entry.table);
+  if (tables.length !== 1)
+    throw new SqlParseError(
+      '一次テーブルを特定できません: ' + entry.table,
+      { start: 0, end: entry.text.length },
+      'reference',
+    );
+  parseSqlPredicate(entry.text, { table: tables[0]!, tables: tableSnapshot(document) });
+}
+/** Complete E14 diagnostics, also used by ordinary editing and publication.
+ * Pure: no principal, attribute substitution, database or business rules. */
+export function definitionSqlProblems(document: ModelDocument): DefinitionSqlProblem[] {
+  return definitionSqlPredicates(document).flatMap((entry) => {
+    try {
+      parseDefinitionPredicate(document, entry);
+      return [];
+    } catch (error) {
+      if (!(error instanceof SqlParseError)) throw error;
+      return [
+        { ...entry, error, message: `${entry.owner} / ${entry.path.at(-1)}: ${error.message}` },
+      ];
+    }
+  });
 }
 /** Validate only changed text/context: unrelated retained unsupported definitions remain editable.
  * A changed unsupported predicate is never grandfathered merely because its old error was similar. */
@@ -86,19 +112,12 @@ export function changedDefinitionSqlProblems(
       old &&
       old.text === entry.text &&
       old.table === entry.table &&
-      JSON.stringify(references(tableSnapshot(before, old.table))) ===
-        JSON.stringify(references(tables))
+      JSON.stringify(references(tableSnapshot(before))) ===
+        JSON.stringify(references(tableSnapshot(after)))
     )
       return [];
     try {
-      if (!entry.text.trim()) return [];
-      if (tables.length !== 1)
-        throw new SqlParseError(
-          '一次テーブルを特定できません: ' + entry.table,
-          { start: 0, end: entry.text.length },
-          'reference',
-        );
-      parseSqlPredicate(entry.text, { table: tables[0]! });
+      parseDefinitionPredicate(after, entry);
       return [];
     } catch (error) {
       if (!(error instanceof SqlParseError)) throw error;
@@ -108,7 +127,7 @@ export function changedDefinitionSqlProblems(
         const oldTables = tableSnapshot(before, old.table);
         if (oldTables.length === 1)
           try {
-            parseSqlPredicate(old.text, { table: oldTables[0]! });
+            parseDefinitionPredicate(before, old);
           } catch (previousError) {
             if (previousError instanceof SqlParseError && previousError.message === error.message)
               return [];

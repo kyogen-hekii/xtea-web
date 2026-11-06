@@ -2,7 +2,14 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { temporalFilterKey, type ModelField } from '@xtea/model';
 import { applicationSqlValue } from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
-import { registerExactDecimalFunctions, registerExactRangeFunctions } from './application-decimal';
+import {
+  registerExactDecimalFunctions,
+  registerExactRangeFunctions,
+  registerDerbyNumericFunctions,
+} from './application-decimal';
+import { registerDerbyPredicateFunctions } from './application-derby-compare';
+import { bindSqlNativeFunctions } from './sql-native-functions';
+import { StorageError } from './errors';
 
 export const decimalField = (field: ModelField) => ['DECIMAL', 'NUMERIC'].includes(field.type);
 export function numberKey(value: string, scale: number): string {
@@ -19,8 +26,13 @@ export function numberKey(value: string, scale: number): string {
 const registered = new WeakSet<DatabaseSync>();
 export function registerQueryFunctions(db: DatabaseSync) {
   if (registered.has(db)) return;
-  db.function('xtea_number_key', { deterministic: true }, (value, scale) =>
-    value === null ? null : numberKey(String(value), Number(scale)),
+  // openDatabase already binds these; bare inspection/test connections use the
+  // same idempotent registration rather than a second comparison/LIKE provider.
+  bindSqlNativeFunctions(db);
+  db.function(
+    'xtea_number_key',
+    { deterministic: true, useBigIntArguments: true },
+    (value, scale) => (value === null ? null : numberKey(String(value), Number(scale))),
   );
   db.function('xtea_upper', { deterministic: true }, (value) =>
     value === null ? null : String(value).toUpperCase(),
@@ -33,6 +45,8 @@ export function registerQueryFunctions(db: DatabaseSync) {
   db.function('xtea_filter_time', { deterministic: true }, (value, type) =>
     value === null ? null : temporalFilterKey(String(type), String(value)),
   );
+  registerDerbyPredicateFunctions(db, (message) => new StorageError(message, 422));
+  registerDerbyNumericFunctions(db, (message) => new StorageError(message, 422));
   registerExactDecimalFunctions(db);
   registerExactRangeFunctions(db);
   registered.add(db);

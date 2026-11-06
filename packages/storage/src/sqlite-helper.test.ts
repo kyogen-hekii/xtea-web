@@ -17,6 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { runBoundedOperatorRead } from './application-operator-isolate';
+import { oneShotOperatorBootstrap, oneShotOperatorSource } from './application-operator-child';
 import {
   __sqliteHelperTest as helper,
   callSQLiteHelper,
@@ -49,6 +50,44 @@ function errorOf(action: () => unknown) {
   }
   throw new Error('Expected an error');
 }
+
+test('generated programs above the Windows argv limit retain persistent reuse and one-shot parity under a fake clock', async () => {
+  const db = database();
+  helper.padSource(65_536);
+  const before = helper.counts();
+  vi.useFakeTimers();
+  try {
+    expect(runBoundedOperatorRead(db, 'SELECT count(*) AS n FROM items')).toEqual([{ n: '3' }]);
+    const pid = helper.pid();
+    expect(pid).toBeGreaterThan(0);
+    expect(runBoundedOperatorRead(db, 'SELECT 4 AS n')).toEqual([{ n: '4' }]);
+    expect(helper.pid()).toBe(pid);
+    expect(helper.counts()).toEqual({ starts: before.starts + 1, fallbacks: before.fallbacks });
+    await vi.advanceTimersByTimeAsync(600_001);
+    expect(runBoundedOperatorRead(db, 'SELECT 5 AS n')).toEqual([{ n: '5' }]);
+    expect(helper.pid()).toBe(pid);
+    const image = (db as DatabaseSync & { serialize(): Uint8Array }).serialize();
+    const input = {
+      sql: 'SELECT count(*) AS n FROM items',
+      snapshot: Buffer.from(image).toString('base64'),
+      attachments: [],
+      credentialRules: [],
+      params: [],
+    };
+    const oneShot = spawnSync(process.execPath, ['-e', oneShotOperatorBootstrap], {
+      input: JSON.stringify({ source: oneShotOperatorSource + '\n' + ' '.repeat(65_536), input }),
+      encoding: 'utf8',
+      timeout: 2_000,
+      windowsHide: true,
+    });
+    expect(oneShot.error).toBeUndefined();
+    expect(oneShot.status, oneShot.stderr).toBe(0);
+    expect(JSON.parse(oneShot.stdout)).toEqual({ rows: [{ n: '3' }] });
+  } finally {
+    vi.useRealTimers();
+    db.close();
+  }
+});
 
 test('a runaway read is killed at the SQL deadline and the next request starts a new OS process', () => {
   const db = database();

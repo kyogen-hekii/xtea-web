@@ -7,6 +7,9 @@ import {
   exactDecimalIs,
   exactDecimalOperation,
   registerExactDecimalFunctions,
+  evaluateDerbyNumeric,
+  registerDerbyNumericFunctions,
+  type DerbyNumericType,
 } from './application-decimal';
 
 test('base-ten arithmetic compares, orders and aggregates beyond IEEE-754 exactly', () => {
@@ -46,6 +49,45 @@ test('bounded division refuses zero/bad scale without widening the lossless defa
   for (const scale of [-1, 257, 1.5])
     expect(() => divideExactDecimalAtScale('1', '3', scale)).toThrow();
   expect(() => exactDecimalOperation('/', '1', '3')).toThrow(/循環小数/);
+});
+
+test('single Derby executor retains O02 DECIMAL operator width and DOUBLE zero/underflow boundaries', () => {
+  const decimal: DerbyNumericType = { family: 'decimal', precision: 31, scale: 31 };
+  const args = (type: DerbyNumericType, values: string[]) =>
+    values.map((text) => ({
+      ...type,
+      text,
+      numericKind: type.family === 'double' ? ('approximate' as const) : ('exact' as const),
+    }));
+  expect(
+    evaluateDerbyNumeric('*', decimal, args(decimal, ['0.1234567890123456789012345678901', '0.1']))
+      .text,
+  ).toBe('0.0123456789012345678901234567890');
+  expect(() => evaluateDerbyNumeric('*', decimal, args(decimal, ['0.1', '1000']))).toThrow(
+    '範囲外',
+  );
+  const double: DerbyNumericType = { family: 'double', precision: 15, scale: 0 };
+  for (const [operator, values] of [
+    ['NEGATE', ['0']],
+    ['*', ['-1', '0']],
+    ['/', ['0', '-1']],
+    ['+', ['-0', '-0']],
+  ] as [string, string[]][])
+    expect(evaluateDerbyNumeric(operator, double, args(double, values)).text).toBe('0.0');
+  expect(() => evaluateDerbyNumeric('*', double, args(double, ['5e-324', '0.1']))).toThrow(
+    '範囲外',
+  );
+  expect(() => evaluateDerbyNumeric('/', double, args(double, ['0', '0']))).toThrow('ゼロ除算');
+  const db = new DatabaseSync(':memory:');
+  try {
+    registerDerbyNumericFunctions(db);
+    const metadata = JSON.stringify({ operator: 'NEGATE', descriptor: double, operands: [double] });
+    expect(
+      Object.is(db.prepare('SELECT xtea_derby_double(?,0,NULL) AS v').get(metadata)!.v, -0),
+    ).toBe(false);
+  } finally {
+    db.close();
+  }
 });
 
 test('SQLite scalar, distinct aggregate and sliding window share the exact decimal functions', () => {

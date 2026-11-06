@@ -1407,13 +1407,16 @@ export class ProjectStore {
         const document = state.definition.documents.find((item) => item.id === documentId);
         if (!document || document.kind !== 'runtime')
           throw new StorageError('実行用の定義を選択してください。', 422);
+        const blockingIssues = applicationPublicationIssues(db, state, document);
+        const invalidSql = blockingIssues.some((issue) => issue.code === 'sql-predicate');
         return {
           revision: state.revision,
           documentId,
-          planToken: applicationPlanToken(db, state.revision, documentId),
+          // Invalid SQL is inspectable, but no data fingerprint or schema rehearsal runs.
+          planToken: invalidSql ? '' : applicationPlanToken(db, state.revision, documentId),
           definitionChanges: applicationDefinitionDifferences(db, document),
-          blockingIssues: applicationPublicationIssues(db, state, document),
-          changes: planApplication(db, document, initial),
+          blockingIssues,
+          changes: invalidSql ? [] : planApplication(db, document, initial),
           issues: state.issues.filter((issue) => issue.document === documentId),
         };
       }),

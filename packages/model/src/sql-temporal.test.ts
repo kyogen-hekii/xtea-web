@@ -5,8 +5,23 @@ import {
   sqlOrdinalDate,
   sqlTimestampTime,
   sqlTimestampDate,
+  sqlTimestampComparisonKey,
   sqlExtractTemporal,
 } from './sql-temporal';
+
+test('RV-S30-1106B-01 TIMESTAMP keys compare nanos, preserve encoded end-of-day and never change carriers', () => {
+  const key = sqlTimestampComparisonKey;
+  const t = '2028-02-29 12:30:00';
+  expect(key(t + '.1')).toBe(t + '.100000000');
+  expect(key(t + '.10')).toBe(key(t + '.1'));
+  expect(key(t)).toBe(key(t + '.0'));
+  expect(key(t + '.000000001') < key(t + '.1')).toBe(true);
+  expect(key(t + '.100000001') > key(t + '.10')).toBe(true);
+  expect(key('2028-02-29 24:00:00') < key('2028-03-01 00:00:00')).toBe(true);
+  expect(key('1582-10-10 24:00:00.123')).toBe('1582-10-10 24:00:00.123000000');
+  for (const invalid of [t + '.1234567890', t + '.', 'locale timestamp', t + 'Z'])
+    expect(() => key(invalid)).toThrow('TIMESTAMP');
+});
 
 test.each([
   ['0001001', '0001-01-01'],

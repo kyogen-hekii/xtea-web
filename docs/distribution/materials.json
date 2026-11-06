@@ -7102,6 +7102,13 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-derby-compare.ts": {
+      "classification": "ported",
+      "originals": [
+        "XeadDriver/LICENSE"
+      ],
+      "change": "Project TypeScript implementation of SQL comparison semantics used by the original Driver; no verbatim Derby or Java code. Conservative repository-level origin mapping."
+    },
     "packages/storage/src/application-detail-numbering.ts": {
       "classification": "ported",
       "originals": [

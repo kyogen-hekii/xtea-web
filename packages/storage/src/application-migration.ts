@@ -23,7 +23,6 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync as SQLite } from 'node:sqlite';
 import {
   bindSqlNativeFunctions,
-  sqlNativeNumber,
   sqlNativeNumberCast,
   sqlNativeCompare,
   sqlNativeIn,
@@ -34,7 +33,13 @@ import {
   sqlNativeInt,
 } from './sql-native-functions';
 import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
-import { parseExactDecimal, formatExactDecimal } from './application-decimal';
+import {
+  parseExactDecimal,
+  formatExactDecimal,
+  evaluateDerbyNumeric,
+  type DerbyNumber,
+  type DerbyNumericType,
+} from './application-decimal';
 import { StorageError } from './errors';
 import { validateMigrationTriggers } from './application-migration-triggers';
 import {
@@ -338,15 +343,8 @@ function nativeNumericText(sql: string, kind: 'exact' | 'approximate'): string {
   const negative = match[1] === '-' && /[1-9]/.test(whole + fraction);
   return (negative ? '-' : '') + whole + (fraction.length ? '.' + fraction : '');
 }
-type NativeNumber = {
-  text: string;
-  numericKind: 'exact' | 'approximate';
-  family: 'integer' | 'bigint' | 'decimal' | 'double';
-  precision: number;
-  scale: number;
-  bits?: number;
-};
-type DefaultNumberType = Omit<NativeNumber, 'text' | 'numericKind'>;
+type NativeNumber = DerbyNumber;
+type DefaultNumberType = DerbyNumericType;
 const decodeDefault = (sql: string): string | null =>
   /^NULL$/i.test(sql)
     ? null
@@ -389,6 +387,8 @@ function defaultCastSize(node: Extract<SqlDefault, { kind: 'cast' }>): number {
           : 1;
 }
 function defaultStringType(node: SqlDefault): { width: number; varying: boolean } {
+  if (node.kind === 'input' && validateSqlDefaultArguments(node) === 'string')
+    return { width: node.size, varying: node.target !== 'CHAR' };
   if (node.kind === 'cast' && sqlDefaultCastType(node.target) === 'string')
     return { width: defaultCastSize(node), varying: node.target !== 'CHAR' };
   if (node.kind === 'atom' && node.valueKind === 'string')
@@ -432,10 +432,11 @@ function defaultNumberType(node: SqlDefault): DefaultNumberType {
       ? { family: 'double', precision: 15, scale: 0 }
       : { family: 'integer', bits: 32, precision: 10, scale: 0 };
   if (node.kind === 'builtin') return { family: 'integer', precision: 10, scale: 0, bits: 32 };
-  if (node.kind === 'cast') {
+  if (node.kind === 'cast' || node.kind === 'input') {
     if (['DECIMAL', 'NUMERIC'].includes(node.target))
       return { family: 'decimal', precision: node.size, scale: node.scale };
-    if (node.target === 'DOUBLE') return { family: 'double', precision: 15, scale: 0 };
+    if (node.target === 'DOUBLE' || node.target === 'REAL')
+      return { family: 'double', precision: 15, scale: 0 };
     const bits = node.target === 'SMALLINT' ? 16 : node.target === 'BIGINT' ? 64 : 32;
     return {
       family: bits === 64 ? 'bigint' : 'integer',
@@ -632,18 +633,15 @@ function nativeNumber(node: SqlDefault): NativeNumber | null {
   );
   if (values.some((value) => value === null)) return null;
   const args = values as NativeNumber[];
-  const text = sqlNativeNumber(
+  return evaluateDerbyNumeric(
     node.operator,
     descriptor,
-    args.map((arg) => arg.text),
-  )!;
-  return {
-    text,
-    numericKind: descriptor.family === 'double' ? 'approximate' : 'exact',
-    ...descriptor,
-  };
+    args,
+    (message) => new StorageError(message, 422),
+  );
 }
 function fixedDefaultLength(node: SqlDefault): number | undefined {
+  if (node.kind === 'input' && node.target === 'REAL') return 4;
   const type = validateSqlDefaultArguments(node);
   if (type === 'string') {
     const string = defaultStringType(node);
@@ -668,6 +666,28 @@ function fixedDefaultLength(node: SqlDefault): number | undefined {
         : type === 'boolean'
           ? 1
           : undefined;
+}
+/** Shared binder/value seam for row predicates. Inputs carry only validated
+ * definition descriptors; no data is read and no session value is guessed. */
+export function fixedNumericBinding(node: SqlDefault) {
+  validateSqlDefaultArguments(node);
+  validateDefaultCapabilities(node);
+  return {
+    descriptor: defaultNumberType(node),
+    operands: node.kind === 'numeric' ? node.args.map(defaultNumberType) : [],
+    length:
+      node.kind === 'builtin' && node.name === 'LENGTH'
+        ? fixedDefaultLength(node.args[0]!)
+        : undefined,
+  };
+}
+export function fixedNumericConstant(node: SqlDefault): DerbyNumber | null {
+  validateSqlDefaultArguments(node);
+  validateDefaultCapabilities(node);
+  const result = nativeNumber(node);
+  if (result && result.precision > 31)
+    throw new StorageError('31桁を超える数値定数のSQL adapterは未対応です。', 422);
+  return result;
 }
 function defaultAscii(node: SqlDefault): boolean {
   const type = validateSqlDefaultArguments(node);
@@ -1056,7 +1076,10 @@ function expressionOperand(node: SqlDefault): string {
   return /^(?:N'|(?:DATE|TIME|TIMESTAMP)\s+')/.test(sql) ? literal(decodeDefault(sql)) : sql;
 }
 function evaluateDefaultExpression(
-  node: Exclude<SqlDefault, { kind: 'atom' | 'current' | 'register' | 'numeric' | 'temporal' }>,
+  node: Exclude<
+    SqlDefault,
+    { kind: 'atom' | 'current' | 'register' | 'numeric' | 'temporal' | 'input' }
+  >,
 ): string {
   const type = validateSqlDefaultArguments(node);
   const dynamic = currentDefault(node);
@@ -1541,6 +1564,11 @@ function nativeDefault(node: SqlDefault): string {
   return evaluateNativeDefault(bound);
 }
 function evaluateNativeDefault(node: SqlDefault): string {
+  if (node.kind === 'input')
+    throw new StorageError(
+      '行入力の値はSQL引数として束縛してください。DEFAULT評価で値を推測しません。',
+      422,
+    );
   if (node.kind === 'current') return node.name;
   if (node.kind === 'register')
     throw new StorageError(
@@ -2191,7 +2219,7 @@ function entries(
       const target = document.tables.find((item) => item.id === reference.target);
       if (!target) continue; // structural definition validator reports this
       try {
-        if (inspectReferencePredicate(db, target, reference).dynamic)
+        if (inspectReferencePredicate(db, target, reference, document).dynamic)
           change.differences.push(
             '動的参照 ' +
               table.id +

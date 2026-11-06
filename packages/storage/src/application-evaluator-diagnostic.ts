@@ -69,7 +69,14 @@ export function evaluatorDiagnostic(
     );
   };
   const fixed = (target: ModelTable, condition: string) => {
-    const compiled = compileFixedWhere(db, target, condition);
+    const compiled = compileFixedWhere(
+      db,
+      target,
+      condition,
+      target.id,
+      { logicalTables: true },
+      document,
+    );
     let offset = 0;
     return compiled.sql.replace(/\?/g, () => {
       if (offset >= compiled.params.length) throw new Error('固定検索条件の値が不足しています。');
@@ -99,6 +106,8 @@ export function evaluatorDiagnostic(
       [...new Set(fields)].map((id) => column(target, id)).join(', ') +
       ' FROM ' +
       from(target) +
+      ' AS ' +
+      quote(target.id) +
       ' WHERE ' +
       where.join(' AND ')
     );

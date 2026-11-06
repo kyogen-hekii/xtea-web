@@ -1,5 +1,13 @@
 import { expect, test } from './support/runtime-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import {
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  type ApplicationDefinition,
+} from '@xtea/model';
+import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { filterHistoryFixture } from '../fixtures/filter-history';
 import { reloadSettled, settled } from './support/settle';
 
@@ -57,17 +65,20 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
     .getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ });
   await page.goto('/#/projects/' + project.id + '/editor');
   await editorInquiry.click();
-  await page.getByLabel('固定検索条件', { exact: true }).fill("CODE = 'A'");
+  const headerWhere = "CODE IN (SELECT CODE FROM FIXED_PROJECT p WHERE p.TITLE = 'A計画')";
+  const detailWhere =
+    'ABS(SEQ) >= 2 AND EXISTS (SELECT 1 FROM FIXED_PROJECT p WHERE p.CODE = FIXED_TASK.OWNER AND p.TENANT = FIXED_TASK.YEAR)';
+  await page.getByLabel('固定検索条件', { exact: true }).fill(headerWhere);
   const detail = page.getByRole('region', { name: '明細定義 1', exact: true });
-  await detail.getByLabel('明細の固定検索条件', { exact: true }).fill('SEQ >= 2');
+  await detail.getByLabel('明細の固定検索条件', { exact: true }).fill(detailWhere);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
   await reloadSettled(page);
   await editorInquiry.click();
-  await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue("CODE = 'A'");
-  await expect(detail.getByLabel('明細の固定検索条件', { exact: true })).toHaveValue('SEQ >= 2');
+  await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue(headerWhere);
+  await expect(detail.getByLabel('明細の固定検索条件', { exact: true })).toHaveValue(detailWhere);
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await expect(page).toHaveURL(new RegExp('/projects/' + project.id + '/run$'));
@@ -108,6 +119,90 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
   await expect(header).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+for (const native of [false, true])
+  test(`ordinary ${native ? 'imported' : 'Web'} predicate editing saves diagnostics but blocks all application inspection/apply before staging`, async ({
+    page,
+  }) => {
+    const table = newTable('ROWS', 'Rows');
+    table.fields = [{ ...newField('ID', 'ID'), size: 8, nullable: false }];
+    table.keys = [{ type: 'PK', fields: ['ID'] }];
+    const document = {
+      ...newDocument('runtime', 'Validation', 'Validation'),
+      tables: [table],
+      functions: [newFunction('F', table, 'XF100'), newFunction('E', table, 'XF200')],
+    };
+    document.functions[0]!.name = 'Predicate validation';
+    let definition: ApplicationDefinition = {
+      formatVersion: 2,
+      documents: [document],
+      mappings: [],
+    };
+    if (native) {
+      const xml =
+        '<System Name="Validation"><Table ID="ROWS" Name="Rows"><Field ID="ID" Name="ID" Type="VARCHAR" Size="8" Nullable="F"/><Key Type="PK" Fields="ID"/></Table><Function ID="F" Name="Predicate validation" Type="XF100" PrimaryTable="ROWS"><Column DataSource="ROWS.ID"/></Function><Function ID="E" Name="Edit" Type="XF200" PrimaryTable="ROWS"><Field DataSource="ROWS.ID"/></Function></System>';
+      const { bundle, sources } = importLegacyFiles({
+        name: 'Validation',
+        files: [{ name: 'validation.xeaf', base64: Buffer.from(xml).toString('base64') }],
+      });
+      definition = applicationFromLegacy(
+        bundle,
+        Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+      );
+    }
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Predicate preflight' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: definition.documents[0]!.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/execute/E/records', {
+          data: { definitionRevision: 1, values: { ID: 'A' } },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/editor');
+    await page
+      .locator('.editor-panels .function-browser')
+      .getByRole('button', { name: /Predicate validation/ })
+      .click();
+    await page.getByLabel('固定検索条件', { exact: true }).fill('ID = CURRENT_USER');
+    const issues = page.locator('details.definition-issues').filter({
+      has: page.locator('summary', { hasText: /^定義の確認事項/ }),
+    });
+    await issues.locator('summary').click();
+    await expect(issues.getByRole('listitem').filter({ hasText: 'D15' })).toBeVisible();
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByRole('button', { name: '設計を保存', exact: true })).toBeDisabled();
+    await reloadSettled(page);
+    await page
+      .locator('.editor-panels .function-browser')
+      .getByRole('button', { name: /Predicate validation/ })
+      .click();
+    await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue('ID = CURRENT_USER');
+    await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+    const plan = page.getByRole('dialog', { name: '実行への適用内容', exact: true });
+    await expect(plan).toContainText('D15');
+    await expect(plan).toContainText('DB構造・全値の検査や変更は行っていません');
+    await expect(
+      plan.getByRole('button', { name: 'バックアップして適用', exact: true }),
+    ).toBeDisabled();
+    expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
+    const rows = await (await page.request.get(base + '/execute/F/records')).json();
+    expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['A']);
+    await plan.getByLabel('閉じる', { exact: true }).click();
+    await expect(plan).not.toBeVisible();
+  });
 
 test('a named USER_ATTRIBUTE fixed condition reads the login-script session attribute without treating it as authentication', async ({
   page,

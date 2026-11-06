@@ -194,15 +194,16 @@ test('read scripts see the header, current row and reference alias in documented
   ).toBe('A:before:A計画:after');
 });
 
-test('unsupported fixed conditions fail visibly while summary events run after detail listing', () => {
+test('unsupported fixed conditions block apply without changing active reads while repaired summary events run after detail listing', () => {
   const { store, id, definition } = setup();
   const fn = definition.documents[0]!.functions[1]!;
   fn.details[0]!.attributes.FixedWhere = 'SEQ > (SELECT 1)';
   store.saveApplication(id, 1, definition);
-  store.applyApplication(id, 2, 'PLAN');
+  expect(() => store.applyApplication(id, 2, 'PLAN')).toThrow('固定検索条件');
+  expect(store.application(id).activeRevision).toBe(1);
   expect(() =>
     store.applicationDetail(id, fn.id, 'tasks', { TENANT: '2026', CODE: 'A' }, {}),
-  ).toThrow('固定検索条件');
+  ).not.toThrow();
   fn.details[0]!.attributes.FixedWhere = '';
   fn.scripts.push({
     id: 'summary',

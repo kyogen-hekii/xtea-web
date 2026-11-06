@@ -136,11 +136,17 @@ process.on('exit', () => { if (!silentExit) fail(); });
 Atomics.add(signal, 1, 1);
 const heartbeat = setInterval(() => Atomics.add(signal, 1, 1), workerData.heartbeatMs);
 heartbeat.unref();
-const child = spawn(workerData.execPath, ['--no-warnings', '-e', workerData.source, String(workerData.delay)], {
-  stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+// Windows limits the complete command line to 32,767 UTF-16 units. Keep only
+// a fixed loader in argv; fd 3 carries reviewed program code, while stdin keeps
+// its existing request/watchdog lifeline semantics. No host code file is opened.
+const bootstrap = 'let source="";const input=require("node:fs").createReadStream(null,{fd:3});input.setEncoding("utf8");input.on("data",part=>{source+=part;});input.on("error",()=>process.exit(1));input.on("end",()=>{(0,eval)(source);});';
+const child = spawn(workerData.execPath, ['--no-warnings', '-e', bootstrap, String(workerData.delay)], {
+  stdio: ['pipe', 'pipe', 'pipe', 'pipe'], windowsHide: true
 });
 child.unref();
 child.on('error', () => fail());
+child.stdio[3].on('error', () => fail());
+child.stdio[3].end(workerData.source);
 child.on('exit', () => {
   if (raceReap) {
     // Test-only ordering: failure is already queued, and exit precedes owner handling.
@@ -261,6 +267,7 @@ export class SQLiteHelperExitUnconfirmed extends Error {
 let client: Client | undefined;
 let inFlight = false;
 let readinessDelay = 0;
+let sourcePadding = 0;
 let forcedFallbacks = 0;
 let killOnAckOnce = false;
 let faultOnce:
@@ -499,7 +506,7 @@ function startClient(): Client {
     workerData: {
       port: port2,
       signal: signal.buffer,
-      source: childSource(),
+      source: childSource() + '\n' + ' '.repeat(sourcePadding),
       execPath: process.execPath,
       delay: readinessDelay,
       heartbeatMs: HEARTBEAT_MS,
@@ -745,12 +752,19 @@ export const __sqliteHelperTest = {
     beforeReclaimClaim = undefined;
     afterReclaimVerification = undefined;
     readinessDelay = 0;
+    sourcePadding = 0;
     forcedFallbacks = 0;
     killOnAckOnce = false;
     faultOnce = undefined;
     forceUnconfirmedOnce = false;
     raceOrderObserved = false;
     testAckObserved = false;
+  },
+  padSource: (length: number) => {
+    if (!Number.isSafeInteger(length) || length < 0 || length > 1_000_000)
+      throw new Error('Invalid SQLite helper test source padding.');
+    if (client) dispose(client);
+    sourcePadding = length;
   },
   delayReadiness: (ms: number) => {
     if (client) dispose(client);

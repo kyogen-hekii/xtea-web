@@ -15,6 +15,7 @@ import {
   type MaintenanceAction,
   validateApplication,
   type ApplicationState,
+  type DefinitionIssue,
   type ApplicationDefinition,
   type ModelDocument,
   type Project,
@@ -103,7 +104,7 @@ export function ApplicationStudio({
     planToken: string;
     changes: Change[];
     definitionChanges: { path: string; before: string; after: string }[];
-    blockingIssues: { target: string; message: string }[];
+    blockingIssues: Pick<DefinitionIssue, 'target' | 'message' | 'code'>[];
   }>();
   const [confirmDestructive, setConfirmDestructive] = useState(false);
   const route = api.api.projects[':id'].application;
@@ -841,10 +842,17 @@ export function ApplicationStudio({
       )}
       {plan && (
         <Modal title="実行への適用内容" busy={busy} onClose={() => setPlan(undefined)}>
-          <p>
-            保存版 {plan.revision}{' '}
-            と現在のDB構造・全値に結び付いた差分です。取消ではDBを変更しません。適用前に復旧用バックアップを作成します。除去・変換前の全値は退避表にも保持します。競合時は閉じて差分を再確認してください。
-          </p>
+          {plan.blockingIssues.some((issue) => issue.code === 'sql-predicate') ? (
+            <p>
+              保存版 {plan.revision}{' '}
+              の固定検索条件にエラーがあります。DB構造・全値の検査や変更は行っていません。編集に戻って修正してください。
+            </p>
+          ) : (
+            <p>
+              保存版 {plan.revision}{' '}
+              と現在のDB構造・全値に結び付いた差分です。取消ではDBを変更しません。適用前に復旧用バックアップを作成します。除去・変換前の全値は退避表にも保持します。競合時は閉じて差分を再確認してください。
+            </p>
+          )}
           {plan.definitionChanges.length > 0 && (
             <details>
               <summary>

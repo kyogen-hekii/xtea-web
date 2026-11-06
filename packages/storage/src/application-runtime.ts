@@ -118,7 +118,7 @@ import { closeDatabase, transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
 import { ListReadSnapshot } from './application-list-read-snapshot';
 import { selectEvaluated } from './application-evaluated-query';
-import { compileFixedWhere } from './application-fixed-where';
+import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
@@ -198,7 +198,7 @@ function context(db: DatabaseSync, functionId: string) {
   for (const ref of table.references) {
     const target = active.document.tables.find((item) => item.id === ref.target)!;
     if (target.attributes.DB) referenceTable(db, active.document, target);
-    compileReferencePredicate(db, target, ref);
+    compileReferencePredicate(db, target, ref, active.document);
   }
   if (
     fn.fields
@@ -383,7 +383,14 @@ function rawRecord(
         params: lookupKeys.map((id) => (key[id] == null ? null : boundValue(table, id, key[id]!))),
       }
     : keyCondition(table, key);
-  const fixed = compileFixedWhere(db, table, fn ? functionFixedWhere(fn) : '');
+  const fixed = compileFixedWhere(
+    db,
+    table,
+    fn ? functionFixedWhere(fn) : '',
+    FIXED_WHERE_ALIAS,
+    undefined,
+    document,
+  );
   const statement = db.prepare(
     'SELECT ' +
       runtimeReadProjection(db, document, table) +
@@ -393,6 +400,8 @@ function rawRecord(
       table.attributes.DB
         ? referenceTable(db, document, table)
         : quote(physicalTable(db, document.id, table.id))) +
+      ' AS ' +
+      quote(FIXED_WHERE_ALIAS) +
       ' WHERE (' +
       condition.sql +
       ')' +
@@ -509,7 +518,7 @@ function* referenceSteps(
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
     const referenceFields = referenceScopeFields(db, document, table, reference);
-    const predicate = compileReferencePredicate(db, target, reference);
+    const predicate = compileReferencePredicate(db, target, reference, document);
     const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
@@ -635,6 +644,8 @@ function* referenceSteps(
         runtimeReadProjection(db, document, target, fetched) +
         ' FROM ' +
         referenceTable(db, document, target) +
+        ' AS ' +
+        quote(FIXED_WHERE_ALIAS) +
         ' WHERE ' +
         keys.map((id) => quote(id) + ' = ?').join(' AND ') +
         (predicate.sql ? ' AND ' + predicate.sql : ''),
@@ -2638,7 +2649,7 @@ export async function readHeaderDetailReportBlock(
   if (unsupported !== undefined) fail('PDF明細読取ルールの実行段階は未対応です: ' + unsupported);
   for (const ref of table.references) {
     const target = document.tables.find((t) => t.id === ref.target)!;
-    compileReferencePredicate(db, target, ref);
+    compileReferencePredicate(db, target, ref, document);
   }
   const condition = {
     sql: block.headerFields.map((_, i) => quote(block.keyFields[i]!) + ' = ?').join(' AND '),
@@ -2803,12 +2814,21 @@ function* loadHeaderSteps(
     undefined,
     !(fn.type === 'XF310' && readEvents === 'AR,BU'),
   ];
-  const fixed = compileFixedWhere(db, table, functionFixedWhere(fn));
+  const fixed = compileFixedWhere(
+    db,
+    table,
+    functionFixedWhere(fn),
+    FIXED_WHERE_ALIAS,
+    undefined,
+    document,
+  );
   const statement = db.prepare(
     'SELECT ' +
       runtimeReadProjection(db, document, table) +
       ' FROM ' +
       referenceTable(db, document, table) +
+      ' AS ' +
+      quote(FIXED_WHERE_ALIAS) +
       ' WHERE ' +
       keys.map((field) => quote(field) + ' = ?').join(' AND ') +
       (fixed.sql ? ' AND (' + fixed.sql + ')' : '') +

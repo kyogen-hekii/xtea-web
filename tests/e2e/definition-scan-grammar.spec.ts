@@ -70,7 +70,7 @@ test('E14 SQL replacement and direct confirmation reject malformed/reference/uns
   await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('LABEL function');
   await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue("LABEL = 'Needle'");
   await expect(page.getByRole('button', { name: '設計を保存' })).toBeDisabled();
-  for (const sql of ['LABEL = (', "other.LABEL = 'Needle'", 'ID = ABS(1)', 'ID = :input']) {
+  for (const sql of ['LABEL = (', "other.LABEL = 'Needle'", 'ID = UNSUPPORTED(1)', 'ID = :input']) {
     await select(page, 'Needle', 'FixedWhere');
     await scan(page).getByLabel('走査結果の本文').fill(sql);
     await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue("LABEL = 'Needle'");
@@ -96,6 +96,16 @@ test('E14 SQL replacement and direct confirmation reject malformed/reference/uns
   await scan(page).getByLabel('走査結果の本文').fill(parametric);
   await scan(page).getByRole('button', { name: '本文の編集を確認' }).click();
   await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue(parametric);
+  await select(page, '京都', 'FixedWhere');
+  const subquery =
+    'LABEL IN (SELECT LABEL FROM ROWS chosen WHERE chosen.ID = ROWS.ID AND chosen.ID >= SESSION_ATTRIBUTE:Minimum)';
+  await scan(page).getByLabel('走査結果の本文').fill(subquery);
+  await scan(page).getByRole('button', { name: '本文の編集を確認' }).click();
+  await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue(subquery);
+  await page.getByRole('button', { name: '設計を保存' }).click();
+  await expect(page.getByRole('button', { name: '設計を保存' })).toBeDisabled();
+  await reloadSettled(page);
+  await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue(subquery);
 });
 
 test('RV-01 Web-only direct edits and selected replacement confirm with compatibility notices and save unchanged surrounding content', async ({

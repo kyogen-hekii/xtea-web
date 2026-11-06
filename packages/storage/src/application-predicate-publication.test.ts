@@ -1,0 +1,269 @@
+import { expect, test } from 'vitest';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { newField, type ModelDocument } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportLegacyDocumentXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { quoteIdentifier as quote } from './application-store';
+
+function setup(native: boolean, empty = true) {
+  const root = mkdtempSync(join(tmpdir(), 's30-publication-'));
+  const store = new ProjectStore(root),
+    id = store.create({ name: 'SQL publication' }).id;
+  let definition = headerDetailFixture('PredicateScopes');
+  const source = definition.documents[0]!;
+  source.tables[1]!.references[0]!.enforce = false;
+  if (native) {
+    source.groups = [{ id: 'scope', name: 'Scope' }];
+    source.tables.forEach((table) => {
+      table.group = 'scope';
+    });
+    source.functions.forEach((fn) => {
+      fn.group = 'scope';
+      fn.buttons = [];
+      fn.details.forEach((detail) => {
+        detail.buttons = [];
+      });
+    });
+    const { bundle, sources } = importLegacyFiles({
+      name: 'NativeScopes',
+      files: [
+        {
+          name: 'scopes.xeaf',
+          base64: Buffer.from(exportLegacyDocumentXml(source)).toString('base64'),
+        },
+      ],
+    });
+    definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((item) => [item.document.id, item.tree])),
+    );
+  }
+  const document = definition.documents[0]!;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  if (!empty)
+    store.writeApplicationRecord(id, 'PredicateScopes_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'Preserve every value' },
+    });
+  const snapshot = () => {
+    const db = openDatabase(join(root, id, 'data.sqlite3'));
+    try {
+      const schema = db
+        .prepare(
+          "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+        )
+        .all();
+      const rows = Object.fromEntries(
+        schema
+          .filter((row) => row.type === 'table')
+          .map((row) => {
+            const statement = db.prepare('SELECT * FROM ' + quote(String(row.name)));
+            statement.setReadBigInts(true);
+            return [String(row.name), statement.all()];
+          }),
+      );
+      return { schema, rows, backups: readdirSync(join(root, id, 'backups')).sort() };
+    } finally {
+      db.close();
+    }
+  };
+  return {
+    root,
+    store,
+    id,
+    definition,
+    document,
+    snapshot,
+    close: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+const scopes: [string, (doc: ModelDocument, sql: string) => void][] = [
+  [
+    'function',
+    (doc, sql) => {
+      doc.functions[0]!.attributes.FixedWhere = sql;
+    },
+  ],
+  [
+    'header',
+    (doc, sql) => {
+      doc.functions[5]!.attributes.HeaderFixedWhere = sql;
+    },
+  ],
+  [
+    'native detail',
+    (doc, sql) => {
+      doc.functions[5]!.attributes.DetailFixedWhere = sql;
+    },
+  ],
+  [
+    'detail',
+    (doc, sql) => {
+      doc.functions[1]!.details[0]!.attributes.FixedWhere = sql;
+    },
+  ],
+  [
+    'candidate',
+    (doc, sql) => {
+      doc.functions[5]!.addRowList = {
+        table: doc.tables[1]!.id,
+        columns: [],
+        filters: [],
+        buttons: [],
+        mapping: [],
+        headerMapping: [],
+        fixedWhere: sql,
+        orderBy: '',
+        attributes: {},
+      };
+    },
+  ],
+  [
+    'reference',
+    (doc, sql) => {
+      doc.tables[1]!.references[0]!.attributes.FixedWhere = sql;
+    },
+  ],
+];
+for (const native of [false, true])
+  for (const empty of [false, true])
+    test.each(scopes)(
+      `C2 ${native ? 'imported' : 'authored'} ${empty ? 'empty' : 'seeded'} %s is diagnosed/saved/reloaded, but never staged/applied`,
+      (_name, mutate) => {
+        const f = setup(native, empty);
+        try {
+          f.document.tables[0]!.fields.push(newField('NEW_COLUMN', 'Must not be staged'));
+          f.document.scripts.push({
+            id: 'noRules',
+            name: 'Never during apply',
+            event: 'LoginScript',
+            phase: '',
+            attributes: {},
+            text: "throw Error('publication executed a business rule');",
+          });
+          let revision = 1;
+          for (const sql of ['UNKNOWN_FIELD = 1', '1 = CURRENT_USER']) {
+            mutate(f.document, sql);
+            const saved = f.store.saveApplication(f.id, revision++, f.definition);
+            const problems = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+            expect(problems.length).toBeGreaterThan(0);
+            expect(problems.map((issue) => issue.message).join('\n')).toContain(
+              sql.includes('CURRENT_USER') ? 'D15' : '物理項目',
+            );
+            expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+            const before = f.snapshot();
+            const plan = f.store.planApplication(f.id, f.document.id);
+            expect(plan.blockingIssues.some((issue) => issue.code === 'sql-predicate')).toBe(true);
+            expect(plan.planToken).toBe('');
+            expect(plan.changes).toEqual([]); // No physical introspection/rehearsal behind a failed definition check.
+            expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+              /固定検索条件.*位置/s,
+            );
+            expect(f.store.application(f.id).activeRevision).toBe(1);
+            expect(f.snapshot()).toEqual(before);
+          }
+        } finally {
+          f.close();
+        }
+      },
+    );
+
+test.each([false, true])(
+  'RV-S30-1106B-07 %s definitions with register-named columns still save/reload/apply and read existing rows',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      for (const table of f.document.tables)
+        table.fields.push(
+          ...[
+            'USER',
+            'CURRENT_USER',
+            'SESSION_USER',
+            'CURRENT_ROLE',
+            'SQLID',
+            'CURRENT_SCHEMA',
+          ].map((id) => newField(id, id)),
+        );
+      const table = f.document.tables[0]!;
+      const fn = f.document.functions[0]!;
+      fn.attributes.FixedWhere = `${table.id}.USER IS NULL AND ${table.id}.CURRENT_ROLE IS NULL AND SQLID IS NULL AND CURRENT_SCHEMA IS NULL AND EXISTS (SELECT p.CURRENT_USER FROM ${table.id} p WHERE p.SESSION_USER IS NULL AND p.SQLID IS NULL)`;
+      const saved = f.store.saveApplication(f.id, 1, f.definition);
+      expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+      expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+      expect(
+        f.store
+          .planApplication(f.id, f.document.id)
+          .blockingIssues.filter((issue) => issue.code === 'sql-predicate'),
+      ).toEqual([]);
+      f.store.applyApplication(f.id, 2, f.document.id);
+      expect(f.store.application(f.id).activeRevision).toBe(2);
+      const rows = f.store.applicationList(f.id, fn.id, {}).records;
+      expect(rows.map((row) => row.key)).toEqual([{ TENANT: '2026', CODE: 'A' }]);
+      expect(rows[0]!.values[table.id + '.TITLE']).toBe('Preserve every value');
+      // A retained active definition must pass a no-op apply as well, rather
+      // than being rejected by the new whole-document register check.
+      f.store.applyApplication(f.id, 2, f.document.id);
+      expect(f.store.applicationList(f.id, fn.id, {}).records).toEqual(rows);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test('an invalid predicate retained in an old active revision is never grandfathered during no-op reapply', () => {
+  const f = setup(false);
+  try {
+    f.document.functions[0]!.attributes.FixedWhere = 'CODE = SESSION_USER';
+    const db = openDatabase(join(f.root, f.id, 'data.sqlite3'));
+    try {
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(f.definition),
+      );
+    } finally {
+      db.close();
+    }
+    const before = f.snapshot();
+    expect(
+      f.store
+        .planApplication(f.id, f.document.id)
+        .blockingIssues.map((issue) => issue.message)
+        .join(),
+    ).toContain('D15');
+    expect(() => f.store.applyApplication(f.id, 1, f.document.id)).toThrow('D15');
+    expect(f.snapshot()).toEqual(before);
+  } finally {
+    f.close();
+  }
+});
+
+test('global preflight never resolves dynamic values or applies another inactive runtime document', () => {
+  const f = setup(false);
+  try {
+    f.document.functions[0]!.attributes.FixedWhere = 'CODE = SESSION_ATTRIBUTE:NotInitialized';
+    const inactive = structuredClone(f.document);
+    inactive.id = 'Inactive';
+    inactive.functions[0]!.attributes.FixedWhere = 'CODE = CURRENT_ROLE';
+    f.definition.documents.push(inactive);
+    const saved = f.store.saveApplication(f.id, 1, f.definition);
+    expect(
+      saved.issues.some(
+        (issue) => issue.document === inactive.id && issue.code === 'sql-predicate',
+      ),
+    ).toBe(true);
+    expect(f.store.planApplication(f.id, f.document.id).blockingIssues).toEqual([]);
+    f.store.applyApplication(f.id, 2, f.document.id);
+    expect(f.store.application(f.id).activeRevision).toBe(2);
+    expect(f.store.application(f.id).activeDocument).toBe(f.document.id);
+  } finally {
+    f.close();
+  }
+});

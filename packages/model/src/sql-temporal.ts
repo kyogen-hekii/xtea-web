@@ -75,6 +75,20 @@ export function sqlTimestampTime(value: string, typed: boolean): string {
   return !typed && time === '24:00:00' ? '00:00:00' : time;
 }
 
+/** Sort/equality key for validated, lossless TIMESTAMP carriers. SQLTimestamp
+ * compares encoded date, time and nanoseconds (SQLTimestamp.java:337–350), not
+ * fractional spelling. Never change the stored carrier or normalize hour 24 to
+ * the following date. Locale parsing/calendar coercion belongs to the existing
+ * temporal adapters, not this key. Closure-free for bounded SQL-child reuse. */
+export function sqlTimestampComparisonKey(value: string): string {
+  const parts =
+    /^(\d{4}-\d{2}-\d{2} (?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d|24:00:00))(?:\.(\d{1,9}))?$/.exec(
+      value,
+    );
+  if (!parts) throw new Error('TIMESTAMPの保存形式を確認してください。');
+  return parts[1]! + '.' + (parts[2] ?? '').padEnd(9, '0');
+}
+
 /** Explicit original ISO/USA/European formats only. Localized fallback in
  * SQLDate/SQLTime/SQLTimestamp uses the database territory's DateFormat, which
  * SQLite does not have. Never replace that context with the server's locale. */

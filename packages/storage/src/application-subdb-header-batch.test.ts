@@ -13,7 +13,7 @@ import { transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { subDbPath } from './subdb';
 
-function setup(mode: 'header' | 'detail' | 'both') {
+function setup(mode: 'header' | 'detail' | 'both', correlatedViews = false) {
   const f = promptListFixture('Remote' + mode);
   f.document.editorSystem!.subDBs = [
     { id: 'HEAD', attributes: { ID: 'HEAD' } },
@@ -85,6 +85,39 @@ function setup(mode: 'header' | 'detail' | 'both') {
   remote
     .prepare('INSERT INTO remote_rows VALUES(?,?,?,?,?,?,?)')
     .run('1'.padEnd(8), 'H'.padEnd(8), 'Snapshot row', 'A'.padEnd(8), 'beta', 7, 'hidden');
+  if (correlatedViews) {
+    remote
+      .prepare('INSERT INTO remote_header VALUES(?,?,?)')
+      .run('H2'.padEnd(8), 'Forbidden header', 'hidden');
+    remote
+      .prepare('INSERT INTO remote_rows VALUES(?,?,?,?,?,?,?)')
+      .run('2'.padEnd(8), 'H2'.padEnd(8), 'Forbidden row', 'A'.padEnd(8), 'beta', 7, 'hidden');
+    remote.exec(
+      'ALTER TABLE remote_header RENAME TO base_header; ALTER TABLE remote_rows RENAME TO base_rows; CREATE VIEW remote_header AS SELECT ID,TITLE FROM base_header; CREATE VIEW remote_rows AS SELECT ID,OWNER,TERM,STATE,CHANNEL,REF FROM base_rows',
+    );
+    const headerCondition = `EXISTS (SELECT 1 FROM ${f.rows.id} r WHERE r.OWNER=${f.header.id}.ID AND r.ID='1')`;
+    const rowCondition = `EXISTS (SELECT 1 FROM ${f.header.id} h WHERE h.ID=${f.rows.id}.OWNER AND h.ID='H')`;
+    f.inquiry.attributes.FixedWhere = headerCondition;
+    f.document.functions.find(
+      (fn) => fn.id === f.document.id + '_HeaderEdit',
+    )!.attributes.FixedWhere = headerCondition;
+    f.document.functions.find((fn) => fn.id === f.document.id + '_Edit')!.attributes.FixedWhere =
+      rowCondition;
+    f.rows.references[1]!.attributes = { Optional: 'T', FixedWhere: headerCondition };
+    f.rows.references[1]!.displayFields = ['TITLE'];
+    for (const [table, db, physical] of [
+      [f.header, 'HEAD', 'base_header'],
+      [f.rows, 'ROWS', 'base_rows'],
+    ] as const)
+      f.document.tables.push({
+        ...structuredClone(table),
+        id: table.id + '_Backing',
+        name: table.name + ' backing',
+        references: [],
+        scripts: [],
+        attributes: { DB: db, ModuleID: physical },
+      });
+  }
   remote.close();
   if (mode !== 'detail')
     f.header.attributes = {
@@ -120,6 +153,37 @@ function setup(mode: 'header' | 'detail' | 'both') {
   };
   return { ...f, batch, store, id, mainPath, rowShadow, untouched };
 }
+
+test('RV-S30-1106B-04 correlated outer sub-DB views work through rawRecord, loadHeader, detail and reference reads', async () => {
+  const f = setup('both', true);
+  const row = f.store.applicationRecord(f.id, f.document.id + '_Edit', { ID: '1' });
+  expect(row.values[f.rows.id + '.TERM']).toBe('Snapshot row');
+  expect(row.values['owner.TITLE']).toBe('Snapshot header');
+  expect(() => f.store.applicationRecord(f.id, f.document.id + '_Edit', { ID: '2' })).toThrow(
+    'レコードが見つかりません',
+  );
+  const header = f.store.applicationRecord(f.id, f.document.id + '_HeaderEdit', { ID: 'H' });
+  expect(header.values[f.header.id + '.TITLE']).toBe('Snapshot header');
+  expect(() =>
+    f.store.applicationRecord(f.id, f.document.id + '_HeaderEdit', { ID: 'H2' }),
+  ).toThrow('レコードが見つかりません');
+  const inquiry = f.store.applicationRecord(f.id, f.inquiry.id, { ID: 'H' });
+  expect(inquiry.values[f.header.id + '.TITLE']).toBe('Snapshot header');
+  expect(() => f.store.applicationRecord(f.id, f.inquiry.id, { ID: 'H2' })).toThrow(
+    '見出しレコードが見つかりません',
+  );
+  const detail = f.store.applicationDetail(f.id, f.inquiry.id, 'items', { ID: 'H' }, {});
+  expect(detail.records.map((item) => item.values[f.rows.id + '.TERM'])).toEqual(['Snapshot row']);
+  const state = await f.store.startExecution(
+    f.id,
+    f.inquiry.id,
+    { requestId: randomUUID(), definitionRevision: 2, parameters: { ID: 'H' } },
+    'owner',
+  );
+  expect(state.status, state.error).toBe('waiting');
+  await f.store.cancelExecution(f.id, state.id, 'owner');
+  f.untouched();
+});
 
 for (const mode of ['header', 'detail', 'both'] as const)
   test(

@@ -1,4 +1,13 @@
 import { numberKey } from './application-sql';
+import { javaDoubleString, sqlTimestampComparisonKey } from '@xtea/model';
+import { registerDerbyPredicateFunctions } from './application-derby-compare';
+import {
+  sqlNativeText,
+  sqlNativeCompareText,
+  sqlNativeCompare,
+  sqlNativeLike,
+  bindSqlPredicateFunctions,
+} from './sql-native-functions';
 import {
   parseExactDecimal,
   formatExactDecimal,
@@ -11,6 +20,10 @@ import {
   registerExactDecimalFunctions,
   exactRangeEvaluate,
   registerExactRangeFunctions,
+  divideExactDecimalAtScale,
+  evaluateDerbyNumeric,
+  normalizeDerbyDecimal,
+  registerDerbyNumericFunctions,
 } from './application-decimal';
 
 // Function definitions shared by both child programs. The one-shot body below
@@ -20,10 +33,22 @@ const definitions = `
 const __name = (fn, name) => Object.defineProperty(fn, 'name', { value: name, configurable: true });
 const { DatabaseSync, constants } = require('node:sqlite');
 ${numberKey.toString()}
+${javaDoubleString.toString()}
+${sqlTimestampComparisonKey.toString()}
+const sqlNativeText = ${sqlNativeText.toString()};
+${sqlNativeCompareText.toString()}
+${sqlNativeCompare.toString()}
+${sqlNativeLike.toString()}
+${bindSqlPredicateFunctions.toString()}
+${registerDerbyPredicateFunctions.toString()}
 const MAX_DIGITS = 2048;
 const MAX_SCALE = 256;
 ${parseExactDecimal.toString()}
 ${formatExactDecimal.toString()}
+${divideExactDecimalAtScale.toString()}
+${normalizeDerbyDecimal.toString()}
+${evaluateDerbyNumeric.toString()}
+${registerDerbyNumericFunctions.toString()}
 ${exactDecimalOperation.toString()}
 ${exactDecimalIs.toString()}
 ${exactDecimalScalarExtreme.toString()}
@@ -47,10 +72,13 @@ function operatorRead(input, ready = () => {}) {
       db.prepare('ATTACH DATABASE ? AS "' + item.schema + '"').run(':memory:');
       db.deserialize(Buffer.from(item.snapshot, 'base64'), { dbName: item.schema });
     }
-    db.function('xtea_number_key', { deterministic: true }, (value, scale) =>
+    db.function('xtea_number_key', { deterministic: true, useBigIntArguments: true },  (value, scale) =>
       value === null ? null : numberKey(String(value), Number(scale)));
     db.function('xtea_upper', { deterministic: true }, (value) =>
       value === null ? null : String(value).toUpperCase());
+    bindSqlPredicateFunctions(db);
+    registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey);
+    registerDerbyNumericFunctions(db, undefined, javaDoubleString);
     registerExactDecimalFunctions(db);
     registerExactRangeFunctions(db);
     const schemas = new Set(['main', ...input.attachments.map(item => item.schema)]);
@@ -91,11 +119,16 @@ function operatorRead(input, ready = () => {}) {
 }
 `;
 
+/** Fixed argv loader. Code and data travel through stdin, never through the
+ * OS command line (the generated program can exceed Windows' 32K limit). */
+export const oneShotOperatorBootstrap =
+  'const payload=JSON.parse(require("node:fs").readFileSync(0,"utf8"));new Function("operatorInput",payload.source)(payload.input);';
+
 export const oneShotOperatorSource =
   definitions +
   `
 try {
-  const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+  const input = operatorInput;
   const db = new DatabaseSync(':memory:');
   db.deserialize(Buffer.from(input.snapshot, 'base64'));
   for (const item of input.attachments) {
@@ -103,10 +136,13 @@ try {
     db.prepare('ATTACH DATABASE ? AS "' + item.schema + '"').run(':memory:');
     db.deserialize(Buffer.from(item.snapshot, 'base64'), { dbName: item.schema });
   }
-  db.function('xtea_number_key', { deterministic: true }, (value, scale) =>
+  db.function('xtea_number_key', { deterministic: true, useBigIntArguments: true },  (value, scale) =>
     value === null ? null : numberKey(String(value), Number(scale)));
   db.function('xtea_upper', { deterministic: true }, (value) =>
     value === null ? null : String(value).toUpperCase());
+  bindSqlPredicateFunctions(db);
+  registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey);
+  registerDerbyNumericFunctions(db, undefined, javaDoubleString);
   registerExactDecimalFunctions(db);
   registerExactRangeFunctions(db);
   const schemas = new Set(['main', ...input.attachments.map(item => item.schema)]);

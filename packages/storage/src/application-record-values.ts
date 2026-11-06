@@ -12,6 +12,7 @@ import {
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
+import { FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { referenceTable, runtimeReadProjection } from './application-reference-table';
 import { StorageError } from './errors';
@@ -267,13 +268,15 @@ export function validateReferences(
         );
       }
     }
-    const predicate = compileReferencePredicate(db, target, reference);
+    const predicate = compileReferencePredicate(db, target, reference, document);
     if (
       reference.attributes.Optional !== 'T' &&
       !db
         .prepare(
           'SELECT 1 FROM ' +
             referenceTable(db, document, target) +
+            ' AS ' +
+            quote(FIXED_WHERE_ALIAS) +
             ' WHERE ' +
             targetKeys.map((id) => quote(id) + ' = ?').join(' AND ') +
             (predicate.sql ? ' AND ' + predicate.sql : ''),
@@ -302,8 +305,9 @@ export function validateStoredReferenceGraph(
       // Even an empty/null-key dataset must not hide an unsupported predicate.
       try {
         if (publication) {
-          if (inspectReferencePredicate(db, target, reference).dynamic) contextual.add(reference);
-        } else compileReferencePredicate(db, target, reference);
+          if (inspectReferencePredicate(db, target, reference, document).dynamic)
+            contextual.add(reference);
+        } else compileReferencePredicate(db, target, reference, document);
       } catch (error) {
         fail(
           table.id +
@@ -381,7 +385,7 @@ export function validateStoredReferenceGraph(
           })
         )
           continue;
-        const predicate = compileReferencePredicate(db, target, reference);
+        const predicate = compileReferencePredicate(db, target, reference, document);
         const query = db.prepare(
           'SELECT ' +
             runtimeReadProjection(
@@ -392,6 +396,8 @@ export function validateStoredReferenceGraph(
             ) +
             ' FROM ' +
             referenceTable(db, document, target) +
+            ' AS ' +
+            quote(FIXED_WHERE_ALIAS) +
             ' WHERE ' +
             keys.map((key) => quote(key) + '=?').join(' AND ') +
             (predicate.sql ? ' AND ' + predicate.sql : ''),
@@ -479,7 +485,7 @@ export function guardDelete(
           })
         )
           continue;
-        const predicate = compileReferencePredicate(db, target, ref);
+        const predicate = compileReferencePredicate(db, target, ref, document);
         const params = keyValues.map((value, i) => boundValue(target, keys[i]!, value));
         const select = db.prepare(
           'SELECT ' +
@@ -491,6 +497,8 @@ export function guardDelete(
             ) +
             ' FROM ' +
             referenceTable(db, document, target) +
+            ' AS ' +
+            quote(FIXED_WHERE_ALIAS) +
             ' WHERE ' +
             keys.map((key) => quote(key) + ' = ?').join(' AND ') +
             (predicate.sql ? ' AND ' + predicate.sql : ''),
