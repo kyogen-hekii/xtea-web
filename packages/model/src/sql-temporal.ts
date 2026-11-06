@@ -158,3 +158,35 @@ export function parseSqlTemporal(
     (stamp[5] ?? '')
   );
 }
+
+export type SqlTemporalField = 'YEAR' | 'MONTH' | 'DAY' | 'HOUR' | 'MINUTE' | 'SECOND';
+/** ExtractOperatorNode:84–170, SQLTimestamp:684–785. Read encoded fields,
+ * not JDBC Calendar/string presentation. Character operands implicitly cast
+ * to DATE/TIME; TIMESTAMP SECOND alone exposes DOUBLE including nanos.
+ * Shared with runtime SQL consumers; NULL typing is validated by the caller. */
+export function sqlExtractTemporal(
+  field: SqlTemporalField,
+  value: string | null,
+  source?: SqlTemporalFamily,
+): number | null {
+  const date = ['YEAR', 'MONTH', 'DAY'].includes(field);
+  const type = source ?? (date ? 'DATE' : 'TIME');
+  if ((date && type === 'TIME') || (!date && type === 'DATE'))
+    throw new Error('EXTRACT: 引数の日時型が不正です。');
+  if (value === null) return null;
+  const text = parseSqlTemporal(type, value);
+  if (date)
+    return Number(
+      text.slice(
+        field === 'YEAR' ? 0 : field === 'MONTH' ? 5 : 8,
+        field === 'YEAR' ? 4 : field === 'MONTH' ? 7 : 10,
+      ),
+    );
+  const time = type === 'TIMESTAMP' ? text.slice(11) : text;
+  if (field === 'HOUR') return Number(time.slice(0, 2));
+  if (field === 'MINUTE') return Number(time.slice(3, 5));
+  return (
+    Number(time.slice(6, 8)) +
+    (type === 'TIMESTAMP' ? Number((time.split('.')[1] ?? '').padEnd(9, '0')) / 1e9 : 0)
+  );
+}

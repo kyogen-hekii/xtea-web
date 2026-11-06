@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,10 +6,12 @@ import { newDocument, newField, newTable, parseCreateTable } from '@xtea/model';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { inspectMigration, executeMigration } from './application-migration';
 import { applicationTypeProblem } from './application-physical-values';
-import { transaction } from './sqlite';
+import { transaction, openDatabase } from './sqlite';
+
+const longPercentRun = '%'.repeat(258);
 
 function fixture(expression: string, type = 'VARCHAR', webDefault?: string, path = ':memory:') {
-  const db = new DatabaseSync(path);
+  const db = openDatabase(path);
   db.exec(
     'CREATE TABLE xtea_table_bindings(document TEXT NOT NULL,table_id TEXT NOT NULL,physical TEXT NOT NULL UNIQUE,definition TEXT NOT NULL,PRIMARY KEY(document,table_id)) STRICT',
   );
@@ -55,7 +56,12 @@ function definitionSource(
     const escaped = expression
       .replaceAll('&', '&amp;')
       .replaceAll('"', '&quot;')
-      .replaceAll('<', '&lt;');
+      .replaceAll('<', '&lt;')
+      // XML attribute references retain SQL control units; literal whitespace
+      // would be normalized by the XML parser before Default reaches storage.
+      .replaceAll('\t', '&#9;')
+      .replaceAll('\n', '&#10;')
+      .replaceAll('\r', '&#13;');
     const xml = `<System ID="DEFAULTS" Name="Defaults"><Table ID="ROWS" Name="Rows" Custom="kept"><Field ID="ID" Name="ID" Type="VARCHAR" Size="100" Nullable="F" Order="10"/><Field ID="V" Name="Value" Type="${type}" Size="100" Default="${escaped}" Nullable="T" Order="20"/><Key Type="PK" Fields="ID"/></Table></System>`;
     const { bundle, sources } = importLegacyFiles({
       name: 'Native defaults',
@@ -665,7 +671,7 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ['DATE(LENGTH(CAST(02 AS CHAR(1))))', 'DATE', '1970-01-01'],
     ["DATE(CAST(DATE('0001-01-01') AS VARCHAR(10)))", 'DATE', '0001-01-01'],
     ["DATE(CAST(DATE('1582-10-10') AS VARCHAR(10)))", 'DATE', '1582-10-10'],
-    ["TIME(CAST(TIME('24:00:00') AS VARCHAR(8)))", 'TIME', '24:00:00'],
+    ["TIME(CAST(TIME('24:00:00') AS VARCHAR(8)))", 'TIME', '00:00:00'],
     [
       "DATE(CAST(CASE WHEN TRUE THEN DATE('1582-10-10') ELSE DATE('2028-02-29') END AS CHAR(10)))",
       'DATE',
@@ -674,13 +680,13 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     [
       "TIME(CAST(CASE WHEN TRUE THEN TIME('24:00:00') ELSE TIME('12:30:45') END AS CHAR(8)))",
       'TIME',
-      '24:00:00',
+      '00:00:00',
     ],
     ['DATE(CAST(CAST(NULL AS DATE) AS CHAR(10)))', 'DATE', null],
     ['TIME(CAST(CAST(NULL AS TIME) AS CHAR(8)))', 'TIME', null],
     ["DATE(LENGTH(CAST({d '2028-2-29'} AS VARCHAR(10))))", 'DATE', '1970-01-10'],
     ["DATE(LENGTH(CAST({t '1.02'} AS VARCHAR(8))))", 'DATE', '1970-01-08'],
-    ["TIME(CAST({t '24.00.00'} AS VARCHAR(8)))", 'TIME', '24:00:00'],
+    ["TIME(CAST({t '24.00.00'} AS VARCHAR(8)))", 'TIME', '00:00:00'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(99999 AS DECIMAL(2,0)) END)', 'DATE', '1970-01-02'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(1/0 AS INTEGER) END)', 'DATE', '1970-01-02'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(DATE(1/0)) END)', 'DATE', '1970-01-02'],
@@ -748,8 +754,7 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ["TIMESTAMP('10.10.1582',TIME('24:00:00'))", 'TIMESTAMP', '1582-10-20 24:00:00'],
     ['DATE(4.0/3)', 'DATE', '1970-01-01'],
     ['DATE((4.0/3)*3)', 'DATE', '1970-01-03'],
-    ['DATE((0.1/3)*1000)', 'DATE', '1970-02-02'],
-    [`DATE(((((0.+0.)+4.0)/3)*1${'0'.repeat(29)}-1${'3'.repeat(28)}0)+1)`, 'DATE', '1970-01-04'],
+    ['DATE(CAST(0.1/3 AS DECIMAL(10,5))*1000)', 'DATE', '1970-02-02'],
     ['DATE(((-4.0/3)*3)+5)', 'DATE', '1970-01-01'],
     ['DATE((CAST(4 AS DECIMAL(31,0))/3)*6)', 'DATE', '1970-01-06'],
     ['DATE(CAST(4.0/3 AS DECIMAL(31,29))*3)', 'DATE', '1970-01-03'],
@@ -758,6 +763,42 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ['DATE(MOD(8,3))', 'DATE', '1970-01-02'],
     ['DATE(COALESCE(NULL,2))', 'DATE', '1970-01-02'],
     ['DATE(VALUE(NULL,2))', 'DATE', '1970-01-02'],
+    [
+      "DATE(NULLIF(CAST('2028-02-29' AS VARCHAR(10)),CAST('2028-02-29' AS CHAR(12))))",
+      'DATE',
+      null,
+    ],
+    [
+      "DATE(NULLIF(CAST('2028-02-29' AS CHAR(12)),CAST('2028-02-29' AS VARCHAR(10))))",
+      'DATE',
+      null,
+    ],
+    [
+      "DATE(NULLIF(CAST('2028-02-29' AS VARCHAR(10)),CAST('2030-03-01' AS CHAR(12))))",
+      'DATE',
+      '2028-02-29',
+    ],
+    [
+      "DATE(NULLIF(CAST('2028-02-29' AS VARCHAR(10)),CAST(NULL AS CHAR(12))))",
+      'DATE',
+      '2028-02-29',
+    ],
+    [
+      'DATE(COALESCE(CAST(2 AS DECIMAL(31,1)),CAST(1000000000000000000000000000000 AS DECIMAL(31,0))))',
+      'DATE',
+      '1970-01-02',
+    ],
+    ["DATE(CASE WHEN 'a' BETWEEN 'a\t' AND 'z' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["DATE(CASE WHEN 'a'>'a\t' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["DATE(CASE WHEN 'a\t'<'a' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["DATE(CASE WHEN CHAR(DOUBLE(0)*-1) LIKE '0.0%' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ['DATE(LENGTH(TRIM(CHAR(DOUBLE(0)*-1))))', 'DATE', '1970-01-03'],
+    ["DATE(LENGTH(TRIM(CHAR(DOUBLE('-0.0')))))", 'DATE', '1970-01-03'],
+    [
+      'DATE(CASE WHEN TRUE THEN 2 ELSE (9999999999999999999999999999999+1)-9999999999999999999999999999999 END)',
+      'DATE',
+      '1970-01-02',
+    ],
     ['DATE(NULLIF(2,2))', 'DATE', null],
     ['DATE(NULLIF(2,3))', 'DATE', '1970-01-02'],
     ['DATE(CASE WHEN TRUE THEN 1 ELSE 2 END)', 'DATE', '1970-01-01'],
@@ -768,6 +809,114 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ['DATE(CASE WHEN (1+1=2) AND NOT (NULL IS NOT NULL) THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE 1/0 END)', 'DATE', '1970-01-02'],
     ['DATE(CASE WHEN TRUE THEN CAST(NULL AS INTEGER) ELSE 1 END)', 'DATE', null],
+    ['DATE(CASE WHEN 2 IN (1,2,CAST(NULL AS INTEGER)) THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    [
+      'DATE(CASE WHEN 2 NOT IN (1,3,CAST(NULL AS INTEGER)) THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-03',
+    ],
+    ['DATE(CASE WHEN 2 BETWEEN 1 AND 2 THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN 2 NOT BETWEEN 3 AND 4 THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE 2 WHEN 1,2 THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE 2 WHEN IN (1,2) THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE 2 WHEN BETWEEN 1 AND 3 THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN FALSE AND 1/0=0 THEN 2 ELSE 3 END)', 'DATE', '1970-01-03'],
+    ['DATE(CASE WHEN TRUE OR 1/0=0 THEN 2 ELSE 3 END)', 'DATE', '1970-01-02'],
+    ["DATE({fn CONCAT('2028-','02-29')})", 'DATE', '2028-02-29'],
+    ["DATE(LENGTH({fn CONCAT(SUBSTR('🙂',1,1),SUBSTR('🙂',2,1))}))", 'DATE', '1970-01-02'],
+    ["DATE({fn CONCAT(CAST(NULL AS VARCHAR(10)),'x')})", 'DATE', null],
+    ['DATE(SYSFUN.LN(1)+2)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.LOG(10)+1)', 'DATE', '1970-01-03'],
+    ['DATE({fn LOG(10)}+1)', 'DATE', '1970-01-03'],
+    ['DATE(SYSFUN.LN(NULL))', 'DATE', null],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.LOG(-1) END)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.EXP(1))', 'DATE', '1970-01-02'],
+    ['DATE({fn EXP(1)})', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.EXP(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.EXP(-1000)+2)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.EXP(1000) END)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.RAND(0)*10+1)', 'DATE', '1970-01-08'],
+    ['DATE({fn RAND(1)}*10+1)', 'DATE', '1970-01-08'],
+    ['DATE(SYSFUN.RAND(NULL))', 'DATE', null],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.RAND(1/0) END)', 'DATE', '1970-01-02'],
+    [
+      'DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.RAND(SYSFUN.DEGREES(1e308)) END)',
+      'DATE',
+      '1970-01-02',
+    ],
+    ['DATE(SYSFUN.PI())', 'DATE', '1970-01-03'],
+    ['DATE({fn PI()})', 'DATE', '1970-01-03'],
+    ['DATE(SYSFUN.CEIL(1.1))', 'DATE', '1970-01-02'],
+    ['DATE({fn CEILING(1.1)})', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.FLOOR(2.9))', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.SIGN(-2)+3)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.SIGN(CAST(NULL AS DOUBLE)))', 'DATE', null],
+    ['DATE(SYSFUN.DEGREES(SYSFUN.PI()))', 'DATE', '1970-06-29'],
+    ['DATE({fn RADIANS(180)})', 'DATE', '1970-01-03'],
+    ['DATE(LENGTH(CHAR(SYSFUN.SIGN(2))))', 'DATE', '1970-01-11'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.DEGREES(1e308) END)', 'DATE', '1970-01-02'],
+    [`DATE(CASE WHEN 'a' LIKE '${longPercentRun}' THEN 2 ELSE 3 END)`, 'DATE', '1970-01-02'],
+    [`DATE(CASE WHEN '🙂' LIKE '${longPercentRun}__' THEN 2 ELSE 3 END)`, 'DATE', '1970-01-02'],
+    [
+      `DATE(CASE WHEN 'a%' LIKE '${longPercentRun}_!%' ESCAPE '!' THEN 2 ELSE 3 END)`,
+      'DATE',
+      '1970-01-02',
+    ],
+    [
+      `DATE(CASE WHEN CAST(NULL AS VARCHAR(1)) LIKE '${longPercentRun}' THEN 2 ELSE 3 END)`,
+      'DATE',
+      '1970-01-03',
+    ],
+    [`DATE(CASE WHEN 'a' LIKE '${longPercentRun}___' THEN 2 ELSE 3 END)`, 'DATE', '1970-01-03'],
+    ["DATE(CASE WHEN '🙂' LIKE '__' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["DATE(CASE WHEN '🙂' NOT LIKE '_' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["DATE(CASE 'a_b' WHEN LIKE 'a#_b' ESCAPE '#' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["DATE(CASE WHEN 'abc' LIKE 'b#q' ESCAPE '#' THEN 2 ELSE 3 END)", 'DATE', '1970-01-03'],
+    ["DATE(CASE WHEN 'abc' LIKE '%z#q' ESCAPE '#' THEN 2 ELSE 3 END)", 'DATE', '1970-01-03'],
+    ["DATE(CASE WHEN '' LIKE '%' ESCAPE '%' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["DATE(LENGTH(CAST('abc' AS CLOB)))", 'DATE', '1970-01-03'],
+    ["DATE(LENGTH(CAST('abc' AS CLOB(2))))", 'DATE', '1970-01-02'],
+    ["DATE(CAST(CAST('2028-02-29' AS CLOB) AS VARCHAR(10)))", 'DATE', '2028-02-29'],
+    ["DATE(LENGTH(TRIM(CAST(' abc ' AS CLOB))))", 'DATE', '1970-01-03'],
+    ["DATE(LENGTH(SUBSTR(CAST('🙂abc' AS CLOB),3,3)))", 'DATE', '1970-01-03'],
+    ["DATE(LENGTH(COALESCE(CAST(NULL AS CLOB),CAST('abc' AS CLOB))))", 'DATE', '1970-01-03'],
+    ["DATE(CASE WHEN CAST('abc' AS CLOB) LIKE 'a%' THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ['DATE(LENGTH(CAST(TRUE AS CLOB(6))))', 'DATE', '1970-01-04'],
+    ["DATE(CASE WHEN FALSE THEN DATE('2028-02-29') ELSE '2030-03-01' END)", 'DATE', '2030-03-01'],
+    ["TIME(CASE WHEN FALSE THEN TIME('24:00:00') ELSE '01:02:03' END)", 'TIME', '01:02:03'],
+    [
+      "TIMESTAMP(CASE WHEN FALSE THEN TIMESTAMP('2028-02-29 01:02:03') ELSE '2030-03-01 02:03:04' END)",
+      'TIMESTAMP',
+      '2030-03-01 02:03:04',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN FALSE THEN FALSE ELSE ' true ' END) THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+    ],
+    ["DATE(CASE WHEN CAST('UNKNOWN' AS BOOLEAN) IS NULL THEN 2 ELSE 3 END)", 'DATE', '1970-01-02'],
+    ["TIME(CAST('24:'||'00:00' AS TIME))", 'TIME', '00:00:00'],
+    ["DATE(CAST('1582-'||'10-10' AS DATE))", 'DATE', '1582-10-20'],
+    ["TIME({fn CONCAT('24:','00:00')})", 'TIME', '00:00:00'],
+    ["DATE(INTEGER('2.9'))", 'DATE', '1970-01-02'],
+    ['DATE(INT(2))', 'DATE', '1970-01-02'],
+    ['DATE(SMALLINT(2))', 'DATE', '1970-01-02'],
+    ['DATE(BIGINT(2))', 'DATE', '1970-01-02'],
+    ["DATE(DOUBLE('2.9'))", 'DATE', '1970-01-02'],
+    ['DATE(LENGTH(CHAR(2)))', 'DATE', '1970-01-11'],
+    ['DATE(LENGTH(CHAR(SMALLINT(2))))', 'DATE', '1970-01-06'],
+    ['DATE(LENGTH(CHAR(BIGINT(2))))', 'DATE', '1970-01-20'],
+    ['DATE(LENGTH(CHAR(DOUBLE(2))))', 'DATE', '1970-01-16'],
+    ['DATE({fn LENGTH(CHAR(2))})', 'DATE', '1970-01-01'],
+    ["DATE(LENGTH(VARCHAR('🙂')))", 'DATE', '1970-01-02'],
+    ["DATE(YEAR(DATE('1970-01-01'))-1968)", 'DATE', '1970-01-02'],
+    ["DATE(MONTH('2028-02-29'))", 'DATE', '1970-01-02'],
+    ["DATE(DAY(DATE('1582-10-10')))", 'DATE', '1970-01-10'],
+    ["DATE(HOUR(TIME('24:00:00')))", 'DATE', '1970-01-24'],
+    ["DATE(MINUTE(TIME('01:02:03')))", 'DATE', '1970-01-02'],
+    ["DATE(SECOND(TIMESTAMP('2028-02-29 24:00:00.5'))*4)", 'DATE', '1970-01-02'],
+    ['DATE(YEAR(CAST(NULL AS DATE)))', 'DATE', null],
+    ['DATE(SECOND(CAST(NULL AS TIMESTAMP)))', 'DATE', null],
     ['DATE(1+2)', 'DATE', '1970-01-03'],
     ['DATE(1+2*3)', 'DATE', '1970-01-07'],
     ['DATE((1+2)*3)', 'DATE', '1970-01-09'],
@@ -830,7 +979,7 @@ for (const imported of ['authored', 'sql', 'native'] as const)
           ADDED: expected,
         });
         db.close();
-        db = new DatabaseSync(path);
+        db = openDatabase(path);
         db.exec('INSERT INTO ' + q + "(ID) VALUES('after')");
         expect(
           db.prepare('SELECT V,ADDED,typeof(V) AS storage FROM ' + q + ' ORDER BY ID').all(),
@@ -874,6 +1023,220 @@ for (const imported of ['authored', 'sql', 'native'] as const)
       '1500-12-30',
       '2030-03-01',
     ],
+    [
+      'DATE(CASE YEAR(CURRENT_DATE) WHEN 2027,2028 THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE(CASE WHEN YEAR(CURRENT_DATE) IN (2027,2028) THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE(CASE WHEN YEAR(CURRENT_DATE) BETWEEN 2027 AND 2029 THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE(CASE YEAR(CURRENT_DATE) WHEN NOT IN (2029,2030) THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    ['DATE(SECOND(CURRENT_TIMESTAMP)/2e0)', 'DATE', '1970-01-29', '1970-01-01'],
+    ['DATE(MINUTE(CURRENT_TIME)+1)', 'DATE', '1970-03-01', '1970-01-03'],
+    ["DATE({fn CONCAT(VARCHAR(CURRENT_DATE),'')})", 'DATE', '2028-02-29', '2030-03-01'],
+    [
+      "DATE(LENGTH({fn CONCAT(SUBSTR(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '🙂x' ELSE '😀' END,1,1),SUBSTR(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '🙂x' ELSE '😀' END,2))}))",
+      'DATE',
+      '1970-01-03',
+      '1970-01-02',
+    ],
+    ['DATE(SYSFUN.CEIL(YEAR(CURRENT_DATE)-2026.5))', 'DATE', '1970-01-02', '1970-01-04'],
+    ['DATE(SYSFUN.FLOOR(YEAR(CURRENT_DATE)-2026.5)+1)', 'DATE', '1970-01-02', '1970-01-04'],
+    ['DATE(SYSFUN.SIGN(YEAR(CURRENT_DATE)-2029)+3)', 'DATE', '1970-01-02', '1970-01-04'],
+    ['DATE({fn CEILING(YEAR(CURRENT_DATE)-2026.5)})', 'DATE', '1970-01-02', '1970-01-04'],
+    [
+      `DATE(CASE WHEN VARCHAR(CURRENT_DATE) LIKE '${longPercentRun}' THEN 2 ELSE 3 END)`,
+      'DATE',
+      '1970-01-02',
+      '1970-01-02',
+    ],
+    [
+      `DATE(CASE WHEN VARCHAR(CURRENT_DATE) LIKE '${longPercentRun}02-29' THEN 2 ELSE 3 END)`,
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      `DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'a%' ELSE 'ab' END) LIKE '${longPercentRun}_!%' ESCAPE '!' THEN 2 ELSE 3 END)`,
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      `DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST(NULL AS VARCHAR(10)) ELSE 'a' END) LIKE '${longPercentRun}' THEN 2 ELSE 3 END)`,
+      'DATE',
+      '1970-01-03',
+      '1970-01-02',
+    ],
+    [
+      `DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '🙂' ELSE 'abc' END) LIKE '${longPercentRun}___' THEN 2 ELSE 3 END)`,
+      'DATE',
+      '1970-01-03',
+      '1970-01-02',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '🙂' ELSE 'x' END) LIKE '__' THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'a_b' ELSE 'axb' END) LIKE 'a#_b' ESCAPE '#' THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'a#q' ELSE 'abc' END) LIKE (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'a##q' ELSE 'b#q' END) ESCAPE '#' THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE(CAST(CAST(VARCHAR(CURRENT_DATE) AS CLOB) AS VARCHAR(10)))',
+      'DATE',
+      '2028-02-29',
+      '2030-03-01',
+    ],
+    [
+      "DATE(LENGTH(SUBSTR(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '🙂ab' ELSE '🙂a' END AS CLOB(1K)),3)))",
+      'DATE',
+      '1970-01-02',
+      '1970-01-01',
+    ],
+    [
+      "DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN DATE('2028-02-29') ELSE '2030-03-01' END)",
+      'DATE',
+      '2028-02-29',
+      '2030-03-01',
+    ],
+    [
+      "TIME(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN TIME('24:00:00') ELSE '01:02:03' END)",
+      'TIME',
+      '24:00:00',
+      '01:02:03',
+    ],
+    [
+      "TIMESTAMP(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN TIMESTAMP('2028-02-29 01:02:03') ELSE '2030-03-01 02:03:04' END)",
+      'TIMESTAMP',
+      '2028-02-29 01:02:03',
+      '2030-03-01 02:03:04',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN TRUE ELSE 'false' END) THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "DATE(CASE WHEN CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'unknown' ELSE 'true' END AS BOOLEAN) IS NULL THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "TIME(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '24:00:00' ELSE '01:02:03' END)",
+      'TIME',
+      '00:00:00',
+      '01:02:03',
+    ],
+    [
+      "DATE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '1582-10-10' ELSE '1582-10-14' END AS DATE))",
+      'DATE',
+      '1582-10-20',
+      '1582-10-24',
+    ],
+    [
+      'DATE(SYSFUN.RAND(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE -1 END)*10+1)',
+      'DATE',
+      '1970-01-08',
+      '1970-01-03',
+    ],
+    ['DATE(YEAR(CURRENT_DATE)-2026)', 'DATE', '1970-01-02', '1970-01-04'],
+    ['DATE(DAY({fn CURDATE()}))', 'DATE', '1970-01-29', '1970-01-01'],
+    ['DATE(HOUR({fn CURTIME()}))', 'DATE', '1970-01-23', '1970-01-01'],
+    [
+      "DATE(INTEGER(VARCHAR(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '2' ELSE '3' END)))",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE((CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1000000000000000000000000000001 ELSE 1000000000000000000000000000003 END)/2-499999999999999999999999999999+0.5)',
+      'DATE',
+      '1970-01-01',
+      '1970-01-02',
+    ],
+    [
+      'DATE(CASE WHEN CAST(YEAR(CURRENT_DATE) AS DECIMAL(31,0))+1000000000000000000000000000000=1000000000000000000000000002028 THEN 1 ELSE 2 END)',
+      'DATE',
+      '1970-01-01',
+      '1970-01-02',
+    ],
+    [
+      "DATE(LENGTH(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST('🙂x' AS VARCHAR(3)) ELSE CAST('🙂' AS VARCHAR(2)) END))",
+      'DATE',
+      '1970-01-03',
+      '1970-01-02',
+    ],
+    [
+      "DATE(LOCATE('x',CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST('🙂x' AS VARCHAR(3)) ELSE CAST('🙂yx' AS VARCHAR(4)) END))",
+      'DATE',
+      '1970-01-03',
+      '1970-01-04',
+    ],
+    [
+      "DATE(LENGTH(SUBSTR(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST('🙂x' AS VARCHAR(3)) ELSE CAST('🙂yx' AS VARCHAR(4)) END,3)))",
+      'DATE',
+      '1970-01-01',
+      '1970-01-02',
+    ],
+    [
+      "DATE(CASE WHEN SUBSTR(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '🙂' ELSE '😀' END,1,1)||SUBSTR(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '🙂' ELSE '😀' END,2,1)='🙂' THEN 1 ELSE 2 END)",
+      'DATE',
+      '1970-01-01',
+      '1970-01-02',
+    ],
+    [
+      "DATE(TRIM(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'x' ELSE 'y' END FROM CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'x2028-02-29x' ELSE 'y2030-03-01y' END))",
+      'DATE',
+      '2028-02-29',
+      '2030-03-01',
+    ],
+    [
+      "DATE(CASE WHEN LENGTH(CAST(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN TRUE ELSE FALSE END AS VARCHAR(5)))=4 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
+      'DATE',
+      '2028-02-29',
+      '2001-01-01',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN 0.1 ELSE 0.2 END)=0.1 THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(CAST('🙂'||CAST(CURRENT_DATE AS VARCHAR(10)) AS VARCHAR(30))))",
+      'DATE',
+      '1970-01-12',
+      '1970-01-12',
+    ],
     ['DATE(CAST(CURRENT_DATE AS VARCHAR(10)))', 'DATE', '2028-02-29', '2030-03-01'],
     ['TIME(CAST(CURRENT_TIME AS VARCHAR(8)))', 'TIME', '23:59:58', '01:02:03'],
     ['TIME(CAST(CURRENT_TIME AS CHAR(8)))', 'TIME', '23:59:58', '01:02:03'],
@@ -883,6 +1246,68 @@ for (const imported of ['authored', 'sql', 'native'] as const)
       '2028-02-29',
       '2001-01-01',
     ],
+    [
+      'DATE(NULLIF(CAST(CURRENT_DATE AS VARCHAR(10)),CAST(CURRENT_DATE AS CHAR(12))))',
+      'DATE',
+      null,
+      null,
+    ],
+    [
+      'DATE(NULLIF(CAST(CURRENT_DATE AS CHAR(12)),CAST(CURRENT_DATE AS VARCHAR(10))))',
+      'DATE',
+      null,
+      null,
+    ],
+    [
+      "DATE(NULLIF(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST(CURRENT_DATE AS VARCHAR(10)) ELSE CAST('2001-01-01' AS VARCHAR(10)) END, CAST(CURRENT_DATE AS CHAR(12))))",
+      'DATE',
+      null,
+      '2001-01-01',
+    ],
+    [
+      'DATE(COALESCE(CAST(YEAR(CURRENT_DATE)-YEAR(CURRENT_DATE)+2 AS DECIMAL(31,1)),CAST(1000000000000000000000000000000 AS DECIMAL(31,0))))',
+      'DATE',
+      '1970-01-02',
+      '1970-01-02',
+    ],
+    [
+      'DATE(COALESCE(CAST(YEAR(CURRENT_DATE)-2026 AS DECIMAL(31,1)),CAST(1000000000000000000000000000000 AS DECIMAL(31,0))))',
+      'DATE',
+      '1970-01-02',
+      '1970-01-04',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'a' ELSE 'A' END) BETWEEN 'a\t' AND 'z' THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'a' ELSE 'A' END)>'a\t' THEN 2 ELSE 3 END)",
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE(LENGTH(TRIM(CHAR(DOUBLE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 1 END)*-1))))',
+      'DATE',
+      '1970-01-03',
+      '1970-01-04',
+    ],
+    [
+      'DATE(SYSFUN.LN(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 10 END)+2)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-04',
+    ],
+    [
+      'DATE({fn LOG(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 10 END)}+2)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-04',
+    ],
+    ['DATE(SYSFUN.EXP(YEAR(CURRENT_DATE)-2028))', 'DATE', '1970-01-01', '1970-01-07'],
+    ['DATE({fn EXP(YEAR(CURRENT_DATE)-2028)})', 'DATE', '1970-01-01', '1970-01-07'],
     ['DATE(COALESCE(CAST(NULL AS DATE),CURRENT_DATE))', 'DATE', '2028-02-29', '2030-03-01'],
     [
       "TIMESTAMP(CAST(CURRENT_DATE AS VARCHAR(10)) || ' 24:00:00')",
@@ -995,14 +1420,14 @@ for (const imported of ['authored', 'sql', 'native'] as const)
         expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(before);
         expect(f.inspect()[0]!.destructive).toBe(false);
         db.close();
-        db = new DatabaseSync(path);
+        db = openDatabase(path);
         clock('2030-03-01', '01:02:03');
         db.exec('INSERT INTO ' + q + "(ID) VALUES('new')");
         expect(
           db.prepare('SELECT V,typeof(V) AS storage FROM ' + q + ' ORDER BY ID').all(),
         ).toEqual([
-          { V: after, storage: 'text' },
-          { V: before, storage: 'text' },
+          { V: after, storage: after === null ? 'null' : 'text' },
+          { V: before, storage: before === null ? 'null' : 'text' },
         ]);
         expect(inspectMigration(db, f.document, () => '')[0]!.destructive).toBe(false);
       } finally {
@@ -1108,6 +1533,45 @@ for (const imported of ['authored', 'sql', 'native'] as const)
 
 for (const imported of ['authored', 'sql', 'native'] as const)
   test.each([
+    [
+      "DATE(CASE WHEN TRUE THEN 2 ELSE CASE WHEN 'abc' LIKE '%' ESCAPE 'xy' THEN 3 ELSE 4 END END)",
+      'LIKE ESCAPE',
+    ],
+    [
+      "DATE(CASE WHEN CAST(NULL AS VARCHAR(10)) LIKE '%' ESCAPE CAST(NULL AS VARCHAR(1)) THEN 2 ELSE 3 END)",
+      'LIKE ESCAPE',
+    ],
+    ["DATE(CASE WHEN 'azx' LIKE '%z#q' ESCAPE '#' THEN 2 ELSE 3 END)", 'ESCAPEシーケンス'],
+    ["DATE(CAST('2028-02-29' AS CLOB))", 'CLOB'],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(CAST('1' AS CLOB) AS INTEGER)) END)", 'CLOB'],
+    ["DATE(CASE WHEN CAST('x' AS CLOB)='x' THEN 2 ELSE 3 END)", 'CLOBの比較'],
+    ["DATE(YEAR(CAST('2028-02-29' AS CLOB)))", 'CLOB'],
+    ['DATE(SYSFUN.DEGREES(1e308))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.SIGN(1' + '0'.repeat(400) + ') END)', 'DOUBLE CAST'],
+    ["DATE(CASE WHEN TRUE THEN DATE('2028-02-29') ELSE '2028-02-30' END)", '日時定数'],
+    ["DATE(CASE WHEN (CASE WHEN TRUE THEN TRUE ELSE 'bad' END) THEN 2 ELSE 3 END)", 'BOOLEAN CAST'],
+    ["DATE(LENGTH(CASE WHEN TRUE THEN CAST('abc' AS CLOB) ELSE 'abc' END))", 'CLOBと別Java系列'],
+    [
+      "DATE(CASE WHEN TRUE THEN DATE('2028-02-29') ELSE TIMESTAMP('2028-02-29 01:02:03') END)",
+      '型が互換',
+    ],
+    [
+      "DATE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN '2028-02-29 01:02:03' ELSE '2030-03-01 02:03:04' END AS TIMESTAMP))",
+      'JDBC Calendar/profile',
+    ],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.RAND(2147483648) END)', '整数CAST'],
+    ['DATE(CASE SYSFUN.RAND(0) WHEN 0 THEN 2 ELSE 3 END)', 'NON_DETERMINISTIC_ILLEGAL'],
+    ['DATE((0.1/3)*1000)', 'DECIMAL CAST'],
+    [`DATE(((((0.+0.)+4.0)/3)*1${'0'.repeat(29)}-1${'3'.repeat(28)}0)+1)`, 'DECIMAL CAST'],
+    ['DATE((9999999999999999999999999999999+1)-9999999999999999999999999999999)', 'DECIMAL CAST'],
+    ['DATE((9999999999999999999999999999999*2)/2-9999999999999999999999999999998)', 'DECIMAL CAST'],
+    [
+      'DATE(COALESCE(CAST(NULL AS DECIMAL(31,1)),CAST(1000000000000000000000000000000 AS DECIMAL(31,0))))',
+      'DECIMAL CAST',
+    ],
+    ['DATE(SYSFUN.LOG(0))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(SYSFUN.LN(-1))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(SYSFUN.EXP(1000))', 'SYSFUNのDOUBLE結果'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(32768 AS SMALLINT) END)', '整数CAST'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(-32769 AS SMALLINT) END)', '整数CAST'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(2147483648 AS INTEGER) END)', '整数CAST'],
@@ -1128,20 +1592,14 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ],
     [
       "DATE(CASE WHEN LENGTH(CAST(CURRENT_DATE AS VARCHAR(7)))=7 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
-      '固定長日時',
+      '文字CAST',
     ],
     [
       "DATE(CASE WHEN LENGTH(CAST(CURRENT_TIME AS CHAR(7)))=7 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
-      '固定長日時',
+      '文字CAST',
     ],
-    [
-      "DATE(CASE WHEN LENGTH(CAST(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN TRUE ELSE FALSE END AS VARCHAR(5)))=4 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
-      'native getString',
-    ],
-    [
-      "DATE(CAST(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN 2 ELSE 3 END AS CHAR(1)))",
-      'native getString',
-    ],
+
+    ["DATE(CAST(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN 2 ELSE 3 END AS CHAR(1)))", 'D15'],
     ["DATE(LENGTH(CAST(TIMESTAMP('2028-02-29 12:30:45') AS VARCHAR(29))))", 'JDBC getString'],
     ["DATE(LENGTH(CAST(TIMESTAMP('2028-02-29 24:00:00.120') AS CHAR(29))))", 'JDBC toString'],
     [
@@ -1171,11 +1629,11 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ["DATE(TRIM('xy' FROM CAST(NULL AS VARCHAR(5))))", 'TRIM文字'],
     [
       "DATE(CASE WHEN SUBSTR(CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN CAST(NULL AS VARCHAR(10)) ELSE CAST(CURRENT_DATE AS VARCHAR(10)) END,0) IS NULL THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
-      '動的NULL',
+      'SUBSTRの位置',
     ],
     [
       "DATE(CASE WHEN LOCATE('x',CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN CAST(NULL AS VARCHAR(10)) ELSE CAST(CURRENT_DATE AS VARCHAR(10)) END,0) IS NULL THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
-      '動的NULL',
+      '文字の開始位置',
     ],
   ])(
     `RV03–06 ${imported} atomic refusal keeps original metadata and all seeded state: %s`,
@@ -1187,14 +1645,22 @@ for (const imported of ['authored', 'sql', 'native'] as const)
           f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
         );
         f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
-        definitionSource(f, expression, 'DATE', imported);
-        const metadata = structuredClone(f.document);
         const snapshot = () => ({
           schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
           bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
           rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
         });
         const before = snapshot();
+        const originalMetadata = structuredClone(f.document);
+        if (imported === 'sql' && reason === 'NON_DETERMINISTIC_ILLEGAL') {
+          // SQLTools rejects the illegal selector before producing a definition.
+          expect(() => definitionSource(f, expression, 'DATE', imported)).toThrow(reason);
+          expect(f.document).toEqual(originalMetadata);
+          expect(snapshot()).toEqual(before);
+          return;
+        }
+        definitionSource(f, expression, 'DATE', imported);
+        const metadata = structuredClone(f.document);
         expect(
           f
             .inspect()
@@ -1216,6 +1682,8 @@ test.each([
   ['DATE(2147483647+1)', 'DATE'],
   ['DATE(9223372036854775807+1)', 'DATE'],
   ['DATE(ABS(-2147483648))', 'DATE'],
+  ['DATE(CASE WHEN 1 IN (1,1/0) THEN 2 ELSE 3 END)', 'DATE'],
+  ['DATE(CASE WHEN 1 IN (1,CAST(32768 AS SMALLINT)) THEN 2 ELSE 3 END)', 'DATE'],
   ['DATE(1/0)', 'DATE'],
   ['DATE(1.0/3)', 'DATE'],
   ['DATE(1000000000000000000000000000001/0)', 'DATE'],
@@ -1232,11 +1700,7 @@ test.each([
   ['DATE(CASE WHEN TRUE THEN NULL ELSE NULL END)', 'DATE'],
   ['DATE(COALESCE(2,1/0))', 'DATE'],
   ['DATE(SQRT(-1))', 'DATE'],
-  [
-    "DATE(CASE WHEN (CASE WHEN CURRENT_DATE=DATE('2028-02-29') THEN 0.1 ELSE 0.2 END)=0.1 THEN 2 ELSE 3 END)",
-    'DATE',
-  ],
-  ["DATE(LENGTH(CAST('🙂'||CAST(CURRENT_DATE AS VARCHAR(10)) AS VARCHAR(30))))", 'DATE'],
+
   ["DATE(SUBSTR('abc',0,1))", 'DATE'],
   ["DATE(SUBSTR('abc',1,4))", 'DATE'],
   ["DATE(TRIM('xy' FROM 'xy2028-02-29xy'))", 'DATE'],
@@ -1680,6 +2144,147 @@ for (const expression of ['random()', "'日本' || '語'", "CAST('text' AS CLOB)
       f.db.close();
     }
   });
+
+for (const source of ['authored', 'native'] as const)
+  test.each([
+    'INTEGER(2)',
+    'INT(2)',
+    'SMALLINT(2)',
+    'BIGINT(2)',
+    "DOUBLE('2')",
+    "CHAR('2')",
+    "VARCHAR('2')",
+    'DECIMAL(1,5,2)',
+    "YEAR(DATE('2028-02-29'))",
+    'SYSFUN.PI()',
+    "XMLPARSE(DOCUMENT '<v/>' PRESERVE WHITESPACE)",
+    'APP.MY_DATE()',
+  ])(`1106b ${source} original root refusal retains original metadata: %s`, (expression) => {
+    const f = fixture('NULL', 'DATE');
+    try {
+      f.apply();
+      const physical = String(
+        f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+      );
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+      definitionSource(f, expression, 'DATE', source);
+      const metadata = structuredClone(f.document);
+      const snapshot = () => ({
+        schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+        bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+        rows: f.db.prepare('SELECT * FROM "' + physical + '"').all(),
+      });
+      const before = snapshot();
+      expect(
+        f
+          .inspect()
+          .flatMap((change) => change.errors)
+          .join(),
+      ).toContain('DB2DefaultOption');
+      expect(() => f.apply()).toThrow('DB2DefaultOption');
+      expect(snapshot()).toEqual(before);
+      expect(f.document).toEqual(metadata);
+    } finally {
+      f.db.close();
+    }
+  });
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each([
+    'SUBSTR',
+    'LOCATE',
+    'BOOLEAN',
+    'LIKE',
+    'DIVIDE',
+    'DECIMAL_OVERFLOW',
+    'COALESCE_ARGUMENT',
+    'COALESCE_SELECTED',
+    'COALESCE_BOOLEAN',
+    'EXP_OVERFLOW',
+    'LOG_DOMAIN',
+  ] as const)(
+    `1106b ${source} dynamic %s source NULL/lazy errors; reopened invalid INSERT preserves old data`,
+    (operation) => {
+      const receiver =
+        'CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST(NULL AS VARCHAR(10)) ELSE VARCHAR(CURRENT_DATE) END';
+      const reviewCases: Partial<Record<typeof operation, string>> = {
+        DECIMAL_OVERFLOW:
+          'DATE(((CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 9999999999999999999999999999999 END)+1)-(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 9999999999999999999999999999999 END))',
+        COALESCE_ARGUMENT:
+          'DATE(COALESCE(CAST(2 AS DECIMAL(31,1)),CAST(1/(YEAR(CURRENT_DATE)-2030) AS DECIMAL(31,0))))',
+        COALESCE_SELECTED:
+          'DATE(COALESCE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 2 ELSE NULL END AS DECIMAL(31,1)),CAST(1000000000000000000000000000000 AS DECIMAL(31,0))))',
+        COALESCE_BOOLEAN:
+          "DATE(CASE WHEN COALESCE(TRUE,CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'false' ELSE 'bad' END AS BOOLEAN)) THEN 2 ELSE 3 END)",
+        EXP_OVERFLOW: 'DATE(SYSFUN.EXP(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 1000 END)+1)',
+        LOG_DOMAIN: 'DATE(SYSFUN.LN(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 0 END)+2)',
+      };
+      const expression =
+        reviewCases[operation] ??
+        (operation === 'DIVIDE'
+          ? 'DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 2 ELSE 1/0 END)'
+          : operation === 'BOOLEAN'
+            ? "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN TRUE ELSE 'bad'||VARCHAR(CURRENT_DATE) END) THEN 2 ELSE 3 END)"
+            : operation === 'LIKE'
+              ? "DATE(CASE WHEN (CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'abc' ELSE 'azx' END) LIKE '%z#q' ESCAPE '#' THEN 2 ELSE 3 END)"
+              : 'DATE(CASE WHEN ' +
+                (operation === 'SUBSTR'
+                  ? 'SUBSTR(' + receiver + ',0)'
+                  : "LOCATE('x'," + receiver + ',0)') +
+                " IS NULL THEN CURRENT_DATE ELSE DATE('2001-01-01') END)");
+      const root = mkdtempSync(join(tmpdir(), 'xtea-default-runtime-range-'));
+      const path = join(root, 'data.sqlite3');
+      const f = fixture(expression, 'DATE', undefined, path);
+      let db = f.db;
+      try {
+        definitionSource(f, expression, 'DATE', source);
+        db.function('current_date', () => '2028-02-29');
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        const physical = String(
+            db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+          ),
+          q = '"' + physical + '"';
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+        f.document.tables[0]!.attributes.UpdateCounter = 'NEW_COUNTER';
+        transaction(db, () => f.apply());
+        db.close();
+        db = openDatabase(path);
+        db.function('current_date', () => '2030-03-01');
+        const before = db.prepare('SELECT * FROM ' + q).all();
+        expect(() => db.exec('INSERT INTO ' + q + "(ID) VALUES('invalid')")).toThrow(
+          operation === 'SUBSTR'
+            ? 'SUBSTRの位置'
+            : operation === 'LOCATE'
+              ? '文字の開始位置'
+              : operation === 'LIKE'
+                ? 'ESCAPEシーケンス'
+                : operation === 'DIVIDE' || operation === 'COALESCE_ARGUMENT'
+                  ? 'ゼロ除算'
+                  : operation === 'DECIMAL_OVERFLOW' || operation === 'COALESCE_SELECTED'
+                    ? 'DECIMAL CAST'
+                    : operation === 'EXP_OVERFLOW' || operation === 'LOG_DOMAIN'
+                      ? 'SYSFUNのDOUBLE結果'
+                      : 'BOOLEAN CAST',
+        );
+        expect(db.prepare('SELECT * FROM ' + q).all()).toEqual(before);
+        expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(
+          operation === 'BOOLEAN' || operation === 'DIVIDE' || reviewCases[operation] !== undefined
+            ? '1970-01-02'
+            : operation === 'LIKE'
+              ? '1970-01-03'
+              : '2028-02-29',
+        );
+        expect(
+          JSON.parse(
+            String(db.prepare('SELECT definition FROM xtea_table_bindings').get()!.definition),
+          ).fields[1].attributes.Default,
+        ).toBe(f.document.tables[0]!.fields[1]!.attributes.Default);
+      } finally {
+        if (db.isOpen) db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
 test('integrated CLOB NULL default still obeys the shared required-field constraint', () => {
   const f = fixture('NULL', 'CLOB');

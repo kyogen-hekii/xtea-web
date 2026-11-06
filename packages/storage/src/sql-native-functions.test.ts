@@ -1,0 +1,487 @@
+import { expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDatabase } from './sqlite';
+import {
+  bindSqlNativeFunctions,
+  sqlNativeNumber,
+  sqlNativeNumberCast,
+  sqlNativeSubstring,
+  sqlNativeLocate,
+  sqlNativeTrim,
+  sqlNativeText,
+  sqlNativeTextBytes,
+  sqlNativeIn,
+  sqlNativeLike,
+  sqlNativeSysfun,
+  sqlNativeBoolean,
+  sqlNativeTemporal,
+  sqlNativeInt,
+  sqlNativeCompare,
+  sqlNativeCompareText,
+  sqlNativeExp,
+  sqlNativeLog,
+  type SqlNativeNumberType,
+} from './sql-native-functions';
+const integer: SqlNativeNumberType = { family: 'integer', precision: 10, scale: 0, bits: 32 };
+const decimal: SqlNativeNumberType = { family: 'decimal', precision: 31, scale: 0 };
+test.each([
+  ['/', decimal, ['1000000000000000000000000000001', '2'], '500000000000000000000000000000'],
+  ['/', { ...decimal, scale: 2 }, ['-4.0', '3'], '-1.33'],
+  ['+', { ...decimal, scale: 2 }, ['1.00', '2.0'], '3.00'],
+  ['*', { ...decimal, scale: 3 }, ['1.00', '2.0'], '2.000'],
+  ['+', decimal, ['1.99', '2.0'], '3'],
+  ['*', { ...decimal, precision: 3, scale: 1 }, ['1.29', '1.01'], '1.3'],
+  ['NEGATE', decimal, ['0.00'], '0.00'],
+  ['/', integer, ['5', '2'], '2'],
+  ['MOD', integer, ['-5', '2'], '-1'],
+  ['+', integer, [null, '2'], null],
+] as const)(
+  'shared numeric %s uses bound binary result scale; unary retains actual scale',
+  (op, type, args, expected) => expect(sqlNativeNumber(op, type, [...args])).toBe(expected),
+);
+test.each([
+  ['a', 'a\t', 1],
+  ['a\t', 'a', -1],
+  ['a', 'a ', 0],
+  ['a  ', 'a', 0],
+  ['a', 'a\u0000', 1],
+  ['a', 'a!', -1],
+  ['', ' ', 0],
+  ['', '\t', 1],
+  ['😀', '\uffff', -1],
+  ['\ud83d', '\ud83d ', 0],
+  [null, 'a', null],
+  ['a', null, null],
+] as const)('SQL UTF-16 blank-padded comparison %s vs %s', (a, b, expected) => {
+  expect(sqlNativeCompareText(a, b)).toBe(expected);
+  expect(sqlNativeCompare('string', a, b)).toBe(expected);
+  const db = openDatabase(':memory:');
+  try {
+    expect(
+      db
+        .prepare("SELECT xtea_sql_compare('string',?,?) AS v")
+        .get(a === null ? null : sqlNativeTextBytes(a), b === null ? null : sqlNativeTextBytes(b))!
+        .v,
+    ).toBe(expected);
+  } finally {
+    db.close();
+  }
+});
+test('every decimal binary result normalizes before its parent, and DOUBLE setters erase negative zero', () => {
+  for (const op of ['+', '*', '/']) {
+    const args =
+      op === '+'
+        ? ['9'.repeat(31), '1']
+        : op === '*'
+          ? ['9'.repeat(31), '2']
+          : ['9'.repeat(31), '0.1'];
+    expect(() => sqlNativeNumber(op, decimal, args)).toThrow('範囲外');
+  }
+  const double: SqlNativeNumberType = { family: 'double', precision: 15, scale: 0 };
+  expect(sqlNativeNumber('*', double, ['0.0', '-1.0'])).toBe('0.0');
+  expect(sqlNativeNumber('NEGATE', double, ['0.0'])).toBe('0.0');
+  expect(sqlNativeNumberCast('-0.0', double)).toBe('0.0');
+  expect(sqlNativeNumberCast('-0.0', double, true)).toBe('0.0');
+  const db = openDatabase(':memory:');
+  try {
+    expect(() =>
+      db
+        .prepare("SELECT xtea_sql_number('+',? ,?,'1')")
+        .get(JSON.stringify(decimal), '9'.repeat(31)),
+    ).toThrow('範囲外');
+    expect(
+      db.prepare("SELECT xtea_sql_number('*',?,'0.0','-1.0') AS v").get(JSON.stringify(double))!.v,
+    ).toBe('0.0');
+  } finally {
+    db.close();
+  }
+});
+test('IN keeps exact numeric/UTF-16 comparison and SQL NULL truth', () => {
+  expect(sqlNativeIn('decimal', ['9007199254740993'], '9007199254740992')).toBe(false);
+  expect(sqlNativeIn('decimal', [null, '2'], '2')).toBe(true);
+  expect(sqlNativeIn('decimal', [null, '2'], '3')).toBeNull();
+  expect(sqlNativeIn('string', ['🙂 '], '🙂')).toBe(true);
+  const db = openDatabase(':memory:');
+  try {
+    const events: string[] = [];
+    db.function('fixture_list', () => {
+      events.push('list');
+      return '2';
+    });
+    db.function('fixture_left', () => {
+      events.push('left');
+      return '2';
+    });
+    expect(
+      db.prepare("SELECT xtea_sql_in('decimal',fixture_list(),fixture_left()) AS v").get()!.v,
+    ).toBe(1);
+    expect(events).toEqual(['list', 'left']);
+  } finally {
+    db.close();
+  }
+});
+test.each([
+  ['abc', 'a%', undefined, true],
+  ['abc', 'a_c', undefined, true],
+  ['abc', 'A%', undefined, false],
+  ['a ', 'a', undefined, false],
+  ['🙂', '_', undefined, false],
+  ['😀', '_', undefined, false],
+  ['%', '!%', '!', true],
+  ['_', '!_', '!', true],
+  ['!', '!!', '!', true],
+  [null, null, undefined, null],
+  ['🙂', '__', undefined, true],
+  ['a_b', 'a#_b', '#', true],
+  ['a%b', 'a#%b', '#', true],
+  ['__', '____', '_', true],
+  ['', '%', '%', true],
+  ['%', '%%%', '%', true],
+  ['', '#q', '#', false],
+  ['abc', 'b#q', '#', false],
+  ['abc', '%z#q', '#', false],
+  ['', '%#q', '#', false],
+  [null, '%', undefined, null],
+  ['abc', null, undefined, null],
+] as const)(
+  'native UTF-16 LIKE(%s,%s) retains source traversal',
+  (value, pattern, escape, expected) =>
+    expect(sqlNativeLike(value, pattern, escape)).toBe(expected),
+);
+const longPercentRun = '%'.repeat(258);
+test.each([
+  ['a', longPercentRun, undefined, true],
+  ['a', '%'.repeat(1024), undefined, true],
+  ['abc', 'a' + longPercentRun, undefined, true],
+  ['abc', longPercentRun + 'c', undefined, true],
+  ['abc', longPercentRun + 'd', undefined, false],
+  ['a', longPercentRun + '_' + longPercentRun, undefined, true],
+  ['🙂', longPercentRun + '__', undefined, true],
+  ['🙂', longPercentRun + '___', undefined, false],
+  ['a%', longPercentRun + '_!%', '!', true],
+  ['a', longPercentRun + '_!%', '!', false],
+  ['%', '!%' + longPercentRun, '!', true],
+  ['%'.repeat(129), longPercentRun, '%', true],
+  ['a', longPercentRun, '%', false],
+  [null, longPercentRun, undefined, null],
+  ['a', null, undefined, null],
+  ['', longPercentRun + '!q', '!', false],
+  ['a', longPercentRun + 'z!q', '!', false],
+] as const)(
+  'RV05 LIKE percent runs preserve pure/callback matching: %s / %s',
+  (value, pattern, escape, expected) => {
+    expect(sqlNativeLike(value, pattern, escape)).toBe(expected);
+    const db = openDatabase(':memory:');
+    try {
+      expect(
+        db
+          .prepare('SELECT xtea_sql_like(?,?,?,?) AS v')
+          .get(
+            value === null ? null : sqlNativeTextBytes(value),
+            pattern === null ? null : sqlNativeTextBytes(pattern),
+            Number(escape !== undefined),
+            escape === undefined ? null : sqlNativeTextBytes(escape),
+          )!.v,
+      ).toBe(expected === null ? null : Number(expected));
+    } finally {
+      db.close();
+    }
+  },
+);
+test('RV05 percent collapsing retains reached errors, ESCAPE precedence and genuine depth limit', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const check = (
+      value: string | null,
+      pattern: string,
+      escape: string | null | undefined,
+      reason: string,
+    ) => {
+      expect(() => sqlNativeLike(value, pattern, escape)).toThrow(reason);
+      expect(() =>
+        db
+          .prepare('SELECT xtea_sql_like(?,?,?,?)')
+          .get(
+            value === null ? null : sqlNativeTextBytes(value),
+            sqlNativeTextBytes(pattern),
+            Number(escape !== undefined),
+            escape === undefined || escape === null ? null : sqlNativeTextBytes(escape),
+          ),
+      ).toThrow(reason);
+    };
+    check('a', longPercentRun + '!q', '!', 'シーケンス');
+    check('azx', longPercentRun + 'z!q', '!', 'シーケンス');
+    check(null, longPercentRun, null, 'ESCAPEはNULL');
+    check(null, longPercentRun, '!!', 'UTF-16で1文字');
+    check('a'.repeat(258), '%_'.repeat(258), undefined, '照合深度');
+  } finally {
+    db.close();
+  }
+});
+test('LIKE checks escape NULL/width before receiver NULL, but sequences only when reached', () => {
+  expect(() => sqlNativeLike(null, null, null)).toThrow('NULL');
+  expect(() => sqlNativeLike(null, null, '🙂')).toThrow('UTF-16で1文字');
+  expect(() => sqlNativeLike('abc', 'a#q', '#')).toThrow('シーケンス');
+  expect(() => sqlNativeLike('a', '!a', '!')).toThrow('シーケンス');
+  expect(() => sqlNativeLike('a', 'a', '!!')).toThrow('UTF-16で1文字');
+  const db = openDatabase(':memory:');
+  try {
+    expect(() =>
+      db
+        .prepare('SELECT xtea_sql_like(?,?,1,?)')
+        .get(sqlNativeTextBytes('a'), sqlNativeTextBytes('!a'), sqlNativeTextBytes('!')),
+    ).toThrow('シーケンス');
+    expect(() =>
+      db.prepare('SELECT xtea_sql_like(NULL,NULL,1,?)').get(sqlNativeTextBytes('!!')),
+    ).toThrow('UTF-16で1文字');
+    expect(db.prepare('SELECT xtea_sql_like(NULL,NULL,0,NULL) AS v').get()!.v).toBeNull();
+  } finally {
+    db.close();
+  }
+  expect(() => sqlNativeLike('azx', '%z#q', '#')).toThrow('シーケンス');
+  expect(() => sqlNativeLike('a', '%#q', '#')).toThrow('シーケンス');
+  expect(() => sqlNativeLike('a', '%', '%')).toThrow('シーケンス');
+});
+test('finite SYSFUN methods preserve return family, signed zero, operation order and NULL', () => {
+  expect(sqlNativeSysfun('PI', [])).toBe('3.141592653589793');
+  expect(sqlNativeSysfun('SIGN', ['-0.0'])).toBe('0');
+  expect(sqlNativeSysfun('SIGN', ['-2.1'])).toBe('-1');
+  expect(sqlNativeSysfun('CEILING', ['-0.1'])).toBe('0.0');
+  expect(sqlNativeSysfun('FLOOR', ['2.9'])).toBe('2.0');
+  expect(sqlNativeSysfun('RADIANS', ['180'])).toBe('3.141592653589793');
+  expect(sqlNativeSysfun('DEGREES', ['3.141592653589793'])).toBe('180.0');
+  expect(sqlNativeSysfun('RADIANS', ['5.0e-324'])).toBe('0.0');
+  expect(sqlNativeSysfun('SIGN', [null])).toBeNull();
+  expect(() => sqlNativeSysfun('DEGREES', ['1.7976931348623157e308'])).toThrow('範囲外');
+});
+test('new native callbacks decode UTF-16 blobs and retain eager operands', () => {
+  const db = openDatabase(':memory:');
+  try {
+    let observed = 0;
+    db.function('fixture_like_observe', () => {
+      observed++;
+      return sqlNativeTextBytes('xy');
+    });
+    expect(() =>
+      db.prepare('SELECT xtea_sql_like(NULL,NULL,1,fixture_like_observe())').get(),
+    ).toThrow('UTF-16で1文字');
+    expect(observed).toBe(1);
+    expect(
+      db
+        .prepare('SELECT xtea_sql_like(?, ?, 0, NULL) AS v')
+        .get(sqlNativeTextBytes('🙂'), sqlNativeTextBytes('__'))!.v,
+    ).toBe(1);
+    expect(db.prepare("SELECT xtea_sql_sysfun('CEILING','-0.1') AS v").get()!.v).toBe('0.0');
+    expect(
+      sqlNativeText(
+        db
+          .prepare("SELECT xtea_sql_character('CLOB',2147483647,0,?) AS v")
+          .get(sqlNativeTextBytes('🙂'))!.v,
+      ),
+    ).toBe('🙂');
+  } finally {
+    db.close();
+  }
+});
+
+test('fdlibm EXP matches exact binary64 facts, including cases not equal to host exp', () => {
+  const fromBits = (hex: string) => Buffer.from(hex, 'hex').readDoubleBE();
+  const toBits = (value: number) => {
+    const bytes = Buffer.alloc(8);
+    bytes.writeDoubleBE(value);
+    return bytes.toString('hex');
+  };
+  // Mathematical output facts documented by OpenJDK StrictMath ExpTests;
+  // our algorithm/notice comes from permissive Netlib e_exp.c, not Java code.
+  for (const [input, expected] of [
+    ['3ff0000000000000', '4005bf0a8b14576a'],
+    ['40862e42fefa39ef', '7fefffffffffff2a'],
+    ['40862e42fefa39f0', '7ff0000000000000'],
+    ['c0874910d52d3051', '0000000000000001'],
+    ['c0874910d52d3052', '0000000000000000'],
+    ['4072e8f20cf3cbe7', '5b36a2a59cc78bf8'],
+    ['c0849f33ad2c1c58', '046f3ccc815431b6'],
+    ['404fce66609f7428', '45ab59724cb0bc4c'],
+  ])
+    expect(toBits(sqlNativeExp(fromBits(input!)))).toBe(expected);
+  expect(sqlNativeExp(0.34657359027997275)).toBe(1.4142135623730951);
+  expect(sqlNativeExp(1.0397207708399183)).toBe(2.828427124746191);
+  expect(sqlNativeExp(0)).toBe(1);
+  expect(sqlNativeExp(-0)).toBe(1);
+  expect(sqlNativeExp(-Infinity)).toBe(0);
+  expect(Number.isNaN(sqlNativeExp(NaN))).toBe(true);
+  expect(sqlNativeSysfun('EXP', ['1'])).toBe('2.7182818284590455');
+  expect(sqlNativeSysfun('EXP', ['-1000'])).toBe('0.0');
+  expect(sqlNativeSysfun('EXP', [null])).toBeNull();
+  expect(() => sqlNativeSysfun('EXP', ['1000'])).toThrow('DOUBLE結果');
+});
+
+test('fdlibm natural logarithm retains source binary64 worst-case values and SQL domain errors', () => {
+  const hex = (text: string) => {
+    const m = /^(-?)0x([\da-f]+)\.([\da-f]+)p([+-]?\d+)$/.exec(text)!;
+    return (
+      (m[1] ? -1 : 1) *
+      (parseInt(m[2]!, 16) + parseInt(m[3]!, 16) / 16 ** m[3]!.length) *
+      2 ** Number(m[4])
+    );
+  };
+  // Mathematical golden facts: OpenJDK StrictMath LogTests, not Java code.
+  for (const [input, expected] of [
+    ['0x1.000000089cd6fp-43', '-0x1.dce2a0697a102p4'],
+    ['0x1.0000000830698p182', '0x1.f89c7428dd67ap6'],
+    ['0x1.0000000744b3ap632', '0x1.b611ab2bd53cep8'],
+    ['0x1.000000037d81fp766', '0x1.0979b1dbc4a42p9'],
+    ['0x1.000000024028p991', '0x1.577455642bb92p9'],
+    ['0x1.0ffea3878db6bp+0', '0x1.f07a0cca521fp-5'],
+    ['0x1.490af72a25a81p-1', '-0x1.c4bf7ae48f078p-2'],
+    ['0x1.69e7aa6da2df5p-1', '-0x1.634508c9adfp-2'],
+  ])
+    expect(sqlNativeLog(hex(input!))).toBe(hex(expected!));
+  expect(sqlNativeLog(1)).toBe(0);
+  expect(sqlNativeLog(Number.MIN_VALUE)).toBe(-744.4400719213812);
+  expect(sqlNativeLog(Infinity)).toBe(Infinity);
+  expect(sqlNativeLog(0)).toBe(-Infinity);
+  expect(sqlNativeLog(-0)).toBe(-Infinity);
+  expect(Number.isNaN(sqlNativeLog(-1))).toBe(true);
+  expect(Number.isNaN(sqlNativeLog(NaN))).toBe(true);
+  expect(sqlNativeSysfun('LN', ['1'])).toBe('0.0');
+  expect(sqlNativeSysfun('LOG', [null])).toBeNull();
+  expect(() => sqlNativeSysfun('LOG', ['0'])).toThrow('DOUBLE結果');
+  expect(() => sqlNativeSysfun('LN', ['-1'])).toThrow('DOUBLE結果');
+});
+
+test('seeded SYSFUN RAND uses the specified Java generator without shared state', () => {
+  expect(sqlNativeSysfun('RAND', ['0'])).toBe('0.730967787376657');
+  expect(sqlNativeSysfun('RAND', ['1'])).toBe('0.7308781907032909');
+  expect(sqlNativeSysfun('RAND', ['-1'])).toBe('0.26894263088050496');
+  expect(sqlNativeSysfun('RAND', ['0'])).toBe('0.730967787376657');
+  expect(sqlNativeSysfun('RAND', [null])).toBeNull();
+  expect(() => sqlNativeSysfun('RAND', ['2147483648'])).toThrow('INTEGER');
+  expect(sqlNativeInt('2147483648', true)).toBe(2147483647);
+  expect(sqlNativeInt('-2147483649', true)).toBe(-2147483648);
+  expect(() => sqlNativeInt('2147483648.000001', true)).toThrow('INTEGER');
+  expect(() => sqlNativeInt('2147483648', false)).toThrow('INTEGER');
+});
+
+test('shared BOOLEAN setter and nonliteral datetime CASTs use source conversions', () => {
+  expect(sqlNativeBoolean(' true ')).toBe(true);
+  expect(sqlNativeBoolean('FALSE')).toBe(false);
+  expect(sqlNativeBoolean('UNKNOWN')).toBeNull();
+  expect(sqlNativeBoolean(null)).toBeNull();
+  expect(() => sqlNativeBoolean('0')).toThrow('BOOLEAN CAST'); // not JDBC getBoolean
+  expect(sqlNativeTemporal('TIME', 'cast-string', false, '24:00:00')).toBe('00:00:00');
+  expect(sqlNativeTemporal('DATE', 'cast-string', false, '1582-10-10')).toBe('1582-10-20');
+  expect(sqlNativeTemporal('DATE', 'string', false, '1582-10-10')).toBe('1582-10-10');
+  expect(() => sqlNativeTemporal('TIMESTAMP', 'cast-string', false, '2028-02-29 24:00:00')).toThrow(
+    'JDBC Calendar/profile',
+  );
+  const db = openDatabase(':memory:');
+  try {
+    expect(
+      db.prepare('SELECT xtea_sql_boolean(?) AS v').get(sqlNativeTextBytes('unknown'))!.v,
+    ).toBeNull();
+    expect(db.prepare('SELECT xtea_sql_boolean(?) AS v').get(sqlNativeTextBytes('true'))!.v).toBe(
+      1,
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('shared numeric casts/ranges have no SQLite REAL coercion', () => {
+  const double: SqlNativeNumberType = { family: 'double', precision: 15, scale: 0 };
+  expect(() => sqlNativeNumber('/', double, ['1.0', '0.0'])).toThrow('ゼロ除算');
+  expect(() => sqlNativeNumber('/', double, ['1.0e-300', '1.0e300'])).toThrow('範囲外');
+  expect(() => sqlNativeNumber('*', double, ['1.0e-300', '1.0e-300'])).toThrow('範囲外');
+  expect(sqlNativeNumber('-', double, ['1.0', '1.0'])).toBe('0.0');
+  expect(sqlNativeNumber('/', double, [null, '0.0'])).toBeNull();
+  expect(sqlNativeNumberCast('9007199254740993', { ...decimal, precision: 31 })).toBe(
+    '9007199254740993',
+  );
+  expect(sqlNativeNumberCast(' .5 ', { ...decimal, scale: 2 })).toBe('0.50');
+  expect(() => sqlNativeNumberCast('2.9', integer, true)).toThrow('文字変換');
+  expect(() =>
+    sqlNativeNumber('/', { ...integer, bits: 16, precision: 5 }, ['-32768', '-1']),
+  ).toThrow('範囲外');
+  expect(() => sqlNativeNumber('/', integer, ['1', '0'])).toThrow('ゼロ除算');
+});
+test('UTF-16 helpers preserve split/rejoined surrogates and source NULL/range order', () => {
+  const high = sqlNativeSubstring('🙂', '1', '1', 2)!,
+    low = sqlNativeSubstring('🙂', '2', '1', 2)!;
+  expect(high.length).toBe(1);
+  expect(sqlNativeText(sqlNativeTextBytes(high))).toBe(high);
+  expect(high + low).toBe('🙂');
+  expect(sqlNativeLocate('x', '🙂x', '1')).toBe(3);
+  expect(sqlNativeSubstring(null, '2147483648', '1', 10)).toBeNull();
+  expect(sqlNativeLocate(null, 'x', '0')).toBeNull();
+  expect(() => sqlNativeLocate(null, 'x', '2147483648')).toThrow('INTEGER');
+  expect(() => sqlNativeTrim(null, 'xy', 'BOTH')).toThrow('TRIM文字');
+  expect(sqlNativeTrim('xxdatexx', 'x', 'BOTH')).toBe('date');
+});
+test('registered callbacks evaluate every operand before NULL, with eager COALESCE', () => {
+  const db = openDatabase(':memory:');
+  try {
+    bindSqlNativeFunctions(db); // idempotent, does not replace the connection.
+    let calls = 0;
+    db.function('fixture_observe', () => {
+      calls++;
+      return '2';
+    });
+    const type = JSON.stringify(integer);
+    expect(
+      db.prepare("SELECT xtea_sql_number('+',?,NULL,fixture_observe()) AS v").get(type)!.v,
+    ).toBeNull();
+    expect(calls).toBe(1);
+    expect(db.prepare("SELECT xtea_sql_coalesce('first',fixture_observe()) AS v").get()!.v).toBe(
+      'first',
+    );
+    expect(calls).toBe(2);
+    db.function('fixture_fail', () => {
+      throw new Error('fixture eager failure');
+    });
+    expect(() => db.prepare("SELECT xtea_sql_trim(fixture_fail(),NULL,'BOTH')").get()).toThrow(
+      'fixture eager failure',
+    );
+    expect(() => db.prepare("SELECT xtea_sql_coalesce('first',fixture_fail())").get()).toThrow(
+      'fixture eager failure',
+    );
+    const bytes = sqlNativeTextBytes('🙂');
+    const row = db
+      .prepare(
+        "SELECT xtea_sql_concat(xtea_sql_substring(?,'1','1',2,0),xtea_sql_substring(?,'2','1',2,0)) AS v",
+      )
+      .get(bytes, bytes)!;
+    expect(sqlNativeText(row.v)).toBe('🙂');
+  } finally {
+    db.close();
+  }
+});
+test('new/read-only/reopened connections register stateless adapters without project/session state', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-native-functions-'));
+  const file = join(root, 'data.sqlite3');
+  try {
+    let db = openDatabase(file);
+    db.function('current_date', () => '2028-02-29');
+    db.exec(
+      "CREATE TABLE t(id TEXT,v TEXT DEFAULT(xtea_sql_temporal('DATE','number',0,xtea_sql_extract('MONTH','DATE',CURRENT_DATE)))) STRICT; INSERT INTO t(id) VALUES('old')",
+    );
+    db.close();
+    const read = openDatabase(file, true);
+    expect(read.prepare("SELECT xtea_sql_extract('DAY','DATE','1582-10-10') AS v").get()!.v).toBe(
+      '10',
+    );
+    read.close();
+    db = openDatabase(file);
+    db.function('current_date', () => '2030-03-01');
+    db.exec("INSERT INTO t(id) VALUES('new')");
+    expect(db.prepare('SELECT v FROM t ORDER BY id').all()).toEqual([
+      { v: '1970-01-03' },
+      { v: '1970-01-02' },
+    ]);
+    db.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

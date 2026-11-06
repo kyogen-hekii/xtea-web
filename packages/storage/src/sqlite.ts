@@ -21,6 +21,7 @@ import {
   SQLiteHelperExitUnconfirmed,
 } from './sqlite-helper';
 import { authorizeConnection } from './connection-authorization';
+import { bindSqlNativeFunctions } from './sql-native-functions';
 export { retainSQLitePending, sweepRetainedSQLitePending } from './sqlite-helper';
 export { SQLiteHelperExitUnconfirmed } from './sqlite-helper';
 export { bindTransactionGuard } from './connection-authorization';
@@ -32,6 +33,7 @@ export function openDatabase(
 ): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly, timeout: 5000, enableForeignKeyConstraints: true });
   try {
+    bindSqlNativeFunctions(db);
     bindKnownPersistentDataScopes(db, path);
     initialize?.(db);
     db.exec('PRAGMA foreign_keys = ON');

@@ -102,6 +102,21 @@ test('native default values: inspect/apply/copy/reload retain historical dates a
       type: 'TIMESTAMP',
       attributes: { Default: "TIMESTAMP(DATE('1582-10-10'),TIME('24:00:00'))" },
     },
+    {
+      ...newField('FUNCTION_DATE', '関数既定値'),
+      type: 'DATE',
+      attributes: {
+        Default: 'DATE(CASE MONTH(CURRENT_DATE) WHEN IN (2,3) THEN MONTH(CURRENT_DATE) ELSE 4 END)',
+      },
+    },
+    {
+      ...newField('UTF16_DATE', 'UTF16既定値'),
+      type: 'DATE',
+      attributes: {
+        Default:
+          "DATE(LENGTH(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN VARCHAR('🙂x') ELSE VARCHAR('🙂') END))",
+      },
+    },
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables.push(table);
@@ -116,6 +131,7 @@ test('native default values: inspect/apply/copy/reload retain historical dates a
   let db = database(project.id);
   const physical = physicalTable(db, document.id, table.id);
   try {
+    db.function('current_date', () => '2028-02-29');
     db.exec('INSERT INTO ' + q(physical) + "(ID) VALUES('before')");
   } finally {
     db.close();
@@ -139,11 +155,12 @@ test('native default values: inspect/apply/copy/reload retain historical dates a
         .all()
         .map((column) => column.name),
     ).toContain('NEXT_COUNTER');
+    db.function('current_date', () => '2030-03-01');
     db.exec('INSERT INTO ' + q(physical) + "(ID) VALUES('after')");
     expect(
       db
         .prepare(
-          'SELECT HIST_DATE,END_TIME,END_STAMP,EXPR_DATE,DIVISION_DATE,JDBC_STAMP,TYPED_STAMP FROM ' +
+          'SELECT HIST_DATE,END_TIME,END_STAMP,EXPR_DATE,DIVISION_DATE,JDBC_STAMP,TYPED_STAMP,FUNCTION_DATE,UTF16_DATE FROM ' +
             q(physical) +
             ' ORDER BY ID',
         )
@@ -157,6 +174,8 @@ test('native default values: inspect/apply/copy/reload retain historical dates a
         DIVISION_DATE: '1970-01-01',
         JDBC_STAMP: '1582-10-20 24:00:00',
         TYPED_STAMP: '1582-10-10 24:00:00',
+        FUNCTION_DATE: '1970-01-03',
+        UTF16_DATE: '1970-01-02',
       },
       {
         HIST_DATE: '1500-12-30',
@@ -166,6 +185,8 @@ test('native default values: inspect/apply/copy/reload retain historical dates a
         DIVISION_DATE: '1970-01-01',
         JDBC_STAMP: '1582-10-20 24:00:00',
         TYPED_STAMP: '1582-10-10 24:00:00',
+        FUNCTION_DATE: '1970-01-02',
+        UTF16_DATE: '1970-01-03',
       },
     ]);
   } finally {

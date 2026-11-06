@@ -7707,6 +7707,21 @@
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Project SQLite console adapter implementing documented query/update/module-list semantics with owner transaction, protected-table and O02 schema boundaries. No original dialog implementation copied. Existing original notices retained."
     },
+    "packages/storage/src/sql-native-log.ts": {
+      "classification": "ported",
+      "originals": ["Netlib/fdlibm/e_log.c"],
+      "change": "TypeScript binary64 port of permissive Netlib fdlibm e_log.c 1.3 (1995), preserving its 1993 SunSoft notice, subnormal/high-word normalization and expression order. No host Math.log, Java runtime, mutable global or dependency; separate origin/notice record, not distribution approval."
+    },
+    "packages/storage/src/sql-native-exp.ts": {
+      "classification": "ported",
+      "originals": ["Netlib/fdlibm/e_exp.c"],
+      "change": "TypeScript binary64 port of permissive Netlib fdlibm e_exp.c 1.6 (2004), preserving its Sun notice, expression order and high-word exponent scaling. Local DataView only; no host Math.exp, Java runtime, mutable global or new dependency. Separate origin/notice record retained; not distribution approval."
+    },
+    "packages/storage/src/sql-native-functions.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored stateless SQLite callbacks sharing source-defined native SQL numeric/temporal and UTF-16 value semantics; no imported SQL or Java routine execution. No third-party dependency or verbatim Java. Conservative compatibility origin mapping."
+    },
     "packages/storage/src/sqlite.ts": {
       "classification": "ported",
       "originals": [

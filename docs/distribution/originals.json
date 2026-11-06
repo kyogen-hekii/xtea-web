@@ -16,6 +16,32 @@
   },
   "materials": [
     {
+      "id": "Netlib/fdlibm/e_log.c",
+      "sha256": "a2b1bd1b367026a35f36da53425cd618386c3bf69d23ac224a40791aa9855ac9",
+      "bytes": 4451,
+      "kind": "c",
+      "encoding": "ascii",
+      "baseline": "fdlibm e_log.c 1.3 (95/01/18)",
+      "url": "https://netlib.org/fdlibm/e_log.c",
+      "classification": "ported",
+      "notice": "docs/distribution/licenses/fdlibm-log-LICENSE.txt",
+      "noticeSha256": "b010adcefa10bbced885f54291172d9ff42c566670826685e11f65cf0a0cfa8b",
+      "modification": "TypeScript binary64 adaptation of Netlib natural logarithm. Preserve SunSoft's actual permissive notice with derivative source and redistributed artifacts; evidence is not legal approval of distribution profiles."
+    },
+    {
+      "id": "Netlib/fdlibm/e_exp.c",
+      "sha256": "04c96195b7ced914d659b5fd204724c182f091af8631fe42016ad6e27cb302ef",
+      "bytes": 5002,
+      "kind": "c",
+      "encoding": "ascii",
+      "baseline": "fdlibm e_exp.c 1.6 (04/04/22)",
+      "url": "https://netlib.org/fdlibm/e_exp.c",
+      "classification": "ported",
+      "notice": "docs/distribution/licenses/fdlibm-exp-LICENSE.txt",
+      "noticeSha256": "e288ea1b559cffc33e788a2c8d7eddb78df101c298f06986986865d2090046cc",
+      "modification": "TypeScript binary64 adaptation of Netlib EXP, not OpenJDK GPL code. Preserve Sun's actual permissive notice with derivative source and redistributed artifacts; origin/text evidence is not legal approval of distribution profiles."
+    },
+    {
       "id": "UnicodeData/Java8-identifier-properties",
       "sha256": "638af6622fe2e3541e62f709375fe5180a2cbef816d953639acf509d059a6fb7",
       "bytes": 1367190,

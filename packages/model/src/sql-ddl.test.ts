@@ -341,12 +341,206 @@ test.each([
 test('original internal-SQL restriction and JDBC register/length profiles stay distinct', () => {
   expect(() => parseSqlDefault('DATE(GETCURRENTCONNECTION())')).toThrow(/INTERNAL_SQL_ILLEGAL/);
   expect(validateSqlDefaultArguments(parseSqlDefault('DATE({fn USER()})'))).toBe('DATE');
-  expect(() => parseSqlDefault("DATE({fn LENGTH('a')})")).toThrow(/escaped LENGTH/);
+  expect(validateSqlDefaultArguments(parseSqlDefault("DATE({fn LENGTH('a ')})"))).toBe('DATE');
   for (const type of ['CHAR(255)', 'VARCHAR(32673)', 'CHAR(1,1)', 'VARCHAR(1,0)'])
     expect(() => parseSqlDefault("DATE(CAST('1' AS " + type + '))')).toThrow(/CAST/);
 });
 
+test.each([
+  "DATE(INTEGER('2.9'))",
+  'DATE(INT(2))',
+  'DATE(SMALLINT(2))',
+  'DATE(BIGINT(2))',
+  "DATE(DOUBLE('2.9'))",
+  'DATE(LENGTH(CHAR(DOUBLE(2))))',
+  "DATE(LENGTH(VARCHAR('🙂')))",
+  "DATE(YEAR(DATE('2028-02-29')))",
+  "DATE(MONTH('02/29/2028'))",
+  "DATE(DAY(DATE('1582-10-10')))",
+  "DATE(HOUR(TIME('24:00:00')))",
+  "DATE(MINUTE('01.02.03'))",
+  "DATE(SECOND(TIMESTAMP('2028-02-29 24:00:00.5')))",
+  'DATE(YEAR({fn CURDATE()}))',
+  'DATE(HOUR({fn CURTIME()}))',
+  "DATE({fn LENGTH(CHAR('a',3))})",
+  'DATE(INTEGER(CAST(NULL AS INTEGER)))',
+])('1106b grammar/binder allow nested function, never a second default grammar: %s', (text) => {
+  const node = parseSqlDefault(text);
+  expect(validateSqlDefaultArguments(node)).toBe('DATE');
+  expect(
+    parseCreateTable('CREATE TABLE T(V DATE DEFAULT ' + text + ')').table.fields[0]!.attributes
+      .Default,
+  ).toBe(node.sql);
+});
+test.each([
+  'DATE(VARCHAR(2))',
+  'DATE(INTEGER(TRUE))',
+  'DATE(INTEGER(NULL))',
+  'DATE(YEAR(TIME(NULL)))',
+  'DATE(HOUR(DATE(NULL)))',
+])('1106b static function type error is visible before values: %s', (text) =>
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(/原本|NULL|型/),
+);
+test.each([
+  'INTEGER(2)',
+  'INT(2)',
+  'SMALLINT(2)',
+  'BIGINT(2)',
+  "DOUBLE('2')",
+  "CHAR('2')",
+  "VARCHAR('2')",
+  'DECIMAL(1,5,2)',
+  "YEAR(DATE('2028-02-29'))",
+  'SYSFUN.PI()',
+  "XMLPARSE(DOCUMENT '<v/>' PRESERVE WHITESPACE)",
+  'APP.MY_DATE()',
+])('1106b root function is refused by original DEFAULT grammar: %s', (text) =>
+  expect(() => parseSqlDefault(text)).toThrow('DB2DefaultOption'),
+);
+
+test.each([
+  'DATE(CASE 2 WHEN 1,2 THEN 2 ELSE 3 END)',
+  'DATE(CASE 2 WHEN IN (1,2) THEN 2 ELSE 3 END)',
+  'DATE(CASE WHEN 2 NOT IN (1,3) THEN 2 ELSE 3 END)',
+  'DATE(CASE WHEN 2 BETWEEN 1 AND 3 THEN 2 ELSE 3 END)',
+  'DATE(CASE 2 WHEN NOT BETWEEN 3 AND 4 THEN 2 ELSE 3 END)',
+])('1106b wider CASE retains shared parse/import path: %s', (text) =>
+  expect(validateSqlDefaultArguments(parseSqlDefault(text))).toBe('DATE'),
+);
+test.each([
+  "DATE(CASE WHEN 1 IN (1,'x') THEN 2 ELSE 3 END)",
+  'DATE(CASE WHEN 1 IN () THEN 2 ELSE 3 END)',
+  'DATE(CASE WHEN 2 BETWEEN 1 THEN 2 ELSE 3 END)',
+])('1106b wider predicates fail visibly for bad types/syntax: %s', (text) =>
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(),
+);
+
+test.each([
+  "DATE({fn LENGTH garbage 'a')})",
+  "DATE({fn CASE WHEN TRUE THEN 'a' ELSE 'b' END})",
+  'DATE({fn APP.MY_DATE()})',
+])(
+  'JDBC grammar never skips an opener or accepts arbitrary expression/routine escapes: %s',
+  (text) => expect(() => parseSqlDefault(text)).toThrow(/必要|escapedValueFunction/),
+);
+
+test.each([
+  "DATE({fn CONCAT('2028-','02-29')})",
+  "DATE(CASE WHEN 'abc' LIKE 'a%' THEN 2 ELSE 3 END)",
+  "DATE(CASE WHEN 'abc' NOT LIKE 'a_' THEN 2 ELSE 3 END)",
+  "DATE(CASE 'a_b' WHEN LIKE 'a#_b' ESCAPE '#' THEN 2 ELSE 3 END)",
+  'DATE(SYSFUN.PI())',
+  'DATE({fn PI()})',
+  'DATE(SYSFUN.SIGN(-2))',
+  'DATE(SYSFUN.CEIL(1.5))',
+  'DATE({fn CEILING(1.5)})',
+  'DATE(SYSFUN.FLOOR(2.5))',
+  'DATE(SYSFUN.DEGREES(1))',
+  'DATE({fn RADIANS(180)})',
+  'DATE("SYSFUN"."PI"())',
+  "DATE(LENGTH(CAST('abc' AS CLOB)))",
+  "DATE(LENGTH(CAST('abc' AS CLOB(1K))))",
+  "DATE(CAST(CAST('2028-02-29' AS CLOB) AS VARCHAR(10)))",
+])('continuation source-legal function arguments share the DDL AST: %s', (text) => {
+  const node = parseSqlDefault(text);
+  expect(validateSqlDefaultArguments(node)).toBe('DATE');
+  expect(
+    parseCreateTable('CREATE TABLE T(V DATE DEFAULT ' + text + ')').table.fields[0]!.attributes
+      .Default,
+  ).toBe(node.sql);
+});
+test.each([
+  "DATE(CASE WHEN 1 LIKE '%' THEN 2 ELSE 3 END)",
+  "DATE(CASE WHEN 'abc' LIKE 1 THEN 2 ELSE 3 END)",
+  "DATE(CASE WHEN 'abc' LIKE '%' ESCAPE 1 THEN 2 ELSE 3 END)",
+  'DATE(SYSFUN.PI(1))',
+  'DATE(SYSFUN.SIGN())',
+  'DATE(SYSFUN.SIGN(TRUE))',
+  "DATE(SYSFUN.SIGN('2'))",
+  "DATE({fn CONCAT('x',1)})",
+  "DATE(CAST('2028-02-29' AS CLOB))",
+  "TIME(CAST('12:30:00' AS CLOB))",
+  "DATE(CAST(CAST('1' AS CLOB) AS INTEGER))",
+  'DATE(CAST(1 AS CLOB))',
+  'DATE(CAST(CURRENT_DATE AS CLOB))',
+  "DATE(YEAR(CAST('2028-02-29' AS CLOB)))",
+  "DATE(CASE WHEN CAST('x' AS CLOB)='x' THEN 2 ELSE 3 END)",
+  "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(NULLIF(CAST('x' AS CLOB),'x')) END)",
+  "DATE(CAST('x' AS CLOB(0)))",
+  "DATE(CAST('x' AS CLOB(2G)))",
+])('continuation original binder/syntax refusals stay visible: %s', (text) =>
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(),
+);
+test('SYSFUN body availability is not mislabeled as missing application routine material', () => {
+  expect(() => parseSqlDefault('DATE(SYSFUN.SIN(1))')).toThrow('StrictMath/shared adapter');
+  expect(() => parseSqlDefault('DATE(PI())')).toThrow('ABI/catalog');
+  expect(() => parseSqlDefault('DATE({fn CEIL(1)})')).toThrow('escapedValueFunction');
+  expect(() => parseSqlDefault("DATE(CONCAT('a','b'))")).toThrow('ABI/catalog');
+});
+
+test.each([
+  "DATE(CASE WHEN TRUE THEN DATE('2028-02-29') ELSE '2030-03-01' END)",
+  "TIME(CASE WHEN TRUE THEN TIME('24:00:00') ELSE '01:02:03' END)",
+  "TIMESTAMP(CASE WHEN TRUE THEN TIMESTAMP('2028-02-29 01:02:03') ELSE '2030-03-01 02:03:04' END)",
+  "DATE(CASE WHEN (CASE WHEN TRUE THEN TRUE ELSE 'false' END) THEN 2 ELSE 3 END)",
+])('mixed CASE result families use source dominant types: %s', (text) => {
+  const node = parseSqlDefault(text);
+  expect(validateSqlDefaultArguments(node)).toBe(
+    text.startsWith('DATE') ? 'DATE' : text.startsWith('TIME(') ? 'TIME' : 'TIMESTAMP',
+  );
+});
+test.each([
+  "DATE(CASE WHEN TRUE THEN DATE('2028-02-29') ELSE TIMESTAMP('2028-02-29 01:02:03') END)",
+  "DATE(LENGTH(CASE WHEN TRUE THEN CAST('abc' AS CLOB) ELSE 'abc' END))",
+])('other CASE/scalar compatibility is not guessed from CAST convertibility: %s', (text) =>
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(),
+);
+
+test.each([
+  'DATE(SYSFUN.RAND(0))',
+  'DATE({fn RAND(1)})',
+  'DATE(CASE YEAR(CURRENT_DATE) WHEN SYSFUN.RAND(1) THEN 2 ELSE 3 END)',
+])('RAND is allowed outside the simple CASE selector: %s', (text) =>
+  expect(validateSqlDefaultArguments(parseSqlDefault(text))).toBe('DATE'),
+);
+test.each([
+  'DATE(CASE SYSFUN.RAND(0) WHEN 0 THEN 2 ELSE 3 END)',
+  'DATE(CASE (CASE WHEN TRUE THEN 0 ELSE {fn RAND(1)} END) WHEN 0 THEN 2 ELSE 3 END)',
+])('RAND selector reliability is checked before canonicalization: %s', (text) =>
+  expect(() => parseSqlDefault(text)).toThrow('NON_DETERMINISTIC_ILLEGAL'),
+);
+test.each([
+  ['DATE({fn TIMESTAMPDIFF(SQL_TSI_DAY,DATE(1),DATE(2))})', 'JVM timezone'],
+  ['TIMESTAMP({fn TIMESTAMPADD(SQL_TSI_MONTH,1,DATE(1))})', 'JVM timezone'],
+  [
+    "DATE(XMLSERIALIZE(XMLPARSE(DOCUMENT '<v>2028-02-29</v>' PRESERVE WHITESPACE) AS VARCHAR(100)))",
+    'XML_DOC_ANY/sequence carrier',
+  ],
+  [
+    "DATE(XMLSERIALIZE(XMLQUERY('string(/v)' PASSING BY REF XMLPARSE(DOCUMENT '<v>2028-02-29</v>' PRESERVE WHITESPACE) EMPTY ON EMPTY) AS VARCHAR(100)))",
+    'XML_DOC_ANY/sequence carrier',
+  ],
+])('original-legal families keep explicit context/adapter refusals: %s', (text, reason) =>
+  expect(() => parseSqlDefault(text)).toThrow(reason),
+);
+
+test.each([
+  'DATE(SYSFUN.EXP(1))',
+  'DATE({fn EXP(YEAR(CURRENT_DATE)-2028)})',
+  'DATE("SYSFUN"."EXP"(1))',
+])('fdlibm EXP has source-legal nested spelling: %s', (text) =>
+  expect(validateSqlDefaultArguments(parseSqlDefault(text))).toBe('DATE'),
+);
+
+test.each(['DATE(SYSFUN.LN(1))', 'DATE(SYSFUN.LOG(1))', 'DATE({fn LOG(1)})'])(
+  'fdlibm natural log aliases are source-legal: %s',
+  (text) => expect(validateSqlDefaultArguments(parseSqlDefault(text))).toBe('DATE'),
+);
+
 test('constructor numeric expressions have a bounded shared-parser operation budget', () => {
+  expect(() =>
+    parseSqlDefault('DATE(CASE 1 WHEN ' + Array(33).fill('1').join(',') + ' THEN 2 ELSE 3 END)'),
+  ).toThrow('WHENは32値');
   expect(() => parseSqlDefault('DATE(' + Array(34).fill('1').join('+') + ')')).toThrow(/32演算/);
 });
 

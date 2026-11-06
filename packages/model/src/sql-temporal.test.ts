@@ -5,6 +5,7 @@ import {
   sqlOrdinalDate,
   sqlTimestampTime,
   sqlTimestampDate,
+  sqlExtractTemporal,
 } from './sql-temporal';
 
 test.each([
@@ -98,6 +99,24 @@ test('RV02 typed TIMESTAMP.getDate crosses Calendar, but DATE/string/date carrie
   );
   expect(isSqlTemporalValue('DATE', '1582-10-10')).toBe(true);
   expect(() => sqlTimestampDate('1582-10-32', false)).toThrow();
+});
+
+test.each([
+  ['YEAR', '1582-10-10', 'DATE', 1582],
+  ['DAY', '1582-10-10', 'DATE', 10],
+  ['HOUR', '24:00:00', 'TIME', 24],
+  ['SECOND', '2028-02-29 24:00:00.5', 'TIMESTAMP', 0.5],
+  ['SECOND', '2028-02-29 01:02:59.123456789', 'TIMESTAMP', 59 + 123456789 / 1e9],
+  ['MONTH', '02/29/2028', undefined, 2],
+  ['MINUTE', '01.02.03', undefined, 2],
+  ['YEAR', null, 'DATE', null],
+] as const)('shared encoded-field extractor %s(%s)', (field, value, source, expected) =>
+  expect(sqlExtractTemporal(field, value, source)).toBe(expected),
+);
+test('extractors reject wrong typed families before NULL and never cross Calendar', () => {
+  expect(() => sqlExtractTemporal('YEAR', null, 'TIME')).toThrow();
+  expect(() => sqlExtractTemporal('HOUR', null, 'DATE')).toThrow();
+  expect(sqlExtractTemporal('HOUR', '1582-10-10 24:00:00', 'TIMESTAMP')).toBe(24);
 });
 
 test.each([
