@@ -75,18 +75,18 @@ function auditInputPath(root: string, file: string, directory: string) {
 export function definitionSelectorErrors(root: string, selector: DefinitionSelector) {
   const errors: string[] = [];
   try {
-    const testPath = auditInputPath(root, selector.file, 'packages');
-    if (!testPath || !/^packages\/.*\.test\.tsx?$/.test(selector.file)) return ['not a unit test'];
+    const unitRoot = selector.file.startsWith('apps/') ? 'apps' : 'packages';
+    const testPath = auditInputPath(root, selector.file, unitRoot);
+    if (!testPath || !/^(packages|apps)\/.*\.test\.tsx?$/.test(selector.file))
+      return ['not a unit test'];
     const inline = selector.definition === selector.file;
     const definitionPath = auditInputPath(
       root,
       selector.definition,
-      inline ? 'packages' : 'tests/fixtures',
+      inline ? unitRoot : 'tests/fixtures',
     );
     if (!definitionPath) return ['definition is outside declared input roots'];
     const runtimePattern = new RegExp(selector.pattern);
-    if (!/\$\{|%[sdiufjo#]|\$[A-Za-z_]/.test(selector.name) && !runtimePattern.test(selector.name))
-      errors.push('runtime selector cannot match declaration');
     if (!selector.pattern.trim() || !Number.isInteger(selector.count) || selector.count < 1)
       errors.push('empty runtime selector');
     const source = readFileSync(testPath, 'utf8');
@@ -97,7 +97,18 @@ export function definitionSelectorErrors(root: string, selector: DefinitionSelec
     const tree = parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
     const selected: Node[] = [];
     const disabled: Node[] = [];
+    const suites: { start: number; end: number; name: string }[] = [];
     visit(tree, (node) => {
+      if (
+        node.type === 'CallExpression' &&
+        syntax(node.callee) &&
+        Array.isArray(node.arguments) &&
+        /^(describe|suite)(\.|\(|$)/.test(code.slice(node.callee.start, node.callee.end))
+      ) {
+        const title = node.arguments[0];
+        if (syntax(title) && title.type === 'Literal' && typeof title.value === 'string')
+          suites.push({ start: node.start, end: node.end, name: title.value });
+      }
       if (
         node.type === 'CallExpression' &&
         syntax(node.callee) &&
@@ -133,6 +144,15 @@ export function definitionSelectorErrors(root: string, selector: DefinitionSelec
             ? code.slice(title.start + 1, title.end - 1)
             : undefined;
       if (titleName !== selector.name) return;
+      const fullName = [
+        ...suites
+          .filter((suite) => node.start >= suite.start && node.end <= suite.end)
+          .sort((a, b) => a.start - b.start)
+          .map((suite) => suite.name),
+        titleName,
+      ].join(' ');
+      if (!/\$\{|%[sdiufjo#]|\$[A-Za-z_]/.test(fullName) && !runtimePattern.test(fullName))
+        errors.push('runtime selector cannot match declaration');
       const callee = code.slice(node.callee.start, node.callee.end);
       if (
         /^(test|it)(\.|\(|$)/.test(callee) &&

@@ -535,6 +535,7 @@ test('O09 dedicated selectors reject comments, empty evidence, skipped, refusal-
     const definition=newDocument('runtime','authored','Authored');
     const ownerBody=readFileSync('owner.ts','utf8');
     test('normal', () => { const value=runDefinition(); expect(value).toEqual('ok'); });
+    describe('namespace', () => { describe('inner', () => { test('namespaced', () => { const value=runDefinition(); expect(value).toEqual('ok'); }); }); });
     test.skip('skipped', () => { expect(runDefinition()).toEqual('ok'); });
     test.fails('known bug', () => { expect(runDefinition()).toEqual('ok'); });
     describe.skip('disabled owner', () => { test('skipped parent', () => { expect(runDefinition()).toEqual('ok'); }); });
@@ -554,6 +555,18 @@ test('O09 dedicated selectors reject comments, empty evidence, skipped, refusal-
     assertion: "expect(value).toEqual('ok')",
   };
   expect(definitionSelectorErrors(directory, selector)).toEqual([]);
+  const namespaced = { ...selector, name: 'namespaced', pattern: '^namespace inner namespaced$' };
+  expect(definitionSelectorErrors(directory, namespaced)).toEqual([]);
+  expect(definitionSelectorErrors(directory, { ...namespaced, pattern: '^namespaced$' })).toContain(
+    'runtime selector cannot match declaration',
+  );
+  const appFile = 'apps/web/src/exercise.test.ts';
+  // Joined segments: a literal folder path would make the gate treat this test as a reader of the real folder.
+  mkdirSync(join(directory, 'apps', 'web', 'src'), { recursive: true });
+  writeFileSync(join(directory, appFile), readFileSync(join(directory, file), 'utf8'));
+  expect(
+    definitionSelectorErrors(directory, { ...selector, file: appFile, definition: appFile }),
+  ).toEqual([]);
   for (const name of [
     'invented',
     'skipped',
@@ -589,6 +602,8 @@ test('O09 dedicated selectors reject comments, empty evidence, skipped, refusal-
     'packages\\..\\..\\outside.test.ts',
     'packages/../..\\outside.test.ts',
     'packages/storage\\src/exercise.test.ts',
+    'apps/web/..\\..\\..\\outside.test.ts',
+    'apps/web\\src/exercise.test.ts',
     'C:/outside.test.ts',
     '//server/share/outside.test.ts',
   ])
