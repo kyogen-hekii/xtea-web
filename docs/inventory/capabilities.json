@@ -1585,10 +1585,10 @@
       "id": "R05",
       "area": "実行画面・呼出",
       "title": "XF100の初期読込・単独行・追加読込",
-      "status": "implemented",
+      "status": "partial",
       "workPackage": "P06",
       "acceptance": "初期抑制と読み増し・単独行処理を定義どおりに行う",
-      "remaining": "配布版GUI・Macで初期抑制、全件/追加読取、単行CALL/RETURN、取消・再送・障害時の全境界比較は未検証。公開ソースと配布版の差、ブラウザー復元時の副作用抑止差を比較する。",
+      "remaining": "原典との差（O09-1106C-02、open）: 原版は読取ルールの例外で子を取り消し、99を返して閉じる（XF100.java:1223–1230、815–818、855–867）が、Webは2ブロック目以降の読取失敗で子が待機したまま残る。修正（task/fix-1106c）はレビュー済みだが、統合時の全体試験で読取専用の副DBが開けなくなる回帰が見つかり未統合。配布版GUI・Macで初期抑制、全件/追加読取、単行CALL/RETURN、取消・再送・障害時の全境界比較は未検証。公開ソースと配布版の差、ブラウザー復元時の副作用抑止差を比較する。",
       "sources": ["driver/help/Function100.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
@@ -2013,10 +2013,10 @@
       "id": "R16",
       "area": "実行画面・呼出",
       "title": "XF290の図形・画像・バーコード",
-      "status": "implemented",
+      "status": "partial",
       "workPackage": "P08",
       "acceptance": "文字書式と図形・画像・バーコードを正しい位置へ出力する",
-      "remaining": "原版配布版の配置・スタイル・画像・バーコード異常系とWindows/Mac印刷・回復の比較は未検証。旧PDF417非ASCII互換も未検証。",
+      "remaining": "原典との差（O09-1106C-03、open）: 原版は画像が取れないとき例外を表示してその部分を省き、PDFの生成を続ける（XF290.java:471–476、505–508、547–632、XFUtility.java:1693–1728）。Webは帳票全体を失敗にする。原典に合わせる修正が残る（安全な資産の境界は維持）。原版配布版の配置・スタイル・画像・バーコード異常系とWindows/Mac印刷・回復の比較は未検証。旧PDF417非ASCII互換も未検証。",
       "sources": ["driver/help/Function290.HTML", "driver/help/EditCodes.HTML"],
       "implementationEvidence": [
         "packages/model/src/report-definition.ts",
@@ -3245,10 +3245,10 @@
       "id": "S14",
       "area": "スクリプト・共通API",
       "title": "システム変数の読取・更新",
-      "status": "implemented",
+      "status": "partial",
       "workPackage": "P09",
       "acceptance": "型付き変数取得・更新と特殊値展開を再現する",
-      "remaining": "原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
+      "remaining": "原典との差（O09-1106C-01、open）: 原版のsetSystemVariantは自動確定の別接続で書き、呼出し元の取消後も残る（Session.java:2152–2174、XFTableOperator.java:114–122、671–680）が、Webは呼出し元の取引に含めて一緒に戻す。修正（共通の独立記録 ADR 0004 による確定、task/fix-1106c）はレビュー済みだが、統合時の全体試験で回帰が見つかり未統合。原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
       "sources": ["driver/help/Session.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-session.ts",
@@ -3717,7 +3717,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "定義の固定条件を型付きで評価し失敗を明示する",
-      "remaining": "1106b（docs/review/reports/S30-cdb524c0.md）: FixedWhere・見出し/明細・参照・Evaluatorの条件を、E14の共通構文木からDerbyの意味（TIMESTAMPは値で比較、UTF-16の文字比較とLIKE/ESCAPEはO02と共通、型付きの四則・ABS/SQRT/MOD/LENGTH、BETWEEN）でSQLiteへ変換し、値はbindする。同じプロジェクト内の表に限ったIN/EXISTS/スカラー・相関副問い合わせ、投影の型で一意性を見るDISTINCT、真偽値の投影を実装。条件を落として結果を広げることはせず、不明な構文は実行前に拒否。通常の編集と適用前に、Web作成と取込の定義を同じ検査にかける。接続の利用者・スキーマ・ロールと地域依存の日時文字列は、述語でもD15（docs/milestones/m1-decisions.md）待ちで拒否し、同名の通常列は受け付ける。残る工学課題（open）: 他の文字列・日時・型変換・SYSFUN/JDBC関数、より広いCAST/CASE、文字と数値の暗黙変換、REALの丸め、結合・集計・集合演算・VALUES・取得件数・限定子付き副問い合わせ。外部DBの方言はM1後（D2）。原版との全条件比較は未検証。",
+      "remaining": "1106c（docs/review/reports/S30-1ccd1610.md）: O02の共通Derby関数目録を述語へつなぐ一つの橋（main接続と両方の子プロセスに登録、目録にない関数は名前を示して拒否）、副問い合わせ内の結合（宣言表・派生表、カンマとJOINの優先順位、派生表は外側を参照しない、別名の重複検査）、集計とGROUP BY/HAVING、UNION/INTERSECT/EXCEPT、型付きVALUES、ORDER BY/OFFSET/FETCH、ANY/SOME/ALL、REALの丸めと定数畳み込みの区別、文字と数値の暗黙変換（DerbyのCAST可否に従う）とCLOBの系譜を実装。CHAR()の省略幅は桁数+1（小数部があれば+2、CastNode:224–266）でDEFAULTにも適用。1106b（docs/review/reports/S30-cdb524c0.md）の述語変換・副問い合わせ・適用前検査に続く。残る工学課題（open）: O02の続きの取り込み（述語でのバイナリ連結・LENGTHとO02の新しい関数）、他の関数群、より広いLOB・XML・書式の形。接続の利用者・スキーマ・ロールと地域依存の日時文字列はD15（docs/milestones/m1-decisions.md）待ちで拒否し、同名の通常列は受け付ける。外部DBの方言はM1後（D2）。原版との全条件比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML",
@@ -3730,7 +3730,10 @@
         "packages/storage/src/application-decimal.ts",
         "packages/storage/src/application-derby-compare.ts",
         "docs/tasks/S30.md",
-        "docs/review/reports/S30-cdb524c0.md"
+        "docs/review/reports/S30-cdb524c0.md",
+        "packages/storage/src/sql-query-aggregates.ts",
+        "packages/model/src/float32.ts",
+        "docs/review/reports/S30-1ccd1610.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4008,7 +4011,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
-      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来はD12(c)で仕様差（ADR 0007、残件ではない）。native grammar-SQLのうちSQL側はS30が担当し、1106bで述語の共通変換・副問い合わせ・適用前検査を統合（docs/review/reports/S30-cdb524c0.md）。残る関数・結合などのSQL側とスクリプト側（JavaImporterなど、S01）の実行時adapterは実装待ち（S03のnativeバイナリadapterは1105aで実装済み: docs/review/reports/S03-f402e79e.md）（E14の検査用parse-only文法は1104aで実装済み）。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownership（D7(a)）は実装済み（1104a）。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
+      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来はD12(c)で仕様差（ADR 0007、残件ではない）。native grammar-SQLのうちSQL側はS30が担当し、1106bで述語の共通変換・副問い合わせ・適用前検査、1106cで関数の橋・結合・集計・集合演算・REAL・暗黙変換を統合（docs/review/reports/S30-cdb524c0.md、S30-1ccd1610.md）。スクリプト側（S01）の1106cのチェックポイントはレビュー済みだが、大量BYTEA一覧のメモリ回帰のため未統合。残る関数・結合などのSQL側とスクリプト側（JavaImporterなど、S01）の実行時adapterは実装待ち（S03のnativeバイナリadapterは1105aで実装済み: docs/review/reports/S03-f402e79e.md）（E14の検査用parse-only文法は1104aで実装済み）。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownership（D7(a)）は実装済み（1104a）。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4255,7 +4258,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
-      "remaining": "1106b（docs/review/reports/O09-e031e043.md）: 全台帳項目について、原版の比較結果（固定ソース1.3.34／配布1.3.36）、それを期待値として読む試験、正常・失敗・取消・競合のどれを見ているか、不足を対応表（docs/inventory/o09-comparisons.json）にまとめ、単体試験で漏れを防ぐ。保存済みの比較結果をすべて現在の実装と突き合わせる道具（tools/o09-comparison.ts）と、比較結果の出自（版・probeのhash・注入したもの・コマンド）の検査を追加。出自が不明な歴史的コマンドは不明のまま失敗扱い。専用の定義は19件追加し、機能ごとの結果の監査75件は残る（open）。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
+      "remaining": "1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4269,7 +4272,9 @@
         "tools/o09-comparison.ts",
         "docs/inventory/o09-comparisons.json",
         "docs/tasks/O09.md",
-        "docs/review/reports/O09-e031e043.md"
+        "docs/review/reports/O09-e031e043.md",
+        "tools/o09-definition-audit.ts",
+        "docs/review/reports/O09-3e4eb96c.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4282,7 +4287,13 @@
           "packages/storage/src/application-header-execution.test.ts",
           "tests/e2e/header-execution.spec.ts",
           "packages/model/src/o09-comparison.test.ts",
-          "packages/storage/src/application-o09-definitions.test.ts"
+          "packages/storage/src/application-o09-definitions.test.ts",
+          "packages/storage/src/application-o09-core-outcomes.test.ts",
+          "packages/storage/src/application-o09-list-outcomes.test.ts",
+          "packages/storage/src/application-o09-workspace-outcomes.test.ts",
+          "packages/storage/src/application-o09-editor-outcomes.test.ts",
+          "packages/storage/src/application-o09-modeler-outcomes.test.ts",
+          "packages/storage/src/application-o09-output-outcomes.test.ts"
         ],
         "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 2026-09-20: XF300の原版比較を45制御+27操作=72ケースへ拡張。追加のMap変更3ケースは配布1.3.36/固定1.3.34で一致。全原版GUI・全台帳の互換検証ではない。"
       },
