@@ -1114,13 +1114,21 @@ public final class DriverProbe {
       evaluator.setValueOf(name + "_LABEL", value);
       trace.clear();
       int count = evaluator.update(false);
+      // XFTableEvaluator.isTooLong checks CHAR only (1616-1625). VARCHAR overflow
+      // reaches Derby; XFTableOperator.execute catches SQLException and returns -1
+      // (630-648), rather than setting a field validation error or invoking AU.
+      int expectedCount = scenario.equals("failure") ? -1 : scenario.equals("conflict") ? 0 : 1;
+      if (count != expectedCount) throw new IllegalStateException("Unexpected " + scenario + " count: " + count);
       List<String> events = new ArrayList<String>(trace);
       List<Map<String,Object>> inside = rows(manual, "SELECT * FROM " + name + " ORDER BY ID");
       String error = evaluator.getFieldOf(name + "_LABEL").getError();
+      if (scenario.equals("failure") && (!error.equals("") || !inside.equals(before)))
+        throw new IllegalStateException("VARCHAR DB rejection changed rows or became field validation");
       if (scenario.equals("normal")) manual.commit();
       manual.rollback();
       output.add(map("case",scenario,
-        "scope","original XFTableEvaluator read/update/counter SQL; fresh authored Derby table; failure is field length validation; cancel is explicit transaction rollback, not GUI cancellation; conflict retains a stale evaluator across a second connection commit",
+        "scope","original XFTableEvaluator read/update/counter SQL; fresh authored Derby table; failure is VARCHAR(60) Derby constraint rejection, not Evaluator CHAR length validation; cancel is explicit transaction rollback, not GUI cancellation; conflict retains a stale evaluator across a second connection commit",
+        "expectedCount",expectedCount,"failureBoundary",scenario.equals("failure")?"database constraint":"not applicable",
         "before",before,"otherWriter",otherWriter,"count",count,"trace",events,"fieldError",error,
         "inside",inside,"afterCallerRollback",rows(auto, "SELECT * FROM " + name + " ORDER BY ID")));
     }

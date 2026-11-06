@@ -19,6 +19,14 @@ import {
   type UnitResults,
 } from '../../../tools/o09-comparison';
 
+import {
+  auditIds,
+  definitionSelectorErrors,
+  inspectDefinitionAudits,
+  definitionAuditSummary,
+  definitionAuditEvidence,
+} from '../../../tools/o09-definition-audit';
+
 const root = resolve('.');
 // JSON inference adds optional undefined keys across heterogeneous records; runtime guards below
 // validate the actual catalog instead of treating that inferred union as a dictionary schema.
@@ -173,6 +181,11 @@ test('O09 discovers an orphaned original capture outside the inventory directory
   mkdirSync(join(directory, 'docs/compatibility'), { recursive: true });
   const empty: Matrix = {
     ...matrix,
+    definitionAudits: matrix.definitionAudits.map((audit) => ({
+      ...audit,
+      pendingReason: 'Synthetic discovery fixture does not exercise definitions.',
+      outcomes: { normal: 'pending', failure: 'pending', cancel: 'pending', conflict: 'pending' },
+    })),
     captures: [],
     comparisons: [],
     nonComparisons: [],
@@ -307,6 +320,7 @@ function results(): UnitResults {
 }
 function oneReader() {
   const value = structuredClone(matrix);
+  value.definitionAudits = [];
   value.comparisons = value.comparisons.filter((comparison) => comparison.id === 'numbering');
   value.rows = value.rows.map((row) => ({
     ...row,
@@ -483,4 +497,203 @@ test('O09 new capture producer records actual argv and refuses to attribute unco
   expect(probe).toContain('Arrays.asList("normal", "failure", "cancel", "conflict")');
   expect(probe).toContain('int count = evaluator.update(false);');
   expect(probe).toContain('cancel is explicit transaction rollback, not GUI cancellation');
+  expect(probe).not.toContain('failure is field length validation');
+  expect(probe).toContain('failure is VARCHAR(60) Derby constraint rejection');
+  expect(probe).toContain('scenario.equals("failure") ? -1 : scenario.equals("conflict") ? 0 : 1');
+  expect(probe).toContain('!error.equals("") || !inside.equals(before)');
+});
+
+test('O09 dedicated audit keeps all 75 IDs and four explicit outcomes separate from original comparisons', () => {
+  expect(matrix.definitionAudits.map((audit) => audit.id)).toEqual(auditIds);
+  expect(auditIds).toHaveLength(75);
+  expect(
+    inspectDefinitionAudits(root, matrix.definitionAudits, matrix.definitionSelectors),
+  ).toEqual([]);
+  expect(
+    definitionAuditSummary(matrix.definitionAudits).finished.length +
+      definitionAuditSummary(matrix.definitionAudits).pending.length,
+  ).toBe(75);
+  const changed = structuredClone(matrix);
+  changed.definitionAudits.pop();
+  expect(inspect(changed)).toContain('definition audit denominator/order differs');
+  const before = aggregate(root, matrix, []);
+  const noWebAudit = { ...matrix, definitionAudits: [] };
+  const after = aggregate(root, noWebAudit, []);
+  expect(before.features).toEqual(after.features);
+  expect(before.captures).toEqual(after.captures);
+  expect(before.ledgerAcceptanceComplete).toBe(false);
+});
+
+test('O09 dedicated selectors reject comments, empty evidence, skipped, refusal-only and owner discovery tests', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'o09-selectors-'));
+  const file = 'packages/storage/src/exercise.test.ts';
+  mkdirSync(join(directory, 'packages/storage/src'), { recursive: true });
+  writeFileSync(
+    join(directory, file),
+    `
+    // test('invented', () => expect(result()).toEqual('ok'));
+    const definition=newDocument('runtime','authored','Authored');
+    const ownerBody=readFileSync('owner.ts','utf8');
+    test('normal', () => { const value=runDefinition(); expect(value).toEqual('ok'); });
+    test.skip('skipped', () => { expect(runDefinition()).toEqual('ok'); });
+    test.fails('known bug', () => { expect(runDefinition()).toEqual('ok'); });
+    describe.skip('disabled owner', () => { test('skipped parent', () => { expect(runDefinition()).toEqual('ok'); }); });
+    test('refusal', () => { expect(() => runDefinition()).toThrow(); });
+    test('discovery', () => { expect(existsSync('owner.ts')).toBe(true); });
+    test('source discovery', () => { const source=readFileSync('owner.ts','utf8'); expect(source).toContain('newTable'); });
+    test('aliased discovery', () => { const body=readFileSync('owner.ts','utf8'); const alias=body.trim(); expect(alias).toContain('newTable'); });
+    test('global discovery', () => { expect(ownerBody).toContain('newTable'); });
+  `,
+  );
+  const selector = {
+    file,
+    name: 'normal',
+    pattern: '^normal$',
+    count: 1,
+    definition: file,
+    assertion: "expect(value).toEqual('ok')",
+  };
+  expect(definitionSelectorErrors(directory, selector)).toEqual([]);
+  for (const name of [
+    'invented',
+    'skipped',
+    'known bug',
+    'skipped parent',
+    'refusal',
+    'discovery',
+    'source discovery',
+    'aliased discovery',
+    'global discovery',
+  ])
+    expect(
+      definitionSelectorErrors(directory, {
+        ...selector,
+        name,
+        pattern: '^' + name + '$',
+        assertion: 'expect(',
+      }).length,
+      name,
+    ).toBeGreaterThan(0);
+  expect(definitionSelectorErrors(directory, { ...selector, assertion: '' })).toContain(
+    'missing assertion excerpt',
+  );
+  expect(definitionSelectorErrors(directory, { ...selector, pattern: '', count: 0 })).toContain(
+    'empty runtime selector',
+  );
+  expect(definitionSelectorErrors(directory, { ...selector, pattern: '^invented$' })).toContain(
+    'runtime selector cannot match declaration',
+  );
+  for (const file of [
+    'packages/../../outside.test.ts',
+    'packages/..\\..\\outside.test.ts',
+    'packages\\..\\..\\outside.test.ts',
+    'packages/../..\\outside.test.ts',
+    'packages/storage\\src/exercise.test.ts',
+    'C:/outside.test.ts',
+    '//server/share/outside.test.ts',
+  ])
+    expect(definitionSelectorErrors(directory, { ...selector, file })).toEqual(['not a unit test']);
+  for (const definition of [
+    'tests/fixtures/../../outside.ts',
+    'tests/fixtures/..\\..\\outside.ts',
+    'tests\\fixtures\\..\\..\\outside.ts',
+    'tests/fixtures\\../..\\outside.ts',
+    'tests/fixtures-other/outside.ts',
+    'C:/outside.ts',
+    '//server/share/outside.ts',
+  ])
+    expect(definitionSelectorErrors(directory, { ...selector, definition })).toEqual([
+      'definition is outside declared input roots',
+    ]);
+  expect(
+    definitionSelectorErrors(directory, { ...selector, definition: 'tests/fixtures/missing.ts' }),
+  ).toContain('missing dedicated definition');
+  const audits = structuredClone(matrix.definitionAudits);
+  audits[0]!.outcomes.normal = {
+    state: 'exercised',
+    side: 'web-only',
+    reason: 'Synthetic mutation',
+    selectors: [],
+  };
+  expect(inspectDefinitionAudits(root, audits, matrix.definitionSelectors).join('\n')).toContain(
+    'empty or falsely original definition outcome',
+  );
+  audits[0]!.outcomes.normal = { state: 'not-applicable', reason: '' };
+  expect(inspectDefinitionAudits(root, audits, matrix.definitionSelectors).join('\n')).toContain(
+    'empty definition outcome',
+  );
+  audits[0]!.outcomes.normal = {
+    state: 'exercised',
+    side: 'web-only',
+    reason: 'Mutation',
+    selectors: ['invented'],
+  };
+  expect(inspectDefinitionAudits(root, audits, matrix.definitionSelectors).join('\n')).toContain(
+    'missing definition selector reference',
+  );
+});
+
+test('O09 executed definition selectors require every exact expanded case once without skips or missing suites', () => {
+  const audit = structuredClone(matrix.definitionAudits[0]!);
+  audit.outcomes = {
+    normal: {
+      state: 'exercised',
+      side: 'web-only',
+      reason: 'Synthetic runtime fixture',
+      selectors: [
+        {
+          file: 'packages/example.test.ts',
+          name: 'authored %s',
+          pattern: '^authored (Web|imported)$',
+          count: 2,
+          definition: 'unused',
+          assertion: 'unused',
+        },
+      ],
+    },
+    failure: 'pending',
+    cancel: 'pending',
+    conflict: 'pending',
+  };
+  const results: UnitResults = [
+    {
+      file: resolve('packages/example.test.ts'),
+      assertions: [
+        { fullName: 'authored Web', status: 'passed' },
+        { fullName: 'authored imported', status: 'passed' },
+      ],
+    },
+  ];
+  const evidence = (input: UnitResults) => definitionAuditEvidence([audit], input)[0]!.passed;
+  expect(evidence(results)).toBe(true);
+  expect(evidence([])).toBe(false);
+  expect(evidence([...results, ...results])).toBe(false);
+  // Count two cannot hide a missing imported case behind two passing Web cases.
+  expect(
+    evidence([
+      { ...results[0]!, assertions: [results[0]!.assertions[0]!, results[0]!.assertions[0]!] },
+    ]),
+  ).toBe(false);
+  expect(evidence([{ ...results[0]!, error: 'setup error' }])).toBe(false);
+  expect(evidence([{ ...results[0]!, assertions: results[0]!.assertions.slice(1) }])).toBe(false);
+  for (const status of ['failed', 'skipped', 'pending', 'todo'])
+    expect(
+      evidence([
+        {
+          ...results[0]!,
+          assertions: results[0]!.assertions.map((assertion) => ({ ...assertion, status })),
+        },
+      ]),
+    ).toBe(false);
+  expect(
+    definitionAuditEvidence(
+      [audit],
+      [
+        {
+          file: resolve('packages/example.test.ts'),
+          assertions: [{ fullName: 'not selected', status: 'passed' }],
+        },
+      ],
+    )[0]!.passed,
+  ).toBe(false);
 });

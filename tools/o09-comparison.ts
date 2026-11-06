@@ -4,6 +4,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import {
+  inspectDefinitionAudits,
+  definitionAuditSummary,
+  definitionAuditEvidence,
+  type DefinitionAudit,
+  type DefinitionSelector,
+} from './o09-definition-audit';
 
 export type Outcome = 'normal' | 'failure' | 'cancel' | 'conflict';
 export type Capture = {
@@ -29,6 +36,8 @@ export type Comparison = {
 export type Matrix = {
   format: string;
   ledgerCount: number;
+  definitionAudits: DefinitionAudit[];
+  definitionSelectors: Record<string, DefinitionSelector>;
   captures: Capture[];
   comparisons: Comparison[];
   nonComparisons: { capture: string; file: string; name: string; reason: string }[];
@@ -248,7 +257,11 @@ export function inspectMatrix(
   ledger: { items: { id: string }[] },
   m1: string[],
 ) {
-  const errors: string[] = [];
+  const errors: string[] = inspectDefinitionAudits(
+    root,
+    matrix.definitionAudits,
+    matrix.definitionSelectors,
+  );
   const ids = ledger.items.map((item) => item.id);
   if (
     matrix.ledgerCount !== ids.length ||
@@ -510,7 +523,13 @@ export function aggregate(
       gap: row.gap,
     };
   });
+  const definitionEvidence = definitionAuditEvidence(
+    matrix.definitionAudits,
+    results,
+    matrix.definitionSelectors,
+  );
   const passed =
+    definitionEvidence.every((entry) => entry.passed) &&
     captures.length > 0 &&
     captures.every(
       (capture) =>
@@ -524,6 +543,8 @@ export function aggregate(
     passed,
     scope: 'committed-capture-assertion-projections-only',
     ledgerAcceptanceComplete: false,
+    definitionAudit: definitionAuditSummary(matrix.definitionAudits),
+    definitionEvidence,
     meaning:
       'match covers only the explicitly named assertion projection; never whole-feature compatibility',
     captures,
@@ -610,6 +631,17 @@ export function runComparisons(root: string, matrix: Matrix, output: string) {
     ...new Set([
       ...matrix.comparisons.map((comparison) => comparison.test.file),
       ...matrix.nonComparisons.map((entry) => entry.file),
+      ...matrix.definitionAudits.flatMap((audit) =>
+        Object.values(audit.outcomes).flatMap((outcome) =>
+          typeof outcome === 'object' && outcome.state === 'exercised'
+            ? outcome.selectors.flatMap((entry) => {
+                const selector =
+                  typeof entry === 'string' ? matrix.definitionSelectors[entry] : entry;
+                return selector ? [selector.file] : [];
+              })
+            : [],
+        ),
+      ),
     ]),
   ];
   if (!files.length)
