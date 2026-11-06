@@ -203,18 +203,18 @@
 - **解除される項目:** O07のこの条件。
 - **状態:** 未決（2026-11-06追加）。
 
-### D15 SQLite内蔵DBのSQL接続context（O02のDEFAULTだけ）
+### D15 SQLite内蔵DBのSQL接続context（O02のDEFAULTとS30の述語）
 
-- **止まる条件:** O02のDEFAULTのうち、(a) USER/CURRENT_USER/SESSION_USER・CURRENT SCHEMA/SQLID・CURRENT_ROLEの値の選択、(b) locale固有文字列からDATE/TIME/TIMESTAMPを作る際のDB territory/日時formatの選択。24:00と歴史的日序、通常のISO/USA/欧州形式、その他の工学作業は止めない。
+- **止まる条件:** O02のDEFAULTと、S30の述語（FixedWhere・見出し/明細・参照・Evaluatorの条件と副問い合わせ）のうち、(a) USER/CURRENT_USER/SESSION_USER・CURRENT SCHEMA/SQLID・CURRENT_ROLEの値の選択、(b) locale固有文字列からDATE/TIME/TIMESTAMPを作る際のDB territory/日時formatの選択。24:00と歴史的日序、通常のISO/USA/欧州形式、その他の工学作業は止めない。
 - **原典の証拠:** Driver `Session.java:619–622,697–702` はSystemのDatabaseUserと接続URLでJDBC接続する。配布help `System.HTML:72` は接続ユーザ（Derbyではschema名と同値）と説明し、Web/Driverのログイン利用者ではない。Derby 10.12 `SpecialFunctionNode.java:153–185` と `GenericLanguageConnectionContext.java:404–437,2177–2179,3561–3570` は接続のuser/schema/roleを読む。`BasicDatabase.java:158–170,513–550` はDB作成時territory（未指定なら当時のJVM locale）を永続化し、LONG DateFormatを返す。日付/時刻のlocale fallbackは `SQLDate.java:474–499`, `SQLTime.java:519–550`, `SQLTimestamp.java:532–556`。
 - **現状:** SQLiteにはSQL認証user/roleやDerbyのDB territoryがない。`main`はSQLiteのDB名で、原本の認証schemaではない。取り込んだDatabaseUserをSQLiteが認証したわけでもない。S12のWeb所有者は別の概念で、認証の実装だけではこれらの値は決まらない。原本DBの作成時localeはxeafの文字列だけから復元できない。
 - **選択肢:**
   - (a) Webログイン/サーバlocaleを流用する（原本の意味を変更し、別PC/別利用者で変わる）。
   - (b) プロジェクトに明示的なSQL互換context（接続identity/schema、SQL authorization有無とrole、territoryとformat profile）を設定・保存する。取り込んだ値は認証済みとは扱わず、初期候補として確認する。Web作成にも同じ契約を使う。
-  - (c) 内蔵SQLiteではこれらのDEFAULTだけ理由を示して拒否する。定義は保持して編集できる。
+  - (c) 内蔵SQLiteでは、これらの値を使うDEFAULTと述語だけ理由を示して拒否する。定義は保持して編集できる。
 - **推奨:** (b)。未設定の間は(c)とし、決定前に値を捏造しない。localeは単なるen-US等の推測ではなく、使用するformat/calendar profileも固定する。CURRENT_ROLEはroles無効時の原本の拒否も保つ。
 - **解除される項目:** 上記(a)(b)だけ。外部DB/DDLはD2、強制する動的参照はD11のまま。
-- **状態:** 未決（2026-11-06、1106aの原典監査で追加）。実装側は共通temporal adapterでlocale fallbackを明示拒否し、registerも適用前に拒否する。既存のS12/E18という「owner待ち」から、値の選択が必要なこの判断に限定する。
+- **状態:** 未決（2026-11-06、1106aの原典監査で追加）。実装側は共通temporal adapterでlocale fallbackを明示拒否し、registerも適用前に拒否する。既存のS12/E18という「owner待ち」から、値の選択が必要なこの判断に限定する。1106bで、述語の中の同じ値も同じ接続contextに依存するため、coordinatorがこの判断の範囲に含めた。S30は述語の中のregisterと地域依存の文字列を構文と識別子のスコープで判定して実行前に拒否し、同名の通常列は受け付ける（docs/review/reports/S30-cdb524c0.md）。
 
 ## 資料・人の作業
 

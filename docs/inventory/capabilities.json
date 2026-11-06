@@ -3717,7 +3717,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "定義の固定条件を型付きで評価し失敗を明示する",
-      "remaining": "SQL関数・演算・副問い合わせ・参照先条件",
+      "remaining": "1106b（docs/review/reports/S30-cdb524c0.md）: FixedWhere・見出し/明細・参照・Evaluatorの条件を、E14の共通構文木からDerbyの意味（TIMESTAMPは値で比較、UTF-16の文字比較とLIKE/ESCAPEはO02と共通、型付きの四則・ABS/SQRT/MOD/LENGTH、BETWEEN）でSQLiteへ変換し、値はbindする。同じプロジェクト内の表に限ったIN/EXISTS/スカラー・相関副問い合わせ、投影の型で一意性を見るDISTINCT、真偽値の投影を実装。条件を落として結果を広げることはせず、不明な構文は実行前に拒否。通常の編集と適用前に、Web作成と取込の定義を同じ検査にかける。接続の利用者・スキーマ・ロールと地域依存の日時文字列は、述語でもD15（docs/milestones/m1-decisions.md）待ちで拒否し、同名の通常列は受け付ける。残る工学課題（open）: 他の文字列・日時・型変換・SYSFUN/JDBC関数、より広いCAST/CASE、文字と数値の暗黙変換、REALの丸め、結合・集計・集合演算・VALUES・取得件数・限定子付き副問い合わせ。外部DBの方言はM1後（D2）。原版との全条件比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML",
@@ -3725,11 +3725,23 @@
       ],
       "implementationEvidence": [
         "packages/storage/src/application-fixed-where.ts",
-        "docs/fixed-where-runtime.md"
+        "docs/fixed-where-runtime.md",
+        "packages/model/src/sql-predicate.ts",
+        "packages/storage/src/application-decimal.ts",
+        "packages/storage/src/application-derby-compare.ts",
+        "docs/tasks/S30.md",
+        "docs/review/reports/S30-cdb524c0.md"
       ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": ["packages/storage/src/application-fixed-where.test.ts"],
+        "relatedTests": [
+          "packages/storage/src/application-fixed-where.test.ts",
+          "packages/model/src/sql-predicate.test.ts",
+          "packages/storage/src/application-predicate-publication.test.ts",
+          "packages/storage/src/application-subdb-evaluator.test.ts",
+          "packages/storage/src/connection-lifecycle.test.ts",
+          "tests/e2e/fixed-where.spec.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -3996,7 +4008,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
-      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来はD12(c)で仕様差（ADR 0007、残件ではない）。native grammar-SQLの実行時adapterは実装待ち（S03のnativeバイナリadapterは1105aで実装済み: docs/review/reports/S03-f402e79e.md）（E14の検査用parse-only文法は1104aで実装済み）。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownership（D7(a)）は実装済み（1104a）。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
+      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来はD12(c)で仕様差（ADR 0007、残件ではない）。native grammar-SQLのうちSQL側はS30が担当し、1106bで述語の共通変換・副問い合わせ・適用前検査を統合（docs/review/reports/S30-cdb524c0.md）。残る関数・結合などのSQL側とスクリプト側（JavaImporterなど、S01）の実行時adapterは実装待ち（S03のnativeバイナリadapterは1105aで実装済み: docs/review/reports/S03-f402e79e.md）（E14の検査用parse-only文法は1104aで実装済み）。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownership（D7(a)）は実装済み（1104a）。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4022,7 +4034,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "有効版を固定し差分検査後にDBへ適用する",
-      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否（方針待ち: D11、docs/milestones/m1-decisions.md）。1105a: 再構築時、管理外のCHECK・生成列・部分索引の条件・索引式・ビュー・トリガー・DEFAULTは元の文面のまま保持し、それらが読む列の削除・改名・型変更は変更前に対象と理由を示して拒否する。所有するdefaultは、原版のDerby文法が出せる形（NULL、型付きリテラル、JDBC日時リテラル、CURRENT DATE/TIME/TIMESTAMP、引数の型を検査したDATE/TIME/TIMESTAMP）を共通文法で受け付ける。原版が出せない計算式・CASE・副問い合わせは拒否で正しい（docs/review/reports/O02-94cb9550.md）。1106a（docs/review/reports/O02-01632852.md）: 共通の日時adapterで、旧暦をまたぐ日付の通し日、24時を含む一日の終わり、原版JDBCの日付・時刻側の変換を保存する。定数式は原版Derbyと同じく、桁の決まった小数の割り算、ABS/SQRT/MOD、連結、暗黙の数値変換、束縛時に検査する正当なCAST（選ばれない分岐も含む）、CASE/NULLIF/COALESCE、NULLと範囲の順序を守るLENGTH/SUBSTR/LOCATE/TRIM、INSERT時に評価する時計を受け付ける。日時から文字へのCASTは同じ結果を出せるadapterがないため理由を示して拒否。接続の利用者・スキーマ・ロールのdefaultと、地域依存の日時文字列は方針待ち（D15、docs/milestones/m1-decisions.md）で、理由を示して拒否。残る工学課題（open）: データ型の包み・取出し関数、SYSFUN/JDBC関数、より広いCASE/CAST、一般の動的な正確数値・UTF-16 adapter、Javaの関数・型（関数の本体と目録は資料がない。呼出しの仕組みは工学課題）、XML（共通の値の運び手とadapter）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
+      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否（方針待ち: D11、docs/milestones/m1-decisions.md）。1105a: 再構築時、管理外のCHECK・生成列・部分索引の条件・索引式・ビュー・トリガー・DEFAULTは元の文面のまま保持し、それらが読む列の削除・改名・型変更は変更前に対象と理由を示して拒否する。所有するdefaultは、原版のDerby文法が出せる形（NULL、型付きリテラル、JDBC日時リテラル、CURRENT DATE/TIME/TIMESTAMP、引数の型を検査したDATE/TIME/TIMESTAMP）を共通文法で受け付ける。原版が出せない計算式・CASE・副問い合わせは拒否で正しい（docs/review/reports/O02-94cb9550.md）。1106a（docs/review/reports/O02-01632852.md）: 共通の日時adapterで、旧暦をまたぐ日付の通し日、24時を含む一日の終わり、原版JDBCの日付・時刻側の変換を保存する。定数式は原版Derbyと同じく、桁の決まった小数の割り算、ABS/SQRT/MOD、連結、暗黙の数値変換、束縛時に検査する正当なCAST（選ばれない分岐も含む）、CASE/NULLIF/COALESCE、NULLと範囲の順序を守るLENGTH/SUBSTR/LOCATE/TRIM、INSERT時に評価する時計を受け付ける。日時から文字へのCASTは同じ結果を出せるadapterがないため理由を示して拒否。接続の利用者・スキーマ・ロールのdefaultと、地域依存の日時文字列は方針待ち（D15、docs/milestones/m1-decisions.md）で、理由を示して拒否。1106b（docs/review/reports/O02-ddbc7cd0.md）: 原版がDEFAULTで受け付ける形をDerbyの文法・binderで確かめ、データ型の包み・取出し関数（日時から文字への形を除く）、JDBCのLENGTH/CURDATE/CURTIME、CONCAT、SYSFUNの8関数、原典どおりのEXP/LN/LOG（fdlibm、出典表示つき）、IN/BETWEEN/WHENの並び、CASEの結果型、BOOLEAN・CLOBのCAST、動的な正確数値・UTF-16 adapter、Derbyと同じNULLIF/COALESCEの型、演算ごとの桁の上限、DOUBLEの負のゼロ、空白を補う文字比較、LIKE/ESCAPEを実装。文字比較とLIKEはS30の述語と共通の部品（sql-native-functions.ts）。残る工学課題（open）: 日時と文字の変換の形、残る数学・暦の関数と日時の加減算、より広いCAST、XML（共通の値の運び手とadapter）。Javaの関数・型は関数の目録・型・本体の資料がなく保留（blocked）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
       "sources": ["driver/help/MainMenu.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4037,7 +4049,9 @@
         "packages/storage/src/application-migration-table-sql.ts",
         "docs/review/reports/O02-23edbcd7.md",
         "docs/review/reports/O02-94cb9550.md",
-        "docs/review/reports/O02-01632852.md"
+        "docs/review/reports/O02-01632852.md",
+        "packages/storage/src/sql-native-functions.ts",
+        "docs/review/reports/O02-ddbc7cd0.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4052,7 +4066,8 @@
           "packages/storage/src/application-migration-objects.test.ts",
           "packages/storage/src/application-migration-table-sql.test.ts",
           "packages/storage/src/application-migration-defaults.test.ts",
-          "packages/storage/src/application-dynamic-reference-validation.test.ts"
+          "packages/storage/src/application-dynamic-reference-validation.test.ts",
+          "packages/storage/src/sql-native-functions.test.ts"
         ],
         "note": "D7(a)・動的参照の安全な範囲・default検査を独立レビュー後に統合。full gate .scratch/gate/0fa6d9806418.json PASS（単体7,715、画面1,427）。外部DB（D2）、強制する動的参照（D11）、広い述語・default式（open）は残る。原版GUI/Mac比較は未検証。"
       },
@@ -4240,7 +4255,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
-      "remaining": "全台帳項目と未使用機能の専用定義、比較ツールと対応範囲の拡張（open）。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
+      "remaining": "1106b（docs/review/reports/O09-e031e043.md）: 全台帳項目について、原版の比較結果（固定ソース1.3.34／配布1.3.36）、それを期待値として読む試験、正常・失敗・取消・競合のどれを見ているか、不足を対応表（docs/inventory/o09-comparisons.json）にまとめ、単体試験で漏れを防ぐ。保存済みの比較結果をすべて現在の実装と突き合わせる道具（tools/o09-comparison.ts）と、比較結果の出自（版・probeのhash・注入したもの・コマンド）の検査を追加。出自が不明な歴史的コマンドは不明のまま失敗扱い。専用の定義は19件追加し、機能ごとの結果の監査75件は残る（open）。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4250,7 +4265,11 @@
         "docs/record-prompt-runtime.md",
         "apps/web/src/RecordForm.tsx",
         "docs/header-execution-runtime.md",
-        "docs/inventory/driver-header-execution-reference.md"
+        "docs/inventory/driver-header-execution-reference.md",
+        "tools/o09-comparison.ts",
+        "docs/inventory/o09-comparisons.json",
+        "docs/tasks/O09.md",
+        "docs/review/reports/O09-e031e043.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4261,7 +4280,9 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/record-prompt.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
-          "tests/e2e/header-execution.spec.ts"
+          "tests/e2e/header-execution.spec.ts",
+          "packages/model/src/o09-comparison.test.ts",
+          "packages/storage/src/application-o09-definitions.test.ts"
         ],
         "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 2026-09-20: XF300の原版比較を45制御+27操作=72ケースへ拡張。追加のMap変更3ケースは配布1.3.36/固定1.3.34で一致。全原版GUI・全台帳の互換検証ではない。"
       },
