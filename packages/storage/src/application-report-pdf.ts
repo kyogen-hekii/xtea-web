@@ -36,13 +36,19 @@ export type ReportGraphicRenderer = (input: {
   values: Readonly<RecordValues>;
   /** Same XF290 external-value adapter as DataSource text, without blank padding. */
   externalValue: (source: string) => string;
-}) => Promise<ReportGraphic>;
+  /** Recoverable acquisition diagnostics; never a substitute for a fatal exception. */
+  warning?: (message: string) => void;
+  /** Numeric definition position only; never a datasource value, filename or raw token. */
+  position?: string;
+}) => Promise<ReportGraphic | undefined>;
 export type ReportCellInput = {
   phrase: ReportPhrase;
   text: (token: ReportToken) => ReportText;
   fn?: ModelFunction;
   values?: Readonly<RecordValues>;
   externalValue?: (source: string) => string;
+  /** XF390:898–906,981–989: failed detail images retain the external filename. */
+  imageFallback?: boolean;
 };
 export type ReportTableInput = {
   widths: number[];
@@ -61,6 +67,7 @@ export type RenderReportInput = {
   values?: Readonly<RecordValues>;
   externalValue?: (source: string) => string;
   graphics?: ReportGraphicRenderer;
+  warning?: (message: string) => void;
   tables?: ReportTableInput[];
   footer?: Omit<ReportCellInput, 'phrase'>;
 };
@@ -173,22 +180,28 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
   const headerCount = def.phrases.filter((p) => p.block === 'HEADER').length;
   let totalText = 0;
   const fonts = new Map<string, Promise<PDFFont>>();
+  let cellFallbackFont: Promise<PDFFont> | undefined;
   const prepare = async (
     phrase: ReportPhrase,
     width: number,
     context: ReportCellInput = { phrase, ...input },
+    position = '句 ' + (def.phrases.indexOf(phrase) + 1),
+    overrideFont?: PDFFont,
   ): Promise<Prepared> => {
-    const key = phrase.fontId + '/' + phrase.style;
-    if (!fonts.has(key))
-      fonts.set(
-        key,
-        resolveReportFont(pdf, input.document, phrase.fontId, phrase.style, input.assets),
-      );
-    const font = await fonts.get(key)!;
+    let font = overrideFont;
+    if (!font) {
+      const key = phrase.fontId + '/' + phrase.style;
+      if (!fonts.has(key))
+        fonts.set(
+          key,
+          resolveReportFont(pdf, input.document, phrase.fontId, phrase.style, input.assets),
+        );
+      font = await fonts.get(key)!;
+    }
     input.signal?.throwIfAborted();
     const glyphs = new Set(font.getCharacterSet());
     const atoms: Atom[] = [];
-    for (const token of phrase.tokens) {
+    for (const [tokenIndex, token] of phrase.tokens.entries()) {
       input.signal?.throwIfAborted();
       if (['Image', 'DataSourceImage', 'Barcode', 'Line', 'Rect'].includes(token.kind)) {
         if (!input.graphics) throw new Error('PDF描画アダプター未接続 (R16): ' + token.kind);
@@ -198,6 +211,8 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
           font,
           token,
           phrase,
+          warning: input.warning,
+          position: position + ' / ' + token.kind + ' ' + (tokenIndex + 1),
           assets: input.assets,
           document: input.document,
           fn: context.fn ?? input.fn,
@@ -209,10 +224,38 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
           },
         });
         input.signal?.throwIfAborted();
-        if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
-          throw new Error('PDF描画サイズが不正です。');
-        atoms.push({ graphic, width: graphic.width });
-        continue;
+        if (graphic) {
+          if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
+            throw new Error('PDF描画サイズが不正です。');
+          atoms.push({ graphic, width: graphic.width });
+          continue;
+        }
+        // Omit the unavailable chunk before wrapping: zero-width placeholder
+        // atoms would still affect line heights. Only XF390 detail cells use text.
+        if (!context.imageFallback || token.kind !== 'DataSourceImage') continue;
+        // XF390:898–908,981–991 constructs Cell(String), not a Phrase
+        // using fontTableCellData. Its default is Helvetica/12/normal/black.
+        // This image-only cell has already validated its configured font above;
+        // do not relax ordinary font failures or substitute for other text.
+        const text = context.externalValue!(token.args[0]!);
+        const fallbackPhrase = {
+          ...phrase,
+          fontSize: 12,
+          style: 'NORMAL',
+          tokens: [{ kind: 'Text', args: [text], raw: '' }],
+        };
+        cellFallbackFont ??= pdf.embedFont(StandardFonts.Helvetica);
+        return prepare(
+          fallbackPhrase,
+          width,
+          {
+            ...context,
+            imageFallback: false,
+            text: () => ({ text }),
+          },
+          position,
+          await cellFallbackFont,
+        );
       }
       const value = context.text(token);
       totalText += value.text.length;
@@ -246,23 +289,32 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     ),
   );
   const tables = [];
-  for (const table of input.tables ?? []) {
+  for (const [tableIndex, table] of (input.tables ?? []).entries()) {
     const sum = table.widths.reduce((a, b) => a + b, 0);
     if (sum <= 0 || table.headings.length !== table.widths.length)
       throw new Error('PDF表のカラム幅が不正です。');
     const widths = table.widths.map((width) => (bodyWidth * width) / Math.max(100, sum));
-    const cells = (row: ReportCellInput[]) => {
+    const cells = (row: ReportCellInput[], rowPosition: string) => {
       if (row.length !== widths.length) throw new Error('PDF表のセル数が不正です。');
-      return Promise.all(row.map((cell, i) => prepare(cell.phrase, widths[i]! - 4, cell)));
+      return Promise.all(
+        row.map((cell, i) =>
+          prepare(
+            cell.phrase,
+            widths[i]! - 4,
+            cell,
+            '表 ' + (tableIndex + 1) + ' / ' + rowPosition + ' / 列 ' + (i + 1),
+          ),
+        ),
+      );
     };
     tables.push({
       widths,
       caption: table.caption
         ? await prepare(table.caption.phrase, bodyWidth, table.caption)
         : undefined,
-      headings: await cells(table.headings),
-      rows: await Promise.all(table.rows.map(cells)),
-      total: table.total ? await cells(table.total) : undefined,
+      headings: await cells(table.headings, '見出し'),
+      rows: await Promise.all(table.rows.map((row, index) => cells(row, '行 ' + (index + 1)))),
+      total: table.total ? await cells(table.total, '合計') : undefined,
     });
   }
   const headers = prepared.filter((p) => p.phrase.block === 'HEADER');

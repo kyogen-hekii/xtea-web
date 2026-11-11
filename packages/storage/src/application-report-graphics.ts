@@ -7,7 +7,12 @@ import type { ReportGraphicRenderer } from './application-report-pdf';
 const empty = { width: 0, height: 0, draw() {} };
 const budgets = new WeakMap<
   PDFDocument,
-  { commands: number; rectangles: number; pixels: number; images: Map<string, Promise<PDFImage>> }
+  {
+    commands: number;
+    rectangles: number;
+    pixels: number;
+    images: Map<string, Promise<PDFImage | string>>;
+  }
 >();
 function bounds(page: PDFPage, x: number, y: number, w: number, h: number) {
   if (x < 0 || y < 0 || x + w > page.getWidth() || y + h > page.getHeight())
@@ -24,6 +29,8 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
   fn,
   externalValue,
   font,
+  warning,
+  position,
 }) => {
   let budget = budgets.get(pdf);
   if (!budget) {
@@ -100,17 +107,37 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
     };
   }
   const reference = token.kind === 'DataSourceImage' ? externalValue(args[0]!) : (args[0] ?? '');
+  // XF290:580–596,615–632: failure to acquire an image omits this chunk,
+  // not the report. Resolve only against project bytes: never retry via IO.
+  // Keep externalValue(), aggregate budgets and draw/layout failures OUTSIDE
+  // recovery; these are not failures to obtain the native image.
+  const unavailable = (reason: string) => {
+    // Image values are data, not safe display names: they may contain signed
+    // URL credentials/tokens or private host directories. Publish no part of
+    // them, even for rejected paths; numeric definition positions suffice.
+    warning?.(
+      'PDF画像を省略: 機能 ' +
+        JSON.stringify(fn.id) +
+        ' (' +
+        JSON.stringify(fn.name) +
+        ') / ' +
+        (position ?? '画像チャンク') +
+        ' — ' +
+        reason,
+    );
+    return undefined;
+  };
   const resolved = resolveAsset(reference, assets, document.attributes.ImageFileFolder ?? '');
-  if (resolved.status !== 'resolved')
-    throw new Error('PDF画像: ' + resolved.reason + ' (' + reference + ')');
+  if (resolved.status !== 'resolved') return unavailable(resolved.reason);
   const asset = assets.find((asset) => asset.path === resolved.path)!;
   if (
     asset.kind !== 'image' ||
     !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(asset.mime)
   )
-    throw new Error('PDF画像形式はPNG/JPEG/GIF/WebPです: ' + reference);
+    return unavailable('PDF画像形式はPNG/JPEG/GIF/WebPです');
   const bytes = Buffer.from(asset.base64, 'base64');
-  if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw new Error('PDF画像は各8MiB以内です。');
+  if (!bytes.length || bytes.length > 8 * 1024 * 1024)
+    return unavailable('画像のバイト列が空、または各8MiBの上限を超えています');
   // Do not let a mislabeled SVG/other decoder interpret external resource references.
   const signature =
     asset.mime === 'image/png'
@@ -121,7 +148,7 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
           ? /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString('ascii'))
           : bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
             bytes.subarray(8, 12).toString('ascii') === 'WEBP';
-  if (!signature) throw new Error('PDF画像の署名が形式と一致しません: ' + reference);
+  if (!signature) return unavailable('画像の署名が形式と一致しません');
   const [dx, dy, requestedWidth, requestedHeight] = [1, 2, 3, 4].map((i) =>
     Number(args[i] || 0),
   ) as [number, number, number, number];
@@ -131,22 +158,32 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
     // repeated assets count their pixels once and embed one image resource.
     const currentBudget = budget;
     pending = (async () => {
+      let png: Buffer;
+      let pixels: number;
       try {
-        // Explicit codecs and decompressed pixel bound. First frame only,
+        // Explicit codecs and per-image decompressed bound. First frame only,
         // matching native BufferedImage; MIME/codec mismatch is never accepted.
         const decoder = sharp(bytes, { limitInputPixels: 16 * 1024 * 1024, animated: false });
         const meta = await decoder.metadata();
-        if ('image/' + meta.format !== asset.mime) throw Error('codec');
-        currentBudget.pixels += (meta.width ?? 0) * (meta.height ?? 0);
-        if (currentBudget.pixels > 32 * 1024 * 1024) throw Error('pixels');
-        return await pdf.embedPng(await decoder.png().toBuffer());
+        if ('image/' + meta.format !== asset.mime) return '画像のコーデックが形式と一致しません';
+        pixels = (meta.width ?? 0) * (meta.height ?? 0);
+        png = await decoder.png().toBuffer();
       } catch {
-        throw new Error('PDF画像を読み込めません（形式・画素数を確認）: ' + reference);
+        return '画像を読み込めません（破損・非対応形式・画素数上限16Miを確認）';
+      }
+      currentBudget.pixels += pixels;
+      if (currentBudget.pixels > 32 * 1024 * 1024)
+        throw new Error('PDF画像の合計画素数上限32Miを超えています。');
+      try {
+        return await pdf.embedPng(png);
+      } catch {
+        return '画像をPDF用に読み込めません';
       }
     })();
     budget.images.set(resolved.path, pending);
   }
   const image = await pending;
+  if (typeof image === 'string') return unavailable(image);
   // scaleToFit when both positive; native single-axis defaults cap enlargement at 100%.
   const scale =
     requestedWidth > 0 && requestedHeight > 0

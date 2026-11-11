@@ -107,7 +107,7 @@ test('I07 portable XF390 fonts/images/attachment references survive UI package i
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('I07 XF390 consumer rejects missing/foreign assets and unsafe paths without PDF or caller commit', async ({
+test('I07 XF390 consumer warns for missing/foreign images and unsafe paths but rejects font failures atomically', async ({
   page,
 }) => {
   const create = async () =>
@@ -167,10 +167,34 @@ test('I07 XF390 consumer rejects missing/foreign assets and unsafe paths without
         data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
       })
     ).json();
-    expect(state.status, JSON.stringify(state)).toBe('failed');
-    expect(state.error).toMatch(/PDF/);
-    expect(state.outputs).toBeUndefined();
-    expect(state.commits).toBe(0);
-    expect((await readRecords(page, base + '/execute/Portable_List/records')).total).toBe(0);
+    if (kind.includes('image') || kind.includes('folder')) {
+      expect(state.status, JSON.stringify(state)).toBe('completed');
+      expect(state.result.RETURN_CODE).toBe('00');
+      expect(state.outputs).toHaveLength(1);
+      expect(state.outputs[0].warnings.length).toBeGreaterThan(0);
+      expect(state.logs).toEqual(expect.arrayContaining(state.outputs[0].warnings));
+      expect(state.commits).toBe(1);
+      expect((await readRecords(page, base + '/execute/Portable_List/records')).total).toBe(1);
+      const response = await page.request.get(
+        base + '/execute/runs/' + state.id + '/outputs/' + state.outputs[0].id,
+      );
+      const pdf = await inspectReportGraphics(await response.body());
+      expect(pdf.pdf.getPageCount()).toBe(1);
+      expect(pdf.unicodeText).toContain('日本語');
+      expect(pdf.operators.join('\n').match(/\/Image-[\d]+ Do/g) ?? []).toHaveLength(
+        kind === 'unsafe image' ? 4 : 0,
+      );
+      if (kind !== 'unsafe image') {
+        expect(pdf.text.split('./mark.png')).toHaveLength(3);
+        expect(pdf.operators.join('\n')).toMatch(/\/Helvetica-[\d]+ 12 Tf/);
+        expect(pdf.unicodeText.match(/日本語/g)).toHaveLength(7);
+      }
+    } else {
+      expect(state.status, JSON.stringify(state)).toBe('failed');
+      expect(state.error).toMatch(/PDF/);
+      expect(state.outputs).toBeUndefined();
+      expect(state.commits).toBe(0);
+      expect((await readRecords(page, base + '/execute/Portable_List/records')).total).toBe(0);
+    }
   }
 });

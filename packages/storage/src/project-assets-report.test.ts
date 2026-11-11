@@ -107,50 +107,136 @@ const failures = [
   'detail image',
   'data image',
   'detail traversal',
+  'corrupt image',
+  'physical detail image',
 ] as const;
-test.each(failures)(
-  'I07 XF390 %s fails closed without caller commit/PDF or foreign asset access',
-  async (kind) => {
-    const f = setup();
-    const doc = f.bundle.definition.documents[0]!;
-    const report = doc.functions.find((fn) => fn.type === 'XF390')!;
-    if (kind === 'foreign image' || kind === 'missing image')
-      f.bundle.assets = f.bundle.assets.filter((a) => a.kind !== 'image');
-    if (kind === 'foreign font') f.bundle.assets = f.bundle.assets.filter((a) => a.kind !== 'font');
-    if (kind === 'detail image' || kind === 'data image' || kind === 'detail traversal') {
-      f.store.putAsset(f.source, 3, { ...f.assets[0]!, path: 'pictures/foreign.png' });
-      const root = doc.functions.find((fn) => fn.id === f.root.id)!;
-      root.scripts[0]!.text = root.scripts[0]!.text.replace(
-        kind === 'data image' ? "'PHOTO','mark.png'" : "'PHOTO','./mark.png'",
-        kind === 'detail traversal' ? "'PHOTO','../pictures/mark.png'" : "'PHOTO','foreign.png'",
+for (const form of ['web', 'modern', 'legacy'])
+  test.each(failures)(
+    `I07 XF390 ${form} %s safely handles image acquisition and refuses non-image failure without foreign asset access`,
+    async (kind) => {
+      const f = setup(form);
+      const doc = f.bundle.definition.documents[0]!;
+      const report = doc.functions.find((fn) => fn.type === 'XF390')!;
+      if (kind === 'foreign image' || kind === 'missing image')
+        f.bundle.assets = f.bundle.assets.filter((a) => a.kind !== 'image');
+      if (kind === 'foreign font')
+        f.bundle.assets = f.bundle.assets.filter((a) => a.kind !== 'font');
+      if (kind === 'corrupt image')
+        f.bundle.assets.find((a) => a.kind === 'image')!.base64 = Buffer.from(
+          f.assets[0]!.base64,
+          'base64',
+        )
+          .subarray(0, 24)
+          .toString('base64');
+      if (kind === 'physical detail image')
+        report.details![0]!.attributes.OrderBy = f.lines.id + '.SEQ(A)';
+      if (
+        kind === 'detail image' ||
+        kind === 'physical detail image' ||
+        kind === 'data image' ||
+        kind === 'detail traversal'
+      ) {
+        f.store.putAsset(f.source, 3, { ...f.assets[0]!, path: 'pictures/foreign.png' });
+        const root = doc.functions.find((fn) => fn.id === f.root.id)!;
+        root.scripts[0]!.text = root.scripts[0]!.text.replace(
+          kind === 'data image' ? "'PHOTO','mark.png'" : "'PHOTO','./mark.png'",
+          kind === 'detail traversal' ? "'PHOTO','../pictures/mark.png'" : "'PHOTO','foreign.png'",
+        );
+      }
+      if (kind === 'case image')
+        report.phrases![0]!.attributes.Value = '&Image(MARK.png;0;0;12;12)';
+      if (kind === 'unsafe image')
+        report.phrases![0]!.attributes.Value = '&Image(../pictures/mark.png;0;0;12;12)';
+      if (kind === 'absolute folder') doc.attributes.ImageFileFolder = 'C:\\private';
+      if (kind === 'network folder') doc.attributes.ImageFileFolder = 'https://127.0.0.1/private';
+      const font = doc.editorSystem!.printFonts[0]!.attributes;
+      if (kind === 'unsafe font') font.PDFFontName = '../fonts/body.ttf';
+      if (kind === 'legacy font') font.PDFFontName = 'HeiseiMin-W3';
+      if (kind === 'encoding') font.PDFEncoding = 'UniJIS-UCS2-H';
+      if (kind === 'font type') f.bundle.assets.find((a) => a.kind === 'font')!.kind = 'attachment';
+      f.store.importAssets(f.target, 0, 0, f.bundle);
+      // Source project still owns all bytes; no global/basename lookup can rescue target.
+      expect(f.store.projectAsset(f.source, 'pictures/mark.png').base64).toBe(f.assets[0]!.base64);
+      expect(f.store.projectAsset(f.source, 'fonts/body.ttf').base64).toBe(f.assets[1]!.base64);
+      f.store.applyApplication(f.target, 1, doc.id);
+      const state = await f.store.startExecution(
+        f.target,
+        f.root.id,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
       );
-    }
-    if (kind === 'case image') report.phrases![0]!.attributes.Value = '&Image(MARK.png;0;0;12;12)';
-    if (kind === 'unsafe image')
-      report.phrases![0]!.attributes.Value = '&Image(../pictures/mark.png;0;0;12;12)';
-    if (kind === 'absolute folder') doc.attributes.ImageFileFolder = 'C:\\private';
-    if (kind === 'network folder') doc.attributes.ImageFileFolder = 'https://127.0.0.1/private';
-    const font = doc.editorSystem!.printFonts[0]!.attributes;
-    if (kind === 'unsafe font') font.PDFFontName = '../fonts/body.ttf';
-    if (kind === 'legacy font') font.PDFFontName = 'HeiseiMin-W3';
-    if (kind === 'encoding') font.PDFEncoding = 'UniJIS-UCS2-H';
-    if (kind === 'font type') f.bundle.assets.find((a) => a.kind === 'font')!.kind = 'attachment';
-    f.store.importAssets(f.target, 0, 0, f.bundle);
-    // Source project still owns all bytes; no global/basename lookup can rescue target.
-    expect(f.store.projectAsset(f.source, 'pictures/mark.png').base64).toBe(f.assets[0]!.base64);
-    expect(f.store.projectAsset(f.source, 'fonts/body.ttf').base64).toBe(f.assets[1]!.base64);
-    f.store.applyApplication(f.target, 1, doc.id);
-    const state = await f.store.startExecution(
-      f.target,
-      f.root.id,
-      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      'owner',
-    );
-    expect(state.status).toBe('failed');
-    expect(state.error).toMatch(/PDF/);
-    expect(state.commits).toBe(0);
-    expect(state.outputs).toBeUndefined();
-    expect(f.store.applicationList(f.target, 'Portable_List', {}, 'owner').total).toBe(0);
-    expect(f.store.exportAssets(f.target)).toEqual(f.bundle);
-  },
-);
+      const imageFailure = /image|folder|traversal/.test(kind);
+      if (imageFailure) {
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result?.RETURN_CODE).toBe('00');
+        expect(state.commits).toBe(1);
+        expect(state.outputs).toHaveLength(1);
+        expect(state.outputs![0]!.warnings!.length).toBeGreaterThan(0);
+        expect(state.logs).toEqual(expect.arrayContaining(state.outputs![0]!.warnings!));
+        expect(f.store.applicationList(f.target, 'Portable_List', {}, 'owner').total).toBe(1);
+        const pdf = await inspectReportGraphics(
+          f.store.executionOutput(f.target, state.id, state.outputs![0]!.id, 'owner').bytes,
+        );
+        expect(pdf.pdf.getPageCount()).toBe(1);
+        expect(pdf.unicodeText).toContain('日本語');
+        const remaining =
+          kind === 'case image' || kind === 'unsafe image'
+            ? 4
+            : kind === 'detail image' ||
+                kind === 'physical detail image' ||
+                kind === 'detail traversal'
+              ? 3
+              : kind === 'data image'
+                ? 4
+                : 0;
+        expect(pdf.operators.join('\n').match(/\/Image-[\d]+ Do/g) ?? []).toHaveLength(remaining);
+        if (remaining) {
+          const image = pdf.pdf.context
+            .enumerateIndirectObjects()
+            .find(
+              ([, object]) =>
+                object instanceof PDFRawStream &&
+                object.dict.get(PDFName.of('Subtype'))?.toString() === '/Image',
+            )![1] as PDFRawStream;
+          expect([...decodePDFRawStream(image).decode()]).toEqual([255, 0, 0, 255, 0, 0]);
+        }
+        // Unlike phrase chunks, native detail-cell failures retain filename text.
+        if (
+          !remaining ||
+          kind === 'detail image' ||
+          kind === 'physical detail image' ||
+          kind === 'detail traversal'
+        ) {
+          const fallback =
+            kind === 'detail image' || kind === 'physical detail image'
+              ? 'foreign.png'
+              : kind === 'detail traversal'
+                ? '../pictures/mark.png'
+                : './mark.png';
+          expect(pdf.text.split(fallback)).toHaveLength(3);
+          expect(state.outputs![0]!.warnings).toEqual(
+            expect.arrayContaining([
+              expect.stringMatching(/表 1 \/ 行 \d+ \/ 列 1 \/ DataSourceImage 1 — /),
+            ]),
+          );
+          expect(JSON.stringify(state.outputs![0]!.warnings)).not.toContain(fallback);
+          // Original fixture font/size remains Japanese-only BODY/8. Native
+          // Cell(filename) uses Helvetica/12/normal instead, preserving Japanese
+          // captions/headings and preventing a false missing-glyph report error.
+          expect(report.details![0]!.attributes.FontID).toBe('BODY');
+          expect(report.details![0]!.attributes.FontSize).toBe('8');
+          expect(report.details![0]!.name).toBe(form === 'legacy' ? '' : '日本語');
+          expect(report.details![0]!.columns[0]!.caption).toBe('日本語');
+          expect(pdf.operators.join('\n')).toMatch(/\/Helvetica-[\d]+ 12 Tf/);
+          expect(pdf.unicodeText.match(/日本語/g)).toHaveLength(form === 'legacy' ? 5 : 7);
+        }
+      } else {
+        expect(state.status).toBe('failed');
+        expect(state.error).toMatch(/PDF/);
+        expect(state.commits).toBe(0);
+        expect(state.outputs).toBeUndefined();
+        expect(f.store.applicationList(f.target, 'Portable_List', {}, 'owner').total).toBe(0);
+      }
+      expect(f.store.exportAssets(f.target)).toEqual(f.bundle);
+    },
+  );

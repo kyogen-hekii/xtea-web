@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ProjectStore } from '@xtea/storage';
+import { reportGraphicsFixture } from '../../../tests/fixtures/report-graphics';
+import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+import { reportWarningOriginFixture } from '../../../tests/fixtures/report-warning-origin';
 import { act, cleanup, configure, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { executionFixture } from '../../../tests/fixtures/execution';
@@ -1674,3 +1681,172 @@ test('a completed runtime launcher cannot remount through the menu while restart
   await waitFor(() => expect(starts).toBe(3));
   await waitFor(() => expect(menu.disabled).toBe(true));
 });
+
+test.each([false, true])(
+  'RV-R16-1111A-01 real PDF warnings disclose no URL or host-path data in either output panel or log; runtime=%s',
+  async (runtime) => {
+    const f = reportGraphicsFixture();
+    const secretUrl =
+      'https://r16-private-user:r16-private-password@r16-internal-host/photo.png?token=r16-query-secret#r16-fragment-secret';
+    const hostPath = 'C:\\r16-private-directory\\r16-private-image.png';
+    f.table.fields.find((field) => field.id === 'PHOTO')!.size = 1024;
+    f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+      "row.setValueOf('PHOTO','mark.png')",
+      "row.setValueOf('PHOTO'," + JSON.stringify(secretUrl) + ')',
+    );
+    f.report.phrases = [f.report.phrases![4]!];
+    // Codec/retained-image bytes are covered in the Node renderer matrix.
+    // This jsdom consumer case exercises only refused images and publication.
+    f.report.phrases[0]!.attributes.Value =
+      f.report.phrases[0]!.attributes.Value!.replace('&Image(mark.png;4;-3;40;20)', '') +
+      '&Image(' +
+      hostPath +
+      ')';
+    f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'r16-safe-warning-ui-')));
+    const id = store.create({ name: 'Safe image diagnostics' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const state = await store.startExecution(
+      id,
+      f.root.id,
+      { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    expect(state.status, state.error).toBe('completed');
+    expect(state.commits).toBe(1);
+    expect(state.result?.RETURN_CODE).toBe('00');
+    expect(store.applicationList(id, 'Graphics_List', {}, 'owner').total).toBe(1);
+    const output = state.outputs![0]!;
+    expect(output.warnings, JSON.stringify(output.warnings)).toHaveLength(2);
+    expect(JSON.stringify({ metadata: output, logs: state.logs })).not.toContain('r16-');
+    expect(JSON.stringify(state)).not.toContain('r16-');
+    expect(output.name).toMatch(/^report-[\da-f-]+\.pdf$/);
+    expect(output.name).not.toContain('r16-');
+    const pdf = await inspectPdf(store.executionOutput(id, state.id, output.id, 'owner').bytes);
+    expect(pdf.text).toContain('Anchor');
+    expect(pdf.pdf.getPageCount()).toBe(1);
+    const projection = runtimePresentation(
+      f.document,
+      1,
+      { role: 'runtime', menuGrant: 'MAIN' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    fetcher.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/presentation')) return Response.json({ ...projection, execution: state });
+      if (path.endsWith('/execute'))
+        return Response.json({
+          document: f.document,
+          revision: 1,
+          session: { id: 'session', startedAt: '' },
+          preload: projection.preload,
+          execution: state,
+        });
+      if (path.endsWith('/application'))
+        return Response.json({ activeRevision: 1, activeDocument: f.document.id });
+      if (path.endsWith('/start') || path.includes('/runs/' + state.id))
+        return Response.json(state);
+      return Response.json({});
+    });
+    const view = render(
+      runtime ? (
+        <RuntimeApplicationRunner id={id} />
+      ) : (
+        <ApplicationRunner id={id} activeRevision={1} />
+      ),
+    );
+    if (!runtime) fireEvent.click(await view.findByRole('button', { name: '処理を開始' }));
+    const link = await view.findByRole('link', { name: 'PDFをダウンロード' });
+    expect(link.getAttribute('href')).toContain(output.id);
+    const outputs = view.getByRole('navigation', { name: '出力ファイル' });
+    expect(outputs.textContent).toContain('DataSourceImage');
+    const log = await view.findByRole('log');
+    expect(log.textContent).toContain('安全でないパス');
+    expect(outputs.textContent).not.toContain('r16-');
+    expect(log.textContent).not.toContain('r16-');
+    for (const warning of output.warnings!) {
+      expect(outputs.textContent).toContain(warning);
+      expect(log.textContent).toContain(warning);
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV-R16-1111A-03 both panels distinguish two child report definitions with identical failed positions; runtime=%s',
+  async (runtime) => {
+    const f = reportWarningOriginFixture();
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'r16-report-origin-ui-')));
+    const id = store.create({ name: 'Two reports' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const state = await store.startExecution(
+      id,
+      f.root.id,
+      { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    expect(state.status, state.error).toBe('completed');
+    expect(state.commits).toBe(2);
+    expect(state.result?.RETURN_CODE).toBe('00');
+    expect(state.outputs!.map((out) => out.reportFunction)).toEqual(f.origins);
+    const projection = runtimePresentation(
+      f.document,
+      1,
+      { role: 'runtime', menuGrant: 'MAIN' },
+      { skipped: false, requested: [], prepared: [], diagnostics: [] },
+    );
+    fetcher.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.endsWith('/presentation')) return Response.json({ ...projection, execution: state });
+      if (path.endsWith('/execute'))
+        return Response.json({
+          document: f.document,
+          revision: 1,
+          session: { id: 'session', startedAt: '' },
+          preload: projection.preload,
+          execution: state,
+        });
+      if (path.endsWith('/application'))
+        return Response.json({ activeRevision: 1, activeDocument: f.document.id });
+      if (path.endsWith('/start') || path.includes('/runs/' + state.id))
+        return Response.json(state);
+      return Response.json({});
+    });
+    const view = render(
+      runtime ? (
+        <RuntimeApplicationRunner id={id} />
+      ) : (
+        <ApplicationRunner id={id} activeRevision={1} />
+      ),
+    );
+    if (!runtime) fireEvent.click(await view.findByRole('button', { name: '処理を開始' }));
+    const nav = await view.findByRole('navigation', { name: '出力ファイル' });
+    const log = await view.findByRole('log');
+    for (const [index, origin] of f.origins.entries()) {
+      const group = view.getByRole('group', { name: origin.name + ' (' + origin.id + ')' });
+      expect(nav.contains(group)).toBe(true);
+      expect(group.textContent).toContain(origin.name);
+      expect(group.textContent).toContain(origin.id);
+      expect(group.textContent).not.toContain(f.origins[1 - index]!.id);
+      const link = view.getByRole('link', { name: 'PDFをダウンロード (' + (index + 1) + ')' });
+      expect(group.contains(link)).toBe(true);
+      expect(link.getAttribute('href')).toContain(state.outputs![index]!.id);
+      expect(state.outputs![index]!.name).toMatch(/^report-[\da-f-]+\.pdf$/);
+      expect(state.outputs![index]!.name).not.toContain('r16-');
+      expect(group.textContent).not.toContain('r16-');
+      expect(group.querySelector('[role=status]')!.textContent).toContain(
+        '句 1 / DataSourceImage 1 — ',
+      );
+      expect(log.textContent).toContain(state.outputs![index]!.warnings![0]!);
+      const pdf = await inspectPdf(
+        store.executionOutput(id, state.id, state.outputs![index]!.id, 'owner').bytes,
+      );
+      expect(pdf.text).toContain(index ? 'Second output' : 'First output');
+    }
+    expect(nav.textContent).not.toContain('r16-');
+    expect(log.textContent).not.toContain('r16-');
+    expect(JSON.stringify({ outputs: state.outputs, logs: state.logs })).not.toContain('r16-');
+    expect(JSON.stringify(state)).not.toContain('r16-');
+  },
+);

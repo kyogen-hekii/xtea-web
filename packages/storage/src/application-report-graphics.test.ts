@@ -5,7 +5,12 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { PDFDict, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import sharp from 'sharp';
-import { reportDefinition, type ProjectAsset } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { reportDefinition, type ApplicationDefinition, type ProjectAsset } from '@xtea/model';
 import { ProjectStore } from './index';
 import { renderReportPdf } from './application-report-pdf';
 import { inspectReportGraphics } from '../../../tests/fixtures/report-graphics-inspection';
@@ -34,14 +39,30 @@ const assets = (): ProjectAsset[] => [
     base64: readFileSync('tests/fixtures/fonts/noto-sans-jp-three-glyphs.ttf').toString('base64'),
   },
 ];
-function setup(change?: (f: ReturnType<typeof reportGraphicsFixture>) => void) {
+function setup(change?: (f: ReturnType<typeof reportGraphicsFixture>) => void, imported = false) {
   const f = reportGraphicsFixture();
   change?.(f);
+  let definition: ApplicationDefinition = f.definition;
+  if (imported) {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'Graphics',
+      files: [
+        {
+          name: 'graphics.xeaf',
+          base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+        },
+      ],
+    });
+    definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+    );
+  }
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-graphics-')));
   const id = store.create({ name: 'Graphics' }).id;
   assets().forEach((asset, revision) => store.putAsset(id, revision, asset));
-  store.saveApplication(id, 0, f.definition);
-  store.applyApplication(id, 1, f.document.id);
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, definition.documents[0]!.id);
   const start = () =>
     store.startExecution(
       id,
@@ -103,10 +124,6 @@ test('default ProjectStore composes I08 formatting, active-connection labels, pr
 });
 
 test.each([
-  ['missing asset', '&Image(missing.png)'],
-  ['foreign/path', '&Image(../mark.png)'],
-  ['network', '&Image(https://example.org/image.png)'],
-  ['host', '&Image(C:\\secret.png)'],
   ['bad barcode', '&Barcode(Graphics_Document.TITLE;EAN8)'],
   ['out of page', '&Image(mark.png;-900;0;20;20)'],
   ['bad coordinates', '&Line(0;NaN;20;20)'],
@@ -134,17 +151,27 @@ test('native missing/unknown datasource keywords and HEADER Barcode are excluded
   expect((await inspectPdf(bytes)).text).toContain('Visible');
 });
 
-test('same-name foreign project images/fonts cannot satisfy the current project namespace', async () => {
-  const f = setup();
-  const other = f.store.create({ name: 'Other asset owner' }).id;
-  assets().forEach((asset, revision) => f.store.putAsset(other, revision, asset));
-  f.store.removeAsset(f.id, 2, 'pictures/mark.png');
-  const state = await f.start();
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('プロジェクトにファイルがありません');
-  expect(state.outputs).toBeUndefined();
-  expect(state.commits).toBe(0);
-});
+test.each([false, true])(
+  'same-name foreign project images cannot satisfy the current project namespace (imported=%s)',
+  async (imported) => {
+    const f = setup(undefined, imported);
+    const other = f.store.create({ name: 'Other asset owner' }).id;
+    assets().forEach((asset, revision) => f.store.putAsset(other, revision, asset));
+    f.store.removeAsset(f.id, 2, 'pictures/mark.png');
+    const state = await f.start();
+    expect(state.status, state.error).toBe('completed');
+    expect(state.outputs![0]!.warnings).toEqual([
+      expect.stringContaining('プロジェクトにファイルがありません'),
+      expect.stringContaining('プロジェクトにファイルがありません'),
+    ]);
+    const pdf = await inspectPdf(
+      f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner').bytes,
+    );
+    expect(pdf.operators.join('\n')).not.toMatch(/\/Image-[\d]+ Do/);
+    expect(state.commits).toBe(1);
+    expect(f.store.applicationList(f.id, 'Graphics_List', {}, 'owner').total).toBe(1);
+  },
+);
 
 test('all five block font styles and per-block sizes reach PDF font/text operators', async () => {
   const f = reportGraphicsFixture();

@@ -9,6 +9,7 @@ import { runtimePresentation } from '../../server/src/runtime-presentation';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 import { runtimeFetch } from './runtime-fetch';
 import { RuntimeApplicationRunner } from './RuntimeApplicationRunner';
+import { ExecutionOutputContext } from './ExecutionReturnContext';
 
 // Real runtime work (QuickJS, SQLite) can exceed testing-library's 1 s wait under suite load.
 configure({ asyncUtilTimeout: 15_000 });
@@ -37,6 +38,7 @@ vi.mock('./AggregateEditor', () => ({
 vi.mock('./ScriptLauncher', () => ({
   ScriptLauncher: ({ fn }: { fn: ModelFunction }) => {
     const scope = useContext(RuntimeRenderScopeContext);
+    const publishOutputs = useContext(ExecutionOutputContext);
     const [error, setError] = useState('');
     return (
       <div data-testid="launcher">
@@ -57,6 +59,28 @@ vi.mock('./ScriptLauncher', () => ({
           }}
         >
           verify step
+        </button>
+        <button
+          onClick={() =>
+            publishOutputs({
+              id: '11111111-1111-4111-8111-111111111111',
+              functionId: fn.id,
+              status: 'completed',
+              commits: 1,
+              logs: ['PDF画像を省略: "missing.png" — missing asset'],
+              outputs: [
+                {
+                  id: 'pdf',
+                  name: 'report.pdf',
+                  mime: 'application/pdf',
+                  size: 100,
+                  warnings: ['PDF画像を省略: "missing.png" — missing asset'],
+                },
+              ],
+            })
+          }
+        >
+          publish output warning
         </button>
         {error && <span role="alert">{error}</span>}
       </div>
@@ -235,4 +259,19 @@ test('empty grant does not invent a launch; an owner DTO is explicitly refused',
   const denied = render(<RuntimeApplicationRunner id="project-id" />);
   await waitFor(() => expect(denied.getByRole('alert')).toBeTruthy());
   expect(denied.queryByTestId('launcher')).toBeNull();
+});
+
+test('runtime-only output panel preserves the PDF download alongside visible acquisition warnings', async () => {
+  const { f, view: projection } = data('MAIN');
+  fetcher.mockResolvedValue(Response.json(projection));
+  const view = render(<RuntimeApplicationRunner id="project-id" />);
+  fireEvent.click(await view.findByRole('button', { name: new RegExp(f.root.name) }));
+  fireEvent.click(view.getByRole('button', { name: 'publish output warning' }));
+  expect(view.getByRole('navigation', { name: '出力ファイル' }).textContent).toContain(
+    'missing.png',
+  );
+  expect(view.getByRole('status').textContent).toContain('missing asset');
+  expect(view.getByRole('link', { name: 'PDFをダウンロード' }).getAttribute('href')).toContain(
+    '/presentation/outputs/pdf',
+  );
 });

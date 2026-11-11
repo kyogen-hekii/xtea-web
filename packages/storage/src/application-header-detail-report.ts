@@ -85,6 +85,7 @@ export function headerDetailReportTable(
           text,
           values,
           fn: scoped,
+          imageFallback: column.image,
           externalValue: (source) => text.externalValue(source, column.format),
         };
       }),

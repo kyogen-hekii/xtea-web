@@ -127,7 +127,14 @@ function boundedConsoleText(text: string) {
   return { text: text.slice(0, max) + ` [${text.length - max} characters omitted]`, omittedLines };
 }
 
-type ReportOutput = { id: string; name: string; mime: 'application/pdf'; bytes: Uint8Array };
+type ReportOutput = {
+  id: string;
+  name: string;
+  mime: 'application/pdf';
+  bytes: Uint8Array;
+  reportFunction: { id: string; name: string };
+  warnings?: string[];
+};
 type ConsoleSchedule = NonNullable<NonNullable<ExecutionState['console']>['schedule']>;
 type SuspendedConsole = { console: NonNullable<ExecutionState['console']> };
 /** Optional scheduler policy overrides, primarily for deterministic limit tests. */
@@ -266,6 +273,8 @@ export class ScriptExecution {
       name: string;
       mime: 'application/pdf' | 'application/octet-stream';
       bytes: Uint8Array;
+      reportFunction?: { id: string; name: string };
+      warnings?: string[];
     }
   >();
   /** A shared rollback preserves only outputs included in a real commit, not a frame rebase. */
@@ -4469,6 +4478,7 @@ export class ScriptExecution {
             ),
           );
         }
+        const warnings: string[] = [];
         const bytes = await this.cancellable(
           renderReportPdf({
             signal: this.outputAbort.signal,
@@ -4480,6 +4490,11 @@ export class ScriptExecution {
             text,
             externalValue: text.externalValue,
             graphics: this.reportAdapters.graphics,
+            warning: (message) => {
+              this.guard();
+              warnings.push(message);
+              this.appendLog(message);
+            },
             tables,
             footer: (() => {
               const text = reportTextResolver(
@@ -4511,7 +4526,14 @@ export class ScriptExecution {
         const result = rules.finalizeReportReturn({ name, id }, fn.type === 'XF390');
         capture(result.graph);
         validateReturnMap(result.returnMap, functionId);
-        const output: ReportOutput = { id, name, mime: 'application/pdf', bytes };
+        const output: ReportOutput = {
+          id,
+          name,
+          mime: 'application/pdf',
+          bytes,
+          reportFunction: { id: fn.id, name: fn.name },
+          ...(warnings.length ? { warnings } : {}),
+        };
         // A normal 99 suppresses commit and caller GET, not native PDF generation.
         // Publish after invokeFunction's existing child-local rollback; exceptions
         // never reach this point. Do not expose internal bytes through the guest Map.

@@ -466,6 +466,10 @@ export type ExecutionState = {
     name: string;
     mime: 'application/pdf' | 'application/octet-stream';
     size: number;
+    /** Originating report definition, never the caller or an image reference. */
+    reportFunction?: { id: string; name: string };
+    /** Recoverable output diagnostics, also present in the run's messages. */
+    warnings?: string[];
   }[];
   pending?: { stepId: string; dialog: ScriptDialog };
 };

@@ -701,6 +701,8 @@ function runtimeProjection(
               name: str,
               mime: z.enum(['application/pdf', 'application/octet-stream']),
               size: num,
+              reportFunction: z.object({ id: str, name: text }).optional(),
+              warnings: z.array(text).optional(),
             }),
           )
           .optional(),

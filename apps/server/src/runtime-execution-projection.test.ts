@@ -338,7 +338,16 @@ function state(dialog: unknown): ExecutionState {
       TXPASSWORD: '1',
       nested: { SALT: '1', verifier: 'a' },
     },
-    outputs: [{ id: 'a1', name: 'a1.pdf', mime: 'application/pdf', size: 1 }],
+    outputs: [
+      {
+        id: 'a1',
+        name: 'a1.pdf',
+        mime: 'application/pdf',
+        size: 1,
+        reportFunction: { id: 'a1', name: 'ZZZ' },
+        warnings: ['PDF画像を省略: "missing.png" — プロジェクトにファイルがありません'],
+      },
+    ],
     pending: { stepId: 'a1', dialog: dialog as NonNullable<ExecutionState['pending']>['dialog'] },
   };
 }
@@ -360,6 +369,9 @@ for (const dialog of dialogs) {
       futurePrivateRuntime: 'private-engine-state',
     });
     Object.assign(dirty.outputs![0]!, { futurePrivateRuntime: 'private-engine-state' });
+    Object.assign(dirty.outputs![0]!.reportFunction!, {
+      futurePrivateRuntime: 'private-engine-state',
+    });
     Object.assign(dirty.console!, { futurePrivateRuntime: 'private-engine-state' });
     Object.assign(dirty.console!.schedule!, { futurePrivateRuntime: 'private-engine-state' });
     const projected = runtimeExecutionPresentation(dirty, document, secrets);
@@ -435,7 +447,9 @@ test('PASSWORD input values and list defaults are not echoed, while only designa
     ],
   });
   input.logs = ['configured-secret in log'];
+  input.outputs![0]!.reportFunction = { id: 'a1', name: 'Report configured-secret' };
   const projected = runtimeExecutionPresentation(input, document, ['configured-secret']);
+  expect(projected.outputs![0]!.reportFunction).toEqual({ id: 'a1', name: 'Report [redacted]' });
   expect(projected.logs).toEqual(['[redacted] in log']);
   expect(projected.pending!.dialog.title).toBe('hello [redacted]');
   expect(projected.pending!.dialog.fields[0]).toMatchObject({

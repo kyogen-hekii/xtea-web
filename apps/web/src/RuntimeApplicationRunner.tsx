@@ -562,23 +562,43 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
                   {outputs.outputs.map((output, index) => {
                     const url = `/api/projects/${encodeURIComponent(id)}/execute/runs/${encodeURIComponent(outputs.id)}/presentation/outputs/${encodeURIComponent(output.id)}`;
                     return (
-                      <a
+                      <div
                         key={output.id}
-                        className="button secondary"
-                        href={url}
-                        download
-                        onClick={(event) => {
-                          event.preventDefault();
-                          void downloadRuntimeFile(url, undefined, undefined, fetcher).catch(
-                            (cause) => setError(errorMessage(cause)),
-                          );
-                        }}
+                        role="group"
+                        style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}
+                        aria-label={
+                          output.reportFunction
+                            ? output.reportFunction.name + ' (' + output.reportFunction.id + ')'
+                            : output.name
+                        }
                       >
-                        {output.mime === 'application/pdf'
-                          ? 'PDFをダウンロード' +
-                            (outputs.outputs!.length > 1 ? ` (${index + 1})` : '')
-                          : 'ファイルをダウンロード: ' + output.name}
-                      </a>
+                        {output.reportFunction && (
+                          <p className="muted">
+                            {output.reportFunction.name} (<code>{output.reportFunction.id}</code>)
+                          </p>
+                        )}
+                        <a
+                          className="button secondary"
+                          href={url}
+                          download
+                          onClick={(event) => {
+                            event.preventDefault();
+                            void downloadRuntimeFile(url, undefined, undefined, fetcher).catch(
+                              (cause) => setError(errorMessage(cause)),
+                            );
+                          }}
+                        >
+                          {output.mime === 'application/pdf'
+                            ? 'PDFをダウンロード' +
+                              (outputs.outputs!.length > 1 ? ` (${index + 1})` : '')
+                            : 'ファイルをダウンロード: ' + output.name}
+                        </a>
+                        {(output.warnings ?? []).map((warning, warningIndex) => (
+                          <p role="status" key={warningIndex}>
+                            {warning}
+                          </p>
+                        ))}
+                      </div>
                     );
                   })}
                 </nav>

@@ -145,7 +145,7 @@ test.each(['rule', 'font', 'format', 'graphics'])(
       if (kind === 'format')
         f.report.phrases![1]!.attributes.Value = `&DataSource(${f.table.id}.TITLE;unknown)`;
       if (kind === 'graphics')
-        f.report.phrases![1]!.attributes.Value = '&Image(missing.png;0;0;20;20)';
+        f.report.phrases![1]!.attributes.Value = '&Image(mark.png;0;NaN;20;20)';
     });
     const state = await f.start();
     expect(state.status).toBe('failed');

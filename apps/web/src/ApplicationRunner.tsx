@@ -363,35 +363,55 @@ function ApplicationRunnerContent({
         {!!outputRun?.outputs?.length && (
           <nav aria-label="出力ファイル" className="toolbar">
             {outputRun.outputs.map((output, index) => (
-              <a
+              <div
                 key={output.id}
-                className="button secondary"
-                href={
-                  '/api/projects/' +
-                  encodeURIComponent(id) +
-                  '/execute/runs/' +
-                  outputRun.id +
-                  '/outputs/' +
-                  output.id
+                role="group"
+                style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}
+                aria-label={
+                  output.reportFunction
+                    ? output.reportFunction.name + ' (' + output.reportFunction.id + ')'
+                    : output.name
                 }
-                download
-                onClick={(event) => {
-                  event.preventDefault();
-                  void downloadRuntimeFile(
-                    '/api/projects/' +
-                      encodeURIComponent(id) +
-                      '/execute/runs/' +
-                      outputRun.id +
-                      '/outputs/' +
-                      output.id,
-                    undefined,
-                  ).catch((error) => setError(errorMessage(error)));
-                }}
               >
-                {output.mime === 'application/pdf'
-                  ? 'PDFをダウンロード' + (outputRun.outputs!.length > 1 ? ` (${index + 1})` : '')
-                  : 'ファイルをダウンロード: ' + output.name}
-              </a>
+                {output.reportFunction && (
+                  <p className="muted">
+                    {output.reportFunction.name} (<code>{output.reportFunction.id}</code>)
+                  </p>
+                )}
+                <a
+                  className="button secondary"
+                  href={
+                    '/api/projects/' +
+                    encodeURIComponent(id) +
+                    '/execute/runs/' +
+                    outputRun.id +
+                    '/outputs/' +
+                    output.id
+                  }
+                  download
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void downloadRuntimeFile(
+                      '/api/projects/' +
+                        encodeURIComponent(id) +
+                        '/execute/runs/' +
+                        outputRun.id +
+                        '/outputs/' +
+                        output.id,
+                      undefined,
+                    ).catch((error) => setError(errorMessage(error)));
+                  }}
+                >
+                  {output.mime === 'application/pdf'
+                    ? 'PDFをダウンロード' + (outputRun.outputs!.length > 1 ? ` (${index + 1})` : '')
+                    : 'ファイルをダウンロード: ' + output.name}
+                </a>
+                {(output.warnings ?? []).map((warning, warningIndex) => (
+                  <p role="status" key={warningIndex}>
+                    {warning}
+                  </p>
+                ))}
+              </div>
             ))}
             <small className="muted">出力は10分間有効です。</small>
           </nav>

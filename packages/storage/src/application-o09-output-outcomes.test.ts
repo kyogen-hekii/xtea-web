@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import type { ApplicationDefinition } from '@xtea/model';
+import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import {
   applicationFromLegacy,
   importLegacyFiles,
@@ -13,11 +14,25 @@ import { reportGraphicsFixture, reportBarcodeCases } from '../../../tests/fixtur
 import { portableReportAssetsFixture } from '../../../tests/fixtures/portable-report-assets';
 import { inspectReportGraphics } from '../../../tests/fixtures/report-graphics-inspection';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
+import { reportWarningOriginFixture } from '../../../tests/fixtures/report-warning-origin';
 import { ProjectStore } from './index';
 
-function setup(imported: boolean, mode: 'normal' | 'failure' | 'cancel') {
-  const f = reportGraphicsFixture();
-  if (mode === 'failure') f.report.phrases![4]!.attributes.Value = '&Image(missing.png)';
+function setup(
+  imported: boolean,
+  mode: 'normal' | 'failure' | 'cancel' | 'origin',
+  reference?: string,
+  f = reportGraphicsFixture(),
+) {
+  if (reference !== undefined) {
+    f.table.fields.find((field) => field.id === 'PHOTO')!.size = 1024;
+    f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+      "row.setValueOf('PHOTO','mark.png')",
+      "row.setValueOf('PHOTO'," + JSON.stringify(reference) + ')',
+    );
+  }
+  if (mode === 'normal') f.report.phrases![4]!.attributes.Value += '&Image(missing.png)';
+  if (mode === 'failure')
+    f.report.phrases![4]!.attributes.Value = '&Barcode(Graphics_Document.TITLE;EAN8)';
   if (mode === 'cancel')
     f.table.scripts.push(
       reportRule(
@@ -64,6 +79,70 @@ function setup(imported: boolean, mode: 'normal' | 'failure' | 'cancel') {
   };
 }
 
+for (const route of ['Web', 'imported'] as const)
+  test.each([
+    'https://r16-private-user:r16-private-password@r16-internal-host/photo.png?token=r16-query-secret#r16-fragment-secret',
+    'C:\\r16-private-directory\\r16-private-image.png',
+    '\\\\r16-private-server\\r16-private-share\\r16-private-image.png',
+    '/r16-private-directory/r16-private-image.png',
+  ])(
+    `RV-R16-1111A-01 ${route} rejects secret-bearing image references without publishing them: %#`,
+    async (reference) => {
+      const f = setup(route === 'imported', 'normal', reference);
+      const state = await f.start();
+      expect(state.status, state.error).toBe('completed');
+      expect(state.commits).toBe(1);
+      expect(state.result?.RETURN_CODE).toBe('00');
+      expect(f.store.applicationList(f.id, 'Graphics_List', {}, 'owner').total).toBe(1);
+      expect(state.outputs).toHaveLength(1);
+      expect(state.outputs![0]!.warnings).toHaveLength(2);
+      expect(state.logs).toEqual(expect.arrayContaining(state.outputs![0]!.warnings!));
+      const published = JSON.stringify({ warnings: state.outputs![0]!.warnings, logs: state.logs });
+      expect(published).toContain('DataSourceImage');
+      expect(published).toContain('安全でないパス');
+      expect(published).not.toContain(reference);
+      expect(published).not.toContain('r16-');
+      const output = f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner');
+      const pdf = await inspectPdf(output.bytes);
+      expect(pdf.pdf.getPageCount()).toBeGreaterThan(0);
+      expect(pdf.text).toContain('Anchor');
+      expect(pdf.operators.join('\n').match(/\/Image-[\d]+ Do/g)).toHaveLength(1);
+      expect(f.store.exportAssets(f.id)).toEqual(f.assetsBefore);
+    },
+  );
+
+test.each(['Web', 'imported'] as const)(
+  'RV-R16-1111A-03 %s two child reports identify their own definition at the same failed image position',
+  async (route) => {
+    const fixture = reportWarningOriginFixture();
+    const f = setup(route === 'imported', 'origin', undefined, fixture);
+    const state = await f.start();
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('00');
+    expect(state.commits).toBe(2);
+    expect(f.store.applicationList(f.id, fixture.listId, {}, 'owner').total).toBe(1);
+    expect(state.outputs).toHaveLength(2);
+    expect(state.outputs!.map((out) => out.reportFunction)).toEqual(fixture.origins);
+    for (const [index, output] of state.outputs!.entries()) {
+      const origin = fixture.origins[index]!;
+      expect(output.warnings).toHaveLength(1);
+      const warning = output.warnings![0]!;
+      expect(warning).toContain(JSON.stringify(origin.id));
+      expect(warning).toContain(JSON.stringify(origin.name));
+      expect(warning).toContain('句 1 / DataSourceImage 1 — ');
+      expect(warning).not.toContain(fixture.origins[1 - index]!.id);
+      expect(state.logs).toContain(warning);
+      const pdf = await inspectPdf(
+        f.store.executionOutput(f.id, state.id, output.id, 'owner').bytes,
+      );
+      expect(pdf.text).toContain(index ? 'Second output' : 'First output');
+      expect(pdf.pdf.getPageCount()).toBe(1);
+    }
+    expect(JSON.stringify({ outputs: state.outputs, logs: state.logs })).not.toContain('r16-');
+    expect(f.store.exportAssets(f.id)).toEqual(f.assetsBefore);
+  },
+);
+
 test.each(['Web', 'imported'] as const)(
   'O09 PDF graphics %s publishes real output, refuses partial failure and rolls back a cancelled caller',
   async (route) => {
@@ -72,6 +151,12 @@ test.each(['Web', 'imported'] as const)(
     expect(state.status, state.error).toBe('completed');
     expect(state.commits).toBe(1);
     expect(state.outputs).toHaveLength(1);
+    expect(state.outputs![0]!.warnings).toEqual([
+      expect.stringMatching(/句 \d+ \/ Image \d+ — プロジェクトにファイルがありません/),
+    ]);
+    expect(state.logs).toEqual(expect.arrayContaining(state.outputs![0]!.warnings!));
+    expect(state.result?.RETURN_CODE).toBe('00');
+    expect(normal.store.applicationList(normal.id, 'Graphics_List', {}, 'owner').total).toBe(1);
     const output = normal.store.executionOutput(
       normal.id,
       state.id,

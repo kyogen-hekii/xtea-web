@@ -10,12 +10,23 @@ import {
 } from '../fixtures/report-graphics';
 import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
 import { readRecords } from './support/read-records';
+import { inspectPdf } from '../fixtures/pdf-inspection';
+import { reportWarningOriginFixture } from '../fixtures/report-warning-origin';
 
-test('normal server XF290 composes formatting/assets/geometry/styles, six decoded barcodes and secure browser download', async ({
+test('server XF290 warns visibly for missing/unsafe images while preserving formatting, graphics, six barcodes and secure browser download', async ({
   page,
   browser,
 }) => {
   const f = reportGraphicsFixture();
+  const secretUrl =
+    'https://r16-private-user:r16-private-password@r16-internal-host/photo.png?token=r16-query-secret#r16-fragment-secret';
+  f.table.fields.find((field) => field.id === 'PHOTO')!.size = 1024;
+  f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+    "row.setValueOf('PHOTO','mark.png')",
+    "row.setValueOf('PHOTO'," + JSON.stringify(secretUrl) + ')',
+  );
+  f.report.phrases![4]!.attributes.Value +=
+    '&Image(missing.png)&Image(C:\\r16-private-directory\\r16-private-image.png)';
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Report graphics' } })
   ).json();
@@ -67,6 +78,19 @@ test('normal server XF290 composes formatting/assets/geometry/styles, six decode
   await link.click();
   const download = await event;
   expect(download.suggestedFilename()).toMatch(/^report-[\da-f-]+\.pdf$/);
+  expect(download.suggestedFilename()).not.toContain('r16-');
+  const outputs = page.getByRole('navigation', { name: '出力ファイル', exact: true });
+  await expect(outputs.getByRole('status')).toHaveCount(3);
+  await expect(outputs).toContainText('DataSourceImage');
+  const log = page.getByRole('log');
+  await expect(log).toContainText('DataSourceImage');
+  // The owner may inspect its own definition's raw values elsewhere in Studio.
+  // Only warning publication surfaces must exclude the private image values.
+  await expect(outputs).not.toContainText('r16-');
+  await expect(log).not.toContainText('r16-');
+  await expect(outputs).toContainText('プロジェクトにファイルがありません');
+  await expect(outputs).toContainText('安全でないパス');
+  expect((await readRecords(page, base + '/execute/Graphics_List/records')).total).toBe(1);
   const bytes = readFileSync((await download.path())!);
   const pdf = await inspectReportGraphics(bytes);
   expect(pdf.unicodeText).toContain('日本語');
@@ -76,11 +100,30 @@ test('normal server XF290 composes formatting/assets/geometry/styles, six decode
   expect(pdf.operators.join('\n')).toContain('12 20 m\n200 20 l');
   expect(pdf.operators.join('\n')).toContain('220 20 cm');
   const href = (await link.getAttribute('href'))!;
+  const runResponse = await page.request.get(href.split('/outputs/')[0]!);
+  expect(runResponse.ok()).toBe(true);
+  const runBody = await runResponse.text();
+  expect(runBody).not.toContain('r16-');
+  const run = JSON.parse(runBody);
+  expect(run.outputs[0].warnings).toHaveLength(3);
+  for (const warning of run.outputs[0].warnings) {
+    await expect(outputs).toContainText(warning);
+    await expect(log).toContainText(warning);
+    expect(run.logs).toContain(warning);
+  }
+  expect(run.commits).toBe(1);
+  expect(run.result.RETURN_CODE).toBe('00');
+  expect(run.outputs[0].reportFunction).toEqual({ id: f.report.id, name: f.report.name });
+  await expect(
+    outputs.getByRole('group', { name: f.report.name + ' (' + f.report.id + ')' }),
+  ).toBeVisible();
+  expect(JSON.stringify(run.outputs)).not.toContain('r16-');
   const response = await page.request.get(href);
   expect(response.headers()['content-type']).toContain('application/pdf');
   expect(response.headers()['cache-control']).toBe('no-store');
   expect(response.headers()['x-content-type-options']).toBe('nosniff');
   expect(response.headers()['content-disposition']).toContain('attachment');
+  expect(response.headers()['content-disposition']).not.toContain('r16-');
   expect(await response.body()).toEqual(bytes);
   const foreign = await browser.newContext();
   try {
@@ -96,6 +139,85 @@ test('normal server XF290 composes formatting/assets/geometry/styles, six decode
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
+});
+
+test('RV-R16-1111A-03 two child reports at the same failed image position show their own function beside each PDF without secrets', async ({
+  page,
+}) => {
+  const f = reportWarningOriginFixture();
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Two report origins' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: '出力ファイル', exact: true });
+  await expect(nav.getByRole('group')).toHaveCount(2);
+  let run;
+  for (const [index, origin] of f.origins.entries()) {
+    const group = nav.getByRole('group', {
+      name: origin.name + ' (' + origin.id + ')',
+      exact: true,
+    });
+    await expect(group).toBeVisible();
+    await expect(group.getByRole('status')).toContainText(origin.id);
+    await expect(group.getByRole('status')).toContainText(origin.name);
+    await expect(group.getByRole('status')).toContainText('句 1 / DataSourceImage 1 — ');
+    const link = group.getByRole('link', {
+      name: 'PDFをダウンロード (' + (index + 1) + ')',
+      exact: true,
+    });
+    const downloading = page.waitForEvent('download');
+    await link.click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toMatch(/^report-[\da-f-]+\.pdf$/);
+    expect(download.suggestedFilename()).not.toContain('r16-');
+    const bytes = readFileSync((await download.path())!);
+    const pdf = await inspectPdf(bytes);
+    expect(pdf.pdf.getPageCount()).toBe(1);
+    expect(pdf.text).toContain(index ? 'Second output' : 'First output');
+    if (!run) {
+      const response = await page.request.get(
+        (await link.getAttribute('href'))!.split('/outputs/')[0]!,
+      );
+      expect(response.ok()).toBe(true);
+      const runBody = await response.text();
+      expect(runBody).not.toContain('r16-');
+      run = JSON.parse(runBody);
+    }
+    expect(run.outputs[index].warnings).toHaveLength(1);
+    for (const warning of run.outputs[index].warnings) {
+      await expect(group.getByRole('status')).toContainText(warning);
+      await expect(page.getByRole('log')).toContainText(warning);
+      expect(run.logs).toContain(warning);
+    }
+    await expect(group).not.toContainText('r16-');
+  }
+  expect(run.outputs.map((out: { reportFunction: unknown }) => out.reportFunction)).toEqual(
+    f.origins,
+  );
+  expect(run.commits).toBe(2);
+  expect(run.result.RETURN_CODE).toBe('00');
+  expect((await readRecords(page, base + '/execute/' + f.listId + '/records')).total).toBe(1);
+  expect(JSON.stringify({ outputs: run.outputs, logs: run.logs })).not.toContain('r16-');
+  await expect(page.getByRole('log')).toContainText(f.report.id);
+  await expect(page.getByRole('log')).toContainText(f.second.id);
+  await expect(nav).not.toContainText('r16-');
+  await expect(page.getByRole('log')).not.toContainText('r16-');
 });
 
 test('RV01–04: default server PDF preserves native empty clock/BOOLEAN/header semantics and externally formats image/barcode values', async ({
@@ -172,10 +294,10 @@ test('RV01–04: default server PDF preserves native empty clock/BOOLEAN/header 
   expect(images).toEqual([[255, 0, 0, 255, 0, 0]]);
 });
 
-test('missing/foreign assets and malformed barcode never deliver a PDF or commit the caller', async ({
+test('malformed barcode and invalid coordinates never deliver a PDF or commit the caller', async ({
   page,
 }) => {
-  for (const value of ['&Image(../private.png)', '&Barcode(Graphics_Document.TITLE;EAN8)']) {
+  for (const value of ['&Line(0;NaN;20;20)', '&Barcode(Graphics_Document.TITLE;EAN8)']) {
     const f = reportGraphicsFixture();
     f.report.phrases = [f.report.phrases![4]!];
     f.report.phrases[0]!.attributes.Value = value;
