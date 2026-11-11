@@ -20,6 +20,7 @@
 - Keep unknown, unsupported and unverified features visible. Do not silently remove a feature because it is difficult, absent from the chosen sample, or incompatible with the current implementation.
 - Two different applications working in the same binary is an early genericity check, not full completion. Final completion requires feature-level evidence and compatibility checks, including Windows/Mac operation and recovery.
 - Preserve modern UI/UX; match functional meaning, outputs, constraints and data effects. Do not recreate the old appearance unnecessarily.
+- User decision D16(a) (2026-11-11, docs/adr/0008-engine-internals-and-rare-features.md): Derby/Nashorn engine-internal behavior, error-detail text and rarely used features are specification differences. Refuse such forms visibly and atomically, keep refused definitions editable, list them in the task record, and never return a silently different result.
 - Commit in reviewable increments and proceed through authorized work without asking to continue after each commit. Report platform progress separately from sample compatibility.
 
 These rules reflect the user's corrections on 2026-09-19. Detailed redesign: docs/adr/0003-platform-and-application-definitions.md.
