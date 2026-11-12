@@ -5022,6 +5022,21 @@
     }
   },
   "modifications": {
+    "apps/web/src/DesignRuntimeConversion.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadEditor/LICENSE"],
+      "change": "E02 draft-only conversion selection, provenance and difference preview UI for audited Modeler import semantics."
+    },
+    "packages/model/src/design-function-conversion.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE"],
+      "change": "E02 explicit Modeler function type and Primary/Header/Detail conversion following DialogImportModel.java ee19a276, retaining source defaults and refusing unresolved definitions."
+    },
+    "packages/model/src/design-runtime-conversion.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadModeler/LICENSE", "XeadDriver/LICENSE"],
+      "change": "E02 canonical Modeler table import mappings (DIM ee19a276), atomic preview/merge and requested domain-key-to-Refer Web extension; not verbatim Java."
+    },
     "apps/server/package.json": {
       "classification": "ported",
       "originals": [

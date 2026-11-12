@@ -892,8 +892,16 @@ function validateRuntimeReferences(root: XmlNode) {
       throw new Error(`${context}: missing table-local Field ${field}`);
   };
   for (const owner of tables) {
-    for (const key of owner.children.filter((node) => node.name === 'Key'))
-      fields(owner, key.attributes.Fields, 'System/Table/Key@Fields');
+    for (const key of owner.children.filter((node) => node.name === 'Key')) {
+      // DIM:838–843 writes XK direction syntax after the actual field identity.
+      const members =
+        key.attributes.Type === 'XK'
+          ? key.attributes.Fields?.split(';')
+              .map((field) => field.replace(/\([AD]\)$/, ''))
+              .join(';')
+          : key.attributes.Fields;
+      fields(owner, members, 'System/Table/Key@Fields');
+    }
     for (const ref of owner.children.filter((node) => node.name === 'Refer')) {
       const target = table(ref.attributes.ToTable, 'System/Table/Refer@ToTable');
       pk(target, 'System/Table/Refer@ToTable'); // Editor.java:16935 dereferences even with ToKeyFields.

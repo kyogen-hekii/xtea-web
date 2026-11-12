@@ -78,6 +78,33 @@ export function hydrateRuntimeKeyIdentities(document: ModelDocument): ModelDocum
   };
 }
 
+/** DIM:838–843: native runtime XK uses direction suffixes; canonical component metadata
+ * keeps the direction separate from field identity (including E02-created keys). */
+export function runtimeKeyFieldTokens(key: ModelKey): string[] {
+  return key.fields.map((field, index) =>
+    key.type === 'XK' && key.components
+      ? field + (key.components[index]?.ascDesc === 'D' ? '(D)' : '(A)')
+      : field,
+  );
+}
+
+/** DIM:838–843/1691–1698: XK suffixes describe direction, not field IDs;
+ * a bare member is ascending. Unknown suffixes remain unresolved, never normalized. */
+export function runtimeKeyProjection(
+  type: string,
+  fields: string[],
+): Pick<ModelKey, 'fields' | 'components'> {
+  if (type !== 'XK' || !fields.some((field) => /\([AD]\)$/.test(field))) return { fields };
+  const members = fields.map((field) => field.replace(/\([AD]\)$/, ''));
+  return {
+    fields: members,
+    components: members.map((field, index) => ({
+      field,
+      ascDesc: fields[index]!.endsWith('(D)') ? 'D' : 'A',
+    })),
+  };
+}
+
 /** Native Order is a string sort (XFUtility.getSortedListModel), stable on ties. */
 export function nativeReferenceOrder<T extends { attributes: Record<string, string> }>(
   items: readonly T[],

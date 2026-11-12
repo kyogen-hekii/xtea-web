@@ -1,6 +1,7 @@
 import {
   applicationSchema,
   nativeReferenceOrder,
+  runtimeKeyProjection,
   projectNativeDefinitions,
   projectNativeDomain,
   editorSystemFromTree,
@@ -336,7 +337,9 @@ export function applicationFromLegacy(
               );
               return {
                 type: key.type,
-                fields: key.fields,
+                ...(document.kind === 'runtime'
+                  ? runtimeKeyProjection(key.type, key.fields)
+                  : { fields: key.fields }),
                 ...(document.kind === 'runtime'
                   ? { id: keyNode.id }
                   : key.id !== undefined

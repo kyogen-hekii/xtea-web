@@ -480,6 +480,36 @@ export const applicationSchema = z
     /** Portable project context is an untrusted candidate until the owner confirms it. */
     sqlContextCandidate: sqlCompatibilityContextSchema.optional(),
     documents: z.array(modelDocumentSchema).max(50),
+    /** E02: explicit conversion provenance, separate from immutable native source ownership. */
+    designConversions: z
+      .array(
+        z
+          .object({
+            format: z.literal(1),
+            designDocument: id,
+            runtimeDocument: id,
+            sourceHash: z.string().max(64),
+            entries: z
+              .array(
+                z
+                  .object({
+                    kind: z.enum(['table', 'field', 'key', 'reference', 'domain', 'function']),
+                    designTable: id,
+                    designId: z.string().max(256),
+                    runtimeTable: id,
+                    runtimeId: z.string().max(256),
+                    /** Native merge keeps removed runtime elements and their earlier provenance. */
+                    retained: z.boolean().optional(),
+                    sourceNodeId: z.string().max(256).optional(),
+                  })
+                  .strict(),
+              )
+              .max(100000),
+          })
+          .strict(),
+      )
+      .max(2000)
+      .optional(),
     mappings: z.array(
       z
         .object({

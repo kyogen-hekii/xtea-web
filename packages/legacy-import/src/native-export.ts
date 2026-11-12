@@ -5,6 +5,7 @@ import {
   referenceNativeAttributes,
   referenceDependencyFields,
   hydrateRuntimeKeyIdentities,
+  runtimeKeyFieldTokens,
   optionTokens,
   hydrateSubsystemDocument,
   hydrateMenuDocument,
@@ -1114,7 +1115,7 @@ export function exportRuntimeReferenceXml(input: ModelDocument): string {
             ...source?.attributes,
             ...key.attributes,
             Type: key.type,
-            Fields: key.fields.join(';'),
+            Fields: runtimeKeyFieldTokens(key).join(';'),
           },
         };
       }),

@@ -25,6 +25,7 @@ import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Modal, Notice } from './components';
 import { Modeler } from './Modeler';
 import { DefinitionEditor } from './DefinitionEditor';
+import { DesignRuntimeConversion } from './DesignRuntimeConversion';
 import { SQLTools } from './SQLTools';
 import { ApplicationRunner } from './ApplicationRunner';
 import { ApplicationMigrationOptions } from './ApplicationMigrationOptions';
@@ -682,6 +683,21 @@ export function ApplicationStudio({
           </div>
         </div>
         <div className="definition-tools">
+          <DesignRuntimeConversion
+            key={project.id}
+            definition={draft}
+            selectedDocument={selectionId}
+            busy={busy || !!plan}
+            onConfirm={(next, runtimeDocument) => {
+              if (busy || pendingWrite.current || plan || loadedProject.current !== project.id)
+                return;
+              updateDefinition(next);
+              setDocumentId(runtimeDocument);
+              setEditorDocumentId(runtimeDocument);
+              noteExternalChange();
+              window.location.hash = base + '/editor';
+            }}
+          />
           <button className="text-button" onClick={() => addDocument('design')}>
             設計モデルを追加
           </button>
@@ -824,7 +840,9 @@ export function ApplicationStudio({
         ) : (
           <div className="empty-state">
             <h2>設計モデルを選択しています</h2>
-            <p>画面を作るには、上の選択欄で実行定義を選んでください。</p>
+            <p>
+              設計モデルから続けるには、上の「設計から実行定義へ」で変換してください。既存の実行定義は選択欄から開けます。
+            </p>
             <button className="button secondary" onClick={() => addDocument('runtime')}>
               実行定義を追加
             </button>

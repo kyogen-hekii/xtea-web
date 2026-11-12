@@ -2,6 +2,7 @@ import {
   modelDocumentSchema,
   LEGACY_FILE_LIMIT,
   hydrateRuntimeKeyIdentities,
+  runtimeKeyFieldTokens,
   hydrateMenuDocument,
   editorSystemOf,
   systemFields,
@@ -252,7 +253,7 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
             ...child.attributes,
             ...key.attributes,
             Type: key.type,
-            Fields: key.fields.join(';'),
+            Fields: runtimeKeyFieldTokens(key).join(';'),
           };
         },
       );

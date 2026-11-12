@@ -6,6 +6,8 @@ export * from './native-binary';
 export * from './native-xml';
 export * from './legacy-data';
 export * from './application';
+export * from './design-runtime-conversion';
+export { designFunctionRuntimeId } from './design-function-conversion';
 export * from './sql-ddl';
 export * from './sql-temporal';
 export * from './function-definitions';
