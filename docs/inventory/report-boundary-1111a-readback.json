@@ -1,0 +1,310 @@
+{
+  "format": "xtea-driver-output-boundary-readback",
+  "version": 1,
+  "capture": "docs/inventory/report-boundary-1111a-reference.json",
+  "captureSha256": "56680cf044647893669e6d3b654441adc508744779869c4c788c38a8dfa95e3d",
+  "inspector": {
+    "path": "tests/fixtures/o09-output-inspection.ts",
+    "sha256": "8603f6d7057127c0f547dd7922a6d7a1b8168aa23d9ee27cd5993375ab9d9b74"
+  },
+  "observations": {
+    "binary": [
+      {
+        "case": "image-baseline",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 753 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -39 Td\n40 0 Td\n/F1 12 Tf\n( )Tj\n-40 0 Td\n0 0 Td\n0 -18 Td\n(Following)Tj\n0 0 Td\n0 -18 Td\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              " ",
+              "Following",
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      },
+      {
+        "case": "image-boundary-715",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 735 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Before)Tj\n0 0 Td\n0 -39 Td\n40 0 Td\n( )Tj\n-40 0 Td\n0 0 Td\n0 -18 Td\n(Following)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Before",
+              " ",
+              "Following"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          },
+          {
+            "streams": [
+              "q\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      },
+      {
+        "case": "image-boundary-716",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 735 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Before)Tj\n0 0 Td\n0 -39 Td\n40 0 Td\n( )Tj\n-40 0 Td\n0 0 Td\n0 -18 Td\n(Following)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Before",
+              " ",
+              "Following"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          },
+          {
+            "streams": [
+              "q\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      },
+      {
+        "case": "image-boundary-717",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 735 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Before)Tj\n0 0 Td\n0 -39 Td\n40 0 Td\n( )Tj\n-40 0 Td\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Before",
+              " "
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          },
+          {
+            "streams": [
+              "q\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Following)Tj\n0 0 Td\n0 -18 Td\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Following",
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      }
+    ],
+    "pinned": [
+      {
+        "case": "image-baseline",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 753 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -39 Td\n40 0 Td\n/F1 12 Tf\n( )Tj\n-40 0 Td\n0 0 Td\n0 -18 Td\n(Following)Tj\n0 0 Td\n0 -18 Td\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              " ",
+              "Following",
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      },
+      {
+        "case": "image-boundary-715",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 735 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Before)Tj\n0 0 Td\n0 -39 Td\n40 0 Td\n( )Tj\n-40 0 Td\n0 0 Td\n0 -18 Td\n(Following)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Before",
+              " ",
+              "Following"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          },
+          {
+            "streams": [
+              "q\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      },
+      {
+        "case": "image-boundary-716",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 735 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Before)Tj\n0 0 Td\n0 -39 Td\n40 0 Td\n( )Tj\n-40 0 Td\n0 0 Td\n0 -18 Td\n(Following)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Before",
+              " ",
+              "Following"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          },
+          {
+            "streams": [
+              "q\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      },
+      {
+        "case": "image-boundary-717",
+        "pages": [
+          {
+            "streams": [
+              "q\nq 40 0 0 40 50 735 cm /img0 Do Q\nQ\nq\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Before)Tj\n0 0 Td\n0 -39 Td\n40 0 Td\n( )Tj\n-40 0 Td\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Before",
+              " "
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          },
+          {
+            "streams": [
+              "q\nBT\n50 792 Td\n0 -18 Td\n/F1 12 Tf\n(Following)Tj\n0 0 Td\n0 -18 Td\n(After)Tj\n0 0 Td\nET\nQ\n"
+            ],
+            "runs": [
+              "Following",
+              "After"
+            ],
+            "size": {
+              "width": 595,
+              "height": 842
+            },
+            "rotation": 0,
+            "displaySize": {
+              "width": 595,
+              "height": 842
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -4879,6 +4879,146 @@
         "path": "tests/fixtures/fonts/OFL.txt",
         "sha256": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9"
       }
+    },
+    "tests/fixtures/o09-native-outputs/028ee7b6083a8488b972fea4fccae32c2c5524907b396330fbfd8d92cb8201a9.pdf": {
+      "sha256": "028ee7b6083a8488b972fea4fccae32c2c5524907b396330fbfd8d92cb8201a9",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/0e6196a0bc035d88b031f6f592e846614654c9c09183f67a98e00537b8291868.pdf": {
+      "sha256": "0e6196a0bc035d88b031f6f592e846614654c9c09183f67a98e00537b8291868",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/1b9dbd9be0ba4a6ae185dc21d7b694ccc75bd4a91dd0fac1feebceb5c11b6270.pdf": {
+      "sha256": "1b9dbd9be0ba4a6ae185dc21d7b694ccc75bd4a91dd0fac1feebceb5c11b6270",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/2873e09adf1673be653dca6de9b24ebc85291c1d82f737a30b398aa71c187fb7.pdf": {
+      "sha256": "2873e09adf1673be653dca6de9b24ebc85291c1d82f737a30b398aa71c187fb7",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/346c8adc07ce76e0a3056c64e41c3294ec7aec729bd84be62fbd9e23843a5ecf.pdf": {
+      "sha256": "346c8adc07ce76e0a3056c64e41c3294ec7aec729bd84be62fbd9e23843a5ecf",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/39bbcbadc9f56b96f6511128b823efc83dc53680db403a967ab2b25fa2f5c34c.pdf": {
+      "sha256": "39bbcbadc9f56b96f6511128b823efc83dc53680db403a967ab2b25fa2f5c34c",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/636522a104d42dfbd341bc646e8dceee4153d2a01fd603da99077ce9e2332027.pdf": {
+      "sha256": "636522a104d42dfbd341bc646e8dceee4153d2a01fd603da99077ce9e2332027",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/6ed835eb378024ed7c6b950198e751d5192c72ec8fce7d0e3a51460a1cedaa7f.pdf": {
+      "sha256": "6ed835eb378024ed7c6b950198e751d5192c72ec8fce7d0e3a51460a1cedaa7f",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/7581641baab9ac1389529cd65edfe4efe32bcc3bcdbd424c90f9a96820c021f7.pdf": {
+      "sha256": "7581641baab9ac1389529cd65edfe4efe32bcc3bcdbd424c90f9a96820c021f7",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/7a89eb2c246febae777985c3cc64419b7cb35ac26b875dd805b0a046bd9d4c4a.pdf": {
+      "sha256": "7a89eb2c246febae777985c3cc64419b7cb35ac26b875dd805b0a046bd9d4c4a",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/917780f34b6e830eceb3a99e7c5794af705f16193ba8b2d415c86b24aa0cc78d.png": {
+      "sha256": "917780f34b6e830eceb3a99e7c5794af705f16193ba8b2d415c86b24aa0cc78d",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/9c002e1170c26990218c3160c777ad7f46de09c0e2348527c02c8ef7b86a9696.pdf": {
+      "sha256": "9c002e1170c26990218c3160c777ad7f46de09c0e2348527c02c8ef7b86a9696",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/ae100a23d0968eab28bfa52d28e161eac7813713d02a984d1dfc34be0bb11ef4.pdf": {
+      "sha256": "ae100a23d0968eab28bfa52d28e161eac7813713d02a984d1dfc34be0bb11ef4",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/bcef87ea566e332d4d97d5a8e42c1aa5bcd2710968e84f341a6398816ce4327d.pdf": {
+      "sha256": "bcef87ea566e332d4d97d5a8e42c1aa5bcd2710968e84f341a6398816ce4327d",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/cdb6c70a0eb7716f759c79ab6c4c20ba1b8d45afee4286e1b1faef8f4ff6ce3c.pdf": {
+      "sha256": "cdb6c70a0eb7716f759c79ab6c4c20ba1b8d45afee4286e1b1faef8f4ff6ce3c",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/e3caf1ae440a77252893c359a34b5e5c6264a3f46f7fcec35c3c33f20709ce96.pdf": {
+      "sha256": "e3caf1ae440a77252893c359a34b5e5c6264a3f46f7fcec35c3c33f20709ce96",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/e438ae91da6ef70ebbba4de779e0c35890d53bd6aa658e67543f5112310c40da.pdf": {
+      "sha256": "e438ae91da6ef70ebbba4de779e0c35890d53bd6aa658e67543f5112310c40da",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/ee2c61f3732c4c962ce614203574a223c7e15e4f9386d2da7f91ca5c6fd93d7d.pdf": {
+      "sha256": "ee2c61f3732c4c962ce614203574a223c7e15e4f9386d2da7f91ca5c6fd93d7d",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/f206cec40a23f96f6d6fbc92ee94eae9cb153835986c5108b991da4ff785171c.pdf": {
+      "sha256": "f206cec40a23f96f6d6fbc92ee94eae9cb153835986c5108b991da4ff785171c",
+      "classification": "excluded",
+      "obligations": "Research-only artifact from project-authored synthetic inputs using original Driver. Excluded from product distribution; no original/user data or embedded third-party fonts. Retain capture provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/2623c363acceb28600ef1b6a33fee5c90d6d2e31366b9f7db9de68db192b87a4.png": {
+      "sha256": "2623c363acceb28600ef1b6a33fee5c90d6d2e31366b9f7db9de68db192b87a4",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic input for original Driver capture. Excluded from product distribution; no original/user data. Retain capture provenance."
+    },
+    "tests/fixtures/report-boundary-1111a/75a2514db7144d5aaf25457d29286ddb3e0d48b2693154e45dd993f48abeab52.pdf": {
+      "sha256": "75a2514db7144d5aaf25457d29286ddb3e0d48b2693154e45dd993f48abeab52",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/6d528c9a639ea9a6bd86455005774008a9823cdb0c8d591e1e26786ebb951ff6.pdf": {
+      "sha256": "6d528c9a639ea9a6bd86455005774008a9823cdb0c8d591e1e26786ebb951ff6",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/311128519560b92737466012930a16362f0293dabfcc3a0369e520448c114b44.pdf": {
+      "sha256": "311128519560b92737466012930a16362f0293dabfcc3a0369e520448c114b44",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/af6cb55d51d677779050ff60b35ea361e75e69250126c51cd6af2723151ea07b.pdf": {
+      "sha256": "af6cb55d51d677779050ff60b35ea361e75e69250126c51cd6af2723151ea07b",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/6bbd252a17e9c93edaea921a41d4c272b736ea2f1c3ff92ae17b69905bb0cd55.pdf": {
+      "sha256": "6bbd252a17e9c93edaea921a41d4c272b736ea2f1c3ff92ae17b69905bb0cd55",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/455f0229d72c17e0251925964852094162f117aa892cc60354a4f17024b21cf4.pdf": {
+      "sha256": "455f0229d72c17e0251925964852094162f117aa892cc60354a4f17024b21cf4",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/9ed747e590c2410deac19e60d1a470f0616e75345b677f1d346f20621f17603e.pdf": {
+      "sha256": "9ed747e590c2410deac19e60d1a470f0616e75345b677f1d346f20621f17603e",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/report-boundary-1111a/170d88fe62e5296ac6a79fe86d04771cdecc326e35b9faf847698d3e0b0cab87.pdf": {
+      "sha256": "170d88fe62e5296ac6a79fe86d04771cdecc326e35b9faf847698d3e0b0cab87",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
     }
   },
   "modifications": {

@@ -110,7 +110,8 @@ for (const type of ['XF100', 'XF200', 'XF300', 'XF310', 'XF110']) {
           expect(sheet).toContain('mergeCell ref="A1:B1"');
           expect(sheet.indexOf('+CMD|unsafe')).toBeLessThan(sheet.indexOf('一番'));
         }
-        expect(sheet).toContain('999999999999999999.99');
+        // Original numeric export uses double (XF100:1877–1878), never text fallback.
+        expect(sheet).toContain('t="n"><v>1000000000000000000</v>');
         expect(sheet).toContain('2026年10月01日(木)');
         if (['XF100', 'XF110'].includes(type))
           await expect(dialog.getByText('2026年10月01日(木)', { exact: true })).toBeVisible();

@@ -16,7 +16,11 @@ export type ReportText = { text: string; color?: string };
 export type ReportGraphic = {
   width: number;
   height: number;
+  /** Physical image height above the baseline, including signed Y offset. */
   ascent?: number;
+  /** Native changeLeading contribution, when different from physical ascent. */
+  lineHeight?: number;
+  /** Below-baseline extent for header/table metrics, not added to paragraph line height. */
   descent?: number;
   /** PDF bottom-left coordinates; a native image chunk's (x;y) offsets are relative to this baseline. */
   draw: (page: PDFPage, x: number, y: number) => void;
@@ -76,7 +80,9 @@ type Prepared = {
   phrase: ReportPhrase;
   font: PDFFont;
   lines: Atom[][];
+  /** Base leading is not enlarged by an image on a different line. */
   leading: number;
+  lineHeights: number[];
   ascent: number;
 };
 
@@ -181,12 +187,17 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
   let totalText = 0;
   const fonts = new Map<string, Promise<PDFFont>>();
   let cellFallbackFont: Promise<PDFFont> | undefined;
+  // XF290:460 / XF390:719 create Paragraph(new Phrase("")): default 12pt font,
+  // 1.5 leading. Adding the configured-font Phrase flattens its chunks; it does
+  // not replace the outer paragraph's leading (iText Phrase.add:331–350).
+  const paragraphLeading = 18;
   const prepare = async (
     phrase: ReportPhrase,
     width: number,
     context: ReportCellInput = { phrase, ...input },
     position = '句 ' + (def.phrases.indexOf(phrase) + 1),
     overrideFont?: PDFFont,
+    flowingParagraph = true,
   ): Promise<Prepared> => {
     let font = overrideFont;
     if (!font) {
@@ -255,6 +266,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
           },
           position,
           await cellFallbackFont,
+          flowingParagraph,
         );
       }
       const value = context.text(token);
@@ -275,7 +287,23 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
       ...atoms.map((a) => a.graphic?.ascent ?? a.graphic?.height ?? 0),
     );
     const descent = Math.max(phrase.fontSize * 0.5, ...atoms.map((a) => a.graphic?.descent ?? 0));
-    return { phrase, font, lines: wrap(atoms, width), leading: ascent + descent, ascent };
+    const flowing = flowingParagraph && phrase.block !== 'HEADER';
+    const leading = flowing ? paragraphLeading : ascent + descent;
+    const lines = wrap(atoms, width);
+    // XF290:583,625 / XF390:1094,1137 create image chunks with changeLeading.
+    // iText PdfLine:200–204 enlarges ONLY that line to scaledHeight + offsetY
+    // + borderWidthTop. The native default border is -1, not a physical descent.
+    const lineHeights = lines.map((line) =>
+      flowing
+        ? Math.max(
+            leading,
+            ...line.map(
+              (a) => a.graphic?.lineHeight ?? a.graphic?.ascent ?? a.graphic?.height ?? 0,
+            ),
+          )
+        : leading,
+    );
+    return { phrase, font, lines, leading, lineHeights, ascent };
   };
   const prepared = await Promise.all(
     def.phrases.map((phrase) =>
@@ -303,6 +331,8 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
             widths[i]! - 4,
             cell,
             '表 ' + (tableIndex + 1) + ' / ' + rowPosition + ' / 列 ' + (i + 1),
+            undefined,
+            false,
           ),
         ),
       );
@@ -323,8 +353,11 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     const cells = headers.slice(i, i + (headerCount > 1 ? 2 : 1));
     rows.push({ cells, height: Math.max(...cells.map((p) => p.lines.length * p.leading)) });
   }
-  const headerHeight = rows.reduce((sum, row) => sum + row.height, 0) + (headers.length ? 12 : 0);
-  const footerHeight = def.pageNumbers ? 18 : 0;
+  // XF290:496–545 / XF390:659–705 use iText HeaderFooter, not body paragraphs.
+  // iText 2.1.7 PdfDocument.doHeader reserves the rendered header height;
+  // doFooter reserves its default 12pt phrase's 18pt line plus TWO more leadings.
+  const headerHeight = rows.reduce((sum, row) => sum + row.height, 0);
+  const footerHeight = def.pageNumbers ? 3 * paragraphLeading : 0;
   const limit = bottom + footerHeight;
   const bodyTop = def.page[1] - top - headerHeight;
   if (bodyTop - limit < 12) throw new Error('PDFヘッダー・余白がページ内に収まりません。');
@@ -386,66 +419,74 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     let y = def.page[1] - top;
     if (headers.length === 1)
       page.drawLine({
-        start: { x: left, y: y + 3 },
-        end: { x: def.page[0] - right, y: y + 3 },
+        start: { x: left, y: y + headers[0]!.leading },
+        end: { x: def.page[0] - right, y: y + headers[0]!.leading },
         thickness: 0.5,
       });
     for (const row of rows) {
       for (const [column, p] of row.cells.entries()) {
         const width = bodyWidth / (headerCount > 1 ? 2 : 1);
         p.lines.forEach((line, index) =>
-          drawLine(
-            page,
-            p,
-            line,
-            left + column * width + 2,
-            y - p.ascent - index * p.leading,
-            width - 4,
-          ),
+          drawLine(page, p, line, left + column * width + 2, y - index * p.leading, width - 4),
         );
       }
       y -= row.height;
     }
     if (headers.length === 1)
       page.drawLine({
-        start: { x: left, y: y - 3 },
-        end: { x: def.page[0] - right, y: y - 3 },
+        start: { x: left, y: y + (headers[0]!.leading * 2) / 3 },
+        end: { x: def.page[0] - right, y: y + (headers[0]!.leading * 2) / 3 },
         thickness: 0.5,
       });
     if (footerFont) {
       const text = '--' + pdf.getPageCount() + '--';
       page.drawText(text, {
-        x: (def.page[0] - footerFont.widthOfTextAtSize(text, 10)) / 2,
+        x: (def.page[0] - footerFont.widthOfTextAtSize(text, 12)) / 2,
         y: bottom,
-        size: 10,
+        size: 12,
         font: footerFont,
       });
     }
     return page;
   };
   let page = newPage(),
+    y = bodyTop,
+    pendingPage = false;
+  const advancePage = () => {
+    page = newPage();
     y = bodyTop;
+    pendingPage = false;
+  };
   const drawParagraph = (p: Prepared) => {
-    if (p.leading > bodyTop - limit) throw new Error('PDF行がページ内に収まりません。');
-    for (const line of p.lines) {
-      if (y - p.leading < limit) {
-        page = newPage();
-        y = bodyTop;
-      }
+    // Paragraph entry checks an EMPTY current line (PdfDocument:509–519).
+    // Unlike a populated line's flush, that may break before adding any content.
+    if (pendingPage || y - 2 * p.leading <= limit) advancePage();
+    for (const [index, line] of p.lines.entries()) {
+      if (pendingPage) advancePage();
+      const height = p.lineHeights[index]!;
+      if (height + p.leading >= bodyTop - limit) throw new Error('PDF行がページ内に収まりません。');
+      // carriageReturn:1233–1243 calls newPage on failed admission, but newPage
+      // first flushes the populated current line onto the OLD page (:873,1300).
+      // Defer creating the next page until it has content, avoiding a blank tail.
+      const flushPage = y - height - p.leading <= limit;
       drawLine(
         page,
         p,
         line,
         left + p.phrase.left,
-        y - p.ascent,
+        // PdfDocument.flushLines:1324 moves the baseline by this line's height.
+        y - height,
         bodyWidth - p.phrase.left - p.phrase.right,
       );
-      y -= p.leading;
+      y -= height;
+      pendingPage = flushPage;
     }
-    y -= p.phrase.spacingAfter;
+    // Native addSpacing does nothing on the freshly opened empty next page.
+    if (!pendingPage) y -= p.phrase.spacingAfter;
   };
   for (const p of prepared.filter((p) => p.phrase.block === 'PARAGRAPH')) drawParagraph(p);
   for (const table of tables) {
+    if (pendingPage) advancePage();
     const height = (cells: Prepared[]) =>
       Math.max(...cells.map((p) => p.lines.length * p.leading)) + 4;
     const headingHeight = height(table.headings);
@@ -479,7 +520,8 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
       });
       y -= rowHeight;
     };
-    const heading = () =>
+    const heading = () => {
+      if (pendingPage) advancePage();
       drawCells(
         table.headings,
         table.headings.map(() => 0),
@@ -487,8 +529,10 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         headingHeight,
         true,
       );
+    };
     const captionHeight = table.caption
-      ? table.caption.lines.length * table.caption.leading + table.caption.phrase.spacingAfter
+      ? table.caption.lineHeights.reduce((sum, height) => sum + height, 0) +
+        table.caption.phrase.spacingAfter
       : 0;
     const first = table.rows[0] ?? table.total;
     const firstHeight = first

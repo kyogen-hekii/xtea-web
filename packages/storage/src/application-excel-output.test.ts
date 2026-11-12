@@ -89,7 +89,8 @@ test.each(['XF100', 'XF200', 'XF300', 'XF310', 'XF110'])(
       expect(sheet.indexOf('+CMD|unsafe')).toBeLessThan(sheet.indexOf('一番'));
       expect(sheet).toContain('mergeCell ref="A1:B1"');
     } else {
-      expect(sheet).toContain('999999999999999999.99');
+      // XF100:1877–1878 / XF200 numeric export: numeric double, not exact text.
+      expect(sheet).toContain('t="n"><v>1000000000000000000</v>');
       expect(sheet).toContain('2026-10-01');
       if (type !== 'XF200') {
         expect(sheet).toContain('=HYPERLINK(&quot;https://evil.test&quot;,&quot;click&quot;)');
@@ -624,7 +625,7 @@ test.each([
   ['PERCENT', '12.50%', '0.125'],
   ['HH_MM', '01:30', '01:30'],
   ['NO_EDIT', '000012.30', '000000000000000000000012.30'],
-  ['', '999,999,999,999,999,999.99', '999999999999999999.99'],
+  ['', '999,999,999,999,999,999.99', '1000000000000000000'],
 ])(
   'OUTPUT converts current numeric input without blur or mutation: %s %s',
   async (options, input, expected) => {
@@ -646,6 +647,41 @@ test.each([
     ).toBe('999999999999999999.99');
   },
 );
+
+test.each([
+  ['9007199254740993', '9007199254740992', true],
+  ['-9007199254740993', '-9007199254740992', true],
+  ['9007199254740992', '9007199254740992', false],
+  ['1234567890123456', '1234567890123456', false],
+  ['1000000000000000000.00', '1000000000000000000', false],
+  ['0000000000000012.3000', '12.3', false],
+  ['0.10', '0.1', false],
+  ['-0.00', '0', false],
+  ['0.' + '0'.repeat(324) + '1', '0', true],
+] as const)(
+  'numeric OUTPUT warns only on changed serialized value: %s',
+  async (input, expected, warning) => {
+    const m = await setup('XF200', 'NumericLoss');
+    const dialog = m.state().pending!.dialog;
+    if (dialog.kind !== 'record') throw new Error('record expected');
+    // Restrict to this ordinary numeric field so the stored large amount cannot
+    // contribute an unrelated warning. The offer and submitted draft stay exact.
+    const output = m.output({ values: { [m.header.id + '.AMOUNT']: input } });
+    const xml = readXlsx(output.bytes)['xl/worksheets/sheet1.xml']!;
+    expect(xml).toContain('t="n"><v>' + expected + '</v>');
+    expect(output.warnings).toHaveLength(warning ? 1 : 0);
+    expect(dialog.values[m.header.id + '.AMOUNT']).toBe('999999999999999999.99');
+  },
+);
+
+test('nonfinite Excel conversion fails visibly without publishing a warning or changing the offer', async () => {
+  const m = await setup('XF200', 'NumericOverflow');
+  const before = structuredClone(m.store.executionState(m.id, m.state().id, 'owner'));
+  expect(() => m.output({ values: { [m.header.id + '.AMOUNT']: '9'.repeat(400) } })).toThrow(
+    'double',
+  );
+  expect(m.store.executionState(m.id, m.state().id, 'owner')).toEqual(before);
+});
 
 test('SpreadsheetML readback preserves literal escape tokens, overlap, Unicode and formula-like strings', () => {
   const values = [

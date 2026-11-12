@@ -174,7 +174,9 @@ test.each([false, true])(
     expect(sheet).toContain('read1');
     expect(sheet).toContain('read2');
     expect(sheet.indexOf('>B<')).toBeLessThan(sheet.indexOf('>A<'));
-    expect(sheet).toContain('9007199254740993');
+    // Native OUTPUT converts numeric values to double (XF100:1847–1848).
+    // Only the workbook rounds; the retained list's exact Long stays unchanged.
+    expect(sheet).toContain('t="n"><v>9007199254740992</v>');
     expect(result.warnings.join(' ')).toContain('15桁');
     expect(output().bytes).toEqual(result.bytes);
     expect(() => output({}, 'foreign')).toThrow('見つかりません');
@@ -185,7 +187,11 @@ test.each([false, true])(
     expect(() => output({ source: '1' })).toThrow('OUTPUT');
     expect(() => output({ columns: ['not.offered'] })).toThrow();
     expect(() => f.button(state, '5')).toThrow('/output/excel');
-    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(before);
+    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual({
+      ...before,
+      sequence: (before.sequence ?? 0) + result.warnings.length,
+      logs: [...before.logs, ...result.warnings],
+    });
     expect(before.pending?.dialog.kind === 'selection' && before.pending.dialog.selected).toEqual(
       checks,
     );

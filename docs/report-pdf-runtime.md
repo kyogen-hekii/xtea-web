@@ -81,6 +81,50 @@ Exports from `@xtea/storage`:
 
 `values` is a read-only snapshot of qualified source names and final rule values, for DataSourceImage/Barcode without an independent database read. Keep asset resolution project-relative through existing `resolveAsset`, never host filesystem paths. R32's Excel output is independent; this candidate's ExecutionState.outputs currently permits PDF only, so a shared output union/generalization is a coordinator merge point.
 
+## OUT-1111a pagination correction
+
+The O09 captured XF290 report now matches both original versions: seven pages,
+90 ordered markers with membership **14/14/14/14/14/14/6**, repeated header and
+numbered footer, and unchanged extracted content. The difference was layout space,
+not missing rows, forced page breaks, margins or Helvetica glyph widths:
+
+- `XF290.java:460–482` / `XF390.java:719–741` construct an outer
+  `Paragraph(new Phrase(""))`. Its default 12pt font gives **18pt leading**, independent
+  of the configured-font chunks added to it. Table cell leading remains separate.
+- Native `HeaderFooter` reserves the rendered header, without the old Web extra
+  12pt gap. Its page-number footer uses 12pt text/18pt leading and reserves the
+  footer line **plus two more leadings (54pt)**, not only 18pt.
+- iText's paragraph-entry admission checks an empty line strictly with one spare
+  leading; a populated line's failed admission instead flushes that line on the
+  **old page**, then opens the next (`PdfDocument.java:509–519,873,962–964,1233–1243,1300–1302`).
+  RV-OUT-1111A-02 uses a deferred next-page marker so that the current line is not
+  moved early and an empty final page is not emitted.
+- Baselines follow each actual line's height, not estimated glyph ascent. The
+  paragraph leading remains18pt. `XF290.java:583,625` / `XF390.java:1094,1137` use
+  `changeLeading=true`; iText `PdfLine.java:200–204` includes the default Image
+  Rectangle's **undefined border width −1** (`Rectangle.java:580–583,646–647`).
+  The measured line contribution is `max(18, scaledHeight + offsetY - 1)`, without
+  font descent. It is separate from physical image/header/table bounds. Later
+  text lines return to18pt. Header/table-cell metrics stay separate.
+
+[Fresh D17 capture](inventory/report-boundary-1111a-reference.md), both original
+versions: the40pt image alone starts at753pt for body top792. After Before774,
+it starts at735pt. At bottom716, page1 retains Before and Following717; page2
+has After774. At bottom717, page1 retains Before/image and page2 has
+Following774/After756. These measured values supersede the prior source-only
+752/734pt and three-page expectations; actual PDFs and raw readbacks are retained.
+
+Supporting source: published **iText 2.1.7** source archive
+`https://repo.maven.apache.org/maven2/com/lowagie/itext/2.1.7/itext-2.1.7-sources.jar`,
+SHA-256 `2064c5581d7a3d4ef46bc14a61512b591a4032a7034bb90af5d70899c78d63c9`:
+`core/com/lowagie/text/Phrase.java:324–338,445–447`,
+`HeaderFooter.java:180–191`, `pdf/PdfDocument.java:509–515,1233–1243,3062–3075,3107–3118`.
+This was read as source text only, not installed or executed. No Java product or
+test dependency was added. Actual original PDF bytes, not source-derived expected
+counts alone, are read by `application-output-1111a.test.ts` on authored/imported
+routes; extra source-derived cases cover fonts and header/footer presence. This is
+not pixel-identical typography or XF390 original-runtime certification.
+
 ## Deliberate safety differences / remaining compatibility evidence
 
 - Image acquisition follows source-backed warn-and-omit (XF290.java:580–632; XFUtility.java:1693–1728): missing/foreign/unsafe references and unavailable/undecodable bytes omit only that chunk, preserving normal transaction/return behavior. The safe project snapshot boundary still forbids host/network reads, even though native permits them. Filename fallback applies only to XF390 detail cells; failed header/body/footer image chunks are omitted. Per-image codec/size/pixel refusals are also named warnings; aggregate report budgets, cancellation and layout bounds remain fatal safety limits. Empty/unreadable migrated bytes are handled without pretending that failed database access is an image error. Existing malformed-definition/font/barcode refusals remain explicit failures before report-close commit; native's wider keyword-error catch is not newly emulated by this image fix. Nonunique processing records remain explicit failures rather than selecting an arbitrary native row. Supplied-key/missing-row now closes 01 and commits the shared transaction without a PDF (S09 resumption); missing/invalid keys still fail. Report failures roll back unpublished shared effects, not already committed ones. Native cancelWithMessage remains 01/no PDF, while browser cancellation rolls back the pending frame.

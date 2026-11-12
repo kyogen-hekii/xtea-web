@@ -37,7 +37,7 @@ const inspect = (value: Matrix) => inspectMatrix(root, value, ledger, m1);
 test('O09 denominator, original cases, versions, reader selectors, M1 definitions and gaps remain explicit', () => {
   expect(inspect(matrix)).toEqual([]);
   expect(matrix.rows.map((row) => row.id)).toEqual(ledger.items.map((item) => item.id));
-  expect(matrix.captures).toHaveLength(16);
+  expect(matrix.captures).toHaveLength(18);
   expect(
     matrix.rows
       .filter((row) => !row.captures.length)
@@ -61,6 +61,37 @@ test('O09 denominator, original cases, versions, reader selectors, M1 definition
   expect(matrix.comparisons.every((comparison) => !comparison.outcomes.includes('conflict'))).toBe(
     true,
   );
+});
+
+test('OUT captures retain original payload fingerprints, measured provenance and narrow live reader scopes', () => {
+  const expected = [
+    [
+      'docs/inventory/driver-outputs-1111a-reference.json',
+      'c722c54db046f079e32044342094aa24b01a847ab8f3181e17ce99abb5e55726',
+    ],
+    [
+      'docs/inventory/report-boundary-1111a-reference.json',
+      '16a2590cf9323c3d0ae2097e244a5d7b6c1e1a097ba724320b21e10e609ffb59',
+    ],
+  ];
+  for (const [file, fingerprint] of expected) {
+    const capture = matrix.captures.find((entry) => entry.file === file)!;
+    expect(capture?.payloadSha256, file).toBe(fingerprint);
+    expect(provenanceErrors(root, json(root, file!)), file).toEqual([]);
+  }
+  const linked = matrix.comparisons.filter((comparison) => comparison.id.startsWith('out-1111a-'));
+  expect(linked.map((comparison) => [comparison.id, comparison.test.count])).toEqual([
+    ['out-1111a-pdf-text-and-pages', 4],
+    ['out-1111a-excel-numeric', 2],
+    ['out-1111a-image-boundary', 8],
+  ]);
+  expect(
+    linked.every(
+      (comparison) =>
+        comparison.test.file === 'packages/storage/src/application-output-1111a.test.ts',
+    ),
+  ).toBe(true);
+  expect(linked.every((comparison) => comparison.difference === null)).toBe(true);
 });
 
 test.each([
@@ -298,7 +329,15 @@ test('O09 unavailable historical objects and legacy unknown commands remain expl
     if (!provenance.probe.revision) expected.push('unknown probe source/hash/revision');
     for (const name of ['children', 'database', 'display'])
       if (provenance.injected[name] === 'unknown') expected.push('unknown injected ' + name);
-    expected.push('unknown exact capture command');
+    // Only these explicitly measured captures have known commands in this
+    // checkout. All sixteen historical unknown commands remain failures.
+    if (
+      ![
+        'docs/inventory/driver-outputs-1111a-reference.json',
+        'docs/inventory/report-boundary-1111a-reference.json',
+      ].includes(capture.file)
+    )
+      expected.push('unknown exact capture command');
     expect(provenanceErrors(root, value), capture.file).toEqual(expected);
   }
 });

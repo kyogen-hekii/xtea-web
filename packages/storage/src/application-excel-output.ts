@@ -24,6 +24,20 @@ import type { OutputAsset, OutputAssetResolver } from './runtime-output-assets';
 export const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** I08 integration hook: close over its explicit timezone/clock context; dates stay source-backed text. */
 export type ExcelDateFormatter = (value: string, code: string) => string;
+/** Compare decimal XML values without converting the exact input through binary64.
+ * Scale, trailing zeroes and exponent spelling are representations, not value loss. */
+function numericIdentity(text: string, shift = 0): string {
+  const [mantissa = '', exponent = '0'] = text.toLowerCase().split('e');
+  const [whole = '', fraction = ''] = mantissa.replace(/^[+-]/, '').split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  const significant = digits.replace(/0+$/, '');
+  return significant
+    ? (mantissa.startsWith('-') ? '-' : '') +
+        significant +
+        'e' +
+        (Number(exponent) + shift - fraction.length + digits.length - significant.length)
+    : '0';
+}
 /** Pure projection of the live frame; deliberately has no DB/session/file handle. */
 export function applicationExcelOutput(
   document: ModelDocument,
@@ -173,20 +187,19 @@ export function applicationExcelOutput(
       return { value: recordDisplayValue(field, raw), color, numeric: true };
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw))
       throw new StorageError('Excel出力の数値を解釈できません: ' + item.source, 422);
-    // Excel numbers have only 15 significant digits. Retain exact decimals as text, explicitly reported.
-    const significant = raw
-      .replace(/^[+-]/, '')
-      .replace('.', '')
-      .replace(/^0+/, '')
-      .replace(/0+$/, '').length;
-    if (
-      significant > 15 ||
-      !Number.isFinite(Number(raw)) ||
-      (Number(raw) === 0 && /[1-9]/.test(raw))
-    ) {
-      warnings.add('Excelの15桁精度を超える数値は正確な文字列として保持しました。');
-      return { value: raw, color, format: '@', numeric: true };
-    }
+    // XF100:1847–1848,1877–1878 writes numeric cells via Double.parseDouble.
+    // Convert only at this export boundary; retained values and DB/PDF stay exact.
+    const percent = types.includes('PERCENT');
+    const written = Number(raw) / (percent ? 100 : 1);
+    if (!Number.isFinite(written))
+      throw new StorageError(
+        'Excel出力の数値が有限のdoubleの範囲を超えています: ' + item.source,
+        422,
+      );
+    if (numericIdentity(raw, percent ? -2 : 0) !== numericIdentity(String(written)))
+      warnings.add(
+        'Excelの15桁精度（double）への変換で数値を丸めました。元の正確な値は変更していません。',
+      );
     const scale = Math.min(field.scale, 100);
     const format = types.includes('PERCENT')
       ? '0%'
@@ -194,7 +207,7 @@ export function applicationExcelOutput(
         ? 'General'
         : '#,##0' + (scale ? '.' + '0'.repeat(scale) : '');
     return {
-      value: Number(raw) / (types.includes('PERCENT') ? 100 : 1),
+      value: written,
       color,
       format,
       numeric: true,

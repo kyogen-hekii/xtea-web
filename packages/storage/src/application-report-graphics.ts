@@ -198,6 +198,10 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
     width: Math.max(0, width + dx),
     height: Math.max(0, height + dy) + Math.max(0, -dy),
     ascent: Math.max(0, height + dy),
+    // XFUtility:1693–1728 leaves Image's Rectangle border width UNDEFINED=-1.
+    // PdfLine:202 includes getBorderWidthTop() in changeLeading. Keep that
+    // source layout contribution distinct from physical header/table bounds.
+    lineHeight: Math.max(0, height + dy - 1),
     descent: Math.max(0, -dy),
     draw(page, x, y) {
       bounds(page, x + dx, y + dy, width, height);

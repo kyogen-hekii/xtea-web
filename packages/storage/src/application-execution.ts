@@ -406,7 +406,7 @@ export class ScriptExecution {
       pending.stepId !== input.stepId
     )
       throw new StorageError('この出力要求は終了しています。', 409);
-    return applicationExcelOutput(
+    const output = applicationExcelOutput(
       this.document,
       pending.dialog.kind === 'header' && this.headerFrame
         ? { ...pending.dialog, page: this.headerFrame.outputPage() }
@@ -419,6 +419,11 @@ export class ScriptExecution {
         : undefined,
       (reference, folder) => resolveOutputAsset(this.db, reference, folder),
     );
+    // Publish diagnostics only after the complete workbook succeeds. Keep the
+    // warning in the run as well as the download response/active-modal notice.
+    for (const message of output.warnings)
+      if (!this.state.logs.includes(message)) this.appendLog(message);
+    return output;
   }
 
   query(stepId: string, query: Parameters<typeof applicationList>[2]) {

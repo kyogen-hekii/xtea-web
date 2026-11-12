@@ -26,6 +26,8 @@ reproduce native null-file exceptions, temp-file paths, or local-file browsing.
 - Generic XF100, XF200, XF300, XF310, and XF110 main/edit projections from the retained
   runtime offer; current form/aggregate/batch drafts are overlaid without CHECK,
   save, rule execution, business-data reread, commit, or reply/step consumption.
+  Successful precision-loss diagnostics are retained in the run log as well as the
+  download notice, without duplicating the same warning on repeat OUTPUT.
 - Definition-resolved OUTPUT slots, restrictions and function keys. XF100/XF300
   table popup offers the same configured OUTPUT actions; ordinary buttons remain
   accessible on narrow screens. Imported and Web definitions share this dispatch.
@@ -35,7 +37,11 @@ reproduce native null-file exceptions, temp-file paths, or local-file browsing.
 - Real ECMA-376 XLSX ZIP parts, merged header/detail structure, typed numbers,
   exact text/leading zeros, canonical date text, null cells, multiline text, alignment,
   system font, grouping/scale/percent/NO_EDIT/HH_MM and color styles. Exact numbers
-  outside Excel's 15-significant-digit limit stay text with an explicit warning.
+  are converted to numeric doubles at the Excel export boundary, matching native
+  `Double.parseDouble` (`XF100.java:1847–1848,1877–1878`). If the serialized numeric
+  value differs from the exact input (including percent scaling), the download and
+  run messages visibly warn about rounding. DB, retained screens/drafts and PDF
+  keep their exact values. Nonfinite results fail explicitly; NO_EDIT/HH_MM remain text.
 - PNG/JPEG/GIF/BMP pictures come only from the owning project's asset table, using
   `resolveAsset` path/case/Unicode rules and `ImageFileFolder`; pictures/media are
   embedded, not linked. No filesystem/network fetch or asset migration during OUTPUT.
