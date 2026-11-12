@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { SqlContext } from './SqlCompatibilityContext';
 import { requestScriptSyntax } from './script-syntax';
 import { changedScriptBodies, checkScanScriptSyntax } from './definition-scan-syntax';
 import {
@@ -32,6 +33,7 @@ export function DefinitionScan({
   navigateOwner?: string;
   navigateRequest?: number;
 }) {
+  const sqlContext = useContext(SqlContext);
   const [query, setQuery] = useState('');
   const [replacement, setReplacement] = useState('');
   const [scope, setScope] = useState<ScanScope>('all');
@@ -64,6 +66,7 @@ export function DefinitionScan({
   const [compatibility, setCompatibility] = useState<{ snapshot: string; message: string }>();
   const requestGeneration = useRef(0);
   const context = useRef({
+    sqlContext,
     document,
     externalRevision,
     query,
@@ -75,6 +78,7 @@ export function DefinitionScan({
     selected,
   });
   context.current = {
+    sqlContext,
     document,
     externalRevision,
     query,
@@ -119,9 +123,14 @@ export function DefinitionScan({
       return;
     }
     let problem = '';
-    const next = applyDefinitionScan(latest.document, currentPreview.value, (message) => {
-      problem = message;
-    });
+    const next = applyDefinitionScan(
+      latest.document,
+      currentPreview.value,
+      (message) => {
+        problem = message;
+      },
+      latest.sqlContext,
+    );
     if (next) {
       setPreview(undefined);
       setCompatibility(
@@ -227,9 +236,15 @@ export function DefinitionScan({
       return;
     }
     let problem = '';
-    const next = editDefinitionScanEntry(document, current, staged.text, (message) => {
-      problem = message;
-    });
+    const next = editDefinitionScanEntry(
+      document,
+      current,
+      staged.text,
+      (message) => {
+        problem = message;
+      },
+      context.current.sqlContext,
+    );
     if (!next) {
       setValidation(problem || '定義の制約または参照を確認してください。');
       return;
@@ -259,7 +274,7 @@ export function DefinitionScan({
       });
       return;
     }
-    const next = editDefinitionScanEntry(document, current, text, setValidation);
+    const next = editDefinitionScanEntry(document, current, text, setValidation, sqlContext);
     if (next) {
       const updated = definitionScanEntries(next).find(
         (row) => JSON.stringify(row.path) === JSON.stringify(current.path),

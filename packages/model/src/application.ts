@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sqlCompatibilityContextSchema } from './sql-compatibility-context';
 import { functionDefinitionProblems } from './function-definitions';
 import { isNativeXmlText, nativeDefinitionsSchema } from './native-definitions';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
@@ -476,6 +477,8 @@ export const applicationSchema = z
     formatVersion: z.literal(2),
     /** Stored-definition migration contract; absent identifies pre-E08 reference ordering. */
     referenceOrderVersion: z.literal(1).optional(),
+    /** Portable project context is an untrusted candidate until the owner confirms it. */
+    sqlContextCandidate: sqlCompatibilityContextSchema.optional(),
     documents: z.array(modelDocumentSchema).max(50),
     mappings: z.array(
       z
@@ -700,6 +703,8 @@ export type DefinitionIssue = {
   constraint?: { kind: 'relationship'; identity: string[] };
 };
 export type ApplicationState = {
+  /** Owner-side diagnostics use the project's current SQL context, not Web identity. */
+  sqlContext?: import('./sql-compatibility-context').SqlCompatibilityContext | null;
   revision: number;
   definition: ApplicationDefinition;
   activeRevision: number | null;
@@ -880,7 +885,10 @@ export function sourceField(document: ModelDocument, table: ModelTable, source: 
   const field = target?.fields.find((item) => item.id === fieldId);
   return field && target ? { table: target, field, reference } : undefined;
 }
-export function validateApplication(definition: ApplicationDefinition): DefinitionIssue[] {
+export function validateApplication(
+  definition: ApplicationDefinition,
+  sqlContext?: import('./sql-compatibility-context').SqlCompatibilityContext | null,
+): DefinitionIssue[] {
   const issues: DefinitionIssue[] = [];
   const duplicate = (values: string[]) =>
     values.filter((value, index) => values.indexOf(value) !== index);
@@ -892,7 +900,7 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
     ) => issues.push({ document: document.id, target, severity, message });
     if (definition.documents.filter((item) => item.id === document.id).length !== 1)
       issue(document.id, '文書IDが重複しています。');
-    for (const problem of definitionSqlProblems(document)) {
+    for (const problem of definitionSqlProblems(document, sqlContext)) {
       const owners = problem.path[0] === 'functions' ? document.functions : document.tables;
       issues.push({
         document: document.id,

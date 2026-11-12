@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { SqlContext } from './SqlCompatibilityContext';
 import {
   applicationSchema,
   definitionHistory,
@@ -67,9 +68,11 @@ type Change = {
 export function ApplicationStudio({
   project,
   section,
+  sqlContext,
 }: {
   project: Project;
   section: ProjectSection;
+  sqlContext?: import('@xtea/model').SqlCompatibilityContext | null;
 }) {
   const [state, setState] = useState<ApplicationState>();
   const loadedProject = useRef('');
@@ -403,7 +406,16 @@ export function ApplicationStudio({
   function download() {
     if (!draft) return;
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }),
+      new Blob(
+        [
+          JSON.stringify(
+            { ...draft, ...(context ? { sqlContextCandidate: context } : {}) },
+            null,
+            2,
+          ),
+        ],
+        { type: 'application/json' },
+      ),
     );
     const link = window.document.createElement('a');
     link.href = url;
@@ -516,9 +528,12 @@ export function ApplicationStudio({
   });
   if (!state || !draft || loadedProject.current !== project.id)
     return error ? <Notice>{error}</Notice> : <Loading />;
-  const issues = validateApplication(draft).filter((issue) => issue.document === selectionId);
+  const context = sqlContext === undefined ? (state.sqlContext ?? null) : sqlContext;
+  const issues = validateApplication(draft, context).filter(
+    (issue) => issue.document === selectionId,
+  );
   const base = '#/projects/' + project.id;
-  return (
+  const content = (
     <div
       className="application-studio"
       onFocusCapture={(event) => {
@@ -938,4 +953,5 @@ export function ApplicationStudio({
       )}
     </div>
   );
+  return <SqlContext.Provider value={context}>{content}</SqlContext.Provider>;
 }

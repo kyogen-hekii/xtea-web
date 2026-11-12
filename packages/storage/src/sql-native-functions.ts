@@ -55,6 +55,12 @@ import { sqlNativeLog } from './sql-native-log';
 export { sqlNativeLog } from './sql-native-log';
 import {
   javaDoubleString,
+  sqlConnectionRegister,
+  sqlLocaleCase,
+  sqlLocaleProfileTerritory,
+  formatSqlLocaleTemporal,
+  type SqlLocaleProfile,
+  type SqlCompatibilityContext,
   javaFloatString,
   javaFloatDecimalString,
   javaNumericInput,
@@ -64,6 +70,8 @@ import {
   sqlTemporalFunctionSource,
   sqlExtractTemporal,
   parseSqlTemporalConstructor,
+  parseSqlTemporal,
+  sqlCastConstantText,
   type SqlTemporalFamily,
   type SqlTemporalField,
   sqlTimestampDate,
@@ -108,12 +116,22 @@ export function sqlNativeNumber(
     javaDoubleString,
   ).text;
 }
+export const sqlNativeCastConstant = sqlCastConstantText;
 export function sqlNativeNumberCast(
   text: string | null,
   type: SqlNativeNumberType,
   character = false,
 ): string | null {
   if (text === null) return null;
+  if (character && type.foldedConstant)
+    text = sqlCastConstantText(
+      type.family === 'integer'
+        ? type.bits === 16
+          ? 'SMALLINT'
+          : 'INTEGER'
+        : type.family.toUpperCase(),
+      text,
+    )!;
   // Java String.trim removes U+0000..U+0020, not Unicode whitespace.
   let start = 0,
     end = text.length;
@@ -189,11 +207,14 @@ export function sqlNativeTemporal(
   source: string,
   approximate: boolean,
   value: string | null,
+  profile?: SqlLocaleProfile | null,
 ): string | null {
   if (value === null) return null;
+  if (source === 'literal' || source === 'cast')
+    return parseSqlTemporal(target, value, undefined, profile, source === 'literal');
   if (source === 'cast-string') {
-    if (target === 'DATE') return sqlTimestampDate(value, false);
-    if (target === 'TIME') return sqlTimestampTime(value, false);
+    if (target === 'DATE') return sqlTimestampDate(value, false, profile);
+    if (target === 'TIME') return sqlTimestampTime(value, false, profile);
     throw new Error(
       'DEFAULT: 非定数文字のTIMESTAMP CASTにはJDBC Calendar/profile adapterが必要です。',
     );
@@ -209,8 +230,91 @@ export function sqlNativeTemporal(
     target,
     value,
     ['DATE', 'TIME', 'TIMESTAMP'].includes(source) ? (source as SqlTemporalFamily) : undefined,
+    profile,
   );
 }
+/** CoalesceFunctionNode:303–312 applies setWidth(errorOnTrunc=true) after
+ * argument evaluation and selection. ConditionalNode (also NULLIF's rewrite)
+ * does not: its precedence-changing CASTs already normalize the chosen arm. */
+export function sqlNativeSelectedString(
+  operator: string,
+  value: string | null,
+  width: number,
+  varying: boolean,
+): string | null {
+  if (!['COALESCE', 'CASE', 'NULLIF'].includes(operator))
+    throw new Error('SQL string resultの演算子が不正です。');
+  if (value === null) return null;
+  if (!Number.isInteger(width) || width < 0 || width > 2147483647)
+    throw new Error('SQL string resultの宣言幅が不正です。');
+  if (operator !== 'COALESCE') return value;
+  if (width > 0 && value.length > width) {
+    if (/[^ ]/.test(value.slice(width)))
+      throw new Error('SQL string resultの幅を超える非空白文字は切り捨てできません。');
+    value = value.slice(0, width);
+  }
+  return varying ? value : value.padEnd(width);
+}
+
+export type SqlDefaultDependency =
+  | { kind: 'register'; name: string }
+  | { kind: 'case' }
+  | { kind: 'calendar' }
+  | {
+      kind: 'temporal';
+      type: SqlTemporalFamily;
+      source: 'parse' | 'string' | 'constant-cast' | 'literal' | 'constructor';
+      value: string;
+    };
+/** The same closed dependency language is checked at bind and every DEFAULT
+ * evaluation. No SQL/AST supplied to this callback is executed. Legacy string
+ * register lists remain readable for defaults published by the earlier ABI. */
+export function validateSqlDefaultDependencies(
+  input: unknown,
+  context: SqlCompatibilityContext | null | undefined,
+): void {
+  if (!Array.isArray(input) || input.length > 4096)
+    throw new Error('DEFAULT dependencyの形式が不正です。');
+  for (const item of input) {
+    if (typeof item === 'string') {
+      sqlConnectionRegister(item, context);
+      continue;
+    }
+    if (!item || typeof item !== 'object') throw new Error('DEFAULT dependencyの形式が不正です。');
+    if (item.kind === 'register' && typeof item.name === 'string')
+      sqlConnectionRegister(item.name, context);
+    else if (item.kind === 'case') {
+      if (!context?.formatProfile)
+        throw new Error(
+          'E18: D15: UPPER/LOWER/UCASE/LCASEの共有adapterには明示的なDB territory/case-mapping profileが必要です。',
+        );
+      sqlLocaleProfileTerritory(context.formatProfile);
+    } else if (item.kind === 'calendar') {
+      if (!context?.formatProfile) throw new Error('D15: JDBC Calendar/profileが未設定です。');
+      sqlLocaleProfileTerritory(context.formatProfile);
+    } else if (
+      item.kind === 'temporal' &&
+      ['DATE', 'TIME', 'TIMESTAMP'].includes(item.type) &&
+      ['parse', 'string', 'constant-cast', 'literal', 'constructor'].includes(item.source) &&
+      typeof item.value === 'string'
+    ) {
+      sqlNativeTemporal(
+        item.type,
+        item.source === 'literal'
+          ? 'literal'
+          : item.source === 'constructor'
+            ? 'constructor'
+            : item.source === 'string'
+              ? 'string'
+              : 'cast',
+        false,
+        item.source === 'constant-cast' ? sqlCastConstantText(item.type, item.value)! : item.value,
+        context?.formatProfile,
+      );
+    } else throw new Error('DEFAULT dependencyの形式が不正です。');
+  }
+}
+
 /** Public JDBC call ABI: evaluate receiver, then other expression, then the
  * statement date. Promotion/getInt happen only inside the method, preserving
  * SQLTime's NULL receiver and SQLTimestamp's NULL-before-getInt behavior. */
@@ -739,12 +843,73 @@ export function bindSqlPredicateFunctions(db: DatabaseSync): void {
   );
 }
 const bound = new WeakSet<DatabaseSync>();
-/** Called for each fresh/reopened platform connection; callbacks capture no DB,
- * session, project, clock or mutable value. SQLite evaluates arguments eagerly. */
+/** Read within the caller's snapshot, including uncommitted project settings.
+ * Isolated readers deserialize the same main snapshot and register this same
+ * callback; no host/session identity or separate child adapter is consulted. */
+function sqlContextValue(db: DatabaseSync): SqlCompatibilityContext | null {
+  const present = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_sql_context_versions'")
+    .get();
+  const row = present
+    ? db
+        .prepare('SELECT context FROM xtea_sql_context_versions ORDER BY revision DESC LIMIT 1')
+        .get()
+    : undefined;
+  const context = row ? (JSON.parse(String(row.context)) as SqlCompatibilityContext | null) : null;
+  if (context && (context.formatProfile !== null || context.territory !== null)) {
+    if (
+      !context.formatProfile ||
+      sqlLocaleProfileTerritory(context.formatProfile) !== context.territory
+    )
+      throw new Error('SQL互換contextのterritory/profileが不正です。');
+  }
+  return context;
+}
+function sqlRegisterValue(db: DatabaseSync, name: string): string | null {
+  return sqlConnectionRegister(name, sqlContextValue(db));
+}
+/** Called for each fresh/reopened platform connection. Pure callbacks capture no
+ * state; context-dependent callbacks read this DB's versioned SQL settings
+ * within the statement snapshot. No session/clock/timer is retained.
+ * SQLite evaluates arguments eagerly. */
 export function bindSqlNativeFunctions(db: DatabaseSync): void {
   if (bound.has(db)) return;
   bindSqlPredicateFunctions(db);
   const text = sqlNativeText;
+  db.function('xtea_sql_register', { deterministic: false }, (name) =>
+    sqlRegisterValue(db, String(name)),
+  );
+  db.function(
+    'xtea_sql_default_context',
+    { deterministic: false, useBigIntArguments: true },
+    (names, value) => {
+      validateSqlDefaultDependencies(JSON.parse(String(names)), sqlContextValue(db));
+      return value;
+    },
+  );
+  db.function(
+    'xtea_sql_default_profile',
+    { deterministic: false, useBigIntArguments: true },
+    (value) => {
+      validateSqlDefaultDependencies([{ kind: 'case' }], sqlContextValue(db));
+      return value;
+    },
+  );
+  db.function('xtea_sql_register_assignment', { deterministic: true }, (target, size, value) => {
+    const source = text(value);
+    if (source === null) return null;
+    const width = Number(size);
+    if (
+      !['CHAR', 'VARCHAR', 'CLOB'].includes(String(target)) ||
+      !Number.isInteger(width) ||
+      width < 1 ||
+      width > (target === 'CHAR' ? 254 : target === 'VARCHAR' ? 32672 : 2147483647)
+    )
+      throw new Error('SQL接続registerのDEFAULT代入型/長が不正です。');
+    if (/[^ ]/.test(source.slice(width)))
+      throw new Error('SQL接続registerのDEFAULTが列の文字数を超えます。');
+    return target === 'CHAR' ? source.slice(0, width).padEnd(width) : source.slice(0, width);
+  });
   db.function('xtea_sql_blob', { deterministic: true }, (hex) => {
     if (typeof hex !== 'string' || !/^(?:[0-9a-f]{2})*$/i.test(hex))
       throw new Error('SQL binary carrierの形式が不正です。');
@@ -793,6 +958,25 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
       : Number(sqlNativeNumberCast(text(value), { family: 'real', precision: 7, scale: 0 })),
   );
   const bytes = (value: string | null) => (value === null ? null : sqlNativeTextBytes(value));
+  db.function('xtea_sql_cast_constant', { deterministic: true }, (target, value) =>
+    bytes(sqlCastConstantText(String(target), text(value))),
+  );
+  db.function('xtea_sql_case', { deterministic: false }, (upper, value) => {
+    if (upper !== 0 && upper !== 1) throw new Error('SQL case adapterのmodeは0/1です。');
+    return value === null
+      ? null
+      : bytes(sqlLocaleCase(text(value), upper === 1, sqlContextValue(db)?.formatProfile));
+  });
+  // Explicit adapter ABI for profile previews/output, not an invented Derby
+  // SQL function or a replacement for JDBC temporal->CHAR presentation.
+  db.function('xtea_sql_locale_format', { deterministic: false }, (type, value) => {
+    if (!['DATE', 'TIME', 'TIMESTAMP'].includes(String(type)))
+      throw new Error('SQL locale formatの型が不正です。');
+    if (value === null) return null;
+    const profile = sqlContextValue(db)?.formatProfile;
+    if (!profile) throw new Error('D15: DB territory/format/calendar profileが未設定です。');
+    return formatSqlLocaleTemporal(type as SqlTemporalFamily, text(value)!, profile);
+  });
   const descriptor = (value: unknown): SqlNativeNumberType => {
     const type = JSON.parse(String(value)) as SqlNativeNumberType;
     if (
@@ -925,16 +1109,18 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
     (type, character, value) =>
       sqlNativeNumberCast(text(value), descriptor(type), Number(character) === 1),
   );
-  db.function('xtea_sql_extract', { deterministic: true }, (field, source, value) => {
+  db.function('xtea_sql_extract', { deterministic: false }, (field, source, value) => {
     if (
       !['YEAR', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND'].includes(String(field)) ||
       !['string', 'DATE', 'TIME', 'TIMESTAMP'].includes(String(source))
     )
       throw new Error('DEFAULT: EXTRACT型が不正です。');
+    if (value === null) return null;
     const result = sqlExtractTemporal(
       String(field) as SqlTemporalField,
       text(value),
       source === 'string' ? undefined : (source as SqlTemporalFamily),
+      sqlContextValue(db)?.formatProfile,
     );
     return result === null
       ? null
@@ -944,24 +1130,26 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
   });
   db.function(
     'xtea_sql_temporal',
-    { deterministic: true },
+    { deterministic: false },
     (target, source, approximate, value) => {
       if (!['DATE', 'TIME', 'TIMESTAMP'].includes(String(target)))
         throw new Error('DEFAULT: 日時型が不正です。');
+      if (value === null) return null;
       return sqlNativeTemporal(
         target as SqlTemporalFamily,
         String(source),
         approximate === 1,
         text(value),
+        sqlContextValue(db)?.formatProfile,
       );
     },
   );
-  db.function('xtea_sql_timestamp_part', { deterministic: true }, (target, source, value) =>
+  db.function('xtea_sql_timestamp_part', { deterministic: false }, (target, source, value) =>
     value === null
       ? null
       : target === 'DATE'
-        ? sqlTimestampDate(text(value)!, source === 'DATE')
-        : sqlTimestampTime(text(value)!, source === 'TIME'),
+        ? sqlTimestampDate(text(value)!, source === 'DATE', sqlContextValue(db)?.formatProfile)
+        : sqlTimestampTime(text(value)!, source === 'TIME', sqlContextValue(db)?.formatProfile),
   );
   db.function(
     'xtea_sql_coalesce',
@@ -1040,6 +1228,16 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
   db.function('xtea_sql_real_text', { deterministic: true }, (value) =>
     value === null ? null : javaFloatString(Number(text(value))),
   );
+  db.function(
+    'xtea_sql_selected_string',
+    { deterministic: true },
+    (operator, size, varying, value) => {
+      if (varying !== 0 && varying !== 1) throw new Error('SQL string resultの型が不正です。');
+      return bytes(
+        sqlNativeSelectedString(String(operator), text(value), Number(size), varying === 1),
+      );
+    },
+  );
   db.function('xtea_sql_character', { deterministic: true }, (target, size, error, value) => {
     const source = text(value),
       width = Number(size);
@@ -1106,9 +1304,14 @@ export function sqlNativeFunctionNames(): string[] {
 export function sqlNativeFunctionSource(): string {
   const helpers = {
     sqlDoubleText,
+    sqlConnectionRegister,
+    sqlContextValue,
+    sqlRegisterValue,
     sqlNativeNumber,
     sqlNativeNumberCast,
     sqlNativeTemporal,
+    sqlNativeSelectedString,
+    validateSqlDefaultDependencies,
     sqlNativeConcat,
     sqlNativeCalendar,
     sqlNativeTextBytes,
@@ -1160,6 +1363,10 @@ export function sqlNativeFunctionSource(): string {
   // embedded helpers, never arbitrary properties or caller-provided source.
   const imports = [
     'javaDoubleString',
+    'sqlConnectionRegister',
+    'sqlLocaleCase',
+    'sqlLocaleProfileTerritory',
+    'formatSqlLocaleTemporal',
     'javaFloatString',
     'javaFloatDecimalString',
     'javaNumericInput',
@@ -1167,6 +1374,7 @@ export function sqlNativeFunctionSource(): string {
     'sqlExtractTemporal',
     'parseSqlTemporal',
     'parseSqlTemporalConstructor',
+    'sqlCastConstantText',
     'sqlTimestampDate',
     'sqlTimestampTime',
     'divideExactDecimalAtScale',

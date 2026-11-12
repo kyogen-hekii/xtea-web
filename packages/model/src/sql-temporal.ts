@@ -1,3 +1,38 @@
+import {
+  parseSqlLocaleTemporal,
+  sqlLocaleCase,
+  sqlLocaleProfileTerritory,
+  sqlLocaleFunctionSource,
+  type SqlLocaleProfile,
+} from './sql-locale-profile';
+
+/** CastNode:489–566 and StringUtil.SQLToUpperCase: Java trim, then fixed
+ * English Java8 casing, never database/host locale. Only folded CHAR casts
+ * to these destinations use this path; other destinations keep their input. */
+export function sqlCastConstantText(target: string, value: string | null): string | null {
+  if (
+    value === null ||
+    ![
+      'BIT',
+      'BOOLEAN',
+      'DATE',
+      'TIME',
+      'TIMESTAMP',
+      'TINYINT',
+      'SMALLINT',
+      'INTEGER',
+      'BIGINT',
+      'REAL',
+      'DOUBLE',
+    ].includes(target)
+  )
+    return value;
+  let start = 0,
+    end = value.length;
+  while (start < end && value.charCodeAt(start) <= 32) start++;
+  while (end > start && value.charCodeAt(end - 1) <= 32) end--;
+  return sqlLocaleCase(value.slice(start, end), true, 'java8-en-US-long-utc-v1');
+}
 /** Source-defined SQL temporal text, independent of the host timezone/locale.
  * Derby 10.12 SQLDate:761–800,905–924; SQLTime:497–518,859–870;
  * SQLTimestamp:568–600. End-of-day is a value, not the next day's midnight. */
@@ -60,8 +95,12 @@ export function sqlOrdinalDate(value: string): string {
  * GregorianCalendar normalizes its 1582-10-05..14 gap forward ten days.
  * SQLTimestamp:419–430; SQLChar:511–535; SQLDate:124–146,702–708.
  * This is an explicit JDBC coercion, never a rewrite of stored DATE carriers. */
-export function sqlTimestampDate(value: string, typed: boolean): string {
-  const date = parseSqlTemporal('DATE', value);
+export function sqlTimestampDate(
+  value: string,
+  typed: boolean,
+  profile?: SqlLocaleProfile | null,
+): string {
+  const date = parseSqlTemporal('DATE', value, undefined, profile);
   if (typed || date < '1582-10-05' || date > '1582-10-14') return date;
   return '1582-10-' + String(Number(date.slice(8)) + 10);
 }
@@ -70,8 +109,12 @@ export function sqlTimestampDate(value: string, typed: boolean): string {
  * character operands cross SQLChar.getTime -> SQLTime.getTime(Calendar) and
  * therefore explicitly normalize end-of-day. SQLTimestamp:432–441;
  * SQLChar:557–566; SQLTime:795–812. This is NOT the TIME value carrier policy. */
-export function sqlTimestampTime(value: string, typed: boolean): string {
-  const time = parseSqlTemporal('TIME', value);
+export function sqlTimestampTime(
+  value: string,
+  typed: boolean,
+  profile?: SqlLocaleProfile | null,
+): string {
+  const time = parseSqlTemporal('TIME', value, undefined, profile);
   return !typed && time === '24:00:00' ? '00:00:00' : time;
 }
 
@@ -156,6 +199,14 @@ function parseSqlStandardTemporal(
 ): string {
   const p = sqlTemporalParser(text),
     next = p.nextSeparator();
+  // SQLDate's USA/EUR and SQLTime's clock range checks happen after the
+  // syntax-fallback branch. Timestamp parsing (also embedded ISO carriers)
+  // performs its checks inside the catchable parseDateOrTimestamp call.
+  const range = (message: string): never => {
+    throw Object.assign(new RangeError(message), {
+      localeFallback: type === 'TIMESTAMP' || next === '-',
+    });
+  };
   let year = 0,
     month = 0,
     day = 0,
@@ -203,7 +254,7 @@ function parseSqlStandardTemporal(
     } else ampm = p.choice();
     if (ampm) {
       if (jdbcEscape) throw new Error('standard time syntax');
-      if (hour > 12) throw new Error('時刻の範囲が不正です: ' + text);
+      if (hour > 12) range('時刻の範囲が不正です: ' + text);
       if (ampm === 'AM' && hour === 12) hour = minute === 0 ? 24 : 0;
       if (ampm === 'PM' && hour < 12) hour += 12;
     }
@@ -212,8 +263,8 @@ function parseSqlStandardTemporal(
   const date = String(year).padStart(4, '0') + '-' + pad(month) + '-' + pad(day);
   const time = pad(hour) + ':' + pad(minute) + ':' + pad(second);
   if ((type !== 'TIME' || next === '-') && !isSqlDate(date))
-    throw new Error('日時定数の範囲が不正です: ' + text);
-  if (!isSqlTemporalValue('TIME', time)) throw new Error('時刻の範囲が不正です: ' + text);
+    range('日時定数の範囲が不正です: ' + text);
+  if (!isSqlTemporalValue('TIME', time)) range('時刻の範囲が不正です: ' + text);
   return type === 'DATE' ? date : type === 'TIME' ? time : date + ' ' + time + fraction;
 }
 /** Localized fallback requires D15's explicit database profile, never Date/Intl.
@@ -222,26 +273,44 @@ export function parseSqlTemporal(
   type: SqlTemporalFamily,
   input: string,
   source?: SqlTemporalFamily,
+  profileOrEscape?: SqlLocaleProfile | null | boolean,
   jdbcEscape = false,
 ): string {
-  const text = sqlTemporalDigits(input);
+  const profile = typeof profileOrEscape === 'boolean' ? undefined : profileOrEscape;
+  if (typeof profileOrEscape === 'boolean') jdbcEscape = profileOrEscape;
+  if (profile !== undefined && profile !== null) sqlLocaleProfileTerritory(profile);
   let result: string;
   try {
     result = parseSqlStandardTemporal(
       source === 'DATE' && type === 'TIMESTAMP' ? 'DATE' : type,
-      text,
+      sqlTemporalDigits(input),
       jdbcEscape,
     );
   } catch (error) {
-    if (error instanceof Error && error.message.includes('範囲')) throw error;
+    if (
+      error instanceof RangeError &&
+      !(error as RangeError & { localeFallback: boolean }).localeFallback
+    )
+      throw error;
+    if (profile) {
+      try {
+        return parseSqlLocaleTemporal(type, input, profile);
+      } catch (localeError) {
+        // SQLTimestamp preserves its original standard exception when its
+        // separate localized retry fails; it does not turn range into syntax.
+        if (error instanceof RangeError) throw error;
+        throw localeError;
+      }
+    }
+    if (error instanceof RangeError) throw error;
     throw new Error(
       'D15 DB日時context: locale固有の日時には明示的なDB territory/formatの決定が必要です: ' +
         input,
     );
   }
   if (source === 'DATE' && type === 'TIMESTAMP')
-    return sqlTimestampDate(result, false) + ' 00:00:00';
-  if (type === 'DATE' && source === 'TIMESTAMP') return sqlTimestampDate(result, false);
+    return sqlTimestampDate(result, false, profile) + ' 00:00:00';
+  if (type === 'DATE' && source === 'TIMESTAMP') return sqlTimestampDate(result, false, profile);
   return type === 'TIME' && source === 'TIMESTAMP' && result === '24:00:00' ? '00:00:00' : result;
 }
 
@@ -251,7 +320,9 @@ export function parseSqlTemporalConstructor(
   type: SqlTemporalFamily,
   value: string,
   source?: SqlTemporalFamily,
+  profile?: SqlLocaleProfile | null,
 ): string {
+  if (profile !== undefined && profile !== null) sqlLocaleProfileTerritory(profile);
   if (!source && type === 'DATE' && /^\d{7}$/.test(value)) return sqlOrdinalDate(value);
   if (!source && type === 'TIMESTAMP' && /^\d{14}$/.test(value))
     value =
@@ -266,48 +337,62 @@ export function parseSqlTemporalConstructor(
       value.slice(10, 12) +
       ':' +
       value.slice(12);
-  return parseSqlTemporal(type, value, source);
+  return parseSqlTemporal(type, value, source, profile);
 }
 
 /** Same reviewed helpers for isolated SQLite readers, not another calendar implementation. */
 export function sqlTemporalFunctionSource(): string {
-  return Object.entries({
-    pad,
-    leap,
-    daysInMonth,
-    isSqlDate,
-    isSqlTemporalValue,
-    sqlTemporalDigits,
-    sqlTemporalParser,
-    parseSqlStandardTemporal,
-    sqlOrdinalDate,
-    sqlTimestampDate,
-    sqlTimestampTime,
-    sqlTimestampComparisonKey,
-    parseSqlTemporal,
-    parseSqlTemporalConstructor,
-    sqlExtractTemporal,
-  })
-    .map(([name, fn]) => 'const ' + name + ' = ' + fn.toString() + ';')
-    .join('\n');
+  const source =
+    sqlLocaleFunctionSource() +
+    '\n' +
+    Object.entries({
+      pad,
+      sqlTemporalDigits,
+      sqlTemporalParser,
+      parseSqlStandardTemporal,
+      sqlCastConstantText,
+      leap,
+      daysInMonth,
+      isSqlDate,
+      isSqlTemporalValue,
+      sqlOrdinalDate,
+      sqlTimestampDate,
+      sqlTimestampTime,
+      sqlTimestampComparisonKey,
+      parseSqlTemporal,
+      parseSqlTemporalConstructor,
+      sqlExtractTemporal,
+    })
+      .map(([name, fn]) => 'const ' + name + ' = ' + fn.toString() + ';')
+      .join('\n');
+  return source.replace(
+    /(?:__vite_ssr_import_\d+__|import_[\w$]+)\.(parseSqlLocaleTemporal|sqlLocaleProfileTerritory|sqlLocaleCase)\b/g,
+    '$1',
+  );
 }
 
 export type SqlTemporalField = 'YEAR' | 'MONTH' | 'DAY' | 'HOUR' | 'MINUTE' | 'SECOND';
-/** ExtractOperatorNode:84–170, SQLTimestamp:684–785. Read encoded fields,
- * not JDBC Calendar/string presentation. Character operands implicitly cast
- * to DATE/TIME; TIMESTAMP SECOND alone exposes DOUBLE including nanos.
+/** ExtractOperatorNode:84–170, SQLTimestamp:684–785. Typed operands read
+ * encoded fields. Character operands cross an ordinary non-folded DATE/TIME
+ * CAST (bindCastNodeOnly), including its JDBC Calendar gap/hour-24 boundary.
+ * TIMESTAMP SECOND alone exposes DOUBLE including nanos.
  * Shared with runtime SQL consumers; NULL typing is validated by the caller. */
 export function sqlExtractTemporal(
   field: SqlTemporalField,
   value: string | null,
   source?: SqlTemporalFamily,
+  profile?: SqlLocaleProfile | null,
 ): number | null {
   const date = ['YEAR', 'MONTH', 'DAY'].includes(field);
   const type = source ?? (date ? 'DATE' : 'TIME');
   if ((date && type === 'TIME') || (!date && type === 'DATE'))
     throw new Error('EXTRACT: 引数の日時型が不正です。');
   if (value === null) return null;
-  const text = parseSqlTemporal(type, value);
+  const text = source
+    ? parseSqlTemporal(type, value, undefined, profile)
+    : date
+      ? sqlTimestampDate(value, false, profile)
+      : sqlTimestampTime(value, false, profile);
   if (date)
     return Number(
       text.slice(

@@ -19,6 +19,14 @@ table.fields = [
   { ...newField('VIRTUAL', 'virtual'), virtual: true },
 ];
 const scope = { table };
+test.each([
+  "{t '1.02'}=TIME('01:02:00')",
+  "TIME '1.02'=TIME('01:02:00')",
+  "{d '02/29/2028'}=DATE('2028-02-29')",
+])('merged literal precheck retains JDBC separators without a profile: %s', (text) => {
+  expect(() => parseSqlPredicate(text, scope)).toThrow('D15');
+  expect(() => parseSqlPredicate("TIME('1.02')=TIME('01:02:00')", scope)).not.toThrow();
+});
 test.each(multipleVolatilePredicates)(
   'RV06 whole predicate multi-call check precedes execution: %s',
   (text) => {

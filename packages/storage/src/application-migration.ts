@@ -1,4 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readSqlContext } from './sql-compatibility-context';
+import {
+  bindSqlCompatibilityContext,
+  sqlConnectionRegister,
+  type SqlCompatibilityContext,
+} from '@xtea/model';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
@@ -32,6 +38,7 @@ import { sqlitePath } from './sqlite-path';
 import {
   bindSqlNativeFunctions,
   sqlNativeNumberCast,
+  sqlNativeCastConstant,
   sqlNativeCompare,
   sqlNativeCompareBinary,
   sqlNativeIn,
@@ -41,6 +48,9 @@ import {
   sqlNativeTemporal,
   sqlNativeTemporalText,
   sqlNativeInt,
+  sqlNativeSelectedString,
+  validateSqlDefaultDependencies,
+  type SqlDefaultDependency,
   sqlNativeBinaryCast,
   sqlNativeBinaryConcat,
   sqlNativeBinaryLength,
@@ -358,14 +368,6 @@ const decodeDefault = (sql: string): string | null =>
     : /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'/.test(sql)
       ? sql.slice(sql.indexOf("'") + 1, -1).replaceAll("''", "'")
       : sql;
-// Java String.trim removes U+0000..U+0020, not Unicode whitespace.
-function trimDefaultText(text: string): string {
-  let start = 0,
-    end = text.length;
-  while (start < end && text.charCodeAt(start) <= 32) start++;
-  while (end > start && text.charCodeAt(end - 1) <= 32) end--;
-  return text.slice(start, end);
-}
 const resultArguments = (node: SqlDefault): SqlDefault[] =>
   node.kind === 'case'
     ? node.args.filter((_arg, i) => i % 2 === 1 || i === node.args.length - 1)
@@ -427,7 +429,8 @@ function defaultStringType(node: SqlDefault): DefaultStringType {
     );
   if (node.kind === 'atom' && node.valueKind === 'string')
     return descriptor(decodeDefault(node.sql)!.length, 'CHAR');
-  if (node.kind === 'register') return descriptor(128, 'VARCHAR');
+  if (node.kind === 'register')
+    return descriptor(node.sql === 'CURRENT_ROLE' ? 258 : 128, 'VARCHAR');
   if (node.kind === 'builtin' && ['TRIM', 'SUBSTR'].includes(node.name)) {
     const source = defaultStringType(node.args[0]!);
     const length =
@@ -684,6 +687,7 @@ function nativeNumber(node: SqlDefault): NativeNumber | null {
       node.field,
       decodeDefault(evaluateNativeDefault(node.args[0]!)),
       source === 'string' ? undefined : (source as 'DATE' | 'TIME' | 'TIMESTAMP'),
+      node.sqlContext?.formatProfile,
     );
     const type = defaultNumberType(node);
     return value === null
@@ -710,6 +714,7 @@ function nativeNumber(node: SqlDefault): NativeNumber | null {
         validateSqlDefaultArguments(arg) === 'number'
           ? (nativeNumber(arg)?.text ?? null)
           : decodeDefault(evaluateNativeDefault(arg));
+      if (validateSqlDefaultArguments(arg) === 'string') text = constantCastText(node, text);
       // CastNode:526–544 folds a literal CHAR -> integer via Double.longValue;
       // an implicit runtime cast instead uses SQLInteger.parseInt (strict).
       if (
@@ -881,6 +886,10 @@ function defaultInt(value: NativeNumber | null): number | null {
 function evaluateDefaultBuiltin(node: Extract<SqlDefault, { kind: 'builtin' }>): string {
   const dynamic = currentDefault(node),
     source = node.args[0]!;
+  if (['UPPER', 'LOWER'].includes(node.name))
+    return (
+      '(xtea_sql_case(' + (node.name === 'UPPER' ? '1' : '0') + ',' + stringOperand(source) + '))'
+    );
   if (dynamic) {
     const sourceSQL =
       validateSqlDefaultArguments(source) === 'string'
@@ -1265,6 +1274,23 @@ function numericOperand(node: SqlDefault): string {
     '))'
   );
 }
+function selectedStringSQL(
+  node: Extract<SqlDefault, { kind: 'case' | 'scalar' }>,
+  sql: string,
+): string {
+  const descriptor = defaultStringType(node);
+  return (
+    '(xtea_sql_selected_string(' +
+    literal(node.kind === 'case' ? 'CASE' : node.name) +
+    ',' +
+    descriptor.width +
+    ',' +
+    (descriptor.varying ? 1 : 0) +
+    ',' +
+    sql +
+    '))'
+  );
+}
 function stringOperand(node: SqlDefault): string {
   if (validateSqlDefaultArguments(node) === 'binary') return expressionOperand(node);
   if (!currentDefault(node)) {
@@ -1356,8 +1382,8 @@ function evaluateDefaultExpression(
   if (dynamic && type === 'number') return numericOperand(node);
   if (node.kind === 'case' || node.kind === 'scalar') {
     if (dynamic) {
-      if (node.kind === 'case')
-        return (
+      if (node.kind === 'case') {
+        const sql =
           '(CASE ' +
           node.args
             .slice(0, -1)
@@ -1371,15 +1397,11 @@ function evaluateDefaultExpression(
           (type === 'string'
             ? stringOperand(node.args.at(-1)!)
             : expressionOperand(node.args.at(-1)!)) +
-          ' END)'
-        );
-      const sql = scalarOperand(node, type === 'string' ? stringOperand : expressionOperand);
-      if (node.name === 'COALESCE' && type === 'string') {
-        const descriptor = defaultStringType(node);
-        return descriptor.varying
-          ? sql
-          : "(xtea_sql_character('CHAR'," + descriptor.width + ',0,' + sql + '))';
+          ' END)';
+        return type === 'string' ? selectedStringSQL(node, sql) : sql;
       }
+      const sql = scalarOperand(node, type === 'string' ? stringOperand : expressionOperand);
+      if (type === 'string') return selectedStringSQL(node, sql);
       if (node.name === 'COALESCE' && type === 'binary') {
         const descriptor = defaultBinaryType(node);
         return (
@@ -1408,12 +1430,16 @@ function evaluateDefaultExpression(
         sqlNativeBinaryCast(nativeBinaryValue(sql), descriptor.target, descriptor.width, true),
       );
     }
-    if (node.kind === 'scalar' && node.name === 'COALESCE' && type === 'string') {
-      const value = decodeDefault(sql),
-        descriptor = defaultStringType(node);
-      return value === null
-        ? 'NULL'
-        : literal(descriptor.varying ? value : value.padEnd(descriptor.width));
+    if (type === 'string') {
+      const descriptor = defaultStringType(node);
+      return literal(
+        sqlNativeSelectedString(
+          node.kind === 'case' ? 'CASE' : node.name,
+          decodeDefault(sql),
+          descriptor.width,
+          descriptor.varying,
+        ),
+      );
     }
     return sql;
   }
@@ -1550,7 +1576,10 @@ function evaluateDefaultExpression(
     );
   }
   if (dynamic) {
-    let arg = source === 'string' ? stringOperand(node.args[0]!) : expressionOperand(node.args[0]!);
+    let arg =
+      source === 'string'
+        ? constantCastSQL(node, stringOperand(node.args[0]!))
+        : expressionOperand(node.args[0]!);
     if (source === 'null') return arg;
     if (['DATE', 'TIME', 'TIMESTAMP', 'boolean'].includes(type) && source === type) return arg;
     if (type === 'string') {
@@ -1594,10 +1623,12 @@ function evaluateDefaultExpression(
     if (source === 'TIMESTAMP' && type === 'TIME') return temporalExpression(node.args[0]!, 'TIME');
     if (source === 'DATE' && type === 'TIMESTAMP')
       return '(' + jdbcDateSQL(arg) + " || ' 00:00:00')";
-    if (type === 'TIMESTAMP' && source === 'string')
+    if (type === 'TIMESTAMP' && source === 'string' && !foldedDefaultConstant(node))
       return (
         '(xtea_sql_timestamp_cast(' +
+        "xtea_sql_temporal('TIMESTAMP','cast',0," +
         arg +
+        ')' +
         ',' +
         literal(JSON.stringify(node.nativeContext!.calendarProfile)) +
         '))'
@@ -1607,7 +1638,9 @@ function evaluateDefaultExpression(
         '(xtea_sql_temporal(' +
         literal(type) +
         ',' +
-        literal(source === 'string' ? 'cast-string' : source) +
+        literal(
+          source === 'string' ? (foldedDefaultConstant(node) ? 'cast' : 'cast-string') : source,
+        ) +
         ',0,' +
         arg +
         '))'
@@ -1620,6 +1653,7 @@ function evaluateDefaultExpression(
       ? (nativeNumber(node.args[0]!)?.text ?? null)
       : decodeDefault(evaluateNativeDefault(node.args[0]!));
   if (text === null) return 'NULL';
+  if (source === 'string') text = constantCastText(node, text)!;
   if (type === 'string') {
     const size = defaultCastSize(node);
     if (source === 'number' && defaultNumberType(node.args[0]!).family === 'real')
@@ -1646,17 +1680,23 @@ function evaluateDefaultExpression(
     const result = sqlNativeBoolean(text);
     return result === null ? 'NULL' : result ? 'TRUE' : 'FALSE';
   }
-  if (node.args[0]!.kind === 'atom' && source === 'string') text = trimDefaultText(text);
   return (
     node.target +
     ' ' +
     literal(
       source === 'string' && !foldedDefaultConstant(node)
-        ? sqlNativeTemporal(type as 'DATE' | 'TIME' | 'TIMESTAMP', 'cast-string', false, text)!
+        ? sqlNativeTemporal(
+            type as 'DATE' | 'TIME' | 'TIMESTAMP',
+            'cast-string',
+            false,
+            text,
+            node.sqlContext?.formatProfile,
+          )!
         : parseSqlTemporal(
             type as 'DATE' | 'TIME' | 'TIMESTAMP',
             text,
             source === 'DATE' || source === 'TIME' || source === 'TIMESTAMP' ? source : undefined,
+            node.sqlContext?.formatProfile,
           ),
     )
   );
@@ -1682,12 +1722,13 @@ function temporalExpression(
         type: target,
         args: [node],
         sql: '',
+        sqlContext: node.sqlContext,
         ...(node.nativeContext ? { nativeContext: node.nativeContext } : {}),
       });
     return literal(
       target === 'TIME'
-        ? sqlTimestampTime(value, source === 'TIME')
-        : sqlTimestampDate(value, source === 'DATE'),
+        ? sqlTimestampTime(value, source === 'TIME', node.sqlContext?.formatProfile)
+        : sqlTimestampDate(value, source === 'DATE', node.sqlContext?.formatProfile),
     );
   }
   const sql = expressionOperand(node);
@@ -1717,6 +1758,17 @@ function temporalExpression(
   );
 }
 function currentDefault(node: SqlDefault): boolean {
+  // Locale-dependent constants must be reparsed on later INSERT under the
+  // project's then-current profile, just like DefaultNode's stored VALUES.
+  if (
+    node.sqlContext?.formatProfile &&
+    (node.kind === 'temporal' ||
+      node.kind === 'extract' ||
+      (node.kind === 'atom' && node.valueKind === 'temporal') ||
+      (node.kind === 'cast' && ['DATE', 'TIME', 'TIMESTAMP'].includes(node.target)) ||
+      (node.kind === 'builtin' && ['UPPER', 'LOWER'].includes(node.name)))
+  )
+    return true;
   if (
     (node as SqlDefault & { runtimeDefault?: true }).runtimeDefault ||
     (node.kind === 'sysfun' && ['RAND', 'RANDOM'].includes(node.name))
@@ -1726,6 +1778,7 @@ function currentDefault(node: SqlDefault): boolean {
     return false;
   return (
     node.kind === 'input' ||
+    node.kind === 'register' ||
     node.kind === 'calendar' ||
     node.kind === 'current' ||
     ('args' in node && node.args.some(currentDefault))
@@ -1759,6 +1812,105 @@ function foldedDefaultConstant(node: SqlDefault): boolean {
     );
   return node.target === 'CHAR' || (source === 'boolean' && target === 'boolean');
 }
+/** TIME(string) is CastNode in G:7517–7525; DATE/TIMESTAMP constructors
+ * are UnaryDateTimestampOperatorNode and must not inherit its preprocessing. */
+function constantStringCastTarget(node: SqlDefault): string | undefined {
+  if (!foldedDefaultConstant(node)) return undefined;
+  if (node.kind === 'cast' && validateSqlDefaultArguments(node.args[0]!) === 'string')
+    return node.target;
+  if (
+    node.kind === 'temporal' &&
+    node.type === 'TIME' &&
+    node.args.length === 1 &&
+    validateSqlDefaultArguments(node.args[0]!) === 'string'
+  )
+    return 'TIME';
+  return undefined;
+}
+function constantCastText(node: SqlDefault, value: string | null): string | null {
+  const target = constantStringCastTarget(node);
+  return target ? sqlNativeCastConstant(target, value) : value;
+}
+function constantCastSQL(node: SqlDefault, value: string): string {
+  const target = constantStringCastTarget(node);
+  return target ? '(xtea_sql_cast_constant(' + literal(target) + ',' + value + '))' : value;
+}
+/** Bind availability and persisted dependency collection use exactly the
+ * same operation classification. A TIMESTAMP target alone says nothing about
+ * calendar use: NULL, same-type copies and folded string casts need none. */
+function needsNativeCalendar(node: SqlDefault): boolean {
+  if (node.kind === 'calendar') return true;
+  if (node.kind !== 'cast') return false;
+  const source = validateSqlDefaultArguments(node.args[0]!);
+  return (
+    (node.target === 'TIMESTAMP' && source === 'string' && !foldedDefaultConstant(node)) ||
+    (node.target === 'CHAR' &&
+      ['DATE', 'TIME', 'TIMESTAMP'].includes(source) &&
+      foldedDefaultConstant(node)) ||
+    (sqlDefaultCastType(node.target) === 'string' && source === 'TIMESTAMP')
+  );
+}
+/** One dependency closure for both binding and later DEFAULT evaluation.
+ * Common temporal syntax is profile-invariant (the adapter always tries it
+ * first). Record only conversions that need its locale fallback; never fold
+ * runtime CASE/arithmetic/EXTRACT expressions merely to discover dependencies. */
+function defaultDependencies(node: SqlDefault, field?: ModelField): SqlDefaultDependency[] {
+  const found = new Map<string, SqlDefaultDependency>();
+  const add = (dependency: SqlDefaultDependency) =>
+    found.set(JSON.stringify(dependency), dependency);
+  const temporal = (
+    type: 'DATE' | 'TIME' | 'TIMESTAMP',
+    source: 'parse' | 'constructor' | 'constant-cast' | 'literal',
+    value: string,
+  ) => {
+    const dependency: SqlDefaultDependency = { kind: 'temporal', type, source, value };
+    try {
+      validateSqlDefaultDependencies([dependency], null);
+    } catch {
+      add(dependency);
+    }
+  };
+  if (
+    field &&
+    node.kind === 'atom' &&
+    node.valueKind === 'string' &&
+    ['DATE', 'TIME', 'TIMESTAMP'].includes(field.type)
+  )
+    temporal(field.type as 'DATE' | 'TIME' | 'TIMESTAMP', 'parse', decodeDefault(node.sql)!);
+  const visit = (value: SqlDefault): void => {
+    if (value.kind === 'register') add({ kind: 'register', name: value.sql });
+    if (value.kind === 'builtin' && ['UPPER', 'LOWER'].includes(value.name)) add({ kind: 'case' });
+    if (value.sqlContext?.formatProfile && needsNativeCalendar(value)) add({ kind: 'calendar' });
+    if (value.kind === 'atom' && value.valueKind === 'temporal')
+      temporal(value.type, 'literal', decodeDefault(value.sql)!);
+    if (
+      value.kind === 'temporal' &&
+      foldedDefaultConstant(value) &&
+      value.args[0]?.kind === 'atom' &&
+      value.args[0].valueKind === 'string'
+    )
+      temporal(
+        value.type,
+        constantStringCastTarget(value) ? 'constant-cast' : 'constructor',
+        decodeDefault(value.args[0].sql)!,
+      );
+    if (
+      value.kind === 'cast' &&
+      ['DATE', 'TIME', 'TIMESTAMP'].includes(value.target) &&
+      foldedDefaultConstant(value) &&
+      value.args[0]?.kind === 'atom' &&
+      value.args[0].valueKind === 'string'
+    )
+      temporal(
+        value.target as 'DATE' | 'TIME' | 'TIMESTAMP',
+        'constant-cast',
+        decodeDefault(value.args[0].sql)!,
+      );
+    if ('args' in value) value.args.forEach(visit);
+  };
+  visit(node);
+  return [...found.values()];
+}
 function requireNativeCalendarContext(node: SqlDefault): SqlNativeContext {
   const context = node.nativeContext,
     profile = context?.calendarProfile;
@@ -1775,11 +1927,17 @@ function requireNativeCalendarContext(node: SqlDefault): SqlNativeContext {
     );
   return context;
 }
-function validateDefaultCapabilities(node: SqlDefault): void {
+function validateDefaultCapabilities(node: SqlDefault, root = true): void {
+  if (root) validateSqlDefaultDependencies(defaultDependencies(node), node.sqlContext);
   if (node.kind === 'atom' && node.valueKind === 'number') nativeNumber(node);
   if (node.kind === 'atom' && node.valueKind === 'temporal')
-    parseSqlTemporal(node.type, decodeDefault(node.sql)!, undefined, true);
-  if (node.kind === 'register') evaluateNativeDefault(node); // D15, even under NULL/dead CASE arms.
+    sqlNativeTemporal(
+      node.type,
+      'literal',
+      false,
+      decodeDefault(node.sql)!,
+      node.sqlContext?.formatProfile,
+    );
   if (node.kind === 'calendar') {
     requireNativeCalendarContext(node);
     if (
@@ -1792,9 +1950,7 @@ function validateDefaultCapabilities(node: SqlDefault): void {
         422,
       );
   }
-  if ('args' in node) node.args.forEach(validateDefaultCapabilities);
-  // Recheck resolved descriptors too: VARCHAR concatenation may have become
-  // LONG at bind time even without an explicit LONG cast in authored text.
+  if ('args' in node) node.args.forEach((arg) => validateDefaultCapabilities(arg, false));
   const longArgs =
     'args' in node &&
     node.args.some(
@@ -1860,24 +2016,57 @@ function validateDefaultCapabilities(node: SqlDefault): void {
     )
   )
     throw new StorageError('DEFAULT: MODの引数の型は整数だけです。', 422);
-  if (node.kind === 'temporal' && foldedDefaultConstant(node)) evaluateNativeDefault(node);
+  if (node.kind === 'temporal' && foldedDefaultConstant(node)) {
+    const arg = node.args[0]!;
+    if (
+      node.sqlContext?.formatProfile &&
+      arg.kind === 'atom' &&
+      validateSqlDefaultArguments(arg) !== 'number'
+    ) {
+      const source = validateSqlDefaultArguments(arg);
+      sqlNativeTemporal(
+        node.type,
+        source === 'string' ? (constantStringCastTarget(node) ? 'cast' : 'constructor') : source,
+        false,
+        arg.valueKind === 'temporal'
+          ? sqlNativeTemporal(
+              arg.type,
+              'literal',
+              false,
+              decodeDefault(arg.sql)!,
+              node.sqlContext.formatProfile,
+            )
+          : constantCastText(node, decodeDefault(arg.sql)),
+        node.sqlContext.formatProfile,
+      );
+    } else if (node.sqlContext?.formatProfile && validateSqlDefaultArguments(arg) === 'number') {
+      evaluateNativeDefault({
+        ...node,
+        sqlContext: { ...node.sqlContext, territory: null, formatProfile: null },
+      });
+    } else evaluateNativeDefault(node);
+  }
   if (node.kind === 'cast') {
     const source = validateSqlDefaultArguments(node.args[0]!);
-    if (node.target === 'TIMESTAMP' && source === 'string' && !foldedDefaultConstant(node))
-      requireNativeCalendarContext(node);
-    const character = sqlDefaultCastType(node.target) === 'string';
-    // CastNode:334–346 binds literal temporal -> CHAR through the JDBC
-    // object's toString(), not SQLDate/SQLTime.getString(). VARCHAR and
-    // non-constant CHAR casts follow the separate runtime getString path.
-    if (
-      node.target === 'CHAR' &&
-      ['DATE', 'TIME', 'TIMESTAMP'].includes(source) &&
-      foldedDefaultConstant(node)
-    )
-      requireNativeCalendarContext(node);
-    if (character && source === 'TIMESTAMP') requireNativeCalendarContext(node);
+    // CastNode:334–346: folded temporal -> CHAR uses JDBC toString();
+    // runtime string -> TIMESTAMP and timestamp display use Calendar too.
+    if (needsNativeCalendar(node)) requireNativeCalendarContext(node);
 
-    if (foldedDefaultConstant(node)) evaluateDefaultExpression(node);
+    if (foldedDefaultConstant(node)) {
+      const arg = node.args[0]!;
+      if (
+        arg.kind === 'atom' &&
+        ['DATE', 'TIME', 'TIMESTAMP'].includes(node.target) &&
+        source === 'string'
+      )
+        parseSqlTemporal(
+          node.target as 'DATE' | 'TIME' | 'TIMESTAMP',
+          constantCastText(node, decodeDefault(arg.sql))!,
+          undefined,
+          node.sqlContext?.formatProfile,
+        );
+      else evaluateDefaultExpression(node);
+    }
   }
 }
 /** ConditionalNode binds an implicit CAST only when result type precedence
@@ -1894,6 +2083,25 @@ function bindDefaultCaseResults(node: SqlDefault, runtime = false): SqlDefault {
     args: node.args.map((arg) => bindDefaultCaseResults(arg, mustRun)),
     ...(mustRun && !foldedDefaultConstant(node) ? { runtimeDefault: true as const } : {}),
   };
+  if (bound.kind === 'builtin' && ['UPPER', 'LOWER'].includes(bound.name)) {
+    const source = validateSqlDefaultArguments(bound.args[0]!);
+    if (source !== 'string' && source !== 'null')
+      return {
+        ...bound,
+        args: [
+          {
+            kind: 'cast',
+            target: 'VARCHAR',
+            size: source === 'DATE' ? 10 : source === 'TIME' ? 8 : source === 'boolean' ? 5 : 29,
+            scale: 0,
+            args: bound.args,
+            sql: '',
+            sqlContext: bound.sqlContext,
+            nativeContext: bound.nativeContext,
+          },
+        ],
+      };
+  }
   if (bound.kind !== 'case') return bound;
   const results = resultArguments(bound).filter(
     (arg) => validateSqlDefaultArguments(arg) !== 'null',
@@ -1915,8 +2123,24 @@ function bindDefaultCaseResults(node: SqlDefault, runtime = false): SqlDefault {
     ...bound,
     args: bound.args.map((arg, i): SqlDefault => {
       const source = validateSqlDefaultArguments(arg);
-      if ((i % 2 === 0 && i !== bound.args.length - 1) || source === target || source === 'null')
-        return arg;
+      const condition = i % 2 === 0 && i !== bound.args.length - 1;
+      // ConditionalNode:263–277 inserts a CAST only for a different type
+      // precedence. CHAR -> VARCHAR is not COALESCE's strict setWidth path.
+      if (!condition && target === 'string' && source === 'string') {
+        const result = defaultStringType(bound),
+          operand = defaultStringType(arg);
+        if (result.varying && !operand.varying && defaultStringType(bound).family !== 'CLOB')
+          return {
+            kind: 'cast',
+            target: 'VARCHAR',
+            size: result.width,
+            scale: 0,
+            args: [arg],
+            sql: '',
+            sqlContext: bound.sqlContext,
+          };
+      }
+      if (condition || source === target || source === 'null') return arg;
       if (!['boolean', 'DATE', 'TIME', 'TIMESTAMP'].includes(target)) return arg; // numeric/character families retain their descriptors below
       return {
         kind: 'cast',
@@ -1928,6 +2152,7 @@ function bindDefaultCaseResults(node: SqlDefault, runtime = false): SqlDefault {
           ? { nativeContext: bound.nativeContext ?? arg.nativeContext }
           : {}),
         sql: 'CAST(' + arg.sql + ' AS ' + target.toUpperCase() + ')',
+        sqlContext: bound.sqlContext,
       };
     }),
   };
@@ -1945,18 +2170,39 @@ function evaluateNativeDefault(node: SqlDefault): string {
     return node.sql;
   }
   if (node.kind === 'current') return node.name;
-  if (node.kind === 'register')
-    throw new StorageError(
-      'D15: SQLiteには原本のDB接続identity/schema/SQL authorization roleがありません。明示的なSQL互換contextの判断待ちです。Webログインから値を推測しません: ' +
-        node.sql,
-      422,
-    );
-  if (node.kind === 'atom')
+  if (node.kind === 'register') {
+    if (!node.sqlContext)
+      throw new StorageError(
+        'D15: SQLiteには原本のDB接続identity/schema/SQL authorization roleがありません。明示的なSQL互換contextの判断待ちです。Webログインから値を推測しません: ' +
+          node.sql,
+        422,
+      );
+    sqlConnectionRegister(node.sql, node.sqlContext); // Bind-time roles-off refusal.
+    return '(xtea_sql_register(' + literal(node.sql) + '))';
+  }
+  if (node.kind === 'atom') {
+    if (node.valueKind === 'temporal' && node.sqlContext?.formatProfile)
+      return (
+        '(xtea_sql_temporal(' +
+        literal(node.type) +
+        ",'literal',0," +
+        literal(decodeDefault(node.sql)!) +
+        '))'
+      );
     return node.valueKind === 'temporal'
       ? node.type +
           ' ' +
-          literal(parseSqlTemporal(node.type, decodeDefault(node.sql)!, undefined, true))
+          literal(
+            parseSqlTemporal(
+              node.type,
+              decodeDefault(node.sql)!,
+              undefined,
+              node.sqlContext?.formatProfile,
+              true,
+            ),
+          )
       : node.sql;
+  }
   if (node.kind === 'numeric') {
     if (currentDefault(node)) return numericOperand(node);
     return nativeNumber(node)?.text ?? 'NULL';
@@ -1973,7 +2219,7 @@ function evaluateNativeDefault(node: SqlDefault): string {
     const quoted = /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'((?:[^']|'')*)'$/i.exec(arg);
     return quoted ? quoted[1]!.replaceAll("''", "'") : arg;
   };
-  if (node.args.some(currentDefault)) {
+  if (currentDefault(node)) {
     if (
       (args.length === 1 && args[0] === 'CURRENT_' + node.type) ||
       (args.length === 1 &&
@@ -2006,13 +2252,21 @@ function evaluateNativeDefault(node: SqlDefault): string {
           '(xtea_sql_temporal(' +
           literal(node.type) +
           ',' +
-          literal(source === 'string' && node.type === 'TIME' ? 'cast-string' : source) +
+          literal(
+            source === 'string'
+              ? node.type === 'TIME'
+                ? foldedDefaultConstant(node)
+                  ? 'cast'
+                  : 'cast-string'
+                : 'constructor'
+              : source,
+          ) +
           ',' +
           (source === 'number' && ['real', 'double'].includes(defaultNumberType(arg).family)
             ? 1
             : 0) +
           ',' +
-          (source === 'number' ? numericOperand(arg) : stringOperand(arg)) +
+          (source === 'number' ? numericOperand(arg) : constantCastSQL(node, stringOperand(arg))) +
           '))'
         );
       return temporalExpression(arg, node.type);
@@ -2021,6 +2275,7 @@ function evaluateNativeDefault(node: SqlDefault): string {
   }
   const numeric = numericArgs[0];
   let value = numeric ? numeric.text : decode(args[0]!);
+  if (!numeric) value = constantCastText(node, value)!;
   if (node.type === 'DATE' && numeric) {
     // DATE uses getInt(), not the seven-digit ordinal-string overload. Retain
     // approximate kind even when Double.toString(1e0) has become "1.0".
@@ -2041,9 +2296,17 @@ function evaluateNativeDefault(node: SqlDefault): string {
     value = sqlOrdinalDate(String(year).padStart(4, '0') + String(day).padStart(3, '0'));
   } else if (node.type === 'TIMESTAMP' && args.length === 2)
     value =
-      sqlTimestampDate(value, validateSqlDefaultArguments(node.args[0]!) === 'DATE') +
+      sqlTimestampDate(
+        value,
+        validateSqlDefaultArguments(node.args[0]!) === 'DATE',
+        node.sqlContext?.formatProfile,
+      ) +
       ' ' +
-      sqlTimestampTime(decode(args[1]!), validateSqlDefaultArguments(node.args[1]!) === 'TIME');
+      sqlTimestampTime(
+        decode(args[1]!),
+        validateSqlDefaultArguments(node.args[1]!) === 'TIME',
+        node.sqlContext?.formatProfile,
+      );
   else if (node.type === 'TIMESTAMP' && /^\d{14}$/.test(value)) {
     value =
       value.slice(0, 4) +
@@ -2060,7 +2323,12 @@ function evaluateNativeDefault(node: SqlDefault): string {
   }
   const source = node.args.length === 1 ? validateSqlDefaultArguments(node.args[0]!) : undefined;
   if (node.type === 'TIME' && source === 'string' && !foldedDefaultConstant(node.args[0]!))
-    return 'TIME ' + literal(sqlNativeTemporal('TIME', 'cast-string', false, value));
+    return (
+      'TIME ' +
+      literal(
+        sqlNativeTemporal('TIME', 'cast-string', false, value, node.sqlContext?.formatProfile),
+      )
+    );
   return (
     node.type +
     ' ' +
@@ -2069,26 +2337,74 @@ function evaluateNativeDefault(node: SqlDefault): string {
         node.type,
         value,
         source === 'DATE' || source === 'TIME' || source === 'TIMESTAMP' ? source : undefined,
+        node.sqlContext?.formatProfile,
       ),
     )
   );
 }
-export function defaultSQL(field: ModelField): string | undefined {
+export function defaultSQL(
+  field: ModelField,
+  context?: SqlCompatibilityContext | null,
+): string | undefined {
   if (field.attributes.WebDefault !== undefined)
     return literal(convert(field, field.attributes.WebDefault));
   let native = field.attributes.Default?.trim();
   if (!native) return undefined;
   try {
-    const node = parseSqlDefault(native);
-    native = nativeDefault(node); // bind all operands before column storable checks
-    // ColumnDefinitionNode:633–650 checks storable types before INSERT.
-    // A nondeterministic temporal root must not be drawn as a type probe.
+    const node = bindSqlCompatibilityContext(parseSqlDefault(native), context);
+    const dependencies = defaultDependencies(bindDefaultCaseResults(node), field);
+    validateSqlDefaultDependencies(dependencies, context);
+    const guarded = (value: string): string =>
+      dependencies.length
+        ? '(xtea_sql_default_context(' + literal(JSON.stringify(dependencies)) + ',' + value + '))'
+        : value;
+    if (
+      context?.formatProfile &&
+      node.kind === 'atom' &&
+      node.valueKind === 'string' &&
+      ['DATE', 'TIME', 'TIMESTAMP'].includes(field.type)
+    ) {
+      const text = decodeDefault(node.sql)!;
+      parseSqlTemporal(
+        field.type as 'DATE' | 'TIME' | 'TIMESTAMP',
+        text,
+        undefined,
+        context.formatProfile,
+      );
+      return guarded(
+        '(xtea_sql_temporal(' + literal(field.type) + ",'cast',0," + literal(text) + '))',
+      );
+    }
+    native = nativeDefault(node);
     if (sqlDefaultNondeterministic(node) && validateSqlDefaultArguments(node) !== field.type)
       throw new StorageError(
         'DEFAULT: ColumnDefinitionNode:633–650: nondeterministic日時DEFAULTの結果型は列にstorableではありません。',
         422,
       );
-    if (currentDefault(node)) return native;
+    if (currentDefault(node)) {
+      // Bind-dependent elements are checked even when the value arm is cold
+      // or NULL; unrelated runtime errors retain the original lazy expression.
+      if (
+        dependencies.some((dependency) => dependency.kind === 'register') &&
+        validateSqlDefaultArguments(node) === 'string'
+      ) {
+        if (!['CHAR', 'VARCHAR', 'CLOB'].includes(field.type))
+          throw new StorageError(
+            'SQL接続registerのこの列型へのDEFAULT代入adapterは未対応です: ' + field.type,
+            422,
+          );
+        return guarded(
+          '(xtea_sql_register_assignment(' +
+            literal(field.type) +
+            ',' +
+            field.size +
+            ',' +
+            native +
+            '))',
+        );
+      }
+      return guarded(native);
+    }
   } catch (error) {
     throw new StorageError(
       field.id +
@@ -2127,6 +2443,7 @@ export function defaultSQL(field: ModelField): string | undefined {
         field.type,
         text,
         /^(DATE|TIME|TIMESTAMP)\s/.exec(native)?.[1] as 'DATE' | 'TIME' | 'TIMESTAMP' | undefined,
+        context?.formatProfile,
       );
     return literal(convert(field, text));
   }
@@ -2147,8 +2464,12 @@ export function defaultSQL(field: ModelField): string | undefined {
  * already normalized it. Probe only the finite shared native grammar in an
  * isolated SQLite connection: no project tables, functions, triggers or effects.
  * Unmanaged defaults never call this helper. */
-function defaultMatches(field: ModelField, physicalSQL: string): boolean {
-  const desired = defaultSQL(field);
+function defaultMatches(
+  field: ModelField,
+  physicalSQL: string,
+  context?: SqlCompatibilityContext | null,
+): boolean {
+  const desired = defaultSQL(field, context);
   if (desired === undefined) return false;
   // SQLite strips the required outer DEFAULT parentheses in table_info. Exact
   // generated text equality is safe; never evaluate unmanaged SQL to compare.
@@ -2195,7 +2516,7 @@ function defaultMatches(field: ModelField, physicalSQL: string): boolean {
 }
 function defaultValue(db: DatabaseSync, field: ModelField): string | null {
   bindSqlNativeFunctions(db);
-  const sql = defaultSQL(field);
+  const sql = defaultSQL(field, readSqlContext(db).context);
   if (sql === undefined) return null;
   const statement = db.prepare('SELECT ' + sql + ' AS value');
   statement.setReadBigInts(true);
@@ -2395,7 +2716,7 @@ function entries(
         valueChanges.push(field);
       }
       try {
-        const desired = defaultSQL(field);
+        const desired = defaultSQL(field, readSqlContext(db).context);
         // An unchanged definition does not claim ownership of externally added
         // defaults or normalize their exact spelling on every later inspection.
         // Explicit default/type/dimension edits still use the typed adapter.
@@ -2408,7 +2729,8 @@ function entries(
           field.attributes.Default === prior.attributes.Default &&
           field.attributes.WebDefault === prior.attributes.WebDefault &&
           (desired === undefined ||
-            (column?.dflt_value != null && defaultMatches(field, String(column.dflt_value))));
+            (column?.dflt_value != null &&
+              defaultMatches(field, String(column.dflt_value), readSqlContext(db).context)));
         if (column && !unchangedDefault && String(column.dflt_value ?? '') !== (desired ?? '')) {
           change.differences.push('初期値変更: ' + field.id + ' → ' + (desired ?? 'なし'));
           rebuild = true;
@@ -2500,7 +2822,12 @@ function entries(
       !change.errors.length &&
       table.fields
         .filter((field) => change.additions.includes(field.id))
-        .every((field) => !/^(?:CURRENT_(DATE|TIME|TIMESTAMP)$|\()/.test(defaultSQL(field) ?? ''));
+        .every(
+          (field) =>
+            !/^(?:CURRENT_(DATE|TIME|TIMESTAMP)$|\()/.test(
+              defaultSQL(field, readSqlContext(db).context) ?? '',
+            ),
+        );
     if (additive) rebuild = false;
     let indexChange = false;
     if (columns.length) {
@@ -2571,7 +2898,7 @@ function entries(
               columns,
               source,
               affinity,
-              defaultMatches,
+              (field, sql) => defaultMatches(field, sql, readSqlContext(db).context),
             );
             change.differences.push(
               ...retained.decisions.map((object) => '保持（句のSQLそのまま）: ' + object),
@@ -2630,8 +2957,14 @@ function entries(
     };
   });
 }
-function fieldSQL(table: ModelTable, field: ModelField, omitNull = false, omitDefault = false) {
-  const value = omitDefault ? undefined : defaultSQL(field);
+function fieldSQL(
+  table: ModelTable,
+  field: ModelField,
+  omitNull = false,
+  omitDefault = false,
+  context?: SqlCompatibilityContext | null,
+) {
+  const value = omitDefault ? undefined : defaultSQL(field, context);
   return (
     q(field.id) +
     ' ' +
@@ -2655,6 +2988,7 @@ function build(db: DatabaseSync, entry: Entry, name: string) {
         field,
         clauses.some((clause) => clause.kind === 'NOT NULL' || clause.kind === 'NULL'),
         clauses.some((clause) => clause.kind === 'DEFAULT'),
+        readSqlContext(db).context,
       ) + clauses.map((clause) => clause.raw).join('')
     );
   });
@@ -2854,7 +3188,10 @@ function stage(db: DatabaseSync, documentId: string, all: Entry[]): Map<string, 
         )) {
           try {
             db.exec(
-              'ALTER TABLE ' + q(entry.physical) + ' ADD COLUMN ' + fieldSQL(entry.table, field),
+              'ALTER TABLE ' +
+                q(entry.physical) +
+                ' ADD COLUMN ' +
+                fieldSQL(entry.table, field, false, false, readSqlContext(db).context),
             );
           } catch (error) {
             throw new StorageError(

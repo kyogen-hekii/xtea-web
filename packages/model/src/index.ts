@@ -84,6 +84,9 @@ export * from './model-relations';
 export * from './modeler-relationship-conditions';
 export * from './modeler-relationship-diagnostics';
 
+export * from './sql-compatibility-context';
+export * from './sql-locale-profile';
+
 export const projectIdSchema = z.uuid();
 export const projectInputSchema = z.object({
   name: z.string().trim().min(1, 'プロジェクト名を入力してください。').max(80),

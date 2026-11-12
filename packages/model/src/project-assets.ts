@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sqlCompatibilityContextSchema } from './sql-compatibility-context';
 import { applicationSchema, type ApplicationDefinition } from './application';
 import { editorSystemOf } from './editor-system';
 import { functionPhrases } from './function-definitions';
@@ -36,6 +37,7 @@ export const portableAssetsSchema = z
     format: z.literal('xtea-project-assets'),
     version: z.literal(1),
     definition: applicationSchema,
+    sqlContext: sqlCompatibilityContextSchema.optional(),
     assets: z.array(assetSchema),
   })
   .strict();

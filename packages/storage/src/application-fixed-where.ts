@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { readSqlContext } from './sql-compatibility-context';
 import {
   parseSqlPredicate,
   parseSqlTemporal,
@@ -62,6 +63,7 @@ export function compileFixedWhere(
       table,
       tables: document?.tables,
       parameters: options?.parameters !== undefined,
+      sqlContext: readSqlContext(db).context,
     });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
@@ -109,6 +111,10 @@ export function compileFixedWhere(
     nullable: true,
     virtual: false,
   });
+  // Keep declared descriptors (notably CHAR LENGTH) separate from runtime
+  // capacity. Java8 case expansion is at most three UTF-16 units per input
+  // unit; computed strings may exceed their retained Derby descriptor width.
+  const stringCapacities = new WeakMap<ModelField, number>();
   function fieldOf(node: SqlExpression): ModelField | undefined {
     if (node.kind === 'computed') {
       node.inputs.forEach(fieldOf); // Credential checks include unselected CASE arms.
@@ -117,7 +123,7 @@ export function compileFixedWhere(
         () => 'NULL',
         options?.nativeContext,
       );
-      return bound.descriptor
+      const result = bound.descriptor
         ? numericField(bound.descriptor)
         : {
             ...newField('SQL式', 'SQL式'),
@@ -144,6 +150,8 @@ export function compileFixedWhere(
             size: bound.string?.width ?? bound.binary?.width ?? 30,
             nullable: true,
           };
+      if (bound.type === 'string') stringCapacities.set(result, result.size * 3);
+      return result;
     }
     if (node.kind === 'literal' && node.valueType === 'boolean')
       return { ...newField('SQL定数', 'SQL定数'), type: 'BOOLEAN', size: 5 };
@@ -275,8 +283,8 @@ export function compileFixedWhere(
       )
     )
       fail('項目間の比較には同じ型を指定してください。');
-    if (['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(left.type))
-      return {
+    if (['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(left.type)) {
+      const result = {
         ...left,
         type:
           left.type === 'CLOB' || right.type === 'CLOB'
@@ -286,6 +294,15 @@ export function compileFixedWhere(
               : 'VARCHAR',
         size: Math.max(left.size, right.size),
       };
+      stringCapacities.set(
+        result,
+        Math.max(
+          stringCapacities.get(left) ?? left.size,
+          stringCapacities.get(right) ?? right.size,
+        ),
+      );
+      return result;
+    }
     return left;
   }
   function expressionDescriptors(node: Extract<SqlExpression, { kind: 'computed' }>): SqlDefault {
@@ -524,7 +541,7 @@ export function compileFixedWhere(
       : ['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type)
         ? 'string'
         : field.type;
-    params.push(kind, field.size);
+    params.push(kind, stringCapacities.get(field) ?? field.size);
     return 'xtea_query_order(?,?,' + sql + ')';
   }
   function select(
@@ -806,7 +823,7 @@ export function compileFixedWhere(
                   )
                 ? 'string'
                 : orderField.type;
-            params.push(kind, orderField.size);
+            params.push(kind, stringCapacities.get(orderField) ?? orderField.size);
             return (
               'xtea_query_order(?,?,' +
               value(item.value, orderField).sql +
@@ -883,7 +900,12 @@ export function compileFixedWhere(
     let { value } = literal(node);
     if (value !== null && ['DATE', 'TIME', 'TIMESTAMP'].includes(field.type)) {
       try {
-        value = parseSqlTemporal(field.type as SqlTemporalFamily, value);
+        value = parseSqlTemporal(
+          field.type as SqlTemporalFamily,
+          value,
+          undefined,
+          readSqlContext(db).context?.formatProfile,
+        );
       } catch (error) {
         fail(error instanceof Error ? error.message : String(error));
       }
@@ -893,7 +915,14 @@ export function compileFixedWhere(
       if (value === '-0') value = '0';
     }
     try {
-      params.push(value === null ? null : bindQueryValue(field, value));
+      // A comparison is not assignment to the left column: a longer character
+      // literal/parameter remains legal (and may match an expanded expression).
+      const binding =
+        value !== null &&
+        ['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type)
+          ? { ...field, size: Math.max(field.size, value.length) }
+          : field;
+      params.push(value === null ? null : bindQueryValue(binding, value));
     } catch (error) {
       fail(field.id + ': ' + (error instanceof Error ? error.message : String(error)));
     }

@@ -22,6 +22,7 @@ import {
   sqlNativeBinaryLength,
   sqlNativeBoolean,
   sqlNativeTemporal,
+  validateSqlDefaultDependencies,
   sqlNativeInt,
   sqlNativeCompare,
   sqlNativeCompareText,
@@ -30,6 +31,37 @@ import {
   sqlNativeLog,
   type SqlNativeNumberType,
 } from './sql-native-functions';
+test('RV07 temporal dependency and callback modes preserve literal / constructor / CAST parsing', () => {
+  const profile = 'java8-ja-JP-long-utc-v1';
+  const context = {
+    version: 1,
+    connectionUser: 'DB',
+    currentSchema: 'DB',
+    sqlAuthorization: false,
+    currentRole: null,
+    territory: 'ja_JP',
+    formatProfile: profile,
+  } as const;
+  const literal = { kind: 'temporal', type: 'DATE', source: 'literal', value: '01/01/2028' };
+  expect(() => validateSqlDefaultDependencies([literal], null)).toThrow('D15');
+  expect(() => validateSqlDefaultDependencies([literal], context)).not.toThrow();
+  for (const source of ['constructor', 'constant-cast'])
+    expect(() => validateSqlDefaultDependencies([{ ...literal, source }], null)).not.toThrow();
+  expect(sqlNativeTemporal('DATE', 'literal', false, '01/01/2028', profile)).toBe('0006-07-21');
+  expect(sqlNativeTemporal('DATE', 'string', false, '01/01/2028', profile)).toBe('2028-01-01');
+  expect(sqlNativeTemporal('DATE', 'cast', false, '01/01/2028', profile)).toBe('2028-01-01');
+  expect(() => sqlNativeTemporal('DATE', 'literal', false, '01/01/2028')).toThrow('D15');
+  expect(sqlNativeTemporal('DATE', 'string', false, '2028060', profile)).toBe('2028-02-29');
+  expect(() => sqlNativeTemporal('DATE', 'literal', false, '2028060', profile)).toThrow();
+  expect(() => sqlNativeTemporal('DATE', 'cast', false, '2028060', profile)).toThrow();
+  expect(() =>
+    validateSqlDefaultDependencies(
+      [{ ...literal, source: 'constant-cast', value: '2028060' }],
+      context,
+    ),
+  ).toThrow();
+});
+
 test('S30 K1 REAL uses the shared exact binary32 parser, double-first source paths, arithmetic rounding and strict range/zero boundaries', () => {
   const real: SqlNativeNumberType = { family: 'real', precision: 7, scale: 0 };
   // SQLReal:359–455,655–814; midpoint is 1+2^-24. Decimal/long getFloat

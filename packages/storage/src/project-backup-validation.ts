@@ -13,6 +13,7 @@ import { StorageError } from './errors';
 import { numberKeyMigrationDDL } from './numbering-keys';
 import { parsedIndependentEvent } from './numbering-journal';
 import { subDbBindings, subDbDDL, subDbTableBindingName } from './subdb';
+import { sqlContextDDL, validateSqlContextVersions } from './sql-compatibility-context';
 
 const fail = (message: string): never => {
   throw new StorageError('バックアップ: 管理用SQLite: ' + message, 422);
@@ -31,6 +32,7 @@ CREATE TABLE xtea_schema_archives (id TEXT PRIMARY KEY, document TEXT NOT NULL, 
 CREATE TABLE xtea_asset_state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, revision INTEGER NOT NULL) STRICT;
 CREATE TABLE xtea_assets (path TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, metadata TEXT NOT NULL, bytes BLOB NOT NULL) STRICT;
 ${subDbDDL};
+${sqlContextDDL}
 CREATE TABLE xtea_numbering_identity (id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL) STRICT;
 CREATE TABLE xtea_numbering_checkpoint (journal TEXT PRIMARY KEY, sequence INTEGER NOT NULL);
 ${numberKeyMigrationDDL}
@@ -220,6 +222,7 @@ function recordObject(value: SQLOutputValue) {
 /** Validate both schema and relationships BEFORE any migration or numbering replay. */
 export function validateProjectManagement(db: DatabaseSync): number {
   const { present, actual } = validateObjects(db, mainContract);
+  validateSqlContextVersions(db);
   const applicationTables = [
     'xtea_application',
     'xtea_definition_versions',

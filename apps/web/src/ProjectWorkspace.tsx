@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Project } from '@xtea/model';
+import type { Project, SqlCompatibilityContext as SqlContext } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Icon, Notice, Loading } from './components';
 import { ApplicationStudio } from './ApplicationStudio';
@@ -9,6 +9,7 @@ import { ProjectBackup } from './ProjectBackup';
 import { ProjectUsers } from './ProjectUsers';
 import { SubDbStatus } from './SubDbStatus';
 import { HostAccess } from './HostAccess';
+import { SqlCompatibilityContext } from './SqlCompatibilityContext';
 
 export type ProjectSection =
   | 'modeler'
@@ -22,8 +23,10 @@ export type ProjectSection =
 export function ProjectWorkspace({ id, section }: { id: string; section: ProjectSection }) {
   const [project, setProject] = useState<Project>();
   const [error, setError] = useState('');
+  const [sqlContext, setSqlContext] = useState<SqlContext | null>();
   useEffect(() => {
     let active = true;
+    setSqlContext(undefined);
     void api.api.projects[':id']
       .$get({ param: { id } })
       .then(readResponse)
@@ -61,13 +64,18 @@ export function ProjectWorkspace({ id, section }: { id: string; section: Project
               {project.template === 'legacy' ? '取り込んだプロジェクト' : 'Webプロジェクト'}
             </span>
           </div>
-          <ApplicationStudio project={project} section={section} />
+          <ApplicationStudio project={project} section={section} sqlContext={sqlContext} />
           <SubDbStatus key={project.id} id={project.id} />
           <ProjectAssets id={project.id} />
           <ProjectWorkspaceFiles key={project.id} id={project.id} />
           <ProjectBackup id={project.id} />
           <ProjectUsers key={project.id} id={project.id} />
           <HostAccess key={'host-' + project.id} id={project.id} />
+          <SqlCompatibilityContext
+            key={'sql-' + project.id}
+            id={project.id}
+            onChanged={setSqlContext}
+          />
         </>
       )}
     </div>

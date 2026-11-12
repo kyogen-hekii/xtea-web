@@ -5095,6 +5095,41 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/SqlCompatibilityContext.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "D15 compact owner-confirmed SQL identity settings panel; no original UI or Java implementation copied."
+    },
+    "apps/server/src/sql-compatibility-context.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "D15 owner-only revision-checked SQL context control plane; no Java implementation copied."
+    },
+    "packages/model/src/java8-sql-case-data.ts": {
+      "classification": "ported",
+      "originals": ["UnicodeData/Java8-identifier-properties", "UnicodeData/Java8-SpecialCasing"],
+      "change": "Generated numeric Java8 Unicode category/case/decimal data and unconditional expansions. Reproducible pinned-text generator; actual Unicode notice retained. No host-version mapping or new dependency."
+    },
+    "packages/model/src/java8-sql-case.ts": {
+      "classification": "project-authored",
+      "originals": ["UnicodeData/Java8-identifier-properties", "UnicodeData/Java8-SpecialCasing", "XeadDriver/LICENSE"],
+      "change": "Independent Java8 default case/word-boundary contract adapter for explicit en_US/ja_JP SQL profiles; no verbatim Java code or host Intl/Unicode properties."
+    },
+    "packages/model/src/sql-locale-profile.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Independent source-defined fixed-UTC LONG DateFormat/Gregorian profile parser and formatter for en_US/ja_JP; source algorithms audited as text only, no verbatim Java code or engine dependency."
+    },
+    "packages/model/src/sql-compatibility-context.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "D15 explicit SQL connection context schema and source-derived register value semantics; no Java implementation copied."
+    },
+    "packages/storage/src/sql-compatibility-context.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "D15 transactional project SQL context version history and strict recovery validation; no Java implementation copied."
+    },
     "apps/server/src/host-access.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],

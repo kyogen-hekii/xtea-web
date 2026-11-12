@@ -20,6 +20,7 @@ import {
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
+import type { SqlCompatibilityContext } from '@xtea/model';
 import { quoteIdentifier as quote } from './application-store';
 
 function setup(native: boolean, empty = true) {
@@ -589,6 +590,79 @@ test('an invalid predicate retained in an old active revision is never grandfath
     f.close();
   }
 });
+
+for (const native of [false, true])
+  test.each(scopes)(
+    'D15 configured identity publishes ' +
+      (native ? 'imported' : 'authored') +
+      ' %s conditions without borrowing Web identity',
+    (_name, set) => {
+      const f = setup(native, false);
+      const context: SqlCompatibilityContext = {
+        version: 1,
+        connectionUser: 'DB_OWNER',
+        currentSchema: 'BUSINESS',
+        sqlAuthorization: true,
+        currentRole: 'Sales',
+        territory: null,
+        formatProfile: null,
+      };
+      try {
+        f.store.saveSqlCompatibilityContext(f.id, 0, context);
+        const sql = `USER=CURRENT_USER AND SESSION_USER=CURRENT_USER AND CURRENT SCHEMA='BUSINESS' AND CURRENT SQLID='BUSINESS' AND CURRENT_ROLE='"Sales"'`;
+        set(f.document, sql);
+        if (f.document.functions[5]!.addRowList)
+          f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, 1, f.definition);
+        expect(saved.sqlContext).toEqual(context);
+        expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+        expect(f.store.planApplication(f.id, f.document.id).blockingIssues).toEqual([]);
+        f.store.applyApplication(f.id, 2, f.document.id);
+        expect(f.store.application(f.id).activeRevision).toBe(2);
+        expect(f.store.application(f.id).definition).toEqual(saved.definition);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+for (const native of [false, true])
+  for (const [territory, formatProfile, date] of [
+    ['en_US', 'java8-en-US-long-utc-v1', 'February 29, 2028'],
+    ['ja_JP', 'java8-ja-JP-long-utc-v1', '2028/02/29'],
+  ] as const)
+    test.each(scopes)(
+      'D15 locale ' +
+        territory +
+        ' publishes ' +
+        (native ? 'imported' : 'authored') +
+        ' %s conditions through the shared context',
+      (_name, set) => {
+        const f = setup(native, false);
+        try {
+          f.store.saveSqlCompatibilityContext(f.id, 0, {
+            version: 1,
+            connectionUser: 'DB_OWNER',
+            currentSchema: 'BUSINESS',
+            sqlAuthorization: false,
+            currentRole: null,
+            territory,
+            formatProfile,
+          });
+          set(f.document, "DATE('" + date + "')=DATE('2028-02-29') AND UPPER(VARCHAR('ß'))='SS'");
+          if (f.document.functions[5]!.addRowList)
+            f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+          const saved = f.store.saveApplication(f.id, 1, f.definition);
+          expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+          expect(f.store.planApplication(f.id, f.document.id).blockingIssues).toEqual([]);
+          f.store.applyApplication(f.id, 2, f.document.id);
+          expect(f.store.application(f.id).activeRevision).toBe(2);
+          expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+        } finally {
+          f.close();
+        }
+      },
+    );
 
 test('global preflight never resolves dynamic values or applies another inactive runtime document', () => {
   const f = setup(false);

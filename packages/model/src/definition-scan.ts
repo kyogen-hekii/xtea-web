@@ -676,8 +676,9 @@ function validChange(
   before: ModelDocument,
   after: ModelDocument,
   onProblem?: (message: string) => void,
+  sqlContext?: import('./sql-compatibility-context').SqlCompatibilityContext | null,
 ): boolean {
-  const sqlProblem = changedDefinitionSqlProblems(before, after)[0];
+  const sqlProblem = changedDefinitionSqlProblems(before, after, sqlContext)[0];
   if (sqlProblem) {
     onProblem?.(sqlProblem.message);
     return false;
@@ -685,7 +686,7 @@ function validChange(
   if (!modelDocumentSchema.safeParse(after).success || !validActionChanges(before, after))
     return false;
   const errors = (doc: ModelDocument) =>
-    validateApplication({ formatVersion: 2, documents: [doc], mappings: [] })
+    validateApplication({ formatVersion: 2, documents: [doc], mappings: [] }, sqlContext)
       .filter((issue) => issue.severity === 'error')
       .map((issue) => `${issue.target}:${issue.message}`);
   const previous = errors(before);
@@ -701,6 +702,7 @@ export function editDefinitionScanEntry(
   entry: ScanEntry,
   text: string,
   onProblem?: (message: string) => void,
+  sqlContext?: import('./sql-compatibility-context').SqlCompatibilityContext | null,
 ): ModelDocument | null {
   if (
     !isNativeXmlText(text) ||
@@ -722,12 +724,13 @@ export function editDefinitionScanEntry(
     .reduce<unknown>((node, part) => (node as Record<string, unknown>)[part], copy);
   (parent as Record<string, string>)[entry.path.at(-1)!] = text;
   if (!synchronizeNative(copy, doc, entry.path, text, entry.text)) return null;
-  return validChange(doc, copy, onProblem) ? copy : null;
+  return validChange(doc, copy, onProblem, sqlContext) ? copy : null;
 }
 export function applyDefinitionScan(
   doc: ModelDocument,
   preview: ScanPreview,
   onProblem?: (message: string) => void,
+  sqlContext?: import('./sql-compatibility-context').SqlCompatibilityContext | null,
 ): ModelDocument | null {
   if (
     !preview.changes.length ||
@@ -757,7 +760,7 @@ export function applyDefinitionScan(
     (parent as Record<string, string>)[change.path.at(-1)!] = change.after;
     if (!synchronizeNative(copy, doc, change.path, change.after, change.text)) return null;
   }
-  return validChange(doc, copy, onProblem) ? copy : null;
+  return validChange(doc, copy, onProblem, sqlContext) ? copy : null;
 }
 /** DialogScanField uses OR of semicolon-separated, whole/prefix/suffix/contains patterns. */
 export function scanFieldDefinitions(doc: ModelDocument, idQuery: string, nameQuery: string) {

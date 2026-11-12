@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readSqlContext } from './sql-compatibility-context';
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -130,7 +131,8 @@ export function applicationState(
     definition,
     activeRevision: state?.active == null ? null : Number(state.active),
     activeDocument: state?.document == null ? null : String(state.document),
-    issues: validateApplication(definition),
+    sqlContext: readSqlContext(db).context,
+    issues: validateApplication(definition, readSqlContext(db).context),
   };
 }
 function initialize(db: DatabaseSync) {
@@ -572,6 +574,7 @@ export function applicationPublicationIssues(
         hydrateRuleReadTargets(
           hydrateStoredReferences(applicationSchema.parse(JSON.parse(String(raw.definition)))),
         ),
+        readSqlContext(db).context,
       ).filter((issue) => issue.document === document.id && issue.severity === 'error')
     : [];
   return errors.filter((issue) => {
@@ -666,8 +669,8 @@ function existingTable(
   if (original?.tables.some((item) => item.id === table) && hasTable(db, table)) return table;
   return '';
 }
-function assertPredicateDefinitions(document: ModelDocument): void {
-  const problems = definitionSqlProblems(document);
+function assertPredicateDefinitions(db: DatabaseSync, document: ModelDocument): void {
+  const problems = definitionSqlProblems(document, readSqlContext(db).context);
   if (problems.length)
     throw new StorageError(
       problems.map((problem) => '固定検索条件: ' + problem.message).join('\n'),
@@ -680,7 +683,7 @@ export function planApplication(
   initial?: ApplicationDefinition,
 ): SchemaChange[] {
   // Before staging (even on empty tables), without evaluating any attributes/rules.
-  assertPredicateDefinitions(document);
+  assertPredicateDefinitions(db, document);
   return inspectMigration(db, document, (id) => existingTable(db, document, id, initial));
 }
 export function applyApplication(
@@ -701,7 +704,7 @@ export function applyApplication(
   if (state.definition.documents.filter((item) => item.id === documentId).length !== 1)
     throw new StorageError('文書IDが重複しています。', 422);
   // SQL defects are never grandfathered from an older active revision.
-  assertPredicateDefinitions(document);
+  assertPredicateDefinitions(db, document);
   const launch = launchFunction(document);
   if (launch.error) throw new StorageError(launch.error, 422);
   // Existing imported compatibility defects remain visible/repairable; new

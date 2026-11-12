@@ -35,6 +35,7 @@ import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
 import { hostAccessRoutes, hostFeedbackRoutes } from './host-access';
+import { sqlCompatibilityContextRoutes } from './sql-compatibility-context';
 import {
   RuntimeRecoveryStorageError,
   RuntimeSessions,
@@ -711,6 +712,7 @@ export function createApp(
   app.route('/', recovery);
   app.route('/', projectUserRoutes(store, ownerSessions));
   app.route('/', hostAccessRoutes(store, ownerSessions));
+  app.route('/', sqlCompatibilityContextRoutes(store, ownerSessions));
   app.route('/', hostFeedbackRoutes(store));
   app.route('/', runtimePresentationRoutes(runtimePresentation));
   // These routes share the same session service as the default-deny boundary.

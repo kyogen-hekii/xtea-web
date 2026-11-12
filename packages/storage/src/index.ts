@@ -4,6 +4,8 @@ export {
   compareModelerSqlite,
 } from './modeler-sqlite';
 import { createHash, randomUUID } from 'node:crypto';
+import { readSqlContext, writeSqlContext } from './sql-compatibility-context';
+import { sqlContextCandidates, type SqlCompatibilityContext } from '@xtea/model';
 import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
 import { HostFeedbackJournal } from './host-feedback';
 export { HostAccessPolicy, hostPolicySchema } from './host-access';
@@ -971,6 +973,13 @@ export class ProjectStore {
       format: 'xtea-project-assets',
       version: 1,
       definition: { ...applicationState(db, initial).definition, referenceOrderVersion: 1 },
+      ...((readSqlContext(db).context ??
+      applicationState(db, initial).definition.sqlContextCandidate)
+        ? {
+            sqlContext: (readSqlContext(db).context ??
+              applicationState(db, initial).definition.sqlContextCandidate)!,
+          }
+        : {}),
       assets: readAssets(db).assets,
     }));
   }
@@ -983,12 +992,33 @@ export class ProjectStore {
         db,
         initial,
         definitionRevision,
-        bundle.data.definition,
+        {
+          ...bundle.data.definition,
+          ...(bundle.data.sqlContext ? { sqlContextCandidate: bundle.data.sqlContext } : {}),
+        },
         () => replaceAssets(db, revision, bundle.data.assets, true),
         { restoreNativeOwners: true },
       );
       return { revision: state.revision, assets: assetInventory(db) };
     });
+  }
+
+  sqlCompatibilityContext(id: string) {
+    return this.withApplication(id, (db, initial) => ({
+      ...readSqlContext(db),
+      candidates: sqlContextCandidates(applicationState(db, initial).definition.documents),
+      portableCandidate: applicationState(db, initial).definition.sqlContextCandidate ?? null,
+    }));
+  }
+  saveSqlCompatibilityContext(
+    id: string,
+    revision: number,
+    context: SqlCompatibilityContext | null,
+  ) {
+    const result = this.withApplication(id, (db) => writeSqlContext(db, revision, context));
+    this.invalidateListingCache(id);
+    this.closeAggregateFrames(id);
+    return result;
   }
 
   private directory(id: string): string {

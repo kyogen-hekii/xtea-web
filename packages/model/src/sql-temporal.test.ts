@@ -37,6 +37,48 @@ test.each([
 ] as const)('nonstandard %s(%s) stays a visible D15 fallback, not host parsing', (type, text) => {
   expect(() => parseSqlTemporal(type, text)).toThrow('D15');
 });
+test.each([
+  ['DATE', '02/30/2028'],
+  ['DATE', '13/01/2028'],
+  ['DATE', '00/01/2028'],
+  ['DATE', '01/00/2028'],
+  ['DATE', '02/29/2027'],
+  ['DATE', '30.02.2028'],
+  ['DATE', '32.01.2028'],
+  ['TIME', '25:00:00'],
+  ['TIME', '13 PM'],
+  ['TIME', '12:60:00'],
+] as const)(
+  'RV06 post-syntax %s range failure never retries the Japanese locale: %s',
+  (type, input) => {
+    expect(() => parseSqlTemporal(type, input, undefined, 'java8-ja-JP-long-utc-v1')).toThrow(
+      RangeError,
+    );
+    expect(() => parseSqlTemporal(type, input, undefined, 'java8-ja-JP-long-utc-v1')).toThrow(
+      '範囲',
+    );
+  },
+);
+test('RV06 syntax fallback and the separate timestamp retry remain available', () => {
+  const profile = 'java8-ja-JP-long-utc-v1';
+  expect(parseSqlTemporal('DATE', '2028/02/30', undefined, profile)).toBe('2028-03-01');
+  expect(parseSqlTemporal('TIME', '25:00:00 UTC', undefined, profile)).toBe('01:00:00');
+  expect(parseSqlTemporal('TIMESTAMP', '2028/02/30 00:00:00 UTC', undefined, profile)).toBe(
+    '2028-03-01 00:00:00',
+  );
+  // SQLTimestamp retains the standard exception if its localized retry fails.
+  expect(() => parseSqlTemporal('TIMESTAMP', '2028-02-30 00:00:00', undefined, profile)).toThrow(
+    '範囲',
+  );
+});
+test('RV07 Japanese literal and constructor retain different primary grammars', () => {
+  const profile = 'java8-ja-JP-long-utc-v1';
+  expect(parseSqlTemporal('DATE', '01/01/2028', undefined, profile, true)).toBe('0006-07-21');
+  expect(parseSqlTemporal('DATE', '01/01/2028', undefined, profile)).toBe('2028-01-01');
+  expect(() => parseSqlTemporal('DATE', '01/01/2028', undefined, null, true)).toThrow('D15');
+  expect(parseSqlTemporal('DATE', '01/01/2028', undefined, null)).toBe('2028-01-01');
+});
+
 test('JDBC DATE/TIME literals do not inherit constructor-only USA/European forms', () => {
   expect(() => parseSqlTemporal('DATE', '02/29/2028', undefined, true)).toThrow('D15');
   expect(() => parseSqlTemporal('TIME', '12 AM', undefined, true)).toThrow('D15');
@@ -158,12 +200,14 @@ test.each([
   ['SECOND', '2028-02-29 24:00:00.5', 'TIMESTAMP', 0.5],
   ['SECOND', '2028-02-29 01:02:59.123456789', 'TIMESTAMP', 59 + 123456789 / 1e9],
   ['MONTH', '02/29/2028', undefined, 2],
+  ['DAY', '1582-10-10', undefined, 20],
+  ['HOUR', '24:00:00', undefined, 0],
   ['MINUTE', '01.02.03', undefined, 2],
   ['YEAR', null, 'DATE', null],
 ] as const)('shared encoded-field extractor %s(%s)', (field, value, source, expected) =>
   expect(sqlExtractTemporal(field, value, source)).toBe(expected),
 );
-test('extractors reject wrong typed families before NULL and never cross Calendar', () => {
+test('typed extractors reject wrong families before NULL and never cross Calendar', () => {
   expect(() => sqlExtractTemporal('YEAR', null, 'TIME')).toThrow();
   expect(() => sqlExtractTemporal('HOUR', null, 'DATE')).toThrow();
   expect(sqlExtractTemporal('HOUR', '1582-10-10 24:00:00', 'TIMESTAMP')).toBe(24);

@@ -1,6 +1,12 @@
 import { newField, type ModelTable } from './application';
 import {
+  bindSqlCompatibilityContext,
+  sqlConnectionRegister,
+  type SqlCompatibilityContext,
+} from './sql-compatibility-context';
+import {
   parseSqlTemporal,
+  sqlCastConstantText,
   parseSqlTemporalConstructor,
   type SqlTemporalFamily,
 } from './sql-temporal';
@@ -116,6 +122,7 @@ export type SqlPredicate = SqlPosition &
       }
   );
 export type SqlParseScope = {
+  sqlContext?: SqlCompatibilityContext | null;
   table: Pick<ModelTable, 'id' | 'fields'>;
   /** Tables in this definition only. No schemas, physical storage or other projects. */
   tables?: readonly Pick<ModelTable, 'id' | 'fields'>[];
@@ -142,7 +149,7 @@ const textual = (field: { type: string }) =>
 
 /** The fixed-WHERE lexical profile intentionally differs from DDL: double quotes are values,
  * comments/multiple statements/exponents are unsupported. Offsets are original UTF-16 units. */
-function lex(text: string): Token[] {
+function lex(text: string, profile?: SqlCompatibilityContext['formatProfile']): Token[] {
   const tokens: Token[] = [];
   const error = (
     message: string,
@@ -231,12 +238,16 @@ function lex(text: string): Token[] {
           ? ({ D: 'DATE', T: 'TIME', TS: 'TIMESTAMP' } as const)[name as 'D' | 'T' | 'TS']
           : undefined;
     const value = type ? tokens[i + (next?.value === '(' ? 2 : 1)] : undefined;
-    if (type && value?.kind === 'string') {
+    if (type && value?.kind === 'string' && (next?.value !== '(' || tokens[i + 3]?.value === ')')) {
       try {
-        (next?.value === '(' ? parseSqlTemporalConstructor : parseSqlTemporal)(
-          type as SqlTemporalFamily,
-          value.value,
-        );
+        if (next?.value === '(')
+          parseSqlTemporalConstructor(
+            type as SqlTemporalFamily,
+            type === 'TIME' ? sqlCastConstantText('TIME', value.value)! : value.value,
+            undefined,
+            profile,
+          );
+        else parseSqlTemporal(type as SqlTemporalFamily, value.value, undefined, profile, true);
       } catch (failure) {
         error(
           failure instanceof Error ? failure.message : String(failure),
@@ -273,7 +284,7 @@ class PredicateParser {
     private readonly text: string,
     private readonly scope: SqlParseScope,
   ) {
-    this.tokens = lex(text);
+    this.tokens = lex(text, scope.sqlContext?.formatProfile);
     this.bindings = [
       { table: scope.table, aliases: [scope.table.id, ...(scope.aliases ?? [])], id: 0, query: 0 },
     ];
@@ -341,12 +352,27 @@ class PredicateParser {
     // Derby sqlgrammar.jj:6698–6704,7607–7656: these bare reserved forms
     // remain registers even if a table declares a column with the same name.
     // SQLID (nonReservedKeyword) and CURRENT_SCHEMA are ordinary identifiers.
-    if (schema || ['USER', 'CURRENT_USER', 'SESSION_USER', 'CURRENT_ROLE'].includes(name))
+    if (schema || ['USER', 'CURRENT_USER', 'SESSION_USER', 'CURRENT_ROLE'].includes(name)) {
+      if (this.scope.sqlContext) {
+        try {
+          sqlConnectionRegister(
+            schema ? 'CURRENT ' + next!.value.toUpperCase() : name,
+            this.scope.sqlContext,
+          );
+        } catch (error) {
+          this.fail(error instanceof Error ? error.message : String(error), 'unsupported', {
+            start: token.start,
+            end: schema ? next!.end : token.end,
+          });
+        }
+        return;
+      }
       this.fail(
         'D15: SQL接続identity/schema/roleの明示的なcontextが未設定です。Web利用者やSQLiteのmainを代用しません。',
         'unsupported',
         { start: token.start, end: schema ? next!.end : token.end },
       );
+    }
   }
   private field(): SqlExpression & { kind: 'field' } {
     this.refuseRegister(this.at);
@@ -1026,6 +1052,10 @@ class PredicateParser {
               this.tokens[at]!.value.toUpperCase(),
             )) ||
           (this.tokens[at + 1]?.value === '.' && this.tokens[at + 3]?.value === '(') ||
+          (this.tokens[at + 1]?.value !== '.' &&
+            ['USER', 'CURRENT_USER', 'SESSION_USER', 'CURRENT_ROLE'].includes(
+              this.tokens[at]!.value.toUpperCase(),
+            )) ||
           [
             'NULL',
             'TRUE',
@@ -1077,6 +1107,16 @@ class PredicateParser {
       for (let at = start; at < parsed.end; at++) this.refuseRegister(at);
       const check = (node: SqlDefault): void => {
         validateSqlDefaultArguments(node);
+        if (
+          node.kind === 'builtin' &&
+          ['UPPER', 'LOWER'].includes(node.name) &&
+          !this.scope.sqlContext?.formatProfile
+        )
+          this.fail(
+            'D15: UPPER/LOWER/UCASE/LCASEの共有adapterには明示的なDB territory/case-mapping profileが必要です。',
+            'unsupported',
+            this.tokens[start],
+          );
         if (node.kind === 'input' || node.kind === 'atom') return;
         if (node.kind === 'numeric') {
           // Do not judge MOD integrality from provisional projection types.
@@ -1095,7 +1135,7 @@ class PredicateParser {
       this.at = parsed.end;
       return {
         kind: 'computed',
-        expression: parsed.node,
+        expression: bindSqlCompatibilityContext(parsed.node, this.scope.sqlContext),
         inputs,
         type:
           resultType === 'number'
@@ -1191,6 +1231,10 @@ class PredicateParser {
           ['CASE', 'CURRENT', 'CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP'].includes(
             token.value.toUpperCase(),
           ) ||
+          (this.tokens[this.at + 1]?.value !== '.' &&
+            ['USER', 'CURRENT_USER', 'SESSION_USER', 'CURRENT_ROLE'].includes(
+              token.value.toUpperCase(),
+            )) ||
           (token.value.toUpperCase() === 'SYSFUN' && this.tokens[this.at + 1]?.value === '.'))) ||
       ['+', '-', '{'].includes(token?.value ?? '') ||
       (token?.value === '(' && !this.queryStart())
@@ -1334,7 +1378,12 @@ class PredicateParser {
       ['DATE', 'TIME', 'TIMESTAMP'].includes(left.type)
     ) {
       try {
-        parseSqlTemporal(left.type as SqlTemporalFamily, right.value);
+        parseSqlTemporal(
+          left.type as SqlTemporalFamily,
+          right.value,
+          undefined,
+          this.scope.sqlContext?.formatProfile,
+        );
       } catch (error) {
         this.fail(error instanceof Error ? error.message : String(error), 'unsupported', right);
       }

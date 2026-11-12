@@ -277,6 +277,20 @@
       "modification": "Modified data: project-generated BMP identifier start/part numeric ranges for Java 8 Nashorn, excluding later currency/CJK additions as Character.java specifies. No Java code or Unicode textual database shipped; retained Unicode Data Files and Software License, not distribution approval."
     },
     {
+      "id": "UnicodeData/Java8-SpecialCasing",
+      "sha256": "707209a69d7f760e3cc461ce26d789f83d6fb694336c83b14652cd44413aa334",
+      "bytes": 16349,
+      "kind": "data",
+      "encoding": "utf-8",
+      "baseline": "Unicode 6.2 special casing",
+      "commit": "1358e1b273e2",
+      "url": "https://raw.githubusercontent.com/adoptium/jdk8u/1358e1b273e2/jdk/make/data/unicodedata/SpecialCasing.txt",
+      "classification": "ported",
+      "notice": "docs/distribution/licenses/unicode-6.2.txt",
+      "noticeSha256": "c24978c24d680a39ead267139bac42a8580f52fb29e0c697032da818fa7e536b",
+      "modification": "Modified data: generated Unicode 6.2 unconditional SQL uppercase/lowercase expansions, shared by explicit Java8 en_US/ja_JP profiles. Conditional final sigma is independently implemented from source contracts. Existing actual Unicode Data Files and Software License retained; no Java code or new runtime dependency."
+    },
+    {
       "id": "XeadModeler/src/xeadModeler/Application.java",
       "sha256": "d89dbc9efa76a285e516e1ce1bad83ae27d532f5b159a8138da7fa6aaafe1e20",
       "bytes": 3966,

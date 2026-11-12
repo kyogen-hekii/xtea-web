@@ -147,7 +147,11 @@ export type SqlNativeContext = {
   calendarProfile: { kind: 'fixed-offset'; offsetMilliseconds: number };
   currentDateSQL: string;
 };
-export type SqlDefault = { sql: string; nativeContext?: SqlNativeContext } & (
+export type SqlDefault = {
+  sql: string;
+  sqlContext?: import('./sql-compatibility-context').SqlCompatibilityContext;
+  nativeContext?: SqlNativeContext;
+} & (
   | { kind: 'atom'; valueKind: 'number'; numericKind: 'exact' | 'approximate' }
   | { kind: 'atom'; valueKind: 'string' | 'binary' | 'boolean' | 'null' }
   | { kind: 'atom'; valueKind: 'temporal'; type: SqlTemporalType }
@@ -204,7 +208,7 @@ export type SqlDefault = { sql: string; nativeContext?: SqlNativeContext } & (
   | { kind: 'scalar'; name: 'COALESCE' | 'NULLIF'; args: SqlDefault[] }
   | {
       kind: 'builtin';
-      name: 'LENGTH' | 'SUBSTR' | 'LOCATE' | 'TRIM';
+      name: 'LENGTH' | 'SUBSTR' | 'LOCATE' | 'TRIM' | 'UPPER' | 'LOWER';
       mode?: 'BOTH' | 'LEADING' | 'TRAILING';
       args: SqlDefault[];
     }
@@ -364,7 +368,9 @@ export function sqlDefaultLongCharacter(node: SqlDefault): boolean {
 export function sqlDefaultClob(node: SqlDefault): boolean {
   if (node.kind === 'input' || node.kind === 'cast') return node.target === 'CLOB';
   if (node.kind === 'builtin')
-    return ['SUBSTR', 'TRIM'].includes(node.name) && sqlDefaultClob(node.args[0]!);
+    return (
+      ['SUBSTR', 'TRIM', 'UPPER', 'LOWER'].includes(node.name) && sqlDefaultClob(node.args[0]!)
+    );
   if (node.kind === 'concat') return node.args.some(sqlDefaultClob);
   if (node.kind === 'case')
     return node.args.some(
@@ -490,6 +496,19 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
   if (node.kind === 'builtin') {
     const types = node.args.map(validateSqlDefaultArguments);
     if (node.name === 'LENGTH') return 'number';
+    if (['UPPER', 'LOWER'].includes(node.name) && types[0] !== 'string' && types[0] !== 'null') {
+      // SimpleStringOperatorNode:79–110 binds an ordinary implicit VARCHAR
+      // CAST; use the same CAST legality, not an invented numeric formatter.
+      validateSqlDefaultArguments({
+        kind: 'cast',
+        target: 'VARCHAR',
+        size: 1,
+        scale: 0,
+        args: [node.args[0]!],
+        sql: '',
+      });
+      return 'string';
+    }
     const stringSlots = node.name === 'LOCATE' || node.name === 'TRIM' ? 2 : 1;
     if (
       types.some((type, i) => type !== 'null' && type !== (i < stringSlots ? 'string' : 'number'))
@@ -1010,16 +1029,34 @@ function readDefault(
   }
   if (
     argument &&
-    ['LENGTH', 'SUBSTR', 'SUBSTRING', 'LOCATE', 'TRIM', 'LTRIM', 'RTRIM'].includes(
-      upper(value) ?? '',
-    ) &&
+    [
+      'LENGTH',
+      'SUBSTR',
+      'SUBSTRING',
+      'LOCATE',
+      'TRIM',
+      'LTRIM',
+      'RTRIM',
+      'UPPER',
+      'LOWER',
+      'UCASE',
+      'LCASE',
+    ].includes(upper(value) ?? '') &&
     tokens[at] === '('
   ) {
     at++;
     const args: SqlDefault[] = [];
     const alias = upper(value)!;
     let name =
-      alias === 'SUBSTRING' ? 'SUBSTR' : ['LTRIM', 'RTRIM'].includes(alias) ? 'TRIM' : alias;
+      alias === 'SUBSTRING'
+        ? 'SUBSTR'
+        : alias === 'UCASE'
+          ? 'UPPER'
+          : alias === 'LCASE'
+            ? 'LOWER'
+            : ['LTRIM', 'RTRIM'].includes(alias)
+              ? 'TRIM'
+              : alias;
     let mode: 'BOTH' | 'LEADING' | 'TRAILING' =
       alias === 'LTRIM' ? 'LEADING' : alias === 'RTRIM' ? 'TRAILING' : 'BOTH';
     if (alias === 'TRIM') {
@@ -1056,7 +1093,7 @@ function readDefault(
     }
     need(')');
     if (
-      (name === 'LENGTH' && args.length !== 1) ||
+      (['LENGTH', 'UPPER', 'LOWER'].includes(name) && args.length !== 1) ||
       (['SUBSTR', 'LOCATE'].includes(name) && ![2, 3].includes(args.length)) ||
       (name === 'TRIM' && args.length !== 2)
     )
@@ -1068,7 +1105,7 @@ function readDefault(
     return {
       node: {
         kind: 'builtin',
-        name: name as 'LENGTH' | 'SUBSTR' | 'LOCATE' | 'TRIM',
+        name: name as 'LENGTH' | 'SUBSTR' | 'LOCATE' | 'TRIM' | 'UPPER' | 'LOWER',
         ...(name === 'TRIM' ? { mode } : {}),
         args,
         sql,
@@ -1205,9 +1242,10 @@ function readDefault(
     );
   }
   if (value === '{' && argument && upper(tokens[at]) === 'FN') {
-    if (
-      ['USER', 'CURRENT_USER', 'SESSION_USER', 'CURRENT_ROLE'].includes(upper(tokens[at + 1]) ?? '')
-    ) {
+    // Derby escapedValueFunction admits userNode(), not currentRoleNode().
+    if (upper(tokens[at + 1]) === 'CURRENT_ROLE')
+      fail('CURRENT_ROLEはJDBC USER escapeの対象ではありません。');
+    if (['USER', 'CURRENT_USER', 'SESSION_USER'].includes(upper(tokens[at + 1]) ?? '')) {
       const name = upper(tokens[at + 1])!;
       at += 2;
       need('(');

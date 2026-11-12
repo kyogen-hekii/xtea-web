@@ -1,4 +1,5 @@
 import type { ModelDocument, ModelTable } from './application';
+import type { SqlCompatibilityContext } from './sql-compatibility-context';
 import { parseSqlPredicate, SqlParseError } from './sql-predicate';
 
 type PredicateDefinition = {
@@ -65,7 +66,11 @@ function tableSnapshot(document: ModelDocument, id?: string): Pick<ModelTable, '
     .filter((table) => id === undefined || table.id === id)
     .map(({ id, fields }) => ({ id, fields }));
 }
-function parseDefinitionPredicate(document: ModelDocument, entry: PredicateDefinition): void {
+function parseDefinitionPredicate(
+  document: ModelDocument,
+  entry: PredicateDefinition,
+  sqlContext?: SqlCompatibilityContext | null,
+): void {
   if (!entry.text.trim()) return;
   const tables = tableSnapshot(document, entry.table);
   if (tables.length !== 1)
@@ -74,14 +79,17 @@ function parseDefinitionPredicate(document: ModelDocument, entry: PredicateDefin
       { start: 0, end: entry.text.length },
       'reference',
     );
-  parseSqlPredicate(entry.text, { table: tables[0]!, tables: tableSnapshot(document) });
+  parseSqlPredicate(entry.text, { table: tables[0]!, tables: tableSnapshot(document), sqlContext });
 }
 /** Complete E14 diagnostics, also used by ordinary editing and publication.
  * Pure: no principal, attribute substitution, database or business rules. */
-export function definitionSqlProblems(document: ModelDocument): DefinitionSqlProblem[] {
+export function definitionSqlProblems(
+  document: ModelDocument,
+  sqlContext?: SqlCompatibilityContext | null,
+): DefinitionSqlProblem[] {
   return definitionSqlPredicates(document).flatMap((entry) => {
     try {
-      parseDefinitionPredicate(document, entry);
+      parseDefinitionPredicate(document, entry, sqlContext);
       return [];
     } catch (error) {
       if (!(error instanceof SqlParseError)) throw error;
@@ -96,6 +104,7 @@ export function definitionSqlProblems(document: ModelDocument): DefinitionSqlPro
 export function changedDefinitionSqlProblems(
   before: ModelDocument,
   after: ModelDocument,
+  sqlContext?: SqlCompatibilityContext | null,
 ): DefinitionSqlProblem[] {
   const previous = definitionSqlPredicates(before);
   return definitionSqlPredicates(after).flatMap((entry) => {
@@ -117,7 +126,7 @@ export function changedDefinitionSqlProblems(
     )
       return [];
     try {
-      parseDefinitionPredicate(after, entry);
+      parseDefinitionPredicate(after, entry, sqlContext);
       return [];
     } catch (error) {
       if (!(error instanceof SqlParseError)) throw error;
@@ -127,7 +136,7 @@ export function changedDefinitionSqlProblems(
         const oldTables = tableSnapshot(before, old.table);
         if (oldTables.length === 1)
           try {
-            parseDefinitionPredicate(before, old);
+            parseDefinitionPredicate(before, old, sqlContext);
           } catch (previousError) {
             if (previousError instanceof SqlParseError && previousError.message === error.message)
               return [];

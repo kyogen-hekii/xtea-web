@@ -4,12 +4,13 @@ import {
   singleVolatilePredicates,
   volatileDefault,
 } from '../../../tests/fixtures/sql-volatile-order';
-import { newDocument } from './application';
+import { newDocument, newTable } from './application';
 import { incompatibleBlobCases } from '../../../tests/fixtures/sql-r11-cases';
 import {
   addTableFromSQL,
   parseCreateTable,
   parseSqlDefaultExpression,
+  parseSqlPredicate,
   parseSqlDefault,
   validateSqlDefaultArguments,
   validateSqlDefaultCacheSafety,
@@ -856,12 +857,26 @@ test('simple CASE selector provenance does not include volatile WHEN values', ()
   expect(node.args[0]!.selector).toMatchObject({ kind: 'atom', sql: '2' });
 });
 test.each(['UPPER', 'LOWER', 'UCASE', 'LCASE'])(
-  '%s retains the source database-locale refusal, not a host mapping',
+  '%s requires an explicit profile at semantic binding',
   (name) => {
-    expect(() => parseSqlDefault('DATE(LENGTH(' + name + "('i')))")).toThrow(
-      'DB territory/case-mapping',
-    );
-    expect(() => parseSqlDefault('DATE(LENGTH(' + name + "('i')))")).toThrow('D15');
+    expect(() => parseSqlDefault('DATE(LENGTH(' + name + "('i')))")).not.toThrow();
+    const table = newTable('T', 'T'),
+      text = name + "('i')='I'";
+    expect(() => parseSqlPredicate(text, { table })).toThrow('D15');
+    expect(() =>
+      parseSqlPredicate(text, {
+        table,
+        sqlContext: {
+          version: 1,
+          connectionUser: 'DB',
+          currentSchema: 'DB',
+          sqlAuthorization: false,
+          currentRole: null,
+          territory: 'en_US',
+          formatProfile: 'java8-en-US-long-utc-v1',
+        },
+      }),
+    ).not.toThrow();
   },
 );
 
