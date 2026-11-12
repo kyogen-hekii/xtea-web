@@ -118,9 +118,10 @@ test.each([false, true])(
         value: '1.0E18',
         format: '#,##0.00',
       });
-      // Native adds an empty-filter explanatory row A4 even with no filters;
-      // its wording/layout is outside this bounded data-cell projection.
-      expect(Object.keys(web.cells)).toEqual(Object.keys(native.cells).filter((at) => at !== 'A4'));
+      // Both artifacts contain empty-filter explanatory A4. The old reader
+      // swallowed Web A4 after self-closing E3 (O09-1111A-12); wording/layout
+      // remains outside this bounded data-cell projection, but neither cell is lost.
+      expect(Object.keys(web.cells)).toEqual(Object.keys(native.cells));
       // Only exported header/sequence styling is outside this captured value projection.
       // E3's existing SQL-NULL/blank projection is separately reported in the
       // task record; it is not a passing zero-value comparison (Number('') is 0).

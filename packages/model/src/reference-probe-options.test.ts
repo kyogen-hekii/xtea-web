@@ -1,0 +1,67 @@
+import { resolve, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+import { referenceProbeOptions } from '../../../tools/reference-probe-options';
+
+test('reference default preserves the tabs caller and never resolves Java through PATH', () => {
+  const lab = resolve('fixture-lab');
+  expect(referenceProbeOptions([], lab)).toEqual({
+    javaHome: join(lab, 'runtime'),
+    profile: undefined,
+    explicitJava: false,
+  });
+  expect(referenceProbeOptions(['--outcomes'], lab).profile).toBe('--outcomes');
+  expect(referenceProbeOptions(['--owners'], lab).profile).toBe('--owners');
+  expect(referenceProbeOptions(['--outputs'], lab).profile).toBe('--outputs');
+  expect(referenceProbeOptions(['--groups'], lab).profile).toBe('--groups');
+  expect(referenceProbeOptions(['--fonts'], lab).profile).toBe('--fonts');
+  expect(referenceProbeOptions(['--batch'], lab).profile).toBe('--batch');
+  expect(referenceProbeOptions(['--record'], lab).profile).toBe('--record');
+});
+
+test('reference core accepts an explicit absolute JDK with spaces without mutating environment', () => {
+  const before = { path: process.env.PATH, java: process.env.JAVA_HOME };
+  const javaHome = resolve('dedicated tools', 'jdk8');
+  expect(referenceProbeOptions(['--core', '--java-home=' + javaHome], resolve('lab'))).toEqual({
+    javaHome,
+    profile: '--core',
+    explicitJava: true,
+  });
+  expect({ path: process.env.PATH, java: process.env.JAVA_HOME }).toEqual(before);
+});
+
+test('reference diagnostic clock filter preserves SQL numeric parentheses and normalizes only line-end timestamps', () => {
+  const source = readFileSync('tools/reference-probe/DriverProbe.java', 'utf8');
+  const literal = /operations\.replaceAll\(("(?:[^"\\]|\\.)*"),"\(<clock>\)"\)/.exec(source)?.[1];
+  expect(literal).toBeDefined();
+  // This admitted Java Pattern uses the same literal/character-class grammar in JS.
+  // Normal tests validate the research transformation without requiring a JVM.
+  const pattern = new RegExp(JSON.parse(literal!).replace(/^\(\?m\)/, ''), 'gm');
+  const observed =
+    '> INSERT INTO T (ID) VALUES (1)  (13:34:56.123)\n> INSERT INTO T (ID) VALUES (2)  (13:34:56.234)\n> value (02:03:04.005) inside text  (13:34:56.345)\n> not a suffix (02:03:04.005)\n> Local-commit succeeded.  (13:34:56.456)\n'.replace(
+      pattern,
+      '(<clock>)',
+    );
+  expect(observed).toBe(
+    '> INSERT INTO T (ID) VALUES (1)  (<clock>)\n> INSERT INTO T (ID) VALUES (2)  (<clock>)\n> value (02:03:04.005) inside text  (<clock>)\n> not a suffix (02:03:04.005)\n> Local-commit succeeded.  (<clock>)\n',
+  );
+});
+
+test.each([
+  ['--core', '--outcomes'],
+  ['--core', '--core'],
+  ['--owners', '--owners'],
+  ['--owners', '--core'],
+  ['--outputs', '--outputs'],
+  ['--outputs', '--owners'],
+  ['--groups', '--outputs'],
+  ['--fonts', '--groups'],
+  ['--batch', '--core'],
+  ['--record', '--owners'],
+  ['--java-home=relative'],
+  ['--java-home='],
+  ['--java-home=' + resolve('jdk8'), '--java-home=' + resolve('other')],
+  ['--unknown'],
+])('reference options reject ambiguous or unsafe invocation %j', (...options) => {
+  expect(() => referenceProbeOptions(options, resolve('lab'))).toThrow();
+});

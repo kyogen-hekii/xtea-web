@@ -432,7 +432,7 @@ test('zero width, signed values, 32-bit overflow and counter overflow follow the
     after: unknown[];
   }[];
   try {
-    for (const edge of edges) {
+    for (const edge of edges.filter((edge) => edge.id !== 'NEGATIVECD')) {
       const row = edge.before[0]!;
       db.prepare(
         'INSERT INTO ' +
@@ -446,16 +446,39 @@ test('zero width, signed values, 32-bit overflow and counter overflow follow the
         row.FGWITHCD,
         row.UPDCOUNTER,
       );
-      if (edge.id === 'NEGATIVECD') {
-        expect(() => getNextNumber(db, document, edge.id)).toThrow('負数');
-        expect(() => getNextNumber(db, document, edge.id)).toThrow('負数');
-      } else
-        expect([
-          getNextNumber(db, document, edge.id),
-          getNextNumber(db, document, edge.id),
-        ]).toEqual(edge.values);
+      expect([getNextNumber(db, document, edge.id), getNextNumber(db, document, edge.id)]).toEqual(
+        edge.values,
+      );
       expect(rows().filter((row) => row.IDNUMBER === edge.id)).toEqual(edge.after);
     }
+  } finally {
+    db.close();
+  }
+});
+
+test.fails('O09-1111A-NEGATIVECD negative check-character numbering returns captured native values', () => {
+  const { db, document, physical, rows } = setup('NativeNegativeCD');
+  const edge = JSON.parse(
+    readFileSync('docs/inventory/driver-core-1111a-reference.json', 'utf8'),
+  ).binary.numberEdges.find((edge: { id: string }) => edge.id === 'NEGATIVECD');
+  try {
+    const row = edge.before[0];
+    db.prepare(
+      'INSERT INTO ' +
+        physical +
+        ' (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD,UPDCOUNTER) VALUES(?,?,?,?,?,?)',
+    ).run(
+      row.IDNUMBER.padEnd(16),
+      row.NRCURRENT,
+      row.NRNUMDIGIT,
+      row.TXPREFIX,
+      row.FGWITHCD,
+      row.UPDCOUNTER,
+    );
+    expect([getNextNumber(db, document, edge.id), getNextNumber(db, document, edge.id)]).toEqual(
+      edge.values,
+    );
+    expect(rows().filter((row) => row.IDNUMBER === edge.id)).toEqual(edge.after);
   } finally {
     db.close();
   }

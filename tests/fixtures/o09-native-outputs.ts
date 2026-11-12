@@ -22,7 +22,13 @@ function route(document: ModelDocument, imported: boolean) {
     Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
   );
 }
-export function o09PdfModel(imported: boolean, reference: NativePdfCase) {
+export function o09PdfModel(
+  imported: boolean,
+  reference: Pick<NativePdfCase, 'attributes' | 'phrases'> & {
+    displays: Record<string, string | undefined>;
+  },
+  extraFonts: NonNullable<ModelDocument['editorSystem']>['printFonts'] = [],
+) {
   const prefix = imported ? 'ImportedPrint' : 'AuthoredPrint',
     document = newDocument('runtime', prefix, 'O09 actual PDF comparison');
   document.attributes.ImageFileFolder = '<CURRENT>/pictures/';
@@ -39,6 +45,7 @@ export function o09PdfModel(imported: boolean, reference: NativePdfCase) {
           PDFEncoding: 'Cp1252',
         },
       },
+      ...extraFonts,
     ],
   };
   const table = newTable(prefix + '_Paper', 'Paper');
@@ -72,7 +79,7 @@ export function o09PdfModel(imported: boolean, reference: NativePdfCase) {
     live = definition.documents[0]!;
   const values: Record<string, string> = { KEY: 'one' };
   for (const [name, value] of Object.entries(reference.displays))
-    values[name.split('.')[1]!] = value;
+    if (value !== undefined) values[name.split('.')[1]!] = value;
   return {
     definition,
     document: live,

@@ -5,19 +5,18 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { referenceProbeOptions } from './reference-probe-options';
 
 // Research only: no dependency on Java in the Web application or its ordinary tests.
 const [labArg, sourceArg, outputArg, ...options] = process.argv.slice(2);
-if (options.length > 1 || options.some((option) => option !== '--outcomes'))
-  throw new Error('Unknown reference probe option; only --outcomes is supported.');
-const outcomeProfile = options.includes('--outcomes');
 if (!labArg || !sourceArg || !outputArg)
   throw new Error(
-    'Usage: tsx tools/verify-driver-reference.ts <XTeaLab> <Driver source root> <output.json> [--outcomes]',
+    'Usage: tsx tools/verify-driver-reference.ts <XTeaLab> <Driver source root> <output.json> [--outcomes|--core|--owners|--outputs|--groups|--fonts|--batch|--record] [--java-home=<absolute JDK>]',
   );
 const lab = resolve(labArg),
   source = resolve(sourceArg),
   output = resolve(outputArg);
+const { javaHome, profile } = referenceProbeOptions(options, lab);
 const work = mkdtempSync(join(tmpdir(), 'xtea-reference-'));
 const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const jars = readdirSync(join(lab, 'driver'))
@@ -33,7 +32,7 @@ const sourceHashes = Object.fromEntries(
 );
 function run(tool: string, args: string[]) {
   const result = spawnSync(
-    join(lab, 'runtime', 'bin', tool + (process.platform === 'win32' ? '.exe' : '')),
+    join(javaHome, 'bin', tool + (process.platform === 'win32' ? '.exe' : '')),
     args,
     {
       cwd: work,
@@ -46,12 +45,33 @@ function run(tool: string, args: string[]) {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(tool + ': ' + result.stderr + result.stdout);
   writeFileSync(join(work, tool + '-' + logs.length + '.log'), result.stdout + result.stderr);
-  logs.push({ tool, warnings: result.stderr.trim() });
+  logs.push({ tool, args, warnings: result.stderr.trim(), stdout: result.stdout });
 }
-const logs: { tool: string; warnings: string }[] = [];
+const logs: { tool: string; args: string[]; warnings: string; stdout: string }[] = [];
+const javaRelease = readFileSync(join(javaHome, 'release'), 'utf8');
+const runtimeName =
+  javaRelease.includes('IMPLEMENTOR="Eclipse Adoptium"') &&
+  javaRelease.includes('FULL_VERSION="1.8.0_512-b09"')
+    ? 'Temurin 8u512-b09'
+    : javaRelease;
+const runtimeHashes = Object.fromEntries(
+  [
+    'release',
+    ...['java', 'javac'].map(
+      (tool) => 'bin/' + tool + (process.platform === 'win32' ? '.exe' : ''),
+    ),
+  ].map((name) => [name, hash(join(javaHome, name))]),
+);
 const harness = fileURLToPath(new URL('./reference-probe/DriverProbe.java', import.meta.url));
 const probeHash = hash(harness);
 const repository = resolve(dirname(harness), '..', '..');
+const inputAssets =
+  profile === '--fonts'
+    ? ['tests/fixtures/fonts/noto-sans-jp-three-glyphs.ttf', 'tests/fixtures/fonts/OFL.txt']
+    : [];
+const inputAssetHashes = Object.fromEntries(
+  inputAssets.map((file) => [file, hash(join(repository, file))]),
+);
 const revisionResult = spawnSync('git', ['rev-parse', 'HEAD'], {
   cwd: repository,
   encoding: 'utf8',
@@ -93,7 +113,8 @@ function probe(classes: string[], name: string) {
     [...classes, dependencyPath].join(delimiter),
     'xeadDriver.DriverProbe',
     result,
-    ...(outcomeProfile ? ['--outcomes'] : []),
+    ...(profile ? [profile] : []),
+    ...(profile === '--fonts' ? [join(repository, inputAssets[0]!)] : []),
   ]);
   return JSON.parse(readFileSync(result, 'utf8')) as Record<string, unknown>;
 }
@@ -154,6 +175,11 @@ for (const name of sourceNames)
   if (hash(join(sourceDirectory, name)) !== sourceHashes[name])
     throw new Error('Original source changed: ' + name);
 if (hash(harness) !== probeHash) throw new Error('Probe source changed during capture.');
+for (const file of inputAssets)
+  if (hash(join(repository, file)) !== inputAssetHashes[file])
+    throw Error('Input asset changed during capture: ' + file);
+for (const [name, digest] of Object.entries(runtimeHashes))
+  if (hash(join(javaHome, name)) !== digest) throw new Error('Reference runtime changed: ' + name);
 writeFileSync(
   output,
   JSON.stringify(
@@ -163,11 +189,16 @@ writeFileSync(
       environment: {
         platform: process.platform,
         architecture: process.arch,
-        java: readFileSync(join(lab, 'runtime', 'release'), 'utf8'),
+        java: javaRelease,
+        runtime: runtimeName,
+        runtimeHashes,
+        subprocesses: logs,
+        profile: profile ?? 'default',
       },
       probeSha256: probeHash,
       o09Provenance: {
         versions: { binary: binary.version, pinned: pinned.version },
+        inputAssetHashes,
         probe: {
           path: 'tools/reference-probe/DriverProbe.java',
           revision: probeRevision,
@@ -175,11 +206,39 @@ writeFileSync(
         },
         injected: {
           children:
-            'PromptSession.executeFunction supplies fixed child maps and selected DB effects; method-specific scope is retained in each result.',
+            profile === '--record'
+              ? 'No child execution; actual full-field XF200 generated primary/reference SQL and read/check/update loop, not modal/full execute.'
+              : profile === '--batch'
+                ? 'Actual XF000 child execute/close through injected Session dispatch from original batch successor loop. Main Session menu/GUI dispatch is not claimed.'
+                : profile === '--fonts'
+                  ? 'No child execution. Actual XF290 PDF generation with explicit test font/style inputs; no field fetch/events/transaction-close claim.'
+                  : profile === '--groups'
+                    ? 'No child execution. Actual fresh Derby hydration, XF110 detail column, RowNumber sorting and group-key break methods only; batch table is an unexecuted nonnull marker.'
+                    : profile === '--outputs'
+                      ? 'No child execution. Actual XF290 private PDF generator/keyword and XF100 full workbook writer called directly. Per-case renderer/column injection boundaries are explicit; artifact bytes are not normalized.'
+                      : profile === '--owners'
+                        ? 'No child execution. Owner methods and XF200 phase/action methods called directly; numbering uses separate actual Session/JDBC owners, with an explicitly controlled after-SELECT scheduling barrier for one case.'
+                        : profile === '--core'
+                          ? 'No child execution in --core. XF000 methods execute authored scripts directly; evaluator caller is an XFScriptable proxy. PromptSession and the other default-profile adapters are not executed.'
+                          : 'PromptSession.executeFunction supplies fixed child maps and selected DB effects; method-specific scope is retained in each result.',
           database:
-            'Fresh temporary Derby; authored tables and rows; no original application DB opened.',
+            'Fresh temporary Derby; authored tables and rows; no original application DB opened. Two real JDBC connections provide caller transactions and independent writes; explicit caller rollback is separately recorded.',
           display:
-            'Swing constructors/login/native windows bypassed; real components with recording or no-op display adapters. Per-case scope describes further injection.',
+            profile === '--record'
+              ? 'Headless true; XF200 constructors/login/initial parameter selection and UI title/visibility/message routing injected. Real fields, SQL generators, references, key checks, scripts and update/close execute. No primary/reference SQL or key-validation answer override.'
+              : profile === '--batch'
+                ? 'Headless true; original batch selected-row fetch, validation, CHECK/write loop, table SQL, AU/AC scripts and real XF000 children execute. Constructors/login/main-list selection/visibility/presentation injected. Outer modal exception routing removes only UI; inline HeadlessException is retained explicitly, not treated as original exception wording.'
+                : profile === '--fonts'
+                  ? 'Headless true. Constructors/login bypassed; actual XF290 phrase/font/style/PDF methods execute. BODY resolves to Helvetica/Cp1252; JP to explicitly passed existing test-only Noto subset/Identity-H. Input font and OFL are byte-hashed before/after. No font install or desktop.'
+                  : profile === '--groups'
+                    ? 'Headless true; constructors/login/column metadata bypassed; actual native hydration/sort/key-boundary methods execute. Unexpected hydration errors throw instead of entering a window.'
+                    : profile === '--outputs'
+                      ? 'Headless true. Unsafe bypasses Swing constructors/login; PDF external display strings, Helvetica resolution and isolated retained temp-file allocation injected. Real XF290_Phrase, PDF keyword/graphics/image/barcode generation run. XF100 real Derby hydration/column formatters/cell objects and workbook writer run; header labels/bounds and column metadata fields injected. No browseFile or external program permitted.'
+                      : profile === '--owners'
+                        ? 'Headless true. Native owner close/checkpoint/cancel(empty) methods execute, with visibility/message routing/function-log publication replaced. XF200 phase methods use actual script selectors/evaluation; SQL/key validation and absent field components are explicit injections; XF300 detail listing/AR-AS methods use empty column/filter components and an injected presentation clear. Error-close is an explicit rollback then terminal call, not native modal exception presentation. Numbering missing-ID attempts a modal message, caught by the original method in headless mode.'
+                        : profile === '--core'
+                          ? 'Headless true. Swing constructors/login/native windows bypassed. CoreFunction visibility and exception-modal handlers injected; handler rollback/error-close sequence retained, not a direct observation of native modal exception handlers. CoreSession replaces function-close log publication; exact publication text is retained in subprocess stdout, and only XFUtility two-space line-end clock suffixes are normalized to <clock> in comparison projections.'
+                          : 'Swing constructors/login/native windows bypassed; real components with recording or no-op display adapters. Per-case scope describes further injection.',
         },
         exactCommand: JSON.stringify([
           process.execPath,
@@ -203,7 +262,21 @@ writeFileSync(
       limitations: [
         'Swing constructor and login bypassed',
         'No original application DB opened',
-        'Authored evaluator, numbering and selected XF200 field components; full screen lifecycle, refer, output and concurrency are not compared',
+        profile === '--record'
+          ? 'Bounded full-field XF200 read/re-read/reference/check/update paths only; no missing-primary/modal/delete/full execute-admission or other owner completion claim.'
+          : profile === '--batch'
+            ? 'Bounded original XF110_SubList batch branch on synthetic XML/DBs, not full screen admission/reentry/cancel. Original methods and same business scripts produce sums, writes and successor outcomes; no copied reducer/loop oracle. Headless modal refusal remains visible.'
+            : profile === '--fonts'
+              ? 'Bounded three-glyph Japanese and five Latin style PDF generator captures only; no general font distribution/metrics/all glyphs/XF390/layout/fetch/execute lifecycle claim. Raw files are not normalized.'
+              : profile === '--groups'
+                ? 'XF110 key hydration/sorting/boundaries only. Batch writes, aggregation, successor failure, events and transaction outcomes remain open; raw values/types retained without numeric JSON rounding.'
+                : profile === '--outputs'
+                  ? 'Renderer/export-method captures only; no original application, GUI, field-binding fetch/validation/events/transaction close or full OUTPUT admission. Raw PDF/XLSX hashes/paths can differ from creation metadata; inspect bytes independently before semantic comparisons. No image failures or Japanese PDF font are claimed.'
+                  : profile === '--owners'
+                    ? 'Screen close/checkpoint methods, dedicated XF200 phase/action methods, XF300 detail/reference/AR-AS listing and controlled numbering concurrency/reset only; no full GUI execute, other owner event loops, grouping or output comparison. Injected SQL/key validation/no fields prevent claims about XF200 value/validation equivalence.'
+                    : profile === '--core'
+                      ? 'Dedicated Evaluator/reference, XF000 script/close and numbering methods only; no complete screen GUI, report/output, other screen-owner lifecycle or original application is compared. Exception dialogs are replaced explicitly in CoreFunction.'
+                      : 'Authored evaluator, numbering and selected XF200 field components; full screen lifecycle, refer, output and concurrency are not compared',
       ],
     },
     null,

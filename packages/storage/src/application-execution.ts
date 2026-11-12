@@ -439,7 +439,15 @@ export class ScriptExecution {
       if (error instanceof SelectionReadError) {
         const waiter = this.pending;
         this.pending = undefined;
-        this.state = { ...this.state, status: 'running', pending: undefined };
+        // The previous offer already resolved its notification. Fatal synchronous
+        // reads must publish through a fresh waiter, just like an async reply.
+        this.next = deferred<ExecutionState>();
+        this.state = {
+          ...this.state,
+          status: 'running',
+          pending: undefined,
+          sequence: ++this.stateSequence,
+        };
         waiter?.reject(error);
         // The marker is private owner control, not a new HTTP error category.
         // Preserve an already-safe StorageError's status/field and scoped server

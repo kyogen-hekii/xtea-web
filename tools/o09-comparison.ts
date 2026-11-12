@@ -1,9 +1,13 @@
-import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { runComparisonReaderProcess } from './o09-reader-process';
+export { runComparisonReaderProcess } from './o09-reader-process';
+import { comparisonInputs, publishComparison } from './o09-producer-lifecycle';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { transformSync } from 'esbuild';
+import { parse } from 'acorn';
 import {
   inspectDefinitionAudits,
   definitionAuditSummary,
@@ -32,6 +36,8 @@ export type Comparison = {
   test: { file: string; name: string; pattern: string; count: number; sha256: string };
   projection: string;
   difference: string | null;
+  /** Passing test.fails is an inverted regression alarm, never native-match evidence. */
+  expectedFailure?: boolean;
 };
 export type Matrix = {
   format: string;
@@ -54,6 +60,52 @@ export type Matrix = {
 };
 type Json = Record<string, unknown>;
 export const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+const declarationCache = new Map<string, Map<string, string>>();
+export function readerDeclarationMode(source: string, name: string) {
+  const digest = sha256(source);
+  let modes = declarationCache.get(digest);
+  if (!modes) {
+    modes = new Map();
+    const code = transformSync(source, { loader: 'ts', treeShaking: false }).code;
+    const tree = parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
+    const visit = (value: unknown) => {
+      if (!value || typeof value !== 'object') return;
+      const node = value as {
+        type?: string;
+        start: number;
+        end: number;
+        callee?: { start: number; end: number };
+        arguments?: { type: string; start: number; end: number; value?: unknown }[];
+      };
+      if (node.type === 'CallExpression' && node.callee && node.arguments?.length) {
+        const callee = code.slice(node.callee.start, node.callee.end),
+          title = node.arguments[0]!;
+        const key =
+          title.type === 'Literal' && typeof title.value === 'string'
+            ? title.value
+            : title.type === 'TemplateLiteral'
+              ? code.slice(title.start + 1, title.end - 1)
+              : undefined;
+        if (key && /^(test|it)(\.|$)/.test(callee)) {
+          const mode = /\.(skip|todo|only|skipIf|runIf)\b/.test(callee)
+            ? 'disabled'
+            : /^(test|it)\.fails(?:\.|$)/.test(callee)
+              ? 'fails'
+              : 'normal';
+          modes!.set(key, modes!.has(key) ? 'ambiguous' : mode);
+        }
+      }
+      for (const child of Object.values(value)) {
+        if (Array.isArray(child)) child.forEach(visit);
+        else if (child && typeof child === 'object') visit(child);
+      }
+    };
+    visit(tree);
+    declarationCache.set(digest, modes);
+  }
+  return modes.get(name);
+}
+
 export const json = (root: string, file: string) =>
   JSON.parse(readFileSync(resolve(root, file), 'utf8'));
 export function pointer(value: unknown, path: string): unknown {
@@ -334,6 +386,15 @@ export function inspectMatrix(
           errors.push('comparison feature/case mapping differs: ' + comparison.id);
       }
       const source = readFileSync(resolve(root, comparison.test.file), 'utf8');
+      const mode = readerDeclarationMode(source, comparison.test.name);
+      if (comparison.expectedFailure && (!comparison.difference || mode !== 'fails'))
+        errors.push(
+          'expected-failure reader must be an explicit recorded test.fails: ' + comparison.id,
+        );
+      if (!comparison.expectedFailure && mode === 'fails')
+        errors.push(
+          'inverted test.fails cannot be an ordinary comparison reader: ' + comparison.id,
+        );
       if (!comparison.test.file.endsWith('.test.ts') || !source.includes(comparison.test.name))
         errors.push('missing unit selector: ' + comparison.id);
       if (!source.includes(comparison.capture.split('/').at(-1)!))
@@ -425,9 +486,21 @@ export function aggregate(
         result?.assertions.filter((assertion) =>
           new RegExp(comparison.test.pattern).test(assertion.fullName),
         ) ?? [];
+      let invalidExpectedDeclaration = false;
+      if (existsSync(resolve(root, comparison.test.file))) {
+        const mode = readerDeclarationMode(
+          readFileSync(resolve(root, comparison.test.file), 'utf8'),
+          comparison.test.name,
+        );
+        invalidExpectedDeclaration = comparison.expectedFailure
+          ? !comparison.difference || mode !== 'fails'
+          : mode === 'fails';
+      } else invalidExpectedDeclaration = !!comparison.expectedFailure;
       const unread =
+        invalidExpectedDeclaration ||
         !!result?.error ||
         selected.length !== comparison.test.count ||
+        new Set(selected.map((assertion) => assertion.fullName)).size !== selected.length ||
         selected.some((assertion) => !['passed', 'failed'].includes(assertion.status));
       const passed = !unread && selected.every((assertion) => assertion.status === 'passed');
       return [
@@ -437,8 +510,13 @@ export function aggregate(
           reason: unread
             ? 'Missing, skipped, duplicate or errored expected-value reader'
             : passed
-              ? (comparison.difference ?? comparison.projection)
-              : 'Expected-value reader failed; grouped assertions do not isolate each captured subcase',
+              ? comparison.expectedFailure
+                ? 'Expected-native assertion still fails (inverted test.fails); not a compatibility pass. ' +
+                  comparison.difference
+                : (comparison.difference ?? comparison.projection)
+              : comparison.expectedFailure
+                ? 'Expected-native reproducer changed or unexpectedly passed; resolve the finding and convert to a normal test.'
+                : 'Expected-value reader failed; grouped assertions do not isolate each captured subcase',
           test: comparison.test,
           selected,
         },
@@ -621,12 +699,16 @@ export function unitEvidence(value: unknown, files: string[]) {
   };
 }
 
-export function runComparisons(root: string, matrix: Matrix, output: string) {
+export async function runComparisons(
+  root: string,
+  matrix: Matrix,
+  output: string,
+  options: { signal?: AbortSignal } = {},
+) {
   if (!resolve(output).startsWith(resolve(root, '.scratch') + sep))
     throw new Error(
       'Comparison reports must be written below .scratch, never over source/captures.',
     );
-  const startedAt = new Date().toISOString();
   const files = [
     ...new Set([
       ...matrix.comparisons.map((comparison) => comparison.test.file),
@@ -646,81 +728,110 @@ export function runComparisons(root: string, matrix: Matrix, output: string) {
   ];
   if (!files.length)
     throw new Error('No committed capture readers selected; refusing an unbounded unit run.');
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(
+  return publishComparison(
+    root,
     output,
-    JSON.stringify({
-      format: 'xtea-o09-comparison-report',
-      passed: false,
-      status: 'running',
-      startedAt,
-    }) + '\n',
+    () => ({ ...comparisonInputs(root), 'input:matrix': sha256(JSON.stringify(matrix)) }),
+    async (signal) => {
+      const preflightProgress = json(root, 'docs/milestones/progress.json');
+      const preflightErrors = inspectMatrix(
+        root,
+        matrix,
+        json(root, 'docs/inventory/capabilities.json'),
+        [
+          ...new Set<string>(
+            preflightProgress.groups.flatMap(
+              (group: { capabilities: string[] }) => group.capabilities,
+            ),
+          ),
+        ],
+      );
+      if (preflightErrors.length)
+        throw Error(
+          'Comparison inventory refused before reader launch: ' + preflightErrors.join('; '),
+        );
+      const resultPath = output + '.' + randomUUID() + '.vitest.json';
+      // Do not permit a stale JSON report from an earlier invocation to become fresh evidence.
+      writeFileSync(resultPath, '{}');
+      const run = await runComparisonReaderProcess(
+        root,
+        [
+          resolve(root, 'node_modules/vite-plus/bin/vp'),
+          'test',
+          'run',
+          ...files,
+          '--maxWorkers=1',
+          '--reporter=json',
+          '--outputFile=' + resultPath,
+        ],
+        signal,
+      );
+      writeFileSync(resultPath + '.log', run.stdout + run.stderr);
+      if (run.error) throw run.error;
+      let evidence = unitEvidence(null, files);
+      try {
+        evidence = unitEvidence(json(root, resultPath), files);
+      } catch {
+        /* Missing/invalid result is a failed comparison, not a retry. */
+      }
+      const report = aggregate(root, matrix, evidence.results);
+      const progress = json(root, 'docs/milestones/progress.json');
+      const errors = inspectMatrix(root, matrix, json(root, 'docs/inventory/capabilities.json'), [
+        ...new Set<string>(
+          progress.groups.flatMap((group: { capabilities: string[] }) => group.capabilities),
+        ),
+      ]);
+      const final = {
+        ...report,
+        passed: report.passed && evidence.valid && run.status === 0 && !run.error && !errors.length,
+        unitEvidenceValid: evidence.valid,
+        unitResult: resultPath,
+        unitLog: resultPath + '.log',
+        unitProcess: { pid: run.pid, treeStopped: run.treeStopped },
+        unitCounts: evidence.counts,
+        inventoryErrors: errors,
+        command: [
+          process.execPath,
+          resolve(root, 'node_modules/vite-plus/bin/vp'),
+          'test',
+          'run',
+          ...files,
+          '--maxWorkers=1',
+          '--reporter=json',
+          '--outputFile=' + resultPath,
+        ],
+        unitExit: run.status,
+        unitError: null,
+      };
+      return final;
+    },
+    options.signal,
   );
-  const resultPath = output + '.vitest.json';
-  // Do not permit a stale JSON report from an earlier invocation to become fresh evidence.
-  writeFileSync(resultPath, '{}');
-  const run = spawnSync(
-    process.execPath,
-    [
-      resolve(root, 'node_modules/vite-plus/bin/vp'),
-      'test',
-      'run',
-      ...files,
-      '--maxWorkers=2',
-      '--reporter=json',
-      '--outputFile=' + resultPath,
-    ],
-    { cwd: root, encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 24, windowsHide: true },
-  );
-  let evidence = unitEvidence(null, files);
-  try {
-    evidence = unitEvidence(json(root, resultPath), files);
-  } catch {
-    /* Missing/invalid result is a failed comparison, not a retry. */
-  }
-  const report = aggregate(root, matrix, evidence.results);
-  const progress = json(root, 'docs/milestones/progress.json');
-  const errors = inspectMatrix(root, matrix, json(root, 'docs/inventory/capabilities.json'), [
-    ...new Set<string>(
-      progress.groups.flatMap((group: { capabilities: string[] }) => group.capabilities),
-    ),
-  ]);
-  const final = {
-    ...report,
-    passed: report.passed && evidence.valid && run.status === 0 && !run.error && !errors.length,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    unitEvidenceValid: evidence.valid,
-    unitCounts: evidence.counts,
-    inventoryErrors: errors,
-    command: [
-      process.execPath,
-      'node_modules/vite-plus/bin/vp',
-      'test',
-      'run',
-      ...files,
-      '--maxWorkers=2',
-      '--reporter=json',
-      '--outputFile=' + resultPath,
-    ],
-    unitExit: run.status,
-    unitError: run.error?.message ?? null,
-  };
-  writeFileSync(output, JSON.stringify(final, null, 2) + '\n');
-  writeFileSync(output + '.log', (run.stdout ?? '') + (run.stderr ?? ''));
-  return final;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const output = resolve(root, process.argv[2] ?? '.scratch/o09/comparison.json');
-  const report = runComparisons(root, json(root, 'docs/inventory/o09-comparisons.json'), output);
-  for (const capture of report.captures) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.once('SIGINT', cancel);
+  process.once('SIGTERM', cancel);
+  const report = await runComparisons(
+    root,
+    json(root, 'docs/inventory/o09-comparisons.json'),
+    output,
+    { signal: controller.signal },
+  );
+  process.removeListener('SIGINT', cancel);
+  process.removeListener('SIGTERM', cancel);
+  const completed = report as typeof report & ReturnType<typeof aggregate>;
+  for (const capture of completed.captures ?? []) {
     console.log(capture.file + ': ' + (capture.error ?? capture.provenance.join('; ')));
     for (const entry of capture.cases)
       console.log(`  ${entry.verdict} ${entry.id} [${entry.features.join(',')}]`);
   }
-  for (const feature of report.features) console.log(`${feature.id}: ${feature.verdict}`);
+  for (const feature of completed.features ?? []) console.log(`${feature.id}: ${feature.verdict}`);
+  console.log('Producer: ' + report.status);
   console.log('Report: ' + output);
   process.exitCode = report.passed ? 0 : 1;
 }

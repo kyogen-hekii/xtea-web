@@ -5019,6 +5019,66 @@
       "sha256": "170d88fe62e5296ac6a79fe86d04771cdecc326e35b9faf847698d3e0b0cab87",
       "classification": "excluded",
       "obligations": "Research-only original Driver artifact from project-authored synthetic inputs. Excluded from product distribution; no user data or embedded third-party fonts. Retain provenance/source notices; output ownership is not inferred from generator licensing."
+    },
+    "tests/fixtures/o09-native-outputs/7957687e2892feeeacebc2ef1af19e4ccc14b12b67d9fc7e5ade14ff6b8b13b6.pdf": {
+      "sha256": "7957687e2892feeeacebc2ef1af19e4ccc14b12b67d9fc7e5ade14ff6b8b13b6",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/655ac684306ffd9a76c1d10c3a1b55f485fe692ba499a40fee6cfa84badeb7af.pdf": {
+      "sha256": "655ac684306ffd9a76c1d10c3a1b55f485fe692ba499a40fee6cfa84badeb7af",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/5fd508ba040819f4eb7ebccf71f919efa66df2f47523c7c5caa525c39783f20f.pdf": {
+      "sha256": "5fd508ba040819f4eb7ebccf71f919efa66df2f47523c7c5caa525c39783f20f",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/9b2ad4e54613a3acb0321d6c56ccbccfb0743ad504504392195f764ffd9efab9.pdf": {
+      "sha256": "9b2ad4e54613a3acb0321d6c56ccbccfb0743ad504504392195f764ffd9efab9",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/6a6564e668a43dc712e1b923e8294be26869e08d0b399508519ba2e2cb550198.pdf": {
+      "sha256": "6a6564e668a43dc712e1b923e8294be26869e08d0b399508519ba2e2cb550198",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/6ff4ecce19aaeb732bfec1a465c975f5868ac931cbed565a3dbdf0211bc7fd78.pdf": {
+      "sha256": "6ff4ecce19aaeb732bfec1a465c975f5868ac931cbed565a3dbdf0211bc7fd78",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/e640474e9b3d74674b3c4a9e66715a37211631998d729c5b5eee78e0a0a1e6f3.pdf": {
+      "sha256": "e640474e9b3d74674b3c4a9e66715a37211631998d729c5b5eee78e0a0a1e6f3",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/bd4de3f85ba3c12a102c043638d325946e848a4d7c9ed203426baa6014e36844.pdf": {
+      "sha256": "bd4de3f85ba3c12a102c043638d325946e848a4d7c9ed203426baa6014e36844",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/e0c0cce835df3d27890568616699288965d544852254fa95fb89a57088613965.pdf": {
+      "sha256": "e0c0cce835df3d27890568616699288965d544852254fa95fb89a57088613965",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/93d248e16fd1391c4800401a0c632f5b70e105185499543e114167edf66611ec.pdf": {
+      "sha256": "93d248e16fd1391c4800401a0c632f5b70e105185499543e114167edf66611ec",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/6a45fbc4bcf78236f81c5fb9730d48f008df8f9ee427cc3557f49e5c1fbddea7.pdf": {
+      "sha256": "6a45fbc4bcf78236f81c5fb9730d48f008df8f9ee427cc3557f49e5c1fbddea7",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
+    },
+    "tests/fixtures/o09-native-outputs/412284900a107ebfc1871b459ab43dfbe540b303182fb4980be8f73166cedbf6.pdf": {
+      "sha256": "412284900a107ebfc1871b459ab43dfbe540b303182fb4980be8f73166cedbf6",
+      "classification": "excluded",
+      "obligations": "Research-only original Driver output from synthetic phrase inputs. Excluded from product distribution. Japanese cases embed only existing OFL Noto three-glyph test subset; retain tests/fixtures/fonts/OFL.txt and capture/source provenance. No original or user DB/data; no ownership inference from generator license."
     }
   },
   "modifications": {

@@ -247,20 +247,30 @@ export function inspectO09Xlsx(bytes: Buffer) {
     string,
     { type: string; value: string; format: string; storageType: string }
   > = {};
-  for (const m of sheet.matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+  // Admit self-closing cells as one physical cell; never consume the next cell's
+  // closing tag or interpret an absent numeric value as Number('') === 0.
+  for (const m of sheet.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
     const at = /\br="([^"]+)"/.exec(m[1]!)?.[1];
     if (!at) throw Error('Missing cell reference');
     const type = /\bt="([^"]+)"/.exec(m[1]!)?.[1] ?? 'n',
       style = Number(/\bs="(\d+)"/.exec(m[1]!)?.[1] ?? 0),
-      value = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(m[2]!)?.[1] ?? '';
+      body = m[2] ?? '',
+      value = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? '';
     cells[at] = {
-      type: type === 's' || type === 'inlineStr' ? 'string' : type === 'n' ? 'number' : type,
+      type:
+        type === 's' || type === 'inlineStr'
+          ? 'string'
+          : value === ''
+            ? 'blank'
+            : type === 'n'
+              ? 'number'
+              : type,
       storageType: type,
       value:
         type === 's'
           ? shared[Number(value)]!
           : type === 'inlineStr'
-            ? [...m[2]!.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((t) => xmlText(t[1]!)).join('')
+            ? [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((t) => xmlText(t[1]!)).join('')
             : xmlText(value),
       format: formats.get(xfs[style] ?? '0') ?? 'unknown:' + xfs[style],
     };

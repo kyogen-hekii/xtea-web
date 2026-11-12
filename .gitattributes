@@ -1,3 +1,5 @@
 * text=auto eol=lf
 # License evidence is byte-pinned (including CP932/CRLF originals); never normalize it.
 docs/distribution/licenses/** -text
+# Original output evidence must retain exact PDF/ZIP/PNG bytes, including xref spaces.
+tests/fixtures/o09-native-outputs/** binary

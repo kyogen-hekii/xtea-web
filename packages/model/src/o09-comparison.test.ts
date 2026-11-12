@@ -15,6 +15,7 @@ import {
   sha256,
   unitEvidence,
   runComparisons,
+  readerDeclarationMode,
   type Matrix,
   type UnitResults,
 } from '../../../tools/o09-comparison';
@@ -37,7 +38,7 @@ const inspect = (value: Matrix) => inspectMatrix(root, value, ledger, m1);
 test('O09 denominator, original cases, versions, reader selectors, M1 definitions and gaps remain explicit', () => {
   expect(inspect(matrix)).toEqual([]);
   expect(matrix.rows.map((row) => row.id)).toEqual(ledger.items.map((item) => item.id));
-  expect(matrix.captures).toHaveLength(18);
+  expect(matrix.captures).toHaveLength(24);
   expect(
     matrix.rows
       .filter((row) => !row.captures.length)
@@ -58,9 +59,11 @@ test('O09 denominator, original cases, versions, reader selectors, M1 definition
     expect(matrix.rows.find((row) => row.id === id)?.dedicatedDefinitions[0]?.file).toBe(
       'tests/fixtures/o09-record-outcomes.ts',
     );
-  expect(matrix.comparisons.every((comparison) => !comparison.outcomes.includes('conflict'))).toBe(
-    true,
-  );
+  expect(
+    matrix.comparisons
+      .filter((comparison) => comparison.outcomes.includes('conflict'))
+      .map((comparison) => comparison.id),
+  ).toEqual(['1111a2-number-overlap-diff', '1111a-evaluator-conflict-diff']);
 });
 
 test('OUT captures retain original payload fingerprints, measured provenance and narrow live reader scopes', () => {
@@ -333,7 +336,13 @@ test('O09 unavailable historical objects and legacy unknown commands remain expl
     // checkout. All sixteen historical unknown commands remain failures.
     if (
       ![
+        'docs/inventory/driver-core-1111a-reference.json',
+        'docs/inventory/driver-owners-1111a-reference.json',
         'docs/inventory/driver-outputs-1111a-reference.json',
+        'docs/inventory/driver-groups-1111a-reference.json',
+        'docs/inventory/driver-fonts-1111a-reference.json',
+        'docs/inventory/driver-batch-1111a-reference.json',
+        'docs/inventory/driver-record-1111a-reference.json',
         'docs/inventory/report-boundary-1111a-reference.json',
       ].includes(capture.file)
     )
@@ -390,6 +399,44 @@ test.each(['failed', 'pending', 'skipped', 'todo'])(
     );
   },
 );
+test('O09 identifies explicit expected-failure declarations rather than comments or neighboring tests', () => {
+  const source =
+    "// test.fails('normal',()=>{})\n test('normal',()=>{});test.fails.each([false,true])('native %s',()=>{}); it.fails('alias',async()=>{});";
+  expect(readerDeclarationMode(source, 'normal')).toBe('normal');
+  expect(readerDeclarationMode(source, 'native %s')).toBe('fails');
+  expect(readerDeclarationMode(source, 'alias')).toBe('fails');
+});
+test('O09 expected-native alarms require explicit catalog classification and cannot become match evidence', () => {
+  const comparison = matrix.comparisons.find((c) => c.id === '1111a2-owner-XF100-cancel')!;
+  expect(comparison.expectedFailure).toBe(true);
+  const bad = structuredClone(matrix);
+  delete bad.comparisons.find((c) => c.id === comparison.id)!.expectedFailure;
+  expect(inspect(bad)).toContain(
+    'inverted test.fails cannot be an ordinary comparison reader: ' + comparison.id,
+  );
+  const wrong = structuredClone(matrix);
+  wrong.comparisons.find((c) => c.id === comparison.id)!.difference = null;
+  expect(inspect(wrong)).toContain(
+    'expected-failure reader must be an explicit recorded test.fails: ' + comparison.id,
+  );
+  const m = structuredClone(matrix);
+  m.definitionAudits = [];
+  m.comparisons = [comparison];
+  const input = [
+    {
+      file: comparison.test.file,
+      assertions: ['Web', 'imported'].map((route) => ({
+        fullName: `O09-1111A-05 ${route} XF100/cancel returns captured native rows and code`,
+        status: 'passed',
+      })),
+    },
+  ];
+  expect(aggregate(root, m, input).checks[comparison.id]?.verdict).toBe('diff');
+  expect(aggregate(root, m, input).checks[comparison.id]?.reason).toContain('inverted test.fails');
+  m.comparisons = [{ ...comparison, expectedFailure: false, difference: null }];
+  expect(aggregate(root, m, input).checks[comparison.id]?.verdict).toBe('unread');
+});
+
 test('O09 missing/duplicate verdicts, reader errors and deliberate product differences fail closed', () => {
   const m = oneReader();
   expect(aggregate(root, m, []).checks.numbering?.verdict).toBe('unread');
@@ -448,6 +495,77 @@ test('O09 synthetic complete provenance can pass only when every original case h
   );
 });
 
+test.each([
+  ['docs/inventory/driver-core-1111a-reference.json', '--core'],
+  ['docs/inventory/driver-owners-1111a-reference.json', '--owners'],
+  ['docs/inventory/driver-outputs-1111a-reference.json', '--outputs'],
+  ['docs/inventory/driver-groups-1111a-reference.json', '--groups'],
+  ['docs/inventory/driver-fonts-1111a-reference.json', '--fonts'],
+  ['docs/inventory/driver-batch-1111a-reference.json', '--batch'],
+  ['docs/inventory/driver-record-1111a-reference.json', '--record'],
+])(
+  'O09 fresh Temurin capture %s has complete provenance without rewriting old unknown invocations',
+  (file, profile) => {
+    const value = json(root, file);
+    expect(provenanceErrors(root, value)).toEqual([]);
+    expect(value.environment.runtime).toBe('Temurin 8u512-b09');
+    expect(value.environment.java).toContain('FULL_VERSION="1.8.0_512-b09"');
+    expect(value.o09Provenance.probe.snapshot).toBe(
+      'tests/fixtures/reference-probe/' + value.probeSha256 + '.java',
+    );
+    expect(JSON.parse(value.o09Provenance.exactCommand)).toContain(profile);
+    if (profile === '--fonts') {
+      expect(value.comparedBehaviorEqual).toBe(false);
+      expect(value.differences).toEqual(['pdfOutputs']);
+      const projection = (side: Record<string, unknown>) => {
+        const copy = structuredClone(side);
+        copy.version = null;
+        for (const entry of copy.pdfOutputs as Record<string, unknown>[]) delete entry.artifact;
+        return copy;
+      };
+      expect(projection(value.binary)).toEqual(projection(value.pinned));
+      for (const [file, hash] of Object.entries(value.o09Provenance.inputAssetHashes))
+        expect(sha256(readFileSync(file))).toBe(hash);
+    } else if (profile !== '--outputs') {
+      expect({ ...value.binary, version: null }).toEqual({ ...value.pinned, version: null });
+    } else {
+      // Raw artifact addresses/bytes preserve creation metadata; no rewriting to claim
+      // binary equality. Real file semantics are checked by actual Web output readers.
+      expect(value.comparedBehaviorEqual).toBe(false);
+      expect(value.differences).toEqual(['imageInput.file', 'pdfOutputs', 'excelOutputs']);
+      const projection = (side: Record<string, unknown>) => {
+        const copy = structuredClone(side);
+        copy.version = null;
+        delete (copy.imageInput as Record<string, unknown>).file;
+        for (const key of ['pdfOutputs', 'excelOutputs'])
+          for (const entry of copy[key] as Record<string, unknown>[]) delete entry.artifact;
+        return copy;
+      };
+      expect(projection(value.binary)).toEqual(projection(value.pinned));
+    }
+  },
+);
+
+test('O09 parameterized original readers reject duplicate expanded names even at the expected count', () => {
+  const m = structuredClone(matrix);
+  m.definitionAudits = [];
+  m.comparisons = m.comparisons.filter((entry) => entry.id === '1111a-evaluator-references');
+  const comparison = m.comparisons[0]!;
+  const fullName = 'O09 native core Web compares Evaluator reference rows and ordered events';
+  const input = [
+    {
+      file: comparison.test.file,
+      assertions: [
+        { fullName, status: 'passed' },
+        { fullName, status: 'passed' },
+      ],
+    },
+  ];
+  expect(aggregate(root, m, input).checks[comparison.id]?.verdict).toBe('unread');
+  input[0]!.assertions[1]!.fullName = fullName.replace(' Web ', ' imported ');
+  expect(aggregate(root, m, input).checks[comparison.id]?.verdict).toBe('match');
+});
+
 test('O09 artifact hashes and quoted parameterized names are checked rather than guessed', () => {
   const value = completeProvenance();
   value.sourceHashes['Original.java'] = 'not-a-sha256';
@@ -484,7 +602,7 @@ test('O09 JSON pointers fail for missing cases, including falsy values and escap
     '/binary/emptyObject',
   ]);
 });
-test('O09 runner rejects stale/incomplete/skipped/duplicate unit evidence and protects capture paths', () => {
+test('O09 runner rejects stale/incomplete/skipped/duplicate unit evidence and protects capture paths', async () => {
   const file = 'packages/model/src/example.test.ts';
   const source = {
     success: true,
@@ -514,9 +632,22 @@ test('O09 runner rejects stale/incomplete/skipped/duplicate unit evidence and pr
     { ...source, testResults: [null] },
   ])
     expect(unitEvidence(invalid, [file]).valid).toBe(false);
-  expect(() => runComparisons(root, matrix, resolve(root, matrix.captures[0]!.file))).toThrow(
-    'below .scratch',
-  );
+  await expect(
+    runComparisons(root, matrix, resolve(root, matrix.captures[0]!.file)),
+  ).rejects.toThrow('below .scratch');
+});
+
+test('O09 async producer preflight refuses an invalid reader inventory without launching units', async () => {
+  const invalid = structuredClone(matrix);
+  invalid.captures[0]!.sha256 = 'bad';
+  const output = join(mkdtempSync(join(root, '.scratch', 'o09-preflight-')), 'report.json');
+  const report = await runComparisons(root, invalid, output);
+  expect(report).toMatchObject({
+    status: 'failed',
+    passed: false,
+    scope: { integrationEligible: false },
+  });
+  expect('unitResult' in report).toBe(false);
 });
 
 test('O09 new capture producer records actual argv and refuses to attribute uncommitted probe bytes to HEAD', () => {
@@ -529,8 +660,9 @@ test('O09 new capture producer records actual argv and refuses to attribute unco
     "if (hash(harness) !== probeHash) throw new Error('Probe source changed during capture.');",
   );
   expect(source).toContain('revision: probeRevision');
-  expect(source).toContain("...(outcomeProfile ? ['--outcomes'] : [])");
-  expect(source).toContain("option !== '--outcomes'");
+  expect(source).toContain('...(profile ? [profile] : [])');
+  expect(source).toContain('referenceProbeOptions(options, lab)');
+  expect(source).toContain("join(javaHome, 'bin', tool");
   const probe = readFileSync('tools/reference-probe/DriverProbe.java', 'utf8');
   expect(probe).toContain('if (args.length > 1 && args[1].equals("--outcomes"))');
   expect(probe).toContain('Arrays.asList("normal", "failure", "cancel", "conflict")');
@@ -562,6 +694,21 @@ test('O09 dedicated audit keeps all 75 IDs and four explicit outcomes separate f
   expect(before.captures).toEqual(after.captures);
   expect(before.ledgerAcceptanceComplete).toBe(false);
 });
+
+test.each(['E18', 'O02', 'O09'])(
+  'O09 %s dedicated lifecycle audit has four executable definition outcomes without native promotion',
+  (id) => {
+    const audit = matrix.definitionAudits.find((entry) => entry.id === id)!;
+    expect(definitionAuditSummary(matrix.definitionAudits).finished).toContain(id);
+    expect(definitionAuditSummary(matrix.definitionAudits).pending).toEqual(['R30']);
+    for (const outcome of ['normal', 'failure', 'cancel', 'conflict'] as const)
+      expect(audit.outcomes[outcome]).toMatchObject({ state: 'exercised', side: 'web-only' });
+    expect(matrix.rows.find((row) => row.id === id)?.outcomes).toEqual(
+      // O09's new native batch failure capture, not these Web-only lifecycle audits.
+      id === 'O09' ? ['failure', 'normal'] : [],
+    );
+  },
+);
 
 test.each(['S14', 'R05'])(
   'O09 %s source fixes have dedicated Web-only outcomes, not stale difference reasons',
