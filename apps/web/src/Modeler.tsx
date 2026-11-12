@@ -102,6 +102,7 @@ import { ModelerWholeScan } from './ModelerWholeScan';
 import { ModelerSubsystems } from './ModelerSubsystems';
 import { DefinitionSearch } from './DefinitionSearch';
 import { ModelerDdl } from './ModelerDdl';
+import { ModelerFieldCopy } from './ModelerFieldCopy';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -1441,6 +1442,7 @@ export function Modeler({
       )}
       {ddlOpen && (
         <ModelerDdl
+          projectId={projectId}
           key={`ddl:${document.id}:${externalRevision}:${historyRevision}`}
           document={document}
           busy={busy}
@@ -2088,6 +2090,15 @@ function TableEditor({
           項目を追加
         </button>
       </div>
+      {documentKind === 'design' && (
+        <ModelerFieldCopy
+          key={table.id}
+          document={document}
+          table={table}
+          busy={busy}
+          onChange={onDocumentChange}
+        />
+      )}
       {fieldError && <p role="alert">{fieldError}</p>}
       {table.fields.map((field) => {
         const deleteBlock =

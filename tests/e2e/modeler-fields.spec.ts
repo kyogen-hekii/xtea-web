@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, pressKey, settled } from './support/settle';
 
 const projectId = (page: Page) => /#\/projects\/([^/]+)/.exec(page.url())![1]!;
 async function state(page: Page) {
@@ -25,6 +25,107 @@ async function selectTable(page: Page, name: string) {
   const value = await picker.locator('option').filter({ hasText: name }).getAttribute('value');
   await picker.selectOption(value!);
 }
+
+test('Web field copy uses keyboard selection/activation, source-relative insertion and single undo/redo, then reload', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: '新規プロジェクト', exact: true }).click();
+  await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('Web field copy');
+  await page.getByRole('button', { name: '作成する' }).click();
+  await page.getByRole('button', { name: '設計モデルを追加' }).click();
+  await page.getByRole('button', { name: 'テーブルを追加' }).click();
+  await page.getByRole('button', { name: '項目を追加', exact: true }).click();
+  await save(page);
+  const before = (await state(page)).definition.documents.find(
+    (doc: { kind: string }) => doc.kind === 'design',
+  );
+  await page.getByText('項目をコピー', { exact: true }).click();
+  await pressKey(
+    page.getByRole('checkbox', { name: 'ID をコピー対象にする', exact: true }),
+    'Space',
+  );
+  await pressKey(page.getByRole('button', { name: '選択した項目をコピー', exact: true }), 'Enter');
+  await expect(page.locator('.table-editor .field-definition summary > strong')).toHaveText([
+    '識別子',
+    '識別子 のコピー',
+    '新しい項目',
+  ]);
+  await page.getByRole('button', { name: '定義を元に戻す', exact: true }).click();
+  await expect(page.locator('.table-editor .field-definition')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: '定義を元に戻す', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '定義をやり直す', exact: true }).click();
+  await expect(page.locator('.table-editor .field-definition')).toHaveCount(3);
+  await save(page);
+  const saved = (await state(page)).definition.documents.find(
+    (doc: { kind: string }) => doc.kind === 'design',
+  );
+  expect(saved.tables[0].keys).toEqual(before.tables[0].keys);
+  expect(saved.tables[0].fields[1].domainId).toBe(before.tables[0].fields[0].domainId);
+  expect(saved.tables[0].fields[1].type).toBe(before.tables[0].fields[0].type);
+  expect(new Set(saved.tables[0].fields.map((field: { id: string }) => field.id)).size).toBe(3);
+  await reloadSettled(page);
+  await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
+  await selectTable(page, '新しいテーブル');
+  await expect(page.locator('.table-editor .field-definition summary > strong')).toHaveText([
+    '識別子',
+    '識別子 のコピー',
+    '新しい項目',
+  ]);
+});
+
+test('imported multiple fields copy by mouse to a target position, preserve domains/attributes/IO and save/reload', async ({
+  page,
+}) => {
+  await imported(
+    page,
+    '<System Name="Copy"><DataType ID="D" Name="Shared" BasicType="String" Length="10" Decimal="0"/><Table ID="T" Name="Source"><TableField ID="A" Name="Key" DataTypeID="D" Alias="NRKEY" NotNull="true" NoUpdate="true" Default="42" Extra="retain"/><TableField ID="B" Name="Value" DataTypeID="D"/><TableKey ID="K" Type="PK"><TableKeyField FieldID="A"/></TableKey></Table><Table ID="U" Name="Target"><TableField ID="FIELD_1" Name="Existing" DataTypeID="D"/></Table><Function ID="F" Name="Read"><IOTable ID="IO" TableID="U"><IOTableField FieldID="FIELD_1" Descriptions="existing"/></IOTable></Function></System>',
+  );
+  await selectTable(page, 'Source');
+  await page.getByText('項目をコピー', { exact: true }).click();
+  await page.getByRole('checkbox', { name: 'A をコピー対象にする', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'B をコピー対象にする', exact: true }).check();
+  await page.getByLabel('項目のコピー先テーブル').selectOption('U');
+  await page.getByLabel('項目のコピー挿入位置').selectOption('0');
+  await page.getByRole('button', { name: '選択した項目をコピー', exact: true }).click();
+  await selectTable(page, 'Target');
+  await expect(page.locator('.table-editor .field-definition summary > strong')).toHaveText([
+    'Key のコピー',
+    'Value のコピー',
+    'Existing',
+  ]);
+  await page.getByRole('button', { name: '定義を元に戻す', exact: true }).click();
+  await expect(page.locator('.table-editor .field-definition')).toHaveCount(1);
+  await page.getByRole('button', { name: '定義をやり直す', exact: true }).click();
+  await expect(page.locator('.table-editor .field-definition')).toHaveCount(3);
+  await save(page);
+  await settled(page);
+  const saved = (await state(page)).definition.documents[0];
+  expect(saved.tables[0].fields).toHaveLength(2);
+  expect(saved.tables[1].fields[0]).toMatchObject({
+    id: 'FIELD_2',
+    domainId: 'D',
+    nullable: false,
+    attributes: { Alias: 'NRKEY', NoUpdate: 'true', Default: '42', Extra: 'retain' },
+  });
+  expect(saved.tables[1].keys).toEqual([]);
+  const ios = saved.nativeDefinitions.entries.filter(
+    (entry: { kind: string }) => entry.kind === 'IOTableField',
+  );
+  expect(ios).toHaveLength(3);
+  expect(ios.slice(1).map((entry: { attributes: unknown }) => entry.attributes)).toEqual([
+    { FieldID: 'FIELD_2', Descriptions: '' },
+    { FieldID: 'FIELD_3', Descriptions: '' },
+  ]);
+  await reloadSettled(page);
+  await selectTable(page, 'Target');
+  await expect(page.locator('.table-editor .field-definition summary > strong')).toHaveText([
+    'Key のコピー',
+    'Value のコピー',
+    'Existing',
+  ]);
+});
 
 test('runtime Web BYTEA companion survives type switching, save and reload alongside scalar field edits', async ({
   page,

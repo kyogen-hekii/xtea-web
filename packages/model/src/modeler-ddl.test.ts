@@ -13,6 +13,7 @@ import {
 import {
   ddlCamelName,
   generateModelerDdl,
+  generateModelerSqliteDdl,
   modelerDdlSettings,
   saveModelerDdlSettings,
 } from './modeler-ddl';
@@ -103,6 +104,109 @@ function fixture(): ModelDocument {
   ];
   return doc;
 }
+
+// The model renderer receives converted SQL from the storage runtime adapter; it cannot
+// reinterpret numeric defaults in the browser. Real conversions are covered in storage.
+const sqlitePreview = (doc: ModelDocument) =>
+  generateModelerSqliteDdl(doc, undefined, undefined, () => "'1.25'");
+
+test('SQLite shares domain validation and runtime affinity; ordered keys/indexes and inline FAMILY FK are executable syntax', () => {
+  const doc = fixture();
+  const result = sqlitePreview(doc);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.sql).toContain('"ACCOUNT_ID" INTEGER NOT NULL');
+  expect(result.sql).toContain('"SEQUENCE" TEXT DEFAULT \'1.25\' NOT NULL');
+  expect(result.sql).toContain(') STRICT;');
+  expect(result.sql).not.toMatch(/ALTER TABLE|COMMENT ON| BIGINT|DECIMAL\(/);
+  expect(result.sql).toContain('FOREIGN KEY ("LOCAL_PERIOD", "LOCAL_ACCOUNT")');
+  expect(result.structure[0]!.columns.map((field) => field.pk)).toEqual([2, 1]);
+  expect(result.structure[0]!.uniques).toEqual([['ACCOUNT_ID', 'YEAR_MONTH']]);
+  expect(result.structure[1]!.indexes[0]).toMatchObject({
+    columns: ['SEQUENCE', 'LOCAL_ACCOUNT'],
+    descending: [true, false],
+  });
+  expect(result.structure[1]!.foreignKeys[0]).toEqual({
+    columns: ['LOCAL_PERIOD', 'LOCAL_ACCOUNT'],
+    target: 'PARENT_ACCOUNTS',
+    targetColumns: ['YEAR_MONTH', 'ACCOUNT_ID'],
+  });
+  expect(sqlitePreview(doc)).toEqual(result);
+});
+
+test.each([
+  ['SMALLINT', 'INTEGER'],
+  ['INTEGER', 'INTEGER'],
+  ['BIGINT', 'INTEGER'],
+  ['REAL', 'REAL'],
+  ['DOUBLE', 'REAL'],
+  ['FLOAT', 'TEXT'],
+  ['BINARY', 'BLOB'],
+  ['VARBINARY', 'BLOB'],
+  ['BYTEA', 'BLOB'],
+  ['BLOB', 'BLOB'],
+  ['CHAR FOR BIT DATA', 'BLOB'],
+  ['VARCHAR FOR BIT DATA', 'BLOB'],
+  ['LONG VARCHAR FOR BIT DATA', 'BLOB'],
+  ['VARCHAR', 'TEXT'],
+  ['CHAR', 'TEXT'],
+  ['LONG VARCHAR', 'TEXT'],
+  ['TEXT', 'TEXT'],
+  ['CLOB', 'TEXT'],
+  ['DECIMAL', 'TEXT'],
+  ['NUMERIC', 'TEXT'],
+  ['BOOLEAN', 'TEXT'],
+  ['DATE', 'TEXT'],
+  ['TIME', 'TEXT'],
+  ['TIMESTAMP', 'TEXT'],
+  ['DATETIME', 'TEXT'],
+  ['SignedNumber', 'TEXT'],
+  ['UnsignedNumber', 'TEXT'],
+  ['String', 'TEXT'],
+  ['Date', 'TEXT'],
+  ['Boolean', 'TEXT'],
+  ['Object', 'TEXT'],
+])('SQLite runtime affinity: %s → %s (not SQLExpression interpolation)', (type, expected) => {
+  const doc = fixture();
+  doc.domains!.entries[0]!.type = type;
+  for (const table of doc.tables)
+    for (const field of table.fields) if (field.domainId === 'a') field.type = type;
+  expect(sqlitePreview(doc).structure[0]!.columns[0]!.type).toBe(expected);
+  expect(sqlitePreview(doc).sql).not.toBe('');
+});
+
+test('SQLite relationship matrix preserves endpoint conditions and bidirectional reordered subtype constraints', () => {
+  for (const type of ['FAMILY', 'REFFER', 'SUBTYPE'])
+    for (const endpoint of ['', 'ExistWhen1', 'ExistWhen2']) {
+      const doc = fixture();
+      const relation = doc.relationships[0]!;
+      relation.type = type;
+      if (type !== 'FAMILY')
+        doc.tables[1]!.keys = [
+          { id: 'c', type: type === 'REFFER' ? 'FK' : 'SK', fields: ['ca', 'cb'] },
+        ];
+      if (endpoint) relation.attributes[endpoint] = ' ';
+      const result = sqlitePreview(doc);
+      expect(result.diagnostics.filter((item) => item.severity === 'error')).toEqual([]);
+      const count = result.structure.reduce((sum, table) => sum + table.foreignKeys.length, 0);
+      expect(count).toBe(
+        (endpoint === 'ExistWhen1' ? 0 : 1) +
+          (type === 'SUBTYPE' && endpoint !== 'ExistWhen2' ? 1 : 0),
+      );
+      if (endpoint === 'ExistWhen1' || (type === 'SUBTYPE' && endpoint === 'ExistWhen2'))
+        expect(result.sql).toContain(`${endpoint} により参照制約を除外`);
+    }
+});
+
+test('SQLite rejects unsupported/ambiguous input atomically, leaves definition editable, and requires selected parents', () => {
+  const doc = fixture();
+  expect(generateModelerSqliteDdl(doc, undefined, [1]).sql).toBe('');
+  doc.tables[0]!.fields[0]!.type = 'UNKNOWN';
+  expect(generateModelerSqliteDdl(doc).sql).toBe('');
+  const defaults = fixture();
+  defaults.tables[1]!.fields[2]!.attributes.Default = "DATE '2026-01-01'";
+  expect(generateModelerSqliteDdl(defaults).sql).toBe('');
+  expect(defaults.tables[1]!.fields[2]!.attributes.Default).toBe("DATE '2026-01-01'");
+});
 
 test('physical shared SQL expressions, null/default, composite reordered differently named domain keys and PK/SK/XK', () => {
   const doc = fixture();

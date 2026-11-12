@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   addTableField,
+  copyTableFields,
   deleteTableField,
   fieldDependencies,
   fieldIdentity,
@@ -19,6 +20,7 @@ import {
 import { assignFieldDomain, previewDomainChange } from './modeler-domains';
 import { moveTableField } from './modeler-field-order';
 import { nativeDefinitionsOf, newNativeDefinition } from './native-definitions';
+import { definitionHistory, recordDefinition, travelDefinition } from './definition-history';
 
 function fixture() {
   const doc = newDocument('design', 'design', 'Fields');
@@ -58,6 +60,82 @@ function fixture() {
   };
   return hydrateFieldIdentities(doc);
 }
+test('single/multiple field copy separates identities, preserves attributes/domain, target order and IO but not keys; one history step', () => {
+  const doc = fixture();
+  const source = doc.tables[0]!;
+  source.fields[1] = {
+    ...source.fields[1]!,
+    domainId: 'D1',
+    type: 'String',
+    size: 10,
+    description: 'two lines\nhere',
+    attributes: {
+      Default: "'value'",
+      Alias: 'VALUE',
+      AttributeType: 'DERIVABLE',
+      NoUpdate: 'true',
+      Extra: 'retain',
+    },
+  };
+  const target = newTable('OTHER', 'Other');
+  target.fields = [newField('FIELD_1', 'Existing')];
+  doc.tables.push(target);
+  const io = newNativeDefinition('IOTable', 'function:F', { TableID: target.id });
+  doc.nativeDefinitions = { format: 1, entries: [io] };
+  const before = structuredClone(doc);
+  const copied = copyTableFields(doc, 'T', source.fields.map(fieldIdentity), 'OTHER', 0);
+  expect(doc).toEqual(before);
+  const fields = copied.tables[1]!.fields;
+  expect(fields.map((field) => field.id)).toEqual(['FIELD_2', 'FIELD_3', 'FIELD_1']);
+  expect(fields[1]).toMatchObject({
+    name: 'Second のコピー',
+    domainId: 'D1',
+    type: 'String',
+    size: 10,
+    description: 'two lines\nhere',
+    attributes: source.fields[1]!.attributes,
+  });
+  expect(fields.map((field) => field.attributes.SortKey)).toEqual(['0010', '0020', '0030']);
+  expect(fields.every((field) => !field.sourceNodeId)).toBe(true);
+  expect(copied.tables[0]).toEqual(source);
+  expect(copied.tables[1]!.keys).toEqual(target.keys);
+  expect(
+    nativeDefinitionsOf(copied)
+      .entries.filter((entry) => entry.kind === 'IOTableField')
+      .map((entry) => entry.attributes),
+  ).toEqual([
+    { FieldID: 'FIELD_2', Descriptions: '' },
+    { FieldID: 'FIELD_3', Descriptions: '' },
+  ]);
+  const history = recordDefinition(definitionHistory(doc), copied);
+  expect(history.past).toHaveLength(1);
+  const undone = travelDefinition(history, 'undo');
+  expect(undone.present).toEqual(doc);
+  expect(travelDefinition(undone, 'redo').present).toEqual(copied);
+  const same = copyTableFields(doc, 'T', [fieldIdentity(source.fields[0]!)]);
+  expect(same.tables[0]!.fields.map((field) => field.id)).toEqual(['A', 'FIELD_1', 'B']);
+  expect(same.tables[0]!.keys).toEqual(source.keys);
+});
+
+test('field copy rejects stale, repeated, ambiguous and over-limit selections atomically', () => {
+  const doc = fixture();
+  for (const selected of [
+    [],
+    ['missing'],
+    [fieldIdentity(doc.tables[0]!.fields[0]!), fieldIdentity(doc.tables[0]!.fields[0]!)],
+  ])
+    expect(() => copyTableFields(doc, 'T', selected)).toThrow();
+  expect(() =>
+    copyTableFields(doc, 'T', [fieldIdentity(doc.tables[0]!.fields[0]!)], 'T', -1),
+  ).toThrow();
+  const source = doc.tables[0]!;
+  source.fields = Array.from({ length: 2000 }, (_, index) =>
+    newField(`F${index}`, `Field ${index}`),
+  );
+  expect(() => copyTableFields(doc, 'T', [fieldIdentity(source.fields[0]!)])).toThrow('2000');
+  expect(source.fields).toHaveLength(2000);
+});
+
 test('canonical native properties: PK forces effective NoUpdate and display, never nullable or stored flags', () => {
   const doc = fixture();
   const table = doc.tables[0]!;

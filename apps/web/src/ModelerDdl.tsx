@@ -8,14 +8,17 @@ import {
 } from '@xtea/model';
 import { Modal } from './components';
 import './modeler-ddl.css';
+import { ModelerSqliteDdl } from './ModelerSqliteDdl';
 
 export function ModelerDdl({
+  projectId,
   document,
   busy,
   inputError,
   onChange,
   onClose,
 }: {
+  projectId: string;
   document: ModelDocument;
   busy: boolean;
   /** A rejected table edit may still be visible in a control; never download stale valid DDL. */
@@ -56,9 +59,9 @@ export function ModelerDdl({
   return (
     <Modal title="DDLの設定と出力" onClose={onClose} busy={busy} width={1000}>
       <div className="modeler-ddl">
-        <p>{output.dialect}</p>
+        <h3>{output.dialect}</h3>
         <p>
-          プレビューとダウンロードのみです。業務DBへのDDL実行・定義の適用は行いません。SQL表現・既定値・追加パラメータは対象DBで確認してください。
+          この汎用テンプレートはプレビューとダウンロードのみです。業務DBへのDDL実行・定義の適用は行いません。SQL表現・既定値・追加パラメータは対象DBで確認してください。
         </p>
         <fieldset disabled={busy}>
           <legend>生成設定</legend>
@@ -207,6 +210,14 @@ export function ModelerDdl({
         <button className="button" disabled={busy || !output.sql} onClick={download}>
           SQLファイルをダウンロード
         </button>
+        <ModelerSqliteDdl
+          projectId={projectId}
+          document={document}
+          settings={settings}
+          selected={selected}
+          busy={busy}
+          inputError={inputError}
+        />
       </div>
     </Modal>
   );

@@ -9,6 +9,29 @@ import {
 import { hydrateDomainDictionary } from './modeler-domain-provenance';
 import { nativeKeyListOrder } from './modeler-key';
 import { relationshipConstraintEligibility } from './modeler-relationship-conditions';
+import { sqliteRuntimeAffinity } from './sqlite-affinity';
+import { isNativeBasicType } from './native-data-types';
+import { z } from 'zod';
+
+export type SqliteDesignTable = {
+  name: string;
+  columns: { name: string; type: string; notNull: boolean; pk: number }[];
+  uniques: string[][];
+  indexes: { name: string; columns: string[]; descending: boolean[] }[];
+  foreignKeys: { columns: string[]; target: string; targetColumns: string[] }[];
+};
+export const modelerDdlSettingsSchema = z
+  .object({
+    useTableName: z.boolean(),
+    convertCamel: z.boolean(),
+    ignoreForeignKeys: z.boolean(),
+    commentMark: z.string().max(80),
+    sectionMark: z.string().max(80),
+    fieldComments: z.string().max(80),
+    additionalParameters: z.string().max(20000),
+  })
+  .strict();
+export const MODELER_SQLITE_DIALECT = 'SQLite DDL（ランタイム共通型・一時DB照合用）';
 
 /** Source contract and deliberate safety differences: docs/inventory/modeler-ddl-reference.md. */
 export type ModelerDdlSettings = {
@@ -219,7 +242,26 @@ export function generateModelerDdl(
   input: ModelDocument,
   settings: ModelerDdlSettings = modelerDdlSettings(input),
   selectedIndexes: readonly number[] = input.tables.map((_, index) => index),
-): { sql: string; diagnostics: DdlDiagnostic[]; dialect: string } {
+) {
+  return renderModelerDdl(input, settings, selectedIndexes, false);
+}
+
+export function generateModelerSqliteDdl(
+  input: ModelDocument,
+  settings: ModelerDdlSettings = modelerDdlSettings(input),
+  selectedIndexes: readonly number[] = input.tables.map((_, index) => index),
+  defaultSql?: (field: ModelField) => string | undefined,
+) {
+  return renderModelerDdl(input, settings, selectedIndexes, true, defaultSql);
+}
+function renderModelerDdl(
+  input: ModelDocument,
+  settings: ModelerDdlSettings,
+  selectedIndexes: readonly number[],
+  sqlite: boolean,
+  defaultSql?: (field: ModelField) => string | undefined,
+) {
+  const structure: SqliteDesignTable[] = [];
   const diagnostics: DdlDiagnostic[] = [];
   const report = (severity: DdlDiagnostic['severity'], target: string, message: string) => {
     diagnostics.push({ severity, target, message });
@@ -235,7 +277,8 @@ export function generateModelerDdl(
   const finish = (sql = '') => ({
     sql: diagnostics.some((d) => d.severity === 'error') ? '' : sql,
     diagnostics,
-    dialect: MODELER_DDL_DIALECT,
+    dialect: sqlite ? MODELER_SQLITE_DIALECT : MODELER_DDL_DIALECT,
+    structure,
   });
   if (input.kind !== 'design') {
     error(input.id, '設計モデルを選択してください');
@@ -256,18 +299,21 @@ export function generateModelerDdl(
     error(input.id, '出力テーブルの選択が空、重複、または不正です');
     return finish();
   }
-  if (!['', '0', '1', '2'].includes(settings.fieldComments))
+  if (sqlite && settings.additionalParameters)
+    error(input.id, 'SQLiteではテーブル内追加パラメータは未対応です。定義は保持されます');
+  if (!sqlite && !['', '0', '1', '2'].includes(settings.fieldComments))
     error(input.id, '未対応のフィールド注釈方式です');
-  if (!['', '--', '#', '//'].includes(settings.commentMark))
+  if (!sqlite && !['', '--', '#', '//'].includes(settings.commentMark))
     error(input.id, '未対応のコメント開始記号です（空欄 / -- / # / //）');
-  if (!['', ';', '/', 'GO'].includes(settings.sectionMark))
+  if (!sqlite && !['', ';', '/', 'GO'].includes(settings.sectionMark))
     error(input.id, '未対応のステートメント区切りです（空欄 / ; / / / GO）');
   if (!safeFragment(settings.additionalParameters))
     error(input.id, '追加パラメータに未対応または安全でないSQLがあります');
   if (settings.additionalParameters)
     report('warning', input.id, '追加パラメータはDB固有のSQL断片です。対象DBで確認してください');
-  const terminator =
-    settings.sectionMark === '/' || settings.sectionMark === 'GO'
+  const terminator = sqlite
+    ? ';'
+    : settings.sectionMark === '/' || settings.sectionMark === 'GO'
       ? '\n' + settings.sectionMark
       : settings.sectionMark;
   const end = (sql: string) => sql + terminator + '\n';
@@ -332,12 +378,52 @@ export function generateModelerDdl(
       const domain = domains[0]!;
       if (domain.type !== field.type || domain.size !== field.size || domain.scale !== field.scale)
         error(`${table.id}.${field.id}`, '共有データタイプと物理型・桁・小数が不一致です');
-      if (!safeType(domain.sqlExpression))
-        error(`${table.id}.${field.id}`, 'データタイプのSQL表現が空または未対応です');
-      return domain.sqlExpression;
+      if (!sqlite) {
+        if (!safeType(domain.sqlExpression))
+          error(`${table.id}.${field.id}`, 'データタイプのSQL表現が空または未対応です');
+        return domain.sqlExpression;
+      }
     }
-    if (field.attributes.DataTypeID)
+    if (field.attributes.DataTypeID && !field.domainId)
       error(`${table.id}.${field.id}`, '未解決のデータタイプ参照です');
+    if (sqlite) {
+      const type = field.type.toUpperCase();
+      if (
+        !isNativeBasicType(field.type) &&
+        ![
+          'STRING',
+          'VARCHAR',
+          'CHAR',
+          'LONG VARCHAR',
+          'TEXT',
+          'CLOB',
+          'DECIMAL',
+          'NUMERIC',
+          'SMALLINT',
+          'INTEGER',
+          'BIGINT',
+          'DOUBLE',
+          'REAL',
+          'FLOAT',
+          'BOOLEAN',
+          'DATE',
+          'TIME',
+          'TIMESTAMP',
+          'DATETIME',
+          'BINARY',
+          'VARBINARY',
+          'BLOB',
+          'BYTEA',
+          'CHAR FOR BIT DATA',
+          'VARCHAR FOR BIT DATA',
+          'LONG VARCHAR FOR BIT DATA',
+        ].includes(type)
+      )
+        error(`${table.id}.${field.id}`, `SQLiteで未対応の型です: ${field.type}`);
+      if (['DECIMAL', 'NUMERIC'].includes(type) && (field.size < 1 || field.scale > field.size))
+        error(`${table.id}.${field.id}`, '精度・小数桁が不正です');
+      return sqliteRuntimeAffinity(field.type);
+    }
     const type = individualType(field);
     if (!type)
       error(`${table.id}.${field.id}`, `未対応の個別物理型または桁・小数です: ${field.type}`);
@@ -352,7 +438,19 @@ export function generateModelerDdl(
     symbols.add(key);
     return identifier(name, target);
   };
+  const sqliteColumns = new Map<ModelTable, string[]>();
+  const sqliteIndexes: string[] = [];
+  const sqlComments: string[] = [];
+  const physicalName = (name: string) => ddlCamelName(name, settings.convertCamel);
   for (const table of tables) {
+    const shape: SqliteDesignTable = {
+      name: physicalName(tableName(table)),
+      columns: [],
+      uniques: [],
+      indexes: [],
+      foreignKeys: [],
+    };
+    structure.push(shape);
     if (document.tables.filter((t) => t.id === table.id).length !== 1)
       error(table.id, 'テーブルIDが曖昧です');
     if (!table.fields.length) error(table.id, 'フィールドのないテーブルは出力できません');
@@ -366,14 +464,28 @@ export function generateModelerDdl(
     if (table.references.length)
       error(table.id, '設計DDLではテーブル関連のキー端点を指定してください（実行用参照は未対応）');
     const columns = table.fields.map((field) => {
-      let line = `  ${fn(table, field)} ${physical(table, field)}`;
-      if (field.attributes.Default) {
+      const type = physical(table, field);
+      const pk = table.keys.find((key) => key.type === 'PK')?.fields.indexOf(field.id) ?? -1;
+      const notNull = !field.nullable || (sqlite && pk >= 0);
+      shape.columns.push({ name: physicalName(fieldName(field)), type, notNull, pk: pk + 1 });
+      let line = `  ${fn(table, field)} ${type}`;
+      if (sqlite && (field.attributes.Default || field.attributes.WebDefault !== undefined)) {
+        try {
+          if (!defaultSql)
+            throw new Error('既定値にはランタイム共通adapterでのプレビューが必要です');
+          const value = defaultSql(field);
+          if (value !== undefined) line += ' DEFAULT ' + value;
+        } catch (cause) {
+          error(`${table.id}.${field.id}`, String(cause));
+        }
+      } else if (field.attributes.Default) {
         if (!safeDefault(field.attributes.Default))
           error(`${table.id}.${field.id}`, '既定値に未対応または安全でないSQLがあります');
         line += ' DEFAULT ' + field.attributes.Default;
       }
-      if (!field.nullable) line += ' NOT NULL';
+      if (notNull) line += ' NOT NULL';
       if (
+        !sqlite &&
         settings.fieldComments === '1' &&
         field.attributes.Alias &&
         field.attributes.Alias !== field.name
@@ -410,6 +522,14 @@ export function generateModelerDdl(
           );
         })
         .join(', ');
+      if (key.type === 'SK')
+        shape.uniques.push(fields.map((field) => physicalName(fieldName(field))));
+      if (key.type === 'XK')
+        shape.indexes.push({
+          name: physicalName(tableName(table) + '_XK' + (xk + 1)),
+          columns: fields.map((field) => physicalName(fieldName(field))),
+          descending: fields.map((_, i) => key.components?.[i]?.ascDesc === 'D'),
+        });
       if (key.type === 'PK' || key.type === 'SK')
         columns.push(
           `  CONSTRAINT ${symbol(tableName(table) + (key.type === 'PK' ? '_PK' : '_SK' + ++sk), table.id)} ${key.type === 'PK' ? 'PRIMARY KEY' : 'UNIQUE'} (${names})`,
@@ -427,7 +547,7 @@ export function generateModelerDdl(
       : '';
     sql += end(`CREATE TABLE ${tn(table)} (\n${columns.join(',\n')}\n)`);
     sql += indexes.join('');
-    if (settings.fieldComments === '2') {
+    if (!sqlite && settings.fieldComments === '2') {
       sql += end(`COMMENT ON TABLE ${tn(table)} IS ${literal(table.name, table.id)}`);
       for (const field of table.fields)
         sql += end(
@@ -435,6 +555,8 @@ export function generateModelerDdl(
         );
     }
     creates.push(sql);
+    sqliteColumns.set(table, columns);
+    sqliteIndexes.push(...indexes);
   }
   if (!settings.ignoreForeignKeys) {
     const counters = new Map<ModelTable, number>();
@@ -448,6 +570,9 @@ export function generateModelerDdl(
         const childId = reverse ? relation.from : relation.to;
         if (!tables.some((t) => t.id === childId)) continue;
         if (ddlReferenceIsConditional(relation, reverse)) {
+          sqlComments.push(
+            `-- ${relation.id.replace(/[\r\n]/g, ' ')}: ${reverse ? 'ExistWhen2' : 'ExistWhen1'} により参照制約を除外\n`,
+          );
           report(
             'info',
             relation.id,
@@ -527,6 +652,8 @@ export function generateModelerDdl(
           corresponding.push(match);
         }
         if (corresponding.length !== pf.length) continue;
+        if (sqlite && !selected.has(parent))
+          error(relation.id, `SQLite一時DB照合には参照先 ${parent.id} も選択してください`);
         if (!selected.has(parent))
           report(
             'warning',
@@ -535,6 +662,18 @@ export function generateModelerDdl(
           );
         const count = (counters.get(child) ?? 0) + 1;
         counters.set(child, count);
+        const foreignClause = `CONSTRAINT ${sqlite ? symbol(tableName(child) + '_FK' + count, relation.id) : ''} FOREIGN KEY (${corresponding.map((f) => fn(child, f)).join(', ')})\n  REFERENCES ${tn(parent)} (${pf.map((f) => fn(parent, f)).join(', ')})`;
+        if (sqlite) {
+          sqliteColumns.get(child)!.push('  ' + foreignClause);
+          structure
+            .find((table) => table.name === physicalName(tableName(child)))!
+            .foreignKeys.push({
+              columns: corresponding.map((f) => physicalName(fieldName(f))),
+              target: physicalName(tableName(parent)),
+              targetColumns: pf.map((f) => physicalName(fieldName(f))),
+            });
+          continue;
+        }
         foreign.push(
           end(
             `ALTER TABLE ${tn(child)} ADD CONSTRAINT ${symbol(tableName(child) + '_FK' + count, relation.id)}\n  FOREIGN KEY (${corresponding.map((f) => fn(child, f)).join(', ')})\n  REFERENCES ${tn(parent)} (${pf.map((f) => fn(parent, f)).join(', ')})`,
@@ -543,5 +682,16 @@ export function generateModelerDdl(
       }
     }
   } else report('info', document.id, '設定によりすべての外部キー制約を除外しました');
+  if (sqlite)
+    return finish(
+      '-- SQLite DDL: 他DB方言のDDLは未提供（D2 / M1後）。SQLExpressionではなくランタイム共通型を使用。\n' +
+        sqlComments.join('') +
+        tables
+          .map((table) =>
+            end(`CREATE TABLE ${tn(table)} (\n${sqliteColumns.get(table)!.join(',\n')}\n) STRICT`),
+          )
+          .join('\n') +
+        sqliteIndexes.join(''),
+    );
   return finish(creates.join('\n') + (foreign.length ? '\n' + foreign.join('\n') : ''));
 }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
+  sqliteRuntimeAffinity as affinity,
   nativeBinaryType,
   javaDoubleString,
   javaNumericInput,
@@ -68,14 +69,6 @@ const wire = (value: SQLInputValue | SQLOutputValue | undefined): string | null 
     : ArrayBuffer.isView(value)
       ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64')
       : String(value);
-const affinity = (type: string) =>
-  ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type)
-    ? 'INTEGER'
-    : ['DOUBLE', 'REAL'].includes(type)
-      ? 'REAL'
-      : type.includes('BIT DATA') || nativeBinaryType(type)
-        ? 'BLOB'
-        : 'TEXT';
 const literal = (value: SQLInputValue) =>
   value === null
     ? 'NULL'
@@ -1792,7 +1785,7 @@ function evaluateNativeDefault(node: SqlDefault): string {
     )
   );
 }
-function defaultSQL(field: ModelField): string | undefined {
+export function defaultSQL(field: ModelField): string | undefined {
   if (field.attributes.WebDefault !== undefined)
     return literal(convert(field, field.attributes.WebDefault));
   let native = field.attributes.Default?.trim();

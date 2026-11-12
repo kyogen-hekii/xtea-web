@@ -5448,6 +5448,16 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerFieldCopy.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Atomic field-copy selection UI using native paste semantics; project React implementation, not verbatim Java."
+    },
+    "apps/web/src/ModelerSqliteDdl.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "M1 SQLite preview and disposable comparison UI extending native Modeler DDL preview."
+    },
     "apps/web/src/ModelerDdl.tsx": {
       "classification": "ported",
       "originals": [
@@ -6639,6 +6649,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/sqlite-affinity.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Shared existing runtime SQLite affinity contract, extracted unchanged for Modeler DDL reuse."
+    },
     "packages/model/src/modeler-ddl.ts": {
       "classification": "ported",
       "originals": [
@@ -7235,6 +7250,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/modeler-sqlite.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "M1 private in-memory SQLite apply and PRAGMA structure comparison; no project data connection."
     },
     "packages/storage/src/application-migration.ts": {
       "classification": "ported",

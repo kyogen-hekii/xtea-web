@@ -16,6 +16,8 @@ import {
   legacyDataInputSchema,
   LEGACY_DATA_BODY_LIMIT,
   saveApplicationSchema,
+  modelDocumentSchema,
+  modelerDdlSettingsSchema,
   applyApplicationSchema,
   executeQuerySchema,
   recordValuesSchema,
@@ -60,11 +62,21 @@ import {
 } from './auth';
 import {
   ProjectStore,
+  applyModelerSqlitePreview,
+  previewModelerSqlite,
   StorageError,
   checkScriptSyntax,
   SCRIPT_SYNTAX_MAX_TEXT,
   SCRIPT_SYNTAX_BODY_LIMIT,
 } from '@xtea/storage';
+
+const modelerSqlitePreviewSchema = z
+  .object({
+    document: modelDocumentSchema,
+    settings: modelerDdlSettingsSchema,
+    selected: z.array(z.number().int().min(0)).max(2000),
+  })
+  .strict();
 
 function jsonBody<T extends z.ZodType>(schema: T) {
   return zValidator('json', schema, (result, c) => {
@@ -471,7 +483,9 @@ export function createApp(
         ? assetLimit(c, next)
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
             (c.req.path === '/api/imports' && c.req.method === 'POST') ||
-            (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT')
+            (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT') ||
+            (/^\/api\/projects\/[^/]+\/modeler\/sqlite-(?:preview|compare)$/.test(c.req.path) &&
+              c.req.method === 'POST')
           ? importLimit(c, next)
           : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
             ? dataLimit(c, next)
@@ -779,6 +793,23 @@ export function createApp(
             authorize: () => ownerSessions.isCurrent(c.get('principal')),
             signal: c.req.raw.signal,
           }),
+        );
+      },
+    )
+    .post('/api/projects/:id/modeler/sqlite-preview', jsonBody(modelerSqlitePreviewSchema), (c) => {
+      store.get(c.req.param('id'));
+      const input = c.req.valid('json');
+      return c.json(previewModelerSqlite(input.document, input.settings, input.selected));
+    })
+    .post(
+      '/api/projects/:id/modeler/sqlite-compare',
+      jsonBody(modelerSqlitePreviewSchema.extend({ sql: z.string().max(5000000) })),
+      (c) => {
+        // Owner-only authoring route; never accepts arbitrary SQL or a target DB path.
+        store.get(c.req.param('id'));
+        const input = c.req.valid('json');
+        return c.json(
+          applyModelerSqlitePreview(input.document, input.sql, input.settings, input.selected),
         );
       },
     )

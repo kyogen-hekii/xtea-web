@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   addTableField,
+  copyTableFields,
   deleteTableField,
   fieldIdentity,
   saveTableField,
@@ -39,6 +40,35 @@ function imported(xml: string) {
 }
 const xml =
   '<System Name="Fields"><DataType ID="D" Name="Shared" BasicType="String" Length="10" Decimal="0" Extra="domain"/><Table ID="T" Name="Table"><TableField ID="A" Name="Key" DataTypeID="D" NotNull="false" NoUpdate="false" ShowOnModel="false" Extra="field"/><TableField ID="B" Name="Editable" DataTypeID="D" AttributeType="NATIVE" SortKey="0020"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="A"/></TableKey></Table><Function ID="F" Name="Reader"><IOTable ID="1" TableID="T"><IOTableField FieldID="A" Descriptions="read"/><IOTableField FieldID="B" Descriptions=""/></IOTable></Function></System>';
+
+test('native field copy saves/reloads and exports independent fields and IO without duplicating keys', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-field-copy-'));
+  const store = new ProjectStore(root);
+  const id = store.create({ name: 'Copy' }).id;
+  const original = imported(xml);
+  const copied = copyTableFields(original, 'T', original.tables[0]!.fields.map(fieldIdentity));
+  store.saveApplication(id, 0, { formatVersion: 2, documents: [copied], mappings: [] });
+  const loaded = new ProjectStore(root).application(id);
+  expect(loaded.activeRevision).toBeNull();
+  expect(loaded.definition.documents[0]).toEqual(copied);
+  const exported = exportNativeDefinitionsXml(loaded.definition.documents[0]!);
+  const roundtrip = imported(exported);
+  expect(roundtrip.tables[0]!.fields.map((field) => field.name)).toEqual([
+    'Key',
+    'Editable',
+    'Key のコピー',
+    'Editable のコピー',
+  ]);
+  expect(roundtrip.tables[0]!.fields[2]).toMatchObject({
+    domainId: 'D',
+    nullable: true,
+    attributes: { Extra: 'field', NoUpdate: 'false', ShowOnModel: 'false' },
+  });
+  expect(roundtrip.tables[0]!.keys).toHaveLength(1);
+  expect(roundtrip.tables[0]!.keys[0]!.fields).toEqual(['A']);
+  expect(exported).toContain('FieldID="FIELD_1" Descriptions=""');
+  expect(exported).toContain('FieldID="FIELD_2" Descriptions=""');
+});
 
 test('field edits persist/reload/export separately from apply; runtime data and historical revisions are unchanged', () => {
   const directory = mkdtempSync(join(tmpdir(), 'xtea-fields-'));

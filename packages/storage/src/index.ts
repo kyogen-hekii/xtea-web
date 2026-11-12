@@ -1,3 +1,8 @@
+export {
+  previewModelerSqlite,
+  applyModelerSqlitePreview,
+  compareModelerSqlite,
+} from './modeler-sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
 import { HostFeedbackJournal } from './host-feedback';

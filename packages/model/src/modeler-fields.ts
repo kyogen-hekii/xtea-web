@@ -439,6 +439,59 @@ export function addTableField(document: ModelDocument, tableId: string): ModelDo
     ),
   );
 }
+/** Native paste TableField (Modeler.java:21435–21489), extended to an atomic selection.
+ * Keys and source identities belong to the original; IO membership belongs to the target. */
+export function copyTableFields(
+  document: ModelDocument,
+  sourceTableId: string,
+  identities: readonly string[],
+  targetTableId = sourceTableId,
+  position?: number,
+): ModelDocument {
+  if (document.kind !== 'design') throw new Error('設計モデルでのみ項目をコピーできます。');
+  document = hydrateFieldIdentities(document);
+  if (!identities.length || new Set(identities).size !== identities.length)
+    throw new Error('コピーする項目を重複なく選択してください。');
+  const sources = identities.map((identity) => exact(document, sourceTableId, identity).field);
+  const targets = document.tables.filter((table) => table.id === targetTableId);
+  if (targets.length !== 1) throw new Error('コピー先テーブルが不明または曖昧です。');
+  const target = targets[0]!;
+  const source = document.tables.find((table) => table.id === sourceTableId)!;
+  const selected = source.fields.filter((field) => sources.includes(field));
+  const at =
+    position ??
+    (source === target
+      ? Math.max(...selected.map((field) => source.fields.indexOf(field))) + 1
+      : target.fields.length);
+  if (!Number.isInteger(at) || at < 0 || at > target.fields.length)
+    throw new Error('コピー先の位置が不正です。');
+  if (target.fields.length + selected.length > 2000) throw new Error('項目数の上限（2000）です。');
+  const used = new Set(target.fields.map((field) => field.id));
+  const copies = selected.map((field) => {
+    let n = 1;
+    while (used.has(`FIELD_${n}`)) n++;
+    const id = `FIELD_${n}`;
+    used.add(id);
+    const copy = structuredClone(field);
+    delete copy.sourceNodeId;
+    copy.id = id;
+    copy.name += ' のコピー';
+    return copy;
+  });
+  let next = {
+    ...document,
+    tables: document.tables.map((table) =>
+      table === target
+        ? ordered({
+            ...target,
+            fields: [...target.fields.slice(0, at), ...copies, ...target.fields.slice(at)],
+          })
+        : table,
+    ),
+  };
+  for (const copy of copies) next = syncIOFields(next, targetTableId, copy.id, 'add');
+  return checked(document, next);
+}
 export function deleteTableField(
   document: ModelDocument,
   tableId: string,

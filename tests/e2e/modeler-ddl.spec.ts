@@ -31,6 +31,116 @@ async function downloadSql(page: Page) {
   return readFileSync((await download.path())!, 'utf8');
 }
 
+test('SQLite preview downloads exactly the disposable apply artifact and compares structure without changing project state', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await importDesign(page);
+  const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
+  const before = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
+  const sqlite = page.getByRole('region', { name: 'SQLite DDL', exact: true });
+  await expect(sqlite).toContainText('他DB方言のDDLは未提供');
+  const preview = sqlite.getByLabel('SQLite SQLプレビュー');
+  await expect(preview).toContainText('"ACCOUNT_ID" INTEGER NOT NULL');
+  await expect(preview).toContainText('FOREIGN KEY ("LOCAL_PERIOD", "LOCAL_ACCOUNT")');
+  expect(await preview.inputValue()).not.toMatch(/ALTER TABLE|COMMENT ON/);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await sqlite.getByRole('button', { name: 'SQLite DDLをコピー', exact: true }).click();
+  await expect(
+    sqlite.getByRole('status').filter({ hasText: 'SQLite DDLをコピーしました' }),
+  ).toBeVisible();
+  // Windows clipboard text uses CRLF; file download below still checks exact artifact bytes.
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n')).toBe(
+    await preview.inputValue(),
+  );
+  const pendingDownload = page.waitForEvent('download');
+  await sqlite.getByRole('button', { name: 'SQLite SQLをダウンロード', exact: true }).click();
+  const download = await pendingDownload;
+  expect(download.suggestedFilename()).toBe('CreateTables.sqlite.sql');
+  expect(readFileSync((await download.path())!, 'utf8')).toBe(await preview.inputValue());
+  await sqlite.getByRole('button', { name: '一時SQLite DBへ適用して照合', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'SQLite照合結果' })).toContainText(
+    '構造一致（2テーブル）',
+  );
+  await page.getByLabel('外部キー制約を出力しない').check();
+  await expect(page.getByRole('status', { name: 'SQLite照合結果' })).toHaveCount(0);
+  await expect(preview).not.toContainText('FOREIGN KEY');
+  await sqlite.getByRole('button', { name: '一時SQLite DBへ適用して照合', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'SQLite照合結果' })).toContainText('構造一致');
+  await settled(page);
+  expect(await (await page.request.get(`/api/projects/${projectId}/application`)).json()).toEqual(
+    before,
+  );
+});
+
+test('SQLite preview ignores delayed obsolete responses and closing the dialog safely disposes pending UI work', async ({
+  page,
+}) => {
+  let release!: () => void;
+  let received!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  let first = true;
+  await page.route('**/modeler/sqlite-preview', async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    received();
+    await held;
+    await route.fulfill({ response });
+  });
+  await importDesign(page);
+  try {
+    await started;
+    await expect(page.getByLabel('SQLite SQLプレビュー')).toHaveValue('');
+    await expect(
+      page.getByRole('button', { name: '一時SQLite DBへ適用して照合', exact: true }),
+    ).toBeDisabled();
+    await page.getByLabel('テーブルのSQL名').selectOption('name');
+    await expect(page.getByLabel('SQLite SQLプレビュー')).toContainText('CREATE TABLE "PARENT"');
+  } finally {
+    release();
+  }
+  await settled(page);
+  await expect(page.getByLabel('SQLite SQLプレビュー')).not.toContainText(
+    'CREATE TABLE "PARENT_ACCOUNT"',
+  );
+  let releaseClose!: () => void;
+  let receivedClose!: () => void;
+  const closeHeld = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
+  const closeStarted = new Promise<void>((resolve) => {
+    receivedClose = resolve;
+  });
+  let holdNext = true;
+  await page.route('**/modeler/sqlite-preview', async (route) => {
+    if (!holdNext) return route.continue();
+    holdNext = false;
+    const response = await route.fetch();
+    receivedClose();
+    await closeHeld;
+    await route.fulfill({ response });
+  });
+  await page.getByLabel('外部キー制約を出力しない').check();
+  try {
+    await closeStarted;
+    await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  } finally {
+    releaseClose();
+  }
+  await settled(page);
+  await page.getByRole('button', { name: 'DDLの設定と出力', exact: true }).click();
+  await expect(page.getByLabel('SQLite SQLプレビュー')).toContainText(
+    'CREATE TABLE "PARENT_ACCOUNT"',
+  );
+});
+
 test('imported design previews composite reordered keys, settings, selection and download without DB apply; persists only on explicit save', async ({
   page,
 }) => {
@@ -98,12 +208,16 @@ test('narrow accessible UI, conditional exclusions, invalid settings/input diagn
   await expect(page.getByRole('region', { name: 'DDL診断' })).not.toContainText('ExistWhen1');
   expect(await downloadSql(page)).not.toContain('ALTER TABLE');
   await page.getByLabel('テーブル内追加パラメータ').fill('CHECK (1=1)); DROP TABLE data;--');
-  await expect(page.getByRole('alert')).toContainText('追加パラメータ');
+  await expect(page.getByRole('region', { name: 'DDL診断' }).getByRole('alert')).toContainText(
+    '追加パラメータ',
+  );
   await expect(preview).toHaveValue('');
   await expect(page.getByRole('button', { name: 'SQLファイルをダウンロード' })).toBeDisabled();
   await page.getByLabel('テーブル内追加パラメータ').fill('');
   await page.getByRole('button', { name: 'すべて解除', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('選択が空');
+  await expect(page.getByRole('region', { name: 'DDL診断' }).getByRole('alert')).toContainText(
+    '選択が空',
+  );
   await page.getByRole('button', { name: 'すべて選択', exact: true }).click();
   await expect(page.getByRole('button', { name: 'SQLファイルをダウンロード' })).toBeEnabled();
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
@@ -154,7 +268,9 @@ test('RV-M35-02: hash-comment SQL fragment bypass is an error even when general 
   await page
     .getByLabel('テーブル内追加パラメータ')
     .fill("CHECK (1=1) # '\n);\nDROP TABLE victim;-- \n'");
-  await expect(page.getByRole('alert')).toContainText('追加パラメータ');
+  await expect(page.getByRole('region', { name: 'DDL診断' }).getByRole('alert')).toContainText(
+    '追加パラメータ',
+  );
   await expect(page.getByLabel('DDLプレビュー')).toHaveValue('');
   await expect(page.getByRole('button', { name: 'SQLファイルをダウンロード' })).toBeDisabled();
   await page
