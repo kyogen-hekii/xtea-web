@@ -820,10 +820,16 @@
           "summary": "XF110のBatchTable/BatchFieldによるグループ集約とBatchRecordFunctionの後続呼出を実装する。",
           "status": "in_progress",
           "evidence": [
-            "docs/milestones/m1-criteria-audit.md"
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/ACC-e3e3aa81.md",
+            "packages/storage/src/application-batch-acceptance.test.ts"
           ],
-          "commits": [],
-          "notes": []
+          "commits": [
+            "e9300c96"
+          ],
+          "notes": [
+            "2026-11-12: NULL keys, exact high-precision decimals, zero/multiple groups and successor rollback are asserted end to end in e9300c96 (docs/review/reports/ACC-e3e3aa81.md); numeric NULL grouping follows the original capture O09-1111A-10, and >15-digit numeric keys are refused (O09-1111A-11, D16(a)). Open: the original grouping captures are registered with O09 (task/o09-1111a), not yet integrated."
+          ]
         },
         {
           "id": "G03.3",
@@ -1187,11 +1193,15 @@
           "summary": "PDFは抽出文字/数値・ページ数/境界・画像で、Excelはセルの型/値/書式/順序で原版と比較する。",
           "status": "in_progress",
           "evidence": [
-            "docs/milestones/m1-criteria-audit.md"
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/OUT-3183a13a.md"
           ],
-          "commits": [],
+          "commits": [
+            "c13d0fed"
+          ],
           "notes": [
-            "実ファイル検査基盤は統合済みだが原版との比較完了ではない。実装gateや独立レビューを原版比較へ換算しない。"
+            "実ファイル検査基盤は統合済みだが原版との比較完了ではない。実装gateや独立レビューを原版比較へ換算しない。",
+            "2026-11-12: two differences found by running the original Driver (D17) are fixed in c13d0fed (docs/review/reports/OUT-3183a13a.md): PDF page count 7 vs 6 (pagination and image baselines, with captured boundary PDFs) and the numeric Excel cell for a large decimal. Remaining original PDF/XLSX comparison stays with O09."
           ]
         }
       ]
@@ -1257,12 +1267,19 @@
         {
           "id": "G07.4",
           "summary": "Windowsで別の保存先へ復元し、再起動後に設計・入力・出力を再実行する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
-            "docs/milestones/m1-criteria-audit.md"
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/ACC-e3e3aa81.md",
+            "tests/e2e/project-backup-restart.spec.ts",
+            "docs/handoff/issues/O06-mac-runbook.md"
           ],
-          "commits": [],
-          "notes": []
+          "commits": [
+            "e9300c96"
+          ],
+          "notes": [
+            "2026-11-12: the two pending parts of the reviewed audit are integrated in e9300c96 (docs/review/reports/ACC-e3e3aa81.md): a backup restored to a different root, a real server process restart (new PID), then design edit, entry and an inspected PDF; and the Mac runbook with per-step unverified result fields. Actual Mac success is after M1 per the plan and is not claimed. Full gate e9300c960e2c PASS."
+          ]
         }
       ]
     },
