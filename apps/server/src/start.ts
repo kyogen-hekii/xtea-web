@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { ProjectStore } from '@xtea/storage';
+import { ProjectStore, sqlitePath } from '@xtea/storage';
 import { createApp } from './app';
 import { RuntimeSessions } from './runtime-auth';
 import { proxyRequest, transportConfig, type TransportOptions } from './transport';
@@ -36,12 +36,13 @@ export function startServer(
   const port = Number(process.env.XTEA_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('XTEA_PORTには1〜65535の整数を指定してください。');
+  const root = process.env.XTEA_DATA_DIR ?? defaultDataDirectory();
+  sqlitePath(root); // Report an ambiguous data root before transport/assets/store I/O.
   const transport = transportConfig(options, port, devSkipLogin);
   const { hostname } = transport;
   const origins = [...transport.origins];
   if (options.development && !transport.tls && !transport.proxy && hostname === '127.0.0.1')
     origins.push('http://127.0.0.1:5173', 'http://localhost:5173');
-  const root = process.env.XTEA_DATA_DIR ?? defaultDataDirectory();
   const webRoot = options.webRoot ?? fileURLToPath(new URL('../web/', import.meta.url));
   if (!options.development && !existsSync(join(webRoot, 'index.html')))
     throw new Error('画面のビルドがありません。先に npm run build を実行してください。');

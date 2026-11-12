@@ -1,6 +1,7 @@
 import { defaultDataDirectory, startServer } from './start';
 import { OwnerCommandError, runOwnerCommand } from './owner-cli';
 import { OwnerCredentialError } from './owner-credentials';
+import { SQLitePathError } from '@xtea/storage';
 
 const args = process.argv.slice(2);
 const ownerMode = args[0] === 'owner';
@@ -30,7 +31,10 @@ try {
   }
 } catch (error) {
   console.error(
-    ownerMode && !(error instanceof OwnerCommandError) && !(error instanceof OwnerCredentialError)
+    ownerMode &&
+      !(error instanceof OwnerCommandError) &&
+      !(error instanceof OwnerCredentialError) &&
+      !(error instanceof SQLitePathError)
       ? '所有者の認証情報を保存できませんでした。保存先を確認してください。'
       : error instanceof Error
         ? error.message

@@ -9,8 +9,9 @@ import {
   readSync,
   type BigIntStats,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from '@xtea/storage';
 
 /** The owner store is separate from every project and is never exported as project data. */
 export const OWNER_STORE_FILE = '.xtea-auth.sqlite3';
@@ -133,6 +134,8 @@ export async function createStrongCredential(password: string) {
 }
 
 function pathFor(root: string, create: boolean): string | undefined {
+  const file = sqlitePath(join(root, OWNER_STORE_FILE));
+  root = dirname(file);
   if (!existsSync(root)) {
     if (!create) return undefined;
     mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -144,7 +147,6 @@ function pathFor(root: string, create: boolean): string | undefined {
     (process.platform !== 'win32' && (directory.mode & 0o022) !== 0)
   )
     throw corrupt();
-  const file = join(root, OWNER_STORE_FILE);
   if (create) {
     try {
       // Exclusive creation avoids truncating existing credentials. On Windows the
@@ -169,7 +171,11 @@ function pathFor(root: string, create: boolean): string | undefined {
 function open(root: string, create: boolean, readOnly = false): DatabaseSync | undefined {
   const file = pathFor(root, create);
   if (!file) return undefined;
-  return new DatabaseSync(file, { readOnly, timeout: 0, enableForeignKeyConstraints: true });
+  return new DatabaseSync(sqlitePath(file), {
+    readOnly,
+    timeout: 0,
+    enableForeignKeyConstraints: true,
+  });
 }
 
 type StoreStamp = { change: string; instance: string };
@@ -177,6 +183,8 @@ type StoreStamp = { change: string; instance: string };
 /** Include sidecars: in WAL mode a committed change need not touch the main DB.
  * Do not use root timestamps: creating a project also changes the directory. */
 function storeStamp(root: string): StoreStamp | undefined {
+  const path = sqlitePath(join(root, OWNER_STORE_FILE));
+  root = dirname(path);
   const directory = lstatSync(root, { bigint: true, throwIfNoEntry: false });
   if (!directory) return undefined;
   if (
@@ -185,7 +193,6 @@ function storeStamp(root: string): StoreStamp | undefined {
     (process.platform !== 'win32' && (directory.mode & 0o022n) !== 0n)
   )
     throw corrupt();
-  const path = join(root, OWNER_STORE_FILE);
   const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (!file) return undefined;
   const fileStamp = (stat: BigIntStats) => {
@@ -272,7 +279,11 @@ function storeStamp(root: string): StoreStamp | undefined {
 }
 
 const readOnlyOwnerDatabase = (file: string) =>
-  new DatabaseSync(file, { readOnly: true, timeout: 0, enableForeignKeyConstraints: true });
+  new DatabaseSync(sqlitePath(file), {
+    readOnly: true,
+    timeout: 0,
+    enableForeignKeyConstraints: true,
+  });
 
 /** Validated identity is reused only while the credential store and its SQLite
  * sidecars still have the same filesystem identity and change metadata. */

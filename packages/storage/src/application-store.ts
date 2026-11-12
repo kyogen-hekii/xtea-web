@@ -28,6 +28,7 @@ import {
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction, backupCheckpointSync } from './sqlite';
+import { sqlitePath } from './sqlite-path';
 import { ensureNumberingJournal } from './numbering-journal';
 import { dataReport } from './legacy-data';
 import {
@@ -174,7 +175,7 @@ export function migrateDetailDefinitions(
   const backups = join(directory, 'backups');
   mkdirSync(backups, { recursive: true });
   db.prepare('VACUUM INTO ?').run(
-    join(backups, 'before-detail-migration-' + randomUUID() + '.sqlite3'),
+    sqlitePath(join(backups, 'before-detail-migration-' + randomUUID() + '.sqlite3')),
   );
   transaction(db, () => {
     let next = Number(

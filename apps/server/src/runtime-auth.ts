@@ -12,11 +12,11 @@ import {
   writeFileSync,
   type BigIntStats,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { StorageError, type ProjectStore, type RuntimeUser } from '@xtea/storage';
+import { StorageError, sqlitePath, type ProjectStore, type RuntimeUser } from '@xtea/storage';
 import { newProjectPasswordSchema } from '@xtea/model';
 import {
   createStrongCredential,
@@ -155,11 +155,11 @@ function validateIntentRow(row: IntentRow) {
 /** Host filesystem seam; publication errors must leave dispatch disabled. */
 export const recoveryStorage = { link: linkSync };
 function initializeIntentFile(root: string) {
-  const target = join(root, intentFile);
-  const temp = join(root, `.xtea-runtime-intents.${randomUUID()}.tmp`);
+  const target = sqlitePath(join(root, intentFile));
+  const temp = sqlitePath(join(root, `.xtea-runtime-intents.${randomUUID()}.tmp`));
   closeSync(openSync(temp, 'wx', 0o600));
   try {
-    const db = new DatabaseSync(temp, { timeout: 0 });
+    const db = new DatabaseSync(sqlitePath(temp), { timeout: 0 });
     try {
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -321,14 +321,14 @@ class DetachedIntentStore {
   }
   private open(create: boolean, readOnly: boolean): DatabaseSync | undefined {
     if (this.blocked) throw intentCorrupt();
-    const directory = lstatSync(this.root);
+    const file = sqlitePath(join(this.root, intentFile));
+    const directory = lstatSync(dirname(file));
     if (
       !directory.isDirectory() ||
       directory.isSymbolicLink() ||
       (process.platform !== 'win32' && (directory.mode & 0o022) !== 0)
     )
       throw intentCorrupt();
-    const file = join(this.root, intentFile);
     let before = lstatSync(file, { throwIfNoEntry: false });
     if (!before) {
       if (this.observed) throw intentCorrupt();
@@ -347,7 +347,7 @@ class DetachedIntentStore {
     const identity = [before.dev, before.ino, before.birthtimeMs].join(':');
     if (this.identity && this.identity !== identity) throw intentCorrupt();
     this.identity = identity;
-    const db = new DatabaseSync(file, { readOnly, timeout: 0 });
+    const db = new DatabaseSync(sqlitePath(file), { readOnly, timeout: 0 });
     try {
       const after = lstatSync(file);
       if (
@@ -544,7 +544,7 @@ const writeFailure =
 export const runtimeHostStorage = {
   open: openSync,
   stat: lstatSync,
-  lockPath: (root: string) => join(root, hostFile),
+  lockPath: (root: string) => sqlitePath(join(root, hostFile)),
 };
 
 export class RuntimeHostError extends Error {
@@ -706,7 +706,7 @@ export class RuntimeHostLock {
       let before: BigIntStats | undefined;
       let pathKnown = false;
       try {
-        const directory = lstatSync(root);
+        const directory = lstatSync(dirname(path));
         if (
           !directory.isDirectory() ||
           directory.isSymbolicLink() ||
@@ -731,7 +731,7 @@ export class RuntimeHostLock {
           throw new RuntimeHostBlockedError(
             '以前のサーバーの状態を確認できません。所有者が停止を確認してください。',
           );
-        db = new DatabaseSync(path, { timeout: 0 });
+        db = new DatabaseSync(sqlitePath(path), { timeout: 0 });
         const opened = lstatSync(path, { bigint: true });
         if (!sameFile(before, opened) || opened.nlink !== 1n)
           throw new RuntimeHostBlockedError('実行ロックの保存先が変更されました。');

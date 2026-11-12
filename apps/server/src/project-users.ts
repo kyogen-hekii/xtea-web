@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { closeSync, lstatSync, openSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { projectUserSchema, type ProjectUser, type ProjectUserInput } from '@xtea/model';
-import { StorageError } from '@xtea/storage';
+import { StorageError, sqlitePath } from '@xtea/storage';
 import type { createStrongCredential } from './owner-credentials';
 
 /** Separate from business DBs/backups so restoring a project cannot downgrade credentials. */
@@ -107,8 +107,9 @@ function validateSchema(db: DatabaseSync) {
     throw corrupt();
 }
 function storeIdentity(root: string): string | undefined {
-  const directory = lstatSync(root, { bigint: true, throwIfNoEntry: false });
-  const file = lstatSync(join(root, PROJECT_USERS_FILE), { bigint: true, throwIfNoEntry: false });
+  const path = sqlitePath(join(root, PROJECT_USERS_FILE));
+  const directory = lstatSync(dirname(path), { bigint: true, throwIfNoEntry: false });
+  const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (!directory || !file) return undefined;
   if (
     !directory.isDirectory() ||
@@ -133,14 +134,14 @@ function storeIdentity(root: string): string | undefined {
 export class ProjectUsers {
   constructor(readonly root: string) {}
   private open(create: boolean, readOnly: boolean): DatabaseSync | undefined {
-    const directory = lstatSync(this.root);
+    const file = sqlitePath(join(this.root, PROJECT_USERS_FILE));
+    const directory = lstatSync(dirname(file));
     if (
       !directory.isDirectory() ||
       directory.isSymbolicLink() ||
       (process.platform !== 'win32' && (directory.mode & 0o022) !== 0)
     )
       throw corrupt();
-    const file = join(this.root, PROJECT_USERS_FILE);
     let created = false;
     let before = lstatSync(file, { throwIfNoEntry: false });
     if (!before) {
@@ -160,7 +161,11 @@ export class ProjectUsers {
       (process.platform !== 'win32' && (before.mode & 0o077) !== 0)
     )
       throw corrupt();
-    const db = new DatabaseSync(file, { readOnly, timeout: 0, enableForeignKeyConstraints: true });
+    const db = new DatabaseSync(sqlitePath(file), {
+      readOnly,
+      timeout: 0,
+      enableForeignKeyConstraints: true,
+    });
     try {
       const after = lstatSync(file);
       if (

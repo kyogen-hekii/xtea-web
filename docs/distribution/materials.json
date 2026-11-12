@@ -7714,6 +7714,11 @@
       "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],
       "change": "Project TypeScript reference-read adapter selects the target table's main or read-only project snapshot connection. No verbatim Java."
     },
+    "packages/storage/src/sqlite-path.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored shared SQLite filesystem-path adapter for host and embedded child opens, online backups and migration snapshots. Windows extended-path handling only; no verbatim Java or new dependency. Conservative origin mapping, not distribution approval."
+    },
     "packages/storage/src/sqlite-helper.ts": {
       "classification": "ported",
       "originals": ["XeadDriver/LICENSE"],

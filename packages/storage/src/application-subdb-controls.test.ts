@@ -14,10 +14,10 @@ import { userVariantChoices } from './application-field-options';
 import { systemVariant } from './application-system-variants';
 import { subDbPath } from './subdb';
 
-test('merged routing applies exact VARCHAR and padded CHAR control keys to actual read-only snapshots', () => {
+function controlKeySnapshots(pathPadding = '') {
   mkdirSync(resolve('.scratch'), { recursive: true });
   for (const type of ['VARCHAR', 'CHAR'] as const) {
-    const root = mkdtempSync(join(resolve('.scratch'), 's12-i04-controls-'));
+    const root = mkdtempSync(join(resolve('.scratch'), 's12-i04-controls-' + pathPadding));
     try {
       const model = sessionRatesFixture('MergedControls' + type);
       for (const [table, field] of [
@@ -185,6 +185,23 @@ test('merged routing applies exact VARCHAR and padded CHAR control keys to actua
       rmSync(root, { recursive: true, force: true });
     }
   }
+}
+
+test('merged routing applies exact VARCHAR and padded CHAR control keys to actual read-only snapshots', () => {
+  controlKeySnapshots();
+});
+
+test('control snapshot routing also provisions independent journals under deeper Windows paths', () => {
+  // The integration checkout exposed this with only eight extra characters.
+  // Keep the initializer's own rollback-journal path beyond MAX_PATH even in
+  // shorter checkouts, while the main DB still fits. Unix paths work unchanged.
+  const suffix =
+    join('s12-i04-controls-XXXXXX', 'projects', '0'.repeat(36), 'data.sqlite3') +
+    '.numbers.initializing-' +
+    '0'.repeat(36) +
+    '-journal';
+  const length = join(resolve('.scratch'), suffix).length;
+  controlKeySnapshots('p'.repeat(Math.max(8, 262 - length)));
 });
 
 test('real-applied read-only control tables supply calendar, tax/rates and variants; remote writes fail before effects', () => {

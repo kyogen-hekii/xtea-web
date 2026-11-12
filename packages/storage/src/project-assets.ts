@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import {
   ASSET_MAX_BYTES,
   ASSET_TOTAL_BYTES,
@@ -148,7 +149,7 @@ export function readAssets(db: DatabaseSync) {
  * still use openDatabase and its fail-closed recovery checks. The execution owner
  * initializes asset schema before starting its transaction. */
 export function readCommittedAssetSnapshot(path: string) {
-  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  const db = new DatabaseSync(sqlitePath(path), { readOnly: true, timeout: 5000 });
   try {
     db.exec('BEGIN');
     return readAssets(db);

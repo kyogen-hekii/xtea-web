@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import { spawnSync } from 'node:child_process';
 import {
   lstatSync,
@@ -138,7 +139,7 @@ function canonicalPolicy(input: HostPolicy): HostPolicy {
 export class HostAccessPolicy {
   private readonly file: string;
   constructor(root: string) {
-    this.file = join(root, '.xtea-host-access.sqlite3');
+    this.file = sqlitePath(join(root, '.xtea-host-access.sqlite3'));
   }
   private withDb<T>(work: (db: DatabaseSync) => T): T {
     const root = lstatSync(dirname(this.file));
@@ -163,7 +164,7 @@ export class HostAccessPolicy {
       (process.platform !== 'win32' && (before.mode & 0o077) !== 0)
     )
       deny('policy database is linked or has unsafe permissions.');
-    const db = new DatabaseSync(this.file, { timeout: 5000 });
+    const db = new DatabaseSync(sqlitePath(this.file), { timeout: 5000 });
     try {
       const after = lstatSync(this.file);
       if (

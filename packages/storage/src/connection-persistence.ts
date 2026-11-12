@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { realpathSync, statSync } from 'node:fs';
 import { resolve, toNamespacedPath } from 'node:path';
+import { sqlitePath } from './sqlite-path';
 
 /** Host-only evidence of durable effects outside the caller's commit. Scopes
  * own no handles. The file lookup holds weak scopes, so helper/backup opens can
@@ -22,7 +23,7 @@ const finalized = new FinalizationRegistry<{
 });
 function fileIdentity(path: string): FileIdentity | undefined {
   try {
-    const absolute = resolve(path);
+    const absolute = sqlitePath(resolve(path));
     const file = realpathSync.native(absolute);
     const stat = statSync(absolute, { bigint: true });
     if (!stat.isFile()) return undefined;

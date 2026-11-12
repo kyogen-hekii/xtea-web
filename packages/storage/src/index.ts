@@ -32,7 +32,8 @@ import {
   renameSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, toNamespacedPath } from 'node:path';
+import { dirname, join } from 'node:path';
+import { sqlitePath } from './sqlite-path';
 import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -171,6 +172,7 @@ import {
 } from './project-assets';
 
 export { backupDatabase } from './sqlite';
+export { sqlitePath, SQLitePathError } from './sqlite-path';
 
 export { StorageError } from './errors';
 
@@ -249,10 +251,10 @@ export class ProjectStore {
   }
   /** Read-only state for the Web; source paths and credentials never leave the host. */
   subDbs(id: string) {
-    const file = join(this.directory(id), 'data.sqlite3');
+    const file = sqlitePath(join(this.directory(id), 'data.sqlite3'));
     this.get(id);
     if (!existsSync(file)) throw new StorageError('プロジェクトのDBがありません。', 422);
-    const db = new DatabaseSync(toNamespacedPath(file), { readOnly: true, timeout: 5000 });
+    const db = new DatabaseSync(sqlitePath(file), { readOnly: true, timeout: 5000 });
     try {
       db.exec('BEGIN');
       const state = this.subDbApplication(id, db);
@@ -297,9 +299,9 @@ export class ProjectStore {
   /** Resolve bind and unbind against the same consistent draft, not bound-row count. */
   private subDbTarget(id: string, subId: string, document?: string) {
     this.get(id);
-    const file = join(this.directory(id), 'data.sqlite3');
+    const file = sqlitePath(join(this.directory(id), 'data.sqlite3'));
     if (!existsSync(file)) throw new StorageError('プロジェクトのDBがありません。', 422);
-    const db = new DatabaseSync(toNamespacedPath(file), { readOnly: true, timeout: 5000 });
+    const db = new DatabaseSync(sqlitePath(file), { readOnly: true, timeout: 5000 });
     try {
       db.exec('BEGIN');
       const state = this.subDbApplication(id, db);
@@ -459,7 +461,7 @@ export class ProjectStore {
   authorizationDefinition(id: string) {
     this.assertAcceptingWork();
     this.get(id);
-    const db = new DatabaseSync(toNamespacedPath(join(this.directory(id), 'data.sqlite3')), {
+    const db = new DatabaseSync(sqlitePath(join(this.directory(id), 'data.sqlite3')), {
       readOnly: true,
       timeout: 0,
     });
@@ -476,7 +478,7 @@ export class ProjectStore {
   authorizationPreparation(id: string, user: string, menuGrant: unknown) {
     this.assertAcceptingWork();
     this.get(id);
-    const db = new DatabaseSync(toNamespacedPath(join(this.directory(id), 'data.sqlite3')), {
+    const db = new DatabaseSync(sqlitePath(join(this.directory(id), 'data.sqlite3')), {
       readOnly: true,
       timeout: 0,
     });
@@ -760,6 +762,7 @@ export class ProjectStore {
     private readonly timerLeaseMs: number = 300000,
     private readonly timerLimits: TimerExecutionLimits = {},
   ) {
+    sqlitePath(root); // Validate configured roots before creating any files/directories.
     if (!Number.isSafeInteger(timerLeaseMs) || timerLeaseMs <= 0)
       throw new RangeError('Timer lease must be a positive integer.');
     for (const [name, value, min, max] of [
@@ -1036,6 +1039,7 @@ export class ProjectStore {
   }
 
   private publish(project: Project, writeExtras?: (directory: string) => void): Project {
+    sqlitePath(this.root); // Recheck at creation/import, before staging or metadata I/O.
     // Publish the directory only after JSON and the SQLite transaction are complete.
     const staging = join(this.root, '.creating-' + project.id);
     mkdirSync(staging);
@@ -1123,7 +1127,7 @@ export class ProjectStore {
     if (this.runningProjects.has(id))
       throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
     const bundle = this.legacy(id);
-    const file = join(this.directory(id), 'data.sqlite3');
+    const file = sqlitePath(join(this.directory(id), 'data.sqlite3'));
     if (!existsSync(file)) throw new StorageError('データベースが見つかりません。', 500);
     const db = this.openProjectDatabase(id);
     try {
@@ -1246,7 +1250,7 @@ export class ProjectStore {
   ): T {
     this.assertAcceptingWork();
     this.get(id);
-    const db = new DatabaseSync(toNamespacedPath(join(this.directory(id), 'data.sqlite3')), {
+    const db = new DatabaseSync(sqlitePath(join(this.directory(id), 'data.sqlite3')), {
       readOnly: !writeLock,
       timeout: 0,
     });
@@ -1266,7 +1270,7 @@ export class ProjectStore {
     try {
       this.assertAcceptingWork();
       this.get(id);
-      const db = new DatabaseSync(join(this.directory(id), 'data.sqlite3'), {
+      const db = new DatabaseSync(sqlitePath(join(this.directory(id), 'data.sqlite3')), {
         readOnly: true,
         timeout: 0,
       });

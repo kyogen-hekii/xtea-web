@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import { ensureNumberingJournal, recoverNumbering } from './numbering-journal';
 import { StorageError } from './errors';
 
@@ -20,9 +21,11 @@ export async function migrateLegacyNumbering(
     resolve(source + '.numbers') === resolve(destination)
   )
     throw new StorageError('元のDBと異なる出力先を指定してください。', 422);
+  const sourceJournal = sqlitePath(source + '.numbers');
+  const targetJournal = sqlitePath(destination + '.numbers');
+  source = sqlitePath(source);
+  destination = sqlitePath(destination);
   if (!existsSync(source)) throw new StorageError('元のDBがありません。', 422);
-  const sourceJournal = source + '.numbers';
-  const targetJournal = destination + '.numbers';
   if (!existsSync(sourceJournal) && !options.acceptLostJournal)
     throw new StorageError(
       '元の採番記録がありません。再取得するか、喪失のリスクを明示的に承認してください。',
@@ -38,7 +41,7 @@ export async function migrateLegacyNumbering(
     closeSync(openSync(targetJournal, 'wx'));
     journalOwned = true;
     // Raw SQLite backup, not a filesystem copy: includes committed WAL pages.
-    db = new DatabaseSync(source, { readOnly: true, timeout: 5000 });
+    db = new DatabaseSync(sqlitePath(source), { readOnly: true, timeout: 5000 });
     const has = (name: string) =>
       !!db!.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
     if (!has('xtea_application') || !has('xtea_definition_versions'))
@@ -69,16 +72,16 @@ export async function migrateLegacyNumbering(
       checkpoints.some((row) => !Number.isSafeInteger(row.sequence) || Number(row.sequence) < 0)
     )
       throw new StorageError('旧採番チェックポイントを確認してください。', 409);
-    await backup(db, destination);
+    await backup(db, sqlitePath(destination));
     db.close();
     db = undefined;
     if (existsSync(sourceJournal)) {
-      log = new DatabaseSync(sourceJournal, { readOnly: true, timeout: 5000 });
-      await backup(log, targetJournal);
+      log = new DatabaseSync(sqlitePath(sourceJournal), { readOnly: true, timeout: 5000 });
+      await backup(log, sqlitePath(targetJournal));
       log.close();
       log = undefined;
     }
-    const output = new DatabaseSync(destination, { timeout: 5000 });
+    const output = new DatabaseSync(sqlitePath(destination), { timeout: 5000 });
     try {
       // An explicitly accepted lost journal starts a new lineage. Previous reservations
       // cannot be recovered; retaining the original DB is essential for investigation.
@@ -98,7 +101,7 @@ export async function migrateLegacyNumbering(
           throw error;
         }
       } else {
-        const journal = new DatabaseSync(targetJournal, { readOnly: true });
+        const journal = new DatabaseSync(sqlitePath(targetJournal), { readOnly: true });
         let id: string;
         try {
           const rows = journal.prepare('SELECT id, version FROM identity').all();

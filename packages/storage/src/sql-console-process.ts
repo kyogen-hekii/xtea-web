@@ -3,6 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { sqlTokens } from '@xtea/model';
 import { consoleStatement, type ConsoleResult } from './sql-console-statement';
 import { StorageError } from './errors';
+import { sqlitePath, sqlitePathSource } from './sqlite-path';
 
 export const CONSOLE_SQL_BUDGET_MS = 5000;
 /** A success reply proves COMMIT; without it, commit admission is only a possibility. */
@@ -37,6 +38,7 @@ function consoleChildProgram(
   load: NodeRequire,
   run: typeof consoleStatement,
   tokenize: typeof sqlTokens,
+  pathForSQLite: typeof sqlitePath,
 ) {
   const { DatabaseSync } = load('node:sqlite') as typeof import('node:sqlite');
   const { Worker } = load('node:worker_threads') as typeof import('node:worker_threads');
@@ -83,6 +85,7 @@ function consoleChildProgram(
     let reply: { result?: ConsoleResult | ConsoleModule[]; error?: string };
     try {
       const input = message.job as ConsoleJob & { budgetMs: number };
+      input.file = pathForSQLite(input.file);
       if (input.integrity) {
         if (!fs.lstatSync(input.file).isFile())
           throw new Error('副DBは通常ファイルではありません。');
@@ -102,7 +105,7 @@ function consoleChildProgram(
         if (size !== input.integrity.size || hash.digest('hex') !== input.integrity.sha256)
           throw new Error('副DBのサイズまたはハッシュが一致しません。');
       }
-      db = new DatabaseSync(input.file, {
+      db = new DatabaseSync(pathForSQLite(input.file), {
         readOnly: input.remote,
         timeout: 1000,
         enableForeignKeyConstraints: true,
@@ -180,7 +183,7 @@ export function runConsoleProcess(
   const budgetMs = options.budgetMs ?? CONSOLE_SQL_BUDGET_MS;
   if (!Number.isInteger(budgetMs) || budgetMs < 50 || budgetMs > CONSOLE_SQL_BUDGET_MS)
     throw new Error('Invalid console execution budget.');
-  const source = `const __name=(fn,name)=>Object.defineProperty(fn,'name',{value:name,configurable:true}); (${consoleChildProgram.toString()})(require,${consoleStatement.toString()},${sqlTokens.toString()});`;
+  const source = `const __name=(fn,name)=>Object.defineProperty(fn,'name',{value:name,configurable:true}); ${sqlitePathSource()} (${consoleChildProgram.toString()})(require,${consoleStatement.toString()},${sqlTokens.toString()},sqlitePath);`;
   // This fixed program needs only OS temporary/system paths and locale. In
   // particular, never pass service secrets or Node startup/preload options.
   const env: NodeJS.ProcessEnv = {};

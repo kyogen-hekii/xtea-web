@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import {
   assetPath,
   ASSET_MAX_BYTES,
@@ -55,7 +56,7 @@ export function withWorkspace<T>(main: DatabaseSync | string, work: (db: Databas
   if (ephemeral && typeof main !== 'string') {
     db = memory.get(main) ?? new DatabaseSync(':memory:');
     memory.set(main, db);
-  } else db = new DatabaseSync(location + '.workspace', { timeout: 5000 });
+  } else db = new DatabaseSync(sqlitePath(location + '.workspace'), { timeout: 5000 });
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='workspace_state'").get()) {
       if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").get())

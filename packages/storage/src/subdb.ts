@@ -14,7 +14,8 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs';
-import { dirname, join, toNamespacedPath } from 'node:path';
+import { dirname, join } from 'node:path';
+import { sqlitePath } from './sqlite-path';
 import {
   applicationSchema,
   editorSystemOf,
@@ -84,6 +85,7 @@ export const subDbTableBindingName = (document: string, table: string) =>
   'xtea_remote_v1_' + digest(Buffer.from(JSON.stringify([document, table])));
 
 function fileDigest(path: string) {
+  path = sqlitePath(path);
   const fd = openSync(path, 'r');
   const hash = createHash('sha256');
   const buffer = Buffer.allocUnsafe(1024 * 1024);
@@ -102,8 +104,8 @@ function fileDigest(path: string) {
 
 /** Validate without reading an entire potentially large snapshot into memory. */
 export function checkSubDbFile(directory: string, binding: SubDbBinding): string {
-  const folder = join(directory, 'subdb');
-  const path = join(folder, binding.sha256 + '.sqlite3');
+  const path = sqlitePath(join(directory, 'subdb', binding.sha256 + '.sqlite3'));
+  const folder = dirname(path);
   if (!existsSync(folder) || !lstatSync(folder).isDirectory() || !existsSync(path))
     return fail(binding.id + ': ファイルがありません。');
   if (!lstatSync(path).isFile()) return fail(binding.id + ': 通常ファイルではありません。');
@@ -124,7 +126,7 @@ export function subDbBytes(directory: string, binding: SubDbBinding): Buffer {
 export function validateSubDbSQLite(path: string) {
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(toNamespacedPath(path), { readOnly: true, timeout: 5000 });
+    db = new DatabaseSync(sqlitePath(path), { readOnly: true, timeout: 5000 });
     if (
       db
         .prepare('PRAGMA quick_check')
@@ -200,16 +202,21 @@ export function bindSubDb(
   expectedRevision: number,
 ): SubDbBinding {
   if (!validDocument(document) || !validId(id)) return fail('IDが不正です: ' + id);
+  source = sqlitePath(source);
+  const mainFile = sqlitePath(join(directory, 'data.sqlite3'));
+  directory = dirname(mainFile);
+  sqlitePath(join(directory, '.subdb-XXXXXX', 'snapshot.sqlite3'));
+  sqlitePath(join(directory, 'subdb', '0'.repeat(64) + '.sqlite3'));
   if (!source || !existsSync(source) || !lstatSync(source).isFile() || lstatSync(source).size < 100)
     return fail('読取元のSQLiteファイルがありません。');
-  if (!existsSync(join(directory, 'data.sqlite3'))) return fail('プロジェクトのDBがありません。');
+  if (!existsSync(mainFile)) return fail('プロジェクトのDBがありません。');
   sweepRetainedSQLitePending(directory);
   const pending = mkdtempSync(join(directory, '.subdb-'));
-  const snapshot = join(pending, 'snapshot.sqlite3');
+  const snapshot = sqlitePath(join(pending, 'snapshot.sqlite3'));
   let cleanupPending = true;
   try {
     try {
-      copySQLiteSnapshotSync(toNamespacedPath(source), toNamespacedPath(snapshot));
+      copySQLiteSnapshotSync(source, snapshot);
       validateSubDbSQLite(snapshot);
     } catch (error) {
       if (error instanceof SQLiteHelperExitUnconfirmed) {
@@ -227,7 +234,7 @@ export function bindSubDb(
     }
     const binding = { document, id, sha256, size };
     if (!binding.size) return fail('空のSQLiteファイルです。');
-    const db = new DatabaseSync(toNamespacedPath(join(directory, 'data.sqlite3')), {
+    const db = new DatabaseSync(sqlitePath(join(directory, 'data.sqlite3')), {
       timeout: 5000,
     });
     let destination = '',
@@ -241,7 +248,7 @@ export function bindSubDb(
       const folder = join(directory, 'subdb');
       if (!existsSync(folder)) mkdirSync(folder, { mode: 0o700 });
       if (!lstatSync(folder).isDirectory()) return fail('保存フォルダが不正です。');
-      destination = join(folder, binding.sha256 + '.sqlite3');
+      destination = sqlitePath(join(folder, binding.sha256 + '.sqlite3'));
       if (existsSync(destination)) checkSubDbFile(directory, binding);
       else {
         renameSync(snapshot, destination);
@@ -274,8 +281,9 @@ export function unbindSubDb(
   expectedRevision: number,
 ): boolean {
   if (!validId(id) || !validDocument(document)) return fail('IDが不正です: ' + id);
-  if (!existsSync(join(directory, 'data.sqlite3'))) return fail('プロジェクトのDBがありません。');
-  const db = new DatabaseSync(toNamespacedPath(join(directory, 'data.sqlite3')), { timeout: 5000 });
+  const mainFile = sqlitePath(join(directory, 'data.sqlite3'));
+  if (!existsSync(mainFile)) return fail('プロジェクトのDBがありません。');
+  const db = new DatabaseSync(sqlitePath(mainFile), { timeout: 5000 });
   try {
     db.exec('BEGIN IMMEDIATE');
     assertDraftRevision(db, expectedRevision);
@@ -303,7 +311,7 @@ export function subDbSchema(document: string, id: string) {
 export function attachSubDb(db: DatabaseSync, directory: string, document: string, id: string) {
   const binding = subDbBindings(db).find((item) => item.document === document && item.id === id);
   if (!binding) return fail(id + ': SQLiteファイルが割り当てられていません。');
-  checkSubDbFile(directory, binding);
+  const path = checkSubDbFile(directory, binding);
   const schema = subDbSchema(document, id);
   if (
     db
@@ -312,14 +320,13 @@ export function attachSubDb(db: DatabaseSync, directory: string, document: strin
       .some((row) => row.name === schema)
   )
     return fail(id + ': 既に接続されています。');
-  const path = join(directory, 'subdb', binding.sha256 + '.sqlite3');
   // SQLite's Windows VFS needs the extended path for long project/restore names.
   // pathToFileURL strips that prefix, so percent-encode the namespaced path instead.
   // A published backup is standalone: immutable prevents unverified WAL/SHM
   // sidecars from changing the contents after the main file hash is checked.
   const uri =
     (process.platform === 'win32'
-      ? 'file:' + encodeURIComponent(toNamespacedPath(path))
+      ? 'file:' + encodeURIComponent(sqlitePath(path))
       : pathToFileURL(path).href) + '?mode=ro&immutable=1';
   attachVerifiedReadOnlyDatabase(db, uri, schema);
   const owned = attached.get(db) ?? new Map<string, Attached>();

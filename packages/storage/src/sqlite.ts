@@ -1,4 +1,5 @@
 import { DatabaseSync, backup } from 'node:sqlite';
+import { sqlitePath, sqlitePathSource } from './sqlite-path';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname, join } from 'node:path';
 import {
@@ -31,7 +32,12 @@ export function openDatabase(
   readOnly = false,
   initialize?: (db: DatabaseSync) => void,
 ): DatabaseSync {
-  const db = new DatabaseSync(path, { readOnly, timeout: 5000, enableForeignKeyConstraints: true });
+  path = sqlitePath(path);
+  const db = new DatabaseSync(sqlitePath(path), {
+    readOnly,
+    timeout: 5000,
+    enableForeignKeyConstraints: true,
+  });
   try {
     bindSqlNativeFunctions(db);
     bindKnownPersistentDataScopes(db, path);
@@ -167,6 +173,10 @@ export function transaction<T>(
  * synchronous owner retain that lock. Unlike VACUUM INTO this preserves schema
  * counters and rowids, so unchanged restore/export round trips remain identical. */
 export function copySQLiteSnapshotSync(from: string, to: string) {
+  // Resolve Windows relative paths in the owner, not in a reused child's older
+  // working directory. Children still normalize at their own native boundary.
+  from = sqlitePath(process.platform === 'win32' ? resolve(from) : from);
+  to = sqlitePath(process.platform === 'win32' ? resolve(to) : to);
   const persistent = callSQLiteHelper('backup', { from, to });
   if (persistent.kind === 'reply') {
     let result: { ok?: boolean; error?: string };
@@ -193,8 +203,11 @@ export function copySQLiteSnapshotSync(from: string, to: string) {
       '--input-type=module',
       '--eval',
       `import { DatabaseSync, backup } from 'node:sqlite';
-     const reader = new DatabaseSync(process.argv[1], { readOnly: true, timeout: 5000 });
-     try { await backup(reader, process.argv[2]); } finally { reader.close(); }`,
+     import { createRequire } from 'node:module';
+     const require = createRequire(import.meta.url);
+     ${sqlitePathSource()}
+     const reader = new DatabaseSync(sqlitePath(process.argv[1]), { readOnly: true, timeout: 5000 });
+     try { await backup(reader, sqlitePath(process.argv[2])); } finally { reader.close(); }`,
       '--',
       from,
       to,
@@ -216,17 +229,22 @@ export function backupCheckpointSync(
   const source = writer.location();
   if (!source || !writer.isTransaction)
     throw new Error('Checkpoint requires a saved DB and its writer transaction.');
+  destination = sqlitePath(destination);
+  const journalSource = sqlitePath(source + '.numbers');
+  const parent = dirname(dirname(destination));
+  // Refuse ambiguous generated SQLite names before creating a private artifact.
+  sqlitePath(join(parent, '.pending-checkpoint-XXXXXX', 'data.sqlite3.numbers'));
   if (existsSync(destination)) throw new Error('Checkpoint destination already exists.');
   mkdirSync(dirname(destination), { recursive: true });
-  const parent = dirname(dirname(destination));
   sweepRetainedSQLitePending(parent);
   const pending = mkdtempSync(join(parent, '.pending-checkpoint-'));
-  const main = join(pending, 'data.sqlite3');
+  const main = sqlitePath(join(pending, 'data.sqlite3'));
+  const journalDestination = sqlitePath(join(pending, 'data.sqlite3.numbers'));
   let journal: DatabaseSync | undefined;
   let cleanupPending = true;
   try {
-    if (existsSync(source + '.numbers')) {
-      journal = new DatabaseSync(source + '.numbers', { timeout: 5000 });
+    if (existsSync(journalSource)) {
+      journal = new DatabaseSync(sqlitePath(journalSource), { timeout: 5000 });
       journal.exec('BEGIN IMMEDIATE');
     }
     const before = Number(writer.prepare('SELECT total_changes() AS n').get()!.n);
@@ -236,7 +254,7 @@ export function backupCheckpointSync(
         'Numbering recovery occurred during checkpoint; retry after recovery commits.',
       );
     copySQLiteSnapshotSync(source, main);
-    if (journal) copySQLiteSnapshotSync(source + '.numbers', main + '.numbers');
+    if (journal) copySQLiteSnapshotSync(journalSource, journalDestination);
     const checkpoint = openDatabase(main, true);
     try {
       validate(checkpoint);
@@ -255,7 +273,7 @@ export function backupCheckpointSync(
     // Flush every completed artifact before the directory becomes recoverable.
     for (const file of [
       main,
-      ...(journal ? [main + '.numbers'] : []),
+      ...(journal ? [journalDestination] : []),
       join(pending, 'checkpoint.json'),
     ]) {
       const fd = openSync(file, 'r+');
@@ -284,8 +302,10 @@ export function backupCheckpointSync(
 export async function backupDatabase(source: string, destination: string): Promise<void> {
   if (resolve(source) === resolve(destination))
     throw new Error('Backup destination must differ from source.');
-  const sidecar = source + '.numbers';
-  const destinationSidecar = destination + '.numbers';
+  const sidecar = sqlitePath(source + '.numbers');
+  const destinationSidecar = sqlitePath(destination + '.numbers');
+  source = sqlitePath(source);
+  destination = sqlitePath(destination);
   // Reservations hold the main DB's writer lock while committing to the independent
   // journal. Keep that lock across both online backups so the checkpoint and journal
   // cannot describe different instants. Do not back up uncommitted caller work.
@@ -307,15 +327,15 @@ export async function backupDatabase(source: string, destination: string): Promi
     // locking the source. Its replay is not visible to the backup reader yet.
     if (Number(writer.prepare('SELECT total_changes() AS n').get()!.n) !== before)
       throw new Error('Numbering recovery occurred during backup; retry after recovery commits.');
-    const reader = new DatabaseSync(source, { readOnly: true });
+    const reader = new DatabaseSync(sqlitePath(source), { readOnly: true });
     try {
-      await backup(reader, destination);
+      await backup(reader, sqlitePath(destination));
     } finally {
       reader.close();
     }
     if (existsSync(sidecar)) {
-      journal = new DatabaseSync(sidecar, { readOnly: true });
-      await backup(journal, destinationSidecar);
+      journal = new DatabaseSync(sqlitePath(sidecar), { readOnly: true });
+      await backup(journal, sqlitePath(destinationSidecar));
     } else {
       rmSync(destinationSidecar);
       ownsSidecar = false;

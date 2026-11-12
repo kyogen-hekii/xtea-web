@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, linkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { sqlitePath } from './sqlite-path';
 import { isDeepStrictEqual } from 'node:util';
 import { modelTableSchema, primaryKey, unpadChar, type ModelTable } from '@xtea/model';
 import { wire } from './application-record-values';
@@ -33,7 +34,7 @@ const location = (db: DatabaseSync) => {
   if (!path) throw new StorageError('採番には保存先のあるSQLiteが必要です。', 422);
   return path;
 };
-export const numberingJournalPath = (db: DatabaseSync) => location(db) + '.numbers';
+export const numberingJournalPath = (db: DatabaseSync) => sqlitePath(location(db) + '.numbers');
 /** Provision the journal before publishing a numbered application definition. */
 export function ensureNumberingJournal(db: DatabaseSync): string {
   // Serialize provisioners in the same main-before-journal lock order as reservations.
@@ -67,10 +68,14 @@ function initializeJournal(path: string) {
   // A main-DB writer lock excludes other provisioners, but not recovery readers.
   // Even transactional DDL at the final path would expose an empty pre-commit
   // snapshot. Publish only a closed, FULL-synchronously committed SQLite file.
-  const temporary = path + '.initializing-' + randomUUID();
+  path = sqlitePath(path);
+  const temporary = sqlitePath(path + '.initializing-' + randomUUID());
   let log: DatabaseSync | undefined;
   try {
-    log = new DatabaseSync(temporary, { timeout: 5000 });
+    // The main DB can fit MAX_PATH while this UUID-suffixed file plus
+    // SQLite's own -journal suffix does not. Normalize at every SQLite open,
+    // as for managed sub-DB snapshots; Unix paths are unchanged.
+    log = new DatabaseSync(sqlitePath(temporary), { timeout: 5000 });
     log.exec(`PRAGMA synchronous=FULL;
       BEGIN IMMEDIATE;
       CREATE TABLE identity (id TEXT PRIMARY KEY, version INTEGER NOT NULL);
@@ -94,8 +99,9 @@ function initializeJournal(path: string) {
 }
 
 function journal(path: string, readOnly: boolean) {
+  path = sqlitePath(path);
   if (!readOnly && !existsSync(path)) initializeJournal(path);
-  const log = new DatabaseSync(path, { readOnly, timeout: 5000 });
+  const log = new DatabaseSync(sqlitePath(path), { readOnly, timeout: 5000 });
   try {
     if (!readOnly) log.exec('PRAGMA synchronous=FULL');
     // Existing incomplete journals are corruption, not an invitation to assign
@@ -570,7 +576,7 @@ function recoverNumberingSnapshot(db: DatabaseSync, readOnly: boolean, allowRepl
   const checkpoints = hasCheckpoint
     ? db.prepare('SELECT journal, sequence FROM ' + checkpointTable).all()
     : [];
-  if (!existsSync(database + '.numbers')) {
+  if (!existsSync(sqlitePath(database + '.numbers'))) {
     if (
       identities.length ||
       checkpoints.some((row) => Number(row.sequence) > 0) ||
@@ -802,7 +808,10 @@ export function reserveIndependentRecord(
     };
     const { log, id } = journal(numberingJournalPath(db), false);
     try {
-      const committed = new DatabaseSync(location(db), { readOnly: true, timeout: 5000 });
+      const committed = new DatabaseSync(sqlitePath(location(db)), {
+        readOnly: true,
+        timeout: 5000,
+      });
       let expected: RecordState;
       try {
         expected = readRecord(committed, target);
@@ -947,7 +956,10 @@ export function reserveNumber<T>(
     log = opened.log;
     // Uncommitted edits to a control row cannot become the base of an independent reservation.
     // Reconstruct the committed row plus this writer's durable, not-yet-committed reservations.
-    const committed = new DatabaseSync(location(db), { readOnly: true, timeout: 5000 });
+    const committed = new DatabaseSync(sqlitePath(location(db)), {
+      readOnly: true,
+      timeout: 5000,
+    });
     let expected: NumberState;
     try {
       expected = read(committed, target);

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import { StorageError } from './errors';
 
 /** Independent, compact start receipts: a lost VM must never turn a POST retry into a new run.
@@ -13,7 +14,7 @@ export function claimExecutionRequest(
   const key = createHash('sha256')
     .update(JSON.stringify([client, user ?? null, requestId]))
     .digest('hex');
-  const db = new DatabaseSync(path, { timeout: 5000 });
+  const db = new DatabaseSync(sqlitePath(path), { timeout: 5000 });
   try {
     db.exec(
       'PRAGMA max_page_count=16384; CREATE TABLE IF NOT EXISTS receipts (identity TEXT PRIMARY KEY) STRICT',

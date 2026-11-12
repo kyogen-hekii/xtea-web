@@ -1,5 +1,6 @@
 import type { Readable, Writable } from 'node:stream';
 import { recoverOwner, setupOwner } from './owner-credentials';
+import { sqlitePath } from '@xtea/storage';
 
 type Input = Readable & { isTTY?: boolean; setRawMode?: (raw: boolean) => unknown };
 export class OwnerCommandError extends Error {}
@@ -100,6 +101,7 @@ export async function runOwnerCommand(
   output: Writable = process.stderr,
 ): Promise<void> {
   if (args.length !== 1 || !['setup', 'recover'].includes(args[0]!)) throw usage();
+  sqlitePath(root); // A configuration refusal needs no password input or file I/O.
   const setup = args[0] === 'setup';
   const prompts = setup
     ? ['所有者ID: ', 'パスワード: ', 'パスワード（確認）: ']

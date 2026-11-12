@@ -18,6 +18,7 @@ import {
 import { join, toNamespacedPath } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { operatorReadSource } from './application-operator-child';
+import { sqlitePathSource } from './sqlite-path';
 
 // The child has a separate input/watchdog thread: unlike its main thread it can
 // observe EOF and kill the process even while synchronous SQLite is blocked.
@@ -44,6 +45,7 @@ function childSource() {
   // sqlite.ts also uses this transport. Resolve the read program lazily, after
   // its SQL dependencies and the storage modules have completed initialization.
   return `
+${sqlitePathSource()}
 ${operatorReadSource}
 const { Worker } = require('node:worker_threads');
 const guard = new Worker(${JSON.stringify(guardSource)}, {
@@ -75,7 +77,7 @@ guard.on('message', async message => {
       acknowledge();
       await new Promise(resolve => { continueBackup = resolve; });
       continueBackup = undefined;
-      const reader = new DatabaseSync(input.data.from, { readOnly: true, timeout: 5000 });
+      const reader = new DatabaseSync(sqlitePath(input.data.from), { readOnly: true, timeout: 5000 });
       try {
         // Check the source can be read before backup creates the destination.
         // This uses the same read-only connection and existing SQLite timeout.
@@ -84,11 +86,11 @@ guard.on('message', async message => {
         if (input.testSlowBackup) {
           let announced = false;
           const wait = new Int32Array(new SharedArrayBuffer(4));
-          await backup(reader, input.data.to, { rate: 1, progress: () => {
+          await backup(reader, sqlitePath(input.data.to), { rate: 1, progress: () => {
             if (!announced) { announced = true; process.stdout.write('B\\n'); }
             Atomics.wait(wait, 0, 0, 1000);
           } });
-        } else await backup(reader, input.data.to);
+        } else await backup(reader, sqlitePath(input.data.to));
       } finally { reader.close(); }
       result = { ok: true };
     } else throw new Error('Unknown SQLite helper request');

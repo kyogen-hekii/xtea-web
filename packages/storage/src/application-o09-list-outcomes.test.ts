@@ -146,6 +146,10 @@ test.each(['Web', 'imported'] as const)(
       await vi.waitFor(() =>
         expect(f.store.executionState(f.id, state.id, 'owner').status).toBe('failed'),
       );
+      const done = f.store.executionState(f.id, state.id, 'owner');
+      expect(done.error).toContain('O09 failed list closed'); // authored parent explicitly throws on99
+      expect(done.pending).toBeUndefined();
+      expect(done.logs.join('\n')).toContain('O09 injected second-row failure');
       expect(f.snapshot()).toEqual(before);
     } finally {
       await f.store.cancelExecution(f.id, state.id, 'owner');

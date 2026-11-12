@@ -524,6 +524,28 @@ test('O09 dedicated audit keeps all 75 IDs and four explicit outcomes separate f
   expect(before.ledgerAcceptanceComplete).toBe(false);
 });
 
+test.each(['S14', 'R05'])(
+  'O09 %s source fixes have dedicated Web-only outcomes, not stale difference reasons',
+  (id) => {
+    const audit = matrix.definitionAudits.find((entry) => entry.id === id)!;
+    expect(definitionAuditSummary(matrix.definitionAudits).finished).toContain(id);
+    for (const outcome of id === 'S14'
+      ? (['failure', 'cancel'] as const)
+      : (['failure'] as const)) {
+      expect(audit.outcomes[outcome]).toMatchObject({ state: 'exercised', side: 'web-only' });
+      const result = audit.outcomes[outcome];
+      if (typeof result === 'string' || result.state !== 'exercised') throw Error('fixture');
+      expect(result.selectors).toEqual([
+        outcome === 'cancel' ? 'core-cancel' : id === 'S14' ? 'core-failure' : 'list-read-failure',
+      ]);
+      expect(result.reason).not.toMatch(
+        /Pending fix worker|baseline Web failure restores|leaves the child waiting/,
+      );
+    }
+    expect(audit.scope).not.toMatch(/requires disposition|mismatch.*remains open/);
+  },
+);
+
 test('O09 dedicated selectors reject comments, empty evidence, skipped, refusal-only and owner discovery tests', () => {
   const directory = mkdtempSync(join(tmpdir(), 'o09-selectors-'));
   const file = 'packages/storage/src/exercise.test.ts';

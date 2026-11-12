@@ -26,6 +26,7 @@ import {
 } from '@xtea/model';
 import { existsSync } from 'node:fs';
 import { DatabaseSync as SQLite } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import {
   bindSqlNativeFunctions,
   sqlNativeNumberCast,
@@ -151,8 +152,9 @@ export function applicationPlanToken(db: DatabaseSync, revision: number, documen
     });
   let journal: unknown = null;
   const path = db.location();
-  if (path && existsSync(path + '.numbers')) {
-    const log = new SQLite(path + '.numbers', { readOnly: true });
+  const journalPath = path ? sqlitePath(path + '.numbers') : undefined;
+  if (journalPath && existsSync(journalPath)) {
+    const log = new SQLite(sqlitePath(journalPath), { readOnly: true });
     try {
       journal = [
         log.prepare('SELECT * FROM identity').all(),

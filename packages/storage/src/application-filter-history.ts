@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import { existsSync } from 'node:fs';
 import {
   fieldOptionDefinition,
@@ -67,12 +68,12 @@ function withHistory<T>(
       .find((row) => row.name === 'main')?.file ?? '',
   );
   if (!file) throw new StorageError('検索履歴には永続プロジェクトが必要です。', 422);
-  const path = file + '.filters';
+  const path = sqlitePath(file + '.filters');
   if (read) {
     // Opening an absent file would make metadata preparation a write operation.
     if (!existsSync(path)) return undefined;
   }
-  const history = new DatabaseSync(path, { readOnly: read, timeout: 5000 });
+  const history = new DatabaseSync(sqlitePath(path), { readOnly: read, timeout: 5000 });
   // Additive storage evolution: never reassign old runtime preferences to owners.
   const table = owner ? 'owner_filter_values' : 'filter_values';
   try {

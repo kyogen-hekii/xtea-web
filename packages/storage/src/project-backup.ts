@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { sqlitePath } from './sqlite-path';
 import {
   closeSync,
   existsSync,
@@ -14,7 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   applicationSchema,
   definitionSchema,
@@ -103,7 +104,7 @@ function validateMetadata(directory: string) {
   return project;
 }
 function validateSQLite(file: string) {
-  const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
+  const db = new DatabaseSync(sqlitePath(file), { readOnly: true, timeout: 5000 });
   try {
     if (
       db
@@ -143,7 +144,7 @@ function inventory(db: DatabaseSync) {
 }
 function flush(directory: string, paths: string[]) {
   for (const path of paths) {
-    const fd = openSync(join(directory, path), 'r+');
+    const fd = openSync(sqlitePath(join(directory, path)), 'r+');
     try {
       fsyncSync(fd);
     } finally {
@@ -158,8 +159,14 @@ export function captureProjectBackup(
   writer: DatabaseSync,
   initial: ApplicationDefinition,
 ): ProjectBackup {
+  directory = dirname(sqlitePath(join(directory, 'data.sqlite3')));
+  sqlitePath(join(directory, '.pending-checkpoint-XXXXXX', 'data.sqlite3.numbers'));
+  const exportProbe = sqlitePath(join(directory, '.backup-export-XXXXXX', 'workspace.sqlite3'));
   sweepRetainedSQLitePending(directory);
-  const temporary = mkdtempSync(join(directory, '.backup-export-'));
+  // mkdtemp/CreateDirectory has a tighter ordinary-path limit than file opens.
+  // Use the parent of the validated eventual SQLite filename, including its
+  // extension only when that complete target actually requires it.
+  const temporary = mkdtempSync(join(dirname(dirname(exportProbe)), '.backup-export-'));
   let cleanupTemporary = true;
   try {
     const checkpoint = join(temporary, 'checkpoint');
@@ -179,9 +186,10 @@ export function captureProjectBackup(
           : Buffer.from(JSON.stringify(initial)),
       ),
     );
-    for (const path of ['data.sqlite3', 'data.sqlite3.numbers'])
-      if (existsSync(join(checkpoint, path)))
-        files.push(entry(path, readFileSync(join(checkpoint, path))));
+    for (const path of ['data.sqlite3', 'data.sqlite3.numbers']) {
+      const file = sqlitePath(join(checkpoint, path));
+      if (existsSync(file)) files.push(entry(path, readFileSync(file)));
+    }
     const included = new Set<string>();
     for (const binding of subDbBindings(writer)) {
       const path = subDbPath(binding);
@@ -191,15 +199,16 @@ export function captureProjectBackup(
         included.add(path);
       }
     }
-    if (existsSync(join(directory, 'data.sqlite3.workspace'))) {
-      const workspace = new DatabaseSync(join(directory, 'data.sqlite3.workspace'), {
+    const workspaceFile = sqlitePath(join(directory, 'data.sqlite3.workspace'));
+    if (existsSync(workspaceFile)) {
+      const workspace = new DatabaseSync(sqlitePath(workspaceFile), {
         timeout: 5000,
       });
       try {
         workspace.exec('BEGIN IMMEDIATE');
         validateWorkspaceDatabase(workspace);
-        const snapshot = join(temporary, 'workspace.sqlite3');
-        copySQLiteSnapshotSync(join(directory, 'data.sqlite3.workspace'), snapshot);
+        const snapshot = sqlitePath(join(temporary, 'workspace.sqlite3'));
+        copySQLiteSnapshotSync(workspaceFile, snapshot);
         files.push(entry('data.sqlite3.workspace', readFileSync(snapshot)));
       } finally {
         if (workspace.isTransaction) workspace.exec('ROLLBACK');
@@ -245,6 +254,7 @@ export class ProjectRestores {
     private readonly initialize: (parent: string, id: string) => void,
     private readonly now = () => Date.now(),
   ) {
+    sqlitePath(root); // Refuse a bad configured root before even creating the preview parent.
     this.parent = join(root, '.project-restores');
     mkdirSync(this.parent, { recursive: true, mode: 0o700 });
     this.sweep();
@@ -260,6 +270,7 @@ export class ProjectRestores {
     }
   }
   preview(bytes: Buffer, owner?: string): BackupPreview {
+    sqlitePath(this.root);
     this.sweep();
     if (this.stages.size >= 4)
       throw new StorageError('復元プレビューを完了または取り消してください', 409);
@@ -288,12 +299,14 @@ export class ProjectRestores {
       id = randomUUID();
     const container = join(this.parent, token),
       directory = join(container, id);
+    // Validate every extracted pathname before any private stage is created.
+    for (const file of bundle.files) sqlitePath(join(directory, file.path));
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     try {
       for (const file of bundle.files) {
         if (file.path.startsWith('sources/') || file.path.startsWith('subdb/'))
           mkdirSync(join(directory, file.path.split('/')[0]!), { recursive: true, mode: 0o700 });
-        writeFileSync(join(directory, file.path), Buffer.from(file.base64, 'base64'), {
+        writeFileSync(sqlitePath(join(directory, file.path)), Buffer.from(file.base64, 'base64'), {
           flag: 'wx',
           mode: 0o600,
         });
@@ -316,7 +329,7 @@ export class ProjectRestores {
           workspace.close();
         }
       }
-      const file = join(directory, 'data.sqlite3');
+      const file = sqlitePath(join(directory, 'data.sqlite3'));
       const inspected = validateSQLite(file);
       const migrations: string[] = [];
       let revisions: number;
@@ -421,6 +434,7 @@ export class ProjectRestores {
     }
   }
   confirm(id: string, owner?: string) {
+    sqlitePath(this.root);
     this.sweep();
     const stage = this.stages.get(id);
     if (!stage || stage.owner !== owner)
