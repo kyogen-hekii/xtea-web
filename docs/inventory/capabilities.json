@@ -922,12 +922,15 @@
       "id": "E02",
       "area": "Editor",
       "title": "Modeler定義から実行定義へ変換",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P01",
       "acceptance": "機能型とPrimary/Header/Detail指定から実行構造を作る",
-      "remaining": "取込保持だけでなく意味変換・検査",
+      "remaining": "1111a（docs/review/reports/E02-b1caba34.md）: 設計モデル（Web作成・取込とも）の表を、原版Editorの取込規則（表・項目IDの付け方、ドメインの型・桁、PK/SK/XKと順序・向き、FAMILY/SUBTYPE/REFFERからの参照）で実行定義の下書きへ変換する。変更前に計画（追加・変更・削除・変換できない要素と理由）を示し、共通の検査で確かめ、取消では何も変えない。再変換は差分を示し、破壊的な変更は理由を示して拒否。設計の機能定義も任意で変換。「設計から実行定義へ」をModelerと画面・ルール設計から使える。原版Editor GUIとの比較、Mac環境は未検証。",
       "sources": ["driver/help/MainMenu.HTML"],
-      "implementationEvidence": ["apps/web/src/DefinitionEditor.tsx"],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx",
+        "docs/review/reports/E02-b1caba34.md"
+      ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": ["packages/storage/src/application.test.ts"],
@@ -4018,13 +4021,15 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
-      "remaining": "全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来はD12(c)で仕様差（ADR 0007、残件ではない）。native grammar-SQLのうちSQL側はS30が担当し、1106bで述語の共通変換・副問い合わせ・適用前検査、1106cで関数の橋・結合・集計・集合演算・REAL・暗黙変換を統合（docs/review/reports/S30-cdb524c0.md、S30-1ccd1610.md）。スクリプト側（S01）の1106cのチェックポイントはレビュー済みだが、大量BYTEA一覧のメモリ回帰のため未統合。残る関数・結合などのSQL側とスクリプト側（JavaImporterなど、S01）の実行時adapterは実装待ち（S03のnativeバイナリadapterは1105aで実装済み: docs/review/reports/S03-f402e79e.md）（E14の検査用parse-only文法は1104aで実装済み）。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownership（D7(a)）は実装済み（1104a）。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
+      "remaining": "1111a（docs/review/reports/O01-2aad5956.md）: M1のG08.1として、構造の異なる2つのアプリ（Web作成の3表・複合キー・関係をE02で変換したものと、取込の8表）を同じビルドで、モデル設計→画面定義→採番付き登録→検索→子→XF110→XF310→PDF→XLSX→バックアップ・復元までブラウザで通す。全機能汎用性の残件: native R21はM1後（X1）。U17の数値の型の由来はD12(c)で仕様差（ADR 0007、残件ではない）。native grammar-SQLのうちSQL側はS30が担当し、1106bで述語の共通変換・副問い合わせ・適用前検査、1106cで関数の橋・結合・集計・集合演算・REAL・暗黙変換を統合（docs/review/reports/S30-cdb524c0.md、S30-1ccd1610.md）。スクリプト側（S01）の1106cのチェックポイントはレビュー済みだが、大量BYTEA一覧のメモリ回帰のため未統合。残る関数・結合などのSQL側とスクリプト側（JavaImporterなど、S01）の実行時adapterは実装待ち（S03のnativeバイナリadapterは1105aで実装済み: docs/review/reports/S03-f402e79e.md）（E14の検査用parse-only文法は1104aで実装済み）。I04（1102a）とR02は実装済み。S12は実装済み（1103a）。外部DBはM1後（D2）。RangeKeyはD3(a)、S26のhost権限はD5(a)で実装済み（1102b）、S23の選択adapterとS27も実装済み（1103a）、O02のschema ownership（D7(a)）は実装済み（1104a）。原版での実行比較はM1後（X3）、Mac環境は未検証。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
         "docs/inventory/o01-evidence.json",
         "docs/o01-generic-execution.md",
-        "docs/review/reports/O01-1cb93e42.md"
+        "docs/review/reports/O01-1cb93e42.md",
+        "docs/review/reports/O01-2aad5956.md",
+        "tests/e2e/o01-model-journeys.spec.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4044,7 +4049,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "有効版を固定し差分検査後にDBへ適用する",
-      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否。D11(c)（2026-11-11決定、docs/milestones/m1-decisions.md）は1111aで統合（docs/review/reports/O02-ec0897e1.md）: 公開時はキーの形だけを確かめ、絞り込みは使うときにその利用者のセッション値で確かめる（XFUtility.java:777–838）。同じ統合で、TIMESTAMPの暦の中核、S30の橋渡しを通る標準関数群（SYSFUNの別名24、時刻の構文、FLOAT・REAL・LONG・LOBの型変換、TIMESTAMPADD/TIMESTAMPDIFFの全9区間、REAL→DECIMALの正確な変換）、バイナリの符号なし比較、BLOB・ビット型のCASE拒否、LONG VARCHAR連結の上限32,700を追加。1つの式に揮発性の呼出しが2つ以上ある形はD16(a)区分1として拒否する。ロケールに依存する形はD15(b)の統合まで理由を示して拒否。1105a: 再構築時、管理外のCHECK・生成列・部分索引の条件・索引式・ビュー・トリガー・DEFAULTは元の文面のまま保持し、それらが読む列の削除・改名・型変更は変更前に対象と理由を示して拒否する。所有するdefaultは、原版のDerby文法が出せる形（NULL、型付きリテラル、JDBC日時リテラル、CURRENT DATE/TIME/TIMESTAMP、引数の型を検査したDATE/TIME/TIMESTAMP）を共通文法で受け付ける。原版が出せない計算式・CASE・副問い合わせは拒否で正しい（docs/review/reports/O02-94cb9550.md）。1106a（docs/review/reports/O02-01632852.md）: 共通の日時adapterで、旧暦をまたぐ日付の通し日、24時を含む一日の終わり、原版JDBCの日付・時刻側の変換を保存する。定数式は原版Derbyと同じく、桁の決まった小数の割り算、ABS/SQRT/MOD、連結、暗黙の数値変換、束縛時に検査する正当なCAST（選ばれない分岐も含む）、CASE/NULLIF/COALESCE、NULLと範囲の順序を守るLENGTH/SUBSTR/LOCATE/TRIM、INSERT時に評価する時計を受け付ける。日時から文字へのCASTは同じ結果を出せるadapterがないため理由を示して拒否。接続の利用者・スキーマ・ロールのdefaultと、地域依存の日時文字列は、D15(b)（2026-11-11決定）によるプロジェクトのSQL互換contextの実装が残り（open）、設定されるまでは理由を示して拒否。1106b（docs/review/reports/O02-ddbc7cd0.md）: 原版がDEFAULTで受け付ける形をDerbyの文法・binderで確かめ、データ型の包み・取出し関数（日時から文字への形を除く）、JDBCのLENGTH/CURDATE/CURTIME、CONCAT、SYSFUNの8関数、原典どおりのEXP/LN/LOG（fdlibm、出典表示つき）、IN/BETWEEN/WHENの並び、CASEの結果型、BOOLEAN・CLOBのCAST、動的な正確数値・UTF-16 adapter、Derbyと同じNULLIF/COALESCEの型、演算ごとの桁の上限、DOUBLEの負のゼロ、空白を補う文字比較、LIKE/ESCAPEを実装。文字比較とLIKEはS30の述語と共通の部品（sql-native-functions.ts）。1111a（docs/review/reports/O02-b9540790.md）: 1106cのチェックポイント（TIMESTAMPの暦の中核、CHAR()の幅、REALの畳み込み、バイナリのNULLIFとCOALESCEの幅）を統合。値の使い回し・実行計画に依存する形は、NOT/De Morganの向きや問い合わせの全経路（35経路を監査）を通しても拒否する。D16(a)（2026-11-11決定、docs/adr/0008-engine-internals-and-rare-features.md）により、エンジン内部の動き・エラーの細部・ほとんど使われない機能は仕様差として拒否し、残件から外す。残る工学課題（open、次の作業でD16により区分けし直す）: 日時と文字の変換の形、残る数学・暦の関数と日時の加減算、より広いCAST、XML（共通の値の運び手とadapter）。Javaの関数・型は関数の目録・型・本体の資料がなく保留（blocked）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
+      "remaining": "1111a（docs/review/reports/O02-233ea38d.md）: D15(b)を統合。接続の利用者・スキーマ・ロールを所有者が確定する版付きのプロジェクト設定として、DEFAULTと述語（main・常駐・一回限り）で共有し、未設定やロール無効は理由を示して拒否。Java 8のen_US・ja_JPのLONG・UTC固定の地域設定で日時の文字列と大文字小文字の変換を行う。公開・バックアップ・復元でも保持。外部DBはM1後（D2）。外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否。D11(c)（2026-11-11決定、docs/milestones/m1-decisions.md）は1111aで統合（docs/review/reports/O02-ec0897e1.md）: 公開時はキーの形だけを確かめ、絞り込みは使うときにその利用者のセッション値で確かめる（XFUtility.java:777–838）。同じ統合で、TIMESTAMPの暦の中核、S30の橋渡しを通る標準関数群（SYSFUNの別名24、時刻の構文、FLOAT・REAL・LONG・LOBの型変換、TIMESTAMPADD/TIMESTAMPDIFFの全9区間、REAL→DECIMALの正確な変換）、バイナリの符号なし比較、BLOB・ビット型のCASE拒否、LONG VARCHAR連結の上限32,700を追加。1つの式に揮発性の呼出しが2つ以上ある形はD16(a)区分1として拒否する。ロケールに依存する形はD15(b)の統合まで理由を示して拒否。1105a: 再構築時、管理外のCHECK・生成列・部分索引の条件・索引式・ビュー・トリガー・DEFAULTは元の文面のまま保持し、それらが読む列の削除・改名・型変更は変更前に対象と理由を示して拒否する。所有するdefaultは、原版のDerby文法が出せる形（NULL、型付きリテラル、JDBC日時リテラル、CURRENT DATE/TIME/TIMESTAMP、引数の型を検査したDATE/TIME/TIMESTAMP）を共通文法で受け付ける。原版が出せない計算式・CASE・副問い合わせは拒否で正しい（docs/review/reports/O02-94cb9550.md）。1106a（docs/review/reports/O02-01632852.md）: 共通の日時adapterで、旧暦をまたぐ日付の通し日、24時を含む一日の終わり、原版JDBCの日付・時刻側の変換を保存する。定数式は原版Derbyと同じく、桁の決まった小数の割り算、ABS/SQRT/MOD、連結、暗黙の数値変換、束縛時に検査する正当なCAST（選ばれない分岐も含む）、CASE/NULLIF/COALESCE、NULLと範囲の順序を守るLENGTH/SUBSTR/LOCATE/TRIM、INSERT時に評価する時計を受け付ける。日時から文字へのCASTは同じ結果を出せるadapterがないため理由を示して拒否。接続の利用者・スキーマ・ロールのdefaultと、地域依存の日時文字列は、D15(b)（2026-11-11決定）によるプロジェクトのSQL互換contextの実装が残り（open）、設定されるまでは理由を示して拒否。1106b（docs/review/reports/O02-ddbc7cd0.md）: 原版がDEFAULTで受け付ける形をDerbyの文法・binderで確かめ、データ型の包み・取出し関数（日時から文字への形を除く）、JDBCのLENGTH/CURDATE/CURTIME、CONCAT、SYSFUNの8関数、原典どおりのEXP/LN/LOG（fdlibm、出典表示つき）、IN/BETWEEN/WHENの並び、CASEの結果型、BOOLEAN・CLOBのCAST、動的な正確数値・UTF-16 adapter、Derbyと同じNULLIF/COALESCEの型、演算ごとの桁の上限、DOUBLEの負のゼロ、空白を補う文字比較、LIKE/ESCAPEを実装。文字比較とLIKEはS30の述語と共通の部品（sql-native-functions.ts）。1111a（docs/review/reports/O02-b9540790.md）: 1106cのチェックポイント（TIMESTAMPの暦の中核、CHAR()の幅、REALの畳み込み、バイナリのNULLIFとCOALESCEの幅）を統合。値の使い回し・実行計画に依存する形は、NOT/De Morganの向きや問い合わせの全経路（35経路を監査）を通しても拒否する。D16(a)（2026-11-11決定、docs/adr/0008-engine-internals-and-rare-features.md）により、エンジン内部の動き・エラーの細部・ほとんど使われない機能は仕様差として拒否し、残件から外す。1111aでD16により区分けし直した: 日時と文字の変換、数学・暦の関数、日時の加減算、より広いCASTの標準の形は統合済み（docs/review/reports/O02-ec0897e1.md）、XMLはD16(a)区分3として理由を示して拒否。Javaの関数・型は関数の目録・型・本体の資料がなく保留（blocked）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
       "sources": ["driver/help/MainMenu.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4063,7 +4068,8 @@
         "packages/storage/src/sql-native-functions.ts",
         "docs/review/reports/O02-ddbc7cd0.md",
         "docs/review/reports/O02-b9540790.md",
-        "docs/review/reports/O02-ec0897e1.md"
+        "docs/review/reports/O02-ec0897e1.md",
+        "docs/review/reports/O02-233ea38d.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4274,7 +4280,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
-      "remaining": "1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
+      "remaining": "1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4290,7 +4296,8 @@
         "docs/tasks/O09.md",
         "docs/review/reports/O09-e031e043.md",
         "tools/o09-definition-audit.ts",
-        "docs/review/reports/O09-3e4eb96c.md"
+        "docs/review/reports/O09-3e4eb96c.md",
+        "docs/review/reports/O09-ed9e3c76.md"
       ],
       "verification": {
         "status": "partial-tests",

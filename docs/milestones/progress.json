@@ -822,13 +822,18 @@
           "evidence": [
             "docs/milestones/m1-criteria-audit.md",
             "docs/review/reports/ACC-e3e3aa81.md",
-            "packages/storage/src/application-batch-acceptance.test.ts"
+            "packages/storage/src/application-batch-acceptance.test.ts",
+            "docs/review/reports/O09-ed9e3c76.md",
+            "docs/inventory/driver-groups-1111a-reference.md",
+            "docs/inventory/driver-batch-1111a-reference.md"
           ],
           "commits": [
-            "e9300c96"
+            "e9300c96",
+            "2a33d3ef"
           ],
           "notes": [
-            "2026-11-12: NULL keys, exact high-precision decimals, zero/multiple groups and successor rollback are asserted end to end in e9300c96 (docs/review/reports/ACC-e3e3aa81.md); numeric NULL grouping follows the original capture O09-1111A-10, and >15-digit numeric keys are refused (O09-1111A-11, D16(a)). Open: the original grouping captures are registered with O09 (task/o09-1111a), not yet integrated."
+            "2026-11-12: NULL keys, exact high-precision decimals, zero/multiple groups and successor rollback are asserted end to end in e9300c96 (docs/review/reports/ACC-e3e3aa81.md); numeric NULL grouping follows the original capture O09-1111A-10, and >15-digit numeric keys are refused (O09-1111A-11, D16(a)). Open: the original grouping captures are registered with O09 (task/o09-1111a), not yet integrated.",
+            "2026-11-13: original XF110 grouping and batch captures (D17) are integrated with their comparisons (full gate 44639701dbd6 PASS). Open differences with expected-native alarms: O09-1111A-02 (caller continues after child 99; RTF) and O09-1111A-13 (batch CHECK commits the caller's pending insert; FIX-1112a)."
           ]
         },
         {
@@ -1194,14 +1199,17 @@
           "status": "in_progress",
           "evidence": [
             "docs/milestones/m1-criteria-audit.md",
-            "docs/review/reports/OUT-3183a13a.md"
+            "docs/review/reports/OUT-3183a13a.md",
+            "docs/review/reports/O09-ed9e3c76.md"
           ],
           "commits": [
-            "c13d0fed"
+            "c13d0fed",
+            "2a33d3ef"
           ],
           "notes": [
             "実ファイル検査基盤は統合済みだが原版との比較完了ではない。実装gateや独立レビューを原版比較へ換算しない。",
-            "2026-11-12: two differences found by running the original Driver (D17) are fixed in c13d0fed (docs/review/reports/OUT-3183a13a.md): PDF page count 7 vs 6 (pagination and image baselines, with captured boundary PDFs) and the numeric Excel cell for a large decimal. Remaining original PDF/XLSX comparison stays with O09."
+            "2026-11-12: two differences found by running the original Driver (D17) are fixed in c13d0fed (docs/review/reports/OUT-3183a13a.md): PDF page count 7 vs 6 (pagination and image baselines, with captured boundary PDFs) and the numeric Excel cell for a large decimal. Remaining original PDF/XLSX comparison stays with O09.",
+            "2026-11-13: original PDF font/style and XLSX captures are integrated (full gate 44639701dbd6 PASS). Open: O09-1111A-12 (a SQL NULL numeric cell is numeric 0.0 in the original, blank in the Web; FIX-1112a)."
           ]
         }
       ]
@@ -1297,10 +1305,18 @@
           "summary": "IDだけでなく構造も異なる2つのアプリを、同じビルドで新規作成/インポートする。",
           "status": "in_progress",
           "evidence": [
-            "docs/milestones/m1-criteria-audit.md"
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/O01-2aad5956.md",
+            "docs/review/reports/E02-b1caba34.md",
+            "tests/e2e/o01-model-journeys.spec.ts"
           ],
-          "commits": [],
-          "notes": []
+          "commits": [
+            "6448dcfb",
+            "145cc3ca"
+          ],
+          "notes": [
+            "2026-11-13: both G08.1 journeys pass on the integrated build (full gate 44639701dbd6 PASS): A, a Web-authored three-table model converted with E02, and B, the eight-table native model, each through model design → screens → numbered entry → search → child → XF110 → XF310 → PDF → XLSX → backup/restore. Stays in_progress until the remaining S30 and S01 runtime adapters named by the audit are integrated."
+          ]
         },
         {
           "id": "G08.2",
