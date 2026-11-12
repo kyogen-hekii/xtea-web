@@ -5,7 +5,7 @@
   "captureSha256": "56680cf044647893669e6d3b654441adc508744779869c4c788c38a8dfa95e3d",
   "inspector": {
     "path": "tests/fixtures/o09-output-inspection.ts",
-    "sha256": "8603f6d7057127c0f547dd7922a6d7a1b8168aa23d9ee27cd5993375ab9d9b74"
+    "sha256": "6352a57e2728a7042adc516e6bae3990a1ebf363d41b11f6a9e615049994c8bf"
   },
   "observations": {
     "binary": [
