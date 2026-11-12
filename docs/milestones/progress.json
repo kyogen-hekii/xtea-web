@@ -236,7 +236,7 @@
         {
           "id": "G00.4",
           "summary": "原本を変更せず、一時DB・専用定義で表示/返却値/全DB値/イベント/出力を採取する比較手順を用意する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
             "docs/milestones/m1-criteria-audit.md",
             "docs/tasks/O09.md",
@@ -266,7 +266,8 @@
             "5b06dce",
             "e93dd07",
             "53d37be",
-            "e839366"
+            "e839366",
+            "44396e28"
           ],
           "notes": [
             "2026-09-21 XF300行拡張: 行カラムを実XF300_DetailColumnの変換経路のみで構築し、数値型(DECIMAL/DOUBLE)とNULL数値の文字列化を原版2版で比較。",
@@ -276,7 +277,8 @@
             "配布版/固定ソースの実Evaluator項目で警告/エラー重複、解除、enabled/valueList無操作を比較し、画面項目との差を確認。画面全体のライフサイクル比較ではない。",
             "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
             "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。",
-            "2026-09-20 XF300仕上げ: 同じ原版比較器と一時DerbyへMap変更3ケースを追加。専用Web fixtureで複合キー・異なるIDの呼出を確認。"
+            "2026-09-20 XF300仕上げ: 同じ原版比較器と一時DerbyへMap変更3ケースを追加。専用Web fixtureで複合キー・異なるIDの呼出を確認。",
+            "2026-11-13: verified per the reviewed audit refresh (docs/milestones/m1-criteria-audit.md, Refresh 2026-11-13; independent review ACCEPT): the original output capture procedure with temporary DBs and dedicated definitions (displays, returns, all DB values, events, outputs) exists and is used by O09 with the coordinator-installed JDK only for captures (D17); daily Web use needs no Java. Completing the comparisons themselves remains under G00.1–G00.3, G06.x and G08.2."
           ]
         }
       ]
