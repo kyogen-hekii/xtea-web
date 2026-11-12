@@ -1,0 +1,1247 @@
+{
+  "format": "xtea-o09-six-domain-version-closure-map",
+  "version": 1,
+  "created": "2026-11-13",
+  "baseline": "d77d3768",
+  "purpose": "M1 G00.1 classification closure map, NOT six-domain feature completion or source/binary equivalence",
+  "sourceManifest": {
+    "file": "docs/inventory/sources.json",
+    "sha256": "d3bd3ef6fd3911d2ff4f159a3288009c5db33b5cb6a3cf21f0208f5f2f13b328"
+  },
+  "distribution": {
+    "Modeler": "1.4.50",
+    "Editor": "1.3.36",
+    "Driver": "1.3.36"
+  },
+  "publicSourcePins": {
+    "XeadModeler": {
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "version": "1.4.49"
+    },
+    "XeadEditor": {
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "version": "1.3.34"
+    },
+    "XeadDriver": {
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "version": "1.3.34"
+    }
+  },
+  "runtimePolicy": "Fresh1111a/1113a captures: Temurin8u512-b09, exact pinned producers and argv. Historical unknown argv/runtime labels remain as captured; no inferred Oracle run or historical repair.",
+  "statusPolicy": "same/different refers to distribution versus pinned version for the exact stated basis/scope, never to Web parity. unverified and after-M1 remain visible; no ledger/progress promotion.",
+  "domains": [
+    {
+      "id": "call",
+      "release": "Driver",
+      "rows": [
+        {
+          "id": "nested-method-outcomes",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "XF000 explicit checkpoint/rollback, ordinary99/cancel/error method returns and caller-visible inside/durable rows; screen close methods, initial codes and owner-specific commit behavior. Not actual modal handlers/root implicit exit.",
+          "help": [
+            {
+              "id": "driver/help/Instance.HTML",
+              "start": 19,
+              "end": 27,
+              "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08",
+              "version": "1.3.36"
+            },
+            {
+              "id": "driver/help/Function000.HTML",
+              "start": 132,
+              "end": 158,
+              "sha256": "06430109427d0d28ec0201bd4977f06a93e6727aa077a37098a5ad809f3c633f",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF000.java",
+              "start": 280,
+              "end": 357,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF000.java",
+              "start": 571,
+              "end": 649,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/Session.java",
+              "start": 3289,
+              "end": 3328,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-core-1111a-reference.json",
+              "sha256": "ea17e98f98dc01da875935b33275f118ac113ef1ea9df06cefad3fa3dcf93c13",
+              "payloadSha256": "cb8c9ced14a8227b54bc1a8e2ee817d4bba2b40f26dbdd79ebba9c38d87b5d05",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/xf000Transactions",
+                "/pinned/xf000Transactions"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "snapshot": "tests/fixtures/reference-probe/eb3bd927968d81ec766070edfbd6f28cebbfc6832c3b60143537696d91c93486.java",
+                "revision": "406261be5d214cffc9074083e4b38bbc6704afcc",
+                "sha256": "eb3bd927968d81ec766070edfbd6f28cebbfc6832c3b60143537696d91c93486"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-owners-1111a-reference.json",
+              "sha256": "393c22d67116d6c378565667e2e54b211b9c8e01a89528598d6b60a502f6427b",
+              "payloadSha256": "e73d0b769882f77ea9283f91423ee4f466f62613dab978699dc39c5cf9735c35",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/ownerCloses",
+                "/pinned/ownerCloses"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "snapshot": "tests/fixtures/reference-probe/2cfff847041303e1e105c6f4d4be05a92cb69c6e54f05780196252d15554b02e.java",
+                "revision": "d701ef5f47b674411afb780f158d09ef46fd72d5",
+                "sha256": "2cfff847041303e1e105c6f4d4be05a92cb69c6e54f05780196252d15554b02e"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "webDisposition": "RTF-1111a accepted/integration-owned for01a/01b/02/04/05/06/NEGATIVECD; not asserted integrated on this d77d3768 branch. FIX12/13 and14 classification are integrated. Native-version equality is independent of Web alarms.",
+          "next": {
+            "owner": "W03",
+            "pointer": "planned:W03/XF000/root-implicit-exit",
+            "scope": "Unresolved root vs nested exit and still-unmeasured screen read/write error/cancel returns; do not recapture these equal method arrays."
+          }
+        },
+        {
+          "id": "root-and-real-owner-errors",
+          "classification": "unverified",
+          "basis": "source-contract",
+          "scope": "Actual root implicit exit, screen read/write exception handlers, modal continuation and prefix/tail effects are not established by manually invoked closes.",
+          "help": [
+            {
+              "id": "driver/help/Instance.HTML",
+              "start": 313,
+              "end": 358,
+              "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/Session.java",
+              "start": 3289,
+              "end": 3328,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF100.java",
+              "start": 815,
+              "end": 867,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF200.java",
+              "start": 876,
+              "end": 972,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4"
+            }
+          ],
+          "captures": [],
+          "next": {
+            "owner": "W03",
+            "pointer": "planned:W03/ownerOutcomeCases/{owner}/{root-or-nested}/{error-or-cancel}",
+            "scope": "Execute actual handler/return path and observe caller continuation and all inside/durable data; modal-only input separately delimited."
+          }
+        },
+        {
+          "id": "batch-transport-boundary",
+          "classification": "unverified",
+          "basis": "captured-original-only",
+          "scope": "Second successor dispatch exception is not a returned99; original inline HeadlessException/outer rollback retained, no equivalent Web transport failure measured.",
+          "help": [
+            {
+              "id": "driver/help/Function110.HTML",
+              "start": 234,
+              "end": 260,
+              "sha256": "8fd840919b38439db2cd0afee7d9ea1e67a6e42aed067ca6c01c27b6f5af06ad",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+              "start": 1429,
+              "end": 1464,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-batch-1111a-reference.json",
+              "sha256": "0478af6e1f8e21d95fe4625608e7f41b6c2cece36fe4853e0dc0c60b6863a5be",
+              "payloadSha256": "c1664f531339eb00e3d088fabd33da7b3b29a31c396067d642fa347bb39dc8b3",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/batchWrites/8",
+                "/pinned/batchWrites/8"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "b6ca3d4e899ca5bb6b6fa5634213dcad9b80543b",
+                "sha256": "bced4cc18a453e4d08b8ac5ef5987291c30c637dc90e5039eb3fde6221380dc6",
+                "snapshot": "tests/fixtures/reference-probe/bced4cc18a453e4d08b8ac5ef5987291c30c637dc90e5039eb3fde6221380dc6.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W06",
+            "pointer": "docs/inventory/driver-batch-1111a-reference.json#/binary/batchWrites/8",
+            "scope": "Supply true terminal Web dispatch counterpart or source-delimit absent analogue; never substitute caught child99."
+          }
+        }
+      ]
+    },
+    {
+      "id": "numbering",
+      "release": "Driver",
+      "rows": [
+        {
+          "id": "serial-edges-auto-number",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Current-value return, prefixes/width/cycle/signed32 overflow/check characters; reset/business rollback and AUTO_NUMBER check/create/rollback with control counters.",
+          "help": [
+            {
+              "id": "driver/help/Session.HTML",
+              "start": 176,
+              "end": 177,
+              "sha256": "f990ce1e5f35de76f68dbeb1e6147fb759de0c21344e7f7fa24ea77453b54a32",
+              "version": "1.3.36"
+            },
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 92,
+              "end": 93,
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/Session.java",
+              "start": 1980,
+              "end": 2094,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XFTableEvaluator.java",
+              "start": 546,
+              "end": 552,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "8ffabe5f2e2b03454cdf345b55043debe919f207ae992c248e70ff57c055f0e2"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-core-1111a-reference.json",
+              "sha256": "ea17e98f98dc01da875935b33275f118ac113ef1ea9df06cefad3fa3dcf93c13",
+              "payloadSha256": "cb8c9ced14a8227b54bc1a8e2ee817d4bba2b40f26dbdd79ebba9c38d87b5d05",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/numbering",
+                "/pinned/numbering",
+                "/binary/numberEdges",
+                "/pinned/numberEdges",
+                "/binary/autoNumber",
+                "/pinned/autoNumber"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "snapshot": "tests/fixtures/reference-probe/eb3bd927968d81ec766070edfbd6f28cebbfc6832c3b60143537696d91c93486.java",
+                "revision": "406261be5d214cffc9074083e4b38bbc6704afcc",
+                "sha256": "eb3bd927968d81ec766070edfbd6f28cebbfc6832c3b60143537696d91c93486"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "webDisposition": "NEGATIVECD/empty AUTO_NUMBER outcomes are RTF integration, not a new algorithm task.",
+          "next": {
+            "owner": "W04",
+            "pointer": "docs/inventory/driver-core-1111a-reference.json#/binary/numberEdges",
+            "scope": "Reconcile accepted RTF on combined main, do not redo captured serial/edge cases."
+          }
+        },
+        {
+          "id": "concurrent-and-absent-id",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Two genuine Session connections with controlled after-SELECT barrier both returnT007/current8/counter1; serialT007/T008; reset and absent-ID empty return. This is an allowed schedule, not a frequency estimate.",
+          "help": [
+            {
+              "id": "driver/help/Session.HTML",
+              "start": 176,
+              "end": 177,
+              "sha256": "f990ce1e5f35de76f68dbeb1e6147fb759de0c21344e7f7fa24ea77453b54a32",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/Session.java",
+              "start": 1980,
+              "end": 2094,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-owners-1111a-reference.json",
+              "sha256": "393c22d67116d6c378565667e2e54b211b9c8e01a89528598d6b60a502f6427b",
+              "payloadSha256": "e73d0b769882f77ea9283f91423ee4f466f62613dab978699dc39c5cf9735c35",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/numberConcurrency",
+                "/pinned/numberConcurrency"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "snapshot": "tests/fixtures/reference-probe/2cfff847041303e1e105c6f4d4be05a92cb69c6e54f05780196252d15554b02e.java",
+                "revision": "d701ef5f47b674411afb780f158d09ef46fd72d5",
+                "sha256": "2cfff847041303e1e105c6f4d4be05a92cb69c6e54f05780196252d15554b02e"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "webDisposition": "ADR0004 uniqueness safety difference is native-versus-Web, NOT a1.3.36-versus1.3.34 delta; keep WebT007/T008 and catalogdiff.",
+          "next": {
+            "owner": "W04",
+            "pointer": "docs/inventory/driver-owners-1111a-reference.json#/binary/numberConcurrency/3",
+            "scope": "Absent-ID alarm reconciliation after RTF; no new race recapture required."
+          }
+        },
+        {
+          "id": "malformed-control-tail",
+          "classification": "unverified",
+          "basis": "source-contract",
+          "scope": "Other malformed configured control rows/unsupported ranges outside the captured explicit edges are not covered by equal raw pointers.",
+          "help": [
+            {
+              "id": "driver/help/Session.HTML",
+              "start": 176,
+              "end": 177,
+              "sha256": "f990ce1e5f35de76f68dbeb1e6147fb759de0c21344e7f7fa24ea77453b54a32",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/Session.java",
+              "start": 1980,
+              "end": 2094,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d"
+            }
+          ],
+          "captures": [],
+          "next": {
+            "owner": "O09-followup",
+            "pointer": "planned:O09/numbering/malformed-control/{shape}",
+            "scope": "Only reopen required forms found in help/content; retain unsupported forms visibly, never infer all-control equality."
+          }
+        }
+      ]
+    },
+    {
+      "id": "Evaluator",
+      "release": "Driver",
+      "rows": [
+        {
+          "id": "crud-reference-return-counts",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Evaluator primary/reference/Hold order, CHECK/CRUD/count/error/loaded-counter conflict, rows and independent control behavior; clear retains predicates despite help text.",
+          "help": [
+            {
+              "id": "driver/help/Instance.HTML",
+              "start": 158,
+              "end": 195,
+              "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XFTableEvaluator.java",
+              "start": 441,
+              "end": 679,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "8ffabe5f2e2b03454cdf345b55043debe919f207ae992c248e70ff57c055f0e2"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XFTableOperator.java",
+              "start": 630,
+              "end": 648,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "8620ea73ce7a3d036ef36a5c5801bf3ad7c7f83df7dc34a51c92dae71fa1e18e"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-core-1111a-reference.json",
+              "sha256": "ea17e98f98dc01da875935b33275f118ac113ef1ea9df06cefad3fa3dcf93c13",
+              "payloadSha256": "cb8c9ced14a8227b54bc1a8e2ee817d4bba2b40f26dbdd79ebba9c38d87b5d05",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/evaluator",
+                "/pinned/evaluator",
+                "/binary/evaluatorReferences",
+                "/pinned/evaluatorReferences",
+                "/binary/evaluatorOutcomes",
+                "/pinned/evaluatorOutcomes",
+                "/binary/clear",
+                "/pinned/clear"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "snapshot": "tests/fixtures/reference-probe/eb3bd927968d81ec766070edfbd6f28cebbfc6832c3b60143537696d91c93486.java",
+                "revision": "406261be5d214cffc9074083e4b38bbc6704afcc",
+                "sha256": "eb3bd927968d81ec766070edfbd6f28cebbfc6832c3b60143537696d91c93486"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "webDisposition": "Help calls delete(true) check-only and clear() clears WHERE; both measured native versions invert delete check flag and retain WHERE. These are help-versus-both-runtime differences, not release deltas. Web CHECK nonwriting adaptation remains explicitly separate; counts/conflicts repaired by RTF integration.",
+          "next": {
+            "owner": "W04",
+            "pointer": "docs/inventory/driver-core-1111a-reference.json#/binary/evaluatorOutcomes",
+            "scope": "Run integrated RTF assertions; actual full owner/handler coverage remains W03, not new generic CRUD rewriting."
+          }
+        },
+        {
+          "id": "adjacent-xf200-field-value-list",
+          "classification": "different",
+          "basis": "historical-executed-methods",
+          "scope": "Adjacent field-object API, NOT an Evaluator CRUD/event delta: XF200 setValueList after/before resets oldValue and getter/null clear behavior only in distribution.",
+          "help": [
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 188,
+              "end": 198,
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+              "version": "1.3.36"
+            },
+            {
+              "id": "driver/help/Instance.HTML",
+              "start": 182,
+              "end": 193,
+              "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF200.java",
+              "start": 2790,
+              "end": 2802,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XFTableEvaluator.java",
+              "start": 1651,
+              "end": 1699,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "8ffabe5f2e2b03454cdf345b55043debe919f207ae992c248e70ff57c055f0e2"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-field-reference.json",
+              "sha256": "4b3279155bf84b97a46aea12d9e53c22a2731584cdaf0e6c9d930949af90bb6f",
+              "payloadSha256": "a32a4c3ebc0517c8f704897d64afaeed1c8f0a735a6e56eed3a147a6f975000f",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "different-json",
+              "pointers": [
+                "/binary/fieldControls/field/oldValue",
+                "/pinned/fieldControls/field/oldValue",
+                "/binary/fieldControls/field/valueList",
+                "/pinned/fieldControls/field/valueList",
+                "/binary/fieldControls/cleared/clearListError",
+                "/pinned/fieldControls/cleared/clearListError"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": null,
+                "sha256": "3a8c3a901de570e7d0ec2592f809fcd90d3ef2b413dfad1d87c95fd92411a002"
+              },
+              "exactCommandKnown": false,
+              "runtime": "historical environment retained in capture; not relabelled as current Temurin"
+            }
+          ],
+          "webDisposition": "Known1.3.36/1.3.34 delta: oldValue blank vs before; list getter null vs supplied; null clear NPE vs removal. Web deliberately uses pinned retention contract. Historical exact argv stays unknown, not retroactively qualified by D17 captures.",
+          "next": {
+            "owner": "O09-followup",
+            "pointer": "planned:O09/field-controls/setValueList/version-bridge",
+            "scope": "Only if fresh acceptance of this version delta is needed: recapture actual candidate component operations with current provenance, not a whole-owner claim."
+          }
+        }
+      ]
+    },
+    {
+      "id": "events",
+      "release": "Driver",
+      "rows": [
+        {
+          "id": "captured-order-hold-reference",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Evaluator full reference/CRUD, XF200 bounded read/reference/check/create/update/BD prefix, actual bound-field read/check/update, XF300 zero/two-row detail/reference/AS and XF110 selected detail/batch BU/BC/AU/AC/successor traces.",
+          "help": [
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 179,
+              "end": 198,
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+              "version": "1.3.36"
+            },
+            {
+              "id": "driver/help/Function110.HTML",
+              "start": 194,
+              "end": 231,
+              "sha256": "8fd840919b38439db2cd0afee7d9ea1e67a6e42aed067ca6c01c27b6f5af06ad",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XFTableEvaluator.java",
+              "start": 441,
+              "end": 679,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "8ffabe5f2e2b03454cdf345b55043debe919f207ae992c248e70ff57c055f0e2"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF200.java",
+              "start": 1185,
+              "end": 1389,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF300.java",
+              "start": 1567,
+              "end": 1719,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+              "start": 1050,
+              "end": 1464,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XFUtility.java",
+              "start": 6892,
+              "end": 6943,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "4ace0c3b3e3a4e6ff8ad25c7d12fd8833c85dbd0da772c320b9686e2d03767b1"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-owners-1111a-reference.json",
+              "sha256": "393c22d67116d6c378565667e2e54b211b9c8e01a89528598d6b60a502f6427b",
+              "payloadSha256": "e73d0b769882f77ea9283f91423ee4f466f62613dab978699dc39c5cf9735c35",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/recordPhases",
+                "/pinned/recordPhases",
+                "/binary/xf300Summary",
+                "/pinned/xf300Summary"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "snapshot": "tests/fixtures/reference-probe/2cfff847041303e1e105c6f4d4be05a92cb69c6e54f05780196252d15554b02e.java",
+                "revision": "d701ef5f47b674411afb780f158d09ef46fd72d5",
+                "sha256": "2cfff847041303e1e105c6f4d4be05a92cb69c6e54f05780196252d15554b02e"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-record-1111a-reference.json",
+              "sha256": "9499e2f222fca83136cff390e6c80fc69682ebaeecceb26fc951b06411267ac4",
+              "payloadSha256": "2e45462be1609c903ab54673b8b1965868ac949a6c9459158ffcf650e79d5883",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/recordLoops",
+                "/pinned/recordLoops"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "82719203e2e961498121556d50b09b87c7a71782",
+                "sha256": "20e2314c99d96cd05bba0219a71eba9f50807ddb7c1180f9b8e7ea4d3eb80745",
+                "snapshot": "tests/fixtures/reference-probe/20e2314c99d96cd05bba0219a71eba9f50807ddb7c1180f9b8e7ea4d3eb80745.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-batch-1111a-reference.json",
+              "sha256": "0478af6e1f8e21d95fe4625608e7f41b6c2cece36fe4853e0dc0c60b6863a5be",
+              "payloadSha256": "c1664f531339eb00e3d088fabd33da7b3b29a31c396067d642fa347bb39dc8b3",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/batchWrites",
+                "/pinned/batchWrites"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "b6ca3d4e899ca5bb6b6fa5634213dcad9b80543b",
+                "sha256": "bced4cc18a453e4d08b8ac5ef5987291c30c637dc90e5039eb3fde6221380dc6",
+                "snapshot": "tests/fixtures/reference-probe/bced4cc18a453e4d08b8ac5ef5987291c30c637dc90e5039eb3fde6221380dc6.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W02",
+            "pointer": "docs/inventory/driver-read-events-1113a-reference.json#/binary/rowReferenceLogs",
+            "scope": "First owner row/reference/Hold slice now captured separately; remaining named owner roles stay planned:W02/ownerEventLogs. Do not recapture equal bounded logs merely to increase counts."
+          }
+        },
+        {
+          "id": "first-owner-read-reference-slice",
+          "classification": "same",
+          "basis": "actual-original-methods",
+          "scope": "Actual XF100/XF110 per-row main and selected XF110 sublist primary/reference logs: hit/miss/repeated-hit/empty and declared Hold suppression/release, exact callbacks and bound values. Both original versions agree on these finite loops; constructor/login/activation/UI/empty filters are explicit boundaries, not full owner/GUI predicate/AS/CRUD/close or Web raw-null encoding equality.",
+          "help": [
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 179,
+              "end": 198,
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF100.java",
+              "start": 1017,
+              "end": 1073,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110.java",
+              "start": 948,
+              "end": 1001,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "d98a8338b7e38389cccececabf1b5be58a09d746362857dd99287ff983450059"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+              "start": 1050,
+              "end": 1153,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+              "start": 1247,
+              "end": 1299,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-read-events-1113a-reference.json",
+              "sha256": "3362d387eb2e3db274340d8b0b786f7bb9729fe9a8bb37ec471791ee285d24a8",
+              "payloadSha256": "e93d68153662a65b8152dad06782d37c8873c1bd97a1def23626c1115ce0cdd9",
+              "pointers": [
+                "/binary/rowReferenceLogs",
+                "/pinned/rowReferenceLogs"
+              ],
+              "projection": "exact-json",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "e98f8eeee4828600707ae00ef816d360bb31eec4",
+                "sha256": "35b3d84bef14447fe2da3e42774c684d154c3417eb58ab10a1181b01403b0639",
+                "snapshot": "tests/fixtures/reference-probe/35b3d84bef14447fe2da3e42774c684d154c3417eb58ab10a1181b01403b0639.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W02",
+            "pointer": "docs/inventory/driver-read-events-1113a-reference.json#/binary/rowReferenceLogs",
+            "scope": "First owner row/reference/Hold slice now captured; next named owner-role inputs remain planned:W02/ownerEventLogs and GUI/filter predicates unverified. Raw Web missing-reference encoding08 is separate from original-version agreement."
+          }
+        },
+        {
+          "id": "remaining-owner-roles",
+          "classification": "unverified",
+          "basis": "source-matrix",
+          "scope": "XF200 native DELETE/AD; XF300 header/tab reentry; XF310 header/detail/ref/Hold/mixed CRUD/AS/BD-AD, applicable roles only. Web traces are not original logs; AS is a phase.",
+          "help": [
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 179,
+              "end": 198,
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF200.java",
+              "start": 1778,
+              "end": 1786,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF300.java",
+              "start": 1304,
+              "end": 1345,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 1207,
+              "end": 1397,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 1625,
+              "end": 2034,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4"
+            }
+          ],
+          "captures": [],
+          "next": {
+            "owner": "W02",
+            "pointer": "planned:W02/ownerEventLogs/{owner}/{role}/{read-or-write}",
+            "scope": "Incremental actual original loops; N/A for non-owning roles, no new blanket Java hold."
+          }
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "release": "Driver",
+      "rows": [
+        {
+          "id": "pdf-field-graphics-and-encoding",
+          "classification": "same",
+          "basis": "executed-artifact-projections",
+          "scope": "Actual original projected field formatting, Latin/Japanese pages, image matrices, six ASCII barcodes and new non-ASCII PDF417 payload; raw paths/PDF metadata ignored only as declared representations, not byte-normalized.",
+          "help": [
+            {
+              "id": "driver/help/Function290.HTML",
+              "start": 35,
+              "end": 81,
+              "sha256": "855df18944a6c20ce39838d33660ec8ca944164e4ecb8770c1620b10ae4bae7f",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF290.java",
+              "start": 392,
+              "end": 710,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "6b394c14c603c51974002d79cf8b78847ee6dca69983905bc502b5321d8a6e60"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF290.java",
+              "start": 897,
+              "end": 954,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "6b394c14c603c51974002d79cf8b78847ee6dca69983905bc502b5321d8a6e60"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XFUtility.java",
+              "start": 1693,
+              "end": 1728,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "4ace0c3b3e3a4e6ff8ad25c7d12fd8833c85dbd0da772c320b9686e2d03767b1"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XFUtility.java",
+              "start": 1856,
+              "end": 1935,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "4ace0c3b3e3a4e6ff8ad25c7d12fd8833c85dbd0da772c320b9686e2d03767b1"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-outputs-1111a-reference.json",
+              "sha256": "b8c2bfb762fc3591ba1f5382ebc631b7077ed33d204ede191c0149c567e8ec3e",
+              "payloadSha256": "c722c54db046f079e32044342094aa24b01a847ab8f3181e17ce99abb5e55726",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "artifact-readers",
+              "pointers": [
+                "/binary/pdfOutputs",
+                "/pinned/pdfOutputs"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "1ea20b847bbb139a0d330c4002829de9d475fa6c",
+                "sha256": "e3f4818b0816abd60aa2d25e7b206944a20e725e5a1a17f6a09e26d93affd925",
+                "snapshot": "tests/fixtures/reference-probe/e3f4818b0816abd60aa2d25e7b206944a20e725e5a1a17f6a09e26d93affd925.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-fonts-1111a-reference.json",
+              "sha256": "cc21e4ecf8d0d66e15ac9b3b78d4f8e7d2954eb5dc28a501b5a673605f0fc623",
+              "payloadSha256": "f32e0af8207c4d73676bab21a7a2f6c69bb6b339726f8991d7fd41e5dbcdc42e",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "artifact-readers",
+              "pointers": [
+                "/binary/pdfOutputs",
+                "/pinned/pdfOutputs"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "3cc36bd67a56178de0e0fb1a67f0c75e00a49dbf",
+                "sha256": "5d023166e346d02cd64f18702221a97e4f033ad972090ed1e005930185c20619",
+                "snapshot": "tests/fixtures/reference-probe/5d023166e346d02cd64f18702221a97e4f033ad972090ed1e005930185c20619.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-output-fields-1113a-reference.json",
+              "sha256": "65d750c5171f9596d90462e291513ca23ce1d6fca8a5ce4f2cef3d660c735a0f",
+              "payloadSha256": "7a59ee112534e7afb1b5e318051b2f830f22c7fcbaa71a5138bf6b78682b0046",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "artifact-readers",
+              "pointers": [
+                "/binary/pdfOutputs",
+                "/pinned/pdfOutputs"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "d5409390a26756630a1ca595d199dbfcefe3002b",
+                "sha256": "324007d80530d9fb7ab3db4d1e8ae0d9b050ede55cf4bc2e8666f523b42419c2",
+                "snapshot": "tests/fixtures/reference-probe/324007d80530d9fb7ab3db4d1e8ae0d9b050ede55cf4bc2e8666f523b42419c2.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "webDisposition": "Both native versions agree for measured projections. New Web-versus-native O09-1113A-01..05 are NOT native-version deltas. Matching glyph scope is the explicit three-glyph subset.",
+          "next": {
+            "owner": "W07",
+            "pointer": "docs/inventory/driver-output-fields-1113a-reference.json#/binary/resourceBoundaries/0",
+            "scope": "Missing-font bootstrap and blank-image modal continuation need a genuine native continuation boundary; no product correction by this map."
+          }
+        },
+        {
+          "id": "workbook-owner-projections",
+          "classification": "same",
+          "basis": "executed-artifact-projections",
+          "scope": "XF100 actual cells plus new XF110 selected set/column order and XF200 record fields: values/types/formats, dates/Japanese, unchanged DB. Clock-relative NULL-date context is recorded, not discarded.",
+          "help": [
+            {
+              "id": "driver/help/Function110.HTML",
+              "start": 145,
+              "end": 149,
+              "sha256": "8fd840919b38439db2cd0afee7d9ea1e67a6e42aed067ca6c01c27b6f5af06ad",
+              "version": "1.3.36"
+            },
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 139,
+              "end": 145,
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+              "start": 2208,
+              "end": 2401,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF200.java",
+              "start": 1864,
+              "end": 2070,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-outputs-1111a-reference.json",
+              "sha256": "b8c2bfb762fc3591ba1f5382ebc631b7077ed33d204ede191c0149c567e8ec3e",
+              "payloadSha256": "c722c54db046f079e32044342094aa24b01a847ab8f3181e17ce99abb5e55726",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "artifact-readers",
+              "pointers": [
+                "/binary/excelOutputs",
+                "/pinned/excelOutputs"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "1ea20b847bbb139a0d330c4002829de9d475fa6c",
+                "sha256": "e3f4818b0816abd60aa2d25e7b206944a20e725e5a1a17f6a09e26d93affd925",
+                "snapshot": "tests/fixtures/reference-probe/e3f4818b0816abd60aa2d25e7b206944a20e725e5a1a17f6a09e26d93affd925.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-workbook-owners-1113a-reference.json",
+              "sha256": "db496d936cb5d4e3c1ec750c3d543ee262e8f6f029f58c174e4dfde82fed7bb4",
+              "payloadSha256": "bc958631cf4f77166925dbdc87489cd1352fbb65b9474c1c4f292388445654ac",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "artifact-readers",
+              "pointers": [
+                "/binary/excelOutputs",
+                "/pinned/excelOutputs"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "ccf5f9fdd6b121416b8506a52e8e34ab7bf10678",
+                "sha256": "59c812fbf1ff8a1b855138b02ab3cc554881682985c4b610d8bb570c249b0d43",
+                "snapshot": "tests/fixtures/reference-probe/59c812fbf1ff8a1b855138b02ab3cc554881682985c4b610d8bb570c249b0d43.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "webDisposition": "Native-version projections agree. Web NULL-DATE findings1113A-06/-07 remain differences, and numeric NULL fix1111A-12 is integrated. Physical blank row/merge appearance is outside value/order scope.",
+          "next": {
+            "owner": "W07",
+            "pointer": "docs/inventory/driver-workbook-owners-1113a-reference.json#/binary/excelOutputs/2",
+            "scope": "Resolve measured Web differences with owners separately; other required formats only on explicit new definitions."
+          }
+        },
+        {
+          "id": "resource-modal-and-full-invocation",
+          "classification": "unverified",
+          "basis": "captured-boundary-and-source",
+          "scope": "Blank image inline modal leaves headless prefix; missing registered font loader fails but Session bootstrap modal/fallback not executed. Real report missing-primary/error/close ownership is not a private-renderer capture.",
+          "help": [
+            {
+              "id": "driver/help/Function290.HTML",
+              "start": 62,
+              "end": 81,
+              "sha256": "855df18944a6c20ce39838d33660ec8ca944164e4ecb8770c1620b10ae4bae7f",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/Session.java",
+              "start": 676,
+              "end": 682,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF290.java",
+              "start": 547,
+              "end": 710,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "6b394c14c603c51974002d79cf8b78847ee6dca69983905bc502b5321d8a6e60"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-output-fields-1113a-reference.json",
+              "sha256": "65d750c5171f9596d90462e291513ca23ce1d6fca8a5ce4f2cef3d660c735a0f",
+              "payloadSha256": "7a59ee112534e7afb1b5e318051b2f830f22c7fcbaa71a5138bf6b78682b0046",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/pdfOutputs/7",
+                "/pinned/pdfOutputs/7",
+                "/binary/resourceBoundaries/0",
+                "/pinned/resourceBoundaries/0"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "d5409390a26756630a1ca595d199dbfcefe3002b",
+                "sha256": "324007d80530d9fb7ab3db4d1e8ae0d9b050ede55cf4bc2e8666f523b42419c2",
+                "snapshot": "tests/fixtures/reference-probe/324007d80530d9fb7ab3db4d1e8ae0d9b050ede55cf4bc2e8666f523b42419c2.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W07/W03",
+            "pointer": "planned:W07/resourceContinuation/{blank-image|registered-font-missing}",
+            "scope": "Do not classify headless-vs-Web prefix as real native GUI data difference; no D16 result waiver."
+          }
+        }
+      ]
+    },
+    {
+      "id": "relationship",
+      "release": "Modeler",
+      "rows": [
+        {
+          "id": "classification-and-conditional-endpoints",
+          "classification": "unverified",
+          "basis": "pinned-source-and-distribution-help",
+          "scope": "PK/SK-FAMILY/SUBTYPE versus FK-REFFER, no XK relationship; domain correspondence/name/order/ambiguity; ExistWhen1/ExistWhen2 endpoint conditions. Static contract documented; distribution behavior not executed.",
+          "help": [
+            {
+              "id": "modeler/help/TableKey.HTML",
+              "start": 62,
+              "end": 82,
+              "sha256": "74e738a502292cacc6298c484d5b754945d5211f8928d68158d81ea3b68af6b3",
+              "version": "1.4.50"
+            },
+            {
+              "id": "modeler/help/MainMenu.HTML",
+              "start": 46,
+              "end": 48,
+              "sha256": "a4aff99dc05bf523f9a8f551d71c52ac3f53cbbdd2576d831e877f2d6d82e26f",
+              "version": "1.4.50"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadModeler/src/xeadModeler/DialogAddRelationshipOnDatamodel.java",
+              "start": 508,
+              "end": 565,
+              "pin": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+              "version": "1.4.49",
+              "sha256": "1d9648ab077fd5782c9d0397aed1915ee0a5723e01d295c086fac8e516965a6a"
+            },
+            {
+              "id": "XeadModeler/src/xeadModeler/Modeler.java",
+              "start": 10109,
+              "end": 10718,
+              "pin": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+              "version": "1.4.49",
+              "sha256": "7cbbefe8115b20e2ba13fcfdb21ef9c5ae596debf673b6afaf21ab6b20a3edef"
+            }
+          ],
+          "captures": [],
+          "documents": [
+            "docs/inventory/modeler-key-reference.json",
+            "docs/inventory/modeler-ddl-reference.md"
+          ],
+          "next": {
+            "owner": "W01-static/X2",
+            "pointer": "planned:X2/Modeler1.4.50/relationship/{FAMILY|REFFER|SUBTYPE}/{conditional|ambiguous}",
+            "scope": "Static source/help work is selectable/completed for this map; original-release behavioral confirmation remains after-M1 X2, not a Driver engineering hold."
+          }
+        },
+        {
+          "id": "adjacent-key-metadata-bytecode",
+          "classification": "same",
+          "basis": "historical-static-bytecode",
+          "scope": "Historical1.4.50 javap versus1.4.49 source confirms A/D toggle and key-component reorder only. NOT full relationship classification/GUI/undo/save evidence; historical javap command/output limitations retained.",
+          "help": [
+            {
+              "id": "modeler/help/TableKey.HTML",
+              "start": 46,
+              "end": 52,
+              "sha256": "74e738a502292cacc6298c484d5b754945d5211f8928d68158d81ea3b68af6b3",
+              "version": "1.4.50"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadModeler/src/xeadModeler/Modeler.java",
+              "start": 35197,
+              "end": 35221,
+              "pin": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+              "version": "1.4.49",
+              "sha256": "7cbbefe8115b20e2ba13fcfdb21ef9c5ae596debf673b6afaf21ab6b20a3edef"
+            },
+            {
+              "id": "XeadModeler/src/xeadModeler/Modeler.java",
+              "start": 38625,
+              "end": 38667,
+              "pin": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+              "version": "1.4.49",
+              "sha256": "7cbbefe8115b20e2ba13fcfdb21ef9c5ae596debf673b6afaf21ab6b20a3edef"
+            }
+          ],
+          "captures": [],
+          "documents": [
+            "docs/inventory/modeler-key-reference.json"
+          ],
+          "next": {
+            "owner": "X2",
+            "pointer": "planned:X2/Modeler1.4.50/key-metadata/GUI",
+            "scope": "Do not broaden the bounded old javap agreement to all relationships; no current Modeler execution performed."
+          }
+        },
+        {
+          "id": "release-confirmation",
+          "classification": "after-M1",
+          "basis": "explicit-external-material-hold",
+          "scope": "Matching Modeler1.4.50 release/runtime confirmation is unavailable X2/D17. No fabricated run using1.4.49 as the release; X3 original business application is a separate hold.",
+          "help": [
+            {
+              "id": "modeler/help/TableKey.HTML",
+              "start": 62,
+              "end": 82,
+              "sha256": "74e738a502292cacc6298c484d5b754945d5211f8928d68158d81ea3b68af6b3",
+              "version": "1.4.50"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadModeler/src/xeadModeler/Modeler.java",
+              "start": 10109,
+              "end": 10718,
+              "pin": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+              "version": "1.4.49",
+              "sha256": "7cbbefe8115b20e2ba13fcfdb21ef9c5ae596debf673b6afaf21ab6b20a3edef"
+            }
+          ],
+          "captures": [],
+          "next": {
+            "owner": "X2",
+            "pointer": "planned:X2/Modeler1.4.50/distribution-confirmation",
+            "scope": "Authorized original materials/GUI procedure after M1; does not park available static rules or Driver captures."
+          }
+        }
+      ]
+    }
+  ]
+}

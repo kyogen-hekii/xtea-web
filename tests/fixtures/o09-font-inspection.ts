@@ -1,36 +1,13 @@
 import { PDFArray, PDFDict, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { inspectO09Pdf } from './o09-output-inspection';
+import { positionedPdfLines } from './o09-pdf-text-lines';
 const name = (s: string) => PDFName.of(s);
 const decoded = (s: PDFRawStream) => Buffer.from(decodePDFRawStream(s).decode());
 function unicode(hex: string) {
   const b = Buffer.from(hex, 'hex');
   if (b.length % 2) throw Error('Odd UTF16 mapping');
   return b.swap16().toString('utf16le');
-}
-function literalBytes(token: string) {
-  const bytes: number[] = [];
-  for (let i = 1; i < token.length - 1; i++) {
-    const ch = token[i]!;
-    if (ch !== '\\') {
-      bytes.push(ch.charCodeAt(0));
-      continue;
-    }
-    const next = token[++i]!;
-    if (next === '\r' || next === '\n') {
-      if (next === '\r' && token[i + 1] === '\n') i++;
-      continue;
-    }
-    if (/[0-7]/.test(next)) {
-      let n = next;
-      while (n.length < 3 && /[0-7]/.test(token[i + 1] ?? '')) n += token[++i];
-      bytes.push(parseInt(n, 8));
-    } else
-      bytes.push(
-        ({ n: 10, r: 13, t: 9, b: 8, f: 12 } as Record<string, number>)[next] ?? next.charCodeAt(0),
-      );
-  }
-  return Buffer.from(bytes);
 }
 /** Delivered CMap only. Both bfchar and bounded numeric/array bfrange forms. */
 function cmap(text: string) {
@@ -62,7 +39,10 @@ export async function inspectO09Fonts(bytes: Uint8Array) {
   const base = await inspectO09Pdf(bytes),
     faces: string[] = [],
     glyphs: { text: string; outline: string; unitsPerEm: number }[] = [],
-    texts: string[] = [];
+    texts: string[] = [],
+    pageTexts: string[] = [],
+    pageLines: string[][] = [],
+    positionedPageLines: ReturnType<typeof positionedPdfLines>[] = [];
   const streamOf = (dictionary: PDFDict | undefined, key: string) => {
     const reference = dictionary?.get(name(key));
     if (!reference) return undefined;
@@ -71,6 +51,7 @@ export async function inspectO09Fonts(bytes: Uint8Array) {
     return resolved;
   };
   for (const [index, page] of base.pdf.getPages().entries()) {
+    const pageStart = texts.length;
     const resources = page.node.Resources()!.lookup(name('Font'), PDFDict),
       fonts = new Map<
         string,
@@ -104,30 +85,28 @@ export async function inspectO09Fonts(bytes: Uint8Array) {
         gid = gidValue && !identity ? decoded(streamOf(descendant, 'CIDToGIDMap')!) : undefined;
       fonts.set(key.toString(), { map, font, gid, identity });
     }
-    let active: ReturnType<typeof fonts.get>;
-    for (const stream of base.pages[index]!.streams)
-      for (const m of stream.matchAll(
-        /(\/[^\s]+)\s+[\d.]+\s+Tf|<([\da-f]+)>\s*Tj|(\((?:[^()\\]|\\[\s\S])*\))\s*Tj/gi,
-      )) {
-        if (m[1]) {
-          active = fonts.get(m[1]);
-          continue;
-        }
-        const raw = m[2] ? Buffer.from(m[2], 'hex') : literalBytes(m[3]!);
+    const lines = positionedPdfLines(
+      base.pages[index]!.streams,
+      (fontName, raw) => {
+        const active = fonts.get(fontName);
+        if (!active) throw Error('Unknown delivered font: ' + fontName);
         const hex = raw.toString('hex').toUpperCase();
-        if (!active?.map.size) {
-          texts.push(new TextDecoder('windows-1252').decode(raw));
-          continue;
+        if (!active.map.size) {
+          const text = new TextDecoder('windows-1252').decode(raw);
+          texts.push(text);
+          return text;
         }
+        const parts: string[] = [];
         const lengths = [...new Set([...active.map.keys()].map((v) => v.length))].sort(
           (a, b) => b - a,
         );
         for (let offset = 0; offset < hex.length;) {
-          const length = lengths.find((n) => active!.map.has(hex.slice(offset, offset + n)));
+          const length = lengths.find((n) => active.map.has(hex.slice(offset, offset + n)));
           if (!length) throw Error('Unmapped delivered glyph');
           const code = hex.slice(offset, offset + length),
             text = active.map.get(code)!;
           texts.push(text);
+          parts.push(text);
           const cid = parseInt(code, 16);
           if (active.font) {
             if (!active.identity && !active.gid) throw Error('Unknown CID/GID mapping');
@@ -140,12 +119,22 @@ export async function inspectO09Fonts(bytes: Uint8Array) {
           }
           offset += length;
         }
-      }
+        return parts.join('');
+      },
+      base.pages[index]!,
+    );
+    positionedPageLines.push(lines);
+    pageLines.push(lines.map((line) => line.text));
+    // Content-only legacy projection: never use this flattened value as line evidence.
+    pageTexts.push(texts.slice(pageStart).join(''));
   }
   const streams = base.pages.flatMap((p) => p.streams).join('\n');
   return {
     ...base,
     text: texts.join(''),
+    pageTexts,
+    pageLines,
+    positionedPageLines,
     faces: [...new Set(faces)].sort(),
     glyphs,
     bold: faces.some((f) => /Bold/.test(f)) || /2\s+Tr\b/.test(streams),

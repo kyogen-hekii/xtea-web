@@ -17,6 +17,10 @@ test('reference default preserves the tabs caller and never resolves Java throug
   expect(referenceProbeOptions(['--fonts'], lab).profile).toBe('--fonts');
   expect(referenceProbeOptions(['--batch'], lab).profile).toBe('--batch');
   expect(referenceProbeOptions(['--record'], lab).profile).toBe('--record');
+  expect(referenceProbeOptions(['--output-fields'], lab).profile).toBe('--output-fields');
+  expect(referenceProbeOptions(['--workbook-owners'], lab).profile).toBe('--workbook-owners');
+  expect(referenceProbeOptions(['--read-events'], lab).profile).toBe('--read-events');
+  expect(referenceProbeOptions(['--system-variants'], lab).profile).toBe('--system-variants');
 });
 
 test('reference core accepts an explicit absolute JDK with spaces without mutating environment', () => {
@@ -58,6 +62,10 @@ test.each([
   ['--fonts', '--groups'],
   ['--batch', '--core'],
   ['--record', '--owners'],
+  ['--output-fields', '--outputs'],
+  ['--workbook-owners', '--fonts'],
+  ['--read-events', '--workbook-owners'],
+  ['--system-variants', '--read-events'],
   ['--java-home=relative'],
   ['--java-home='],
   ['--java-home=' + resolve('jdk8'), '--java-home=' + resolve('other')],

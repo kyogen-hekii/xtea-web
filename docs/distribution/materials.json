@@ -4866,6 +4866,101 @@
     }
   },
   "assets": {
+    "tests/fixtures/o09-native-outputs/0008edea2c38a85e973f03e131908eb0f9bc36162a55c22e8c7fd1538061d782.pdf": {
+      "sha256": "0008edea2c38a85e973f03e131908eb0f9bc36162a55c22e8c7fd1538061d782",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/e43184daed5fab7c3f1be672a2b32bb2c11498b2d07e9a201600fe712649d6fa.pdf": {
+      "sha256": "e43184daed5fab7c3f1be672a2b32bb2c11498b2d07e9a201600fe712649d6fa",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/a004caedd7747d3a359f7d2176ec877392151c1a7f6f123820474fb11e63e568.pdf": {
+      "sha256": "a004caedd7747d3a359f7d2176ec877392151c1a7f6f123820474fb11e63e568",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/8fff6ba2a0389a57e5caf49f0082ec33b13b5803c00df414f9591e4211d1d228.pdf": {
+      "sha256": "8fff6ba2a0389a57e5caf49f0082ec33b13b5803c00df414f9591e4211d1d228",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/ae7552e7e7042301b8f3bff3890c654b6275e4e176d30cc6719ef43095ef523d.pdf": {
+      "sha256": "ae7552e7e7042301b8f3bff3890c654b6275e4e176d30cc6719ef43095ef523d",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/fe51a6782a231c0feb38fbac2772f3fe3f195bdc3d02eb5e88954a13d89df05d.pdf": {
+      "sha256": "fe51a6782a231c0feb38fbac2772f3fe3f195bdc3d02eb5e88954a13d89df05d",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/a2d718821d1463278cc1ea78f6f8fb25fab6577a83137059edf43d151fa9d724.pdf": {
+      "sha256": "a2d718821d1463278cc1ea78f6f8fb25fab6577a83137059edf43d151fa9d724",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/f9fc82fd37c826468d4c84a9653afc6439b6a27d3cb2ca63a4443346c06a7f0d.pdf": {
+      "sha256": "f9fc82fd37c826468d4c84a9653afc6439b6a27d3cb2ca63a4443346c06a7f0d",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/54170752271c8682825c5dc5aad57a3fd94b9fdb084b417dcb07f6780119b2ea.pdf": {
+      "sha256": "54170752271c8682825c5dc5aad57a3fd94b9fdb084b417dcb07f6780119b2ea",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/2196ef9972d3d70b6a53b385dfe6e08a89fcfc6f384bdd1d0b5047104c9a9ced.pdf": {
+      "sha256": "2196ef9972d3d70b6a53b385dfe6e08a89fcfc6f384bdd1d0b5047104c9a9ced",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/2595fa45e157baedeb5eb1c07d0ae18fcd803ba407e6faa6e9753efca6e70c47.pdf": {
+      "sha256": "2595fa45e157baedeb5eb1c07d0ae18fcd803ba407e6faa6e9753efca6e70c47",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/ae5a28215782f138ba2902decb074f8334920c25fc196717ec0f36a5c8282273.pdf": {
+      "sha256": "ae5a28215782f138ba2902decb074f8334920c25fc196717ec0f36a5c8282273",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/0e0ee87122a6ace3f6a646a7fa6415cd049f41826fa32df957d89d15da60b40a.pdf": {
+      "sha256": "0e0ee87122a6ace3f6a646a7fa6415cd049f41826fa32df957d89d15da60b40a",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/ea8cffc8cc263bab519a93333ea4d802f6543599ea1e300e8c7cfd915f4f60ac.pdf": {
+      "sha256": "ea8cffc8cc263bab519a93333ea4d802f6543599ea1e300e8c7cfd915f4f60ac",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/ed4502822f46342c555a0af87dd2952877f8421d0e48d9f94182489d0223addb.pdf": {
+      "sha256": "ed4502822f46342c555a0af87dd2952877f8421d0e48d9f94182489d0223addb",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/1bce7210ea7a4b2223bc091812eeb9a484089f42f5a7ef63e5d7ccd549648983.pdf": {
+      "sha256": "1bce7210ea7a4b2223bc091812eeb9a484089f42f5a7ef63e5d7ccd549648983",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/ed60771938aeac03591f7e3e5be64f08acf44722fa282e7d168fb44df6f4e6c5.pdf": {
+      "sha256": "ed60771938aeac03591f7e3e5be64f08acf44722fa282e7d168fb44df6f4e6c5",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/9e319aa6d2b0cbf11c77128eb1b4570bfb990470709663b784efde53697fabc8.pdf": {
+      "sha256": "9e319aa6d2b0cbf11c77128eb1b4570bfb990470709663b784efde53697fabc8",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
+    "tests/fixtures/o09-native-outputs/5464533c9647b67eb320c40ccc5959537c09102ae75388f6a7675b433e745c9d.png": {
+      "sha256": "5464533c9647b67eb320c40ccc5959537c09102ae75388f6a7675b433e745c9d",
+      "classification": "excluded",
+      "obligations": "Research-only synthetic output/input from isolated Driver capture, not user data or product distribution. Embedded Japanese font where present is the existing test-only Noto three-glyph subset; retain adjacent OFL and capture provenance; ownership/legal acceptance not inferred."
+    },
     "apps/web/public/favicon.svg": {
       "sha256": "ec6bb9304e0aa9333c583dbc73bc50a3d5d679719e1c6810ae87344cd1665dae",
       "classification": "bundled",

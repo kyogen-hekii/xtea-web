@@ -38,7 +38,7 @@ const inspect = (value: Matrix) => inspectMatrix(root, value, ledger, m1);
 test('O09 denominator, original cases, versions, reader selectors, M1 definitions and gaps remain explicit', () => {
   expect(inspect(matrix)).toEqual([]);
   expect(matrix.rows.map((row) => row.id)).toEqual(ledger.items.map((item) => item.id));
-  expect(matrix.captures).toHaveLength(24);
+  expect(matrix.captures).toHaveLength(27);
   expect(
     matrix.rows
       .filter((row) => !row.captures.length)
@@ -343,6 +343,9 @@ test('O09 unavailable historical objects and legacy unknown commands remain expl
         'docs/inventory/driver-fonts-1111a-reference.json',
         'docs/inventory/driver-batch-1111a-reference.json',
         'docs/inventory/driver-record-1111a-reference.json',
+        'docs/inventory/driver-output-fields-1113a-reference.json',
+        'docs/inventory/driver-workbook-owners-1113a-reference.json',
+        'docs/inventory/driver-read-events-1113a-reference.json',
         'docs/inventory/report-boundary-1111a-reference.json',
       ].includes(capture.file)
     )

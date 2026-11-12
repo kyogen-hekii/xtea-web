@@ -1,6 +1,6 @@
 # O09 / G00.4 — original/Web output capture procedure
 
-Research only under D17. Product and ordinary tests remain Java-free. This procedure is implemented for the isolated XF290/XF100 probes, not a claim that every output owner/type is covered. See [actual capture/boundaries/findings](driver-outputs-1111a-reference.md) and [bounded font/style captures](driver-fonts-1111a-reference.md).
+Research only under D17. Product and ordinary tests remain Java-free. This procedure is implemented for the isolated XF290/XF100 probes and the [1113a real-field PDF](driver-output-fields-1113a-reference.md) / [XF110-XF200 workbook](driver-workbook-owners-1113a-reference.md) extensions, not a claim that every output owner/type is covered. See [actual capture/boundaries/findings](driver-outputs-1111a-reference.md) and [bounded font/style captures](driver-fonts-1111a-reference.md).
 
 ## 1. Pin inputs and producer before execution
 
@@ -11,6 +11,8 @@ node --import tsx tools/verify-driver-reference.ts .scratch/o09-native/lab ../.o
 if ($LASTEXITCODE -ne 0) { throw 'Original capture failed; do not publish/reuse an older result' }
 # Independent bounded fonts profile: use --fonts and a new output destination.
 # It passes the existing test Noto subset explicitly and hashes it/OFL; no font install.
+# --output-fields uses that same explicit font input but original field constructors/hydration.
+# --workbook-owners captures actual XF110 sublist / XF200 field-workbook methods.
 ```
 
 The producer records actual argv/subprocesses, runtime release/executable hashes, original JAR/source hashes before/after, exact probe revision/hash and per-case scope. It never resolves Java through PATH, changes JAVA_HOME or opens a window/browser. Failed/partial captures are not comparison evidence. A changed/missing runtime, artifact or source is a refusal, not a retry until green.
@@ -26,12 +28,12 @@ import {createHash} from 'node:crypto';
 import {extname} from 'node:path';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const c=JSON.parse(readFileSync(process.argv[2],'utf8'));
-if(!['--outputs','--fonts'].includes(c.environment.profile)||!c.originalFilesUnchanged||!c.o09Provenance.probe.revision)throw Error('Unqualified capture');
+if(!['--outputs','--fonts','--output-fields','--workbook-owners'].includes(c.environment.profile)||!c.originalFilesUnchanged||!c.o09Provenance.probe.revision)throw Error('Unqualified capture');
 const probe=readFileSync('tools/reference-probe/DriverProbe.java');
 if(hash(probe)!==c.probeSha256)throw Error('Probe changed: retrieve the exact captured revision, never copy today\'s source');
 const pending=new Map();
 for(const side of ['binary','pinned'])
- for(const a of [...(c[side].imageInput?[c[side].imageInput]:[]),...c[side].pdfOutputs.map(x=>x.artifact),...(c[side].excelOutputs??[]).map(x=>x.artifact)]) {
+ for(const a of [...(c[side].imageInput?[c[side].imageInput]:[]),...(c[side].pdfOutputs??[]).map(x=>x.artifact),...(c[side].excelOutputs??[]).map(x=>x.artifact)]) {
   const b=readFileSync(a.file);if(hash(b)!==a.sha256||b.length!==a.bytes)throw Error('Artifact changed/missing: '+a.file);
   pending.set(a.sha256,{bytes:b,file:'tests/fixtures/o09-native-outputs/'+a.sha256+extname(a.file)});
  }
@@ -72,4 +74,4 @@ Inspect the delivered artifact, not renderer input or a second call to the encod
 
 Add capture/payload hashes, every raw root/case, versions and features to `o09-comparisons.json`; add exactly named, hashed live readers for declared projections and update affected rows. Keep paths/metadata/unmeasured behavior unread rather than expanding a narrow passing assertion into full equivalence. Preserve old unknown argv as unknown. Classify real differences against source/approved ADRs; values/types/NULL/rounding/events/returns/data effects are not D16 error-detail exceptions.
 
-Run matrix/provenance guard and affected existing output consumers as separate single-file/maxWorkers1 commands; do not run a broad gate/build/browser while coordinating workers test. Final type/check and coordinator focused/full gates are separate evidence. For --fonts use a new reference destination and `application-o09-native-fonts.test.ts` (same one-worker flags); diagnostic files use `web-fonts/`. Current limits include XF390, Japanese beyond the three tested glyphs, all placement/style/type/failure/cancel paths and original application X3. Procedure availability is not completion of those comparisons or O09.
+Run matrix/provenance guard and affected existing output consumers as separate single-file/maxWorkers1 commands; do not run a broad gate/build/browser while coordinating workers test. Final type/check and coordinator focused/full gates are separate evidence. For --fonts use a new reference destination and `application-o09-native-fonts.test.ts` (same one-worker flags); diagnostic files use `web-fonts/`. The 1113a extensions use `application-o09-output-fields.test.ts` / `application-o09-workbook-owners.test.ts` and current maxWorkers2/no-install limits; preserve their generated bad-image bytes as a separate synthetic input and record clockDay for NULL-date workbook effects. Current limits include XF390, Japanese beyond the three tested glyphs, unmeasured placement/style/type/failure/cancel paths, inline resource-modal/font-bootstrap continuations and original application X3. Procedure availability is not completion of those comparisons or O09.
