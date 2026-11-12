@@ -194,7 +194,7 @@
       "status": "implemented",
       "workPackage": "P10",
       "acceptance": "ID・別名・型・必須・更新不可・説明・表示を編集する",
-      "remaining": "原版GUI・配布版の全属性/失敗系・native roundtripとWindows/Mac比較は未検証。全実装条件と独立レビューはdocs/review/reports/M08-ffe5fe73.md。",
+      "remaining": "1111a: 設計のみのModelerでの項目の複写（同じ表・別の表、新ID・順序・属性・ドメイン・IOTableField、1回の取消、保存・再読込）を追加（Modeler.java:21435–21489、docs/review/reports/M35-50a0b9ea.md）。原版GUI・配布版の全属性/失敗系・native roundtripとWindows/Mac比較は未検証。全実装条件と独立レビューはdocs/review/reports/M08-ffe5fe73.md。",
       "sources": ["modeler/help/TableField.HTML"],
       "implementationEvidence": [
         "apps/web/src/Modeler.tsx",
@@ -809,13 +809,14 @@
       "status": "implemented",
       "workPackage": "P12",
       "acceptance": "型・別名・キー・参照制約と設定をCREATE文へ変換する",
-      "remaining": "原版1.4.50の全設定・型・キー・条件付き参照・異常系の出力比較とWindows/Mac検証は未完了。X-TEA SQLテンプレートとして出力し、SQLite実行を意味しない。",
+      "remaining": "原版1.4.50の全設定・型・キー・条件付き参照・異常系の出力比較とWindows/Mac検証は未完了。従来の出力はX-TEA SQLテンプレート。1111a（docs/review/reports/M35-50a0b9ea.md）で、M1のG05.4に沿うSQLite向けDDLのプレビュー（型は実行時の対応表を共用、PK・SKの一意、XKは原版どおり非一意の索引、制約にする関係、条件付き存在は原版の扱い）と、使い捨てのSQLite DBへ適用して構造を照合する操作を追加。他DBの方言はM1後（D2）。",
       "sources": ["modeler/help/MainMenu.HTML", "modeler/help/System.HTML"],
       "implementationEvidence": [
         "packages/model/src/modeler-ddl.ts",
         "apps/web/src/ModelerDdl.tsx",
         "docs/inventory/modeler-ddl-reference.md",
-        "docs/review/reports/M35-ce738dbf.md"
+        "docs/review/reports/M35-ce738dbf.md",
+        "docs/review/reports/M35-50a0b9ea.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1585,10 +1586,10 @@
       "id": "R05",
       "area": "実行画面・呼出",
       "title": "XF100の初期読込・単独行・追加読込",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P06",
       "acceptance": "初期抑制と読み増し・単独行処理を定義どおりに行う",
-      "remaining": "原典との差（O09-1106C-02、open）: 原版は読取ルールの例外で子を取り消し、99を返して閉じる（XF100.java:1223–1230、815–818、855–867）が、Webは2ブロック目以降の読取失敗で子が待機したまま残る。修正（task/fix-1106c）はレビュー済みだが、統合時の全体試験で読取専用の副DBが開けなくなる回帰が見つかり未統合。配布版GUI・Macで初期抑制、全件/追加読取、単行CALL/RETURN、取消・再送・障害時の全境界比較は未検証。公開ソースと配布版の差、ブラウザー復元時の副作用抑止差を比較する。",
+      "remaining": "1111a（docs/review/reports/FIX-0b54748d.md）: O09-1106C-02を解消。読取ルールの例外では、初期・続き・全件・経路の再読取のどこでも子を取り消し、99を返して閉じる（XF100.java:1223–1230、815–818、855–867）。配布版GUI・Macで初期抑制、全件/追加読取、単行CALL/RETURN、取消・再送・障害時の全境界比較は未検証。公開ソースと配布版の差、ブラウザー復元時の副作用抑止差を比較する。",
       "sources": ["driver/help/Function100.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
@@ -1602,7 +1603,8 @@
         "apps/web/src/FunctionPrompt.tsx",
         "apps/web/src/DefinitionEditor.tsx",
         "docs/tasks/R05.md",
-        "docs/review/reports/R05-9a10095.md"
+        "docs/review/reports/R05-9a10095.md",
+        "docs/review/reports/FIX-0b54748d.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2013,17 +2015,18 @@
       "id": "R16",
       "area": "実行画面・呼出",
       "title": "XF290の図形・画像・バーコード",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P08",
       "acceptance": "文字書式と図形・画像・バーコードを正しい位置へ出力する",
-      "remaining": "原典との差（O09-1106C-03、open）: 原版は画像が取れないとき例外を表示してその部分を省き、PDFの生成を続ける（XF290.java:471–476、505–508、547–632、XFUtility.java:1693–1728）。Webは帳票全体を失敗にする。原典に合わせる修正が残る（安全な資産の境界は維持）。原版配布版の配置・スタイル・画像・バーコード異常系とWindows/Mac印刷・回復の比較は未検証。旧PDF417非ASCII互換も未検証。",
+      "remaining": "1111a（docs/review/reports/R16-b314885c.md）: O09-1106C-03を解消。画像が取れないときは、生成元の帳票機能と定義上の位置・理由を警告に示してその部分を省き、PDFの生成と通常の確定を続ける（XF290.java:471–476、505–508、547–632、XFUtility.java:1693–1728）。警告に画像の値・認証情報・ホストのパスは出さない。XF390の失敗セルは既定フォントでファイル名を描く（XF390.java:898–908、981–991）。安全でない・他プロジェクトの資産は読まない。原版配布版の配置・スタイル・画像・バーコード異常系とWindows/Mac印刷・回復の比較は未検証。旧PDF417非ASCII互換も未検証。",
       "sources": ["driver/help/Function290.HTML", "driver/help/EditCodes.HTML"],
       "implementationEvidence": [
         "packages/model/src/report-definition.ts",
         "packages/storage/src/application-report-graphics.ts",
         "packages/storage/src/application-report-adapters.ts",
         "packages/storage/src/application-report-pdf.ts",
-        "docs/review/reports/R16-c96dce32.md"
+        "docs/review/reports/R16-c96dce32.md",
+        "docs/review/reports/R16-b314885c.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3245,17 +3248,18 @@
       "id": "S14",
       "area": "スクリプト・共通API",
       "title": "システム変数の読取・更新",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P09",
       "acceptance": "型付き変数取得・更新と特殊値展開を再現する",
-      "remaining": "原典との差（O09-1106C-01、open）: 原版のsetSystemVariantは自動確定の別接続で書き、呼出し元の取消後も残る（Session.java:2152–2174、XFTableOperator.java:114–122、671–680）が、Webは呼出し元の取引に含めて一緒に戻す。修正（共通の独立記録 ADR 0004 による確定、task/fix-1106c）はレビュー済みだが、統合時の全体試験で回帰が見つかり未統合。原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
+      "remaining": "1111a（docs/review/reports/FIX-0b54748d.md）: O09-1106C-01を解消。setSystemVariantは共通の独立記録（ADR 0004）で確定し、呼出し元の取消後も残る（Session.java:2152–2174、XFTableOperator.java:114–122、671–680）。原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
       "sources": ["driver/help/Session.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-session.ts",
         "packages/storage/src/application-system-variants.ts",
         "packages/storage/src/application-float32.ts",
         "docs/session-runtime.md",
-        "docs/review/reports/S14-e29f1724.md"
+        "docs/review/reports/S14-e29f1724.md",
+        "docs/review/reports/FIX-0b54748d.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4037,7 +4041,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "有効版を固定し差分検査後にDBへ適用する",
-      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否。D11(c)（2026-11-11決定、docs/milestones/m1-decisions.md）により、公開時はキーの形だけを確かめ、絞り込みは使うときに利用者の値で確かめる実装が残る（open）。1105a: 再構築時、管理外のCHECK・生成列・部分索引の条件・索引式・ビュー・トリガー・DEFAULTは元の文面のまま保持し、それらが読む列の削除・改名・型変更は変更前に対象と理由を示して拒否する。所有するdefaultは、原版のDerby文法が出せる形（NULL、型付きリテラル、JDBC日時リテラル、CURRENT DATE/TIME/TIMESTAMP、引数の型を検査したDATE/TIME/TIMESTAMP）を共通文法で受け付ける。原版が出せない計算式・CASE・副問い合わせは拒否で正しい（docs/review/reports/O02-94cb9550.md）。1106a（docs/review/reports/O02-01632852.md）: 共通の日時adapterで、旧暦をまたぐ日付の通し日、24時を含む一日の終わり、原版JDBCの日付・時刻側の変換を保存する。定数式は原版Derbyと同じく、桁の決まった小数の割り算、ABS/SQRT/MOD、連結、暗黙の数値変換、束縛時に検査する正当なCAST（選ばれない分岐も含む）、CASE/NULLIF/COALESCE、NULLと範囲の順序を守るLENGTH/SUBSTR/LOCATE/TRIM、INSERT時に評価する時計を受け付ける。日時から文字へのCASTは同じ結果を出せるadapterがないため理由を示して拒否。接続の利用者・スキーマ・ロールのdefaultと、地域依存の日時文字列は、D15(b)（2026-11-11決定）によるプロジェクトのSQL互換contextの実装が残り（open）、設定されるまでは理由を示して拒否。1106b（docs/review/reports/O02-ddbc7cd0.md）: 原版がDEFAULTで受け付ける形をDerbyの文法・binderで確かめ、データ型の包み・取出し関数（日時から文字への形を除く）、JDBCのLENGTH/CURDATE/CURTIME、CONCAT、SYSFUNの8関数、原典どおりのEXP/LN/LOG（fdlibm、出典表示つき）、IN/BETWEEN/WHENの並び、CASEの結果型、BOOLEAN・CLOBのCAST、動的な正確数値・UTF-16 adapter、Derbyと同じNULLIF/COALESCEの型、演算ごとの桁の上限、DOUBLEの負のゼロ、空白を補う文字比較、LIKE/ESCAPEを実装。文字比較とLIKEはS30の述語と共通の部品（sql-native-functions.ts）。D16(a)（2026-11-11決定、docs/adr/0008-engine-internals-and-rare-features.md）により、エンジン内部の動き・エラーの細部・ほとんど使われない機能は仕様差として拒否し、残件から外す。残る工学課題（open、次の作業でD16により区分けし直す）: 日時と文字の変換の形、残る数学・暦の関数と日時の加減算、より広いCAST、XML（共通の値の運び手とadapter）。Javaの関数・型は関数の目録・型・本体の資料がなく保留（blocked）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
+      "remaining": "外部DB接続/DDLはM1後（D2）。D7(a)は1104aで統合: 再構築時、定義外のCHECK・生成列・外部キー・UNIQUE・COLLATEは参照する列が変わらなければ元の文面のまま保持し、索引・トリガー・ビューは元のSQLのまま保持する。参照する列の変更や確実に解析できない形は、変更前に対象と理由を示して拒否する。コピーはINSERT OR ABORTと行数照合で、違反時は全体を戻す（docs/review/reports/O02-23edbcd7.md）。参照条件に利用者ごとの値を使う参照は、強制しない（下流にも強制がない）ものだけ公開でき、強制するものは理由を示して拒否。D11(c)（2026-11-11決定、docs/milestones/m1-decisions.md）により、公開時はキーの形だけを確かめ、絞り込みは使うときに利用者の値で確かめる実装が残る（open）。1105a: 再構築時、管理外のCHECK・生成列・部分索引の条件・索引式・ビュー・トリガー・DEFAULTは元の文面のまま保持し、それらが読む列の削除・改名・型変更は変更前に対象と理由を示して拒否する。所有するdefaultは、原版のDerby文法が出せる形（NULL、型付きリテラル、JDBC日時リテラル、CURRENT DATE/TIME/TIMESTAMP、引数の型を検査したDATE/TIME/TIMESTAMP）を共通文法で受け付ける。原版が出せない計算式・CASE・副問い合わせは拒否で正しい（docs/review/reports/O02-94cb9550.md）。1106a（docs/review/reports/O02-01632852.md）: 共通の日時adapterで、旧暦をまたぐ日付の通し日、24時を含む一日の終わり、原版JDBCの日付・時刻側の変換を保存する。定数式は原版Derbyと同じく、桁の決まった小数の割り算、ABS/SQRT/MOD、連結、暗黙の数値変換、束縛時に検査する正当なCAST（選ばれない分岐も含む）、CASE/NULLIF/COALESCE、NULLと範囲の順序を守るLENGTH/SUBSTR/LOCATE/TRIM、INSERT時に評価する時計を受け付ける。日時から文字へのCASTは同じ結果を出せるadapterがないため理由を示して拒否。接続の利用者・スキーマ・ロールのdefaultと、地域依存の日時文字列は、D15(b)（2026-11-11決定）によるプロジェクトのSQL互換contextの実装が残り（open）、設定されるまでは理由を示して拒否。1106b（docs/review/reports/O02-ddbc7cd0.md）: 原版がDEFAULTで受け付ける形をDerbyの文法・binderで確かめ、データ型の包み・取出し関数（日時から文字への形を除く）、JDBCのLENGTH/CURDATE/CURTIME、CONCAT、SYSFUNの8関数、原典どおりのEXP/LN/LOG（fdlibm、出典表示つき）、IN/BETWEEN/WHENの並び、CASEの結果型、BOOLEAN・CLOBのCAST、動的な正確数値・UTF-16 adapter、Derbyと同じNULLIF/COALESCEの型、演算ごとの桁の上限、DOUBLEの負のゼロ、空白を補う文字比較、LIKE/ESCAPEを実装。文字比較とLIKEはS30の述語と共通の部品（sql-native-functions.ts）。1111a（docs/review/reports/O02-b9540790.md）: 1106cのチェックポイント（TIMESTAMPの暦の中核、CHAR()の幅、REALの畳み込み、バイナリのNULLIFとCOALESCEの幅）を統合。値の使い回し・実行計画に依存する形は、NOT/De Morganの向きや問い合わせの全経路（35経路を監査）を通しても拒否する。D16(a)（2026-11-11決定、docs/adr/0008-engine-internals-and-rare-features.md）により、エンジン内部の動き・エラーの細部・ほとんど使われない機能は仕様差として拒否し、残件から外す。残る工学課題（open、次の作業でD16により区分けし直す）: 日時と文字の変換の形、残る数学・暦の関数と日時の加減算、より広いCAST、XML（共通の値の運び手とadapter）。Javaの関数・型は関数の目録・型・本体の資料がなく保留（blocked）。共通の値adapterのない物理型は明示的に拒否。原版GUI/Mac・電源断復旧の比較は未検証。",
       "sources": ["driver/help/MainMenu.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4054,7 +4058,8 @@
         "docs/review/reports/O02-94cb9550.md",
         "docs/review/reports/O02-01632852.md",
         "packages/storage/src/sql-native-functions.ts",
-        "docs/review/reports/O02-ddbc7cd0.md"
+        "docs/review/reports/O02-ddbc7cd0.md",
+        "docs/review/reports/O02-b9540790.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4173,10 +4178,10 @@
       "id": "O07",
       "area": "運用・移行・品質",
       "title": "型・精度・時刻・日本語・大容量",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P14",
       "acceptance": "全型の境界・文字・大量データを入出力して照合する",
-      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). D13(a) (user decision 2026-11-05) is integrated in batch 1105a (docs/review/reports/O07-3f834769.md): default-all lists show a first page of 50 rows and read the rest on demand or by an explicit read-all; at 100,000 rows the first page takes 0.2-0.3 s for lists with shared and per-row scripts and for an evaluated filter that accepts every row. Remaining: a script-evaluated filter that accepts few rows must run row rules until 50 rows are accepted (1 row in 100: about 4 s; 1 in 10,000 scans every row), missing the 2 s target. D14(a) (user decision 2026-11-11, docs/milestones/m1-decisions.md): cap the rows (or time) scanned per read and show the rows found, the number scanned and a continue action; implementation open; read-all through a retained run takes about 2 min at 100,000 scripted rows (124 s Web / 122 s imported): profiled in batch 1106a (docs/review/reports/O07-83ec8a3c.md), the cost is row evaluation in the Asyncify VM that retained runs use (about 1.6 times the synchronous HTTP path the pre-D13 75 s figure came from), not D13 continuation; no target is defined for read-all, so this is open engineering. The capacity tool now measures fresh first pages (FIX-1106). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
+      "remaining": "D6 provisional targets (D6(a)/(b), decided 2026-10-28, docs/milestones/m1-decisions.md) were measured with tools/measure-capacity.ts alone on main 0fa6d980 with 100,000 rows: every bounded list display, candidate open and XF200/XF310 save meets its target (docs/review/reports/O07-6481e252.md). D13(a) (user decision 2026-11-05) is integrated in batch 1105a (docs/review/reports/O07-3f834769.md): default-all lists show a first page of 50 rows and read the rest on demand or by an explicit read-all; at 100,000 rows the first page takes 0.2-0.3 s for lists with shared and per-row scripts and for an evaluated filter that accepts every row. Remaining: a script-evaluated filter that accepts few rows must run row rules until 50 rows are accepted (1 row in 100: about 4 s; 1 in 10,000 scans every row), missing the 2 s target; D14(a) (user decision 2026-11-11, docs/milestones/m1-decisions.md) is integrated in batch 1111a (docs/review/reports/O07-a3a8708a.md): one read scans at most 500 rows, shows the rows found, the number scanned and a continue action, and continues or reads all through the D13 frozen-key mechanism; measured first page 0.56–0.97 s at 100,000 rows for 1 match in 100 and in 10,000 (specification difference from the original by D14(a)); read-all through a retained run takes about 2 min at 100,000 scripted rows (124 s Web / 122 s imported): profiled in batch 1106a (docs/review/reports/O07-83ec8a3c.md), the cost is row evaluation in the Asyncify VM that retained runs use (about 1.6 times the synchronous HTTP path the pre-D13 75 s figure came from), not D13 continuation; no target is defined for read-all (D6 sets targets for the first display and saving only), so it is recorded, not an M1 criterion: 143–144 s at 100,000 scripted rows (1111a). The capacity tool now measures fresh first pages (FIX-1106). U17 Integer/Double provenance is a specification difference by D12(c) (decided 2026-11-04, docs/adr/0007-web-numbers-without-java-boxing.md), not remaining work. Native binary roundtrips through the S03 carriers (NULL/empty, near-limit with atomic refusal, export, backup) are integrated. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/review/reports/O07-6481e252.md.",
       "sources": [
         "driver/help/System.HTML",
         "driver/help/Table.HTML",
@@ -4197,7 +4202,8 @@
         "packages/storage/src/application-list-invocation.ts",
         "packages/storage/src/connection-persistence.ts",
         "docs/review/reports/O07-3f834769.md",
-        "docs/review/reports/O07-83ec8a3c.md"
+        "docs/review/reports/O07-83ec8a3c.md",
+        "docs/review/reports/O07-a3a8708a.md"
       ],
       "verification": {
         "status": "partial-tests",

@@ -16,7 +16,7 @@
     "browserCasesPassed": 15
   },
   "status": "in_progress",
-  "nextCriterion": "G02.1",
+  "nextCriterion": "G00.1",
   "progressMeaning": "36条件の合格数を記録する。本体の完成率・工数消化率へ換算しない。",
   "statusMeaning": {
     "pending": "未着手",
@@ -40,6 +40,7 @@
           "summary": "配布版Modeler 1.4.50 / Editor・Driver 1.3.36と固定ソースの差のうち、M1対象の呼出・採番・Evaluator・イベント・帳票・関係判定を分類し、版とソース/ヘルプの位置を記録する。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/inventory/driver-db-reference.md",
             "docs/inventory/driver-db-reference.json",
             "tools/verify-driver-reference.ts",
@@ -140,6 +141,7 @@
           "summary": "XF000/100/110/200/300/310とTableEvaluatorについて、BR/AR/BC/AC/BU/AU/BD/AD・参照前後・AS・Holdの有効な組合せと期待する実行順を表にし、比較用の実行ログを得る。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/inventory/driver-db-reference.md",
             "docs/inventory/driver-db-reference.json",
             "tools/verify-driver-reference.ts",
@@ -175,6 +177,7 @@
           "summary": "明示commit/rollback、取消、例外、RETURN_CODE、未確定終了、採番の取消/再設定、更新カウンタの省略/指定/なしを原版で確認する。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/inventory/driver-db-reference.md",
             "docs/inventory/driver-db-reference.json",
             "tools/verify-driver-reference.ts",
@@ -235,6 +238,11 @@
           "summary": "原本を変更せず、一時DB・専用定義で表示/返却値/全DB値/イベント/出力を採取する比較手順を用意する。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/tasks/O09.md",
+            "docs/review/reports/O09-e031e043.md",
+            "docs/inventory/o09-comparisons.json",
+            "packages/model/src/o09-comparison.test.ts",
             "docs/inventory/driver-db-reference.md",
             "docs/inventory/driver-db-reference.json",
             "tools/verify-driver-reference.ts",
@@ -297,8 +305,14 @@
         {
           "id": "G01.1",
           "summary": "TableEvaluatorのキー・値・select/next・clear・フィールド取得・insert/update/delete/checkOnlyを実装する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/S08-c034b49a.md",
+            "docs/review/reports/S08-3f474720.md",
+            "docs/review/reports/I04-3f35ae0f.md",
+            "docs/milestones/m1-decisions.md",
+            "tests/e2e/table-evaluator.spec.ts",
             "docs/table-evaluator-runtime.md",
             "packages/storage/src/application-table-evaluator.test.ts",
             "packages/storage/src/application-execution.test.ts",
@@ -318,6 +332,7 @@
           "summary": "`getNextNumber` / `setNextNumber` / `AUTO_NUMBER`を定義された制御表から実行する。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/numbering-runtime.md",
             "docs/adr/0004-independent-number-reservations.md",
             "docs/inventory/driver-db-reference.json",
@@ -337,8 +352,16 @@
         {
           "id": "G01.3",
           "summary": "操作名形式のTableOperatorとEvaluatorを、画面・スクリプト・子呼出の同じ取引に参加させる。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/S07-0af349ac.md",
+            "docs/review/reports/S09-adc56d2b.md",
+            "docs/review/reports/I05-41cfca96.md",
+            "docs/nested-transactions-runtime.md",
+            "packages/storage/src/application-nested-transactions.test.ts",
+            "packages/storage/src/application-o09-core-outcomes.test.ts",
+            "tests/e2e/nested-transactions.spec.ts",
             "docs/table-evaluator-runtime.md",
             "packages/storage/src/application-table-evaluator.test.ts",
             "packages/storage/src/application-execution.test.ts",
@@ -382,8 +405,9 @@
         {
           "id": "G01.4",
           "summary": "対象6型でイベント表を適用し、variantの機能寿命、oldValue/valueChanged、編集可・有効・警告/エラー・色・候補を画面と保存検査に反映する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "packages/storage/src/application-rules.ts",
             "packages/storage/src/application-runtime.ts",
             "packages/storage/src/application.test.ts",
@@ -404,7 +428,9 @@
             "apps/web/src/RecordForm.tsx",
             "docs/record-rule-call-runtime.md",
             "packages/storage/src/application-record-rule-call.test.ts",
-            "tests/e2e/record-rule-call.spec.ts"
+            "tests/e2e/record-rule-call.spec.ts",
+            "docs/review/reports/FIX-0b54748d.md",
+            "packages/storage/src/application-system-variant-recovery.test.ts"
           ],
           "commits": [
             "b640429",
@@ -417,17 +443,10 @@
             "42a5077",
             "e294799",
             "45e050b",
-            "84dcdbd"
+            "84dcdbd",
+            "92c96266"
           ],
-          "notes": [
-            "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。",
-            "区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。",
-            "一回の読込/保存の各段階で同じVM・variant・項目・Evaluatorを保持。BR/参照読込前の仮想値、参照/物理/明示仮想旧値、警告/エラーと解除を検証。保存後ルールからの関連表更新と例外時の両表/監査rollbackを確認。HTTP入力待ち/親子画面の寿命、動的UI/保存検査は残る。",
-            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
-            "前段の「参照読込前の仮想値保持」を修正。XF200参照項目は原版のBR(alias)直後に初期化し、参照先仮想値も消す。主表のBR仮想値は保持する。PROMPT_LIST除外等の全比較は残る。",
-            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
-            "保持するXF200を非同期QuickJSへ接続。参照/検査/書込のイベント列は同期経路と共通のジェネレーターで実行し、項目/旧値/variant/変数を子呼出/対話待ちで維持する。他型の保持と全イベント比較は未完了。"
-          ]
+          "notes": "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。,区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。,一回の読込/保存の各段階で同じVM・variant・項目・Evaluatorを保持。BR/参照読込前の仮想値、参照/物理/明示仮想旧値、警告/エラーと解除を検証。保存後ルールからの関連表更新と例外時の両表/監査rollbackを確認。HTTP入力待ち/親子画面の寿命、動的UI/保存検査は残る。,XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。,前段の「参照読込前の仮想値保持」を修正。XF200参照項目は原版のBR(alias)直後に初期化し、参照先仮想値も消す。主表のBR仮想値は保持する。PROMPT_LIST除外等の全比較は残る。,通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。,保持するXF200を非同期QuickJSへ接続。参照/検査/書込のイベント列は同期経路と共通のジェネレーターで実行し、項目/旧値/variant/変数を子呼出/対話待ちで維持する。他型の保持と全イベント比較は未完了。 2026-11-12: the remaining S14 part (setSystemVariant commits independently, Session.java:2152–2174) is integrated in 92c96266 (docs/review/reports/FIX-0b54748d.md); full gate 92c9626679c5 PASS."
         }
       ]
     },
@@ -463,8 +482,16 @@
         {
           "id": "G02.1",
           "summary": "XF000/100/110/200/300/310の有効な呼出元・呼出先を共通の実行フレームへ接続する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/R29-9c057a65.md",
+            "docs/review/reports/R20-32616cd8.md",
+            "docs/review/reports/R09-81debe43.md",
+            "docs/r29-call-lifetime-runtime.md",
+            "packages/storage/src/application-call-lifetime.test.ts",
+            "tests/e2e/call-lifetime.spec.ts",
+            "docs/milestones/m1-decisions.md",
             "docs/inventory/r17-tabs-verification.json",
             "packages/storage/src/application-header-tabs.test.ts",
             "tests/e2e/header-tabs.spec.ts",
@@ -549,6 +576,7 @@
           "summary": "型別の予約引数と戻り値をG00で確定した範囲で実装する。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/inventory/r17-tabs-verification.json",
             "packages/storage/src/application-header-tabs.test.ts",
             "tests/e2e/header-tabs.spec.ts",
@@ -632,8 +660,18 @@
         {
           "id": "G02.3",
           "summary": "CheckListDialogの複数選択・初期選択・並べ替え・取消、InputDialog内のプロンプト、PROMPT_LIST0/1/2、動的候補/プロンプトを共通化する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/S24-d9d7fa9f.md",
+            "docs/review/reports/S23-9e0f4b74.md",
+            "docs/review/reports/R27-26b78051.md",
+            "docs/review/reports/R28-321c68f6.md",
+            "packages/storage/src/application-input-dialog.test.ts",
+            "packages/storage/src/application-prompt-list.test.ts",
+            "tests/e2e/input-dialog.spec.ts",
+            "tests/e2e/prompt-list.spec.ts",
+            "docs/milestones/m1-decisions.md",
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
@@ -689,8 +727,9 @@
         {
           "id": "G02.4",
           "summary": "XF100の初期読込抑制/追加読込/単独行処理、ADD/CALL/EXIT、XF200の照会/追加/変更/複写/削除・連続追加/後続機能、XF300の見出し/明細からの呼出を定義どおり動かす。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
@@ -717,7 +756,9 @@
             "docs/inventory/driver-header-execution-reference.md",
             "packages/storage/src/application-header-execution.test.ts",
             "tests/e2e/header-execution.spec.ts",
-            "examples/header-execution.json"
+            "examples/header-execution.json",
+            "docs/review/reports/FIX-0b54748d.md",
+            "packages/storage/src/application-o09-list-outcomes.test.ts"
           ],
           "commits": [
             "97ba68a",
@@ -728,16 +769,10 @@
             "b17535d",
             "e93dd07",
             "53d37be",
-            "e839366"
+            "e839366",
+            "92c96266"
           ],
-          "notes": [
-            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
-            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
-            "コピー時の非自動キーを保持し、編集可否を初期化。原版固定ソースに合わせ、削除は照会から操作する。ContinueAdd/FunctionAfterInsertの未対応検査は追加/複写時だけに限定し、既存行のEDIT/照会を阻害しない。連続追加/登録後機能そのものは未対応。",
-            "ContinueAdd/FunctionAfterInsertを実装。各登録を確定して選択、続行で同じ入力/項目/variantを維持しAUTO_NUMBERだけ次回用へ戻す。終了10/続行後取消11と最後のキー、再送、手入力キー重複を検証。後続は共有確定後にキーを受け取り、子取消/例外/99でも親10を保持。明細内連番と全型/引数・原版GUI選択は残る。",
-            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
-            "2026-09-20 XF300仕上げ: XF300のHEADER/ADD/CALL/EXITを実装。明細行からの呼出/返信、全初期読込指定、XF100等の残りは維持。"
-          ]
+          "notes": "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。,通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。,コピー時の非自動キーを保持し、編集可否を初期化。原版固定ソースに合わせ、削除は照会から操作する。ContinueAdd/FunctionAfterInsertの未対応検査は追加/複写時だけに限定し、既存行のEDIT/照会を阻害しない。連続追加/登録後機能そのものは未対応。,ContinueAdd/FunctionAfterInsertを実装。各登録を確定して選択、続行で同じ入力/項目/variantを維持しAUTO_NUMBERだけ次回用へ戻す。終了10/続行後取消11と最後のキー、再送、手入力キー重複を検証。後続は共有確定後にキーを受け取り、子取消/例外/99でも親10を保持。明細内連番と全型/引数・原版GUI選択は残る。,XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。,2026-09-20 XF300仕上げ: XF300のHEADER/ADD/CALL/EXITを実装。明細行からの呼出/返信、全初期読込指定、XF100等の残りは維持。 2026-11-12: the remaining R05 part (a later-block XF100 read failure cancels the child and returns 99, XF100.java:1223–1230) is integrated in 92c96266; full gate 92c9626679c5 PASS."
         }
       ]
     },
@@ -757,8 +792,15 @@
         {
           "id": "G03.1",
           "summary": "XF110の選択→編集→検査のみ→保存、PREV/NEXT・条件への復帰を実装する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/R10-bbb9fcf1.md",
+            "docs/review/reports/R11-62e23f27.md",
+            "docs/inventory/driver-db-reference.md",
+            "packages/storage/src/application-batch-update.test.ts",
+            "packages/storage/src/application-batch-grouping.test.ts",
+            "tests/e2e/batch-update.spec.ts",
             "docs/review/reports/R09-81debe43.md",
             "docs/review/reports/batch4-9edc0a86.md",
             "packages/storage/src/application-batch-navigation.test.ts",
@@ -776,24 +818,49 @@
         {
           "id": "G03.2",
           "summary": "XF110のBatchTable/BatchFieldによるグループ集約とBatchRecordFunctionの後続呼出を実装する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G03.3",
           "summary": "XF310のAddRowList・ADD_SELECTED・CALL_TO_ADD、見出し/明細同時更新、明細採番とAS集計、親削除と削除順を実装する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/R20-32616cd8.md",
+            "docs/review/reports/R21-bbfec185.md",
+            "docs/review/reports/R22-1c8c578c.md",
+            "docs/review/reports/R22-b850918d.md",
+            "docs/tasks/R22-evidence.md",
+            "packages/storage/src/application-row-addition.test.ts",
+            "packages/storage/src/application-aggregate-numbering-delete.test.ts",
+            "tests/e2e/detail-row-add.spec.ts",
+            "tests/e2e/aggregate-numbering-delete.spec.ts",
+            "tests/e2e/aggregate-review.spec.ts",
+            "docs/milestones/m1-decisions.md"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G03.4",
           "summary": "XF300の最大20明細タブと抑制、XF110/310の対象イベント・入力制御・進捗/エラーをブラウザーで検証する。",
-          "status": "pending",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/R17-be99dd95.md",
+            "docs/review/reports/R17-fd2301df.md",
+            "docs/review/reports/O08-1d5116a9.md",
+            "docs/review/reports/O07-3f834769.md",
+            "packages/storage/src/application-list-snapshot-budget.test.ts",
+            "tests/e2e/rule-events.spec.ts",
+            "tests/e2e/batch-update.spec.ts",
+            "tests/e2e/aggregate-review.spec.ts",
+            "tests/e2e/header-read-count.spec.ts",
             "docs/inventory/r17-tabs-verification.json",
             "docs/inventory/driver-header-tabs-reference.md",
             "tests/e2e/header-tabs.spec.ts"
@@ -825,8 +892,15 @@
         {
           "id": "G04.1",
           "summary": "対象6型とXF290の、今回実行する属性・項目・明細・ボタン・呼出/交換・採番・候補・帳票句をWebで追加/編集/保存/適用できる。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/E11-59adfcbe.md",
+            "docs/tasks/E11-evidence.md",
+            "packages/legacy-import/src/function-definitions.test.ts",
+            "packages/storage/src/application-o09-editor-outcomes.test.ts",
+            "tests/e2e/function-definition-editor.spec.ts",
+            "tests/e2e/definition-integration.spec.ts",
             "apps/web/src/DetailCallEditor.tsx",
             "apps/web/src/detail-call.test.ts",
             "tests/e2e/detail-call-editor.spec.ts",
@@ -881,8 +955,17 @@
         {
           "id": "G04.2",
           "summary": "スクリプトの位置付き構文エラー、イベント順・Hold、参照切れ・不正な型/ボタン組合せ・未使用機能/使途を表示し、該当定義へ移動する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/E09-de6e5cc.md",
+            "docs/review/reports/E10-406adbb1.md",
+            "docs/review/reports/E14-45927176.md",
+            "docs/review/reports/E15-1d3956a.md",
+            "packages/model/src/definition-diagnostics.test.ts",
+            "packages/model/src/native-script-syntax.test.ts",
+            "tests/e2e/script-syntax.spec.ts",
+            "tests/e2e/definition-diagnostics.spec.ts",
             "packages/model/src/application.ts",
             "apps/web/src/detail-call.ts",
             "apps/web/src/detail-call.test.ts",
@@ -901,16 +984,33 @@
         {
           "id": "G04.3",
           "summary": "対象要素の複写で内部IDを分離し、依存関係のある削除を検査する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/E13-e5082280.md",
+            "docs/review/reports/batch1-7bf0f13d.md",
+            "docs/tasks/E13-evidence.md",
+            "packages/model/src/definition-nodes-review.test.ts",
+            "tests/e2e/definition-history.spec.ts"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G04.4",
           "summary": "定義/スクリプトの全文検索と置換プレビュー、メニューの名称/順序/呼出、対象画面の配置・タブ・無効ボタンのプレビューを用意する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/E14-45927176.md",
+            "docs/review/reports/E12-cec6dd78.md",
+            "docs/review/reports/E05-4e057915.md",
+            "packages/model/src/definition-scan.test.ts",
+            "packages/model/src/screen-layout.test.ts",
+            "tests/e2e/definition-scan.spec.ts",
+            "tests/e2e/definition-preview.spec.ts",
+            "tests/e2e/menu-editor.spec.ts"
+          ],
           "commits": [],
           "notes": []
         }
@@ -934,43 +1034,79 @@
         {
           "id": "G05.1",
           "summary": "共通ドメインの型・桁・小数と所属項目を編集する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/M04-eba64bd.md",
+            "docs/tasks/M04.md",
+            "packages/model/src/modeler-domains.test.ts",
+            "packages/storage/src/application-modeler-domains.test.ts",
+            "tests/e2e/modeler-domains.spec.ts"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G05.2",
           "summary": "PK/SK/FK/XKと複合キー・昇降順、親子/派生/参照・条件付き存在を原版のキー/ドメイン規則で判定・描画・検査する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/M09-e167e2a0.md",
+            "docs/review/reports/M10-a6f8368b.md",
+            "docs/review/reports/M11-456df705.md",
+            "docs/inventory/modeler-key-reference.md",
+            "packages/model/src/modeler-keys.test.ts",
+            "packages/model/src/model-relations.test.ts",
+            "packages/model/src/modeler-relationship-conditions.test.ts",
+            "tests/e2e/modeler-keys.spec.ts",
+            "tests/e2e/modeler-relations.spec.ts",
+            "tests/e2e/modeler-conditions.spec.ts"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G05.3",
           "summary": "テーブル/項目の追加・複写・削除・並べ替え、関連を持つ要素のUndo/Redo、幅・端点・複数移動・関係の表示切替を実装する。",
-          "status": "pending",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/M07-5705844.md",
+            "docs/review/reports/M08-ffe5fe73.md",
+            "docs/review/reports/M16-1e8b9117.md",
+            "docs/review/reports/M12-94ceaa7.md",
+            "packages/storage/src/application-o09-modeler-outcomes.test.ts",
+            "packages/model/src/definition-history.test.ts",
+            "tests/e2e/modeler-history.spec.ts",
+            "tests/e2e/modeler-diagram-operations.spec.ts",
+            "tests/e2e/modeler-fields.spec.ts",
             "docs/tasks/m08-field-order.md",
             "docs/inventory/m08-field-order-verification.json",
             "docs/review/reports/M08-776d76c.md",
-            "tests/e2e/modeler-field-order.spec.ts"
+            "tests/e2e/modeler-field-order.spec.ts",
+            "docs/review/reports/M35-50a0b9ea.md"
           ],
           "commits": [
-            "454b2a5eb4649b33be494aca1343a56314e4f12e"
+            "454b2a5eb4649b33be494aca1343a56314e4f12e",
+            "2a771a7e"
           ],
-          "notes": [
-            "2026-09-22 M08項目並替の区切りのみ。上下/境界/保存待機、native順序と未知属性保持、取込/保存/reload/適用を確認。独立レビュー実2回でRV-01/02解消。統合worktreeで全282単体/35fileと全Edge47件成功。複写/削除/Undo/Redo/図操作等を含む本条件全体の受入は未完了で、pendingを維持する。"
-          ]
+          "notes": "2026-09-22 M08項目並替の区切りのみ。上下/境界/保存待機、native順序と未知属性保持、取込/保存/reload/適用を確認。独立レビュー実2回でRV-01/02解消。統合worktreeで全282単体/35fileと全Edge47件成功。複写/削除/Undo/Redo/図操作等を含む本条件全体の受入は未完了で、pendingを維持する。 2026-11-12: GAP-02 (individual field copy in the design-only Modeler, Modeler.java:21435–21489) is integrated in 2a771a7e (docs/review/reports/M35-50a0b9ea.md); full gate 92c9626679c5 PASS."
         },
         {
           "id": "G05.4",
           "summary": "SQLite向けDDLを型/キー/参照から生成してプレビューする。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/M35-50a0b9ea.md",
+            "tests/e2e/modeler-ddl.spec.ts",
+            "packages/storage/src/modeler-sqlite.ts"
+          ],
+          "commits": [
+            "2a771a7e"
+          ],
+          "notes": " 2026-11-12: GAP-01 (SQLite DDL preview from types/keys/references, applied to a disposable DB and compared; other dialects stated as after M1, D2) is integrated in 2a771a7e (docs/review/reports/M35-50a0b9ea.md); full gate 92c9626679c5 PASS."
         }
       ]
     },
@@ -988,8 +1124,14 @@
         {
           "id": "G06.1",
           "summary": "XF290の単票PDFを、ページ設定・日本語フォント・Text/DataSource/SystemVariant/Date/DateTime・対象読取/出力イベントから生成し、FILE_NAMEを呼出元へ返す。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/report-pdf-runtime.md",
+            "docs/review/reports/S02-8e873f13.md",
+            "docs/review/reports/I07-ead1400b.md",
+            "packages/storage/src/application-report-events.test.ts",
+            "tests/e2e/report-events.spec.ts",
             "docs/review/reports/R15-74a2fe08.md",
             "packages/storage/src/application-report-pdf.test.ts",
             "tests/e2e/report-pdf.spec.ts"
@@ -1007,6 +1149,7 @@
           "summary": "Line/Rect/Image/DataSourceImage/Barcodeの単票句と、単票で使う書式を扱う。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/review/reports/R16-c96dce32.md",
             "docs/review/reports/I08-6a673334.md",
             "tests/e2e/report-graphics.spec.ts",
@@ -1023,8 +1166,10 @@
         {
           "id": "G06.3",
           "summary": "XF100/110の一覧とXF200の単票をOUTPUTからExcelへ出力する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/excel-output.md",
             "docs/review/reports/R32-0b396ab4.md",
             "packages/storage/src/application-excel-output.test.ts",
             "tests/e2e/excel-output.spec.ts"
@@ -1040,8 +1185,10 @@
         {
           "id": "G06.4",
           "summary": "PDFは抽出文字/数値・ページ数/境界・画像で、Excelはセルの型/値/書式/順序で原版と比較する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md"
+          ],
           "commits": [],
           "notes": [
             "実ファイル検査基盤は統合済みだが原版との比較完了ではない。実装gateや独立レビューを原版比較へ換算しない。"
@@ -1063,32 +1210,57 @@
         {
           "id": "G07.1",
           "summary": "Web定義・版履歴・業務DB・登録資産をマニフェスト/形式版/ハッシュ付きでバックアップする。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/O03-dd84b170.md",
+            "docs/tasks/O03-evidence.md",
+            "packages/model/src/project-backup.ts",
+            "packages/storage/src/project-backup.test.ts",
+            "apps/server/src/project-backup.test.ts",
+            "tests/e2e/project-backup.spec.ts"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G07.2",
           "summary": "ファイルを検査して復元プレビューを表示し、新規プロジェクトへ復元できる。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/O03-dd84b170.md",
+            "docs/tasks/O03-evidence.md",
+            "packages/storage/src/project-backup.test.ts",
+            "apps/server/src/project-backup.test.ts",
+            "tests/e2e/project-backup.spec.ts"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G07.3",
           "summary": "不正なパス・破損・ハッシュ不一致・未対応の形式版・欠けた資産・途中失敗を検出する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "verified",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/review/reports/O03-dd84b170.md",
+            "docs/tasks/O03-evidence.md",
+            "packages/storage/src/project-backup.test.ts",
+            "packages/storage/src/project-backup-review.test.ts",
+            "apps/server/src/project-backup.test.ts",
+            "tests/e2e/project-backup.spec.ts"
+          ],
           "commits": [],
           "notes": []
         },
         {
           "id": "G07.4",
           "summary": "Windowsで別の保存先へ復元し、再起動後に設計・入力・出力を再実行する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md"
+          ],
           "commits": [],
           "notes": []
         }
@@ -1106,8 +1278,10 @@
         {
           "id": "G08.1",
           "summary": "IDだけでなく構造も異なる2つのアプリを、同じビルドで新規作成/インポートする。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md"
+          ],
           "commits": [],
           "notes": []
         },
@@ -1116,6 +1290,7 @@
           "summary": "原本受注生産のコピーを再監査し、初期表示・引数付き実行・更新/取消・出力の成功/未対応/業務上の拒否を分けて記録する。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "docs/platform-verification.json",
             "tools/verify-application.ts",
             "tools/verify-record-frames.ts",
@@ -1165,6 +1340,7 @@
           "summary": "TypeScript/lint/format、既存と追加のVitest・本番ビルド・Edge E2Eをすべて通す。",
           "status": "in_progress",
           "evidence": [
+            "docs/milestones/m1-criteria-audit.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
             "docs/record-execution-runtime.md",
@@ -1263,8 +1439,10 @@
         {
           "id": "G08.4",
           "summary": "36条件の証拠と未解決差を見直し、機能台帳と実装状況を更新する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/milestones/m1-criteria-audit.md"
+          ],
           "commits": [],
           "notes": []
         }
