@@ -131,7 +131,15 @@ export function applicationExcelOutput(
         'ExcelセルのEditCode・バーコード指定は未対応です: ' + item.source,
         422,
       );
-    const value = row.values[item.source] ?? null;
+    const numeric =
+      /^(?:INTEGER|INT|SMALLINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)(?:\b|\()/i.test(
+        field.type,
+      );
+    const stored = row.values[item.source] ?? null;
+    // XF100:5367–5383 hydrates SQL NULL numerics as 0/0.0 before the
+    // Excel writer (:1847–1848,1877–1887) assigns numeric type/format.
+    // Project only here: never replace the retained draft or stored SQL NULL.
+    const value = stored === null && numeric ? '0' : stored;
     const color = row.fieldStates?.[item.source]?.color;
     if (value === null || value === '') return { value, color };
     if (field.type === 'DATE')
@@ -175,10 +183,6 @@ export function applicationExcelOutput(
     const choice = row.fieldChoices?.[item.source];
     if (choice || types.some((t) => ['MSEQ', 'FYEAR'].includes(t)))
       return { value: String(fieldChoiceLabel(choice, value) ?? value), color };
-    const numeric =
-      /^(?:INTEGER|INT|SMALLINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)(?:\b|\()/i.test(
-        field.type,
-      );
     if (!numeric) return { value, color };
     // A function key does not blur the focused editor. Use its shared string-only
     // conversion without changing the draft, retained offer, or exact stored scalar.

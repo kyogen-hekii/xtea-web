@@ -26,7 +26,7 @@ import {
   type AppFieldState,
   type ModelField,
 } from '@xtea/model';
-import { StorageError, TimerPreviewBoundaryError } from './errors';
+import { FieldValidationError, StorageError, TimerPreviewBoundaryError } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
@@ -1543,6 +1543,22 @@ export class RuleExecution {
     }
   }
 
+  /** SubList:5767 resets the native validation flag independently of whether
+   * the Web permits browser edits (virtual/PK/group cells stay protected).
+   * A BU setEditable(false) still suppresses component-only scalar checks. */
+  batchValidationEditable(scope: RecordValues): Record<string, boolean> {
+    if (!this.vm) return {};
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.serialize(
+      `JSON.stringify(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,field])=>[key,field.controls==='detail110' && typeof field.checkEditable==='boolean' ? field.checkEditable : field.isEditable()])))`,
+    );
+    try {
+      return JSON.parse(this.vm.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
   resetEditable(scope: RecordValues, except: string[] = []) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(
@@ -1807,9 +1823,8 @@ export class RuleExecution {
         Object.keys(scope).find((source) => source.replace('.', '_') === binding) ??
         binding;
       if (field.invalid)
-        throw new StorageError(
+        throw new FieldValidationError(
           field.error || field.warning || '入力を確認してください。',
-          422,
           source,
         );
     }

@@ -165,7 +165,7 @@ for (const type of ['XF110', 'XF310'] as const)
           } else state = await f.reply(state, { cancel: true });
         }
         f.success(state);
-        expect(state.commits).toBe(save ? 2 : 1);
+        expect(state.commits).toBe(save ? (type === 'XF110' ? 3 : 2) : 1); // insert + XF110 CHECK + save
         if (save) {
           const saved = f.snapshot();
           expect(saved.header[0]!.TITLE).toBe('child update');

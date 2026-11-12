@@ -160,7 +160,7 @@ test('E10 RV-01: XF110 without BatchTable advertises and runs selected-row BU/AU
 
 for (const prefix of ['UpdateA', 'UnrelatedUpdate'])
   for (const child of [false, true])
-    test(`${prefix}: ${child ? 'child' : 'ordinary'} all-row CHECK invariant and successful UPDATE/replay`, async () => {
+    test(`${prefix}: ${child ? 'child' : 'ordinary'} CHECK preserves draft, checkpoints caller and permits UPDATE/replay`, async () => {
       const f = await setup(prefix, (f) => {
         f.batch.scripts.push({
           id: 'after',
@@ -189,8 +189,18 @@ for (const prefix of ['UpdateA', 'UnrelatedUpdate'])
       );
       s = checked;
       expect(f.dialog(s).message).toContain('全行');
-      expect(f.record()).toEqual(original);
-      expect(f.auditSnapshot()).toEqual(journal);
+      if (child) {
+        // CHECK commits the caller's earlier COUNT=8, not the offered COUNT=11.
+        expect(f.record().values).toEqual({ ...original.values, [f.table.id + '.COUNT']: '8' });
+        expect(f.record().revision).not.toBe(original.revision);
+        const checkpoint = f.auditSnapshot();
+        expect(checkpoint.history.length).toBe(journal.history.length + 1);
+        expect(checkpoint.revisions.length).toBe(journal.revisions.length);
+        expect(checkpoint.revisions).not.toEqual(journal.revisions);
+      } else {
+        expect(f.record()).toEqual(original);
+        expect(f.auditSnapshot()).toEqual(journal);
+      }
       expect(f.store.executionState(f.id, s.id, 'owner')).toEqual(s);
       const update = {
         stepId: s.pending!.stepId,

@@ -654,7 +654,7 @@ for (const type of ['XF110', 'XF310'] as const)
     }
     expect(state.status, state.error).toBe('failed');
     expect(state.error).toContain('parent after imported save');
-    expect(state.commits).toBe(1);
+    expect(state.commits).toBe(type === 'XF110' ? 2 : 1); // XF110 CHECK + UPDATE
     const after = observe();
     expect(after.rows[0]!.VALUE).toBe('imported checkpoint');
     expect(after.history.length).toBe(before.history.length + (type === 'XF110' ? 1 : 2));
@@ -737,7 +737,13 @@ test('XF110 ordinary close never commits, but UPDATE checkpoints the parent and 
           values: { [f.table.id + '.COUNT']: '12' },
         })),
       });
-      expect(observe()).toEqual(before);
+      // Native XF110 CHECK checkpoints pending caller work, not the edited
+      // detail draft. UPDATE then checkpoints only the saved detail change.
+      const checked = observe();
+      expect(checked.groups[0]!.NAME).toBe('parent write');
+      expect(checked.rows).toEqual(before.rows);
+      expect(checked.history.length).toBe(before.history.length + 1);
+      expect(checked.versions).not.toEqual(before.versions);
       state = await send(state, {
         action: 'batchButton',
         source: batch().buttons.find((button) => button.action === 'UPDATE')!.id,

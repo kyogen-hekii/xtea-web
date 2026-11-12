@@ -60,7 +60,7 @@ import { executeTableOperator, type OperatorRequest } from './application-table-
 import { missingReferenceValue } from './application-record-values';
 import { validateHeaderKeyDialogValue } from './application-header-key-input';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
-import { StorageError, TimerPreviewBoundaryError } from './errors';
+import { FieldValidationError, StorageError, TimerPreviewBoundaryError } from './errors';
 import { assertMainWrite } from './application-store';
 import { ListReadSnapshot } from './application-list-read-snapshot';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
@@ -2444,6 +2444,7 @@ export class ScriptExecution {
           const attempt = this.boundary();
           const rules = this.selectionRules!;
           const failedBefore = this.failedChild;
+          let checkCompleted = false;
           rules.setBatchEditing(true);
           if (checking) this.previewDepth++;
           try {
@@ -2512,16 +2513,31 @@ export class ScriptExecution {
               this.commitReturn(returned, functionId);
               return { parameters: rules.parameterMap(), returnMap: returned };
             }
+            checkCompleted = checking;
           } catch (error) {
             this.endBoundary(attempt, true);
             if (this.stopped) throw error;
             if (!(error instanceof StorageError) || error instanceof RuleScriptError) throw error;
+            // Native batch-field/BC validation contributes to the ordinary error
+            // count. Do not mistake a generic422/refusal/exception for that count.
+            checkCompleted =
+              checking &&
+              error instanceof FieldValidationError &&
+              !frame.close &&
+              this.failedChild === failedBefore;
             this.failedChild = failedBefore;
             message = error.message;
           } finally {
             if (checking) this.previewDepth--;
             endPreview?.();
           }
+          // XF110_SubList:1449–1452 explicitly commits the shared manual
+          // connection after CHECK, even with validation errors. First discard
+          // speculative CHECK writes/numbering; then checkpoint the caller's
+          // pending state through the normal audit/version/session boundary.
+          // Ordinary detail and batch-field diagnostics both reach this point;
+          // closing, real exceptions and refused unsupported forms never do.
+          if (checkCompleted) this.commit();
         } else if (button?.action === 'PREV') {
           frame.stage = 'main';
           this.selectionRules?.setBatchEditing(false);

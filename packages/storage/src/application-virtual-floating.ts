@@ -1,5 +1,5 @@
 import { javaNumericInput, type ModelField } from '@xtea/model';
-import { StorageError } from './errors';
+import { FieldValidationError } from './errors';
 
 /** XFUtility:843–856 classifies these as FLOAT; XF100:3734–3770 compares
  * them as Double, not binary32. This is a transient value adapter ONLY.
@@ -19,6 +19,6 @@ export function virtualFloatingValue(field: ModelField, input: string): number {
     !Number.isFinite(Number(value)) ||
     !Number.isFinite(number)
   )
-    throw new StorageError(field.name + ': 数値形式・範囲を確認してください。', 422, field.id);
+    throw new FieldValidationError(field.name + ': 数値形式・範囲を確認してください。', field.id);
   return number;
 }

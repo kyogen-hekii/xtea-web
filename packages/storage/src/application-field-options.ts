@@ -12,7 +12,7 @@ import {
 } from '@xtea/model';
 import { controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
-import { StorageError } from './errors';
+import { FieldValidationError, StorageError } from './errors';
 import { normalizeFieldValue } from './application-record-values';
 
 function userVariantTable(db: DatabaseSync, document: ModelDocument) {
@@ -163,6 +163,9 @@ export function validateFieldChoices(
     const value = field.type === 'CHAR' && raw != null ? unpadChar(raw) : raw;
     if (field.nullable && (value === null || value === '')) continue;
     if (!choices.items.some((item) => item.value === value))
-      throw new StorageError(field.name + ': 定義された候補から選択してください。', 422, field.id);
+      throw new FieldValidationError(
+        field.name + ': 定義された候補から選択してください。',
+        field.id,
+      );
   }
 }

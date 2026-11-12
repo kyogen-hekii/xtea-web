@@ -204,7 +204,7 @@ for (const type of ['XF110', 'XF310'] as const)
       expect(result.status, result.error).toBe('completed');
       expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
       expect(result.result).not.toHaveProperty('CHILD_ONLY');
-      expect(result.commits).toBe(outcome === 'save' ? 2 : 1);
+      expect(result.commits).toBe(outcome === 'save' ? (type === 'XF110' ? 3 : 2) : 1); // insert + XF110 CHECK + save
       expect(read()).toBe(outcome === 'save' ? 'child update' : 'inserted header');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     });

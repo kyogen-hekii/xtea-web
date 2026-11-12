@@ -41,7 +41,10 @@ reproduce native null-file exceptions, temp-file paths, or local-file browsing.
   `Double.parseDouble` (`XF100.java:1847–1848,1877–1878`). If the serialized numeric
   value differs from the exact input (including percent scaling), the download and
   run messages visibly warn about rounding. DB, retained screens/drafts and PDF
-  keep their exact values. Nonfinite results fail explicitly; NO_EDIT/HH_MM remain text.
+  keep their exact values. Numeric SQL NULL projects to Excel zero with the field's
+  numeric format (`XF100.java:5367–5383,1847–1848,1877–1887`; FIX-1112a /
+  O09-1111A-12), without replacing retained/DB NULL or nonnumeric blank cells.
+  Nonfinite results fail explicitly; NO_EDIT/HH_MM remain text.
 - PNG/JPEG/GIF/BMP pictures come only from the owning project's asset table, using
   `resolveAsset` path/case/Unicode rules and `ImageFileFolder`; pictures/media are
   embedded, not linked. No filesystem/network fetch or asset migration during OUTPUT.

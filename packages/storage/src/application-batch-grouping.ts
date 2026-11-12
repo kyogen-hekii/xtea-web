@@ -27,7 +27,7 @@ import {
   type RecordValues,
   type ScriptParameters,
 } from '@xtea/model';
-import { StorageError } from './errors';
+import { FieldValidationError, StorageError } from './errors';
 import { assertMainWrite } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { isDeepStrictEqual } from 'node:util';
@@ -42,6 +42,7 @@ import {
 import {
   normalizedNativeFields as normalized,
   normalizeFieldValue,
+  validateBatchFieldConstraints,
   validateNativeUniqueKeys as validateUniqueKeys,
   validateNativeReferences as validateReferences,
 } from './application-record-values';
@@ -576,24 +577,7 @@ export class BatchGrouping {
         const resolved = sourceField(this.document, config.table, item.source)!;
         if (resolved.reference || autoNumberId(resolved.field)) continue;
         const value = values[resolved.field.id] ?? null;
-        const problem = recordScalarError(resolved.field, item, value);
-        if (problem) throw new StorageError(problem, 422, item.source);
-        if (
-          !resolved.field.nullable &&
-          [
-            'SMALLINT',
-            'INTEGER',
-            'BIGINT',
-            'DECIMAL',
-            'NUMERIC',
-            'REAL',
-            'FLOAT',
-            'DOUBLE',
-          ].includes(resolved.field.type) &&
-          value !== null &&
-          Number(value) === 0
-        )
-          throw new StorageError(resolved.field.name + 'を入力してください。', 422, item.source);
+        validateBatchFieldConstraints(resolved.field, item, value);
       }
       const checked = {
         ...values,
@@ -615,7 +599,7 @@ export class BatchGrouping {
         ) {
           const message = resolved.field.name + ': 定義されたバッチ候補から選択してください。';
           rules.setFieldError(this.values, item.source, message);
-          throw new StorageError(message, 422, item.source);
+          throw new FieldValidationError(message, item.source);
         }
       }
       validateFieldChoices(this.db, this.document, config.table, checked, skip);

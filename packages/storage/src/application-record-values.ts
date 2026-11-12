@@ -7,6 +7,9 @@ import {
   referenceKeyShapeProblems,
   fieldOptionDefinition,
   sourceField,
+  optionTokens,
+  recordScalarError,
+  type ScreenField,
   type ModelReference,
   type ModelDocument,
   type ModelField,
@@ -16,7 +19,7 @@ import {
 import { FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { referenceTable, runtimeReadProjection } from './application-reference-table';
-import { StorageError } from './errors';
+import { FieldValidationError, StorageError } from './errors';
 import {
   applicationSqlValue,
   comparableSqlValue,
@@ -116,7 +119,7 @@ export function normalizeFieldValue(
     field.size > 0 &&
     value.replace(/^-/, '').length > field.size
   )
-    fail(field.name + ': 入力桁数を超えています。', field.id);
+    throw new FieldValidationError(field.name + ': 入力桁数を超えています。', field.id);
   validateFieldInput(field, value, isKey);
   if (virtualFloatingField(field)) {
     if (value !== null) virtualFloatingValue(field, value);
@@ -129,6 +132,8 @@ export function normalizeFieldValue(
     applicationSqlValue(field, padded);
     return padded;
   } catch (error) {
+    if (error instanceof FieldValidationError)
+      throw new FieldValidationError(field.name + ': ' + error.message, field.id);
     if (error instanceof StorageError) fail(field.name + ': ' + error.message, field.id);
     throw error;
   }
@@ -139,7 +144,33 @@ export function normalizeFieldValue(
 export function validateScreenFieldValue(field: ModelField, value: string | null) {
   validateFieldInput(field, value);
   if (field.type === 'CHAR' && value !== null && value.length > field.size)
-    fail(field.name + ': 入力桁数を超えています。', field.id);
+    throw new FieldValidationError(field.name + ': 入力桁数を超えています。', field.id);
+}
+
+/** XF110_SubList:3466–3534 / 6219–6286. Called only for native-visible
+ * primary batch fields or visible editable primary detail columns. SQL-required
+ * NULL/text/byte validation remains in the shared normalizer; these component
+ * predicates additionally count numeric zero and even nullable empty year text. */
+export function validateBatchFieldConstraints(
+  field: ModelField,
+  item: ScreenField,
+  value: string | null,
+) {
+  const problem = recordScalarError(field, item, value);
+  if (problem) throw new FieldValidationError(problem, item.source);
+  const numeric =
+    /^(?:SMALLINT|INTEGER|INT|BIGINT|DECIMAL|NUMERIC|REAL|FLOAT|DOUBLE)(?:\b|\()/.test(field.type);
+  if (numeric && !field.nullable && value !== null && Number(value) === 0)
+    throw new FieldValidationError(field.name + 'を入力してください。', item.source);
+  const types = optionTokens(field.attributes.TypeOptions ?? '');
+  if (!numeric && field.type !== 'DATE' && !nativeBinaryType(field.type)) {
+    const text = value ?? '';
+    if (
+      (types.includes('YMONTH') && text.length < 6) ||
+      (types.includes('FYEAR') && text.length < 4)
+    )
+      throw new FieldValidationError(field.name + 'を入力してください。', item.source);
+  }
 }
 
 /** Common required/valid-text checks; BOOLEAN false codes retain their empty-string semantics. */
@@ -155,9 +186,9 @@ function validateFieldInput(field: ModelField, value: string | null, isKey = fal
     (!field.nullable || isKey) &&
     (value === null || (!nativeBinaryType(field.type) && !value.trim() && !booleanValue))
   )
-    fail(field.name + 'を入力してください。', field.id);
+    throw new FieldValidationError(field.name + 'を入力してください。', field.id);
   if (value !== null && (Buffer.from(value).toString('utf8') !== value || value.includes('\0')))
-    fail(field.name + ': 文字を確認してください。', field.id);
+    throw new FieldValidationError(field.name + ': 文字を確認してください。', field.id);
 }
 
 export function validateUniqueKeys(
@@ -188,7 +219,7 @@ export function validateUniqueKeys(
           (exclude ? ' AND NOT (' + exclude.sql + ')' : ''),
       )
       .get(...key.fields.map((id) => bind(table, id, values[id]!)), ...(exclude?.params ?? []));
-    if (duplicate) throw new StorageError('キーが重複しています。', 422, key.fields[0]);
+    if (duplicate) throw new FieldValidationError('キーが重複しています。', key.fields[0]);
   }
 }
 
@@ -299,7 +330,8 @@ export function validateReferences(
       let next = referenceValues;
       while (next.every((value, index) => !missingReferenceValue(fields[index]!, value))) {
         const key = JSON.stringify(next);
-        if (visited.has(key)) fail('参照関係が循環しています。', reference.fields[0]);
+        if (visited.has(key))
+          throw new FieldValidationError('参照関係が循環しています。', reference.fields[0]);
         visited.add(key);
         // Batch CHECK must evaluate the final graph, including links changed in
         // other selected rows, without temporarily writing or replaying scripts.
@@ -347,7 +379,10 @@ export function validateReferences(
         )
         .get(...params, ...predicate.params)
     )
-      fail('参照先の' + target.name + 'が見つかりません。', reference.fields[0]);
+      throw new FieldValidationError(
+        '参照先の' + target.name + 'が見つかりません。',
+        reference.fields[0],
+      );
   }
 }
 

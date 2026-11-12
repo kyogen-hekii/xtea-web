@@ -5,7 +5,7 @@ import {
   parseFiniteFloat32,
   type ModelField,
 } from '@xtea/model';
-import { StorageError } from './errors';
+import { FieldValidationError, StorageError } from './errors';
 import { sqlValue } from './legacy-data';
 
 /** Application-native fields have their own byte-object adapter. This is not an
@@ -54,14 +54,14 @@ export function applicationSqlValue(field: ModelField, value: string | null): SQ
     const problem = applicationTypeProblem(field);
     if (problem) throw new StorageError(field.id + ': ' + problem, 422);
     if (value === null && !field.nullable)
-      throw new StorageError(field.id + ': NULLにできない項目です。', 422);
+      throw new FieldValidationError(field.id + ': NULLにできない項目です。');
     if (value !== null && field.size > 0 && value.length > field.size)
-      throw new StorageError(field.id + ': 入力桁数を超えています。', 422);
+      throw new FieldValidationError(field.id + ': 入力桁数を超えています。');
     return value;
   }
   if (['DOUBLE', 'REAL', 'TIMETZ', 'TIMESTAMPTZ'].includes(field.type)) {
     if (value === null) {
-      if (!field.nullable) throw new StorageError(field.id + ': NULLにできない項目です。', 422);
+      if (!field.nullable) throw new FieldValidationError(field.id + ': NULLにできない項目です。');
       return null;
     }
     const floating = ['DOUBLE', 'REAL'].includes(field.type);
@@ -76,32 +76,41 @@ export function applicationSqlValue(field: ModelField, value: string | null): SQ
           (Number.isFinite(Date.parse(value.slice(0, 10) + 'T00:00:00Z')) &&
             new Date(value.slice(0, 10) + 'T00:00:00Z').toISOString().slice(0, 10) ===
               value.slice(0, 10)));
-    if (!valid) throw new StorageError(field.id + ': 型と値が一致しません。', 422);
+    if (!valid) throw new FieldValidationError(field.id + ': 型と値が一致しません。');
     // SQLite REAL stores IEEE numeric values; timezone values retain their offset in TEXT.
     return floating ? (field.type === 'REAL' ? parseFiniteFloat32(value) : Number(value)) : value;
   }
-  if (!nativeBinaryType(field.type))
-    return sqlValue(
-      {
-        name: field.id,
-        type: field.type as Parameters<typeof sqlValue>[0]['type'],
-        size: field.size,
-        scale: field.scale,
-        nullable: field.nullable,
-      },
-      value,
-    );
+  if (!nativeBinaryType(field.type)) {
+    const column = {
+      name: field.id,
+      type: field.type as Parameters<typeof sqlValue>[0]['type'],
+      size: field.size,
+      scale: field.scale,
+      nullable: field.nullable,
+    };
+    // Reject unsupported type/shape outside the value-validation boundary.
+    const problem = dataTypeProblem(column);
+    if (problem) throw new StorageError(field.id + ': ' + problem, 422);
+    try {
+      return sqlValue(column, value);
+    } catch (error) {
+      // With a supported column, sqlValue's only StorageError is bad data.
+      if (error instanceof StorageError && error.status === 422)
+        throw new FieldValidationError(error.message, error.field);
+      throw error;
+    }
+  }
   const problem = applicationTypeProblem(field);
   if (problem) throw new StorageError(field.id + ': ' + problem, 422);
   if (value === null) {
-    if (!field.nullable) throw new StorageError(field.id + ': NULLにできない項目です。', 422);
+    if (!field.nullable) throw new FieldValidationError(field.id + ': NULLにできない項目です。');
     return null;
   }
   const bytes = Buffer.from(value, 'base64');
   if (bytes.toString('base64') !== value)
-    throw new StorageError(field.id + ': Base64の形式が正しくありません。', 422);
+    throw new FieldValidationError(field.id + ': Base64の形式が正しくありません。');
   if (['BINARY', 'VARBINARY'].includes(field.type) && field.size > 0 && bytes.length > field.size)
-    throw new StorageError(field.id + ': バイナリの入力桁数を超えています。', 422);
+    throw new FieldValidationError(field.id + ': バイナリの入力桁数を超えています。');
   return bytes;
 }
 

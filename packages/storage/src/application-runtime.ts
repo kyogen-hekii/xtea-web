@@ -5,6 +5,7 @@ import {
   normalizeFieldValue,
   normalizeNativeFieldValue,
   validateScreenFieldValue,
+  validateBatchFieldConstraints,
   boundValue,
   boundNativeValue,
   keyCondition,
@@ -115,7 +116,7 @@ import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
 import { ruleReferencePhases } from '@xtea/model';
-import { StorageError } from './errors';
+import { FieldValidationError, StorageError } from './errors';
 import { closeDatabase, transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
 import { LIST_READ_SCAN_LIMIT, ListReadSnapshot } from './application-list-read-snapshot';
@@ -624,7 +625,7 @@ function* referenceSteps(
         fn?.type !== 'XF110' ||
         event !== 'BU' ||
         !checkErrors ||
-        !(error instanceof StorageError)
+        !(error instanceof FieldValidationError)
       )
         throw error;
       for (const id of reference.fields)
@@ -921,11 +922,34 @@ export async function applicationValidateBatchRows(
     // clears them and starts a new accumulator, preserving correction/retry.
     for (const [source, message] of stageFailures) rules.setFieldError(scope, source, message);
     const current = localValues(table, scope);
-    const report = (error: unknown, sources: string[]) => {
-      const message = error instanceof Error ? error.message : String(error);
+    const report = (error: FieldValidationError, sources: string[]) => {
+      const message = error.message;
       for (const source of sources) rules.setFieldError(scope, source, message);
       errors.push(`${index + 1}行: ${message}`);
     };
+    // SubList:5781–5786 counts component constraints only on visible,
+    // editable primary columns (including virtual ones), not reference fields.
+    const editable = rules.batchValidationEditable(scope);
+    for (const item of fn.columns) {
+      const resolved = sourceField(document, table, item.source);
+      if (
+        !resolved ||
+        resolved.reference ||
+        !item.visible ||
+        optionTokens(item.options).includes('HIDDEN') ||
+        editable[item.source.replace('.', '_')] === false ||
+        deferredSources.includes(item.source)
+      )
+        continue;
+      try {
+        validateBatchFieldConstraints(resolved.field, item, current[resolved.field.id] ?? null);
+        if (resolved.field.virtual)
+          validateScreenFieldValue(resolved.field, current[resolved.field.id] ?? null);
+      } catch (error) {
+        if (!(error instanceof FieldValidationError)) throw error;
+        report(error, [item.source]);
+      }
+    }
     for (const field of table.fields.filter((field) => !field.virtual)) {
       const source = table.id + '.' + field.id;
       if (deferredSources.includes(source)) continue;
@@ -942,7 +966,10 @@ export async function applicationValidateBatchRows(
           !(field.nullable && current[field.id] === '') &&
           !state.valueList.some((value) => normalizeFieldValue(field, value) === current[field.id])
         )
-          fail(field.name + ': 定義された候補から選択してください。', field.id);
+          throw new FieldValidationError(
+            field.name + ': 定義された候補から選択してください。',
+            field.id,
+          );
         validateFieldChoices(
           db,
           document,
@@ -951,6 +978,7 @@ export async function applicationValidateBatchRows(
           table.fields.filter((item) => item.id !== field.id).map((item) => item.id),
         );
       } catch (error) {
+        if (!(error instanceof FieldValidationError)) throw error;
         report(error, [source]);
       }
     }
@@ -967,7 +995,9 @@ export async function applicationValidateBatchRows(
     try {
       if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
         fail('このテーブルは更新禁止です。');
-      assertWriteKeys(entry);
+      assertWriteKeys(entry, {}, (message) => {
+        throw new FieldValidationError(message);
+      });
       if (!Object.values(offeredStates(rules, scope)).some((state) => state.invalid))
         validateUniqueKeys(
           db,
@@ -978,7 +1008,8 @@ export async function applicationValidateBatchRows(
           deferredSources.map((source) => source.slice(table.id.length + 1)),
         );
     } catch (error) {
-      const field = error instanceof StorageError ? error.field : undefined;
+      if (!(error instanceof FieldValidationError)) throw error;
+      const field = error.field;
       report(
         error,
         field ? [table.id + '.' + field] : primaryKey(table).map((id) => table.id + '.' + id),
@@ -1016,7 +1047,8 @@ export async function applicationValidateBatchRows(
           [reference],
         );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        if (!(error instanceof FieldValidationError)) throw error;
+        const message = error.message;
         for (const id of reference.fields)
           rules.setFieldError(row.values, id.includes('.') ? id : table.id + '.' + id, message);
         errors.push(`${index + 1}行: ${message}`);
@@ -4128,7 +4160,11 @@ function* prepareWriteSteps(
   assertWriteKeys(prepared, links);
   return prepared;
 }
-function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
+function assertWriteKeys(
+  prepared: PreparedWrite,
+  links: RecordValues = {},
+  rejectKeyChange: typeof fail = fail,
+) {
   const { table, before, values, fn } = prepared;
   const protectedKeys = ['XF200', 'XF110'].includes(fn.type)
     ? [...new Set([...primaryKey(table), ...functionKeyFields(fn, table)])]
@@ -4141,13 +4177,13 @@ function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
         comparableSqlValue(boundValue(table, id, before.values[id] ?? null)),
     )
   )
-    fail('ルールで登録済みの主キーを変更することはできません。');
+    rejectKeyChange('ルールで登録済みの主キーを変更することはできません。');
   for (const [id, value] of Object.entries(links))
     if (
       comparableSqlValue(boundValue(table, id, values[id] ?? null)) !==
       comparableSqlValue(boundValue(table, id, value))
     )
-      fail('ルールで明細の所属を変更することはできません。');
+      rejectKeyChange('ルールで明細の所属を変更することはできません。');
 }
 function persistWrite(...args: Parameters<typeof persistWriteSteps>): AppRecord | null {
   return runRuleSteps(args[1], persistWriteSteps(...args));

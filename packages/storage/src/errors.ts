@@ -8,6 +8,15 @@ export class StorageError extends Error {
   }
 }
 
+/** An ordinary field/value validation count, not an unsupported definition,
+ * script exception, ownership conflict or database/tool failure. Callers may
+ * retain its diagnostic while completing the native validation checkpoint. */
+export class FieldValidationError extends StorageError {
+  constructor(message: string, field?: string) {
+    super(message, 422, field);
+  }
+}
+
 /** A clean speculative rule cannot suspend in a timer, but may correct its draft. */
 export class TimerPreviewBoundaryError extends StorageError {
   constructor() {

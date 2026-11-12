@@ -688,37 +688,49 @@ for (const childCaller of [false, true])
     expect(result.count).toBe(2);
     s = result.state;
     expect(batch(s).message).toContain('全行');
-    expect(h.snapshot()).toEqual(before);
+    const checkpoint = h.snapshot();
+    if (childCaller) {
+      // XF110 CHECK discards Evaluator preview effects, then checkpoints the
+      // common caller's earlier COUNT=8 through the shared transaction.
+      expect(checkpoint.tables[0]).toEqual(
+        before.tables[0]!.map((row) => ({ ...row, ...(row.ID === 1 ? { COUNT: 8 } : {}) })),
+      );
+      expect(checkpoint.tables.slice(1)).toEqual(before.tables.slice(1));
+      expect(checkpoint.history.length).toBe(before.history.length + 1);
+      expect(checkpoint.versions.length).toBe(before.versions.length);
+      expect(checkpoint.versions).not.toEqual(before.versions);
+    } else expect(checkpoint).toEqual(before);
     result = await h.options(
       await h.reply(s, {
         action: 'batchButton',
         source: batch(s).buttons.find((b) => b.action === 'UPDATE')!.id,
       }),
-      before,
+      checkpoint,
     );
     s = result.state;
     expect(s.status).toBe(childCaller ? 'failed' : 'completed');
     expect(s.error ?? s.result?.RETURN_MESSAGE).toContain('later caller failure');
     if (!childCaller) expect(s.result?.RETURN_CODE).toBe('99');
-    expect(h.snapshot()).toEqual(before);
+    expect(h.snapshot()).toEqual(checkpoint);
     s = await enter(await h.start(childCaller ? f.root.id : f.batch.id));
     result = await h.options(
       await h.reply(s, { action: 'batchCheck', edits: edits(s, false) }),
-      before,
+      checkpoint,
     );
     s = result.state;
     expect(batch(s).message).toContain('全行');
+    const retryCheckpoint = h.snapshot();
     result = await h.options(
       await h.reply(s, {
         action: 'batchButton',
         source: batch(s).buttons.find((b) => b.action === 'UPDATE')!.id,
       }),
-      before,
+      retryCheckpoint,
     );
     expect(result.state.status, result.state.error).toBe('completed');
     const after = h.snapshot();
     expect(after.tables[2]).toHaveLength(4);
-    expect(after.history.length - before.history.length).toBe(childCaller ? 7 : 6);
+    expect(after.history.length - before.history.length).toBe(childCaller ? 8 : 6);
     expect(after.versions.length - before.versions.length).toBe(4);
   });
 

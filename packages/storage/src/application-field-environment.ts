@@ -681,7 +681,7 @@ export const fieldEnvironment = `
       }
     }
     isEditable() { return ['column','static-header'].includes(this.kind) ? false : this.editable; }
-    setEditable(value) { if (!['column','static-header'].includes(this.kind)) this.editable=!!value && !this.permanent; }
+    setEditable(value) { if (!['column','static-header'].includes(this.kind)) { if(this.controls==='detail110') this.checkEditable=!!value; this.editable=!!value && !this.permanent; } }
     // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
     isVisible() { return this.visible; }
     setVisible(value) { if(!['screen','detail110','batch'].includes(this.kind)) throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }

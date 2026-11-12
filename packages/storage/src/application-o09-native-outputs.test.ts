@@ -326,8 +326,8 @@ test.each([false, true])('O09 output list-cells authored/imported %s', async (im
     }
     expect(native.cells.E2).toMatchObject({ type: 'number', value: '1.0E18' });
     expect(native.cells.E3).toMatchObject({ type: 'number', value: '0.0' });
-    // E3 is a separate finding12: no coercion of an absent/blank numeric lexeme to zero.
-    // Ordinary matching projections deliberately exclude that cell.
+    // Finding12 compares E3's numeric type/value/format separately, without
+    // coercing an absent/blank numeric lexeme to zero.
     expect(
       Object.values(native.cells)
         .map((c) => c.value)
@@ -382,7 +382,7 @@ test.each([false, true])(
     }
   },
 );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1111A-12 Excel NULL cell has captured numeric zero authored/imported %s',
   async (imported) => {
     const { web } = await workbookOutput(imported);

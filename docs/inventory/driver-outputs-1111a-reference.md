@@ -8,7 +8,7 @@
 
 ## Updated readback disposition (round3)
 
-Output worker741ccbf7 resolves08 (seven actual page memberships) and09 (E2 numeric Double value/type/format); both now have ordinary captured-outcome assertions. Original raw bytes remain unchanged. **Finding12** is separate: `/binary/excelOutputs/0` and `/pinned/excelOutputs/0`, artifact cellE3. Native numeric0.0 with#,##0.00 versus Web blank/self-closing with@. The old readback incorrectly coerced the empty lexeme to zero and could consume the next cell. Corrected parser distinguishes blank; empty numeric lexemes are refused. An expected-native finding12 alarm records this pre-existing compatibility bug; O09 does not change product output code. It is not a D16/specification waiver. Historical checkpoint statements below describe the earlier comparison, not current NULL equality.
+Output worker741ccbf7 resolves08 (seven actual page memberships) and09 (E2 numeric Double value/type/format); both now have ordinary captured-outcome assertions. Original raw bytes remain unchanged. **Finding12** is separate: `/binary/excelOutputs/0` and `/pinned/excelOutputs/0`, artifact cellE3. Native numeric0.0 with#,##0.00 versus the pre-fix Web blank/self-closing with@. The old readback incorrectly coerced the empty lexeme to zero and could consume the next cell. Corrected parser distinguishes blank; empty numeric lexemes are refused. FIX-1112a now projects numeric SQL NULL as zero at the Excel-only boundary, preserving its numeric format. Finding12 is an ordinary captured-outcome assertion on both routes, not a D16/specification waiver; DB NULL, retained drafts and PDF stay unchanged. Historical checkpoint statements below describe the earlier comparisons.
 
 ## Method/source boundaries
 

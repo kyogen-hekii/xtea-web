@@ -113,7 +113,13 @@ async function exercise(imported: boolean, original: NativeBatch) {
   if (original.case.startsWith('check-')) {
     await reply({ action: 'batchCheck' });
     expect(dialog().message).toContain('全行');
-    expect(snapshot()).toEqual(before);
+    expect(snapshot()).toEqual({
+      ...before,
+      pending: logical(
+        f.document.tables.find((t) => t.id === 'BATCH_PENDING')!,
+        original.durableCallerPending,
+      ),
+    });
     await reply({ cancel: true });
   } else
     await reply({
@@ -207,7 +213,7 @@ test.each([false, true])(
     expect(observed.after.headers).toEqual([]);
   },
 );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1111A-13 CHECK preserves native caller prefix after rollback authored/imported %s',
   async (imported) => {
     const native = reference.binary.batchWrites.find((c) => c.case === 'check-parent-single')!,
