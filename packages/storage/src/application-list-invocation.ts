@@ -39,7 +39,7 @@ export class ListInvocation {
     }
     if (this.all && ((!more && !readAll) || (!this.all.hasMore && readAll))) {
       const offset = readAll ? 0 : Number(input.offset ?? 0);
-      if (this.all.hasMore && offset >= this.all.records.length)
+      if (this.all.hasMore && offset > 0 && offset >= this.all.records.length)
         throw new StorageError('未読のページです。次のページまたは全件読取を選んでください。', 409);
       return this.present(input, offset);
     }

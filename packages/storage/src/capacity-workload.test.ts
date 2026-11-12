@@ -108,6 +108,19 @@ test('HTTP first-page samples generate a refresh identity inside each measured a
     expect(check).toContain(assertion);
 });
 
+test('sparse capacity expectation uses the production scan bound, and explicit read-all has no D6 target', () => {
+  const source = readFileSync('tools/measure-capacity.ts', 'utf8');
+  const sparse = source.slice(
+    source.indexOf("await measure(project.kind, 'LIST-sparse-first-page'"),
+    source.indexOf("await measure(project.kind, 'LIST-read-all'"),
+  );
+  expect(sparse).toContain('Math.min(rows, 50 * sparseEvery, LIST_READ_SCAN_LIMIT)');
+  expect(sparse).toContain('Math.floor(scanned / sparseEvery)');
+  expect(sparse).toContain('page.readCount !== scanned');
+  expect(sparse).toContain('scanLimit: LIST_READ_SCAN_LIMIT');
+  expect(source).toContain("await measure(project.kind, 'LIST-read-all', null");
+});
+
 test('statistics use median and nearest-rank p95 without mutating samples or dropping outliers', () => {
   const values = [20, 0, 10, 30];
   expect(sampleStatistics(values)).toEqual({

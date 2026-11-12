@@ -22,6 +22,7 @@ import {
   type CapacityListRules,
 } from './capacity-workload';
 import { SCRIPT_STEP_BUDGET_MS } from '../packages/storage/src/script-budget';
+import { LIST_READ_SCAN_LIMIT } from '../packages/storage/src/application-list-read-snapshot';
 import { reserveCapacityOutput } from './capacity-output';
 
 // Standalone diagnostic, deliberately not imported/invoked by gate or normal suites.
@@ -216,7 +217,7 @@ let browser: Browser | undefined;
 const results: {
   definition: string;
   workload: string;
-  targetMs: number;
+  targetMs: number | null;
   samplesMs: number[];
   errors: string[];
   failureElapsedMs: number[];
@@ -249,7 +250,7 @@ try {
   async function measure(
     kind: string,
     workload: string,
-    targetMs: number,
+    targetMs: number | null,
     action: (iteration: number) => Promise<{ ms: number; detail?: unknown }>,
   ) {
     if (workloadFilter && workload !== workloadFilter) return;
@@ -331,9 +332,12 @@ try {
         endpoint('LIST') + '/records?refresh=' + crypto.randomUUID(),
       );
       const ms = performance.now() - started;
-      const matched = Math.floor(rows / sparseEvery),
-        accepted = Math.min(50, matched);
-      const scanned = listRules === 'none' ? accepted : Math.min(rows, 50 * sparseEvery);
+      const matched = Math.floor(rows / sparseEvery);
+      const scanned =
+        listRules === 'none'
+          ? Math.min(50, matched)
+          : Math.min(rows, 50 * sparseEvery, LIST_READ_SCAN_LIMIT);
+      const accepted = listRules === 'none' ? scanned : Math.floor(scanned / sparseEvery);
       const hasMore = listRules === 'none' ? matched > accepted : scanned < rows;
       const expectedKeys = Array.from({ length: accepted }, (_, i) =>
         String((i + 1) * sparseEvery),
@@ -371,11 +375,13 @@ try {
           expectedMatches: matched,
           accepted: page.loadedCount,
           scannedQueryRows: page.readCount,
+          scanLimit: LIST_READ_SCAN_LIMIT,
           hasMore: page.hasMore,
         },
       };
     });
-    await measure(project.kind, 'LIST-read-all', 2000, async () => {
+    // D6 targets first display and saving, not the explicit read-all action.
+    await measure(project.kind, 'LIST-read-all', null, async () => {
       let state = await json<ExecutionState>(endpoint('LIST') + '/start', 'POST', {
         requestId: crypto.randomUUID(),
         definitionRevision: 1,
@@ -660,7 +666,7 @@ try {
       statistics:
         'median; nearest-rank p95; raw samples retained; read-all/sparse permit a single diagnostic sample, not first-display acceptance',
       defaultUnbounded:
-        'InitialReadCount=0 fixture: native and standalone HTTP owners use D13 accepted-row pages and explicit read-all; no source rows are silently capped',
+        'InitialReadCount=0 fixture: native and standalone HTTP owners use D13 accepted-row pages, D14 bounded scan windows and explicit read-all; no source rows are silently capped',
     },
     correctnessPassed: !failed,
     cleanupErrors,
@@ -673,7 +679,7 @@ try {
             targetMet:
               r.errors.length === 0 &&
               r.samplesMs.length === runs &&
-              sampleStatistics(r.samplesMs).p95Ms <= r.targetMs,
+              (r.targetMs === null ? null : sampleStatistics(r.samplesMs).p95Ms <= r.targetMs),
           }
         : { targetMet: false }),
     })),

@@ -547,6 +547,7 @@ export class ScriptExecution {
       if (
         this.selectionAllPage.pagedRead &&
         this.selectionAllPage.hasMore &&
+        offset > 0 &&
         offset >= this.selectionAllPage.records.length
       )
         throw new StorageError('未読のページです。次のページまたは全件読取を選んでください。', 409);

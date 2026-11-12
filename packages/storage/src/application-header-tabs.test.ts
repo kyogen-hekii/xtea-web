@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   executeQuerySchema,
+  newField,
   type ExecuteQuery,
   type ExecutionReply,
   type ExecutionState,
@@ -18,6 +19,9 @@ import {
   readCounter,
 } from '../../../tests/fixtures/header-tabs';
 import { ProjectStore } from './index';
+import { openDatabase, transaction } from './sqlite';
+import { physicalTable, quoteIdentifier } from './application-store';
+import { listSnapshotRetention } from './application-list-read-snapshot';
 
 function setup(change?: (model: ReturnType<typeof headerTabsFixture>) => void, prefix = 'XTabs') {
   const model = headerTabsFixture(prefix);
@@ -155,6 +159,153 @@ test('the initial listing reads only the first readable tab and defers editable-
   expect(state.result?.T2_READS).toBeUndefined();
   expect(state.result?.T3_READS).toBeUndefined();
 });
+
+for (const disabledFirst of [false, true])
+  test(`RV01 ${disabledFirst ? 'disabled first tab startup' : 'non-first tab entry'} retains empty partial reads across tab changes, continuation and read-all`, async () => {
+    const before = listSnapshotRetention();
+    const m = headerTabsManyFixture('SparseTabs', 3),
+      target = m.details[1]!;
+    for (const detail of m.details.filter((d) => d !== target))
+      deferDetailListing(detail, detail.table + '.LABEL', 'Deferred');
+    const table = m.document.tables.find((t) => t.id === target.table)!;
+    table.fields.push({
+      ...newField('SCORE', 'Score'),
+      type: 'INTEGER',
+      size: 4,
+      virtual: true,
+      attributes: { TypeOptions: 'VIRTUAL' },
+    });
+    target.attributes.InitialReadCount = '0';
+    target.filters = [
+      { source: table.id + '.SCORE', caption: 'Score', visible: true, options: 'GE,VALUE(1)' },
+    ];
+    target.scripts.push(
+      headerRule(
+        "instance.returnMap.put('QUERIES',Number(instance.returnMap.get('QUERIES')||0)+1);",
+        'BR',
+      ),
+      {
+        ...headerRule(
+          "instance.returnMap.put('ROW_BR',Number(instance.returnMap.get('ROW_BR')||0)+1);",
+          'BR',
+        ),
+        id: 'row-br',
+        attributes: { ReadScope: 'ROW' },
+      },
+      {
+        ...headerRule(
+          `if(Number(instance.returnMap.get('ROW_BR'))!==Number(${table.id}_KEYB.value))throw Error('BR/AR order changed');instance.returnMap.put('TRACE',String(instance.returnMap.get('TRACE')||'')+${table.id}_KEYB.value+',');${table.id}_SCORE.value=${table.id}_KEYB.value>1000&&${table.id}_KEYB.value%100===0?${table.id}_KEYB.value:0;`,
+          'AR',
+          'BR()',
+        ),
+        id: 'row-ar',
+      },
+    );
+    m.header.scripts.push(
+      headerRule(
+        `var n=Number(instance.returnMap.get('SUMMARIES')||0)+1;instance.returnMap.put('SUMMARIES',n);instance.returnMap.put('TRACE',String(instance.returnMap.get('TRACE')||'')+'AS,');${m.headerTableId}_TITLE.value='summary '+n;`,
+        'AR',
+        'AS()',
+      ),
+    );
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-sparse-tabs-')));
+    const id = store.create({ name: 'Sparse tab retention' }).id;
+    store.saveApplication(id, 0, m.definition);
+    store.applyApplication(id, 1, m.document.id);
+    store.writeApplicationRecord(id, m.projectEditId, 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' },
+    });
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      transaction(db, () => {
+        const insert = db.prepare(
+          'INSERT INTO ' +
+            quoteIdentifier(physicalTable(db, m.document.id, table.id)) +
+            ' (KEYA,KEYB,LABEL) VALUES (?,?,?)',
+        );
+        for (let n = 1; n <= 1203; n++) insert.run('A'.padEnd(8), n, 'row ' + n);
+      });
+    } finally {
+      db.close();
+    }
+    const reply = (
+      s: ExecutionState,
+      input: Omit<Partial<ExecutionReply>, 'query'> & { query?: ExecuteQuery },
+    ) =>
+      store.replyExecution(
+        id,
+        s.id,
+        {
+          stepId: s.pending!.stepId,
+          cancel: false,
+          values: {},
+          ...input,
+          query: input.query ? executeQuerySchema.parse(input.query) : undefined,
+        },
+        'owner',
+      );
+    try {
+      let s = await store.startExecution(
+        id,
+        m.headerId,
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {
+            TENANT: 2026,
+            CODE: 'A',
+            ...(disabledFirst ? { DISABLED_TAB_LIST: '0' } : {}),
+          },
+        },
+        'owner',
+      );
+      if (!disabledFirst) s = await reply(s, { action: 'headerTab', source: target.id });
+      const roundTrip = async () => {
+        const prior = structuredClone(dialog(s)),
+          held = listSnapshotRetention();
+        s = await reply(s, { action: 'headerTab', source: m.details[2]!.id });
+        s = await reply(s, { action: 'headerTab', source: target.id });
+        expect(dialog(s).page).toEqual(prior.page);
+        expect(dialog(s).query).toEqual(prior.query);
+        expect(dialog(s).header.values).toEqual(prior.header.values);
+        expect(listSnapshotRetention()).toEqual(held);
+      };
+      expect(dialog(s).page).toMatchObject({
+        readCount: 500,
+        loadedCount: 0,
+        records: [],
+        hasMore: true,
+      });
+      await roundTrip();
+      s = await reply(s, {
+        action: 'headerQuery',
+        query: { ...dialog(s).query, more: true, offset: 500 },
+      });
+      expect(dialog(s).page).toMatchObject({
+        readCount: 1000,
+        loadedCount: 0,
+        records: [],
+        hasMore: true,
+      });
+      await roundTrip();
+      s = await reply(s, { action: 'headerQuery', query: { ...dialog(s).query, readAll: true } });
+      expect(dialog(s).page).toMatchObject({ readCount: 1203, loadedCount: 2, hasMore: false });
+      expect(dialog(s).page!.records.map((r) => r.key.KEYB)).toEqual(['1100', '1200']);
+      expect(dialog(s).header.values[m.headerTableId + '.TITLE']).toBe('summary 1');
+      await roundTrip();
+      const done = await reply(s, { cancel: true });
+      expect(done.result).toMatchObject({ QUERIES: 1, ROW_BR: 1203, SUMMARIES: 1 });
+      expect(String(done.result?.TRACE).split(',').filter(Boolean)).toEqual([
+        ...Array.from({ length: 1203 }, (_, i) => String(i + 1)),
+        'AS',
+      ]);
+      expect(listSnapshotRetention()).toEqual(before);
+    } finally {
+      await store.closeExecutions();
+      rmSync(store.root, { recursive: true, force: true });
+    }
+  });
 
 test('a zero-row InitialListing tab lists again on every entry while listed rows keep a tab stable', async () => {
   const empty = setup((m) => {

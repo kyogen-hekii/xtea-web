@@ -2,6 +2,10 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 
+/** D14(a): one ordinary default-all read consumes at most this many frozen
+ * source slots (including missing/rejected rows). Explicit read-all is unbounded.
+ * A scan window is not a result cap: the next request resumes the same snapshot. */
+export const LIST_READ_SCAN_LIMIT = 500;
 export const LIST_SNAPSHOT_MAX_KEYS = 200_000;
 export const LIST_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024;
 export const LIST_SNAPSHOT_PROCESS_MAX_BYTES = 128 * 1024 * 1024;

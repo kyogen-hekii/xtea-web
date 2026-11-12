@@ -116,7 +116,7 @@ import { ruleReferencePhases } from '@xtea/model';
 import { StorageError } from './errors';
 import { closeDatabase, transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
-import { ListReadSnapshot } from './application-list-read-snapshot';
+import { LIST_READ_SCAN_LIMIT, ListReadSnapshot } from './application-list-read-snapshot';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { compileReferencePredicate } from './application-reference-predicate';
@@ -1316,7 +1316,11 @@ function* listRecordSteps(
         keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
     );
     row.setReadBigInts(true);
-    while (source.position < source.keys.length) {
+    // Check before advancing: rejected rows and missing keys consume scan slots
+    // too, and no speculative next() may steal a key from the following window.
+    const scanLimit =
+      query.readAll === true || query.readAll === 'true' ? Infinity : LIST_READ_SCAN_LIMIT;
+    while (source.position < source.keys.length && source.position - startPosition < scanLimit) {
       const key = source.keys[source.position++]!;
       const found = row.get(...key);
       if (found) yield found;
@@ -3101,14 +3105,15 @@ export class HeaderInvocation {
     this.checked.delete(id);
   }
 
-  /** Original jTabbedPane_stateChanged: only a non-first, row-less InitialListing tab lists
-   * here; tabs with rows and the first tab keep their rows and only refresh their message. */
+  /** Original jTabbedPane_stateChanged relists completed empty non-first InitialListing tabs.
+   * D13/D14 partial pages are already-listed cursors, even when no row matched yet;
+   * entering a tab must not replace their snapshot or replay their row rules. */
   private async afterTabChange() {
     if (!this.tab) return;
     const index = this.detailIndex(this.tab);
     const detail = this.ctx.fn.details[index]!;
     const page = this.pages.get(this.tab);
-    if ((page && page.records.length > 0) || index === 0) return;
+    if ((page && (page.records.length > 0 || page.hasMore)) || index === 0) return;
     if (!headerDetailAutoList(detail)) return;
     await this.listTab(this.tab);
   }
@@ -3534,7 +3539,7 @@ export class HeaderInvocation {
       !(all.hasMore && (query.readAll === true || query.readAll === 'true'))
     ) {
       const offset = Number(query.offset ?? 0);
-      if (all.hasMore && offset >= all.records.length)
+      if (all.hasMore && offset > 0 && offset >= all.records.length)
         fail('未読のページです。次のページまたは全件読取を選んでください。');
       const page = {
         ...all,

@@ -1,4 +1,6 @@
 import { expect, test } from './support/runtime-test';
+import { newField, newFunction } from '@xtea/model';
+import { randomUUID } from 'node:crypto';
 import {
   deferDetailListing,
   headerRule,
@@ -87,6 +89,172 @@ test('the common frame reaches the 20th tab, keeps rows and query state, and sur
   await expect(header).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+for (const disabledFirst of [false, true])
+  test(`RV01 empty partial tab ${disabledFirst ? 'with disabled first tab' : 'on non-first entry'} survives re-entry before/after continue and read-all`, async ({
+    page,
+  }) => {
+    const m = headerTabsManyFixture('SparseBrowser' + Number(disabledFirst), 3),
+      target = m.details[1]!;
+    for (const detail of m.details.filter((d) => d !== target))
+      deferDetailListing(detail, detail.table + '.LABEL', 'Deferred');
+    const table = m.document.tables.find((t) => t.id === target.table)!;
+    table.fields.push({
+      ...newField('SCORE', 'Score'),
+      type: 'INTEGER',
+      size: 4,
+      virtual: true,
+      attributes: { TypeOptions: 'VIRTUAL' },
+    });
+    target.attributes.InitialReadCount = '0';
+    target.filters = [
+      { source: table.id + '.SCORE', caption: 'Score', visible: true, options: 'GE,VALUE(1)' },
+    ];
+    target.scripts.push(
+      headerRule(
+        "instance.returnMap.put('QUERIES',Number(instance.returnMap.get('QUERIES')||0)+1);",
+        'BR',
+      ),
+      {
+        ...headerRule(
+          "instance.returnMap.put('ROW_BR',Number(instance.returnMap.get('ROW_BR')||0)+1);",
+          'BR',
+        ),
+        id: 'row-br',
+        attributes: { ReadScope: 'ROW' },
+      },
+      {
+        ...headerRule(
+          `if(Number(instance.returnMap.get('ROW_BR'))!==Number(${table.id}_KEYB.value))throw Error('BR/AR order changed');instance.returnMap.put('TRACE',String(instance.returnMap.get('TRACE')||'')+${table.id}_KEYB.value+',');${table.id}_SCORE.value=${table.id}_KEYB.value>1000&&${table.id}_KEYB.value%100===0?${table.id}_KEYB.value:0;`,
+          'AR',
+          'BR()',
+        ),
+        id: 'row-ar',
+      },
+    );
+    m.header.scripts.push(
+      headerRule(
+        `var n=Number(instance.returnMap.get('SUMMARIES')||0)+1;instance.returnMap.put('SUMMARIES',n);instance.returnMap.put('TRACE',String(instance.returnMap.get('TRACE')||'')+'AS,');${m.headerTableId}_TITLE.value='summary '+n;`,
+        'AR',
+        'AS()',
+      ),
+    );
+    if (disabledFirst)
+      m.header.scripts.push({
+        ...headerRule("instance.parmMap.put('DISABLED_TAB_LIST','0');", 'BR'),
+        id: 'disable-first',
+      });
+    const seed = newFunction('SEED', table, 'XF000');
+    seed.table = '';
+    seed.scripts = [
+      headerRule(
+        `for(var n=1;n<=1203;n++){var op=instance.createTableOperator('INSERT','${table.id}');op.addValue('KEYA','A');op.addValue('KEYB',n);op.addValue('LABEL','row '+n);op.execute();}instance.commit();`,
+        'execute',
+      ),
+    ];
+    m.document.functions.push(seed);
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Partial tab retention' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/execute/' + m.projectEditId + '/records', {
+          data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
+        })
+      ).ok(),
+    ).toBe(true);
+    const seeded = await (
+      await page.request.post(base + '/execute/SEED/start', {
+        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(seeded.status, seeded.error).toBe('completed');
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page
+      .getByRole('button', { name: `${m.header.name} ${m.headerId} XF300`, exact: true })
+      .click();
+    await page.getByLabel('見出しキー TENANT', { exact: true }).fill('2026');
+    await page.getByLabel('見出しキー CODE', { exact: true }).fill('A');
+    const launch = page.waitForResponse((r) => r.url().endsWith('/start'));
+    await startAndSettle(page.getByRole('button', { name: '見出しを開く', exact: true }));
+    const header = page.getByRole('dialog', { name: m.header.name, exact: true });
+    let state = await (await launch).json();
+    const selectTarget = async () => {
+      const response = page.waitForResponse(
+        (r) =>
+          r.url().endsWith('/reply') &&
+          r.request().postDataJSON()?.action === 'headerTab' &&
+          r.request().postDataJSON()?.source === target.id,
+      );
+      await header.getByRole('tab').nth(1).click();
+      state = await (await response).json();
+      await settled(page);
+    };
+    if (!disabledFirst) await selectTarget();
+    const roundTrip = async () => {
+      const prior = state.pending.dialog;
+      await header.getByRole('tab').nth(2).click();
+      await expect(
+        header.getByText('検索条件を指定して「明細を再検索」を押してください。'),
+      ).toBeVisible();
+      await selectTarget();
+      expect(state.pending.dialog.page).toEqual(prior.page);
+      expect(state.pending.dialog.query).toEqual(prior.query);
+    };
+    await expect(header.getByRole('table')).toHaveAccessibleDescription(
+      /読込済み 0件（走査 500行）.*未読の行/,
+    );
+    await roundTrip();
+    const continued = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/reply') &&
+        r.request().postDataJSON()?.action === 'headerQuery' &&
+        r.request().postDataJSON()?.query?.more === true,
+    );
+    await header.getByRole('button', { name: '続きを読む', exact: true }).click();
+    state = await (await continued).json();
+    await expect(header.getByRole('table')).toHaveAccessibleDescription(
+      /読込済み 0件（走査 1000行）.*未読の行/,
+    );
+    await roundTrip();
+    const completed = page.waitForResponse(
+      (r) => r.url().endsWith('/reply') && r.request().postDataJSON()?.query?.readAll === true,
+    );
+    await header.getByRole('button', { name: '全件を読む', exact: true }).click();
+    state = await (await completed).json();
+    await expect(header.getByRole('table')).toHaveAccessibleDescription(
+      /読込済み 2件（走査 1203行）.*集計完了/,
+    );
+    await expect(header.getByRole('cell', { name: 'row 1100', exact: true })).toBeVisible();
+    await expect(header.getByRole('cell', { name: 'row 1200', exact: true })).toBeVisible();
+    await roundTrip();
+    const closing = page.waitForResponse(
+      (r) => r.url().endsWith('/reply') && r.request().postDataJSON()?.action === 'headerButton',
+    );
+    await header.getByRole('button', { name: '終了する', exact: true }).click();
+    const done = await (await closing).json();
+    expect(done.result).toMatchObject({ QUERIES: 1, ROW_BR: 1203, SUMMARIES: 1 });
+    expect(String(done.result.TRACE).split(',').filter(Boolean)).toEqual([
+      ...Array.from({ length: 1203 }, (_, i) => String(i + 1)),
+      'AS',
+    ]);
+    await expect(header).toHaveCount(0);
+  });
 
 test('a deferred tab waits for the search press while HEADER-20 re-lists readable tabs and clears deferred ones', async ({
   page,

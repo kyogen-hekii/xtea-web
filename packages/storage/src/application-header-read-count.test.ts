@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,6 +76,120 @@ function setup(change?: (m: ReturnType<typeof headerReadCountFixture>) => void, 
     );
   return { ...m, store, id, start, reply };
 }
+function sparseHeader(m: ReturnType<typeof headerReadCountFixture>, every = 100) {
+  const detail = m.header.details[0]!;
+  detail.attributes.InitialReadCount = '0';
+  detail.attributes.InitialListing = 'T';
+  m.rows.fields.push({
+    ...newField('SCORE', 'Score'),
+    type: 'INTEGER',
+    size: 10,
+    virtual: true,
+    attributes: { TypeOptions: 'VIRTUAL' },
+  });
+  detail.filters = [
+    { source: m.rows.id + '.SCORE', caption: 'Score', visible: true, options: 'GE,VALUE(1)' },
+  ];
+  detail.scripts.push({
+    ...headerRule(
+      `${m.rows.id}_SCORE.value=${m.rows.id}_SEQ.value%${every}===0?${m.rows.id}_SEQ.value:0;instance.returnMap.put('TRACE',String(instance.returnMap.get('TRACE')||'')+${m.rows.id}_SEQ.value+',');`,
+      'AR',
+      'BR()',
+    ),
+    id: 'sparse-filter',
+  });
+}
+
+for (const imported of [false, true])
+  for (const readAll of [false, true])
+    test(`D14 XF300 ${imported ? 'imported' : 'authored'} sparse ${readAll ? 'read-all' : 'continuation'} defers AS until EOF and runs every row once`, async () => {
+      const before = listSnapshotRetention();
+      const f = setup((m) => {
+        sparseHeader(m);
+        if (imported) {
+          const { bundle, sources } = importLegacyFiles({
+            name: 'Sparse header',
+            files: [
+              {
+                name: 'header.xeaf',
+                base64: Buffer.from(exportRuntimeFunctionsXml(m.document)).toString('base64'),
+              },
+            ],
+          });
+          Object.assign(
+            m.document,
+            applicationFromLegacy(
+              bundle,
+              Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+            ).documents[0]!,
+          );
+        }
+      }, 1203);
+      try {
+        let s = await f.start();
+        let p = header(s).page!;
+        expect(p).toMatchObject({ readCount: 500, loadedCount: 5, hasMore: true });
+        s = await f.reply(s, { action: 'headerQuery', query: { offset: 0 } });
+        expect(header(s).page).toEqual(p);
+        while (p.hasMore) {
+          const previous = p.readCount!;
+          s = await f.reply(s, {
+            action: 'headerQuery',
+            query: readAll ? { readAll: true } : { more: true, offset: previous },
+          });
+          p = header(s).page!;
+          if (!readAll) expect(p.readCount! - previous).toBeLessThanOrEqual(500);
+        }
+        expect(p).toMatchObject({ readCount: 1203, loadedCount: 12, total: 12, hasMore: false });
+        expect(p.records.map((r) => r.key.SEQ)).toEqual(
+          Array.from({ length: 12 }, (_, i) => String((i + 1) * 100)),
+        );
+        s = await f.reply(s, { action: 'headerQuery', query: { readAll: true } });
+        const done = await f.reply(s, { cancel: true });
+        expect(done.result).toMatchObject({ READS: 1203, SUMMARIES: 1 });
+        expect(String(done.result?.TRACE).split(',').filter(Boolean).map(Number)).toEqual(
+          Array.from({ length: 1203 }, (_, i) => i + 1),
+        );
+        expect(listSnapshotRetention()).toEqual(before);
+      } finally {
+        await f.store.closeExecutions();
+        rmSync(f.store.root, { recursive: true, force: true });
+      }
+    });
+
+for (const reset of [false, true])
+  test(`D14 XF300 empty partial ${reset ? 'new search resets the cursor' : 'redraw and continuation'}; close never runs AS`, async () => {
+    const before = listSnapshotRetention();
+    const f = setup((m) => sparseHeader(m, 1000), 1203);
+    try {
+      let s = await f.start();
+      expect(header(s).page).toMatchObject({
+        readCount: 500,
+        loadedCount: 0,
+        records: [],
+        hasMore: true,
+      });
+      s = await f.reply(s, { action: 'headerQuery', query: { offset: 0 } });
+      expect(header(s).page).toMatchObject({ readCount: 500, loadedCount: 0, hasMore: true });
+      s = await f.reply(s, {
+        action: 'headerQuery',
+        query: reset ? { refresh: randomUUID() } : { more: true, offset: 500 },
+      });
+      expect(header(s).page).toMatchObject({
+        readCount: reset ? 500 : 1000,
+        loadedCount: reset ? 0 : 1,
+        hasMore: true,
+      });
+      const done = await f.reply(s, { cancel: true });
+      expect(done.result?.SUMMARIES).toBeUndefined();
+      expect(String(done.result?.TRACE).split(',').filter(Boolean)).toHaveLength(1000);
+      expect(listSnapshotRetention()).toEqual(before);
+    } finally {
+      await f.store.closeExecutions();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  });
+
 function read(state: ExecutionState) {
   expect(state.status, state.error).toBe('waiting');
   if (state.pending?.dialog.kind !== 'headerRead')

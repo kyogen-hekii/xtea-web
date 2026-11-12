@@ -217,7 +217,7 @@ export function ExecutionHeader({
                         })
                       }
                     >
-                      次のページを読む
+                      続きを読む
                     </button>
                     <button
                       className="button secondary"

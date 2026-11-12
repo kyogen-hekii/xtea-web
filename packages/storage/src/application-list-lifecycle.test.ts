@@ -207,6 +207,55 @@ test('authentication revocation synchronously releases only its readers and keep
   assertReleased(f);
 });
 
+for (const path of ['session-end', 'shutdown', 'cancel'] as const)
+  test(`D14 sparse ${path} releases the real reader, VM and SQLite without scanning the tail`, async () => {
+    const f = setup(1203, (definition) => {
+      const doc = definition.documents[0]!,
+        table = doc.tables[0]!;
+      table.fields.push({
+        ...table.fields[0]!,
+        id: 'SCORE',
+        name: 'Score',
+        virtual: true,
+        attributes: { TypeOptions: 'VIRTUAL' },
+      });
+      const fn = doc.functions.find((fn) => fn.type === 'XF100')!;
+      fn.filters = [
+        { source: 'ITEMS.SCORE', caption: 'Score', visible: true, options: 'GE,VALUE(1)' },
+      ];
+      table.scripts[0]!.text +=
+        "\nITEMS_SCORE.value=0;session.setAttribute('ROW_RUNS',String(Number(session.getAttribute('ROW_RUNS')||0)+1));";
+    });
+    if (path === 'cancel') {
+      const state = await readNativeWindow(
+        f,
+        await f.store.startExecution(
+          f.id,
+          f.fn.id,
+          { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+          'owner',
+        ),
+        'owner',
+      );
+      const dialog = state.pending!.dialog;
+      if (dialog.kind !== 'selection') throw Error('No list');
+      expect(dialog.page).toMatchObject({ loadedCount: 0, readCount: 500, hasMore: true });
+      const rules = Reflect.get(executions[0]!, 'selectionRules') as RuleExecution;
+      await f.store.cancelExecution(f.id, state.id, 'owner');
+      assertRulesReleased(rules);
+    } else {
+      expect(f.store.applicationList(f.id, f.fn.id, {}, 'owner')).toMatchObject({
+        loadedCount: 0,
+        readCount: 500,
+        hasMore: true,
+      });
+      expect(f.store.activeApplication(f.id, 'owner').session.attributes.ROW_RUNS).toBe('500');
+      if (path === 'session-end') f.store.endApplicationSession(f.id, 'owner');
+      else await f.store.closeExecutions();
+    }
+    assertReleased(f);
+  });
+
 function countReadRules(definition: ReturnType<typeof capacityDefinition>) {
   const doc = definition.documents[0]!,
     fn = doc.functions.find((f) => f.type === 'XF100')!;

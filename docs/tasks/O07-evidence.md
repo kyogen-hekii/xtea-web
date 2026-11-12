@@ -1,5 +1,23 @@
 # O07 — type, text, temporal and capacity evidence
 
+## RV-O07-1111A-01 — empty partial XF300 tab retention
+
+Fix **a4c516ca** retains an already-listed tab whenever `hasMore` is true, even if no row matched yet. It does not change explicit search/reread paths or completed-empty tab re-listing. Two new unit and two browser scenarios cover ordinary non-first entry and disabled-first duplicate startup, round-trips at 500/1,000 empty scanned slots, late matches after read-all, exact BR-before-AR ordering and one final AS. Complete source trace is **1…1203,AS** once; query/row-BR/AS counts are **1/1203/1**. Existing completed-empty/startup behavior is preserved.
+
+Self-check: **214/214 units / nine files**, **5/5 browser cases / touched header-tabs spec**, no failed/skipped/retried cases in final reports; fresh build, one TypeScript/check invocation (five existing warnings), synchronization guard and diff check pass. Reproduction and final evidence: `../.orchestration/1111a/o07-rv01-a4c516ca/`. Impact table, commands and exact coordinator measurements: [current RV01 handoff](O07.md#rv01-final-self-check-and-handoff). The fix still needs independent reviewer disposition and coordinator gates; no ledger promotion or independent approval is claimed.
+
+The coordinator has now completed isolated timing on clean **48823496**, superseding the historical timing blocker below: 100,000 rows, 500 scanned slots/read; sparse 1/100 Web/imported median–p95 **638–970 / 561–728 ms**, sparse 1/10,000 **619–676 / 624–664 ms**, all within 2,000 ms. Retained scripted read-all **142,828 / 144,144 ms** (one sample/origin, no target), exact 100,000 rows read/loaded. Original raw files: `../.orchestration/1111a/o07-capacity/`. These are coordinator measurements of 48823496, not retagged measurements of this tab-only fix. Original GUI/Mac comparison remains unverified.
+
+## Batch 1111a — D14 bounded sparse reads; isolated timing pending
+
+Implementation **e1ee29d8**, checklist **29b02b02**. Default-all XF100/XF110 and retained XF300 detail readers stop an ordinary read at **500 frozen source-key slots**, even with zero/few matches; accepted-all still stops at 50 accepted rows. Continuation and explicit read-all keep D13's cursor, order, VM and event results. Missing keys count against the scan bound. Empty partial cached pages remain redrawable; new searches reset the read state. Existing non-live table descriptions show accepted/scanned counts and continuation; XF300 AS still runs only once at EOF/read-all and never on partial close. This is the approved D13/D14 specification difference from the original eager read, documented in `docs/query-runtime.md`.
+
+Self-check only: **376 distinct passing units / 20 files**, **28/28 browser cases / six specs** (two workers), fresh build, one TypeScript/check invocation and synchronization guard pass. Exact impact table, commands, counts and remaining dependency: [Batch 1111a handoff](O07.md#batch-1111a-final-handoff--implementation-ready-isolated-timing-blocked). Durable raw self-check reports/observer/manifest: `../.orchestration/1111a/o07-e1ee29d8/`. No gate or independent-review claim; no ledger edit.
+
+**No new latency measurement is claimed.** Continuous coordinator gates/other workers prevented the requested idle-machine window through 22:15 local. The 500-slot choice is provisional until standalone sparse-every 100 and 10,000 runs on 100,000 rows meet D6's 2-second first-page target; both commands and a fresh read-all command remain recorded for the coordinator. The existing output guard refused an incorrect output directory before any workload setup; it was not bypassed. O07 must not be promoted based on this checkpoint alone.
+
+Read-all is unchanged: historical **124 s Web / 122 s imported** (1105a), with row serialization/binding and Asyncify overhead attributed by the 1106a profile. No contained optimization was justified here. D6 gives read-all no target; the tool now reports no target (`null`) instead of 2,000 ms. Fresh isolated read-all, original GUI comparison and Mac acceptance are not claimed.
+
 ## Batch 1104a review-fix self-check — output safety, cursor freshness and OPEN
 
 Supersedes the checkpoint's isolated maximum-byte browser fixture, not the default-all latency miss. See [O07 review-fix disposition](O07.md) for the impact table, cause, limitations and coordinator scope. No independent approval, gate verdict or integration is claimed.
