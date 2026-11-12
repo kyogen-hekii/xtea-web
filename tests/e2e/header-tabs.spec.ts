@@ -1,12 +1,12 @@
 import { expect, test } from './support/runtime-test';
-import { newField, newFunction } from '@xtea/model';
-import { randomUUID } from 'node:crypto';
+import { newField } from '@xtea/model';
 import {
   deferDetailListing,
   headerRule,
   headerTabsFixture,
   headerTabsManyFixture,
 } from '../fixtures/header-tabs';
+import { addSeedSteps, runSeedSteps } from './support/seed-steps';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('the common frame reaches the 20th tab, keeps rows and query state, and survives a child and reload', async ({
@@ -144,15 +144,14 @@ for (const disabledFirst of [false, true])
         ...headerRule("instance.parmMap.put('DISABLED_TAB_LIST','0');", 'BR'),
         id: 'disable-first',
       });
-    const seed = newFunction('SEED', table, 'XF000');
-    seed.table = '';
-    seed.scripts = [
-      headerRule(
-        `for(var n=1;n<=1203;n++){var op=instance.createTableOperator('INSERT','${table.id}');op.addValue('KEYA','A');op.addValue('KEYB',n);op.addValue('LABEL','row '+n);op.execute();}instance.commit();`,
-        'execute',
-      ),
-    ];
-    m.document.functions.push(seed);
+    const seedIds = addSeedSteps(
+      m.document.functions,
+      table,
+      1,
+      1203,
+      (from, to) =>
+        `for(var n=${from};n<=${to};n++){var op=instance.createTableOperator('INSERT','${table.id}');op.addValue('KEYA','A');op.addValue('KEYB',n);op.addValue('LABEL','row '+n);op.execute();}`,
+    );
     const { project } = await (
       await page.request.post('/api/projects', { data: { name: 'Partial tab retention' } })
     ).json();
@@ -178,12 +177,7 @@ for (const disabledFirst of [false, true])
         })
       ).ok(),
     ).toBe(true);
-    const seeded = await (
-      await page.request.post(base + '/execute/SEED/start', {
-        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      })
-    ).json();
-    expect(seeded.status, seeded.error).toBe('completed');
+    await runSeedSteps(page.request, base, seedIds);
     await page.goto('/#/projects/' + project.id + '/run');
     await page
       .getByRole('button', { name: `${m.header.name} ${m.headerId} XF300`, exact: true })
