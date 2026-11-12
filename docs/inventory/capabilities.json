@@ -1822,7 +1822,7 @@
       "status": "implemented",
       "workPackage": "P07",
       "acceptance": "グループ単位でバッチ表を生成し後続機能を呼ぶ",
-      "remaining": "1111a（docs/review/reports/ACC-e3e3aa81.md）: M1のG03.2の残り（NULL・高精度小数・0件と複数グループ・後続失敗の取消）を実際の照会→NEXT→CHECK→UPDATEで確認。原版の実測（D17、O09-1111A-10）どおり、SQLで読んだ数値のNULLは0と同じグループ（XF110_SubList.java:6561–6596）、setterで入れた空値と-0.0は別グループ（5685–5695、1527–1545、6635–6641、XFUtility.java:1005–1051）。有効桁15を超える数値のグループキーはD16(a)区分1として位置を示して拒否（O09-1111A-11）。数値の空値は書込のSQLパラメータでだけ0にする（XFUtility.java:902–923、XF110_SubList.java:7417–7437）。配布版GUI・固定ソースとの全グループ/生成キー/BC-AU-AC/後続呼出・正常99/例外/確定取消の実測比較、Windows/Macと再起動復旧の比較。原版互換は未検証。",
+      "remaining": "1111a（docs/review/reports/FIX-2675c995.md）: O09-1111A-13を解消。XF110のCHECKは、閉じる途中でなければ、通常の検証エラーがあっても最後に呼出元の未確定の作業を確定する（XF110_SubList.java:1449–1452、Session.java:3296–3311）。CHECKの仮の書込と採番は先に破棄する。原版がエラーとして数える箇所はすべてWebの検査と対応づけた。例外・取消・拒否・閉じる途中は確定しない。1111a（docs/review/reports/ACC-e3e3aa81.md）: M1のG03.2の残り（NULL・高精度小数・0件と複数グループ・後続失敗の取消）を実際の照会→NEXT→CHECK→UPDATEで確認。原版の実測（D17、O09-1111A-10）どおり、SQLで読んだ数値のNULLは0と同じグループ（XF110_SubList.java:6561–6596）、setterで入れた空値と-0.0は別グループ（5685–5695、1527–1545、6635–6641、XFUtility.java:1005–1051）。有効桁15を超える数値のグループキーはD16(a)区分1として位置を示して拒否（O09-1111A-11）。数値の空値は書込のSQLパラメータでだけ0にする（XFUtility.java:902–923、XF110_SubList.java:7417–7437）。配布版GUI・固定ソースとの全グループ/生成キー/BC-AU-AC/後続呼出・正常99/例外/確定取消の実測比較、Windows/Macと再起動復旧の比較。原版互換は未検証。",
       "sources": ["driver/help/Function110.HTML"],
       "implementationEvidence": [
         "packages/model/src/batch-grouping.ts",
@@ -1831,7 +1831,8 @@
         "apps/web/src/DefinitionEditor.tsx",
         "apps/web/src/ExecutionBatch.tsx",
         "docs/review/reports/R11-62e23f27.md",
-        "docs/review/reports/ACC-e3e3aa81.md"
+        "docs/review/reports/ACC-e3e3aa81.md",
+        "docs/review/reports/FIX-2675c995.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2657,7 +2658,7 @@
       "status": "implemented",
       "workPackage": "P08",
       "acceptance": "表示対象・列順・書式をExcelへ出力する",
-      "remaining": "1111a（docs/review/reports/OUT-3183a13a.md）: O09-1111A-09を解消。原版どおり大きな小数は数値のセル（double、例 1.0E18）として書き、doubleが正確な値と異なるときは実行メッセージに警告を出す。DB・画面・PDFは正確な値のまま。原版配布版と実Excelアプリの出力・異常系、Windows/Mac操作・回復の全条件比較は未検証。",
+      "remaining": "1111a（docs/review/reports/FIX-2675c995.md）: O09-1111A-12を解消。SQLのNULLの数値は、原版どおり0／0.0の数値セルとして列の数値書式で書く（XF100.java:5353–5383、1847–1848、1877–1887）。DB・画面・PDFは変えない。1111a（docs/review/reports/OUT-3183a13a.md）: O09-1111A-09を解消。原版どおり大きな小数は数値のセル（double、例 1.0E18）として書き、doubleが正確な値と異なるときは実行メッセージに警告を出す。DB・画面・PDFは正確な値のまま。原版配布版と実Excelアプリの出力・異常系、Windows/Mac操作・回復の全条件比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function200.HTML",
@@ -2671,7 +2672,8 @@
         "apps/web/src/runtime-download.ts",
         "apps/web/src/RuntimeOutputMenu.tsx",
         "docs/review/reports/R32-0b396ab4.md",
-        "docs/review/reports/OUT-3183a13a.md"
+        "docs/review/reports/OUT-3183a13a.md",
+        "docs/review/reports/FIX-2675c995.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4280,7 +4282,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
-      "remaining": "1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
+      "remaining": "1111a（docs/review/reports/FIX-2675c995.md）: 採取で見つかった差のうち12（Excelの空の数値セル）と13（XF110 CHECKの確定）を解消し、14（内部表現だけの差）は比較の対象外として記録。1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4297,7 +4299,8 @@
         "docs/review/reports/O09-e031e043.md",
         "tools/o09-definition-audit.ts",
         "docs/review/reports/O09-3e4eb96c.md",
-        "docs/review/reports/O09-ed9e3c76.md"
+        "docs/review/reports/O09-ed9e3c76.md",
+        "docs/review/reports/FIX-2675c995.md"
       ],
       "verification": {
         "status": "partial-tests",
