@@ -18,6 +18,8 @@ import {
   type ExecutionState,
 } from '@xtea/model';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier } from './application-store';
 import { readXlsx } from '../../../tests/fixtures/read-xlsx';
 
 function setup(configure: (doc: ModelDocument) => void = () => {}, prefix = 'Odd') {
@@ -389,6 +391,53 @@ test.each(['row', 'link', 'button'] as const)(
     else expect(state.result).not.toHaveProperty('CHILD');
   },
 );
+
+test('RV-FIX-1106C-02 routed row re-read failure returns 99 and rolls back earlier parent writes and metadata', async () => {
+  const f = setup((doc) => {
+    const [list, child, , parent] = doc.functions;
+    const table = doc.tables[0]!;
+    list!.scripts[0]!.text = `var n=(instance.getVariant('reads')||0)+1;instance.setVariant('reads',n);
+      if(n===3) {
+        var op=instance.createTableOperator('Update','${table.id}');op.addKeyValue('PART',2028);
+        op.addKeyValue('TAG','B');op.setValueOf('LABEL','partial reread write');op.execute();
+        throw Error('terminal routed reread');
+      }`;
+    child!.scripts = script(
+      "instance.returnMap.put('RETURN_CODE','20');instance.returnMap.put('RETURN_TO','OTHER');",
+    );
+    parent!.scripts[0]!.text = `var op=instance.createTableOperator('Update','${table.id}');
+      op.addKeyValue('PART',2028);op.addKeyValue('TAG','A');op.setValueOf('LABEL','earlier parent write');op.execute();
+      ${parent!.scripts[0]!.text}
+      if(instance.returnMap.get('RETURN_CODE')==='99') throw Error('parent received reread 99');`;
+  });
+  const snapshot = () => {
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    try {
+      const rows = db.prepare(
+        'SELECT * FROM ' +
+          quoteIdentifier(physicalTable(db, f.doc.id, f.table.id)) +
+          ' ORDER BY TAG',
+      );
+      rows.setReadBigInts(true);
+      return {
+        rows: rows.all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const before = snapshot();
+  const state = await f.start({}, true);
+  expect(state.status).toBe('waiting');
+  const row = f.query(state).records[0]!;
+  const done = await f.reply(state, { selection: { key: row.key, revision: row.revision } });
+  expect(done.status, done.error).toBe('failed');
+  expect(done.error).toContain('parent received reread 99');
+  expect(done.pending).toBeUndefined();
+  expect(snapshot()).toEqual(before);
+});
 
 const routedRefreshCases = (['ADD', 'CALL', 'row', 'link'] as const).flatMap((kind) =>
   ['00', '10', '20', '30'].flatMap((code) =>

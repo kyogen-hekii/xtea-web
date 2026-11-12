@@ -86,13 +86,33 @@ export type SqlDefault = { sql: string } & (
         | 'RAND'
         | 'EXP'
         | 'LN'
-        | 'LOG';
+        | 'LOG'
+        | 'LOG10'
+        | 'ACOS'
+        | 'ASIN'
+        | 'ATAN'
+        | 'ATAN2'
+        | 'SINH'
+        | 'COSH'
+        | 'TANH'
+        | 'SIN'
+        | 'COS'
+        | 'TAN'
+        | 'COT'
+        | 'RANDOM';
       args: SqlDefault[];
     }
   | { kind: 'current'; name: string }
   | { kind: 'register' }
   /** Typed row input; only the predicate reader supplies these, never DEFAULT text. */
-  | { kind: 'input'; slot: number; target: string; size: number; scale: number }
+  | {
+      kind: 'input';
+      slot: number;
+      target: string;
+      size: number;
+      scale: number;
+      nondeterministic?: true;
+    }
   | { kind: 'temporal'; type: SqlTemporalType; args: SqlDefault[] }
   | {
       kind: 'numeric';
@@ -113,8 +133,14 @@ export type SqlDefault = { sql: string } & (
       field: 'YEAR' | 'MONTH' | 'DAY' | 'HOUR' | 'MINUTE' | 'SECOND';
       args: SqlDefault[];
     }
-  | { kind: 'case'; args: SqlDefault[] }
-  | { kind: 'predicate'; operator: string; args: SqlDefault[] }
+  | { kind: 'case'; args: SqlDefault[]; simpleCase?: true; selector?: SqlDefault }
+  | {
+      kind: 'predicate';
+      operator: string;
+      args: SqlDefault[];
+      between?: 'BETWEEN' | 'NOT BETWEEN';
+      betweenLeft?: SqlDefault;
+    }
   | { kind: 'scalar'; name: 'COALESCE' | 'NULLIF'; args: SqlDefault[] }
   | {
       kind: 'builtin';
@@ -123,14 +149,96 @@ export type SqlDefault = { sql: string } & (
       args: SqlDefault[];
     }
 );
+/** Original catalog reliability, shared by DEFAULT and row-expression consumers. */
+export const sqlDefaultNondeterministic = (node: SqlDefault): boolean =>
+  (node.kind === 'sysfun' && ['RAND', 'RANDOM'].includes(node.name)) ||
+  (node.kind === 'input' && !!node.nondeterministic) ||
+  ('args' in node && node.args.some(sqlDefaultNondeterministic));
+/** Constants and typed NULLs are receivers too (CoalesceFunctionNode:157–165).
+ * This pure choice is shared by the D16 check and both value emitters. */
+export function sqlDefaultCoalesceReceiver(
+  node: Extract<SqlDefault, { kind: 'scalar' }>,
+): SqlDefault {
+  return node.args.find((arg) => validateSqlDefaultArguments(arg) !== 'null')!;
+}
+/** CachedValueNode has two grammar users: simple CASE clears its selector
+ * (ConditionalNode:570–575); NULLIF retains its left cache. Re-emission reads
+ * that retained DVD without entering its left subtree, but enters the right. */
+function clearedCacheOnRegeneration(node: SqlDefault, input?: (slot: number) => void): boolean {
+  if (node.kind === 'case' && node.selector) return true;
+  if (node.kind === 'input') input?.(node.slot);
+  if (node.kind === 'scalar' && node.name === 'NULLIF')
+    return clearedCacheOnRegeneration(node.args[1]!, input);
+  return 'args' in node && node.args.some((arg) => clearedCacheOnRegeneration(arg, input));
+}
+export function validateSqlRegeneratedOperand(
+  node: SqlDefault,
+  caller: string,
+  input?: (slot: number) => void,
+): void {
+  if (clearedCacheOnRegeneration(node, input))
+    throw new Error(
+      'DEFAULT/predicate: ' +
+        caller +
+        ': simple CASE selectorのclear/再生成に依存しうる形はD16(a)区分1（ADR 0008）の仕様差として拒否します。原本の内部cacheや実行計画は模倣しません。原本の構文拒否ではありません。定義/旧データを変更せず拒否します。式: ' +
+        node.sql,
+    );
+}
+/** One pure D16(a)/ADR 0008 boundary for inspection and DEFAULT/row emitters.
+ * Always descend through NOT/AND/OR and dead arms; never infer polarity or
+ * eliminateNots reach. Harmless over-refusal is intentional, not open emulation.
+ * Volatility comes from the catalog, including constant seeds/annotated inputs. */
+export function validateSqlDefaultCacheSafety(node: SqlDefault): void {
+  let construct: string | undefined;
+  let operands: SqlDefault[] = [];
+  if (node.kind === 'scalar') {
+    construct = node.name === 'COALESCE' ? 'COALESCE/VALUE' : 'NULLIF';
+    operands = node.args;
+  } else if (node.kind === 'predicate' && node.between) {
+    construct = node.between;
+    operands = node.args;
+  } else if (node.kind === 'predicate' && node.operator === 'IN') {
+    construct = 'IN/NOT IN left operand';
+    operands = [node.args[0]!];
+  } else if (node.kind === 'case' && node.selector) {
+    construct = 'simple CASE selector';
+    operands = [node.selector];
+  }
+  if (construct && operands.some(sqlDefaultNondeterministic))
+    throw new Error(
+      'DEFAULT: ' +
+        construct +
+        ': nondeterministic関数を含むcache-sensitive operandはD16(a)区分1（ADR 0008）の仕様差として拒否します。呼出し回数/順序や内部cacheは模倣しません。原本の構文拒否ではありません。定義/旧データを変更せず拒否します。式: ' +
+        node.sql,
+    );
+  if (node.kind === 'scalar' && node.name === 'COALESCE')
+    validateSqlRegeneratedOperand(sqlDefaultCoalesceReceiver(node), 'COALESCE/VALUE receiver');
+  if (node.kind === 'predicate' && node.between) {
+    if (node.betweenLeft)
+      validateSqlRegeneratedOperand(node.betweenLeft, 'BETWEEN/NOT BETWEEN left operand');
+    node.args.forEach((arg) => validateSqlRegeneratedOperand(arg, 'BETWEEN/NOT BETWEEN bound'));
+  }
+  if (node.kind === 'predicate' && node.operator === 'IN') {
+    // Outer NOT/De Morgan can turn positive IN into repeated comparisons.
+    // Singleton IN also rewrites to comparison/key generation. Refuse every
+    // arity/polarity, even in a value/DEFAULT context (RV08/RV07).
+    validateSqlRegeneratedOperand(node.args[0]!, 'IN/NOT IN left operand');
+    node.args
+      .slice(1)
+      .forEach((arg) => validateSqlRegeneratedOperand(arg, 'IN/NOT IN list operand'));
+  }
+  if ('args' in node) node.args.forEach(validateSqlDefaultCacheSafety);
+}
 export const sqlDefaultCastType = (target: string): SqlDefaultType =>
   ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(target)
     ? 'number'
     : ['CHAR', 'VARCHAR', 'CLOB'].includes(target)
       ? 'string'
-      : target === 'BOOLEAN'
-        ? 'boolean'
-        : (target as SqlTemporalType);
+      : ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(target)
+        ? 'binary'
+        : target === 'BOOLEAN'
+          ? 'boolean'
+          : (target as SqlTemporalType);
 /** Preserve long-character result lineage without erasing its original
  * binder restrictions. Conditions/NULLIF comparison arms are not results. */
 export function sqlDefaultClob(node: SqlDefault): boolean {
@@ -451,12 +559,9 @@ function readDefault(
       upper(tokens[at]) === 'WHEN' ? undefined : readDefaultArgument(tokens, at, depth + 1);
     if (selector) {
       at = selector.end;
-      const nondeterministic = (node: SqlDefault): boolean =>
-        (node.kind === 'sysfun' && node.name === 'RAND') ||
-        ('args' in node && node.args.some(nondeterministic));
-      if (nondeterministic(selector.node))
+      if (sqlDefaultNondeterministic(selector.node))
         fail(
-          'CompilerContext.CASE_OPERAND_RESTRICTION: NON_DETERMINISTIC_ILLEGAL はsimple CASE selector内のRANDを禁止します。',
+          'simple CASE selector: nondeterministic関数のcache-sensitive DEFAULTは未対応です。CompilerContext.CASE_OPERAND_RESTRICTION: NON_DETERMINISTIC_ILLEGAL。',
         );
     }
     const args: SqlDefault[] = [];
@@ -517,15 +622,17 @@ function readDefault(
       node: {
         kind: 'case',
         args,
-        sql:
-          'CASE ' +
-          args
-            .slice(0, -1)
-            .map((arg, i) => (i % 2 === 0 ? 'WHEN ' : 'THEN ') + arg.sql)
-            .join(' ') +
-          ' ELSE ' +
-          otherwise.sql +
-          ' END',
+        ...(selector ? { simpleCase: true as const, selector: selector.node } : {}),
+        sql: selector
+          ? tokens.slice(start, at).join(' ')
+          : 'CASE ' +
+            args
+              .slice(0, -1)
+              .map((arg, i) => (i % 2 === 0 ? 'WHEN ' : 'THEN ') + arg.sql)
+              .join(' ') +
+            ' ELSE ' +
+            otherwise.sql +
+            ' END',
       },
       end: at,
     };
@@ -649,7 +756,21 @@ function readDefault(
         scale > size)
     )
       fail('CASTの精度が範囲外です。');
+    let bitData = false;
+    if (upper(tokens[at]) === 'FOR') {
+      if (!['CHAR', 'VARCHAR'].includes(target))
+        fail('FOR BIT DATAはCHAR/VARCHARだけに指定できます。');
+      at++;
+      need('BIT');
+      need('DATA');
+      bitData = true;
+    }
     need(')');
+    const typeSQL =
+      target +
+      (size ? '(' + size + (scale ? ',' + scale : '') + ')' : '') +
+      (bitData ? ' FOR BIT DATA' : '');
+    if (bitData) target += ' FOR BIT DATA';
     return {
       node: {
         kind: 'cast',
@@ -657,13 +778,7 @@ function readDefault(
         size,
         scale,
         args: [operand.node],
-        sql:
-          'CAST(' +
-          operand.node.sql +
-          ' AS ' +
-          target +
-          (size ? '(' + size + (scale ? ',' + scale : '') + ')' : '') +
-          ')',
+        sql: 'CAST(' + operand.node.sql + ' AS ' + typeSQL + ')',
       },
       end: at,
     };
@@ -791,17 +906,34 @@ function readDefault(
         'EXP',
         'LN',
         'LOG',
+        'LOG10',
+        'ACOS',
+        'ASIN',
+        'ATAN',
+        'ATAN2',
+        'SINH',
+        'COSH',
+        'TANH',
+        'SIN',
+        'COS',
+        'TAN',
+        'COT',
+        'RANDOM',
       ].includes(name)
     ) {
       at += 3;
       const args: SqlDefault[] = [];
       if (tokens[at] !== ')') {
-        const operand = readDefaultArgument(tokens, at, depth + 1);
-        args.push(operand.node);
-        at = operand.end;
+        while (true) {
+          const operand = readDefaultArgument(tokens, at, depth + 1);
+          args.push(operand.node);
+          at = operand.end;
+          if (tokens[at] !== ',') break;
+          at++;
+        }
       }
       need(')');
-      if (args.length !== (name === 'PI' ? 0 : 1))
+      if (args.length !== (name === 'PI' || name === 'RANDOM' ? 0 : name === 'ATAN2' ? 2 : 1))
         fail('SYSFUNの引数数が原本のcatalogと一致しません。');
       return {
         node: {
@@ -850,7 +982,7 @@ function readDefault(
       fail('DEFAULT_RESTRICTIONのINTERNAL_SQL_ILLEGALで禁止される関数です。');
     if (['XMLPARSE', 'XMLSERIALIZE', 'XMLEXISTS', 'XMLQUERY'].includes(upper(value)!))
       fail(
-        '原本で許可されるnested XMLですが、SQL XML_DOC_ANY/sequence carrier・XPath・JAXP parser/DTD/serializer profileの共有adapterが未実装です（SqlXmlUtil:145–215,262–290）。legacy-importのXML木や近似文字列で代用せず、外部DTDも公開時に取得しません。',
+        'D16(a)区分3（ADR 0008）の仕様差: nested SQL XMLは拒否します（XML_DOC_ANY/sequence carrier・XPath・JAXP parser/DTD/serializer、SqlXmlUtil:145–215,262–290）。原本で許可される形ですが、ヘルプ・サンプル・取込projectで使用が分かれば実装対象へ戻します。定義のXML形式とは別で、近似文字列や外部DTD取得で代用しません。',
       );
     if (
       [
@@ -886,7 +1018,18 @@ function readDefault(
       ].includes(upper(value)!)
     )
       fail('native scalar builtinの共有adapterは未実装です: ' + value);
-    fail('schema/Java routineの実行ABI/catalog adapterは未対応です: ' + value);
+    if (tokens[at] === '.')
+      fail(
+        'D16(a)区分3（ADR 0008）の仕様差: schema/Java routineの実行ABI/catalog未提供の関数は拒否します: ' +
+          value +
+          '。標準関数は別の共有catalogで扱います。ヘルプ・サンプル・取込projectで使用が分かれば実装対象へ戻します。',
+      );
+    // Unqualified calls may resolve through SYSFUN (StaticMethodCallNode:270–279).
+    // Their unresolved alias/catalog binding is not proof of a rare Java routine.
+    fail(
+      'schema/Java routineの実行ABI/catalog adapterは未対応です（標準SYSFUNへの無修飾名解決を含む）: ' +
+        value,
+    );
   }
   if (value === '{' && argument && upper(tokens[at]) === 'FN') {
     if (
@@ -927,9 +1070,26 @@ function readDefault(
       };
     }
     if (
-      ['PI', 'SIGN', 'CEILING', 'FLOOR', 'DEGREES', 'RADIANS', 'RAND', 'EXP', 'LOG'].includes(
-        upper(tokens[at + 1]) ?? '',
-      )
+      [
+        'PI',
+        'SIGN',
+        'CEILING',
+        'FLOOR',
+        'DEGREES',
+        'RADIANS',
+        'RAND',
+        'EXP',
+        'LOG',
+        'LOG10',
+        'ACOS',
+        'ASIN',
+        'ATAN',
+        'ATAN2',
+        'SIN',
+        'COS',
+        'TAN',
+        'COT',
+      ].includes(upper(tokens[at + 1]) ?? '')
     ) {
       const rewritten: SqlValueTokens = ['SYSFUN', '.', ...tokens.slice(at + 1)];
       if (tokens.resolveInput)
@@ -1323,7 +1483,12 @@ function readDefaultArgument(
             kind: 'predicate',
             operator: 'AND',
             args: [lo, hi],
-            sql: '(' + lo.sql + ' AND ' + hi.sql + ')',
+            between: negate ? 'NOT BETWEEN' : 'BETWEEN',
+            betweenLeft: left.node,
+            // Retain original construct provenance through SQLTools persistence;
+            // ordinary AND must not erase the DEFAULT cache-safety boundary.
+            sql:
+              '(' + left.node.sql + ' BETWEEN ' + lower.node.sql + ' AND ' + higher.node.sql + ')',
           };
         }
         if (negate)

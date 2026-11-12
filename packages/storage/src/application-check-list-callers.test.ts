@@ -69,8 +69,18 @@ test.each([false, true])(
     expect(s.store.executionState(s.id, state.id, 'owner')).toEqual(state);
     state = await s.reply(state, { checked: ['B', 'A'] });
     if (fail) {
-      expect(state.status).toBe('failed');
-      expect(state.error).toContain('after checklist');
+      // This starts XF100 directly: no parent script throws on its99. Source
+      // XF100.java:1223–1230 -> :855–867 displays/logs the read exception and
+      // rolls back; :815–818 closes with99, without commit (:833–837), and
+      // execute returns the Map normally at :506.
+      expect(state.status).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '99',
+        RETURN_MESSAGE: expect.stringContaining('after checklist'),
+      });
+      expect(state.logs.some((line) => line.includes('after checklist'))).toBe(true);
+      expect(state.pending).toBeUndefined();
+      expect(state.commits).toBe(0);
     } else {
       expect(state.pending?.dialog.kind).toBe('selection');
       if (state.pending?.dialog.kind !== 'selection') throw Error(JSON.stringify(state));

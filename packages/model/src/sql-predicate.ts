@@ -7,6 +7,9 @@ import {
 import {
   readSqlValueTokens,
   sqlDefaultClob,
+  sqlDefaultNondeterministic,
+  validateSqlDefaultCacheSafety,
+  validateSqlRegeneratedOperand,
   validateSqlDefaultArguments,
   type SqlDefault,
 } from './sql-ddl';
@@ -1379,6 +1382,121 @@ class PredicateParser {
     if (this.at !== this.tokens.length) this.fail('未対応または余分なSQL構文です。', 'unsupported');
   }
 }
+/** The same pure D16 check runs in editing/publication and every SQL reader,
+ * before folding, session lookup, connection registration or child dispatch.
+ * No optimizer/NOT simulation: conservatively inspect either polarity. */
+function validatePredicateCacheSafety(root: SqlPredicate | SqlExpression): void {
+  const volatile = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object') return false;
+    const node = value as Record<string, unknown>;
+    if (node.kind === 'computed' && sqlDefaultNondeterministic(node.expression as SqlDefault))
+      return true;
+    return Object.values(node).some(volatile);
+  };
+  const visited = new WeakSet<object>();
+  const inspect = (value: unknown): void => {
+    if (!value || typeof value !== 'object' || visited.has(value)) return;
+    visited.add(value);
+    const node = value as Record<string, unknown>;
+    const regenerated = (expression: unknown, caller: string): void => {
+      if (volatile(expression))
+        throw new Error(
+          caller +
+            ': nondeterministic operandはD16(a)区分1（ADR 0008）の仕様差として拒否します。原本の内部cache/評価回数や実行計画は模倣しません。',
+        );
+      // A query/derived/set wrapper is not a cache barrier. Carry this
+      // position through the complete validated query graph, including
+      // outputs, VALUES, predicates, joins, grouping and ordering/paging.
+      // Never emulate Derby's flattenability/uniqueness/access-path choices.
+      const seen = new WeakSet<object>();
+      const walk = (value: unknown): void => {
+        if (!value || typeof value !== 'object' || seen.has(value)) return;
+        seen.add(value);
+        const item = value as Record<string, unknown>;
+        if (item.kind === 'computed') {
+          const computed = value as Extract<SqlExpression, { kind: 'computed' }>;
+          validateSqlRegeneratedOperand(computed.expression, caller, (slot) => {
+            const input = computed.inputs[slot];
+            if (!input) throw new Error('D16(a): regenerable input bindingを特定できません。');
+            walk(input);
+          });
+          // Only inputs reached by the expression are regenerated. In
+          // particular, NULLIF's retained left DVD is a real local barrier.
+          return;
+        }
+        Object.values(item).forEach(walk);
+      };
+      walk(expression);
+    };
+    try {
+      // Even without a direct field comparison, subqueries can become a
+      // join/bound or move into another query block. Treat their full body,
+      // derived outputs and nested query terms as regenerable, fail-closed.
+      if (node.kind === 'subquery' || node.kind === 'exists')
+        regenerated(node.query, 'subquery/EXISTS regenerable output');
+      if (node.derived) regenerated(node.derived, 'derived-table regenerable output');
+      if (node.kind === 'field' && node.query)
+        regenerated(node.query, 'derived-column regenerable output');
+      if (node.kind === 'computed') {
+        const computed = node as unknown as Extract<SqlExpression, { kind: 'computed' }>;
+        const annotate = (expression: SqlDefault): SqlDefault =>
+          expression.kind === 'input' && volatile(computed.inputs[expression.slot])
+            ? { ...expression, nondeterministic: true }
+            : 'args' in expression
+              ? {
+                  ...expression,
+                  args: expression.args.map(annotate),
+                  ...(expression.kind === 'case' && expression.selector
+                    ? { selector: annotate(expression.selector) }
+                    : {}),
+                }
+              : expression;
+        validateSqlDefaultCacheSafety(annotate(computed.expression));
+      }
+      if (node.kind === 'between') {
+        regenerated(node.left, 'BETWEEN/NOT BETWEEN left operand');
+        (node.values as SqlExpression[]).forEach((item) =>
+          regenerated(item, 'BETWEEN/NOT BETWEEN bound'),
+        );
+      }
+      if (node.kind === 'in') {
+        const values = node.values as SqlExpression[];
+        // NOT can move through AND/OR and exchange IN/NOT IN. Singleton
+        // comparison rewrites may also become keys; do not guess eligibility.
+        regenerated(node.left, 'IN/NOT IN left operand');
+        values.forEach((item) => regenerated(item, 'IN/NOT IN list operand'));
+        if (volatile(node.left) || volatile(values))
+          throw new Error(
+            'IN/NOT IN: nondeterministic operands are refused as a D16(a) category 1 / ADR 0008 specification difference; SQLite may skip/reorder list values.',
+          );
+      }
+      // NOT exchanges ANY/SOME and ALL. The non-nullable RV07 over-refusal
+      // is intentional D16 policy; nullability/normalization reach is not emulated.
+      if (node.kind === 'quantified') {
+        regenerated(node.left, 'ANY/SOME/ALL nullable left null guard');
+        regenerated(node.query, 'ANY/SOME/ALL subquery evaluation count');
+      }
+      // NOT can exchange <> and = too. Even a never-key spelling is refused
+      // when its dual could regenerate a volatile/cleared-selector bound.
+      if (node.kind === 'comparison') {
+        for (const [field, expression] of [
+          [node.left, node.right],
+          [node.right, node.left],
+        ])
+          if ((field as Record<string, unknown>).kind === 'field')
+            regenerated(expression, 'comparison bound: plan-dependent regeneration');
+      }
+    } catch (error) {
+      throw new SqlParseError(
+        error instanceof Error ? error.message : String(error),
+        { start: Number(node.start ?? 0), end: Number(node.end ?? 0) },
+        'unsupported',
+      );
+    }
+    Object.values(node).forEach(inspect);
+  };
+  inspect(root);
+}
 /** Shared finite editor/runtime grammar. Empty predicates mean no restriction.
  * Subqueries bind only explicitly supplied definition tables (or the root table). */
 export function parseSqlPredicate(text: string, scope: SqlParseScope): SqlPredicate | null {
@@ -1386,6 +1504,7 @@ export function parseSqlPredicate(text: string, scope: SqlParseScope): SqlPredic
   if (!text.trim()) return null;
   const result = parser.disjunction();
   parser.finish();
+  validatePredicateCacheSafety(result);
   return result;
 }
 /** Value-expression grammar; arithmetic/functions remain explicitly unsupported. */
@@ -1393,5 +1512,6 @@ export function parseSqlExpression(text: string, scope: SqlParseScope): SqlExpre
   const parser = new PredicateParser(text, scope);
   const result = parser.expression();
   parser.finish();
+  validatePredicateCacheSafety(result);
   return result;
 }

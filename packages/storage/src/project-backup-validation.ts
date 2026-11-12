@@ -10,7 +10,8 @@ import {
   type ModelTable,
 } from '@xtea/model';
 import { StorageError } from './errors';
-import { numberKeyMigrationDDL, parseNumberEvent } from './numbering-keys';
+import { numberKeyMigrationDDL } from './numbering-keys';
+import { parsedIndependentEvent } from './numbering-journal';
 import { subDbBindings, subDbDDL, subDbTableBindingName } from './subdb';
 
 const fail = (message: string): never => {
@@ -176,9 +177,10 @@ export function validateJournalManagement(db: DatabaseSync) {
     .all()
     .forEach((row, index) => {
       try {
-        const event = parseNumberEvent(row);
+        const event = parsedIndependentEvent(row);
         if (event.sequence !== index + 1) fail('採番journalの連続性・属性が不正です');
         if (
+          !('kind' in event) &&
           event.target.keyVersion === undefined &&
           event.target.recordKey !== JSON.stringify([event.target.key]) &&
           event.target.recordKey !== JSON.stringify([unpadChar(event.target.key)])

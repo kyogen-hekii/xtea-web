@@ -6,9 +6,103 @@ import {
   parseSqlDefaultExpression,
   parseSqlDefault,
   validateSqlDefaultArguments,
+  validateSqlDefaultCacheSafety,
+  validateSqlRegeneratedOperand,
   sqlTokens,
   sqlTokenSpans,
 } from './sql-ddl';
+
+test('regenerable input slots are followed except through NULLIF retained left, never its right', () => {
+  const input = {
+    kind: 'input',
+    slot: 0,
+    target: 'INTEGER',
+    size: 10,
+    scale: 0,
+    sql: 'input',
+  } as const;
+  const zero = parseSqlDefault('0');
+  const slots: number[] = [];
+  const check = (slot: number) => {
+    slots.push(slot);
+    throw new Error('hidden D16 risk');
+  };
+  expect(() => validateSqlRegeneratedOperand(input, 'bound', check)).toThrow('hidden D16 risk');
+  expect(slots).toEqual([0]);
+  slots.length = 0;
+  expect(() =>
+    validateSqlRegeneratedOperand(
+      { kind: 'scalar', name: 'NULLIF', args: [input, zero], sql: '' },
+      'bound',
+      check,
+    ),
+  ).not.toThrow();
+  expect(slots).toEqual([]);
+  expect(() =>
+    validateSqlRegeneratedOperand(
+      { kind: 'scalar', name: 'NULLIF', args: [zero, input], sql: '' },
+      'bound',
+      check,
+    ),
+  ).toThrow('hidden D16 risk');
+  expect(slots).toEqual([0]);
+});
+const cacheCase = 'CASE 2 WHEN 2 THEN 2 ELSE 3 END';
+test.each(
+  [
+    '(' + cacheCase + ') IN (0,1)',
+    '(' + cacheCase + ') NOT IN (0,1)',
+    '(' + cacheCase + ') IN (0)',
+    '(' + cacheCase + ') NOT IN (0)',
+    '(' + cacheCase + ') BETWEEN 1 AND 3',
+    '(' + cacheCase + ') NOT BETWEEN 1 AND 3',
+    'COALESCE(' + cacheCase + ',4)=2',
+    'SYSFUN.RANDOM() IN (0,1)',
+    'SYSFUN.RANDOM() BETWEEN 0 AND 1',
+    'NULLIF(SYSFUN.RANDOM(),0)=0',
+    'COALESCE(2,SYSFUN.RAND(0))=2',
+  ].flatMap((condition) => [
+    condition,
+    'NOT (' + condition + ')',
+    'NOT NOT (' + condition + ')',
+    'NOT ((' + condition + ') AND TRUE)',
+    'NOT ((' + condition + ') OR FALSE)',
+  ]),
+)(
+  'D16 RV08 shared DEFAULT check refuses any polarity without changing its tree: %s',
+  (condition) => {
+    const node = parseSqlDefault('DATE(CASE WHEN ' + condition + ' THEN 2 ELSE 3 END)');
+    const before = structuredClone(node);
+    expect(() => validateSqlDefaultCacheSafety(node)).toThrow('D16(a)');
+    expect(node).toEqual(before);
+  },
+);
+test.each([
+  "DATE(XMLPARSE(DOCUMENT '<v/>' PRESERVE WHITESPACE))",
+  "DATE(XMLSERIALIZE(XMLPARSE(DOCUMENT '<v/>' PRESERVE WHITESPACE) AS VARCHAR(100)))",
+  "DATE(XMLQUERY('/v' PASSING BY REF XMLPARSE(DOCUMENT '<v/>' PRESERVE WHITESPACE) EMPTY ON EMPTY))",
+  "DATE(CASE WHEN XMLEXISTS('/v' PASSING BY REF XMLPARSE(DOCUMENT '<v/>' PRESERVE WHITESPACE)) THEN 2 ELSE 3 END)",
+  'DATE(APP.MY_DATE())',
+  'DATE(OTHER.PICK_VALUE(2))',
+])(
+  'D16 category 3 XML/uncatalogued Java SQL routines report a positioned specification refusal: %s',
+  (text) => {
+    expect(() => parseSqlDefault(text)).toThrow(/D16\(a\).*区分3.*位置/s);
+  },
+);
+
+test.each(['DATE(PI())', 'DATE(COS(0))'])(
+  'unresolved standard SYSFUN aliases remain ordinary implementation work, not D16 rare Java: %s',
+  (text) => {
+    try {
+      parseSqlDefault(text);
+      throw new Error('unresolved alias was accepted');
+    } catch (error) {
+      expect(String(error)).toContain('ABI/catalog');
+      expect(String(error)).not.toContain('D16');
+    }
+  },
+);
 
 test.each([
   'CHAR',
@@ -472,7 +566,7 @@ test.each([
   expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(),
 );
 test('SYSFUN body availability is not mislabeled as missing application routine material', () => {
-  expect(() => parseSqlDefault('DATE(SYSFUN.SIN(1))')).toThrow('StrictMath/shared adapter');
+  expect(validateSqlDefaultArguments(parseSqlDefault('DATE(SYSFUN.SIN(1))'))).toBe('DATE');
   expect(() => parseSqlDefault('DATE(PI())')).toThrow('ABI/catalog');
   expect(() => parseSqlDefault('DATE({fn CEIL(1)})')).toThrow('escapedValueFunction');
   expect(() => parseSqlDefault("DATE(CONCAT('a','b'))")).toThrow('ABI/catalog');
@@ -536,6 +630,133 @@ test.each(['DATE(SYSFUN.LN(1))', 'DATE(SYSFUN.LOG(1))', 'DATE({fn LOG(1)})'])(
   'fdlibm natural log aliases are source-legal: %s',
   (text) => expect(validateSqlDefaultArguments(parseSqlDefault(text))).toBe('DATE'),
 );
+
+test.each(['ASIN', 'ACOS', 'ATAN', 'ATAN2', 'LOG10'])(
+  '1106c %s legal nested catalog/JDBC signatures and source refusals',
+  (name) => {
+    const args = name === 'ATAN2' ? '1,2' : '1';
+    for (const call of ['SYSFUN.' + name + '(' + args + ')', '{fn ' + name + '(' + args + ')}']) {
+      expect(validateSqlDefaultArguments(parseSqlDefault('DATE(' + call + ')'))).toBe('DATE');
+      expect(() => parseSqlDefault(call)).toThrow(
+        call.startsWith('{') ? 'JDBC日時リテラル' : 'DB2DefaultOption',
+      );
+    }
+    expect(() => parseSqlDefault('DATE(SYSFUN.' + name + '())')).toThrow('引数数');
+    expect(() => parseSqlDefault('DATE(SYSFUN.' + name + '(1,2,3))')).toThrow('引数数');
+    expect(() =>
+      validateSqlDefaultArguments(
+        parseSqlDefault(
+          'DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.' +
+            name +
+            '(' +
+            (name === 'ATAN2' ? '1,' : '') +
+            'TRUE) END)',
+        ),
+      ),
+    ).toThrow('DOUBLE引数');
+  },
+);
+
+test.each(['SINH', 'COSH', 'TANH'])('1106c %s catalog-only spelling/type/arity', (name) => {
+  expect(validateSqlDefaultArguments(parseSqlDefault('DATE(SYSFUN.' + name + '(1))'))).toBe('DATE');
+  expect(() => parseSqlDefault('SYSFUN.' + name + '(1)')).toThrow('DB2DefaultOption');
+  expect(() => parseSqlDefault('DATE({fn ' + name + '(1)})')).toThrow('escapedValueFunction');
+  expect(() => parseSqlDefault('DATE(SYSFUN.' + name + '())')).toThrow('引数数');
+  expect(() => parseSqlDefault('DATE(SYSFUN.' + name + '(1,2))')).toThrow('引数数');
+  expect(() =>
+    validateSqlDefaultArguments(
+      parseSqlDefault('DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.' + name + '(TRUE) END)'),
+    ),
+  ).toThrow('DOUBLE引数');
+});
+
+test.each(['CHAR(3)', 'VARCHAR(3)'])(
+  'binary CAST %s FOR BIT DATA retains SQL spelling and byte family',
+  (target) => {
+    const text = "DATE(LENGTH(CAST(X'ff0081' AS " + target + ' FOR BIT DATA)))';
+    const node = parseSqlDefault(text);
+    expect(node.sql).toContain(target + ' FOR BIT DATA');
+    expect(validateSqlDefaultArguments(node)).toBe('DATE');
+    expect(() =>
+      validateSqlDefaultArguments(
+        parseSqlDefault("DATE(LENGTH(CAST('x' AS " + target + ' FOR BIT DATA)))'),
+      ),
+    ).toThrow('CASTの引数の型');
+  },
+);
+test.each([
+  "DATE(LENGTH(CAST(X'ff' AS CHAR(0) FOR BIT DATA)))",
+  "DATE(LENGTH(CAST(X'ff' AS CHAR(255) FOR BIT DATA)))",
+  "DATE(LENGTH(CAST(X'ff' AS VARCHAR(32673) FOR BIT DATA)))",
+  "DATE(LENGTH(CAST(X'ff' AS VARCHAR FOR BIT DATA)))",
+  "DATE(LENGTH(CAST(X'ff' AS CHAR(2,1) FOR BIT DATA)))",
+  "DATE(LENGTH(CAST(X'ff' AS CHAR(2) FOR DATA)))",
+  "DATE(LENGTH(CAST(X'ff' AS INTEGER FOR BIT DATA)))",
+])('binary CAST refuses original-illegal width/syntax: %s', (text) =>
+  expect(() => parseSqlDefault(text)).toThrow(),
+);
+
+test.each(['SIN', 'COS', 'TAN', 'COT'])('source trigonometry %s catalog/JDBC binding', (name) => {
+  expect(validateSqlDefaultArguments(parseSqlDefault('DATE(SYSFUN.' + name + '(1))'))).toBe('DATE');
+  expect(validateSqlDefaultArguments(parseSqlDefault('DATE({fn ' + name + '(1)})'))).toBe('DATE');
+  expect(() => parseSqlDefault('SYSFUN.' + name + '(1)')).toThrow('DB2DefaultOption');
+  expect(() => parseSqlDefault('DATE(SYSFUN.' + name + '())')).toThrow('引数数');
+  expect(() =>
+    validateSqlDefaultArguments(
+      parseSqlDefault('DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.' + name + '(TRUE) END)'),
+    ),
+  ).toThrow('DOUBLE引数');
+});
+test('RANDOM zero-argument catalog entry is legal, nondeterministic and has no JDBC alias', () => {
+  expect(validateSqlDefaultArguments(parseSqlDefault('DATE(SYSFUN.RANDOM()*100+1)'))).toBe('DATE');
+  expect(() => parseSqlDefault('SYSFUN.RANDOM()')).toThrow('DB2DefaultOption');
+  expect(() => parseSqlDefault('DATE(SYSFUN.RANDOM(1))')).toThrow('引数数');
+  expect(() => parseSqlDefault('DATE({fn RANDOM()})')).toThrow('escapedValueFunction');
+  expect(() => parseSqlDefault('DATE(CASE SYSFUN.RANDOM() WHEN 0 THEN 2 ELSE 3 END)')).toThrow(
+    'NON_DETERMINISTIC_ILLEGAL',
+  );
+  expect(() =>
+    parseSqlDefault(
+      'DATE(CASE (CASE WHEN TRUE THEN 0 ELSE SYSFUN.RANDOM() END) WHEN 0 THEN 2 ELSE 3 END)',
+    ),
+  ).toThrow('NON_DETERMINISTIC_ILLEGAL');
+});
+
+test('simple CASE cache provenance survives SQL import canonicalization without accepting volatile selectors', () => {
+  const expression = 'DATE(COALESCE(CASE 2 WHEN INTEGER(SYSFUN.RANDOM()*2)+1 THEN 2 ELSE 3 END,4))';
+  const imported = parseCreateTable('CREATE TABLE T(V DATE DEFAULT ' + expression + ')').table
+    .fields[0]!.attributes.Default!;
+  expect(imported).toContain('CASE 2 WHEN');
+  const node = parseSqlDefault(imported);
+  expect(node.kind).toBe('temporal');
+  if (node.kind === 'temporal' && node.args[0]!.kind === 'scalar')
+    expect(node.args[0]!.args[0]).toMatchObject({ kind: 'case', simpleCase: true });
+  else throw new Error('expected nested COALESCE');
+  expect(() => parseSqlDefault('DATE(CASE SYSFUN.RANDOM() WHEN 0 THEN 2 ELSE 3 END)')).toThrow(
+    'NON_DETERMINISTIC_ILLEGAL',
+  );
+});
+
+test.each([
+  'DATE(CASE WHEN SYSFUN.RANDOM() BETWEEN 0 AND 1 THEN 2 ELSE 3 END)',
+  'DATE(CASE WHEN 0.5 NOT BETWEEN 0 AND SYSFUN.RAND(0) THEN 2 ELSE 3 END)',
+  'DATE(CASE 2 WHEN BETWEEN 0 AND SYSFUN.RANDOM() THEN 2 ELSE 3 END)',
+])('BETWEEN cache provenance survives CREATE TABLE canonicalization: %s', (expression) => {
+  const imported = parseCreateTable('CREATE TABLE T(V DATE DEFAULT ' + expression + ')').table
+    .fields[0]!.attributes.Default!;
+  expect(imported).toContain('BETWEEN');
+  const collect = (node: ReturnType<typeof parseSqlDefault>): string[] => [
+    ...('between' in node && node.between ? [node.between] : []),
+    ...('args' in node ? node.args.flatMap(collect) : []),
+  ];
+  expect(collect(parseSqlDefault(imported))).toContain('BETWEEN');
+});
+
+test('simple CASE selector provenance does not include volatile WHEN values', () => {
+  const node = parseSqlDefault('DATE(CASE 2 WHEN SYSFUN.RANDOM() THEN 2 ELSE 3 END)');
+  if (node.kind !== 'temporal' || node.args[0]!.kind !== 'case') throw new Error('expected CASE');
+  expect(node.args[0]!.selector).toMatchObject({ kind: 'atom', sql: '2' });
+});
 
 test('constructor numeric expressions have a bounded shared-parser operation budget', () => {
   expect(() =>

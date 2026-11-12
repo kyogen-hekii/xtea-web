@@ -26,6 +26,22 @@ EditorのE14・通常編集の確認事項・実行時は同じ`parseSqlPredicat
 
 固定条件は読取対象を決める設定であり、DBのCHECK制約や利用者認証ではない。既存レコードの更新・削除では、変更前の行を固定条件付きで読み、条件外のキーの直接指定を拒否する。条件内の行を更新して条件外へ移す（未処理→処理済み等）ことは可能。新規行を条件内に強制したり、条件から値を自動補完したりはしない。XF310は固定条件に一致する明細集合を一括編集し、隠れた行の混入・省略による更新を拒否する。
 
+## D16(a): 内部cache・評価回数・実行計画と希少機能（1111a）
+
+2026-11-11の [D16(a)](milestones/m1-decisions.md) / [ADR 0008](adr/0008-engine-internals-and-rare-features.md) により、Derbyの値の使い回し/再生成、volatile関数の評価回数・順序、実行計画依存の結果は**区分1の仕様差**とする。正確なactivation-cache modelingは残件ではない。ただし原本と結果が変わりうる形を黙って通すことは許容せず、位置と理由を示して、定義の検査・fold・SQL実行/子プロセス起動前に拒否する。拒否した定義も保存・再読込・編集・書出しでき、有効版・データ・backupは変更しない。
+
+共有modelの同じ検査をEditor/E14・公開前検査・FixedWhere・DEFAULT binderとmain/persistent/one-shotで使う。NOTの奇偶やDe Morgan変形、元のNOT IN/NOT BETWEEN表記を推測せず、cache-sensitiveなoperandを両極性で保守的に検査する。例えば `NOT ((CASE ID WHEN ID THEN 2 ELSE 3 END) IN (0,1))`、NOT NOT、AND/OR越しのNOTも拒否し、単一値INの比較への変換やANY/SOME/ALLの反転も例外にしない。NULLIFが保持する左cacheで保護された形は維持する。
+
+1106c round 7で通常のCASEとして実行していた計画依存のbound/listも、今回のD16により**推測した結果を返さず拒否する**。例: 複合索引 `(K,ID)` の `K>=0 AND ID BETWEEN (CASE 2 WHEN 2 THEN 1 ELSE 2 END) AND 3`。索引の有無・選択や自己参照性を推定するheuristicは置かない。`<>` 自体はkeyではないが外側NOTで `=` に反転できるので、fieldと比較するcache-sensitiveなboundは演算子によらず保守的に拒否する。
+
+根拠（固定Derby 10.12.1.1）: `NotNode.java:69`、`InListOperatorNode.java:128–145,400–465,678–728`、`BetweenOperatorNode.java:79–140,178–238,254–298`、`PredicateList.java:789–887,3486–3492`、`ConditionalNode.java:570–575`。これは原本の構文拒否という主張ではない。RV07の非nullable CASE/ALLと外側比較配下のNOT INの過剰拒否も、D16で許容する**仕様差**であって未完の工学課題ではない（`ConditionalNode:259–261`、`SubqueryNode:1389–1423`、`BinaryComparisonOperatorNode:314–324`）。
+
+SQLのXMLPARSE/XMLSERIALIZE/XMLQUERY/XMLEXISTSと、catalogue/signature/bodyがない非標準Java SQL関数は**区分3の仕様差**として拒否する。ただしヘルプ・同梱sample・取り込んだprojectで使用が分かれば、新しい判断なしに実装対象へ戻す。SQL XMLと.xeaf/.xeadのXML形式、またはS01が扱う標準Java script APIは別物である。確認したDriver help HTML・Skeleton・取込fixtureではSQL XML名/Java SQL catalogue定義markerに一致がなく、使用がないという世界全体の証明ではない。PDF本文・未提供Modeler原本等の未検索範囲も残す。
+
+RV-O02-1111A-01では、この検査をVALUES・scalar/IN/ANY/ALL/EXISTS副問合せ・派生列・集合演算の両operand・全query body（投影、WHERE/ON、GROUP/HAVING、ORDER/paging）へ伝播した。queryの包み、correlation、DISTINCT、materializationやflatten不可という推測は安全の根拠にしない。例えば `K>=0 AND ID=(VALUES(CASE 2 WHEN 2 THEN 1 ELSE 2 END))` もSQL実行前に拒否する。computed input slotも追跡し、実際に保持される局所NULLIF左cacheだけは維持する。35経路の構文・公開・main/両子プロセスの成功/拒否対照とsource別一覧は [O02のquery-graph audit](tasks/O02.md#one-flattening--regenerable-position-audit-table) に記録した。
+
+**拒否する全形と区分・使用調査・制限・全経路の証拠は、一つの正準表 [O02作業記録「One D16 refused-form table」](tasks/O02.md#one-d16-refused-form-table-authoritative-current-inventory) にまとめる。** 通常の値・型・丸め・NULLや標準SQL関数/CAST/日時の残り、binary LENGTH/CONCATを希少機能として隠さない。D11(c)/D15(b)の実装は後続作業で、この変更に含めない。
+
 ## 根拠・制限
 
 配布版 `Function100.HTML` / `Function200.HTML` / `Function300.HTML` / `Function310.HTML` の固定Where仕様、および公開 [XFUtility.java](https://github.com/xead/XeadDriver/blob/master/src/xeadDriver/XFUtility.java)、[XF200.java](https://github.com/xead/XeadDriver/blob/master/src/xeadDriver/XF200.java)、[XF310.java](https://github.com/xead/XeadDriver/blob/master/src/xeadDriver/XF310.java) のSELECT生成を確認した。公開ソースと配布版の同一性は未確定。
@@ -38,7 +54,7 @@ EditorのE14・通常編集の確認事項・実行時は同じ`parseSqlPredicat
 
 既存Webプロジェクトが非空ActiveWhereによる絞り込みに頼っていた場合、この変更後は表示行が増え、以前は除外されていた参照先を受け入れることがある。新バイナリの起動だけでも適用済み定義の振る舞いが変わり得る。業務データは自動変更しない。機能・参照の `FixedWhere` は独立して引き続き有効であり、必要な変更は範囲を確認した利用者が明示的に行う。
 
-参照定義の属性を使う固定条件は、非強制で、下流にも強制する参照がない場合はセッション値を解決せずに構文だけ検査して公開できる。直接・間接に整合性を強制する場合はD11の判断待ちとして適用を拒否する。認証済み利用者を推測して検証を通すことはしない。原本で確認できた固定条件は機能・見出し・明細用であり、`Refer.FixedWhere` のWeb側の解釈を原本互換とは主張しない。配布help `Function100.HTML:39`、`Function300.HTML:35,67` は固定Whereを一次表の物理項目に限定し、Driverの一次SELECTも参照表をJOINしない（`XF100.java:5740–5748`）。従ってDriverの参照別名を固定Where内の暗黙のSQL JOINとして解釈しない。参照先を指定するSQL副問合せでは、そこで宣言したSQL別名を使う。詳しくは `docs/tasks/S12.md`。任意SQL全般や固定条件の全互換を実装済みとはしない。
+参照定義の属性を使う固定条件は、非強制で、下流にも強制する参照がない場合はセッション値を解決せずに構文だけ検査して公開できる。直接・間接に整合性を強制する場合は、D11(c)の方針は決定済みだが公開契約の実装は後続作業のため、現時点では適用を拒否する。認証済み利用者を推測して検証を通すことはしない。原本で確認できた固定条件は機能・見出し・明細用であり、`Refer.FixedWhere` のWeb側の解釈を原本互換とは主張しない。配布help `Function100.HTML:39`、`Function300.HTML:35,67` は固定Whereを一次表の物理項目に限定し、Driverの一次SELECTも参照表をJOINしない（`XF100.java:5740–5748`）。従ってDriverの参照別名を固定Where内の暗黙のSQL JOINとして解釈しない。参照先を指定するSQL副問合せでは、そこで宣言したSQL別名を使う。詳しくは `docs/tasks/S12.md`。任意SQL全般や固定条件の全互換を実装済みとはしない。
 
 TableEvaluatorの診断SQLに埋め込まれた固定条件も同じ翻訳を使い、bounded TableOperator子プロセスには同じ比較・スカラー件数検査関数を登録する。これは一般的なraw SQL/投影文法全体（S06）の完成を意味しない。実装チェックポイントと未完の関数・式は[作業記録](tasks/S30.md)を参照。
 

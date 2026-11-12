@@ -466,6 +466,74 @@ test('PASSWORD input values and list defaults are not echoed, while only designa
   expect(JSON.stringify(projected)).not.toContain('password-default');
 });
 
+test.each([
+  ['read configured-secret failed', 'read [redacted] failed'],
+  ['Parent: read configured-secret failed', 'Parent: read [redacted] failed'],
+  ['Copied: read configured-secret failed', 'Copied: read [redacted] failed'],
+  ['Independent business message', 'Independent business message'],
+  ['', ''],
+])('RV-FIX-1106C-04 reserved RETURN_MESSAGE uses safe display text: %s', (message, safe) => {
+  const input = state(dialogs.find((dialog) => dialog.kind === 'input'));
+  input.status = 'completed';
+  delete input.pending;
+  input.error = 'error configured-secret';
+  input.result = {
+    RETURN_CODE: '99',
+    RETURN_MESSAGE: message,
+    ordinary: 'configured-secret',
+    ERROR_MESSAGE: 'configured-secret', // not a reserved/displayed result field
+    error: 'configured-secret',
+    nested: { RETURN_MESSAGE: 'configured-secret', error: 'configured-secret' },
+  };
+  const projected = runtimeExecutionPresentation(input, document, ['configured-secret']);
+  expect(projected.result).toEqual({ ...input.result, RETURN_MESSAGE: safe });
+  expect(projected.error).toBe('error [redacted]');
+  expect(input.result.RETURN_MESSAGE).toBe(message); // no mutation
+});
+
+test('reserved message follows listChildMessage Long/scalar rendering, preserving unmatched data types', () => {
+  const input = state(dialogs.find((dialog) => dialog.kind === 'input'));
+  const long = { $xteaLong: '9223372036854775807' };
+  input.result = { RETURN_MESSAGE: long, business: long };
+  expect(runtimeExecutionPresentation(input, document, ['no-match']).result).toEqual(input.result);
+  expect(runtimeExecutionPresentation(input, document, ['337']).result).toEqual({
+    RETURN_MESSAGE: '922[redacted]2036854775807',
+    business: long,
+  });
+  input.result = { RETURN_MESSAGE: 1, business: 1 };
+  expect(runtimeExecutionPresentation(input, document, ['no-match']).result).toEqual(input.result);
+  expect(runtimeExecutionPresentation(input, document, ['1']).result).toEqual({
+    RETURN_MESSAGE: '[redacted]',
+    business: 1,
+  });
+  for (const result of [{ ordinary: 'configured-secret' }, { RETURN_MESSAGE: null }]) {
+    input.result = result;
+    expect(runtimeExecutionPresentation(input, document, ['configured-secret']).result).toEqual(
+      result,
+    );
+  }
+});
+
+test('embedded aggregate child result uses the same reserved message and error display paths', () => {
+  const parent = state(dialogs.find((dialog) => dialog.kind === 'aggregate'));
+  if (parent.pending!.dialog.kind !== 'aggregate') throw Error('fixture');
+  const child = state(dialogs.find((dialog) => dialog.kind === 'input'));
+  child.status = 'completed';
+  delete child.pending;
+  child.error = 'child error configured-secret';
+  child.result = {
+    RETURN_MESSAGE: 'Child: configured-secret',
+    business: { RETURN_MESSAGE: 'configured-secret', ERROR_MESSAGE: 'configured-secret' },
+  };
+  parent.pending!.dialog.snapshot.rowAddition!.child = child;
+  const projected = runtimeExecutionPresentation(parent, document, ['configured-secret']);
+  if (projected.pending!.dialog.kind !== 'aggregate') throw Error('fixture');
+  const safe = projected.pending!.dialog.snapshot.rowAddition!.child!;
+  expect(safe.error).toBe('child error [redacted]');
+  expect(safe.result).toEqual({ ...child.result, RETURN_MESSAGE: 'Child: [redacted]' });
+  expect(child.result.RETURN_MESSAGE).toBe('Child: configured-secret');
+});
+
 test('credential sources fail closed without dropping business SALT/DIGEST/PASSWORD or colliding aliases', () => {
   const doc = newDocument('runtime', 'D', 'D');
   doc.attributes.UserTable = 'USERS';

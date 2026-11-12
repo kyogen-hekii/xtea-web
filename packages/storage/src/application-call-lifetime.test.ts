@@ -228,8 +228,19 @@ test('XF100 read child commits survive a later read-rule exception, without fals
     state = await reply(state, { values: { '0': 'answer' } });
     state = await reply(state, { action: 'save', values: { [f.log.id + '.ID']: 'read-child' } });
     if (fail) {
-      expect(state.status).toBe('failed');
-      expect(state.error).toContain('after committed read child');
+      // Direct XF100 has no parent guard to throw on99. XF100.java:1223–1230
+      // catches the script exception; :855–867 displays/logs it, rolls back and
+      // :815–818 closes with99 (not another commit, :833–837); execute returns
+      // the Map normally at :506. Earlier real
+      // child commits survive; only the subsequent uncommitted insert is undone.
+      expect(state.status).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '99',
+        RETURN_MESSAGE: expect.stringContaining('after committed read child'),
+      });
+      expect(state.logs.some((line) => line.includes('after committed read child'))).toBe(true);
+      expect(state.pending).toBeUndefined();
+      expect(state.commits).toBe(1);
     } else {
       expect(state.status, state.error).toBe('waiting');
       state = await reply(state, { cancel: true, values: {} });

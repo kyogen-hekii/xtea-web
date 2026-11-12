@@ -101,6 +101,28 @@ function setup(route: 'Web' | 'imported') {
   return { model, store, id, snapshot, start };
 }
 
+function autonomousVariant(
+  after: ReturnType<ReturnType<typeof setup>['snapshot']>,
+  before: typeof after,
+) {
+  expect(after.variants[0]).toMatchObject({ TXVALUE: 'changed'.padEnd(200), UPDCOUNTER: 1 });
+  expect(after.variants.slice(1)).toEqual(before.variants.slice(1));
+  expect(after.history.slice(0, -1)).toEqual(before.history);
+  const audit = after.history.at(-1)!;
+  expect(audit.operation).toBe('system-variant-update');
+  expect(JSON.parse(String(audit.after_json)).rows[0].TXVALUE.trimEnd()).toBe('changed');
+  expect(after.versions[0]!.token).toBe(audit.id);
+  expect(after.versions[0]!.token).not.toBe(before.versions[0]!.token);
+  expect(after.versions.slice(1)).toEqual(before.versions.slice(1));
+  // Only independently committed effects differ; ordinary rows/attributes roll back.
+  return {
+    ...after,
+    variants: before.variants,
+    history: before.history,
+    versions: before.versions,
+  };
+}
+
 test.each(['Web', 'imported'] as const)(
   'O09 G01 %s normal definition operations publish exact values and metadata',
   async (route) => {
@@ -150,9 +172,11 @@ test.each(['Web', 'imported'] as const)(
     expect(done.status).toBe('failed');
     expect(done.error).toContain('O09 late failure after successful definition operations');
     const after = f.snapshot();
-    expect({ ...after, numbers: before.numbers, reservations: before.reservations }).toEqual(
-      before,
-    );
+    expect({
+      ...autonomousVariant(after, before),
+      numbers: before.numbers,
+      reservations: before.reservations,
+    }).toEqual(before);
     expect(after.numbers[0]).toMatchObject({ NRCURRENT: 2 });
     expect(after.reservations).toHaveLength(1);
   },
@@ -190,9 +214,11 @@ test.each(['Web', 'imported'] as const)(
     const done = await f.store.cancelExecution(f.id, pending.id, 'owner');
     expect(done.status).toBe('cancelled');
     const after = f.snapshot();
-    expect({ ...after, numbers: before.numbers, reservations: before.reservations }).toEqual(
-      before,
-    );
+    expect({
+      ...autonomousVariant(after, before),
+      numbers: before.numbers,
+      reservations: before.reservations,
+    }).toEqual(before);
     expect(after.numbers[0]).toMatchObject({ NRCURRENT: 2 });
     expect(after.reservations).toHaveLength(1);
     expect(await f.store.cancelExecution(f.id, pending.id, 'owner')).toEqual(done);

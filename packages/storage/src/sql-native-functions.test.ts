@@ -17,11 +17,15 @@ import {
   sqlNativeIn,
   sqlNativeLike,
   sqlNativeSysfun,
+  sqlNativeBinaryCast,
+  sqlNativeBinaryConcat,
+  sqlNativeBinaryLength,
   sqlNativeBoolean,
   sqlNativeTemporal,
   sqlNativeInt,
   sqlNativeCompare,
   sqlNativeCompareText,
+  sqlNativeCompareBinary,
   sqlNativeExp,
   sqlNativeLog,
   type SqlNativeNumberType,
@@ -468,6 +472,121 @@ test('new native callbacks decode UTF-16 blobs and retain eager operands', () =>
   }
 });
 
+test('binary CAST/concat/length use raw bytes, 0x20 padding and source truncation, never UTF-16', () => {
+  const input = Uint8Array.of(0xff, 0, 0x81);
+  expect(sqlNativeBinaryCast(input, 'CHAR FOR BIT DATA', 5)).toEqual(
+    Uint8Array.of(0xff, 0, 0x81, 32, 32),
+  );
+  expect(sqlNativeBinaryCast(input, 'VARCHAR FOR BIT DATA', 5)).toEqual(input);
+  expect(sqlNativeBinaryCast(input, 'VARCHAR FOR BIT DATA', 1)).toEqual(Uint8Array.of(0xff));
+  expect(sqlNativeBinaryCast(input, 'CHAR FOR BIT DATA', 1)).toEqual(Uint8Array.of(0xff));
+  expect(sqlNativeBinaryCast(new Uint8Array(), 'CHAR FOR BIT DATA', 2)).toEqual(
+    Uint8Array.of(32, 32),
+  );
+  expect(sqlNativeBinaryConcat(Uint8Array.of(0xff), Uint8Array.of(0x81))).toEqual(
+    Uint8Array.of(0xff, 0x81),
+  );
+  expect(sqlNativeBinaryConcat(null, input)).toBeNull();
+  expect(sqlNativeBinaryLength(input)).toBe('3');
+  expect(sqlNativeBinaryLength(null)).toBeNull();
+  expect(sqlNativeBinaryCast(null, 'CHAR FOR BIT DATA', 2)).toBeNull();
+  expect(input).toEqual(Uint8Array.of(0xff, 0, 0x81));
+  const copied = sqlNativeBinaryCast(input, 'VARCHAR FOR BIT DATA', 5)!;
+  copied[0] = 0;
+  expect(input[0]).toBe(0xff);
+  expect(() => sqlNativeBinaryCast(input, 'CHAR', 2)).toThrow('型/幅');
+  expect(() => sqlNativeBinaryCast(null, 'CHAR FOR BIT DATA', 255)).toThrow('型/幅');
+  const db = openDatabase(':memory:');
+  try {
+    bindSqlNativeFunctions(db);
+    expect(
+      db.prepare("SELECT hex(xtea_sql_binary_cast('CHAR FOR BIT DATA',5,?)) AS v").get(input)!.v,
+    ).toBe('FF00812020');
+    expect(db.prepare("SELECT hex(xtea_sql_binary_concat(X'ff',X'81')) AS v").get()!.v).toBe(
+      'FF81',
+    );
+    expect(db.prepare("SELECT xtea_sql_binary_length(X'ff0081') AS v").get()!.v).toBe('3');
+    expect(db.prepare('SELECT xtea_sql_binary_length(NULL) AS v').get()!.v).toBeNull();
+    expect(() =>
+      db.prepare("SELECT xtea_sql_binary_cast('CHAR FOR BIT DATA',2,'a')").get(),
+    ).toThrow('bytes');
+  } finally {
+    db.close();
+  }
+});
+
+test.each([
+  ['ff20', 'ff', 0],
+  ['ff', 'ff2020', 0],
+  ['', '2020', 0],
+  ['00', 'ff', -255],
+  ['ff', '00', 255],
+  ['ff00', 'ff', 1],
+  ['ff', 'ff09', -1],
+  ['ff202000', 'ff', 1],
+  [null, 'ff', null],
+  ['ff', null, null],
+  [null, null, null],
+] as const)('SQLBinary raw byte compare %s/%s', (left, right, expected) => {
+  const bytes = (value: string | null) => (value === null ? null : Buffer.from(value, 'hex'));
+  expect(sqlNativeCompareBinary(bytes(left), bytes(right))).toBe(expected);
+  const db = openDatabase(':memory:');
+  try {
+    expect(
+      db.prepare('SELECT xtea_sql_binary_compare(?,?) AS v').get(bytes(left), bytes(right))!.v,
+    ).toBe(expected);
+  } finally {
+    db.close();
+  }
+});
+test('COALESCE binary normalizer pads only fixed results, enforces setWidth(true) and leaves arguments eager', () => {
+  const input = Uint8Array.of(0xff);
+  expect(sqlNativeBinaryCast(input, 'CHAR FOR BIT DATA', 3, true)).toEqual(
+    Uint8Array.of(255, 32, 32),
+  );
+  expect(sqlNativeBinaryCast(input, 'VARCHAR FOR BIT DATA', 3, true)).toEqual(input);
+  expect(sqlNativeBinaryCast(Uint8Array.of(255, 32), 'CHAR FOR BIT DATA', 1, true)).toEqual(input);
+  expect(() => sqlNativeBinaryCast(Uint8Array.of(255, 0), 'CHAR FOR BIT DATA', 1, true)).toThrow(
+    '非pad',
+  );
+  expect(sqlNativeBinaryCast(new Uint8Array(), 'VARCHAR FOR BIT DATA', 0, true)).toEqual(
+    new Uint8Array(),
+  );
+  expect(input).toEqual(Uint8Array.of(255));
+  const db = openDatabase(':memory:');
+  try {
+    expect(
+      db
+        .prepare(
+          "SELECT hex(xtea_sql_binary_normalize('CHAR FOR BIT DATA',3,xtea_sql_coalesce(X'ff',X'ff2020'))) AS v",
+        )
+        .get()!.v,
+    ).toBe('FF2020');
+    expect(
+      db
+        .prepare(
+          "SELECT hex(xtea_sql_binary_normalize('VARCHAR FOR BIT DATA',3,xtea_sql_coalesce(X'ff',X'ff2020'))) AS v",
+        )
+        .get()!.v,
+    ).toBe('FF');
+    expect(
+      db.prepare("SELECT xtea_sql_binary_normalize('CHAR FOR BIT DATA',3,NULL) AS v").get()!.v,
+    ).toBeNull();
+    db.function('binary_error', () => {
+      throw new Error('eager binary argument');
+    });
+    expect(() =>
+      db
+        .prepare(
+          "SELECT xtea_sql_binary_normalize('CHAR FOR BIT DATA',3,xtea_sql_coalesce(X'ff',binary_error()))",
+        )
+        .get(),
+    ).toThrow('eager binary argument');
+  } finally {
+    db.close();
+  }
+});
+
 test('fdlibm EXP matches exact binary64 facts, including cases not equal to host exp', () => {
   const fromBits = (hex: string) => Buffer.from(hex, 'hex').readDoubleBE();
   const toBits = (value: number) => {
@@ -636,6 +755,104 @@ test('registered callbacks evaluate every operand before NULL, with eager COALES
       )
       .get(bytes, bytes)!;
     expect(sqlNativeText(row.v)).toBe('🙂');
+  } finally {
+    db.close();
+  }
+});
+test('registered cached NULLIF returns the original numeric, character and binary value after eager operands', () => {
+  const db = openDatabase(':memory:');
+  try {
+    for (const [kind, left, right, expected] of [
+      ['double', '2', '1', '2'],
+      ['double', '2', '2', null],
+      ['decimal', null, '2', null],
+      ['string', sqlNativeTextBytes('a\t'), sqlNativeTextBytes('a'), sqlNativeTextBytes('a\t')],
+      ['string', sqlNativeTextBytes('a'), sqlNativeTextBytes('a '), null],
+      ['binary', Buffer.from([255, 0]), Buffer.from([255]), Buffer.from([255, 0])],
+      ['binary', Buffer.from([255]), Buffer.from([255, 32]), null],
+      ['binary', Buffer.from([255]), null, Buffer.from([255])],
+    ] as const) {
+      const calls: string[] = [];
+      db.function('order_left', () => {
+        calls.push('left');
+        return left;
+      });
+      db.function('order_right', () => {
+        calls.push('right');
+        return right;
+      });
+      const value = db
+        .prepare('SELECT xtea_sql_nullif(?,order_left(),order_right()) AS v')
+        .get(kind)!.v;
+      expect(value instanceof Uint8Array ? Buffer.from(value) : value).toEqual(expected);
+      expect(calls).toEqual(['left', 'right']);
+    }
+    db.function('order_right', () => {
+      throw new Error('eager right under NULL left');
+    });
+    expect(() => db.prepare("SELECT xtea_sql_nullif('decimal',NULL,order_right())").get()).toThrow(
+      'eager right',
+    );
+  } finally {
+    db.close();
+  }
+});
+test('COALESCE receiver is evaluated after the argument array and cannot change its selected raw value', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const calls: string[] = [];
+    db.function('order_value', (tag) => {
+      calls.push(String(tag));
+      return tag === 'receiver' ? Buffer.from([0]) : Buffer.from([255, 0]);
+    });
+    const value = db
+      .prepare(
+        "SELECT xtea_sql_coalesce_receiver(order_value('first'),order_value('second'),order_value('receiver')) AS v",
+      )
+      .get()!.v;
+    expect(Buffer.from(value as Uint8Array)).toEqual(Buffer.from([255, 0]));
+    expect(calls).toEqual(['first', 'second', 'receiver']);
+    db.function('order_value', (tag) => {
+      calls.push(String(tag));
+      throw new Error(String(tag));
+    });
+    expect(() =>
+      db
+        .prepare(
+          "SELECT xtea_sql_coalesce_receiver(X'ff',order_value('array error'),order_value('receiver error'))",
+        )
+        .get(),
+    ).toThrow('array error');
+    expect(calls.at(-1)).toBe('array error');
+    expect(() =>
+      db
+        .prepare("SELECT xtea_sql_coalesce_receiver(X'ff',NULL,order_value('receiver error'))")
+        .get(),
+    ).toThrow('receiver error');
+  } finally {
+    db.close();
+  }
+});
+test('BOOLEAN text and temporal callbacks consume a value once, preserving NULL/gap/hour-24 behavior', () => {
+  const db = openDatabase(':memory:');
+  try {
+    let calls = 0;
+    db.function('order_value', () => {
+      calls++;
+      return 1;
+    });
+    expect(db.prepare('SELECT xtea_sql_boolean_text(order_value()) AS v').get()!.v).toBe('true');
+    expect(calls).toBe(1);
+    expect(db.prepare('SELECT xtea_sql_boolean_text(NULL) AS v').get()!.v).toBeNull();
+    expect(db.prepare('SELECT xtea_sql_boolean_text(0) AS v').get()!.v).toBe('false');
+    expect(
+      db.prepare("SELECT xtea_sql_timestamp_part('DATE','string','1582-10-05') AS v").get()!.v,
+    ).toBe('1582-10-15');
+    expect(
+      db
+        .prepare("SELECT xtea_sql_timestamp_part('TIME','TIMESTAMP','2028-02-29 24:00:00') AS v")
+        .get()!.v,
+    ).toBe('00:00:00');
   } finally {
     db.close();
   }

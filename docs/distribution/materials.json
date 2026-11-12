@@ -7734,6 +7734,21 @@
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Project SQLite console adapter implementing documented query/update/module-list semantics with owner transaction, protected-table and O02 schema boundaries. No original dialog implementation copied. Existing original notices retained."
     },
+    "packages/storage/src/sql-native-trig.ts": {
+      "classification": "ported",
+      "originals": ["Netlib/fdlibm/s_sin.c", "Netlib/fdlibm/s_cos.c", "Netlib/fdlibm/s_tan.c", "Netlib/fdlibm/k_sin.c", "Netlib/fdlibm/k_cos.c", "Netlib/fdlibm/k_tan.c", "Netlib/fdlibm/e_rem_pio2.c", "Netlib/fdlibm/k_rem_pio2.c"],
+      "change": "TypeScript binary64 ports of permissive Netlib fdlibm trigonometry, kernels and complete small/medium/huge argument reduction. Retains actual 1993 SunSoft/2004 tangent notices and original expression/word order. rem kernel keeps its sole binary64 prec=2 caller; no host trig or approximate PI remainder. No Java runtime/dependency; not distribution approval."
+    },
+    "packages/storage/src/sql-native-hyperbolic.ts": {
+      "classification": "ported",
+      "originals": ["Netlib/fdlibm/e_sinh.c", "Netlib/fdlibm/e_cosh.c", "Netlib/fdlibm/s_tanh.c", "Netlib/fdlibm/s_expm1.c"],
+      "change": "TypeScript binary64 ports of permissive Netlib fdlibm hyperbolics and shared expm1, preserving actual 1993/2004 Sun notices, source expression order and exponent-word operations. Reuses source-exact exp; no host transcendental approximations, mutable global or Java runtime. Not distribution approval."
+    },
+    "packages/storage/src/sql-native-inverse.ts": {
+      "classification": "ported",
+      "originals": ["Netlib/fdlibm/e_asin.c", "Netlib/fdlibm/e_acos.c", "Netlib/fdlibm/s_atan.c", "Netlib/fdlibm/e_atan2.c", "Netlib/fdlibm/e_log10.c"],
+      "change": "TypeScript binary64 ports of permissive Netlib fdlibm inverse trigonometry and base-10 logarithm, preserving the actual 1993 SunSoft notice, word operations and expression order. Stateless pure helpers share existing natural-log adapter; no host transcendental approximation or Java runtime. Not distribution approval."
+    },
     "packages/storage/src/sql-native-log.ts": {
       "classification": "ported",
       "originals": ["Netlib/fdlibm/e_log.c"],

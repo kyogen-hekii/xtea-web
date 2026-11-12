@@ -117,6 +117,13 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+/** Distinguish a poisoned read VM from input rejection or an action's child error. */
+class SelectionReadError extends Error {
+  constructor(error: unknown) {
+    super(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+}
+
 /** Bound each message and count complete lines lost outside the retained prefix. */
 function boundedConsoleText(text: string) {
   const max = 16_384;
@@ -419,7 +426,23 @@ export class ScriptExecution {
     const pending = this.state.pending;
     if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
       throw new StorageError('この検索要求は終了しています。', 409);
-    return this.querySelectionSync(pending.dialog, query, stepId);
+    try {
+      return this.querySelectionSync(pending.dialog, query, stepId);
+    } catch (error) {
+      // /query is synchronous, but the suspended invocation owns terminal read
+      // failures. Reject its waiter so the same frame unwinds as async reads.
+      if (error instanceof SelectionReadError) {
+        const waiter = this.pending;
+        this.pending = undefined;
+        this.state = { ...this.state, status: 'running', pending: undefined };
+        waiter?.reject(error);
+        // The marker is private owner control, not a new HTTP error category.
+        // Preserve an already-safe StorageError's status/field and scoped server
+        // redaction; native/unclassified exceptions keep the generic response.
+        if (error.cause instanceof StorageError) throw error.cause;
+      }
+      throw error;
+    }
   }
 
   private querySelectionSync(
@@ -772,6 +795,8 @@ export class ScriptExecution {
       recoverNumbering(this.db);
       // A failed retained VM cannot safely replay its earlier read side effects.
       this.closeSelectionRules();
+      if (error instanceof RuleScriptError || !(error instanceof StorageError))
+        throw new SelectionReadError(error);
       throw error;
     }
   }
@@ -4930,7 +4955,10 @@ export class ScriptExecution {
                 try {
                   await this.querySelection(listing, this.selectionLastQuery, depth);
                 } catch (error) {
-                  if (this.stopped || buttonCall) throw error;
+                  // This is the list's re-read, not a recoverable row-child
+                  // error. Its poisoned VM must reach the terminal XF100 owner.
+                  if (this.stopped || buttonCall || error instanceof SelectionReadError)
+                    throw error;
                   this.failedChild = failedBefore;
                   message =
                     '子の処理を終了しました: ' +
@@ -5009,6 +5037,19 @@ export class ScriptExecution {
           message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
           repeated = true;
         }
+      } catch (error) {
+        if (this.stopped) throw error;
+        // Other action/child errors keep their existing owner semantics. Only
+        // a terminal read failure follows XF100.cancelWithScriptException.
+        if (!(error instanceof SelectionReadError)) throw error;
+        // Close with 99 after rolling back shared work, just like XF110 reads.
+        this.rollback();
+        const message = error.message;
+        // Native cancelWithScriptException displays its diagnostic before returning
+        // 99. Keep it visible even if a caller ignores/replaces the child's Map.
+        this.appendLog(message);
+        returned = { ...returned, RETURN_CODE: '99', RETURN_MESSAGE: message };
+        return { parameters, returnMap: returned, normalErrorReturn: true };
       } finally {
         try {
           const rules = this.selectionRules as RuleExecution | undefined;

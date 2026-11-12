@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, endTransaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { evaluateLoginScript } from './application-rules';
@@ -81,6 +81,11 @@ test('variant read and update distinguish trailing VARCHAR spaces while CHAR mat
   try {
     const key = model.table.fields.find((field) => field.id === 'IDVARIANT')!;
     key.type = 'VARCHAR';
+    const persistKeyType = () =>
+      db
+        .prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?')
+        .run(JSON.stringify(model.table), model.document.id, model.table.id);
+    persistKeyType();
     const insert = db.prepare(
       `INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`,
     );
@@ -96,6 +101,7 @@ test('variant read and update distinguish trailing VARCHAR spaces while CHAR mat
     expect(api.getSystemVariantString!('KEY ')).toBe('wrong');
     db.prepare(`DELETE FROM ${table} WHERE IDVARIANT=?`).run('KEY');
     key.type = 'CHAR';
+    persistKeyType();
     expect(api.getSystemVariantString!('KEY')).toBe('wrong');
     db.exec('BEGIN IMMEDIATE');
     api.setSystemVariant!('KEY', 'char update');
@@ -172,11 +178,10 @@ test('duplicate IDs never select arbitrary rows for read or write', () => {
   }
 });
 
-test('set updates counter/history/version atomically, inserts short and quoted IDs, rolls back and refuses invalid configuration', () => {
+test('set independently commits counter/history/version, inserts short and quoted IDs and refuses invalid configuration', () => {
   const { db, table, model, api } = setup('Custom');
   try {
     const call = (id: string, value: string) => api.setSystemVariant!(id, value);
-    expect(() => call('short', "O'Brien")).toThrow('トランザクション');
     db.exec('BEGIN IMMEDIATE');
     call('short', "O'Brien");
     expect(api.getSystemVariantString!('short')).toBe("O'Brien");
@@ -190,9 +195,10 @@ test('set updates counter/history/version atomically, inserts short and quoted I
     expect(api.getSystemVariantString!('short')).toBe('');
     expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(3);
     expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(1);
-    db.exec('ROLLBACK');
+    endTransaction(db, false);
     expect(api.getSystemVariantString!('short')).toBe('');
-    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(0);
+    expect(db.prepare(`SELECT UPDCOUNTER FROM ${table}`).get()!.UPDCOUNTER).toBe(2);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(3);
     db.exec('BEGIN IMMEDIATE');
     call("quoted'id", '<OTHER>');
     expect(api.getSystemVariantString!("quoted'id")).toBe('<OTHER>');
@@ -398,7 +404,7 @@ test('exact binary32 midpoint rounding for decimal and hex through direct and gu
   }
 });
 
-test('XF000 guest cancellation, script exception and uncommitted exit roll back value, counter, version and audit', async () => {
+test('XF000 autonomous variants survive guest cancellation, script exception and exit without caller commit', async () => {
   const { db, table, model, store, project } = setup('GuestVariants');
   try {
     db.prepare(`INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`).run(
@@ -435,41 +441,58 @@ test('XF000 guest cancellation, script exception and uncommitted exit roll back 
         .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY at,id')
         .all(),
     });
-    const initial = saved();
     const change = `session.setSystemVariant('EXIST', 'changed'); session.setSystemVariant('NEW', "O'Brien");`;
     let result = await run(change, 2);
-    expect(result.status).toBe('failed');
-    expect(result.error).toContain('未確定');
-    expect(saved()).toEqual(initial);
+    expect(result.status, result.error).toBe('completed');
+    expect(saved().rows).toMatchObject([
+      { id: 'EXIST', value: 'changed', counter: 1 },
+      { id: 'NEW', value: "O'Brien", counter: 0 },
+    ]);
+    expect(saved().history).toHaveLength(2);
     result = await run(change + `instance.cancelWithMessage('cancelled');`, 3);
     expect(result.status).toBe('failed');
     expect(result.error).toContain('cancelled');
-    expect(saved()).toEqual(initial);
+    expect(saved().rows).toMatchObject([{ counter: 2 }, { counter: 1 }]);
+    expect(saved().history).toHaveLength(4);
     result = await run(change + `throw new Error('rule failed');`, 4);
     expect(result.status).toBe('failed');
     expect(result.error).toContain('rule failed');
-    expect(saved()).toEqual(initial);
+    expect(saved().rows).toMatchObject([{ counter: 3 }, { counter: 2 }]);
+    expect(saved().history).toHaveLength(6);
     result = await run(change + `instance.commit();`, 5);
     expect(result.status, result.error).toBe('completed');
     const committed = saved();
     expect(committed.rows).toMatchObject([
-      { id: 'EXIST', value: 'changed', counter: 1 },
-      { id: 'NEW', value: "O'Brien", counter: 0 },
+      { id: 'EXIST', value: 'changed', counter: 4 },
+      { id: 'NEW', value: "O'Brien", counter: 3 },
     ]);
     expect(committed.versions).toHaveLength(2);
-    expect(committed.history).toHaveLength(2);
+    expect(committed.history).toHaveLength(8);
     result = await run(
       `session.setSystemVariant('EXIST','after'); instance.cancelWithMessage('cancelled');`,
       6,
     );
     expect(result.status).toBe('failed');
-    expect(saved()).toEqual(committed);
+    expect(saved().rows).toMatchObject([
+      { id: 'EXIST', value: 'after', counter: 5 },
+      { counter: 3 },
+    ]);
+    expect(saved().history).toHaveLength(9);
+    expect(saved().versions).toHaveLength(2);
+    result = await run(
+      `session.setSystemVariant('EXIST','rollback survives'); instance.rollback();
+      if(session.getSystemVariantString('EXIST')!=='rollback survives') throw Error('read after rollback');`,
+      7,
+    );
+    expect(result.status, result.error).toBe('completed');
+    expect(saved().rows[0]).toMatchObject({ value: 'rollback survives', counter: 6 });
+    expect(saved().history).toHaveLength(10);
   } finally {
     db.close();
   }
 });
 
-test('interactive RuleExecution guest writes notify the owner and remain rollback-safe', async () => {
+test('interactive RuleExecution autonomous writes do not dirty the owner and survive rollback', async () => {
   const { db, table, model } = setup('RuleVariants');
   const rules = new RuleExecution(db, model.document);
   let writes = 0;
@@ -494,12 +517,12 @@ test('interactive RuleExecution guest writes notify the owner and remain rollbac
       ],
       'execute',
     );
-    expect(writes).toBe(1);
+    expect(writes).toBe(0);
     expect(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n).toBe(1);
-    db.exec('ROLLBACK');
-    expect(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n).toBe(0);
-    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(0);
-    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(0);
+    endTransaction(db, false);
+    expect(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n).toBe(1);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(1);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(1);
   } finally {
     rules.close();
     if (db.isTransaction) db.exec('ROLLBACK');

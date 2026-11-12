@@ -1,4 +1,39 @@
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  sqlNativeSin,
+  sqlNativeCos,
+  sqlNativeTan,
+  sqlNativeCot,
+  sqlNativeTrigFunctionSource,
+} from './sql-native-trig';
+export { sqlNativeSin, sqlNativeCos, sqlNativeTan, sqlNativeCot } from './sql-native-trig';
+import {
+  sqlNativeSinh,
+  sqlNativeCosh,
+  sqlNativeTanh,
+  sqlNativeHyperbolicFunctionSource,
+} from './sql-native-hyperbolic';
+export {
+  sqlNativeSinh,
+  sqlNativeCosh,
+  sqlNativeTanh,
+  sqlNativeExpm1,
+} from './sql-native-hyperbolic';
+import {
+  sqlNativeAcos,
+  sqlNativeAsin,
+  sqlNativeAtan,
+  sqlNativeAtan2,
+  sqlNativeLog10,
+  sqlNativeInverseFunctionSource,
+} from './sql-native-inverse';
+export {
+  sqlNativeAcos,
+  sqlNativeAsin,
+  sqlNativeAtan,
+  sqlNativeAtan2,
+  sqlNativeLog10,
+} from './sql-native-inverse';
 import { sqlNativeExp } from './sql-native-exp';
 export { sqlNativeExp } from './sql-native-exp';
 import { sqlNativeLog } from './sql-native-log';
@@ -25,8 +60,9 @@ import {
   type DerbyNumericType,
 } from './application-decimal';
 
-/** Stateless Derby value adapters, also reusable by SQL predicate consumers.
- * No source SQL, routine body, project or connection identity is evaluated. */
+/** Shared Derby value adapters, also reusable by SQL predicate consumers.
+ * No source SQL, routine body, project or connection identity is evaluated.
+ * Pure except the explicitly nondeterministic process-local RANDOM stream. */
 export type SqlNativeNumberType = DerbyNumericType & {
   sourceFamily?: DerbyNumericType['family'];
   /** Local binder provenance, never a persisted definition or row descriptor. */
@@ -152,6 +188,45 @@ export function sqlNativeTemporal(
     value,
     ['DATE', 'TIME', 'TIMESTAMP'].includes(source) ? (source as SqlTemporalFamily) : undefined,
   );
+}
+/** SQLBit/SQLVarbit.setWidth: byte widths, 0x20 pad, CAST truncation.
+ * BitTypeCompiler permits binary sources only. Callers bind type/width first;
+ * NULL is propagated and every non-NULL result owns its storage. */
+export function sqlNativeBinaryCast(
+  value: Uint8Array | null,
+  target: string,
+  width: number,
+  errorOnTrunc = false,
+): Uint8Array | null {
+  if (
+    !['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(target) ||
+    !Number.isInteger(width) ||
+    width < (errorOnTrunc && target === 'VARCHAR FOR BIT DATA' ? 0 : 1) ||
+    width > (target === 'CHAR FOR BIT DATA' ? 254 : 32672)
+  )
+    throw new Error('DEFAULT: binary CASTの型/幅が不正です。');
+  if (value === null) return null;
+  if (errorOnTrunc && value.subarray(width).some((byte) => byte !== 0x20))
+    throw new Error('DEFAULT: binary setWidthで非pad byteの切捨てが起きます。');
+  const result = new Uint8Array(
+    target === 'CHAR FOR BIT DATA' ? width : Math.min(width, value.length),
+  );
+  result.fill(0x20);
+  result.set(value.subarray(0, result.length));
+  return result;
+}
+export function sqlNativeBinaryConcat(
+  left: Uint8Array | null,
+  right: Uint8Array | null,
+): Uint8Array | null {
+  if (left === null || right === null) return null;
+  const result = new Uint8Array(left.length + right.length);
+  result.set(left);
+  result.set(right, left.length);
+  return result;
+}
+export function sqlNativeBinaryLength(value: Uint8Array | null): string | null {
+  return value === null ? null : String(value.length);
 }
 /** SQL strings use UTF-16 BLOB intermediates so SUBSTR can split/rejoin a
  * surrogate pair without SQLite's UTF-8 boundary replacing either half. */
@@ -327,10 +402,59 @@ export type SqlNativeSysfun =
   | 'RAND'
   | 'EXP'
   | 'LN'
-  | 'LOG';
-/** DataDictionaryImpl:231–255,7747–7795; SystemProcedures:1858–1880.
+  | 'LOG'
+  | 'LOG10'
+  | 'ACOS'
+  | 'ASIN'
+  | 'ATAN'
+  | 'ATAN2'
+  | 'SINH'
+  | 'COSH'
+  | 'TANH'
+  | 'SIN'
+  | 'COS'
+  | 'TAN'
+  | 'COT'
+  | 'RANDOM';
+/** Java Random's specified 48-bit state transition and two-step nextDouble.
+ * State is the scrambled internal seed, not a user-visible seed argument. */
+export function sqlNativeRandomStep(state: bigint): { state: bigint; value: number } {
+  const mask = (1n << 48n) - 1n,
+    multiplier = 0x5deece66dn;
+  const first = (state * multiplier + 11n) & mask;
+  const next = (first * multiplier + 11n) & mask;
+  return { state: next, value: Number(((first >> 22n) << 27n) + (next >> 21n)) / 9007199254740992 };
+}
+export const sqlNativeRandomSeed = (seed: bigint): bigint =>
+  (seed ^ 0x5deece66dn) & ((1n << 48n) - 1n);
+// StrictMath.RandomNumberGeneratorHolder owns one lazy generator per process.
+// The Java constructor uses seedUniquifier() XOR System.nanoTime(). Its initial
+// monotonic time is not application data; Node's monotonic nanos supplies the
+// corresponding Web execution context. No connection/session/project retained.
+let randomState: bigint | undefined;
+function randomDouble(): number {
+  randomState ??= sqlNativeRandomSeed(
+    BigInt.asIntN(64, 8682522807148012n * 181783497276652981n) ^ process.hrtime.bigint(),
+  );
+  const result = sqlNativeRandomStep(randomState);
+  randomState = result.state;
+  return result.value;
+}
+/** DataDictionaryImpl:231–255,7747–7795; SystemProcedures:1858–1889.
+ * Catalog ABI: PI() -> DOUBLE; RAND(INTEGER) -> DOUBLE;
+ * SIGN(DOUBLE) -> INTEGER; ATAN2(DOUBLE y, DOUBLE x) -> DOUBLE;
+ * RANDOM() -> DOUBLE; all other supported names take one DOUBLE and return DOUBLE.
+ * Callers eagerly evaluate/coerce ALL parameters before invoking this body,
+ * even if another argument is NULL. Literal CAST errors bind eagerly; body
+ * errors stay lazy under CASE. Any SQL NULL skips the body (RETURNS NULL ON
+ * NULL INPUT). Arity is checked first; finite DOUBLE inputs/results and RAND
+ * INTEGER range are enforced. ASIN/ACOS domain and LOG10 nonpositive errors
+ * surface through SQLDouble's nonfinite-result refusal, never SQL NULL.
+ * SQLDouble ingress/egress normalizes negative zero. All methods except RAND
+ * and RANDOM are deterministic; RAND constructs a fresh seeded Java generator
+ * per call, RANDOM advances StrictMath's lazy process-wide generator.
  * toRadians/toDegrees retain StrictMath's division/multiplication order.
- * Other fdlibm functions are deliberately NOT replaced by V8 Math guesses. */
+ * Unsupported fdlibm functions are NOT replaced by host Math guesses. */
 export function sqlNativeSysfun(name: SqlNativeSysfun, args: (string | null)[]): string | null {
   if (
     ![
@@ -345,28 +469,38 @@ export function sqlNativeSysfun(name: SqlNativeSysfun, args: (string | null)[]):
       'EXP',
       'LN',
       'LOG',
+      'LOG10',
+      'ACOS',
+      'ASIN',
+      'ATAN',
+      'ATAN2',
+      'SINH',
+      'COSH',
+      'TANH',
+      'SIN',
+      'COS',
+      'TAN',
+      'COT',
+      'RANDOM',
     ].includes(name)
   )
     throw new Error('DEFAULT: SYSFUN native adapterが未実装です。');
-  if (args.length !== (name === 'PI' ? 0 : 1))
+  if (args.length !== (name === 'PI' || name === 'RANDOM' ? 0 : name === 'ATAN2' ? 2 : 1))
     throw new Error('DEFAULT: SYSFUNの引数数が不正です。');
   if (args.includes(null)) return null; // RETURNS NULL ON NULL INPUT
+  if (name === 'RANDOM') return sqlDoubleText(randomDouble());
   if (name === 'RAND') {
     const input = args[0]!;
     if (!/^[+-]?\d+$/.test(input) || BigInt(input) < -2147483648n || BigInt(input) > 2147483647n)
       throw new Error('DEFAULT: RANDのINTEGER引数が範囲外です。');
     // java.util.Random's specified 48-bit LCG and two-step nextDouble;
     // SystemProcedures creates a fresh generator for each seed/call.
-    const mask = (1n << 48n) - 1n,
-      multiplier = 0x5deece66dn;
-    let seed = (BigInt(input) ^ multiplier) & mask;
-    seed = (seed * multiplier + 11n) & mask;
-    const high = seed >> 22n;
-    seed = (seed * multiplier + 11n) & mask;
-    return sqlDoubleText(Number((high << 27n) + (seed >> 21n)) / 9007199254740992);
+    return sqlDoubleText(sqlNativeRandomStep(sqlNativeRandomSeed(BigInt(input))).value);
   }
-  const value = Number(args[0]);
-  if (name !== 'PI' && !Number.isFinite(value))
+  // SQLDouble.setValue normalizes signed zero on argument ingress too.
+  const numbers = args.map((arg) => (Number(arg) === 0 ? 0 : Number(arg)));
+  const value = numbers[0]!;
+  if (name !== 'PI' && numbers.some((arg) => !Number.isFinite(arg)))
     throw new Error('DEFAULT: SYSFUNのDOUBLE引数が範囲外です。');
   if (name === 'SIGN') return String(value < 0 ? -1 : value > 0 ? 1 : 0);
   const result =
@@ -382,7 +516,31 @@ export function sqlNativeSysfun(name: SqlNativeSysfun, args: (string | null)[]):
               ? (value / 180) * Math.PI
               : name === 'EXP'
                 ? sqlNativeExp(value)
-                : sqlNativeLog(value);
+                : name === 'LOG10'
+                  ? sqlNativeLog10(value)
+                  : name === 'ACOS'
+                    ? sqlNativeAcos(value)
+                    : name === 'ASIN'
+                      ? sqlNativeAsin(value)
+                      : name === 'ATAN'
+                        ? sqlNativeAtan(value)
+                        : name === 'ATAN2'
+                          ? sqlNativeAtan2(value, numbers[1]!)
+                          : name === 'SINH'
+                            ? sqlNativeSinh(value)
+                            : name === 'COSH'
+                              ? sqlNativeCosh(value)
+                              : name === 'TANH'
+                                ? sqlNativeTanh(value)
+                                : name === 'SIN'
+                                  ? sqlNativeSin(value)
+                                  : name === 'COS'
+                                    ? sqlNativeCos(value)
+                                    : name === 'TAN'
+                                      ? sqlNativeTan(value)
+                                      : name === 'COT'
+                                        ? sqlNativeCot(value)
+                                        : sqlNativeLog(value);
   if (!Number.isFinite(result)) throw new Error('DEFAULT: SYSFUNのDOUBLE結果が範囲外です。');
   return sqlDoubleText(result);
 }
@@ -409,6 +567,17 @@ export function sqlNativeCompareText(a: string | null, b: string | null): number
     const right = i < b.length ? b.charCodeAt(i) : 32;
     if (left !== right) return left < right ? -1 : 1;
   }
+  return 0;
+}
+/** SQLBinary:1194–1228. Compare common unsigned bytes; a longer non-pad
+ * suffix is greater, even if that byte is below 0x20. This is NOT virtual
+ * blank padding as in SQLChar. NULL operands produce UNKNOWN. */
+export function sqlNativeCompareBinary(a: Uint8Array | null, b: Uint8Array | null): number | null {
+  if (a === null || b === null) return null;
+  const width = Math.min(a.length, b.length);
+  for (let i = 0; i < width; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
+  const longer = a.length > b.length ? a : b;
+  for (let i = width; i < longer.length; i++) if (longer[i] !== 0x20) return longer === a ? 1 : -1;
   return 0;
 }
 export function sqlNativeCompare(kind: string, a: string | null, b: string | null): number | null {
@@ -595,6 +764,12 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
     { deterministic: true, varargs: true },
     (...args) => args.find((value) => value !== null) ?? null,
   );
+  // CoalesceFunctionNode:262,277,288: construct the entire array, then
+  // evaluate the receiver again. Its value is ignored, its errors are not.
+  db.function('xtea_sql_coalesce_receiver', { deterministic: true, varargs: true }, (...args) => {
+    args.pop(); // evaluated receiver, not an element of the original array
+    return args.find((value) => value !== null) ?? null;
+  });
   db.function('xtea_sql_integer_get', { deterministic: true }, (value, approximate) => {
     const result = sqlNativeInt(text(value), approximate === 1);
     return result === null ? null : String(result);
@@ -603,7 +778,11 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
     const result = sqlNativeBoolean(text(value));
     return result === null ? null : Number(result);
   });
-  db.function('xtea_sql_sysfun', { deterministic: true, varargs: true }, (name, ...args) => {
+  db.function('xtea_sql_boolean_text', { deterministic: true }, (value) =>
+    value === null ? null : value ? 'true' : 'false',
+  );
+  // RAND/RANDOM are catalog non-deterministic even with constant SQL args.
+  db.function('xtea_sql_sysfun', { deterministic: false, varargs: true }, (name, ...args) => {
     return sqlNativeSysfun(String(name) as SqlNativeSysfun, args.map(text));
   });
   db.function('xtea_sql_in', { deterministic: true, varargs: true }, (kind, ...args) => {
@@ -611,6 +790,35 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
     const result = sqlNativeIn(String(kind), args.map(text), left);
     return result === null ? null : Number(result);
   });
+  const binary = (value: unknown): Uint8Array | null => {
+    if (value === null) return null;
+    if (!(value instanceof Uint8Array)) throw new Error('DEFAULT: binary値はbytesだけです。');
+    return value;
+  };
+  // Keep raw left transport for the result; comparison alone coerces it.
+  // A callback argument is evaluated once, unlike a duplicated CASE operand.
+  db.function('xtea_sql_nullif', { deterministic: true }, (kind, left, right) => {
+    const comparison =
+      kind === 'binary'
+        ? sqlNativeCompareBinary(binary(left), binary(right))
+        : sqlNativeCompare(String(kind), text(left), text(right));
+    return comparison === 0 ? null : left;
+  });
+  db.function('xtea_sql_binary_compare', { deterministic: true }, (left, right) =>
+    sqlNativeCompareBinary(binary(left), binary(right)),
+  );
+  db.function('xtea_sql_binary_normalize', { deterministic: true }, (target, width, value) =>
+    sqlNativeBinaryCast(binary(value), String(target), Number(width), true),
+  );
+  db.function('xtea_sql_binary_cast', { deterministic: true }, (target, width, value) =>
+    sqlNativeBinaryCast(binary(value), String(target), Number(width)),
+  );
+  db.function('xtea_sql_binary_concat', { deterministic: true }, (left, right) =>
+    sqlNativeBinaryConcat(binary(left), binary(right)),
+  );
+  db.function('xtea_sql_binary_length', { deterministic: true }, (value) =>
+    sqlNativeBinaryLength(binary(value)),
+  );
   db.function('xtea_sql_concat', { deterministic: true }, (left, right) =>
     left === null || right === null ? null : bytes(text(left)! + text(right)!),
   );
@@ -634,7 +842,7 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
     if (Number(fixed) === -2) {
       if (!(value instanceof Uint8Array))
         throw new Error('LENGTH(binary)にはraw-byte carrierが必要です。');
-      return String(value.length);
+      return sqlNativeBinaryLength(value);
     }
     return String(Number(fixed) < 0 ? text(value)!.length : Number(fixed));
   });
@@ -688,8 +896,15 @@ export function sqlNativeFunctionSource(): string {
     sqlNativeSysfun,
     sqlNativeBoolean,
     sqlNativeCompareText,
+    sqlNativeCompareBinary,
+    sqlNativeBinaryCast,
+    sqlNativeBinaryConcat,
+    sqlNativeBinaryLength,
     sqlNativeCompare,
     sqlNativeIn,
+    sqlNativeRandomSeed,
+    sqlNativeRandomStep,
+    randomDouble,
     bindSqlPredicateFunctions,
     bindSqlNativeFunctions,
   };
@@ -701,7 +916,13 @@ export function sqlNativeFunctionSource(): string {
     'const javaNumericInput = (' +
     createJavaNumericInput.toString() +
     ')(javaDoubleString);\n' +
-    'const bound = new WeakSet();\n' +
+    'const bound = new WeakSet();\nlet randomState;\n' +
+    sqlNativeTrigFunctionSource() +
+    '\n' +
+    sqlNativeInverseFunctionSource() +
+    '\n' +
+    sqlNativeHyperbolicFunctionSource() +
+    '\n' +
     Object.entries(helpers)
       .map(([name, fn]) => 'const ' + name + ' = ' + fn.toString() + ';')
       .join('\n');
@@ -723,6 +944,19 @@ export function sqlNativeFunctionSource(): string {
     'normalizeDerbyDecimal',
     'sqlNativeExp',
     'sqlNativeLog',
+    'sqlNativeSin',
+    'sqlNativeCos',
+    'sqlNativeTan',
+    'sqlNativeCot',
+    'sqlNativeAsin',
+    'sqlNativeAcos',
+    'sqlNativeAtan',
+    'sqlNativeAtan2',
+    'sqlNativeLog10',
+    'sqlNativeExpm1',
+    'sqlNativeSinh',
+    'sqlNativeCosh',
+    'sqlNativeTanh',
   ];
   return source.replace(
     new RegExp('(?:__vite_ssr_import_\\d+__|import_[\\w$]+)\\.(' + imports.join('|') + ')\\b', 'g'),

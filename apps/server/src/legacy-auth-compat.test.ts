@@ -518,6 +518,95 @@ test.each([false, true])(
   30000,
 );
 
+test.each(
+  [false, true].flatMap((imported) =>
+    (['sync state read', 'async reply'] as const).flatMap((mode) =>
+      (['direct', 'adopt', 'contextual', 'copy', 'business'] as const).map((parent) => ({
+        imported,
+        mode,
+        parent,
+        root: parent === 'direct' ? 'ReadWork' : 'OpenWork',
+      })),
+    ),
+  ),
+)(
+  'RV-FIX-1106C-04 XF100 terminal diagnostic is redacted in $mode via $parent parent (imported=$imported)',
+  async ({ imported, mode, root, parent }) => {
+    const secret = 'configured-terminal-diagnostic-secret';
+    const h = await fixture(imported, false, true, undefined, (f) => {
+      f.document.attributes.DiagnosticSecret = secret;
+      f.document.functions.find((fn) => fn.id === 'ReadWork')!.scripts[0]!.text =
+        `throw Error('terminal read ${secret} failed');`;
+      const call = "instance.callFunction('ReadWork');";
+      const scripts = {
+        direct: call,
+        adopt: call,
+        contextual:
+          call +
+          "instance.returnMap.put('RETURN_MESSAGE','Parent: '+instance.returnMap.get('RETURN_MESSAGE'));",
+        copy: "var child=session.executeFunction('ReadWork',instance.parmMap);instance.returnMap.put('RETURN_CODE',child.get('RETURN_CODE'));instance.returnMap.put('RETURN_MESSAGE','Copied: '+child.get('RETURN_MESSAGE'));",
+        business: call + "instance.returnMap.put('RETURN_MESSAGE','Independent business message');",
+      };
+      f.document.functions.find((fn) => fn.id === 'OpenWork')!.scripts[0]!.text =
+        scripts[parent] +
+        "instance.returnMap.put('BUSINESS_MESSAGE','ordinary business');instance.returnMap.put('DATA',{RETURN_MESSAGE:'nested business',error:'ordinary data'});";
+    });
+    try {
+      const before = readFileSync(h.file);
+      const started = await h.request('/' + root + '/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      });
+      expect(started.status, await started.clone().text()).toBe(200);
+      const run = await started.json();
+      expect(run.status).toBe('waiting');
+      if (mode === 'sync state read') {
+        const failed = await h.request('/runs/' + run.id + '/query', 'POST', {
+          stepId: run.pending.stepId,
+          query: {},
+        });
+        expect(failed.ok).toBe(false);
+        expect(await failed.text()).not.toContain(secret);
+      }
+      const response =
+        mode === 'sync state read'
+          ? await h.request('/runs/' + run.id)
+          : await h.request('/runs/' + run.id + '/reply', 'POST', {
+              stepId: run.pending.stepId,
+              cancel: false,
+              values: {},
+              action: 'selectionQuery',
+              query: { search: '', offset: 0, direction: 'asc' },
+            });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const text = await response.text();
+      expect(text).not.toContain(secret);
+      const done = JSON.parse(text);
+      expect(done).toMatchObject({ status: 'completed', result: { RETURN_CODE: '99' } });
+      if (parent === 'business')
+        expect(done.result.RETURN_MESSAGE).toBe('Independent business message');
+      else {
+        expect(done.result.RETURN_MESSAGE).toContain('terminal read [redacted] failed');
+        if (parent === 'contextual') expect(done.result.RETURN_MESSAGE).toMatch(/^Parent: /);
+        if (parent === 'copy') expect(done.result.RETURN_MESSAGE).toMatch(/^Copied: /);
+      }
+      if (parent !== 'direct') {
+        expect(done.result.BUSINESS_MESSAGE).toBe('ordinary business');
+        expect(done.result.DATA).toEqual({
+          RETURN_MESSAGE: 'nested business',
+          error: 'ordinary data',
+        });
+      }
+      expect(done.logs.join('\n')).toContain('terminal read [redacted] failed');
+      expect(readFileSync(h.file)).toEqual(before);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
 test.each([false, true])(
   'RV-S12-CP3-1102B-01 explicit guest credential access denies with safe reference definitions (imported=%s)',
   async (imported) => {

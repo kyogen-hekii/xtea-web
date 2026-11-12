@@ -766,7 +766,10 @@ export function applyApplication(
           );
       },
     );
-    const numberJournal = document.attributes.NumberingTable ? ensureNumberingJournal(db) : null;
+    const numberJournal =
+      document.attributes.NumberingTable || document.attributes.VariantsTable
+        ? ensureNumberingJournal(db)
+        : null;
     initialize(db);
     if (numberJournal) {
       db.exec(

@@ -63,6 +63,51 @@ function setup(
   return { ...model, store, id, path, db, physical, rows };
 }
 
+test('RV-FIX-1106C-03 numbering updates recompute generated columns through rollback and restart', () => {
+  const f = setup('GeneratedNumbers');
+  try {
+    f.db.exec(
+      `ALTER TABLE ${f.physical} ADD COLUMN DERIVED TEXT AS (TXPREFIX || NRCURRENT || '!') VIRTUAL`,
+    );
+    f.db.exec('BEGIN IMMEDIATE');
+    expect(getNextNumber(f.db, f.document, 'PLAIN')).toBe('P9');
+    endTransaction(f.db, false);
+    expect(f.rows().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({
+      NRCURRENT: 1,
+      DERIVED: 'P1!',
+      UPDCOUNTER: 1,
+    });
+    f.db.exec('BEGIN IMMEDIATE');
+    expect(getNextNumber(f.db, f.document, 'PLAIN')).toBe('P1'); // one-digit counter wraps after 9
+    f.db.exec('ROLLBACK');
+    f.db.close();
+    const reopened = openDatabase(f.path);
+    try {
+      expect(
+        reopened
+          .prepare(
+            `SELECT NRCURRENT,DERIVED,UPDCOUNTER FROM ${f.physical} WHERE rtrim(IDNUMBER)='PLAIN'`,
+          )
+          .get(),
+      ).toEqual({ NRCURRENT: 2, DERIVED: 'P2!', UPDCOUNTER: 2 });
+      const history = reopened.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all();
+      const versions = reopened.prepare('SELECT * FROM xtea_app_versions').all();
+      expect(history).toHaveLength(2);
+      expect(versions).toHaveLength(1);
+      expect(versions[0]!.token).toBe(history[1]!.id);
+      recoverNumbering(reopened);
+      expect(reopened.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all()).toEqual(
+        history,
+      );
+      expect(reopened.prepare('SELECT * FROM xtea_app_versions').all()).toEqual(versions);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    if (f.db.isOpen) f.db.close();
+  }
+});
+
 test('preview mirrors and pure rollback never claim an independent durable data change', () => {
   const f = setup('PreviewPersistence');
   try {

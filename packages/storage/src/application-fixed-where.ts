@@ -62,6 +62,8 @@ export function compileFixedWhere(
     fail(error instanceof Error ? error.message : String(error));
   }
   if (!tree) return { sql: '', params };
+  // parseSqlPredicate already applies the shared, positioned D16 refusal
+  // before any descriptor folding, session lookup or main/child SQL execution.
   const parameterPositions = new Set<number>();
   const visitedParameters = new WeakSet<object>();
   const collect = (value: unknown): void => {

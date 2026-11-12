@@ -160,7 +160,7 @@ export function sessionApi(
   db: DatabaseSync,
   document: ModelDocument,
   now: () => Date = () => new Date(),
-  onWrite: () => void = () => {},
+  _onWrite: () => void = () => {},
 ) {
   const state = runtimeSession(db);
   const userAttribute = (name: keyof RuntimeUser) => {
@@ -454,11 +454,9 @@ export function sessionApi(
     },
     getSystemVariantInteger: (id) => numericVariant(id, true),
     getSystemVariantFloat: (id) => numericVariant(id, false),
-    setSystemVariant: (id, value) => {
-      const result = setSystemVariant(db, document, id, value);
-      onWrite();
-      return result;
-    },
+    // Autonomous control writes are already durable; do not mark ordinary
+    // caller work dirty (the same distinction as independent numbering).
+    setSystemVariant: (id, value) => setSystemVariant(db, document, id, value),
     getTaxAmount: taxAmount,
     getAnnualExchangeRate: annualRate,
     getMonthlyExchangeRate: (currency, yearOrDate, sequenceOrType, type) => {

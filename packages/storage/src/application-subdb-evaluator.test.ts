@@ -1,4 +1,8 @@
 import { expect, test } from 'vitest';
+import {
+  regenerableQueryCases,
+  regenerationPayloads,
+} from '../../../tests/fixtures/sql-regeneration';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -16,10 +20,369 @@ import { executeTableOperator } from './application-table-operator';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { referenceTable } from './application-reference-table';
 import { runBoundedOperatorRead } from './application-operator-isolate';
+import { sqlNativeSysfun, type SqlNativeSysfun } from './sql-native-functions';
+
+test('O02/S30 merge catalog math, RNG and raw-byte helpers replay in main and both actual children', async () => {
+  const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+  helper.reset();
+  const db = openDatabase(':memory:');
+  const table = newTable('REPLAY', 'Replay');
+  table.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 10 }];
+  db.exec('CREATE TABLE REPLAY(ID INTEGER);INSERT INTO REPLAY VALUES(1),(2)');
+  const expected = [{ ID: '1' }, { ID: '2' }];
+  const cases: [SqlNativeSysfun, string[]][] = [
+    ['ACOS', ['0.5']],
+    ['ASIN', ['0.5']],
+    ['ATAN', ['2']],
+    ['ATAN2', ['1', '-1']],
+    ['LOG10', ['100']],
+    ['SINH', ['1']],
+    ['COSH', ['1']],
+    ['TANH', ['1']],
+    ['SIN', ['1e300']],
+    ['COS', ['1e300']],
+    ['TAN', ['1e300']],
+    ['COT', ['1']],
+    ['RAND', ['0']],
+  ];
+  const read = (sql: string, params: readonly (string | number | null)[], mode: string) => {
+    if (mode === 'main')
+      return db
+        .prepare(sql)
+        .all(...params)
+        .map((row) => ({ ID: String(row.ID) }));
+    const before = helper.counts().fallbacks;
+    if (mode === 'one-shot') helper.fallbackOnce();
+    const result = runBoundedOperatorRead(db, sql, [...params]);
+    expect(helper.counts().fallbacks).toBe(before + (mode === 'one-shot' ? 1 : 0));
+    return result;
+  };
+  try {
+    for (const [name, args] of cases) {
+      // The independent source golden tests own math accuracy; this test proves
+      // the single catalog implementation/dependencies are linked identically.
+      const result = sqlNativeSysfun(name, args)!;
+      const query = compileFixedWhere(
+        db,
+        table,
+        'SYSFUN.' +
+          name +
+          '(' +
+          args.map((arg) => (/e/i.test(arg) ? "DOUBLE('" + arg + "')" : arg)).join(',') +
+          ')=' +
+          result,
+        'r',
+        { logicalTables: true },
+      );
+      const sql = 'SELECT ID FROM REPLAY r WHERE ' + query.sql + ' ORDER BY ID';
+      for (const mode of ['main', 'persistent', 'one-shot'])
+        expect(
+          read(sql, query.params as (string | number | null)[], mode),
+          mode + ': ' + name,
+        ).toEqual(expected);
+    }
+    for (const text of [
+      'SYSFUN.RANDOM()>=0 AND SYSFUN.RANDOM()<1',
+      'CASE WHEN TRUE THEN SYSFUN.COS(0) ELSE SYSFUN.ASIN(2) END=1',
+    ]) {
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true });
+      for (const mode of ['main', 'persistent', 'one-shot'])
+        expect(
+          read(
+            'SELECT ID FROM REPLAY r WHERE ' + query.sql + ' ORDER BY ID',
+            query.params as (string | number | null)[],
+            mode,
+          ),
+        ).toEqual(expected);
+    }
+    for (const expression of [
+      "xtea_sql_binary_length(xtea_sql_binary_concat(X'ff',X'0080'))='3'",
+      "xtea_sql_binary_compare(xtea_sql_nullif('binary',X'ff00',X'ff'),X'ff00')=0",
+      "xtea_sql_binary_length(xtea_sql_binary_normalize('CHAR FOR BIT DATA',3,xtea_sql_coalesce_receiver(X'ff',X'00',X'01')))='3'",
+    ])
+      for (const mode of ['main', 'persistent', 'one-shot'])
+        expect(
+          read('SELECT ID FROM REPLAY WHERE ' + expression + ' ORDER BY ID', [], mode),
+          mode + ': ' + expression,
+        ).toEqual(expected);
+    expect(helper.counts().starts).toBeGreaterThan(0);
+    expect(db.prepare('SELECT * FROM REPLAY ORDER BY ID').all()).toEqual([{ ID: 1 }, { ID: 2 }]);
+  } finally {
+    helper.reset();
+    db.close();
+  }
+});
+
+test('O02/S30 merge cache-sensitive predicates refuse before main/persistent/one-shot SQL while ordinary receivers replay', async () => {
+  const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+  helper.reset();
+  const db = openDatabase(':memory:');
+  const table = newTable('REPLAY', 'Replay');
+  table.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 10 }];
+  db.exec('CREATE TABLE REPLAY(ID INTEGER);INSERT INTO REPLAY VALUES(1),(2)');
+  const document = newDocument('runtime', 'Replay', 'Replay');
+  document.tables = [table];
+  const read = (mode: string, text: string) => {
+    const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document);
+    const sql = 'SELECT ID FROM REPLAY r WHERE ' + query.sql + ' ORDER BY ID';
+    if (mode === 'main')
+      return db
+        .prepare(sql)
+        .all(...query.params)
+        .map((row) => ({ ID: String(row.ID) }));
+    if (mode === 'one-shot') helper.fallbackOnce();
+    return runBoundedOperatorRead(db, sql, query.params);
+  };
+  try {
+    for (const mode of ['main', 'persistent', 'one-shot']) {
+      const before = helper.counts();
+      for (const text of [
+        'NULLIF(SYSFUN.RANDOM(),0)>0',
+        'COALESCE(2,SYSFUN.RAND(0))=2',
+        'SYSFUN.RANDOM() BETWEEN 0 AND 1',
+        'ID BETWEEN SYSFUN.RANDOM() AND 3',
+        'SYSFUN.RANDOM() IN (0,1)',
+        'ID IN (1,SYSFUN.RANDOM())',
+        'ID=(SELECT COALESCE(SUM(SYSFUN.RANDOM()),2) FROM REPLAY s)',
+        'ID IN (SELECT SYSFUN.RANDOM() FROM REPLAY s)',
+      ])
+        expect(() => read(mode, text), mode + ': ' + text).toThrow(
+          /nondeterministic|NON_DETERMINISTIC_ILLEGAL/,
+        );
+      expect(() => read(mode, 'COALESCE(CASE ID WHEN ID THEN 2 ELSE 3 END,4)=2')).toThrow(
+        'COALESCE/VALUE receiver',
+      );
+      expect(helper.counts()).toEqual(before);
+      for (const text of ['NULLIF(ID,0)=ID', 'COALESCE(2,CASE ID WHEN ID THEN 2 ELSE 3 END)=2'])
+        expect(read(mode, text)).toEqual([{ ID: '1' }, { ID: '2' }]);
+    }
+    expect(db.prepare('SELECT * FROM REPLAY ORDER BY ID').all()).toEqual([{ ID: 1 }, { ID: 2 }]);
+  } finally {
+    helper.reset();
+    db.close();
+  }
+});
+
+test('O02 regenerating callers refuse cleared selectors and retain harmless reuse in main and both children', async () => {
+  const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+  helper.reset();
+  const db = openDatabase(':memory:');
+  const table = newTable('REGEN', 'Regeneration');
+  table.fields = [
+    { ...newField('K', 'K'), type: 'INTEGER', size: 10 },
+    { ...newField('ID', 'ID'), type: 'INTEGER', size: 10 },
+    { ...newField('C', 'C'), type: 'VARCHAR', size: 10 },
+  ];
+  table.keys = [{ type: 'PK', fields: ['K', 'ID'] }];
+  const document = newDocument('runtime', 'Regeneration', 'Regeneration');
+  document.tables = [table];
+  db.exec(
+    "CREATE TABLE REGEN(K INTEGER,ID INTEGER,C TEXT,PRIMARY KEY(K,ID));INSERT INTO REGEN VALUES(1,1,'a'),(2,2,'abc')",
+  );
+  const read = (mode: string, text: string) => {
+    const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document);
+    const sql = 'SELECT ID FROM REGEN r WHERE ' + query.sql + ' ORDER BY ID';
+    if (mode === 'main')
+      return db
+        .prepare(sql)
+        .all(...query.params)
+        .map((row) => ({ ID: String(row.ID) }));
+    const before = helper.counts().fallbacks;
+    if (mode === 'one-shot') helper.fallbackOnce();
+    const rows = runBoundedOperatorRead(db, sql, query.params);
+    expect(helper.counts().fallbacks).toBe(before + (mode === 'one-shot' ? 1 : 0));
+    return rows;
+  };
+  const rejected = [
+    // RV08: inspect operands independently of NOT parity, including De Morgan,
+    // quantified duals and cache/plan-sensitive volatile operands.
+    ...[
+      ['IN/NOT IN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) IN (0,1)'],
+      ['IN/NOT IN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) NOT IN (0,1)'],
+      ['BETWEEN/NOT BETWEEN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) BETWEEN 1 AND 3'],
+      [
+        'BETWEEN/NOT BETWEEN left operand',
+        '(CASE ID WHEN ID THEN 2 ELSE 3 END) NOT BETWEEN 1 AND 3',
+      ],
+      ['COALESCE/VALUE receiver', 'COALESCE(CASE ID WHEN ID THEN 2 ELSE 3 END,4)=2'],
+      ['ANY/SOME/ALL', '(CASE ID WHEN ID THEN 2 ELSE 3 END)=ALL(VALUES(2))'],
+      ['ANY/SOME/ALL', '(CASE ID WHEN ID THEN 2 ELSE 3 END)=ANY(VALUES(2))'],
+      ['ANY/SOME/ALL', '(CASE ID WHEN ID THEN 2 ELSE 3 END)=SOME(VALUES(2))'],
+      ['IN/NOT IN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) IN (SELECT ID FROM REGEN s)'],
+      ['nondeterministic', 'SYSFUN.RANDOM() IN (0,1)'],
+      ['nondeterministic', 'SYSFUN.RANDOM() BETWEEN 0 AND 1'],
+      ['nondeterministic', 'NULLIF(SYSFUN.RANDOM(),0)=0'],
+      ['nondeterministic', 'COALESCE(2,SYSFUN.RAND(0))=2'],
+      ['nondeterministic', 'ID=SYSFUN.RAND(0)'],
+      ['nondeterministic', 'SYSFUN.RANDOM()=ALL(VALUES(2))'],
+      ['nondeterministic', 'ID=ALL(SELECT SYSFUN.RANDOM() FROM REGEN s)'],
+      ['nondeterministic', 'ID=ANY(SELECT SYSFUN.RANDOM() FROM REGEN s)'],
+      ['nondeterministic', 'ID=SOME(SELECT SYSFUN.RANDOM() FROM REGEN s)'],
+      ['comparison bound', 'ID<>(CASE 2 WHEN 2 THEN 3 ELSE 4 END)'],
+      ['IN/NOT IN left operand', '(CASE 2 WHEN 2 THEN 2 ELSE 3 END) IN (ID)'],
+    ].flatMap(([reason, text]) =>
+      [
+        text!,
+        'NOT (' + text + ')',
+        'NOT NOT (' + text + ')',
+        'NOT ((' + text + ') AND K>0)',
+        'NOT ((' + text + ') OR K<0)',
+      ].map((text) => [reason!, text]),
+    ),
+    // D16 supersedes round 7's ordinary-result acceptance of plan-sensitive forms.
+    ['IN/NOT IN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) IN (1,2)'],
+    ['BETWEEN/NOT BETWEEN bound', 'K>=0 AND ID BETWEEN (CASE 2 WHEN 2 THEN 1 ELSE 2 END) AND 3'],
+    ['IN/NOT IN list operand', 'ID IN (CASE 2 WHEN 2 THEN 1 ELSE 2 END,3)'],
+    ['comparison bound', 'K>0 AND ID=(CASE 2 WHEN 2 THEN 1 ELSE 2 END)'],
+    [
+      'BETWEEN/NOT BETWEEN bound',
+      'K>=0 AND ID BETWEEN (CASE 2 WHEN 2 THEN 1 ELSE 2 END) AND (CASE 3 WHEN 3 THEN 2 ELSE 3 END)',
+    ],
+    [
+      'BETWEEN/NOT BETWEEN bound',
+      'K>=0 AND ID NOT BETWEEN (CASE 2 WHEN 2 THEN 3 ELSE 4 END) AND 4',
+    ],
+    ['BETWEEN/NOT BETWEEN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) BETWEEN 1 AND 3'],
+    ['BETWEEN/NOT BETWEEN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) NOT BETWEEN 1 AND 3'],
+    ['NOT IN left operand', '(CASE ID WHEN ID THEN 2 ELSE 3 END) NOT IN (0,1)'],
+    [
+      'ALL nullable left',
+      '(CASE ID WHEN 1 THEN CAST(NULL AS INTEGER) ELSE 3 END)=ALL(SELECT ID FROM REGEN s)',
+    ],
+    [
+      'NOT IN left operand',
+      '(CASE ID WHEN 1 THEN CAST(NULL AS INTEGER) ELSE 3 END) NOT IN (SELECT ID FROM REGEN s)',
+    ],
+    ['COALESCE/VALUE receiver', 'COALESCE(CASE ID WHEN ID THEN 2 ELSE 3 END,4)=2'],
+    // RV07: visible over-refusals, not claims that Derby regenerates these.
+    ['ALL nullable left', '(CASE ID WHEN ID THEN 2 ELSE 3 END)=ALL(VALUES(2))'],
+    [
+      'NOT IN left operand',
+      'CASE WHEN (CASE ID WHEN ID THEN 2 ELSE 3 END) NOT IN(0,1) THEN 2 ELSE 3 END=2',
+    ],
+  ];
+  const controls: [string, string[]][] = [
+    ['NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,1) BETWEEN 1 AND 3', ['1', '2']],
+    ['NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,1) NOT IN (0,1)', ['1', '2']],
+    ['NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,1) NOT IN (0)', ['1', '2']],
+    ["C LIKE 'a%'", ['1', '2']],
+    ["(CASE ID WHEN ID THEN 'a' ELSE 'b' END) LIKE 'a'", ['1', '2']],
+    [
+      'CASE (CASE ID WHEN ID THEN 2 ELSE 3 END) WHEN 0 THEN 0 WHEN 2 THEN 2 ELSE 3 END=2',
+      ['1', '2'],
+    ],
+    ['NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,1)=2', ['1', '2']],
+    ['(CASE ID WHEN ID THEN 2 ELSE 3 END)=2 AND (CASE ID WHEN ID THEN 2 ELSE 3 END)=2', ['1', '2']],
+    // Preserve retained NULLIF shields, including singleton/<> duals.
+    ['ID<>NULLIF(CASE 2 WHEN 2 THEN 3 ELSE 4 END,0)', ['1', '2']],
+    ['NOT (NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,0) IN (0,1))', ['1', '2']],
+    ['NOT NOT (NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,0) IN (1,2))', ['1', '2']],
+    ['NOT ((NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,0) IN (0,1)) AND K>0)', ['1', '2']],
+    ['NOT ((NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,0) IN (0,1)) OR K<0)', ['1', '2']],
+    ['NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,0)=ANY(VALUES(2))', ['1', '2']],
+    ['NOT (NULLIF(CASE ID WHEN ID THEN 2 ELSE 3 END,0)<>ALL(VALUES(2)))', ['1', '2']],
+  ];
+  try {
+    const before = db.prepare('SELECT * FROM REGEN ORDER BY ID').all();
+    const schema = db.prepare('SELECT * FROM sqlite_schema ORDER BY type,name').all();
+    const definition = structuredClone(document);
+    let probes = 0;
+    db.function('xtea_sql_sysfun', { varargs: true, deterministic: false }, () => {
+      probes++;
+      return '0.25';
+    });
+    for (const mode of ['main', 'persistent', 'one-shot']) {
+      const counts = helper.counts();
+      for (const [reason, text] of rejected) {
+        expect(() => read(mode, text!), mode + ': ' + text).toThrow(reason);
+        expect(() => read(mode, text!), mode + ': ' + text).toThrow(/D16\(a\).*位置/s);
+        expect(document).toEqual(definition);
+        expect(db.prepare('SELECT * FROM REGEN ORDER BY ID').all()).toEqual(before);
+        expect(db.prepare('SELECT * FROM sqlite_schema ORDER BY type,name').all()).toEqual(schema);
+        expect(probes).toBe(0);
+      }
+      expect(helper.counts()).toEqual(counts);
+      for (const [text, ids] of controls)
+        expect(read(mode, text), mode + ': ' + text).toEqual(ids.map((ID) => ({ ID })));
+    }
+    expect(db.prepare('SELECT * FROM REGEN ORDER BY ID').all()).toEqual(before);
+  } finally {
+    helper.reset();
+    db.close();
+  }
+});
+
+test.each(
+  (['main', 'persistent', 'one-shot'] as const).flatMap((mode) =>
+    (['cleared', 'volatile', 'shielded', 'ordinary'] as const).map((kind) => [mode, kind] as const),
+  ),
+)(
+  'RV-O02-1111A-01 %s %s query graph paths preserve atomicity and real control reads',
+  async (mode, kind) => {
+    const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
+    helper.reset();
+    const db = openDatabase(':memory:');
+    const table = newTable('BOUND', 'Bound');
+    table.fields = ['K', 'ID'].map((id) => ({ ...newField(id, id), type: 'INTEGER', size: 10 }));
+    table.keys = [{ type: 'PK', fields: ['K', 'ID'] }];
+    const document = newDocument('runtime', 'Bound', 'Bound');
+    document.tables = [table];
+    db.exec(
+      'CREATE TABLE BOUND(K INTEGER,ID INTEGER,PRIMARY KEY(K,ID));INSERT INTO BOUND VALUES(1,1),(2,2)',
+    );
+    let probes = 0;
+    db.function('xtea_sql_sysfun', { varargs: true, deterministic: false }, () => {
+      probes++;
+      return '0.25';
+    });
+    const read = (mode: string, text: string) => {
+      const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true }, document);
+      const sql = 'SELECT ID FROM BOUND r WHERE ' + query.sql + ' ORDER BY ID';
+      if (mode === 'main')
+        return db
+          .prepare(sql)
+          .all(...query.params)
+          .map((row) => ({ ID: String(row.ID) }));
+      const before = helper.counts().fallbacks;
+      if (mode === 'one-shot') helper.fallbackOnce();
+      const rows = runBoundedOperatorRead(db, sql, query.params);
+      expect(helper.counts().fallbacks).toBe(before + (mode === 'one-shot' ? 1 : 0));
+      return rows;
+    };
+    const snapshot = () => ({
+      definition: structuredClone(document),
+      rows: db.prepare('SELECT * FROM BOUND ORDER BY ID').all(),
+      schema: db.prepare('SELECT * FROM sqlite_schema ORDER BY type,name').all(),
+    });
+    try {
+      const before = snapshot();
+      const counts = helper.counts();
+      const rejected = kind === 'cleared' || kind === 'volatile';
+      for (const [path, text, ids] of regenerableQueryCases('BOUND', regenerationPayloads[kind])) {
+        if (rejected) {
+          expect(() => read(mode, text), mode + ': ' + kind + ': ' + path).toThrow(
+            /D16\(a\).*位置/s,
+          );
+          expect(helper.counts()).toEqual(counts);
+          expect(probes).toBe(0);
+        } else
+          expect(read(mode, text), mode + ': ' + kind + ': ' + path).toEqual(
+            ids.map((ID) => ({ ID: String(ID) })),
+          );
+        expect(snapshot()).toEqual(before);
+      }
+    } finally {
+      helper.reset();
+      db.close();
+    }
+  },
+);
 
 test('RV-S30-1106C-06..10 widths, REAL ConstantNode/DVD paths and derived binding in main and both actual children', async () => {
   const { __sqliteHelperTest: helper } = await import('./sqlite-helper');
   helper.reset();
+  // reset tears down readers, not cumulative diagnostic counters.
+  const beforeCounts = helper.counts();
   const db = openDatabase(':memory:');
   const table = newTable('RECORDS', 'Records');
   table.fields = [
@@ -133,8 +496,8 @@ test('RV-S30-1106C-06..10 widths, REAL ConstantNode/DVD paths and derived bindin
       expect(helper.counts().fallbacks).toBe(fallbacks + 1);
     }
     const counts = helper.counts();
-    expect(counts.starts).toBeGreaterThan(0);
-    expect(counts.fallbacks).toBe(cases.length + adapterCases.length);
+    expect(counts.starts).toBeGreaterThan(beforeCounts.starts);
+    expect(counts.fallbacks - beforeCounts.fallbacks).toBe(cases.length + adapterCases.length);
     for (const text of [
       `CAST('${midpoint}' AS REAL)=1`,
       `REAL('${midpoint}')=1`,

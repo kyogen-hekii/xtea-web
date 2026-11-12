@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   scriptParametersSchema,
+  listChildMessage,
   type AppPage,
   type AppAggregate,
   type AggregateAdditionState,
@@ -693,7 +694,17 @@ function runtimeProjection(
           .optional(),
         suspendedTimers: z.array(z.object({ title: text, generation: num })).optional(),
         error: text.optional(),
-        result: parameters.optional(),
+        result: parameters
+          .transform((result) => {
+            // RETURN_MESSAGE is reserved display text, even if a parent authors
+            // or prefixes it. Use the UI's value semantics (including Longs), not
+            // origin tracking. All other result JSON remains untouched.
+            if (result.RETURN_MESSAGE == null) return result;
+            const message = listChildMessage(result);
+            const safe = text.parse(message);
+            return safe === message ? result : { ...result, RETURN_MESSAGE: safe };
+          })
+          .optional(),
         outputs: z
           .array(
             z.object({

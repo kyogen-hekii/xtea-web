@@ -2,14 +2,23 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { o09ListOutcomes } from '../../../tests/fixtures/o09-list-outcomes';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
-function setup(route: 'Web' | 'imported', multiple: boolean) {
+function setup(route: 'Web' | 'imported', multiple: boolean, readCount = 1, handle99 = false) {
   const f = o09ListOutcomes(route === 'imported', multiple);
+  f.document.functions.find((fn) => fn.id === f.list)!.attributes.InitialReadCount =
+    String(readCount);
+  if (handle99)
+    f.document.functions.find((fn) => fn.id === f.root)!.scripts[0]!.text = f.document.functions
+      .find((fn) => fn.id === f.root)!
+      .scripts[0]!.text.replace(
+        "if(instance.returnMap.get('RETURN_CODE')==='99') throw Error('O09 failed list closed');",
+        "instance.returnMap.put('ObservedCode',instance.returnMap.get('RETURN_CODE'));instance.returnMap.put('RETURN_CODE','00');instance.returnMap.put('RETURN_MESSAGE','parent handled the return');",
+      );
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-o09-list-')));
   const id = store.create({ name: route }).id;
   store.saveApplication(id, 0, f.definition);
@@ -120,8 +129,8 @@ test.each(['Web', 'imported'] as const)(
   },
 );
 
-// O09-1106C-02: original XF100 cancels/returns 99 on a read-rule error; Web leaves the wait live.
-test.fails.each(['Web', 'imported'] as const)(
+// O09-1106C-02: original XF100 cancels/returns 99 on a read-rule error.
+test.each(['Web', 'imported'] as const)(
   'O09-1106C-02 list %s read failure must close the child and fail its explicit parent guard',
   async (route) => {
     const f = setup(route, true),
@@ -134,10 +143,86 @@ test.fails.each(['Web', 'imported'] as const)(
       f.store.queryExecution(f.id, state.id, step, { more: true, offset: 1 }, 'owner'),
     ).toThrow('O09 injected second-row failure');
     try {
-      expect(f.store.executionState(f.id, state.id, 'owner').status).toBe('failed');
+      await vi.waitFor(() =>
+        expect(f.store.executionState(f.id, state.id, 'owner').status).toBe('failed'),
+      );
       expect(f.snapshot()).toEqual(before);
     } finally {
       await f.store.cancelExecution(f.id, state.id, 'owner');
+    }
+  },
+);
+
+test.each(['Web', 'imported'] as const)(
+  'XF100 %s initial read failure resumes a parent that handles 99 without poisoning it',
+  async (route) => {
+    const f = setup(route, true, 2, true),
+      before = f.snapshot();
+    const state = await f.start({ FAIL_READ: true });
+    expect(() =>
+      f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner'),
+    ).toThrow('O09 injected second-row failure');
+    await vi.waitFor(() =>
+      expect(f.store.executionState(f.id, state.id, 'owner').status).toBe('completed'),
+    );
+    expect(f.store.executionState(f.id, state.id, 'owner').result).toMatchObject({
+      ObservedCode: '99',
+      RETURN_CODE: '99',
+      RETURN_MESSAGE: 'parent handled the return',
+    }); // XF000 retains the source sticky 99, but the parent resumed.
+    // Native cancelWithScriptException displays its diagnostic before the parent
+    // resumes (XF100.java:855–867). Parent Map replacement cannot hide that log.
+    expect(
+      f.store
+        .executionState(f.id, state.id, 'owner')
+        .logs.some((line) => line.includes('O09 injected second-row failure')),
+    ).toBe(true);
+    expect(f.snapshot()).toEqual(before);
+  },
+);
+
+test.each(['Web', 'imported'] as const)(
+  'XF100 %s async continued and read-all failures unwind the same terminal owner',
+  async (route) => {
+    for (const readCount of [1, 0]) {
+      const f = setup(route, true, readCount),
+        before = f.snapshot();
+      let state = await f.start({ FAIL_READ: true });
+      if (readCount === 1) {
+        state = await f.store.replyExecution(
+          f.id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            values: {},
+            action: 'selectionQuery',
+            query: { search: '', offset: 0, direction: 'asc' },
+          },
+          'owner',
+        );
+        expect(state.status).toBe('waiting');
+      }
+      const done = await f.store.replyExecution(
+        f.id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          action: 'selectionQuery',
+          query: {
+            search: '',
+            offset: readCount ? 1 : 0,
+            direction: 'asc',
+            ...(readCount ? { more: true } : { readAll: true }),
+          },
+        },
+        'owner',
+      );
+      expect(done.status).toBe('failed');
+      expect(done.error).toContain('O09 failed list closed');
+      expect(f.snapshot()).toEqual(before);
     }
   },
 );

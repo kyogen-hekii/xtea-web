@@ -7,8 +7,17 @@ import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { inspectMigration, executeMigration } from './application-migration';
 import { applicationTypeProblem } from './application-physical-values';
 import { transaction, openDatabase } from './sqlite';
+import { sqlNativeSysfun, type SqlNativeSysfun } from './sql-native-functions';
 
 const longPercentRun = '%'.repeat(258);
+const polarityVariants = (condition: string) =>
+  [
+    ['positive', condition],
+    ['NOT', 'NOT (' + condition + ')'],
+    ['NOT NOT', 'NOT NOT (' + condition + ')'],
+    ['De Morgan AND', 'NOT ((' + condition + ') AND TRUE)'],
+    ['De Morgan OR', 'NOT ((' + condition + ') OR FALSE)'],
+  ] as const;
 
 function fixture(expression: string, type = 'VARCHAR', webDefault?: string, path = ':memory:') {
   const db = openDatabase(path);
@@ -73,6 +82,883 @@ function definitionSource(
     ).documents.find((document) => document.kind === 'runtime')!.tables;
   }
 }
+
+// Deliberately changing, non-probabilistic inputs at the actual SQLite INSERT
+// boundary. Preview samples use the safe fallback; they must not freeze SQL.
+function controlledRandom(db: ReturnType<typeof openDatabase>) {
+  let sequence: number[] = [],
+    fallback = 0.25;
+  const calls: number[] = [];
+  const functions: string[] = [];
+  db.function('xtea_sql_sysfun', { varargs: true, deterministic: false }, (name, ...args) => {
+    functions.push(String(name));
+    if (name !== 'RANDOM')
+      return sqlNativeSysfun(
+        String(name) as SqlNativeSysfun,
+        args.map((arg) => (arg === null ? null : String(arg))),
+      );
+    const value = sequence.shift() ?? fallback;
+    calls.push(value);
+    return String(value);
+  });
+  return {
+    calls,
+    functions,
+    reset(values: readonly number[], safe = 0.25) {
+      sequence = [...values];
+      fallback = safe;
+      calls.length = 0;
+      functions.length = 0;
+    },
+  };
+}
+const defaultEvaluationCases = [
+  [
+    'regeneration control: retained NULLIF in BETWEEN',
+    'DATE(CASE WHEN NULLIF(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END,1) BETWEEN 1 AND 3 THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'regeneration control: BETWEEN lower bound retained NULLIF shield',
+    'DATE(CASE WHEN 2 BETWEEN NULLIF(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 1 ELSE 0 END,4) AND 3 THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'regeneration control: BETWEEN upper bound retained NULLIF shield',
+    'DATE(CASE WHEN 2 BETWEEN 1 AND NULLIF(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 3 ELSE 4 END,5) THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'regeneration control: IN retained NULLIF shield',
+    'DATE(CASE WHEN NULLIF(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END,0) IN (1,2) THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'regeneration control: DEFAULT projection NOT IN retained NULLIF shield',
+    'DATE(CASE WHEN NULLIF(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END,0) NOT IN (0,1) THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'regeneration control: LIKE emits computed receiver once',
+    "DATE(CASE WHEN (CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 'a' ELSE 'b' END) LIKE 'a' THEN 2 ELSE 3 END)",
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: simple CASE outside COALESCE',
+    'DATE(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: later simple CASE argument',
+    'DATE(COALESCE(2,CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: typed NULL is the receiver',
+    'DATE(COALESCE(CAST(NULL AS INTEGER),CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: retained NULLIF cache',
+    'DATE(COALESCE(NULLIF(2,1),4))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: NULLIF left shields cleared selector',
+    'DATE(COALESCE(NULLIF(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END,1),4))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: searched CASE',
+    'DATE(COALESCE(CASE WHEN YEAR(CURRENT_DATE)>2000 THEN 2 ELSE 3 END,4))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: BETWEEN owns no cleared cache',
+    'DATE(COALESCE(CASE WHEN 2 BETWEEN 1 AND 3 THEN 2 ELSE 3 END,4))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: IN owns no cleared cache',
+    'DATE(COALESCE(CASE WHEN 2 IN (1,2) THEN 2 ELSE 3 END,4))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'receiver control: nested ordinary COALESCE',
+    'DATE(COALESCE(COALESCE(2,3),4))',
+    'DATE',
+    '1970-01-02',
+    [],
+    0,
+  ],
+  [
+    'RANDOM outside deterministic NULLIF',
+    'DATE(NULLIF(2,1)+INTEGER(SYSFUN.RANDOM()*2))',
+    'DATE',
+    '1970-01-03',
+    [0.75],
+    1,
+  ],
+  [
+    'RANDOM outside deterministic COALESCE',
+    'DATE(COALESCE(2,3)+INTEGER(SYSFUN.RANDOM()*2))',
+    'DATE',
+    '1970-01-03',
+    [0.75],
+    1,
+  ],
+  [
+    'RANDOM outside deterministic BETWEEN',
+    'DATE(CASE WHEN 2 BETWEEN 1 AND 3 THEN INTEGER(SYSFUN.RANDOM()*2)+1 ELSE 4 END)',
+    'DATE',
+    '1970-01-02',
+    [0.75],
+    1,
+  ],
+  [
+    'RANDOM outside deterministic simple CASE selector',
+    'DATE(CASE 2 WHEN 2 THEN INTEGER(SYSFUN.RANDOM()*2)+1 ELSE 4 END)',
+    'DATE',
+    '1970-01-02',
+    [0.75],
+    1,
+  ],
+  [
+    'RANDOM outside deterministic IN',
+    'DATE(CASE WHEN 2 IN (1,2) THEN INTEGER(SYSFUN.RANDOM()*2)+1 ELSE 4 END)',
+    'DATE',
+    '1970-01-02',
+    [0.75],
+    1,
+  ],
+  [
+    'IN singleton volatile right remains left-first equality',
+    'DATE(CASE WHEN 2 IN (INTEGER(SYSFUN.RANDOM()*2)+1) THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [0.75],
+    1,
+  ],
+  [
+    'IN volatile list is eager before deterministic left',
+    'DATE(CASE WHEN 2 IN (INTEGER(SYSFUN.RANDOM()*2)+1,INTEGER(SYSFUN.RANDOM()*2)+1) THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [0.75, 0.25],
+    2,
+  ],
+  [
+    'NOT IN volatile list is supported',
+    'DATE(CASE WHEN 2 NOT IN (INTEGER(SYSFUN.RANDOM()*2)+1,INTEGER(SYSFUN.RANDOM()*2)+1) THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-03',
+    [0.75, 0.25],
+    2,
+  ],
+  [
+    'searched CASE lazy branches',
+    'DATE(CASE WHEN SYSFUN.RANDOM()<0.5 THEN INTEGER(SYSFUN.RANDOM()*2)+1 ELSE 1/0 END)',
+    'DATE',
+    '1970-01-02',
+    [0.25, 0.75],
+    2,
+  ],
+  [
+    'simple CASE volatile WHEN values not selector',
+    'DATE(CASE 2 WHEN INTEGER(SYSFUN.RANDOM()*2)+1 THEN 2 WHEN INTEGER(SYSFUN.RANDOM()*2)+1 THEN 3 ELSE 4 END)',
+    'DATE',
+    '1970-01-03',
+    [0.25, 0.75],
+    2,
+  ],
+
+  [
+    'LIKE receiver pattern escape once in order',
+    "DATE(CASE WHEN (CASE WHEN SYSFUN.RANDOM()<0.5 THEN 'a%' ELSE 'b' END) LIKE (CASE WHEN SYSFUN.RANDOM()<0.5 THEN 'b' ELSE 'a!%' END) ESCAPE (CASE WHEN SYSFUN.RANDOM()<0.5 THEN '!' ELSE '?' END) THEN 2 ELSE 3 END)",
+    'DATE',
+    '1970-01-02',
+    [0.25, 0.75, 0.25],
+    3,
+  ],
+  [
+    'AND NULL left evaluates right once',
+    'DATE(CASE WHEN (CASE WHEN SYSFUN.RANDOM()<0.5 THEN CAST(NULL AS BOOLEAN) ELSE FALSE END) AND SYSFUN.RANDOM()<0.5 THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-03',
+    [0.25, 0.75],
+    2,
+  ],
+  [
+    'OR TRUE left skips right',
+    'DATE(CASE WHEN SYSFUN.RANDOM()<0.5 OR SYSFUN.RANDOM()<0.5 THEN 2 ELSE 3 END)',
+    'DATE',
+    '1970-01-02',
+    [0.25, 0.75],
+    1,
+  ],
+  [
+    'BOOLEAN character conversion once',
+    'DATE(LENGTH(CAST(CASE WHEN SYSFUN.RANDOM()<0.5 THEN TRUE ELSE FALSE END AS VARCHAR(5))))',
+    'DATE',
+    '1970-01-04',
+    [0.25, 0.75],
+    1,
+  ],
+  [
+    'TIMESTAMP DATE constructor once',
+    "DATE(CASE WHEN SYSFUN.RANDOM()<0.5 THEN TIMESTAMP('2028-02-29 12:34:56') ELSE TIMESTAMP('2030-03-01 01:02:03') END)",
+    'DATE',
+    '2028-02-29',
+    [0.25, 0.75],
+    1,
+  ],
+  [
+    'TIMESTAMP TIME constructor once',
+    "TIME(CASE WHEN SYSFUN.RANDOM()<0.5 THEN TIMESTAMP('2028-02-29 12:34:56') ELSE TIMESTAMP('2030-03-01 01:02:03') END)",
+    'TIME',
+    '12:34:56',
+    [0.25, 0.75],
+    1,
+  ],
+  [
+    'TIMESTAMP DATE CAST once',
+    "DATE(CAST(CASE WHEN SYSFUN.RANDOM()<0.5 THEN TIMESTAMP('2028-02-29 12:34:56') ELSE TIMESTAMP('2030-03-01 01:02:03') END AS DATE))",
+    'DATE',
+    '2028-02-29',
+    [0.25, 0.75],
+    1,
+  ],
+  [
+    'DATE TIMESTAMP CAST once',
+    "TIMESTAMP(CAST(CASE WHEN SYSFUN.RANDOM()<0.5 THEN DATE('2028-02-29') ELSE DATE('2030-03-01') END AS TIMESTAMP))",
+    'TIMESTAMP',
+    '2028-02-29 00:00:00',
+    [0.25, 0.75],
+    1,
+  ],
+] as const;
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each(defaultEvaluationCases)(
+    `1106c operand order ${source} %s`,
+    (_name, expression, type, expected, sequence, count) => {
+      const root = mkdtempSync(join(tmpdir(), 'xtea-default-order-'));
+      const path = join(root, 'data.sqlite3');
+      const f = fixture(expression, type, undefined, path);
+      let db = f.db;
+      try {
+        definitionSource(f, expression, type, source);
+        let rng = controlledRandom(db);
+        const metadata = structuredClone(f.document);
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        transaction(db, () => f.apply());
+        const q =
+          '"' +
+          String(db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) +
+          '"';
+        rng.reset(sequence);
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+        expect(rng.calls).toEqual(sequence.slice(0, count));
+        expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(expected);
+        const table = f.document.tables[0]!;
+        table.fields.push({ ...table.fields[1]!, id: 'ADDED', name: 'Added' });
+        table.attributes.UpdateCounter = 'NEXT_COUNTER';
+        rng.reset([]);
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        rng.reset(sequence);
+        transaction(db, () => f.apply());
+        // Apply's previews are intentionally sampled too; old published V is never re-evaluated.
+        expect(db.prepare('SELECT V FROM ' + q + " WHERE ID='old'").get()!.V).toBe(expected);
+        db.close();
+        db = openDatabase(path);
+        db.function('current_date', () => '2030-03-01');
+        rng = controlledRandom(db);
+        rng.reset([...sequence.slice(0, count), ...sequence.slice(0, count)]);
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('new')");
+        expect(rng.calls).toEqual([...sequence.slice(0, count), ...sequence.slice(0, count)]);
+        expect(db.prepare('SELECT V,ADDED FROM ' + q + " WHERE ID='new'").get()).toEqual({
+          V: expected,
+          ADDED: expected,
+        });
+        expect(db.prepare('SELECT V FROM ' + q + " WHERE ID='old'").get()!.V).toBe(expected);
+        expect(table.fields[1]!.attributes.Default).toBe(
+          metadata.tables[0]!.fields[1]!.attributes.Default,
+        );
+        expect(
+          JSON.parse(
+            String(db.prepare('SELECT definition FROM xtea_table_bindings').get()!.definition),
+          ).fields[1].attributes.Default,
+        ).toBe(table.fields[1]!.attributes.Default);
+      } finally {
+        if (db.isOpen) db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each([
+    ['NULLIF', 'DATE(NULLIF(2,1)+INTEGER(SYSFUN.RAND(0)*2))'],
+    ['COALESCE', 'DATE(COALESCE(2,3)+INTEGER(SYSFUN.RAND(0)*2))'],
+    ['IN right', 'DATE(CASE WHEN 2 IN (INTEGER(SYSFUN.RAND(0)*2)+1) THEN 3 ELSE 4 END)'],
+    ['simple CASE WHEN', 'DATE(CASE 2 WHEN INTEGER(SYSFUN.RAND(0)*2)+1 THEN 3 ELSE 4 END)'],
+  ] as const)(
+    `1106c operand order ${source} seeded RAND outside %s after reopen`,
+    (_name, expression) => {
+      const root = mkdtempSync(join(tmpdir(), 'xtea-default-seeded-order-'));
+      const path = join(root, 'data.sqlite3');
+      const f = fixture(expression, 'DATE', undefined, path);
+      let db = f.db;
+      try {
+        definitionSource(f, expression, 'DATE', source);
+        let rng = controlledRandom(db);
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        transaction(db, () => f.apply());
+        const q =
+          '"' +
+          String(db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) +
+          '"';
+        rng.reset([]);
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+        expect(rng.functions).toEqual(['RAND']);
+        expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe('1970-01-03');
+        db.close();
+        db = openDatabase(path);
+        rng = controlledRandom(db);
+        rng.reset([]);
+        db.exec('INSERT INTO ' + q + "(ID) VALUES('new')");
+        expect(rng.functions).toEqual(['RAND']);
+        expect(db.prepare('SELECT V FROM ' + q + ' ORDER BY ID').all()).toEqual([
+          { V: '1970-01-03' },
+          { V: '1970-01-03' },
+        ]);
+      } finally {
+        if (db.isOpen) db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+const volatileCacheBoundaryCases = [
+  ...[
+    ['IN/NOT IN', 'SYSFUN.RANDOM() IN (0,1)'],
+    ['IN/NOT IN', 'SYSFUN.RAND(0) NOT IN (0,1)'],
+    ['BETWEEN', 'SYSFUN.RANDOM() BETWEEN 0 AND 1'],
+    ['BETWEEN', '0.5 NOT BETWEEN 0 AND SYSFUN.RAND(0)'],
+    ['NULLIF', 'NULLIF(SYSFUN.RANDOM(),0)=2'],
+    ['COALESCE', 'COALESCE(2,SYSFUN.RAND(0))=2'],
+  ].flatMap(([construct, condition]) =>
+    polarityVariants(condition!).map(
+      ([, condition]) =>
+        [construct!, 'DATE(CASE WHEN ' + condition + ' THEN 2 ELSE 3 END)'] as const,
+    ),
+  ),
+  ['NULLIF', 'DATE(NULLIF(SYSFUN.RANDOM(),0))'],
+  ['NULLIF', 'DATE(NULLIF(2,SYSFUN.RANDOM()))'],
+  ['NULLIF', 'DATE(NULLIF(SYSFUN.RAND(0),0))'],
+  ['NULLIF', 'DATE(NULLIF(2,SYSFUN.RAND(0)))'],
+  [
+    'NULLIF',
+    "DATE(NULLIF(CASE WHEN SYSFUN.RANDOM()<0.5 THEN '2028-02-29' ELSE '2030-03-01' END,'2000-01-01'))",
+  ],
+  [
+    'NULLIF',
+    "DATE(LENGTH(NULLIF(CASE WHEN SYSFUN.RANDOM()<0.5 THEN X'ff00' ELSE X'ff' END,X'ff')))",
+  ],
+  ['COALESCE', 'DATE(COALESCE(SYSFUN.RANDOM(),3))'],
+  ['COALESCE', 'DATE(COALESCE(CASE WHEN SYSFUN.RANDOM()<0.5 THEN 2 ELSE 1/0 END,3))'],
+  ['COALESCE', 'DATE(COALESCE(2,SYSFUN.RANDOM()))'],
+  ['COALESCE', 'DATE(COALESCE(CAST(NULL AS INTEGER),SYSFUN.RAND(0)))'],
+  ['COALESCE', 'DATE(VALUE(2,3,SYSFUN.RAND(0)))'],
+  [
+    'COALESCE',
+    "DATE(COALESCE(CASE WHEN SYSFUN.RANDOM()<0.5 THEN '2028-02-29' ELSE CHAR(1/0) END,'2000-01-01'))",
+  ],
+  [
+    'COALESCE',
+    "DATE(LENGTH(COALESCE(CASE WHEN SYSFUN.RANDOM()<0.5 THEN X'ff' ELSE CAST(CASE WHEN 1/0=0 THEN X'00' ELSE X'01' END AS VARCHAR(2) FOR BIT DATA) END,X'00')))",
+  ],
+  ['BETWEEN', 'DATE(CASE WHEN SYSFUN.RANDOM() BETWEEN 0 AND 1 THEN 2 ELSE 3 END)'],
+  ['BETWEEN', 'DATE(CASE WHEN 0.5 BETWEEN SYSFUN.RANDOM() AND 1 THEN 2 ELSE 3 END)'],
+  ['BETWEEN', 'DATE(CASE WHEN 0.5 BETWEEN 0 AND SYSFUN.RAND(0) THEN 2 ELSE 3 END)'],
+  ['BETWEEN', 'DATE(CASE WHEN SYSFUN.RAND(0) NOT BETWEEN 0 AND 1 THEN 2 ELSE 3 END)'],
+  ['BETWEEN', 'DATE(CASE WHEN 0.5 NOT BETWEEN SYSFUN.RANDOM() AND 1 THEN 2 ELSE 3 END)'],
+  ['BETWEEN', 'DATE(CASE WHEN 0.5 NOT BETWEEN 0 AND SYSFUN.RANDOM() THEN 2 ELSE 3 END)'],
+  ['simple CASE selector', 'DATE(CASE SYSFUN.RANDOM() WHEN 0 THEN 2 ELSE 3 END)'],
+  ['simple CASE selector', 'DATE(CASE SYSFUN.RAND(0) WHEN 0 THEN 2 ELSE 3 END)'],
+  [
+    'simple CASE selector',
+    'DATE(CASE (CASE WHEN TRUE THEN 2 ELSE SYSFUN.RANDOM() END) WHEN 2 THEN 2 ELSE 3 END)',
+  ],
+  ['IN/NOT IN', 'DATE(CASE WHEN SYSFUN.RANDOM() IN (0) THEN 2 ELSE 3 END)'],
+  ['IN/NOT IN', 'DATE(CASE WHEN SYSFUN.RANDOM() IN (0,1) THEN 2 ELSE 3 END)'],
+  ['IN/NOT IN', 'DATE(CASE WHEN SYSFUN.RAND(0) NOT IN (0) THEN 2 ELSE 3 END)'],
+  ['IN/NOT IN', 'DATE(CASE WHEN SYSFUN.RAND(0) NOT IN (0,1) THEN 2 ELSE 3 END)'],
+  // Reported RV05 and RV06, plus cleared simple-CASE receiver replay.
+  ['BETWEEN', 'DATE(CASE WHEN NULLIF(SYSFUN.RANDOM(),0) BETWEEN 0 AND 0.5 THEN 2 ELSE 3 END)'],
+  ['COALESCE', 'DATE(COALESCE(NULLIF(2,1)+SYSFUN.RANDOM(),3))'],
+  ['COALESCE', 'DATE(COALESCE(CASE 2 WHEN INTEGER(SYSFUN.RANDOM()*2)+1 THEN 2 ELSE 3 END,4))'],
+  ['COALESCE', 'DATE(COALESCE(NULLIF(INTEGER(SYSFUN.RANDOM()*2)+1,1),3))'],
+  ['NULLIF', 'DATE(NULLIF(COALESCE(INTEGER(SYSFUN.RANDOM()*2)+1,3),1))'],
+  // Whole-tree refusal happens before earlier volatile siblings, folded
+  // conversion errors, or eager IN-list evaluation can execute.
+  ['NULLIF', 'DATE(INTEGER(SYSFUN.RANDOM()*2)+NULLIF(2,SYSFUN.RAND(0)))'],
+  ['COALESCE', "DATE(CAST('bad' AS INTEGER)+COALESCE(2,SYSFUN.RANDOM()))"],
+  ['NULLIF', 'DATE(CASE WHEN 2 IN (NULLIF(SYSFUN.RANDOM(),0),3) THEN 2 ELSE 3 END)'],
+  // Whole-tree refusal: neither dead arms nor constant seeds hide volatility.
+  ['NULLIF', 'DATE(CASE WHEN FALSE THEN NULLIF(SYSFUN.RANDOM(),0) ELSE 2 END)'],
+  ['COALESCE', 'DATE(CASE WHEN TRUE THEN 2 ELSE COALESCE(SYSFUN.RAND(0),3) END)'],
+  ['COALESCE', "DATE(COALESCE(SYSFUN.RANDOM(),CAST('bad' AS INTEGER)))"],
+  ['NULLIF', "DATE(NULLIF(SYSFUN.RANDOM(),CAST('bad' AS INTEGER)))"],
+] as const;
+for (const source of ['authored', 'sql', 'native'] as const)
+  for (const pathKind of ['static', 'dynamic'] as const)
+    test.each(volatileCacheBoundaryCases)(
+      `1106c cache boundary ${source} ${pathKind} refuses %s: %s`,
+      (construct, original) => {
+        const expression =
+          pathKind === 'static'
+            ? original
+            : 'DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN ' + original + ' ELSE DATE(2) END)';
+        const root = mkdtempSync(join(tmpdir(), 'xtea-default-cache-refusal-'));
+        const path = join(root, 'data.sqlite3');
+        const f = fixture('DATE(2)', 'DATE', undefined, path);
+        let db = f.db;
+        try {
+          f.apply();
+          const q =
+            '"' +
+            String(db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) +
+            '"';
+          db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+          db.function('current_date', () => '2030-03-01');
+          const rng = controlledRandom(db);
+          rng.reset([0.25, 0.75]);
+          const snapshot = () => ({
+            schema: db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+            bindings: db.prepare('SELECT * FROM xtea_table_bindings').all(),
+            rows: db.prepare('SELECT rowid,* FROM ' + q).all(),
+            metadata: structuredClone(f.document),
+          });
+          const old = snapshot();
+          if (source === 'sql' && construct === 'simple CASE selector') {
+            expect(() => definitionSource(f, expression, 'DATE', source)).toThrow(construct);
+            expect(snapshot()).toEqual(old);
+          } else {
+            definitionSource(f, expression, 'DATE', source);
+            const pending = snapshot();
+            expect(
+              f
+                .inspect()
+                .flatMap((change) => change.errors)
+                .join(),
+            ).toContain(construct);
+            expect(
+              f
+                .inspect()
+                .flatMap((change) => change.errors)
+                .join(),
+            ).toContain('cache-sensitive');
+            expect(() => transaction(db, () => f.apply())).toThrow(construct);
+            expect(snapshot()).toEqual(pending);
+            expect(snapshot().bindings).toEqual(old.bindings);
+          }
+          expect(rng.functions).toEqual([]);
+          expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe('1970-01-02');
+          db.close();
+          db = openDatabase(path);
+          const reopened = controlledRandom(db);
+          db.exec('INSERT INTO ' + q + "(ID) VALUES('new')");
+          expect(reopened.functions).toEqual([]);
+          expect(db.prepare('SELECT V FROM ' + q + ' ORDER BY ID').all()).toEqual([
+            { V: '1970-01-02' },
+            { V: '1970-01-02' },
+          ]);
+          expect(db.prepare('SELECT * FROM xtea_table_bindings').all()).toEqual(old.bindings);
+        } finally {
+          if (db.isOpen) db.close();
+          rmSync(root, { recursive: true, force: true });
+        }
+      },
+    );
+
+const stableSimpleCase = 'CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 2 ELSE 3 END';
+const clearedReceiverCases = [
+  ['reported clock selector', 'DATE(COALESCE(' + stableSimpleCase + ',4))'],
+  ['constant selector', 'DATE(COALESCE(CASE 2 WHEN 2 THEN 2 ELSE 3 END,4))'],
+  ['VALUE alias', 'DATE(VALUE(' + stableSimpleCase + ',4))'],
+  ['arithmetic wrapper', 'DATE(COALESCE((' + stableSimpleCase + ')+1,4))'],
+  [
+    'NULLIF right is regenerated',
+    'DATE(COALESCE(NULLIF(2,CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 1 ELSE 3 END),4))',
+  ],
+  ['nested COALESCE array', 'DATE(COALESCE(COALESCE(2,' + stableSimpleCase + '),4))'],
+  [
+    'searched CASE wrapper',
+    'DATE(COALESCE(CASE WHEN TRUE THEN ' + stableSimpleCase + ' ELSE 4 END,5))',
+  ],
+  [
+    'character result',
+    "DATE(LENGTH(COALESCE(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 'bb' ELSE 'a' END,'x')))",
+  ],
+  [
+    'binary result',
+    "DATE(LENGTH(COALESCE(CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN X'ff00' ELSE X'ff' END,X'00')))",
+  ],
+] as const;
+const regeneratingCallerCases = [
+  ...[
+    ['IN', '(' + stableSimpleCase + ') IN (0,1)', 'IN/NOT IN left operand'],
+    ['NOT IN', '(' + stableSimpleCase + ') NOT IN (0,1)', 'IN/NOT IN left operand'],
+    ['singleton IN', '(' + stableSimpleCase + ') IN (0)', 'IN/NOT IN left operand'],
+    ['singleton NOT IN', '(' + stableSimpleCase + ') NOT IN (0)', 'IN/NOT IN left operand'],
+    ['BETWEEN', '(' + stableSimpleCase + ') BETWEEN 1 AND 3', 'BETWEEN/NOT BETWEEN left operand'],
+    [
+      'NOT BETWEEN',
+      '(' + stableSimpleCase + ') NOT BETWEEN 1 AND 3',
+      'BETWEEN/NOT BETWEEN left operand',
+    ],
+    ['COALESCE', 'COALESCE(' + stableSimpleCase + ',4)=2', 'COALESCE/VALUE receiver'],
+    [
+      'BETWEEN lower bound',
+      '2 BETWEEN (' + stableSimpleCase + ') AND 3',
+      'BETWEEN/NOT BETWEEN bound',
+    ],
+    [
+      'BETWEEN upper bound',
+      '2 BETWEEN 1 AND (' + stableSimpleCase + ')',
+      'BETWEEN/NOT BETWEEN bound',
+    ],
+    ['IN list', '2 IN (' + stableSimpleCase + ',3)', 'IN/NOT IN list operand'],
+  ].flatMap(([name, condition, caller]) =>
+    polarityVariants(condition!).map(
+      ([polarity, condition]) =>
+        [
+          'D16 RV08 ' + name + ' ' + polarity,
+          'DATE(CASE WHEN ' + condition + ' THEN 2 ELSE 3 END)',
+          caller!,
+        ] as const,
+    ),
+  ),
+  ...clearedReceiverCases.map(
+    ([name, expression]) => [name, expression, 'COALESCE/VALUE receiver'] as const,
+  ),
+  [
+    'reported BETWEEN',
+    'DATE(CASE WHEN (' + stableSimpleCase + ') BETWEEN 1 AND 3 THEN 2 ELSE 3 END)',
+    'BETWEEN/NOT BETWEEN left operand',
+  ],
+  [
+    'NOT BETWEEN',
+    'DATE(CASE WHEN (' + stableSimpleCase + ') NOT BETWEEN 1 AND 3 THEN 2 ELSE 3 END)',
+    'BETWEEN/NOT BETWEEN left operand',
+  ],
+  [
+    'BETWEEN arithmetic',
+    'DATE(CASE WHEN ((' + stableSimpleCase + ')+0) BETWEEN 1 AND 3 THEN 2 ELSE 3 END)',
+    'BETWEEN/NOT BETWEEN left operand',
+  ],
+  [
+    'BETWEEN retained-left does not shield NULLIF right',
+    'DATE(CASE WHEN NULLIF(2,CASE YEAR(CURRENT_DATE) WHEN YEAR(CURRENT_DATE) THEN 1 ELSE 3 END) BETWEEN 1 AND 3 THEN 2 ELSE 3 END)',
+    'BETWEEN/NOT BETWEEN left operand',
+  ],
+  [
+    'BETWEEN regenerates nested COALESCE later argument',
+    'DATE(CASE WHEN COALESCE(2,' + stableSimpleCase + ') BETWEEN 1 AND 3 THEN 2 ELSE 3 END)',
+    'BETWEEN/NOT BETWEEN left operand',
+  ],
+] as const;
+for (const source of ['authored', 'sql', 'native'] as const)
+  for (const operation of ['replace', 'add-copy'] as const)
+    test.each(regeneratingCallerCases)(
+      `1106c receiver regeneration ${source} ${operation} refuses %s`,
+      (_name, expression, caller) => {
+        const root = mkdtempSync(join(tmpdir(), 'xtea-default-cleared-receiver-'));
+        const path = join(root, 'data.sqlite3');
+        const f = fixture('DATE(2)', 'DATE', undefined, path);
+        let db = f.db;
+        let clocks = 0;
+        const clock = () =>
+          db.function('current_date', () => {
+            clocks++;
+            return '2028-02-29';
+          });
+        try {
+          f.apply();
+          const q =
+            '"' +
+            String(db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) +
+            '"';
+          db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+          const snapshot = () => ({
+            schema: db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+            bindings: db.prepare('SELECT * FROM xtea_table_bindings').all(),
+            rows: db.prepare('SELECT rowid,* FROM ' + q).all(),
+            metadata: structuredClone(f.document),
+          });
+          const old = snapshot();
+          const retained = structuredClone(f.document.tables[0]!.fields[1]!);
+          definitionSource(f, expression, 'DATE', source);
+          if (operation === 'add-copy') {
+            const table = f.document.tables[0]!;
+            table.fields.push({ ...table.fields[1]!, id: 'ADDED', name: 'Added' });
+            table.fields[1] = retained;
+            table.attributes.UpdateCounter = 'NEXT_COUNTER';
+          }
+          clock();
+          const rng = controlledRandom(db);
+          const pending = snapshot();
+          const reason = caller + ': simple CASE selector';
+          expect(
+            f
+              .inspect()
+              .flatMap((change) => change.errors)
+              .join(),
+          ).toContain(reason);
+          expect(
+            f
+              .inspect()
+              .flatMap((change) => change.errors)
+              .join(),
+          ).toContain('D16(a)');
+          expect(() => transaction(db, () => f.apply())).toThrow(reason);
+          expect(snapshot()).toEqual(pending);
+          expect(snapshot().bindings).toEqual(old.bindings);
+          expect(clocks).toBe(0);
+          expect(rng.functions).toEqual([]);
+          db.close();
+          db = openDatabase(path);
+          clock();
+          expect(snapshot()).toEqual(pending);
+          expect(
+            inspectMigration(db, f.document, () => '')
+              .flatMap((change) => change.errors)
+              .join(),
+          ).toContain(reason);
+          expect(snapshot()).toEqual(pending);
+          expect(clocks).toBe(0);
+          db.exec('INSERT INTO ' + q + "(ID) VALUES('new')");
+          expect(db.prepare('SELECT rowid,* FROM ' + q + " WHERE ID='old'").all()).toEqual(
+            old.rows,
+          );
+          expect(db.prepare('SELECT V FROM ' + q + ' ORDER BY ID').all()).toEqual([
+            { V: '1970-01-02' },
+            { V: '1970-01-02' },
+          ]);
+          expect(snapshot().schema).toEqual(old.schema);
+          expect(snapshot().bindings).toEqual(old.bindings);
+          expect(snapshot().metadata).toEqual(pending.metadata);
+          expect(clocks).toBe(0);
+        } finally {
+          if (db.isOpen) db.close();
+          rmSync(root, { recursive: true, force: true });
+        }
+      },
+    );
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each(["DATE(CASE WHEN SYSFUN.RANDOM()<0.5 THEN 2 ELSE CAST('bad' AS INTEGER) END)"])(
+    `1106c operand order ${source} folded bind failure precedes any draw: %s`,
+    (expression) => {
+      const f = fixture('NULL', 'DATE');
+      try {
+        f.apply();
+        const q =
+          '"' +
+          String(f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) +
+          '"';
+        f.db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+        definitionSource(f, expression, 'DATE', source);
+        const rng = controlledRandom(f.db);
+        const snapshot = () => ({
+          schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+          bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+          rows: f.db.prepare('SELECT rowid,* FROM ' + q).all(),
+          metadata: structuredClone(f.document),
+        });
+        const before = snapshot();
+        expect(
+          f
+            .inspect()
+            .flatMap((change) => change.errors)
+            .join(),
+        ).toContain('数値形式');
+        expect(() => transaction(f.db, () => f.apply())).toThrow('数値形式');
+        expect(rng.functions).toEqual([]);
+        expect(snapshot()).toEqual(before);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test(`RANDOM ${source} inspection samples do not freeze defaults; copy preserves old values and reopened INSERT draws again`, () => {
+    const root = mkdtempSync(join(tmpdir(), 'xtea-default-random-'));
+    const path = join(root, 'data.sqlite3');
+    const expression = 'DATE(SYSFUN.RANDOM()*1000+1)';
+    const f = fixture(expression, 'DATE', undefined, path);
+    let db = f.db;
+    const draws: string[] = [];
+    const track = () =>
+      db.function('xtea_sql_sysfun', { varargs: true, deterministic: false }, (name, ...args) => {
+        const value = sqlNativeSysfun(
+          String(name) as SqlNativeSysfun,
+          args.map((v) => (v === null ? null : String(v))),
+        );
+        if (name === 'RANDOM') draws.push(value!);
+        return value;
+      });
+    const day = (value: string) =>
+      new Date(Date.UTC(1970, 0, 1) + Math.trunc(Number(value) * 1000) * 86400000)
+        .toISOString()
+        .slice(0, 10);
+    try {
+      definitionSource(f, expression, 'DATE', source);
+      track();
+      expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+      f.apply();
+      // The existing Web dry-run validates default samples and staged copies;
+      // those samples must never replace the stored expression or old values.
+      expect(draws.length).toBeGreaterThan(0);
+      const q =
+        '"' + String(db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) + '"';
+      expect(
+        String(db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(q.slice(1, -1))!.sql),
+      ).toContain("xtea_sql_sysfun('RANDOM')");
+      draws.length = 0;
+      db.exec('INSERT INTO ' + q + "(ID) VALUES('old')");
+      expect(draws).toHaveLength(1);
+      const original = day(draws[0]!);
+      expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(original);
+      const table = f.document.tables[0]!;
+      table.fields.push({ ...table.fields[1]!, id: 'ADDED', name: 'Added' });
+      table.attributes.UpdateCounter = 'NEW_COUNTER';
+      expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+      expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(original);
+      draws.length = 0;
+      transaction(db, () => f.apply());
+      expect(draws.length).toBeGreaterThan(0);
+      const old = { V: original, ADDED: day(draws.at(-1)!) };
+      expect(db.prepare('SELECT V,ADDED FROM ' + q).get()).toEqual(old);
+      db.close();
+      db = openDatabase(path);
+      track();
+      db.function('current_date', () => '2030-03-01');
+      expect(inspectMigration(db, f.document, () => '').flatMap((change) => change.errors)).toEqual(
+        [],
+      );
+      draws.length = 0;
+      db.exec('INSERT INTO ' + q + "(ID) VALUES('new')");
+      expect(draws).toHaveLength(2);
+      expect(db.prepare('SELECT V,ADDED FROM ' + q + " WHERE ID='new'").get()).toEqual({
+        V: day(draws[0]!),
+        ADDED: day(draws[1]!),
+      });
+      expect(db.prepare('SELECT V,ADDED FROM ' + q + " WHERE ID='old'").get()).toEqual(old);
+      expect(
+        JSON.parse(
+          String(db.prepare('SELECT definition FROM xtea_table_bindings').get()!.definition),
+        ).fields[1].attributes.Default,
+      ).toBe(table.fields[1]!.attributes.Default);
+    } finally {
+      if (db.isOpen) db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each(['DOUBLE', 'TIME', 'TIMESTAMP', 'VARCHAR'])(
+    `RANDOM ${source} DATE result cannot bind to incompatible %s column`,
+    (type) => {
+      const expression = 'DATE(SYSFUN.RANDOM()*100+1)';
+      const f = fixture('NULL', type);
+      try {
+        f.apply();
+        const before = f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all();
+        definitionSource(f, expression, type, source);
+        const metadata = structuredClone(f.document);
+        expect(
+          f
+            .inspect()
+            .flatMap((change) => change.errors)
+            .join(),
+        ).toContain('storable');
+        expect(() => f.apply()).toThrow('storable');
+        expect(f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all()).toEqual(
+          before,
+        );
+        expect(f.document).toEqual(metadata);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test(`RANDOM ${source} literal parameter bind error precedes incompatible result column`, () => {
+    const f = fixture('NULL', 'DOUBLE');
+    try {
+      f.apply();
+      definitionSource(
+        f,
+        'DATE(CASE WHEN TRUE THEN SYSFUN.RANDOM() ELSE SYSFUN.RAND(2147483648) END)',
+        'DOUBLE',
+        source,
+      );
+      expect(
+        f
+          .inspect()
+          .flatMap((change) => change.errors)
+          .join(),
+      ).toContain('整数CAST');
+      expect(() => f.apply()).toThrow('整数CAST');
+    } finally {
+      f.db.close();
+    }
+  });
 
 for (const [expression, type, expected] of [
   ['(( /* safe comment */ +9.223372036854775807e18))', 'BIGINT', 9223372036854775807n],
@@ -825,6 +1711,116 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ["DATE({fn CONCAT('2028-','02-29')})", 'DATE', '2028-02-29'],
     ["DATE(LENGTH({fn CONCAT(SUBSTR('🙂',1,1),SUBSTR('🙂',2,1))}))", 'DATE', '1970-01-02'],
     ["DATE({fn CONCAT(CAST(NULL AS VARCHAR(10)),'x')})", 'DATE', null],
+    ["DATE(LENGTH(NULLIF(CAST(X'ff' AS CHAR(2) FOR BIT DATA),X'ff')))", 'DATE', null],
+    ["DATE(LENGTH(NULLIF(X'ff',CAST(X'ff' AS CHAR(3) FOR BIT DATA))))", 'DATE', null],
+    ["DATE(LENGTH(NULLIF(CAST(X'ff' AS CHAR(2) FOR BIT DATA),X'ff00')))", 'DATE', '1970-01-02'],
+    ["DATE(LENGTH(NULLIF(CAST(NULL AS CHAR(2) FOR BIT DATA),X'ff')))", 'DATE', null],
+    [
+      "DATE(LENGTH(NULLIF(CAST(X'ff' AS CHAR(2) FOR BIT DATA),CAST(NULL AS VARCHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-02',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(X'ff' AS CHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(NULL AS CHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(NULL AS CHAR(1) FOR BIT DATA),CAST(X'ff' AS CHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(X'ff' AS VARCHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE(LENGTH(COALESCE(CAST(NULL AS CHAR(1) FOR BIT DATA),CAST(NULL AS CHAR(3) FOR BIT DATA))))',
+      'DATE',
+      null,
+    ],
+    ["DATE(LENGTH(COALESCE(X'',X''))+1)", 'DATE', '1970-01-01'],
+    [
+      "DATE(LENGTH(COALESCE(CAST(NULL AS CHAR(3) FOR BIT DATA),CAST(X'ff' AS CHAR(200) FOR BIT DATA)||CAST(X'00' AS CHAR(100) FOR BIT DATA))))",
+      'DATE',
+      '1970-10-27',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA)||CAST(X'00' AS CHAR(1) FOR BIT DATA),CAST(X'ff' AS CHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(NULLIF(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(X'00' AS CHAR(3) FOR BIT DATA)),CAST(NULL AS CHAR(2) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-02',
+    ],
+    ["DATE(LENGTH(CAST(X'ff0081' AS CHAR(5) FOR BIT DATA)))", 'DATE', '1970-01-05'],
+    ["DATE(LENGTH(CAST(X'ff0081' AS VARCHAR(5) FOR BIT DATA)))", 'DATE', '1970-01-03'],
+    ["DATE(LENGTH(CAST(X'ff0081' AS CHAR(1) FOR BIT DATA)))", 'DATE', '1970-01-01'],
+    ["DATE(LENGTH(CAST(X'ff0081' AS VARCHAR(1) FOR BIT DATA)))", 'DATE', '1970-01-01'],
+    ["DATE(LENGTH(CAST(X'' AS CHAR(3) FOR BIT DATA)))", 'DATE', '1970-01-03'],
+    ['DATE(LENGTH(CAST(NULL AS CHAR(3) FOR BIT DATA)))', 'DATE', null],
+    ['DATE(LENGTH(CAST(NULL AS VARCHAR(3) FOR BIT DATA)))', 'DATE', null],
+    ["DATE(LENGTH(CAST(X'ff' AS VARCHAR(3) FOR BIT DATA)||X'81'))", 'DATE', '1970-01-02'],
+    [
+      "DATE(LENGTH(COALESCE(CAST(NULL AS VARCHAR(3) FOR BIT DATA),CAST(X'ff' AS VARCHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-01',
+    ],
+    ['DATE(SYSFUN.SIN(1)*10+11)', 'DATE', '1970-01-19'],
+    ['DATE({fn SIN(1)}*10+11)', 'DATE', '1970-01-19'],
+    ['DATE(SYSFUN.COS(1)*10+11)', 'DATE', '1970-01-16'],
+    ['DATE({fn COS(1)}*10+11)', 'DATE', '1970-01-16'],
+    ['DATE(SYSFUN.TAN(1)*10+1)', 'DATE', '1970-01-16'],
+    ['DATE({fn TAN(1)}*10+1)', 'DATE', '1970-01-16'],
+    ['DATE(SYSFUN.COT(1)*10+1)', 'DATE', '1970-01-07'],
+    ['DATE({fn COT(1)}*10+1)', 'DATE', '1970-01-07'],
+    ['DATE(SYSFUN.SIN(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.COS(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.TAN(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.COT(NULL))', 'DATE', null],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.COT(0) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.SIN(1/0) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.COS(1/0) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.TAN(1/0) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN SYSFUN.RANDOM()<1 THEN 2 ELSE 1/0 END)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.SINH(1)+1)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.COSH(1)+1)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.TANH(1)*2+1)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.SINH(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.COSH(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.TANH(NULL))', 'DATE', null],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.SINH(1000) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.COSH(1000) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.TANH(1/0) END)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.ASIN(1)+1)', 'DATE', '1970-01-02'],
+    ['DATE({fn ASIN(1)}+1)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.ACOS(-1))', 'DATE', '1970-01-03'],
+    ['DATE({fn ACOS(-1)})', 'DATE', '1970-01-03'],
+    ['DATE(SYSFUN.ATAN(1)+2)', 'DATE', '1970-01-02'],
+    ['DATE({fn ATAN(1)}+2)', 'DATE', '1970-01-02'],
+    ['DATE(SYSFUN.ATAN2(1,-1)+1)', 'DATE', '1970-01-03'],
+    ['DATE({fn ATAN2(1,-1)}+1)', 'DATE', '1970-01-03'],
+    ['DATE(SYSFUN.LOG10(100)+1)', 'DATE', '1970-01-03'],
+    ['DATE({fn LOG10(100)}+1)', 'DATE', '1970-01-03'],
+    ['DATE(SYSFUN.ASIN(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.ACOS(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.ATAN(NULL))', 'DATE', null],
+    ['DATE(SYSFUN.ATAN2(NULL,1))', 'DATE', null],
+    ['DATE(SYSFUN.ATAN2(1,NULL))', 'DATE', null],
+    ['DATE(SYSFUN.LOG10(NULL))', 'DATE', null],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ASIN(2) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ACOS(2) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ATAN(1/0) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ATAN2(1,1/0) END)', 'DATE', '1970-01-02'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.LOG10(-1) END)', 'DATE', '1970-01-02'],
     ['DATE(SYSFUN.LN(1)+2)', 'DATE', '1970-01-02'],
     ['DATE(SYSFUN.LOG(10)+1)', 'DATE', '1970-01-03'],
     ['DATE({fn LOG(10)}+1)', 'DATE', '1970-01-03'],
@@ -1375,6 +2371,153 @@ for (const imported of ['authored', 'sql', 'native'] as const)
       '1970-01-02',
       '1970-01-04',
     ],
+    [
+      'DATE(SYSFUN.ASIN(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 1 END)+2)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE({fn ASIN(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 1 END)}+2)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-03',
+    ],
+    [
+      'DATE(SYSFUN.ACOS(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE -1 END)+1)',
+      'DATE',
+      '1970-01-01',
+      '1970-01-04',
+    ],
+    [
+      'DATE({fn ACOS(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE -1 END)}+1)',
+      'DATE',
+      '1970-01-01',
+      '1970-01-04',
+    ],
+    ['DATE(SYSFUN.ATAN(YEAR(CURRENT_DATE)-2028)*2+1)', 'DATE', '1970-01-01', '1970-01-03'],
+    ['DATE({fn ATAN(YEAR(CURRENT_DATE)-2028)}*2+1)', 'DATE', '1970-01-01', '1970-01-03'],
+    ['DATE(SYSFUN.ATAN2(YEAR(CURRENT_DATE)-2029,-1)+5)', 'DATE', '1970-01-02', '1970-01-07'],
+    ['DATE({fn ATAN2(YEAR(CURRENT_DATE)-2029,-1)}+5)', 'DATE', '1970-01-02', '1970-01-07'],
+    [
+      'DATE(SYSFUN.LOG10(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 100 END)+1)',
+      'DATE',
+      '1970-01-01',
+      '1970-01-03',
+    ],
+    [
+      'DATE({fn LOG10(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 100 END)}+1)',
+      'DATE',
+      '1970-01-01',
+      '1970-01-03',
+    ],
+    ['DATE(SYSFUN.SINH(YEAR(CURRENT_DATE)-2028)+1)', 'DATE', '1970-01-01', '1970-01-04'],
+    ['DATE(SYSFUN.COSH(YEAR(CURRENT_DATE)-2028)+1)', 'DATE', '1970-01-02', '1970-01-04'],
+    ['DATE(SYSFUN.TANH(YEAR(CURRENT_DATE)-2028)*2+1)', 'DATE', '1970-01-01', '1970-01-02'],
+    [
+      "DATE(LENGTH(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'0081ff' END AS VARCHAR(5) FOR BIT DATA)))",
+      'DATE',
+      '1970-01-01',
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'0081ff' END AS CHAR(2) FOR BIT DATA)))",
+      'DATE',
+      '1970-01-02',
+      '1970-01-02',
+    ],
+    [
+      "DATE(LENGTH(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'0081ff' END AS VARCHAR(2) FOR BIT DATA)))",
+      'DATE',
+      '1970-01-01',
+      '1970-01-02',
+    ],
+    [
+      "DATE(LENGTH(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN NULL ELSE X'ff' END AS VARCHAR(3) FOR BIT DATA)))",
+      'DATE',
+      null,
+      '1970-01-01',
+    ],
+    [
+      "DATE(LENGTH(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN NULL ELSE X'ff' END AS CHAR(3) FOR BIT DATA)))",
+      'DATE',
+      null,
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH((CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'0081ff' END)||CAST(X'81' AS VARCHAR(3) FOR BIT DATA)))",
+      'DATE',
+      '1970-01-02',
+      '1970-01-04',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN NULL ELSE X'ff' END AS VARCHAR(3) FOR BIT DATA),X'0081'))) ",
+      'DATE',
+      '1970-01-02',
+      '1970-01-01',
+    ],
+    [
+      "DATE(LENGTH(NULLIF(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'00' END AS CHAR(2) FOR BIT DATA),X'ff')))",
+      'DATE',
+      null,
+      '1970-01-02',
+    ],
+    [
+      "DATE(LENGTH(NULLIF(X'ff',CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'00' END AS CHAR(3) FOR BIT DATA))))",
+      'DATE',
+      null,
+      '1970-01-01',
+    ],
+    [
+      "DATE(LENGTH(NULLIF(CAST(X'ff' AS CHAR(2) FOR BIT DATA),CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST(NULL AS VARCHAR(3) FOR BIT DATA) ELSE X'ff' END)))",
+      'DATE',
+      '1970-01-02',
+      null,
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE NULL END AS CHAR(1) FOR BIT DATA),CAST(X'0081' AS CHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-03',
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE NULL END AS CHAR(1) FOR BIT DATA),CAST(X'0081' AS VARCHAR(3) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-01',
+      '1970-01-02',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN NULL ELSE X'ff' END AS CHAR(1) FOR BIT DATA),CAST(NULL AS CHAR(3) FOR BIT DATA))))",
+      'DATE',
+      null,
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(NULLIF(COALESCE(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'00' END AS CHAR(1) FOR BIT DATA),CAST(NULL AS CHAR(3) FOR BIT DATA)),X'ff')))",
+      'DATE',
+      null,
+      '1970-01-03',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(NULLIF(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN X'ff' ELSE X'00' END AS CHAR(1) FOR BIT DATA),CAST(X'00' AS CHAR(3) FOR BIT DATA)),CAST(NULL AS CHAR(2) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-02',
+      null,
+    ],
+    ['DATE(SYSFUN.SIN(YEAR(CURRENT_DATE)-2028)*10+11)', 'DATE', '1970-01-11', '1970-01-20'],
+    ['DATE({fn SIN(YEAR(CURRENT_DATE)-2028)}*10+11)', 'DATE', '1970-01-11', '1970-01-20'],
+    ['DATE(SYSFUN.COS(YEAR(CURRENT_DATE)-2028)*10+11)', 'DATE', '1970-01-21', '1970-01-06'],
+    ['DATE({fn COS(YEAR(CURRENT_DATE)-2028)}*10+11)', 'DATE', '1970-01-21', '1970-01-06'],
+    ['DATE(SYSFUN.TAN(YEAR(CURRENT_DATE)-2028)*2+11)', 'DATE', '1970-01-11', '1970-01-06'],
+    ['DATE({fn TAN(YEAR(CURRENT_DATE)-2028)}*2+11)', 'DATE', '1970-01-11', '1970-01-06'],
+    ['DATE(SYSFUN.COT(YEAR(CURRENT_DATE)-2027)*2+20)', 'DATE', '1970-01-21', '1970-01-05'],
+    ['DATE({fn COT(YEAR(CURRENT_DATE)-2027)}*2+20)', 'DATE', '1970-01-21', '1970-01-05'],
+    [
+      'DATE(CASE WHEN SYSFUN.RANDOM()<1 THEN YEAR(CURRENT_DATE)-2026 ELSE 1/0 END)',
+      'DATE',
+      '1970-01-02',
+      '1970-01-04',
+    ],
     ['DATE(SYSFUN.EXP(YEAR(CURRENT_DATE)-2028))', 'DATE', '1970-01-01', '1970-01-07'],
     ['DATE({fn EXP(YEAR(CURRENT_DATE)-2028)})', 'DATE', '1970-01-01', '1970-01-07'],
     ['DATE(COALESCE(CAST(NULL AS DATE),CURRENT_DATE))', 'DATE', '2028-02-29', '2030-03-01'],
@@ -1638,6 +2781,52 @@ for (const imported of ['authored', 'sql', 'native'] as const)
       'DATE(COALESCE(CAST(NULL AS DECIMAL(31,1)),CAST(1000000000000000000000000000000 AS DECIMAL(31,0))))',
       'DECIMAL CAST',
     ],
+    ["DATE(LENGTH(CAST('x' AS CHAR(3) FOR BIT DATA)))", 'CASTの引数の型'],
+    ['DATE(LENGTH(CAST(1 AS VARCHAR(3) FOR BIT DATA)))', 'CASTの引数の型'],
+    ["DATE(LENGTH(CAST(X'ff' AS CHAR(3))))", 'CASTの引数の型'],
+    [
+      'DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(TRUE AS CHAR(3) FOR BIT DATA)) END)',
+      'CASTの引数の型',
+    ],
+    ["DATE(LENGTH(CAST(X'ff' AS CHAR(255) FOR BIT DATA)))", '精度'],
+    ["DATE(LENGTH(CAST(X'ff' AS VARCHAR(0) FOR BIT DATA)))", '精度'],
+    ["DATE(LENGTH(NULLIF(CAST(X'ff' AS CHAR(2) FOR BIT DATA),'ff')))", '結果の型'],
+    ["DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),'ff')))", '結果の型'],
+    [
+      "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(NULLIF(CAST(X'ff' AS CHAR(2) FOR BIT DATA),'ff')) END)",
+      '結果の型',
+    ],
+    ["DATE(CASE WHEN X'ff'=X'ff20' THEN 2 ELSE 3 END)", 'binary比較'],
+    [
+      "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(TRUE AS CHAR(3) FOR BIT DATA))))",
+      'CASTの引数の型',
+    ],
+    [
+      "DATE(LENGTH(COALESCE(CAST(X'ff' AS VARCHAR(3000) FOR BIT DATA)||CAST(X'ff' AS VARCHAR(2000) FOR BIT DATA),CAST(X'ff' AS CHAR(1) FOR BIT DATA))))",
+      'LONG VARCHAR FOR BIT DATA',
+    ],
+    ['DATE(SYSFUN.COT(0))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(SYSFUN.COT(5e-324))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.SIN(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.COS(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.TAN(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.COT(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE SYSFUN.RANDOM() WHEN 0 THEN 2 ELSE 3 END)', 'NON_DETERMINISTIC_ILLEGAL'],
+    ['DATE(SYSFUN.SINH(1000))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(SYSFUN.COSH(1000))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.SINH(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.COSH(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.TANH(1e400) END)', 'DOUBLE引数'],
+    ['DATE(SYSFUN.ASIN(2))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(SYSFUN.ACOS(-2))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(SYSFUN.LOG10(0))', 'SYSFUNのDOUBLE結果'],
+    ['DATE(SYSFUN.ATAN2(NULL,1/0))', 'ゼロ除算'],
+    ['DATE(SYSFUN.ATAN2(1/0,NULL))', 'ゼロ除算'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ATAN2(1,1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ASIN(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ACOS(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.ATAN(1e400) END)', 'DOUBLE引数'],
+    ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.LOG10(1e400) END)', 'DOUBLE引数'],
     ['DATE(SYSFUN.LOG(0))', 'SYSFUNのDOUBLE結果'],
     ['DATE(SYSFUN.LN(-1))', 'SYSFUNのDOUBLE結果'],
     ['DATE(SYSFUN.EXP(1000))', 'SYSFUNのDOUBLE結果'],
@@ -1752,8 +2941,8 @@ for (const imported of ['authored', 'sql', 'native'] as const)
         });
         const before = snapshot();
         const originalMetadata = structuredClone(f.document);
-        if (imported === 'sql' && reason === 'NON_DETERMINISTIC_ILLEGAL') {
-          // SQLTools rejects the illegal selector before producing a definition.
+        if (imported === 'sql' && ['NON_DETERMINISTIC_ILLEGAL', '精度'].includes(reason)) {
+          // SQLTools rejects illegal selector/width syntax before producing a definition.
           expect(() => definitionSource(f, expression, 'DATE', imported)).toThrow(reason);
           expect(f.document).toEqual(originalMetadata);
           expect(snapshot()).toEqual(before);
@@ -2257,6 +3446,21 @@ for (const source of ['authored', 'native'] as const)
     'DECIMAL(1,5,2)',
     "YEAR(DATE('2028-02-29'))",
     'SYSFUN.PI()',
+    'SYSFUN.ASIN(1)',
+    'SYSFUN.ACOS(1)',
+    'SYSFUN.ATAN(1)',
+    'SYSFUN.ATAN2(1,2)',
+    'SYSFUN.LOG10(1)',
+    'SYSFUN.SINH(1)',
+    'SYSFUN.COSH(1)',
+    'SYSFUN.TANH(1)',
+    'SYSFUN.SIN(1)',
+    'SYSFUN.COS(1)',
+    'SYSFUN.TAN(1)',
+    'SYSFUN.COT(1)',
+    'SYSFUN.RANDOM()',
+    "CAST(X'ff' AS CHAR(3) FOR BIT DATA)",
+    "CAST(X'ff' AS VARCHAR(3) FOR BIT DATA)",
     "XMLPARSE(DOCUMENT '<v/>' PRESERVE WHITESPACE)",
     'APP.MY_DATE()',
   ])(`1106b ${source} original root refusal retains original metadata: %s`, (expression) => {
@@ -2301,6 +3505,17 @@ for (const source of ['authored', 'sql', 'native'] as const)
     'COALESCE_BOOLEAN',
     'EXP_OVERFLOW',
     'LOG_DOMAIN',
+    'ASIN_DOMAIN',
+    'ACOS_DOMAIN',
+    'LOG10_DOMAIN',
+    'ATAN_ARGUMENT',
+    'ATAN2_ARGUMENT',
+    'SINH_OVERFLOW',
+    'COSH_OVERFLOW',
+    'TANH_ARGUMENT',
+    'COT_OVERFLOW',
+    'BINARY_COALESCE_ARGUMENT',
+    'BINARY_NULLIF_ARGUMENT',
   ] as const)(
     `1106b ${source} dynamic %s source NULL/lazy errors; reopened invalid INSERT preserves old data`,
     (operation) => {
@@ -2316,7 +3531,22 @@ for (const source of ['authored', 'sql', 'native'] as const)
         COALESCE_BOOLEAN:
           "DATE(CASE WHEN COALESCE(TRUE,CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 'false' ELSE 'bad' END AS BOOLEAN)) THEN 2 ELSE 3 END)",
         EXP_OVERFLOW: 'DATE(SYSFUN.EXP(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 1000 END)+1)',
+        BINARY_COALESCE_ARGUMENT:
+          "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(CASE WHEN 1/(YEAR(CURRENT_DATE)-2030)=0 THEN X'ff' ELSE X'00' END AS CHAR(3) FOR BIT DATA)))-1)",
+        BINARY_NULLIF_ARGUMENT:
+          "DATE(CASE WHEN NULLIF(CAST(NULL AS CHAR(3) FOR BIT DATA),CAST(CASE WHEN 1/(YEAR(CURRENT_DATE)-2030)=0 THEN X'ff' ELSE X'00' END AS CHAR(3) FOR BIT DATA)) IS NULL THEN 2 ELSE 3 END)",
+        COT_OVERFLOW: 'DATE(SYSFUN.COT(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 0 END)+2)',
         LOG_DOMAIN: 'DATE(SYSFUN.LN(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 0 END)+2)',
+        ASIN_DOMAIN: 'DATE(SYSFUN.ASIN(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 2 END)+2)',
+        ACOS_DOMAIN: 'DATE(SYSFUN.ACOS(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 2 END)+2)',
+        LOG10_DOMAIN: 'DATE(SYSFUN.LOG10(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 0 END)+2)',
+        ATAN_ARGUMENT: 'DATE(SYSFUN.ATAN(1/(YEAR(CURRENT_DATE)-2030))+2)',
+        ATAN2_ARGUMENT: 'DATE(SYSFUN.ATAN2(0,1/(YEAR(CURRENT_DATE)-2030))+2)',
+        SINH_OVERFLOW:
+          'DATE(SYSFUN.SINH(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 1000 END)+2)',
+        COSH_OVERFLOW:
+          'DATE(SYSFUN.COSH(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 1000 END)+1)',
+        TANH_ARGUMENT: 'DATE(SYSFUN.TANH(1/(YEAR(CURRENT_DATE)-2030))+2)',
       };
       const expression =
         reviewCases[operation] ??
@@ -2351,6 +3581,15 @@ for (const source of ['authored', 'sql', 'native'] as const)
         db = openDatabase(path);
         db.function('current_date', () => '2030-03-01');
         const before = db.prepare('SELECT * FROM ' + q).all();
+        const retained = operation.startsWith('BINARY_')
+          ? {
+              schema: db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+              bindings: db
+                .prepare('SELECT * FROM xtea_table_bindings ORDER BY document,table_id')
+                .all(),
+              metadata: structuredClone(f.document),
+            }
+          : undefined;
         expect(() => db.exec('INSERT INTO ' + q + "(ID) VALUES('invalid')")).toThrow(
           operation === 'SUBSTR'
             ? 'SUBSTRの位置'
@@ -2358,15 +3597,37 @@ for (const source of ['authored', 'sql', 'native'] as const)
               ? '文字の開始位置'
               : operation === 'LIKE'
                 ? 'ESCAPEシーケンス'
-                : operation === 'DIVIDE' || operation === 'COALESCE_ARGUMENT'
+                : operation === 'DIVIDE' ||
+                    operation === 'COALESCE_ARGUMENT' ||
+                    operation === 'ATAN_ARGUMENT' ||
+                    operation === 'ATAN2_ARGUMENT' ||
+                    operation === 'TANH_ARGUMENT' ||
+                    operation === 'BINARY_COALESCE_ARGUMENT' ||
+                    operation === 'BINARY_NULLIF_ARGUMENT'
                   ? 'ゼロ除算'
                   : operation === 'DECIMAL_OVERFLOW' || operation === 'COALESCE_SELECTED'
                     ? 'DECIMAL CAST'
-                    : operation === 'EXP_OVERFLOW' || operation === 'LOG_DOMAIN'
+                    : operation === 'EXP_OVERFLOW' ||
+                        operation === 'LOG_DOMAIN' ||
+                        operation === 'ASIN_DOMAIN' ||
+                        operation === 'ACOS_DOMAIN' ||
+                        operation === 'LOG10_DOMAIN' ||
+                        operation === 'SINH_OVERFLOW' ||
+                        operation === 'COSH_OVERFLOW' ||
+                        operation === 'COT_OVERFLOW'
                       ? 'SYSFUNのDOUBLE結果'
                       : 'BOOLEAN CAST',
         );
         expect(db.prepare('SELECT * FROM ' + q).all()).toEqual(before);
+        if (retained) {
+          expect(db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all()).toEqual(
+            retained.schema,
+          );
+          expect(
+            db.prepare('SELECT * FROM xtea_table_bindings ORDER BY document,table_id').all(),
+          ).toEqual(retained.bindings);
+          expect(f.document).toEqual(retained.metadata);
+        }
         expect(db.prepare('SELECT V FROM ' + q).get()!.V).toBe(
           operation === 'BOOLEAN' || operation === 'DIVIDE' || reviewCases[operation] !== undefined
             ? '1970-01-02'

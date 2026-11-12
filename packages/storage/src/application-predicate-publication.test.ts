@@ -1,4 +1,8 @@
 import { expect, test } from 'vitest';
+import {
+  regenerableQueryCases,
+  regenerationPayloads,
+} from '../../../tests/fixtures/sql-regeneration';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -134,6 +138,101 @@ const scopes: [string, (doc: ModelDocument, sql: string) => void][] = [
     },
   ],
 ];
+test.each([false, true])(
+  'D16 RV08 %s six predicate scopes preserve editable drafts, active definition, schema, data and backups after refusal',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      f.document.tables[0]!.fields.push(newField('NOT_STAGED', 'Must not be staged'));
+      const selector = '(CASE 2 WHEN 2 THEN 2 ELSE 3 END)';
+      let revision = 1;
+      for (const text of [
+        'NOT (' + selector + ' IN (0,1))',
+        'NOT NOT (' + selector + ' IN (0,1))',
+        'NOT ((' + selector + ' IN (0,1)) AND 1=1)',
+        'NOT ((' + selector + ' IN (0,1)) OR 1=0)',
+        selector + ' NOT BETWEEN 1 AND 3',
+        selector + ' NOT IN (0,1)',
+        'NOT (SYSFUN.RANDOM() IN (0,1))',
+      ]) {
+        for (const [, mutate] of scopes) mutate(f.document, text);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues, text).toHaveLength(scopes.length);
+        expect(issues.every((issue) => /D16\(a\).*位置/s.test(issue.message))).toBe(true);
+        const state = structuredClone(f.store.application(f.id));
+        const before = f.snapshot();
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.blockingIssues.filter((issue) => issue.code === 'sql-predicate')).toHaveLength(
+          scopes.length,
+        );
+        expect(plan.planToken).toBe('');
+        expect(plan.changes).toEqual([]);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          /D16\(a\).*位置/s,
+        );
+        expect(f.snapshot()).toEqual(before);
+        expect(f.store.application(f.id)).toEqual(state);
+        expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+        expect(f.store.application(f.id).activeRevision).toBe(1);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each(
+  [false, true].flatMap((native) =>
+    (['cleared', 'volatile', 'shielded', 'ordinary'] as const).map(
+      (kind) => [native, kind] as const,
+    ),
+  ),
+)(
+  'RV-O02-1111A-01 %s %s every query graph path is diagnosed before publication with full atomic preservation',
+  (native, kind) => {
+    const f = setup(native, false);
+    try {
+      for (const table of f.document.tables)
+        table.fields.push(
+          ...['K', 'ID'].map((id) => ({ ...newField(id, id), type: 'INTEGER', size: 10 })),
+        );
+      let revision = 1;
+      for (const [path, text] of regenerableQueryCases(
+        f.document.tables[0]!.id,
+        regenerationPayloads[kind],
+      )) {
+        for (const [, mutate] of scopes) mutate(f.document, text);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        const rejected = kind === 'cleared' || kind === 'volatile';
+        expect(issues, kind + ': ' + path).toHaveLength(rejected ? scopes.length : 0);
+        expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+        if (!rejected) continue;
+        expect(issues.every((issue) => /D16\(a\).*位置/s.test(issue.message))).toBe(true);
+        const before = f.snapshot();
+        const state = structuredClone(f.store.application(f.id));
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.changes).toEqual([]);
+        expect(plan.planToken).toBe('');
+        expect(plan.blockingIssues.filter((issue) => issue.code === 'sql-predicate')).toHaveLength(
+          scopes.length,
+        );
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          /D16\(a\).*位置/s,
+        );
+        expect(f.snapshot()).toEqual(before);
+        expect(f.store.application(f.id)).toEqual(state);
+        expect(f.store.application(f.id).activeRevision).toBe(1);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
 for (const native of [false, true])
   for (const empty of [false, true])
     test.each(scopes)(

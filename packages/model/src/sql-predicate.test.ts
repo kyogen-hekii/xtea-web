@@ -1,4 +1,8 @@
 import { expect, test } from 'vitest';
+import {
+  regenerableQueryCases,
+  regenerationPayloads,
+} from '../../../tests/fixtures/sql-regeneration';
 import { newField, newTable } from './application';
 import { parseCreateTable, parseSqlExpression, parseSqlPredicate, SqlParseError } from './sql-ddl';
 
@@ -11,6 +15,95 @@ table.fields = [
   { ...newField('VIRTUAL', 'virtual'), virtual: true },
 ];
 const scope = { table };
+for (const [payloadKind, payload] of Object.entries(regenerationPayloads))
+  test.each(regenerableQueryCases('BOUND', payload))(
+    'RV-O02-1111A-01 ' + payloadKind + ' query path %s preserves its model',
+    (_path, text) => {
+      const bound = newTable('BOUND', 'Bound');
+      bound.fields = ['K', 'ID'].map((id) => ({ ...newField(id, id), type: 'INTEGER', size: 10 }));
+      bound.keys = [{ type: 'PK', fields: ['K', 'ID'] }];
+      const before = structuredClone(bound);
+      for (const candidate of [
+        text,
+        'NOT (' + text + ')',
+        'NOT NOT (' + text + ')',
+        'NOT ((' + text + ') AND K>0)',
+        'NOT ((' + text + ') OR K<0)',
+      ]) {
+        if (payloadKind === 'cleared' || payloadKind === 'volatile')
+          expect(() => parseSqlPredicate(candidate, { table: bound }), candidate).toThrow(
+            /D16\(a\).*位置/s,
+          );
+        else expect(parseSqlPredicate(candidate, { table: bound }), candidate).not.toBeNull();
+        expect(bound).toEqual(before);
+      }
+    },
+  );
+test.each([
+  'ID IN (WITH d(N) AS (VALUES(1)) SELECT N FROM d)',
+  'EXISTS (SELECT 1 FROM LATERAL (VALUES(1)) d(N))',
+  'EXISTS (SELECT 1 FROM TABLE(APP.F()))',
+  'ID=(VALUES(1,2))',
+])(
+  'query shapes outside the validated AST remain rejected before regeneration or SQL dispatch: %s',
+  (text) => {
+    const before = structuredClone(table);
+    expect(() => parseSqlPredicate(text, scope)).toThrow(SqlParseError);
+    expect(table).toEqual(before);
+  },
+);
+const cacheSelector = 'CASE ID WHEN ID THEN 2 ELSE 3 END';
+test.each(
+  [
+    '(' + cacheSelector + ') IN (0,1)',
+    '(' + cacheSelector + ') NOT IN (0,1)',
+    '(' + cacheSelector + ') BETWEEN 1 AND 3',
+    '(' + cacheSelector + ') NOT BETWEEN 1 AND 3',
+    'COALESCE(' + cacheSelector + ',4)=2',
+    '(' + cacheSelector + ')=ALL(VALUES(2))',
+    '(' + cacheSelector + ')=ANY(VALUES(2))',
+    '(' + cacheSelector + ')=SOME(VALUES(2))',
+    '(' + cacheSelector + ') IN (SELECT ID FROM 記録 s)',
+    'SYSFUN.RANDOM() IN (0,1)',
+    'ID=SYSFUN.RAND(0)',
+    'ID<>(CASE 2 WHEN 2 THEN 3 ELSE 4 END)',
+    '(CASE 2 WHEN 2 THEN 2 ELSE 3 END) IN (ID)',
+    'ID=ALL(SELECT SYSFUN.RANDOM() FROM 記録 s)',
+    'ID=ANY(SELECT SYSFUN.RANDOM() FROM 記録 s)',
+    'ID=SOME(SELECT SYSFUN.RANDOM() FROM 記録 s)',
+  ].flatMap((text) => [
+    text,
+    'NOT (' + text + ')',
+    'NOT NOT (' + text + ')',
+    'NOT ((' + text + ') AND ID>0)',
+    'NOT ((' + text + ') OR ID<0)',
+  ]),
+)(
+  'D16 RV08 editor/publication parser refuses polarity-sensitive forms with source position: %s',
+  (text) => {
+    const before = structuredClone(table);
+    try {
+      parseSqlPredicate(text, scope);
+      throw new Error('D16 refusal was bypassed');
+    } catch (error) {
+      expect(error).toBeInstanceOf(SqlParseError);
+      const issue = error as SqlParseError;
+      expect(issue.category).toBe('unsupported');
+      expect(issue.message).toContain('D16(a)');
+      expect(issue.position.start).toBeGreaterThanOrEqual(0);
+      expect(issue.position.end).toBeLessThanOrEqual(text.length);
+      expect(issue.position.end).toBeGreaterThan(issue.position.start);
+    }
+    expect(table).toEqual(before);
+  },
+);
+test.each([
+  'ID IN (SELECT ID FROM 記録 WHERE NOT ((' + cacheSelector + ') IN (0,1)))',
+  'ID IN (SELECT CASE WHEN NOT ((' + cacheSelector + ') IN (0,1)) THEN ID ELSE ID END FROM 記録)',
+  'EXISTS (SELECT s.ID FROM 記録 s JOIN 記録 t ON NOT ((CASE s.ID WHEN s.ID THEN 2 ELSE 3 END) IN (0,1)))',
+])('D16 inspection also traverses subquery WHERE, projected CASE and JOIN ON: %s', (text) => {
+  expect(() => parseSqlPredicate(text, scope)).toThrow(/D16\(a\).*位置/s);
+});
 
 test('RV-S30-1106C-08/09/10 derived typing waits for binding; aliases and correlation respect query boundaries', () => {
   const other = {

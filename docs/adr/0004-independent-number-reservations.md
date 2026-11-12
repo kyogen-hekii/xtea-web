@@ -30,3 +30,15 @@ checkOnly内の明示getNextNumber/setNextNumberは仮状態へ適用し、業�
 - 日常利用にJava・Oracleは不要。Windowsのプロセス終了・再起動・3プロセス同時要求を試験した。Mac実機とOS/電源障害は未検証。
 
 実装は[numbering-journal.ts](../../packages/storage/src/numbering-journal.ts)、検証は[application-numbering.test.ts](../../packages/storage/src/application-numbering.test.ts)。
+
+## 2026-11-06: システム変数の自動確定にも共用
+
+`Session.java:2152–2174` / `XFTableOperator.java:671–680` のsetterも自動確定接続を使うため、`setSystemVariant` は同じ `.numbers` ファイル・identity・events連番・checkpoint・commit/rollback/SAVEPOINT/起動時再生・対のバックアップを共有する。第二のjournalや呼出元の先行commitは導入しない。既存の採番イベント形式は変更しない。システム変数イベントはtargetの `kind=system-variant` で区別し、制御行の変更前後・正規レコードキーを検査し、履歴・版トークンを同じ一意IDで再生する。イベント公開/独立commitの処理も共通。新形式を知らない旧実装の読取はfail-closedとなり、旧版への巻戻し移送は対応しない。
+
+setterの制約・監査書込をSAVEPOINT内で事前検査してから取消し、独立記録を確定して業務DBへ反映する。独立commit後の反映失敗は値を取り消す理由にならず、次の復旧で反映する。既存variant専用DBには新しい独立更新の履歴がまだないため、呼出元取引より前の起動時にjournalとの関連付けを作れる。一方、既存採番DBの関連付け不明は引き続き推測せず停止する。
+
+システム変数の新規イベントはtargetの `valueEncoding=sqlite-v1` を持ち、SQLiteの実際の格納型を保存する。TEXT/DECIMAL/日時は文字列、NULLはnull、INTEGERは符号付き64bit整数の十進文字列タグ、REALは有限doubleの往復可能な文字列タグ、BLOBは共有 `wire` / `applicationSqlValue` のcanonical Base64タグとする。空BLOBと空TEXTとNULLを区別する。INTEGERは `setReadBigInts(true)` で読み、Numberを経由させない。再生後も格納型/値が記録と一致することを確認する。履歴の値は従来の文字列/null・Base64表現のまま。旧scalarイベントは項目型を使って読み、新形式と同じ取引内で復旧できる。未知の符号化や壊れた型タグは拒否する。旧不正バイナリ記録の失われた型/値を推測して修復しない。
+
+生成列がある場合も変更前後・監査には全列を保持するが、再生INSERTには書込可能列だけを束縛する。生成列の名称は `PRAGMA table_xinfo` に基づくtargetの `generatedColumns` に記録し、再生時に実スキーマと照合する。更新ではTXVALUE/counterと生成列以外の変更を認めない。独立commit前のSAVEPOINT検査では実際の再生SQLと全列の結果照合まで行う。旧targetの生成列INSERTも、実スキーマから書込列を判定して復旧する。採番は従来どおり固定した制御列のUPDATEだけを行い、生成列を束縛しない。
+
+採番と異なり、原典のsetSystemVariantには検査用分岐がないので、Evaluator checkOnlyでも独立確定する。採番のpreview規約をsetterには広げない。検証: [application-system-variant-recovery.test.ts](../../packages/storage/src/application-system-variant-recovery.test.ts)。これは原典のデータ効果をSQLiteへ適応する設計であり、Java/Mac/電源断の実機比較ではない。

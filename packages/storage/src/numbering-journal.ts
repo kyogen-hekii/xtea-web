@@ -2,7 +2,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, linkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { modelTableSchema, unpadChar } from '@xtea/model';
+import { modelTableSchema, primaryKey, unpadChar, type ModelTable } from '@xtea/model';
+import { wire } from './application-record-values';
+import { applicationSqlValue } from './application-physical-values';
+import type { SQLInputValue } from 'node:sqlite';
+import { z } from 'zod';
 import { StorageError } from './errors';
 import { authorizeConnection } from './connection-authorization';
 import { notePersistentDataChange } from './connection-persistence';
@@ -22,7 +26,7 @@ const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 const checkpointTable = 'xtea_numbering_checkpoint';
 const identityTable = 'xtea_numbering_identity';
 const failure = (message: string): never => {
-  throw new StorageError('採番: ' + message, 409);
+  throw new StorageError('独立確定: ' + message, 409);
 };
 const location = (db: DatabaseSync) => {
   const path = db.location();
@@ -50,10 +54,12 @@ export const numberingChanges = (db: DatabaseSync) => appliedChanges.get(db) ?? 
 function trackNumberingChanges(db: DatabaseSync, operation: () => void) {
   const total = () => Number(db.prepare('SELECT total_changes() AS n').get()!.n);
   const before = total();
+  const appliedBefore = numberingChanges(db);
   try {
     operation();
   } finally {
-    appliedChanges.set(db, numberingChanges(db) + total() - before);
+    // Nested replay is already included in the outer total_changes delta.
+    appliedChanges.set(db, appliedBefore + total() - before);
   }
 }
 
@@ -118,19 +124,158 @@ function checkpoint(db: DatabaseSync, id: string) {
       0,
   );
 }
-function pending(db: DatabaseSync, log: DatabaseSync, id: string): NumberEvent[] {
+const recordTargetSchema = z
+  .object({
+    kind: z.literal('system-variant'),
+    physical: z.string().min(1),
+    document: z.string().min(1),
+    table: z.string().min(1),
+    key: z.string().min(1),
+    recordKey: z.string(),
+    valueEncoding: z.literal('sqlite-v1').optional(),
+    // Full snapshots include computed values for comparison/audit, not bindings.
+    generatedColumns: z
+      .array(z.string().min(1))
+      .nonempty()
+      .refine(
+        (fields) =>
+          new Set(fields).size === fields.length &&
+          !fields.some((field) => ['IDVARIANT', 'TXTYPE', 'TXVALUE', 'UPDCOUNTER'].includes(field)),
+      )
+      .optional(),
+  })
+  .strict();
+const storedValueSchema = z.union([
+  z.string(),
+  z.null(),
+  z
+    .object({
+      $sqlite: z.literal('integer'),
+      value: z
+        .string()
+        .regex(/^-?\d{1,19}$/)
+        .refine(
+          (value) =>
+            /^-?\d{1,19}$/.test(value) &&
+            String(BigInt(value)) === value &&
+            BigInt(value) >= -9223372036854775808n &&
+            BigInt(value) <= 9223372036854775807n,
+        ),
+    })
+    .strict(),
+  z
+    .object({
+      $sqlite: z.literal('real'),
+      value: z
+        .string()
+        .refine((value) => Number.isFinite(Number(value)) && String(Number(value)) === value),
+    })
+    .strict(),
+  z
+    .object({
+      $sqlite: z.literal('blob'),
+      value: z
+        .string()
+        .refine((value) => Buffer.from(value, 'base64').toString('base64') === value),
+    })
+    .strict(),
+]);
+const recordStateSchema = z.record(z.string(), storedValueSchema).nullable();
+export type IndependentRecordTarget = z.infer<typeof recordTargetSchema>;
+type RecordState = z.infer<typeof recordStateSchema>;
+type StoredValue = z.infer<typeof storedValueSchema>;
+const recordText = (value: StoredValue | undefined): string | null | undefined =>
+  value !== null && typeof value === 'object' ? value.value : value;
+const recordImage = (table: string, state: RecordState) =>
+  JSON.stringify({
+    table,
+    rows: state
+      ? [Object.fromEntries(Object.entries(state).map(([key, value]) => [key, recordText(value)]))]
+      : [],
+  });
+type RecordEvent = {
+  kind: 'system-variant';
+  sequence: number;
+  id: string;
+  occurredAt: string;
+  target: IndependentRecordTarget;
+  before: RecordState;
+  after: NonNullable<RecordState>;
+  operation: string;
+  historyBefore: string;
+  historyAfter: string;
+};
+type IndependentEvent = NumberEvent | RecordEvent;
+const isRecordEvent = (event: IndependentEvent): event is RecordEvent => 'kind' in event;
+function pending(db: DatabaseSync, log: DatabaseSync, id: string): IndependentEvent[] {
   const after = checkpoint(db, id);
   const last = Number(log.prepare('SELECT MAX(sequence) AS n FROM events').get()!.n ?? 0);
   if (after > last) failure('確定記録がDBの反映位置より古いため、処理を停止しました。');
   const result = log.prepare('SELECT * FROM events WHERE sequence>? ORDER BY sequence').all(after);
   return result.map((row, index) => {
     if (Number(row.sequence) !== after + index + 1) failure('確定記録の連番が欠けています。');
-    const event = parsedEvent(row);
+    const event = parsedIndependentEvent(row);
+    if (isRecordEvent(event)) {
+      recordDefinition(db, event.target);
+      return event;
+    }
     return { ...event, target: resolvedTarget(db, event.target).target };
   });
 }
-function parsedEvent(row: Record<string, unknown>) {
+export function parsedIndependentEvent(row: Record<string, unknown>) {
   try {
+    const rawTarget = JSON.parse(String(row.target));
+    if (rawTarget.kind === 'system-variant') {
+      const target = recordTargetSchema.parse(rawTarget);
+      const before = recordStateSchema.parse(JSON.parse(String(row.before_state)));
+      const after = recordStateSchema.parse(JSON.parse(String(row.after_state)));
+      const keys = z.array(z.string().nullable()).min(1).parse(JSON.parse(target.recordKey));
+      if (
+        JSON.stringify(keys) !== target.recordKey ||
+        typeof recordText(after?.IDVARIANT) !== 'string' ||
+        unpadChar(recordText(after?.IDVARIANT)!) !== unpadChar(target.key) ||
+        (before && !/^\d+$/.test(recordText(before.UPDCOUNTER) ?? ''))
+      )
+        failure('システム変数の確定記録のキー・カウンタが不正です。');
+      if (
+        !after ||
+        !['IDVARIANT', 'TXTYPE', 'TXVALUE', 'UPDCOUNTER'].every((key) =>
+          Object.hasOwn(after!, key),
+        ) ||
+        !/^\d+$/.test(recordText(after!.UPDCOUNTER) ?? '') ||
+        Number(recordText(after!.UPDCOUNTER)) > 2147483647 ||
+        (before &&
+          (Number(recordText(after!.UPDCOUNTER)) !== Number(recordText(before.UPDCOUNTER)) + 1 ||
+            !isDeepStrictEqual(Object.keys(before).sort(), Object.keys(after!).sort()) ||
+            Object.keys(before).some(
+              (key) =>
+                !['TXVALUE', 'UPDCOUNTER', ...(target.generatedColumns ?? [])].includes(key) &&
+                !isDeepStrictEqual(before[key], after![key]),
+            )))
+      )
+        failure('システム変数の確定記録が不正です。');
+      if (
+        !target.valueEncoding &&
+        [before, after].some(
+          (state) =>
+            state &&
+            Object.values(state).some((value) => value !== null && typeof value === 'object'),
+        )
+      )
+        failure('システム変数の値の符号化を確認してください。');
+      return {
+        kind: 'system-variant' as const,
+        sequence: z.number().int().positive().parse(row.sequence),
+        id: z.uuid().parse(row.id),
+        occurredAt: z.iso.datetime().parse(row.occurred_at),
+        target,
+        before,
+        after: after!,
+        operation: before ? 'system-variant-update' : 'system-variant-insert',
+        historyBefore: recordImage(target.table, before),
+        historyAfter: recordImage(target.table, after),
+      };
+    }
     return parseNumberEvent(row);
   } catch (error) {
     return failure(error instanceof Error ? error.message : '確定記録が不正です。');
@@ -177,7 +322,8 @@ function legacyKeyEvents(db: DatabaseSync, log: DatabaseSync, id: string) {
     )
     .all(migrated)
     .flatMap((row) => {
-      const event = parsedEvent(row);
+      const event = parsedIndependentEvent(row);
+      if (isRecordEvent(event)) return [];
       if (
         event.target.keyVersion !== undefined ||
         event.target.recordKey === JSON.stringify([event.target.key]) ||
@@ -281,6 +427,18 @@ function replayEvents(db: DatabaseSync, log: DatabaseSync, id: string) {
       ' (journal TEXT PRIMARY KEY, sequence INTEGER NOT NULL)',
   );
   for (const event of events) {
+    if (isRecordEvent(event)) {
+      if (!isDeepStrictEqual(readRecord(db, event.target), event.before))
+        failure('未反映のシステム変数と制御行が一致しません。確定記録を保持します。');
+      mirrorRecord(db, event);
+      recordMetadata(db, event);
+      db.prepare(
+        'INSERT INTO ' +
+          checkpointTable +
+          ' VALUES (?,?) ON CONFLICT(journal) DO UPDATE SET sequence=excluded.sequence',
+      ).run(id, event.sequence);
+      continue;
+    }
     const binding = db
       .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
       .get(event.target.document, event.target.table);
@@ -310,7 +468,7 @@ function replayEvents(db: DatabaseSync, log: DatabaseSync, id: string) {
 }
 
 /** Reapply durable reservations after rollback/startup, without committing the caller's work. */
-function activeNumbering(db: DatabaseSync): boolean {
+function activeNumbering(db: DatabaseSync, attribute = 'NumberingTable'): boolean {
   if (
     !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='xtea_application'").get()
   )
@@ -327,7 +485,7 @@ function activeNumbering(db: DatabaseSync): boolean {
     }
   ).documents.find((item) => item.id === active.document);
   if (!document) throw new StorageError('採番: 適用中の文書がありません。', 409);
-  return !!document.attributes.NumberingTable;
+  return !!document.attributes[attribute];
 }
 
 export function recoverNumbering(db: DatabaseSync, readOnly = false) {
@@ -342,6 +500,45 @@ export function recoverNumbering(db: DatabaseSync, readOnly = false) {
   }
   db.exec('BEGIN');
   try {
+    // Upgrade pre-autonomous variant-only applications in one locked snapshot,
+    // before a caller can own a transaction. Numbered applications retain their
+    // stricter existing lineage barrier. Never inspect active/identity separately.
+    const needsIdentity = () =>
+      activeNumbering(db, 'VariantsTable') &&
+      !activeNumbering(db) &&
+      !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(identityTable);
+    if (!readOnly && needsIdentity()) {
+      db.exec('COMMIT; BEGIN IMMEDIATE');
+      const before = numberingChanges(db);
+      if (needsIdentity()) {
+        const id = ensureNumberingJournal(db);
+        const opened = journal(numberingJournalPath(db), true);
+        try {
+          // A legacy variant-only database had no autonomous variant events.
+          // A nonempty, unassociated file could be a substituted lineage, not
+          // an invitation to adopt/replay it. A prior positive checkpoint is proof.
+          if (
+            Number(opened.log.prepare('SELECT COUNT(*) AS n FROM events').get()!.n) > 0 &&
+            checkpoint(db, id) === 0
+          )
+            failure('適用中の制御定義と記録の関連付けがありません。復元を確認してください。');
+        } finally {
+          opened.log.close();
+        }
+        db.exec(
+          'CREATE TABLE IF NOT EXISTS ' +
+            identityTable +
+            ' (id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL) STRICT',
+        );
+        db.prepare('INSERT INTO ' + identityTable + ' VALUES (1,?) ON CONFLICT(id) DO NOTHING').run(
+          id,
+        );
+      }
+      recoverNumberingSnapshot(db, false, true);
+      db.exec('COMMIT');
+      if (numberingChanges(db) !== before) notePersistentDataChange(db);
+      return;
+    }
     const needsReplay = recoverNumberingSnapshot(db, readOnly, false);
     db.exec('COMMIT');
     if (needsReplay) {
@@ -425,6 +622,291 @@ function recoverNumberingSnapshot(db: DatabaseSync, readOnly: boolean, allowRepl
   }
 }
 
+function generatedRecordColumns(
+  db: DatabaseSync,
+  target: Pick<IndependentRecordTarget, 'physical'>,
+): string[] {
+  return db
+    .prepare('PRAGMA table_xinfo(' + quote(target.physical) + ')')
+    .all()
+    .filter((column) => column.hidden === 2 || column.hidden === 3)
+    .map((column) => String(column.name))
+    .sort();
+}
+function recordDefinition(db: DatabaseSync, target: IndependentRecordTarget) {
+  const binding = db
+    .prepare('SELECT physical,definition FROM xtea_table_bindings WHERE document=? AND table_id=?')
+    .get(target.document, target.table);
+  if (binding?.physical !== target.physical) failure('確定記録とテーブルの対応が一致しません。');
+  const table = modelTableSchema.parse(JSON.parse(String(binding!.definition)));
+  if (
+    target.generatedColumns &&
+    !isDeepStrictEqual(target.generatedColumns, generatedRecordColumns(db, target))
+  )
+    failure('システム変数の生成列と確定記録が一致しません。');
+  if (
+    !primaryKey(table).length ||
+    !table.fields.some((field) => field.id === 'IDVARIANT' && !field.virtual)
+  )
+    failure('システム変数の確定記録と定義が一致しません。');
+  return table;
+}
+function encodeStoredValue(value: SQLInputValue): StoredValue {
+  if (typeof value === 'bigint') return { $sqlite: 'integer', value: value.toString() };
+  if (typeof value === 'number') return { $sqlite: 'real', value: String(value) };
+  if (ArrayBuffer.isView(value))
+    return {
+      $sqlite: 'blob',
+      value: wire(Buffer.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)))!,
+    };
+  if (value === null || typeof value === 'string') return value;
+  return failure('システム変数の格納値の型が不正です。');
+}
+function decodeStoredValue(
+  table: ModelTable,
+  fieldId: string,
+  value: StoredValue,
+  target: IndependentRecordTarget,
+): SQLInputValue {
+  if (value !== null && typeof value === 'object') {
+    if (value.$sqlite === 'integer') return BigInt(value.value);
+    if (value.$sqlite === 'real') return Number(value.value);
+    // Use the shared canonical binary adapter, without adding constraints to a
+    // successfully stored extra column/default. SQLite storage type is explicit.
+    return applicationSqlValue(
+      { ...table.fields[0]!, id: fieldId, type: 'BLOB', size: 0, scale: 0, nullable: true },
+      value.value,
+    );
+  }
+  if (target.valueEncoding || value === null) return value;
+  // Existing untagged scalar journals remain readable using their field types.
+  const field = table.fields.find((field) => field.id === fieldId && !field.virtual);
+  return field
+    ? applicationSqlValue(field, value)
+    : fieldId === 'UPDCOUNTER'
+      ? BigInt(value)
+      : value;
+}
+function readRecord(db: DatabaseSync, target: IndependentRecordTarget): RecordState {
+  const table = recordDefinition(db, target);
+  const char = table.fields.find((field) => field.id === 'IDVARIANT')!.type === 'CHAR';
+  const predicate = char ? 'rtrim(IDVARIANT, char(32))=rtrim(?, char(32))' : 'IDVARIANT=?';
+  const statement = db.prepare('SELECT * FROM ' + quote(target.physical) + ' WHERE ' + predicate);
+  statement.setReadBigInts(true);
+  const rows = statement.all(target.key);
+  if (rows.length > 1) failure('システム変数のIDが重複しています。');
+  return rows[0]
+    ? Object.fromEntries(
+        Object.entries(rows[0]).map(([key, value]) => [
+          key,
+          target.valueEncoding ? encodeStoredValue(value) : wire(value),
+        ]),
+      )
+    : null;
+}
+function recordKey(
+  db: DatabaseSync,
+  target: IndependentRecordTarget,
+  state: NonNullable<RecordState>,
+) {
+  const table = recordDefinition(db, target);
+  return JSON.stringify(
+    primaryKey(table).map((key) => {
+      const value = recordText(state[key]);
+      return value == null
+        ? null
+        : table.fields.find((field) => field.id === key)?.type === 'CHAR'
+          ? unpadChar(value)
+          : value;
+    }),
+  );
+}
+function mirrorRecord(db: DatabaseSync, event: RecordEvent) {
+  const { target, after } = event;
+  if (recordKey(db, target, after) !== target.recordKey)
+    failure('システム変数のレコードキーが不正です。');
+  const table = recordDefinition(db, target);
+  if (event.before) {
+    const char = table.fields.find((field) => field.id === 'IDVARIANT')!.type === 'CHAR';
+    const predicate = char ? 'rtrim(IDVARIANT, char(32))=rtrim(?, char(32))' : 'IDVARIANT=?';
+    // Original setter changes only these two columns. Do not rewrite unrelated
+    // fields (in particular binary data in an extended control definition).
+    const result = db
+      .prepare(
+        'UPDATE ' +
+          quote(target.physical) +
+          ' SET TXVALUE=?,UPDCOUNTER=?' +
+          ' WHERE ' +
+          predicate +
+          ' AND UPDCOUNTER=?',
+      )
+      .run(
+        decodeStoredValue(table, 'TXVALUE', after.TXVALUE!, target),
+        decodeStoredValue(table, 'UPDCOUNTER', after.UPDCOUNTER!, target),
+        target.key,
+        recordText(event.before.UPDCOUNTER)!,
+      );
+    if (result.changes !== 1) failure('システム変数の更新が競合しました。');
+  } else {
+    // SQLite computes VIRTUAL and STORED columns on INSERT. Preserve their
+    // snapshot values, but never try to bind them (including old pending events).
+    const generated = generatedRecordColumns(db, target);
+    const fields = Object.keys(after).filter((field) => !generated.includes(field));
+    const values = fields.map((field) => decodeStoredValue(table, field, after[field]!, target));
+    db.prepare(
+      'INSERT INTO ' +
+        quote(target.physical) +
+        ' (' +
+        fields.map(quote).join(',') +
+        ') VALUES (' +
+        fields.map(() => '?').join(',') +
+        ')',
+    ).run(...values);
+  }
+  if (target.valueEncoding && !isDeepStrictEqual(readRecord(db, target), after))
+    failure('システム変数の格納型・値が確定記録と一致しません。');
+}
+function recordMetadata(db: DatabaseSync, event: RecordEvent) {
+  const { target } = event;
+  db.prepare(
+    'INSERT INTO xtea_app_versions VALUES (?,?,?,?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+  ).run(target.document, target.table, target.recordKey, event.id);
+  db.prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)').run(
+    event.id,
+    target.document,
+    'session',
+    event.operation,
+    event.occurredAt,
+    event.historyBefore,
+    event.historyAfter,
+  );
+}
+
+/** Share the numbering journal's lineage, lock order, checkpoint and recovery.
+ * Prepare under a savepoint first: failed constraints/audit writes never publish a durable event. */
+export function reserveIndependentRecord(
+  db: DatabaseSync,
+  input: Omit<IndependentRecordTarget, 'recordKey' | 'valueEncoding' | 'generatedColumns'>,
+  change: () => void,
+): null {
+  authorizeConnection(db);
+  if (!db.isTransaction) failure('システム変数更新にはトランザクションが必要です。');
+  trackNumberingChanges(db, () => {
+    recoverNumbering(db);
+    const generated = generatedRecordColumns(db, input);
+    const target = {
+      ...input,
+      recordKey: '',
+      valueEncoding: 'sqlite-v1' as const,
+      ...(generated.length ? { generatedColumns: generated } : {}),
+    };
+    const { log, id } = journal(numberingJournalPath(db), false);
+    try {
+      const committed = new DatabaseSync(location(db), { readOnly: true, timeout: 5000 });
+      let expected: RecordState;
+      try {
+        expected = readRecord(committed, target);
+        for (const event of pending(committed, log, id))
+          if (
+            isRecordEvent(event) &&
+            event.target.physical === target.physical &&
+            (recordDefinition(db, target).fields.find((field) => field.id === 'IDVARIANT')!.type ===
+            'CHAR'
+              ? unpadChar(event.target.key) === unpadChar(target.key)
+              : event.target.key === target.key)
+          ) {
+            const typed = (state: RecordState): RecordState =>
+              state &&
+              Object.fromEntries(
+                Object.entries(state).map(([field, value]) => [
+                  field,
+                  encodeStoredValue(
+                    decodeStoredValue(recordDefinition(db, target), field, value, event.target),
+                  ),
+                ]),
+              );
+            if (!isDeepStrictEqual(expected, typed(event.before)))
+              failure('確定記録の連続性を確認してください。');
+            expected = typed(event.after);
+          }
+      } finally {
+        committed.close();
+      }
+      const before = readRecord(db, target);
+      if (!isDeepStrictEqual(before, expected))
+        failure('システム変数制御行の変更を先に確定してください。更新が競合しました。');
+      db.exec('SAVEPOINT xtea_independent_record');
+      let event: RecordEvent;
+      try {
+        change();
+        const after = readRecord(db, target);
+        if (!after) failure('システム変数への反映に失敗しました。');
+        target.recordKey = recordKey(db, target, after!);
+        event = {
+          kind: 'system-variant',
+          sequence: 0,
+          id: randomUUID(),
+          occurredAt: new Date().toISOString(),
+          target,
+          before,
+          after: after!,
+          operation: before ? 'system-variant-update' : 'system-variant-insert',
+          historyBefore: recordImage(target.table, before),
+          historyAfter: recordImage(target.table, after),
+        };
+        // Exercise the actual replay SQL, not just value decoding, before the
+        // journal can commit. Recompute generated columns and verify the complete
+        // resulting snapshot while any mismatch is still safely undoable.
+        db.exec('ROLLBACK TO xtea_independent_record');
+        mirrorRecord(db, event);
+        recordMetadata(db, event);
+      } finally {
+        db.exec('ROLLBACK TO xtea_independent_record; RELEASE xtea_independent_record');
+      }
+      publishIndependentEvent(db, log, id, target, before, event.after, event.id, event.occurredAt);
+    } finally {
+      log.close();
+    }
+  });
+  return null;
+}
+
+/** One durable publication/replay boundary for numbering and autonomous controls. */
+function publishIndependentEvent(
+  db: DatabaseSync,
+  log: DatabaseSync,
+  journalId: string,
+  target: NumberTarget | IndependentRecordTarget,
+  before: NumberState | RecordState,
+  after: NumberState | NonNullable<RecordState>,
+  eventId: string = randomUUID(),
+  occurredAt = new Date().toISOString(),
+) {
+  // Validate the exact durable envelope before publishing it, including custom
+  // INSERT defaults. An invalid event must never poison recovery.
+  const encoded = {
+    sequence: 1,
+    id: eventId,
+    target: JSON.stringify(target),
+    before_state: JSON.stringify(before),
+    after_state: JSON.stringify(after),
+    occurred_at: occurredAt,
+  };
+  parsedIndependentEvent(encoded);
+  log.exec('BEGIN IMMEDIATE');
+  log
+    .prepare(
+      'INSERT INTO events(id,target,before_state,after_state,occurred_at) VALUES (?,?,?,?,?)',
+    )
+    .run(eventId, encoded.target, encoded.before_state, encoded.after_state, occurredAt);
+  authorizeConnection(db);
+  log.exec('COMMIT');
+  // Durable even if mirroring or the caller later fails. Never move this signal
+  // to a successful main-DB commit: recovery and backup rely on the journal.
+  notePersistentDataChange(db);
+  replay(db, log, journalId);
+}
+
 type Preview = Map<string, NumberState>;
 const previews = new WeakMap<DatabaseSync, Preview[]>();
 export function beginNumberingPreview(db: DatabaseSync) {
@@ -470,7 +952,11 @@ export function reserveNumber<T>(
     try {
       expected = read(committed, target);
       for (const event of pending(committed, log, opened.id))
-        if (event.target.physical === target.physical && event.target.key === target.key) {
+        if (
+          !isRecordEvent(event) &&
+          event.target.physical === target.physical &&
+          event.target.key === target.key
+        ) {
           if (!same(expected, event.before)) failure('確定記録の連続性を確認してください。');
           expected = event.after;
         }
@@ -480,25 +966,8 @@ export function reserveNumber<T>(
     const before = read(db, target);
     if (!same(before, expected)) failure('採番制御行の変更を先に確定してください。');
     const next = change({ ...before });
-    const eventId = randomUUID();
-    log.exec('BEGIN IMMEDIATE');
-    log
-      .prepare(
-        'INSERT INTO events(id,target,before_state,after_state,occurred_at) VALUES (?,?,?,?,?)',
-      )
-      .run(
-        eventId,
-        JSON.stringify(target),
-        JSON.stringify(before),
-        JSON.stringify(next.state),
-        new Date().toISOString(),
-      );
-    authorizeConnection(db);
-    log.exec('COMMIT');
-    // This reservation is durable even if mirroring or the caller later fails.
-    // Preview-only mirrors above never pass this checkpoint.
-    notePersistentDataChange(db);
-    replay(db, log, opened.id);
+    // Preview-only mirrors above never pass the independent commit boundary.
+    publishIndependentEvent(db, log, opened.id, target, before, next.state);
     if (own) {
       authorizeConnection(db);
       db.exec('COMMIT');
