@@ -18,17 +18,18 @@ import {
   runtimeDeniedFieldBindings,
   assertRuntimeReadFields,
 } from './application-reference-table';
-import { comparableSqlValue } from './application-physical-values';
+import { comparableSqlValue, nativeFieldWriteValue } from './application-physical-values';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import {
   boundValue,
   normalizeFieldValue,
+  normalizeNativeFieldValue,
   guardDelete,
   preflightDeleteGraph,
   keyCondition,
-  normalized,
-  validateReferences,
-  validateUniqueKeys,
+  normalizedNativeFields as normalized,
+  validateNativeReferences as validateReferences,
+  validateNativeUniqueKeys as validateUniqueKeys,
   wire,
 } from './application-record-values';
 import { runtimeSession, type RuntimeSession } from './application-session';
@@ -313,7 +314,7 @@ export class TableEvaluators {
       if (!field || (alias !== table.id && !ref?.displayFields.includes(fieldId)))
         throw new Error('Evaluator項目がありません: ' + alias + '.' + fieldId);
       try {
-        const normalized = normalizeFieldValue(field, value);
+        const normalized = normalizeNativeFieldValue(field, value);
         const choices = fieldChoices(this.db, this.document, field);
         const selected =
           normalized !== null && field.type === 'CHAR' ? unpadChar(normalized) : normalized;
@@ -563,31 +564,48 @@ export class TableEvaluators {
         throw new StorageError('明細内連番が上限に達しています。', 422, detail);
       generated[detail] = String(next);
     }
-    values = { ...values, ...generated };
     if (kind !== 'delete') {
+      values = { ...values, ...generated };
       values = { ...values, ...normalized(table, values) };
       validateFieldChoices(this.db, this.document, table, values);
       validateReferences(this.db, this.document, table, values);
       validateUniqueKeys(this.db, this.document, table, values, before);
     }
-    const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-    const hasCounter =
-      counter.toUpperCase() !== '*NONE' &&
-      this.db
-        .prepare('PRAGMA table_info(' + this.from(table) + ')')
-        .all()
-        .some((field) => field.name === counter);
-    const fields = Object.fromEntries(
-      table.fields
-        .filter((field) => !field.virtual)
-        .map((field) => [field.id, values[field.id] ?? null]),
-    );
-    if (hasCounter) {
-      const value =
-        kind === 'insert' ? 0 : before![counter] == null ? NaN : Number(before![counter]) + 1;
-      if (!Number.isSafeInteger(value) || value > 2147483647)
-        throw new Error('更新カウンターが上限に達しています。');
-      fields[counter] = String(value);
+    const fields: RecordValues = {};
+    // DELETE consumes only its guarded PK/current-row snapshot, not an
+    // INSERT/UPDATE payload or next counter. Never validate unused native values.
+    if (kind !== 'delete') {
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+      const hasCounter =
+        counter.toUpperCase() !== '*NONE' &&
+        this.db
+          .prepare('PRAGMA table_info(' + this.from(table) + ')')
+          .all()
+          .some((field) => field.name === counter);
+      Object.assign(
+        fields,
+        Object.fromEntries(
+          table.fields
+            .filter((field) => !field.virtual)
+            // SQL command payload only. Keep values/guest fields unchanged for
+            // nullable checks and AC/AU; DECIMAL parameters still need their scale.
+            .map((field) => [
+              field.id,
+              normalizeFieldValue(
+                field,
+                nativeFieldWriteValue(field, values[field.id] ?? null),
+                primaryKey(table).includes(field.id),
+              ),
+            ]),
+        ),
+      );
+      if (hasCounter) {
+        const value =
+          kind === 'insert' ? 0 : before![counter] == null ? NaN : Number(before![counter]) + 1;
+        if (!Number.isSafeInteger(value) || value > 2147483647)
+          throw new Error('更新カウンターが上限に達しています。');
+        fields[counter] = String(value);
+      }
     }
     const count = executeTableOperator(
       this.db,
@@ -604,7 +622,7 @@ export class TableEvaluators {
                 prefix: index ? 'AND' : '',
                 postfix: '',
               })),
-        values: kind === 'delete' ? {} : fields,
+        values: fields,
         order: '',
         fields: '',
         distinct: false,

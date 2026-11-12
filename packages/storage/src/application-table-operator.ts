@@ -7,6 +7,7 @@ import {
   type OperatorRemoteRead,
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
+import { nativeFieldWriteValue } from './application-physical-values';
 import { compileOperatorWrite } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
@@ -355,6 +356,8 @@ export function executeTableOperator(
       let value = raw === null ? null : String(raw);
       if (!options.literalValues && value && /^'(?:[^']|'')*'$/.test(value))
         value = value.slice(1, -1).replaceAll("''", "'");
+      else if (!options.literalValues && table.fields.some((field) => field.id === column.id))
+        value = nativeFieldWriteValue(column, value);
       if (['DATE', 'TIME', 'TIMESTAMP'].includes(column.type) && value?.trim() === '') value = null;
       if (!options.literalValues && value === 'CURRENT_TIMESTAMP' && column.type === 'TIMESTAMP')
         value = new Date().toISOString().replace('T', ' ').replace('Z', '');

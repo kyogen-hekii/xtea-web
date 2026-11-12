@@ -1447,6 +1447,34 @@ export class RuleExecution {
     }`).dispose();
   }
 
+  /** XF110 RowNumber compares the detail column's native internal text, not
+   * the DB/persistence snapshot: read NULL is 0/0.0, setter NULL is empty, and
+   * Double -0.0 keeps its sign. Read only live detail scopes; never rehydrate
+   * or overwrite raw values/origins. The caller guards precision first.
+   * SubList:5685–5695,6561–6596,6635–6641; XFUtility:1005–1051. */
+  batchGroupingTexts(scopes: RecordValues[], sources: string[]): Record<string, string>[] {
+    if (!this.vm || !scopes.length) return scopes.map(() => ({}));
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this
+      .serialize(`JSON.stringify(${JSON.stringify(scopes.map((scope) => this.id(scope)))}.map(id =>
+      Object.fromEntries(${JSON.stringify(sources)}.flatMap(source => {
+        const cell=__scopes[id]?.[source.replace('.','_')];
+        if(cell?.kind!=='detail110' || !cell.detailNumeric()) return [];
+        const value=cell.detailValue(cell.raw);
+        const text=typeof value==='number'
+          ? ['INTEGER','SMALLINT','BIGINT'].includes(cell.definition.type)
+            ? BigInt(cell.raw).toString() : __javaNumeric.numberText(value)
+          : String(value);
+        return [[source,text]];
+      }))
+    ))`);
+    try {
+      return JSON.parse(this.vm.getString(result)) as Record<string, string>[];
+    } finally {
+      result.dispose();
+    }
+  }
+
   /** XF290 component internal strings for SQL keys/PDF/DataSourceImage/Barcode.
    * Never replace raw scope values: retain original ZIPNO/DIAL text, and avoid
    * Long getter boxes losing precision. XF290:892–954,1646,1834; XFTextField:5054–5112.

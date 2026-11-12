@@ -406,9 +406,14 @@ test('Evaluator reads reference aliases in order and rejects missing references,
     expect(rows()[0]).toMatchObject({ ID: ' A      ', LABEL: '参照した名称' });
     expect(
       run(`const parent=instance.createTableEvaluator('Owners'); parent.addKeyValue('ID',' A'); parent.next();
-      const count=parent.delete(true); session.setAttribute('Result',JSON.stringify({count,error:parent.getFieldOf('Owners_ID').getError()}));
+      const count=parent.delete(true); const actual=parent.delete(); session.setAttribute('Result',JSON.stringify({count,actual,error:parent.getFieldOf('Owners_ID').getError()}));
     `),
-    ).toEqual({ count: 0, error: '任意のテーブルから参照されているため削除できません。' });
+    ).toEqual({
+      count: 0,
+      actual: 0,
+      error: '任意のテーブルから参照されているため削除できません。',
+    });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ' + parent).get()!.n).toBe(1);
     expect(
       run(`ev.setValueOf('Linked_ID','missing'); ev.setValueOf('Linked_QUANTITY',1); ev.setValueOf('Linked_LABEL','入力');
       const count=ev.insert(true); session.setAttribute('Result',JSON.stringify({count,error:ev.getFieldOf('Linked_ID').getError()}));

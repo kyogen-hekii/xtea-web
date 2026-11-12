@@ -17,7 +17,11 @@ import { FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { referenceTable, runtimeReadProjection } from './application-reference-table';
 import { StorageError } from './errors';
-import { applicationSqlValue, comparableSqlValue } from './application-physical-values';
+import {
+  applicationSqlValue,
+  comparableSqlValue,
+  nativeFieldWriteValue,
+} from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
 import {
   compileReferencePredicate,
@@ -37,6 +41,40 @@ export function wire(value: SQLOutputValue | undefined, trim = false): string | 
       : trim
         ? unpadChar(String(value))
         : String(value);
+}
+
+/** Native field validation must retain the internal empty sentinel for events,
+ * choices and nullable checks. Probe SQL type/width with zero, but never return
+ * that transfer value to a component/prepared record. Generic inputs stay strict. */
+export function normalizeNativeFieldValue(
+  field: ModelField,
+  input: string | null,
+  isKey = false,
+): string | null {
+  const transfer = nativeFieldWriteValue(field, input);
+  if (transfer !== input) {
+    validateFieldInput(field, input, isKey);
+    normalizeFieldValue(field, transfer, isKey);
+    return input;
+  }
+  return normalizeFieldValue(field, input, isKey);
+}
+
+export function normalizedNativeFields(
+  table: ModelTable,
+  values: RecordValues,
+  skip: string[] = [],
+): RecordValues {
+  const result: RecordValues = {};
+  for (const key of Object.keys(values))
+    if (!table.fields.some((field) => field.id === key)) fail('定義にない項目です: ' + key);
+  for (const field of table.fields.filter((field) => !field.virtual && !skip.includes(field.id)))
+    result[field.id] = normalizeNativeFieldValue(
+      field,
+      values[field.id] ?? null,
+      primaryKey(table).includes(field.id),
+    );
+  return result;
 }
 
 export function normalized(
@@ -129,6 +167,7 @@ export function validateUniqueKeys(
   values: RecordValues,
   before?: RecordValues | null,
   skip: string[] = [],
+  bind: typeof boundValue = boundValue,
 ) {
   const from = quote(physicalTable(db, document.id, table.id));
   for (const key of table.keys.filter((key) => ['PK', 'SK'].includes(key.type))) {
@@ -148,10 +187,7 @@ export function validateUniqueKeys(
           where +
           (exclude ? ' AND NOT (' + exclude.sql + ')' : ''),
       )
-      .get(
-        ...key.fields.map((id) => boundValue(table, id, values[id]!)),
-        ...(exclude?.params ?? []),
-      );
+      .get(...key.fields.map((id) => bind(table, id, values[id]!)), ...(exclude?.params ?? []));
     if (duplicate) throw new StorageError('キーが重複しています。', 422, key.fields[0]);
   }
 }
@@ -167,6 +203,32 @@ export function boundValue(
     field,
     value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value,
   );
+}
+
+/** Native SQL parameter transfer, never a value for domain/component state. */
+export function boundNativeValue(
+  table: ModelTable,
+  fieldId: string,
+  value: string | null,
+): SQLInputValue {
+  const field = table.fields.find((field) => field.id === fieldId);
+  if (!field || field.virtual) fail('物理項目がありません: ' + fieldId);
+  const transfer = nativeFieldWriteValue(field, value);
+  return boundValue(
+    table,
+    fieldId,
+    transfer === value ? value : normalizeFieldValue(field, transfer),
+  );
+}
+
+export function validateNativeUniqueKeys(...args: Parameters<typeof validateUniqueKeys>) {
+  args[6] = boundNativeValue;
+  return validateUniqueKeys(...args);
+}
+
+export function validateNativeReferences(...args: Parameters<typeof validateReferences>) {
+  args[6] = boundNativeValue;
+  return validateReferences(...args);
 }
 
 export function keyCondition(table: ModelTable, key: RecordValues) {
@@ -199,6 +261,7 @@ export function validateReferences(
   projectedRows: RecordValues[] = [],
   /** A subset to check; retain the full table metadata for aliased source resolution. */
   references: ModelReference[] = table.references,
+  bind: typeof boundValue = boundValue,
 ) {
   const sourceValue = (row: RecordValues, source: string) => {
     const local = source.startsWith(table.id + '.') ? source.slice(table.id.length + 1) : null;
@@ -222,7 +285,7 @@ export function validateReferences(
     const params = referenceValues.map((value, index) => {
       const field = fields[index]!;
       const normalized = normalizeFieldValue(field, value);
-      return boundValue(
+      return bind(
         target,
         targetKeys[index]!,
         field.type === 'CHAR' && normalized !== null ? unpadChar(normalized) : normalized,
@@ -243,8 +306,8 @@ export function validateReferences(
         const projected = projectedRows.find((row) =>
           targetKeys.every(
             (id, index) =>
-              comparableSqlValue(boundValue(table, id, sourceValue(row, table.id + '.' + id))) ===
-              comparableSqlValue(boundValue(table, id, next[index]!)),
+              comparableSqlValue(bind(table, id, sourceValue(row, table.id + '.' + id))) ===
+              comparableSqlValue(bind(table, id, next[index]!)),
           ),
         );
         if (projected) {
@@ -261,7 +324,7 @@ export function validateReferences(
         );
         statement.setReadBigInts(true);
         const row = statement.get(
-          ...next.map((value, index) => boundValue(table, targetKeys[index]!, value)),
+          ...next.map((value, index) => bind(table, targetKeys[index]!, value)),
         );
         if (!row) break;
         next = local.map((id) =>

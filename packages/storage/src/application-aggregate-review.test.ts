@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -130,6 +130,47 @@ function input(snapshot: AppAggregate): AggregateWrite {
     })),
   };
 }
+
+test('RV-ACC-1111A-02 XF310 header/detail native empty numeric setters preserve CHECK and write zero', async () => {
+  const f = fixture();
+  try {
+    const header = f.document.tables[0]!;
+    header.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 20, scale: 2 });
+    f.fn.fields.push({ source: header.id + '.AMOUNT', caption: '', options: '', visible: true });
+    f.fn.scripts.push(
+      script('empty-header', 'BU', 'AS()', "Review_PROJECT_AMOUNT.setValue('');"),
+      script(
+        'after-empty-header',
+        'AU',
+        '',
+        "if(Review_PROJECT_AMOUNT.raw!=='')throw Error('header SQL transfer leaked to AU');",
+      ),
+    );
+    f.fn.details[0]!.scripts.push(
+      script('empty-detail', 'BU', 'AS()', "Review_TASK_COST.setValue('');"),
+      script(
+        'after-empty-detail',
+        'AU',
+        '',
+        "if(Review_TASK_COST.getValue()!=='')throw Error('detail SQL transfer leaked to AU');",
+      ),
+    );
+    f.apply();
+    const snapshot = f.store.applicationAggregate(f.id, f.fn.id, f.key);
+    const request = input(snapshot);
+    const before = f.raw();
+    expect(f.store.writeApplicationAggregate(f.id, f.fn.id, request, undefined, true)).toEqual({
+      checked: true,
+    });
+    expect(f.raw()).toEqual(before);
+    expect(f.store.writeApplicationAggregate(f.id, f.fn.id, request).updated).toBe(true);
+    expect(f.raw().header[0]!.AMOUNT).toBe('0.00');
+    expect(f.raw().rows.map((row) => row.COST)).toEqual(['0.00', '0.00']);
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
 
 for (const mode of ['legacy', 'ordinary', 'child'] as const) {
   for (const failure of [false, true]) {

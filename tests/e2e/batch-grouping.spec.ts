@@ -6,8 +6,226 @@ import {
   withSimultaneousBatchBindings,
 } from '../fixtures/batch-grouping';
 import { newField } from '@xtea/model';
+import { exportRuntimeFunctionsXml } from '@xtea/legacy-import';
+import { batchNumericKeysFixture, batchSetterKeysFixture } from '../fixtures/batch-numeric-keys';
 import { reloadSettled, settled } from './support/settle';
 import { readRecords } from './support/read-records';
+
+for (const route of ['authored', 'imported'] as const)
+  test(`O09-1111A-10/11 ${route}: numeric NULL/zero UPDATE and positioned precision refusal without silent groups`, async ({
+    page,
+  }) => {
+    const f = batchNumericKeysFixture([null, '0', '9007199254740992.00', '9007199254740993.00']);
+    const created =
+      route === 'authored'
+        ? await page.request.post('/api/projects', { data: { name: 'Numeric grouping' } })
+        : await page.request.post('/api/imports', {
+            data: {
+              name: 'Numeric grouping',
+              files: [
+                {
+                  name: 'numeric.xeaf',
+                  base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+                },
+              ],
+            },
+          });
+    expect(created.status()).toBe(201);
+    const id = (await created.json()).project.id;
+    const base = '/api/projects/' + id;
+    const definition =
+      route === 'authored'
+        ? f.definition
+        : (await (await page.request.get(base + '/application')).json()).definition;
+    expect(
+      (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: definition.documents[0].id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const seeded = await (
+      await page.request.post(base + '/execute/' + f.seed.id + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(seeded.status, JSON.stringify(seeded.result)).toBe('completed');
+    await page.goto('/#/projects/' + id + '/run');
+    await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+    const dialog = page.getByRole('dialog', { name: f.batch.name });
+    await dialog.getByRole('button', { name: '検索', exact: true }).click();
+    const checks = dialog.getByRole('checkbox', { name: /\d行を選択/ });
+    await expect(checks).toHaveCount(4);
+    // Main order is ID descending: select only zero/NULL first.
+    await checks.nth(2).check();
+    await checks.nth(3).check();
+    await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
+    await expect(dialog.getByLabel('バッチ 分類', { exact: true })).toHaveValue(/^0(?:\.0+)?$/);
+    await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+    await expect(dialog.getByRole('status')).toContainText('全行');
+    await dialog.getByRole('button', { name: '更新', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const headers = () =>
+      readRecords(page, base + '/execute/' + f.headerForm.id + '/records?offset=0', {
+        settle: true,
+      });
+    const details = () =>
+      readRecords(page, base + '/execute/' + f.list.id + '/records?offset=0', { settle: true });
+    const beforeHeaders = await headers();
+    const beforeDetails = await details();
+    expect(beforeHeaders.records).toHaveLength(1);
+    expect(Number(beforeHeaders.records[0].values[f.header.id + '.GROUP'])).toBe(0);
+    const linked = beforeDetails.records.filter(
+      (row: { values: Record<string, string | null> }) =>
+        row.values[f.table.id + '.BATCH_ID'] !== null,
+    );
+    expect(linked).toHaveLength(2);
+    expect(linked.map((row: { key: { ID: string } }) => row.key.ID).sort()).toEqual(['1', '2']);
+    expect(
+      linked.find((row: { key: { ID: string } }) => row.key.ID === '1').values[
+        f.table.id + '.GROUP'
+      ],
+    ).toBeNull();
+    await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+    // A completed update requires an explicit new invocation, not replaying it.
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await dialog.getByRole('button', { name: '検索', exact: true }).click();
+    await dialog.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
+    await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
+    await expect(dialog.getByRole('status')).toContainText('有効桁数が15桁を超え');
+    await expect(dialog.getByRole('status')).toContainText(
+      f.batch.id + ' BatchWithKeyFields[2] ' + f.table.id + '.GROUP',
+    );
+    await expect(dialog.getByRole('status')).toContainText('第1行');
+    await expect(dialog.getByRole('status')).toContainText('D16(a)仕様差');
+    await expect(dialog.getByRole('checkbox', { name: '表示中の全行を選択' })).toBeVisible();
+    await dialog.getByRole('button', { name: '閉じて戻る' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await headers()).toEqual(beforeHeaders);
+    expect(await details()).toEqual(beforeDetails);
+    await page.goto('/#/projects/' + id + '/editor');
+    await page
+      .locator('.function-browser')
+      .getByRole('button', { name: new RegExp(f.batch.id) })
+      .click();
+    await page.getByLabel('機能名', { exact: true }).fill('Editable refused numeric grouping');
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
+    await reloadSettled(page);
+    await page
+      .locator('.function-browser')
+      .getByRole('button', { name: new RegExp(f.batch.id) })
+      .click();
+    await expect(page.getByLabel('機能名', { exact: true })).toHaveValue(
+      'Editable refused numeric grouping',
+    );
+  });
+
+for (const route of ['authored', 'imported'] as const)
+  for (const assignment of ['negative-zero', 'null', 'empty'] as const)
+    test(`RV-ACC-1111A-01/03 ${route}: ${assignment} setter retains native groups, AU values, links and successor calls`, async ({
+      page,
+    }) => {
+      const f = batchSetterKeysFixture(assignment, assignment === 'null');
+      const created =
+        route === 'authored'
+          ? await page.request.post('/api/projects', { data: { name: 'Native grouping origin' } })
+          : await page.request.post('/api/imports', {
+              data: {
+                name: 'Native grouping origin',
+                files: [
+                  {
+                    name: 'numeric.xeaf',
+                    base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+                  },
+                ],
+              },
+            });
+      expect(created.status()).toBe(201);
+      const id = (await created.json()).project.id;
+      const base = '/api/projects/' + id;
+      const definition =
+        route === 'authored'
+          ? f.definition
+          : (await (await page.request.get(base + '/application')).json()).definition;
+      expect(
+        (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: definition.documents[0].id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const seeded = await (
+        await page.request.post(base + '/execute/' + f.seed.id + '/start', {
+          data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+        })
+      ).json();
+      expect(seeded.status, JSON.stringify(seeded.result)).toBe('completed');
+      await page.goto('/#/projects/' + id + '/run');
+      await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+      const dialog = page.getByRole('dialog', { name: f.batch.name });
+      await dialog.getByRole('button', { name: '検索', exact: true }).click();
+      await expect(dialog.getByRole('checkbox', { name: /\d行を選択/ })).toHaveCount(2);
+      await dialog.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
+      await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
+      await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+      await expect(dialog.getByRole('status')).toContainText('全行');
+      await dialog.getByRole('button', { name: '更新', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      const headers = await readRecords(page, base + '/execute/' + f.headerForm.id + '/records', {
+        settle: true,
+      });
+      expect(headers.records).toHaveLength(2);
+      if (assignment === 'empty')
+        expect(
+          headers.records.map(
+            (row: { values: Record<string, string> }) => row.values[f.header.id + '.GROUP'],
+          ),
+        ).toEqual(['0.000000000000000', '0.000000000000000']);
+      const details = await readRecords(page, base + '/execute/' + f.list.id + '/records', {
+        settle: true,
+      });
+      expect(
+        details.records
+          .map((row: { key: { ID: string }; values: Record<string, string> }) => [
+            row.key.ID,
+            row.values[f.table.id + '.BATCH_ID'],
+          ])
+          .sort(),
+      ).toEqual([
+        ['1', '100'],
+        ['2', '101'],
+      ]);
+      if (assignment === 'empty')
+        expect(
+          details.records.map(
+            (row: { values: Record<string, string> }) => row.values[f.table.id + '.GROUP'],
+          ),
+        ).toEqual(['0.000000000000000', '0.000000000000000']);
+      const calls = await readRecords(page, base + '/execute/' + f.calls.id + '/records', {
+        settle: true,
+      });
+      expect(calls.records).toHaveLength(2);
+      expect(
+        calls.records
+          .map((row: { values: Record<string, string> }) =>
+            row.values[f.groups.id + '.CODE']!.trim(),
+          )
+          .sort(),
+      ).toEqual(['100', '101']);
+      expect(
+        calls.records.every(
+          (row: { values: Record<string, string> }) =>
+            row.values[f.groups.id + '.NAME'] === 'successor',
+        ),
+      ).toBe(true);
+    });
 
 for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
   test(

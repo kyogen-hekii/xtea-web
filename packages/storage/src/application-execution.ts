@@ -2404,9 +2404,11 @@ export class ScriptExecution {
             );
           const rules = this.selectionRules!;
           // NEXT dispatches BU detail and BC group phases; neither may run when
-          // a selected write target is a read-only sub-DB.
+          // a selected write target is read-only or a numeric group key relies
+          // on native Double precision. Refuse with its source/row position.
           try {
             guardWriteTargets();
+            frame.grouping.assertKeys(offers);
           } catch (error) {
             if (!(error instanceof StorageError)) throw error;
             message = error.message;
@@ -2437,6 +2439,7 @@ export class ScriptExecution {
           rules.setBatchEditing(true);
           if (checking) this.previewDepth++;
           try {
+            frame.grouping.assertKeys(frame.rows);
             const validation = await applicationValidateBatchRows(
               this.db,
               functionId,

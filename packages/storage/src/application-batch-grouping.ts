@@ -8,6 +8,7 @@ import {
   byteaCompanionSource,
   validByteaExtension,
   batchGroups,
+  javaDoubleString,
   primaryKey,
   sourceField,
   fieldOptionDefinition,
@@ -39,10 +40,10 @@ import {
   batchReferenceTable,
 } from './application-runtime';
 import {
-  normalized,
+  normalizedNativeFields as normalized,
   normalizeFieldValue,
-  validateUniqueKeys,
-  validateReferences,
+  validateNativeUniqueKeys as validateUniqueKeys,
+  validateNativeReferences as validateReferences,
 } from './application-record-values';
 import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
 
@@ -64,6 +65,9 @@ export class BatchGrouping {
   followUp = true;
   generated: { key: RecordValues; scope: RecordValues }[] = [];
   private rules?: RuleExecution;
+  // RowNumber snapshots belong to BU, not to later BC mutations of the active
+  // detail objects. Raw values alone cannot represent signed zero/setter NULL.
+  private keyTexts = new WeakMap<RecordValues, { raw: RecordValues; texts: string[] }>();
   constructor(
     private db: DatabaseSync,
     readonly document: ModelDocument,
@@ -85,6 +89,101 @@ export class BatchGrouping {
       const target = this.document.tables.find((table) => table.id === ref.target);
       if (target?.attributes.DB) referenceTable(this.db, this.document, target);
     }
+  }
+  /** XF110_SubList:6561–6596 hydrates numeric NULL to 0/0.0 before
+   * compareTo:5685–5695 and isBatchKeyBreak:1527–1545 compare strings.
+   * This is grouping-only: never rewrite detail snapshots or stored NULLs. */
+  private groupingKey(row: AppRecord, index: number, rowIndex = 0) {
+    const config = this.configuration!;
+    const source = config.sources[index]!;
+    const field = sourceField(this.document, config.detail, source)!.field;
+    const raw = row.values[source] ?? null;
+    const type = field.type.toUpperCase();
+    if (!/^(?:SMALLINT|INTEGER|INT|BIGINT|DECIMAL|NUMERIC|REAL|FLOAT|DOUBLE)(?:\b|\()/.test(type))
+      return { value: raw, text: raw ?? '' };
+    const value = raw === null || raw === '' ? '0' : raw;
+    const significant = value
+      .split(/[eE]/, 1)[0]!
+      .replace(/^[+-]/, '')
+      .replace('.', '')
+      .replace(/^0+/, '')
+      .replace(/0+$/, '').length;
+    const position = `XF110 ${this.fn.id} BatchWithKeyFields[${index + 1}] ${source}: 第${rowIndex + 1}行 (${JSON.stringify(row.key)})`;
+    // O09-1111A-11, coordinator disposition: D16(a) category 1. Do not
+    // reproduce Double's silent collapse, nor silently keep different groups.
+    // Count exact input digits BEFORE any Number conversion (scale/exponent
+    // padding is immaterial). Non-group DECIMAL values remain fully exact.
+    if (significant > 15)
+      throw new StorageError(
+        `${position}: 数値グループキーの有効桁数が15桁を超えています。原版のDouble内部表現に依存する集約はWebでは実行しません（D16(a)仕様差）。キーまたはグループ定義を修正してください。`,
+        422,
+        source,
+      );
+    const number = Number(value);
+    if (!Number.isFinite(number))
+      throw new StorageError(`${position}: 数値グループキーを解釈できません。`, 422, source);
+    return {
+      value,
+      text: /^(?:SMALLINT|INTEGER|INT|BIGINT)$/.test(type)
+        ? BigInt(value).toString()
+        : javaDoubleString(number),
+    };
+  }
+  private keyRows(rows: AppRecord[], refresh = false) {
+    const config = this.configuration!;
+    // Guard exact precision for ALL rows before obtaining native Double text.
+    const keys = rows.map((row, rowIndex) =>
+      config.sources.map((_, index) => this.groupingKey(row, index, rowIndex)),
+    );
+    const cached = rows.map((row) => {
+      const previous = this.keyTexts.get(row.values);
+      return !refresh &&
+        previous &&
+        config.sources.every((source) => previous.raw[source] === (row.values[source] ?? null))
+        ? previous
+        : undefined;
+    });
+    const missing = rows.map((_, index) => index).filter((index) => !cached[index]);
+    const native = this.rules?.batchGroupingTexts(
+      missing.map((index) => rows[index]!.values),
+      config.sources,
+    );
+    missing.forEach((index, offset) => {
+      const snapshot = {
+        raw: Object.fromEntries(
+          config.sources.map((source) => [source, rows[index]!.values[source] ?? null]),
+        ),
+        texts: config.sources.map(
+          (source, key) => native?.[offset]?.[source] ?? keys[index]![key]!.text,
+        ),
+      };
+      this.keyTexts.set(rows[index]!.values, snapshot);
+      cached[index] = snapshot;
+    });
+    return keys.map((row, index) =>
+      row.map((key, source) => ({ ...key, text: cached[index]!.texts[source]! })),
+    );
+  }
+  /** Preflight raw precision only; origin-aware snapshots are captured after BU. */
+  assertKeys(rows: AppRecord[]) {
+    this.configuration?.sources.forEach((_, index) => {
+      rows.forEach((row, rowIndex) => this.groupingKey(row, index, rowIndex));
+    });
+  }
+  private groups(rows: AppRecord[], refresh = false) {
+    const config = this.configuration!;
+    const keys = this.keyRows(rows, refresh);
+    const keyed = rows.map((row, rowIndex) => ({
+      row,
+      keys: keys[rowIndex]!,
+      values: Object.fromEntries(
+        config.sources.map((source, index) => [source, keys[rowIndex]![index]!.text]),
+      ),
+    }));
+    return batchGroups(keyed, config.sources).map((group) => ({
+      rows: group.map(({ row }) => row),
+      keys: group[0]!.keys,
+    }));
   }
   private local(scope = this.values) {
     const table = this.configuration!.table;
@@ -123,16 +222,15 @@ export class BatchGrouping {
     if (!config) return;
     // Initialization dispatches BC reference phases; fail before guest rules.
     this.assertWritable();
+    this.rules = rules;
+    const keys = this.keyRows(rows, true);
     this.prepare(rules);
     // A new sublist request initializes group fields from equal values only. Preserve
     // authored inputs across PREV/NEXT, child calls and dialog waits in this invocation.
     config.keys.forEach((id, index) => {
-      const source = config.sources[index]!;
-      const value = rows[0]?.values[source] ?? null;
-      this.values[config.table.id + '.' + id] = rows.every(
-        (row) => (row.values[source] ?? null) === value,
-      )
-        ? value
+      const first = keys[0]?.[index] ?? { value: null, text: '' };
+      this.values[config.table.id + '.' + id] = keys.every((row) => row[index]!.text === first.text)
+        ? first.value
         : null;
     });
     this.generated = [];
@@ -458,6 +556,8 @@ export class BatchGrouping {
     assertMainWrite(this.db, this.document.id, config.table, 'XF110 batch');
     assertMainWrite(this.db, this.document.id, config.detail, 'XF110 detail');
     if (!rows.length) throw new StorageError('更新する明細がありません。', 422);
+    this.rules = rules;
+    const groups = this.groups(rows, true);
     rules.clearErrors(this.values);
     await this.references(rules, true);
     const skip = config.table.fields
@@ -465,10 +565,10 @@ export class BatchGrouping {
       .map((field) => field.id);
     // Mixed group values are checked against each group's mapped values, never against
     // an artificial null displayed in the common batch panel. CHECK consumes no numbers.
-    for (const group of batchGroups(rows, config.sources)) {
+    for (const group of groups) {
       const values = this.local();
       config.keys.forEach((id, index) => {
-        values[id] = group[0]!.values[config.sources[index]!] ?? null;
+        values[id] = group.keys[index]!.value;
       });
       for (const item of config.fields.filter(
         (item) => item.visible && !optionTokens(item.options).includes('HIDDEN'),
@@ -495,7 +595,10 @@ export class BatchGrouping {
         )
           throw new StorageError(resolved.field.name + 'を入力してください。', 422, item.source);
       }
-      const checked = { ...values, ...normalized(config.table, values, skip) };
+      const checked = {
+        ...values,
+        ...normalized(config.table, values, skip),
+      };
       // BC may replace the offered candidates after accepting the browser's input.
       // Validate the final typed value, not only the list from the previous dialog.
       const states = rules.states(this.values);
@@ -507,6 +610,7 @@ export class BatchGrouping {
         if (
           list?.length &&
           value != null &&
+          !(resolved.field.nullable && value === '') &&
           !list.some((choice) => normalizeFieldValue(resolved.field, choice) === value)
         ) {
           const message = resolved.field.name + ': 定義されたバッチ候補から選択してください。';
@@ -533,15 +637,19 @@ export class BatchGrouping {
     invoke: BatchFollowUp,
   ) {
     const config = this.configuration;
+    this.rules = rules;
     if (config) {
       assertMainWrite(this.db, this.document.id, config.table, 'XF110 batch');
       assertMainWrite(this.db, this.document.id, config.detail, 'XF110 detail');
+      this.assertKeys(rows);
     }
     // Keep every BU-final row in the projected graph, including rows not yet
     // persisted. Group links enrich this graph before the group's first write.
     const projected = rows.map((row) => {
       const copy = { ...row, values: { ...row.values } };
       rules.transferScope(row.values, copy.values);
+      const keys = this.keyTexts.get(row.values);
+      if (keys) this.keyTexts.set(copy.values, keys);
       return copy;
     });
     // AU may mutate shared cells; those after-write calculations are not the
@@ -555,10 +663,10 @@ export class BatchGrouping {
     if (['T', 'true'].includes(config.table.attributes.NoUpdate ?? ''))
       throw new StorageError('バッチテーブルは更新禁止です。', 422);
     this.generated = [];
-    for (const group of batchGroups(projected, config.sources)) {
+    for (const group of this.groups(projected)) {
       const scope = { ...this.values };
       config.keys.forEach((id, index) => {
-        scope[config.table.id + '.' + id] = group[0]!.values[config.sources[index]!] ?? null;
+        scope[config.table.id + '.' + id] = group.keys[index]!.value;
       });
       // The shared create adapter supplies AUTO_NUMBER/auto-detail values, validates keys,
       // inserts and publishes version/audit before any child can explicitly commit.
@@ -589,11 +697,11 @@ export class BatchGrouping {
           ];
         }),
       );
-      for (const row of group) {
+      for (const row of group.rows) {
         Object.assign(row.values, links);
         Object.assign(graphByRow.get(row)!, links);
       }
-      for (const row of group) await updateDetail(row, links, projectedRows);
+      for (const row of group.rows) await updateDetail(row, links, projectedRows);
     }
     // Native AC runs only after every detail AU, once per generated key.
     for (const generated of this.generated) {

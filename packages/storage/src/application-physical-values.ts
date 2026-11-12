@@ -23,6 +23,30 @@ export function applicationTypeProblem(field: Pick<ModelField, 'type' | 'size' |
   return null;
 }
 
+/** XFUtility:902–923: native field/operation writes turn an internal numeric
+ * empty string into zero. Keep this OUTSIDE applicationSqlValue/sqlValue so
+ * legacy import, raw SQL, quoted SQL literals and generic inputs stay strict.
+ * Never mutate the field's internal value used by scripts/group comparison. */
+export function nativeFieldWriteValue(
+  field: Pick<ModelField, 'type'>,
+  value: string | null,
+): string | null {
+  return value === '' &&
+    [
+      'SMALLINT',
+      'INTEGER',
+      'BIGINT',
+      'DECIMAL',
+      'NUMERIC',
+      'REAL',
+      'FLOAT',
+      'DOUBLE',
+      'DOUBLE PRECISION',
+    ].includes(field.type)
+    ? '0'
+    : value;
+}
+
 /** The scalar transport is canonical Base64 of the actual stored bytes. It is
  * never the script-facing native value. SQL NULL and an empty BLOB are distinct. */
 export function applicationSqlValue(field: ModelField, value: string | null): SQLInputValue {

@@ -1,14 +1,16 @@
 import {
   fail,
   wire,
-  normalized,
+  normalizedNativeFields as normalized,
   normalizeFieldValue,
+  normalizeNativeFieldValue,
   validateScreenFieldValue,
   boundValue,
+  boundNativeValue,
   keyCondition,
-  validateReferences,
+  validateNativeReferences as validateReferences,
   missingReferenceValue,
-  validateUniqueKeys,
+  validateNativeUniqueKeys as validateUniqueKeys,
   preflightDeleteGraph,
   guardDelete,
 } from './application-record-values';
@@ -928,7 +930,7 @@ export async function applicationValidateBatchRows(
       const source = table.id + '.' + field.id;
       if (deferredSources.includes(source)) continue;
       try {
-        current[field.id] = normalizeFieldValue(
+        current[field.id] = normalizeNativeFieldValue(
           field,
           current[field.id] ?? null,
           primaryKey(table).includes(field.id),
@@ -937,6 +939,7 @@ export async function applicationValidateBatchRows(
         if (
           state?.valueList?.length &&
           current[field.id] != null &&
+          !(field.nullable && current[field.id] === '') &&
           !state.valueList.some((value) => normalizeFieldValue(field, value) === current[field.id])
         )
           fail(field.name + ': 定義された候補から選択してください。', field.id);
@@ -1031,7 +1034,9 @@ export async function applicationValidateBatchRows(
         )
       )
         continue;
-      const token = JSON.stringify(key.fields.map((id) => entry.values[id]));
+      const token = JSON.stringify(
+        key.fields.map((id) => comparableSqlValue(boundNativeValue(table, id, entry.values[id]!))),
+      );
       const previous = seen.get(token);
       if (previous !== undefined) {
         for (const i of [previous, index]) {
@@ -2327,7 +2332,7 @@ export class RecordInvocation {
         const state = this.rules.states(this.scope)[table.id + '_' + field.id];
         const choice = offered.choices[table.id + '.' + field.id];
         if (!state?.valueList?.length || !choice) continue;
-        const value = normalizeFieldValue(field, prepared.values[field.id] ?? null);
+        const value = normalizeNativeFieldValue(field, prepared.values[field.id] ?? null);
         if (
           !(field.nullable && (value === null || value === '')) &&
           !choice.items.some((item) => normalizeFieldValue(field, item.value) === value)
@@ -4180,6 +4185,12 @@ function* persistWriteSteps(
         .map((field) => field.id),
     );
   let values = prepared.values;
+  if (operation === 'update') {
+    // Revalidate summary-republished values without replacing native sentinels.
+    // AU receives these same values; SQL conversion belongs only to parameters.
+    values = { ...values, ...normalized(table, values) };
+    prepared.values = values;
+  }
   if (operation === 'create') {
     const detailNumber = recordAutoDetailField(table);
     const generated = {
@@ -4223,7 +4234,7 @@ function* persistWriteSteps(
           [...fields, ...extra].map(() => '?').join(', ') +
           ')',
       ).run(
-        ...fields.map((field) => boundValue(table, field.id, values[field.id]!)),
+        ...fields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
         ...extra.map(() => 0),
       );
     } else {
@@ -4245,7 +4256,7 @@ function* persistWriteSteps(
           db.prepare(
             'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
           ).run(
-            ...updateFields.map((field) => boundValue(table, field.id, values[field.id]!)),
+            ...updateFields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
             ...condition.params,
           );
       }
@@ -4625,7 +4636,7 @@ function assertRuleChoices(
     const source = table.id + '.' + field.id;
     const list = states[source.replace('.', '_')]?.valueList;
     if (!list?.length) continue;
-    const value = normalizeFieldValue(field, values[field.id] ?? null);
+    const value = normalizeNativeFieldValue(field, values[field.id] ?? null);
     if (
       !(field.nullable && (value === null || value === '')) &&
       !list.some((choice) => normalizeFieldValue(field, choice) === value)
@@ -6583,7 +6594,7 @@ function validateAggregateKeys(
         )
       )
         continue;
-      const params = key.fields.map((id) => boundValue(table, id, entry.values[id]!));
+      const params = key.fields.map((id) => boundNativeValue(table, id, entry.values[id]!));
       const identity = JSON.stringify(params, (_, value) =>
         typeof value === 'bigint' ? value.toString() : value,
       );
