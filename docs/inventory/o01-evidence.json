@@ -59,6 +59,30 @@
         "O03"
       ]
     },
+    "modelStart": {
+      "file": "tests/e2e/o01-model-journeys.spec.ts",
+      "case": "G08.1 A: authored model-to-restore journey",
+      "scope": "UI-only empty project/design, six explicit SQL domains, thirteen aliased fields across parent/child/control tables, compound PKs, FAMILY relationship and exact domain mapping, membership protection, two-use domain/SQL propagation and save/reload equality. This suite selector covers the five small persisted model-design phases; authoredModelJourney carries the subsequent conversion, screen authoring, execution, output and restore assertions.",
+      "origin": "new-o01",
+      "execution": "focused-browser",
+      "supports": ["M01", "M04", "M08", "M09", "M10", "O01"]
+    },
+    "authoredModelJourney": {
+      "file": "tests/e2e/o01-model-journeys.spec.ts",
+      "case": "G08.1 A: authored model-to-restore journey",
+      "scope": "Eighteen bounded serial UI-only phases (UI-saved project state, no mutable globals): empty Modeler design with SQL domains/aliases, compound parent/child and numbering control table; E02 preview/convert with unchanged design and 13 field correspondences; runtime AUTO_NUMBER setting; Editor-authored XF200 registration/control, XF100 search/child, XF300, XF110, XF310, XF290 phrase, XF000 output caller, Excel OUTPUT and built-in print font; save/reload/apply; numbered A07 input; search and child return; selected XF110 quantities 11/12 with full unselected row unchanged; XF310 CHECK invariance and header/detail update; inspected PDF/XLSX; UI backup/new-directory restore with exact design/runtime/provenance/business/audit/version equality, repeated outputs and UI A08 input, original unchanged. All database observations use non-recovering DatabaseSync readOnly connections. Same build/server as nativeModelJourney. Dedicated accepted journeys do not exhaust whole O01/native grammar or prove original GUI, alternate top-level-root/server restart or Mac compatibility.",
+      "origin": "new-o01",
+      "execution": "focused-browser",
+      "supports": ["E01", "E02", "E11", "R09", "R10", "R15", "R20", "R29", "R32", "S16", "O01", "O02", "O03"]
+    },
+    "nativeModelJourney": {
+      "file": "tests/e2e/o01-model-journeys.spec.ts",
+      "case": "G08.1 B: native expedition model-to-restore journey",
+      "scope": "Eight bounded serial UI-only phases in the same server/build as A: import the existing expedition native fixture, Modeler field/SK addition, Editor search-field and group-maintenance screen addition, save/reload/apply, control and AUTO_NUMBER P9 registration, search and XF300 child return with retained condition, XF310 header/detail CHECK and save, UI stock/group registration and distinct XF110 selection/edit/update (selected IDs 1/2 become 11/12; unselected ID3 stays unchanged), inspected real PDF text/page and XLSX content, whole backup/new UUID directory restore with full definition/business/audit/version equality and explicit stock values 11/12/3, repeated outputs and UI registration P1. Dedicated DatabaseSync readOnly observations bypass initialization/recovery; no API/DB setup writes. Dedicated supported imported-fixture acceptance does not exhaust O01/native grammar or prove alternate top-level-root/server restart, original GUI or Mac compatibility.",
+      "origin": "new-o01",
+      "execution": "focused-browser",
+      "supports": ["M08", "M09", "E11", "R09", "R10", "R15", "R20", "R29", "R32", "S16", "I01", "O01", "O02", "O03"]
+    },
     "design": {
       "file": "tests/e2e/o01-generic-execution.spec.ts",
       "case": "O01 design-only: UI editing/save/reload retains a model without DB application",
@@ -722,7 +746,8 @@
       "genericity": "partial-exercise",
       "evidence": [
         "workspace",
-        "design"
+        "design",
+        "modelStart"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts"
@@ -733,7 +758,8 @@
       "compatibility": "unverified",
       "evidenceNotes": {
         "workspace": "Empty UI model/table/field and generated screens save/apply/reload; not Save As or every model element.",
-        "design": "Design-only table save/reload; no DB application."
+        "design": "Design-only table save/reload; no DB application.",
+        "modelStart": "UI-only empty project with domains and compound parent/child design survives exact save/reload; no Save As or runtime conversion claim."
       },
       "dependencyNotes": {}
     },
@@ -787,18 +813,20 @@
         "modeler/help/TableField.HTML",
         "modeler/help/MainMenu.HTML"
       ],
-      "genericity": "not-exercised",
-      "evidence": [],
+      "genericity": "partial-exercise",
+      "evidence": ["modelStart"],
       "ownerTestLocations": [
         "packages/model/src/modeler-domains.test.ts",
         "packages/storage/src/application-modeler-domains.test.ts",
         "tests/e2e/modeler-domains.spec.ts"
       ],
-      "gap": "No O01 acceptance assertion for: 共通ドメインの変更を全フィールドへ反映し関係を再検査する. Candidate owner test locations are not passes. 配布版での全境界・失敗系とMac実機の比較。空辞書の許容差を含む原版互換性は未検証。DDL出力は別項目M35。",
+      "gap": "Partial O01 domain creation/two-use propagation and compound relationship retention only; 配布版での全境界・失敗系とMac実機の比較。空辞書の許容差を含む原版互換性は未検証。DDL出力は別項目M35。",
       "dependencies": [],
       "ownerContract": "docs/tasks/M04.md",
       "compatibility": "unverified",
-      "evidenceNotes": {},
+      "evidenceNotes": {
+        "modelStart": "Shared domain size preview names two uses; propagation to both tables preserves the explicit compound FAMILY relationship and survives reload."
+      },
       "dependencyNotes": {}
     },
     {
@@ -876,7 +904,9 @@
       ],
       "genericity": "partial-exercise",
       "evidence": [
-        "workspace"
+        "workspace",
+        "modelStart",
+        "nativeModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts",
@@ -896,7 +926,9 @@
       "ownerContract": "docs/tasks/M08.md",
       "compatibility": "unverified",
       "evidenceNotes": {
-        "workspace": "Add a field and edit its name; not every ID/type/NoUpdate/display attribute."
+        "workspace": "Add a field and edit its name; not every ID/type/NoUpdate/display attribute.",
+        "modelStart": "Add compound-key design fields and assign shared domains/required properties through Modeler, then save/reload exact definition.",
+        "nativeModelJourney": "Add a required named field to the native date-key table in Modeler, apply, and verify it in the restored Modeler; not every field attribute."
       },
       "dependencyNotes": {}
     },
@@ -907,8 +939,8 @@
       "sources": [
         "modeler/help/TableKey.HTML"
       ],
-      "genericity": "not-exercised",
-      "evidence": [],
+      "genericity": "partial-exercise",
+      "evidence": ["modelStart", "nativeModelJourney"],
       "ownerTestLocations": [
         "packages/model/src/modeler-keys.test.ts",
         "packages/storage/src/application-modeler-keys.test.ts",
@@ -916,11 +948,14 @@
         "tests/e2e/modeler-keys.spec.ts",
         "tests/e2e/modeler-key-review.spec.ts"
       ],
-      "gap": "No O01 acceptance assertion for: 複合キーを編集し関係使用中の構成変更を検査する. Candidate owner test locations are not passes. 原版GUI・配布版での全キー操作/関係制約/異常系とWindows/Mac比較は未検証。全実装条件と独立レビューはdocs/review/reports/M09-e167e2a0.md。",
+      "gap": "Partial O01 compound PK editing/relationship membership protection and native SK addition only; 原版GUI・配布版での全キー操作/関係制約/異常系とWindows/Mac比較は未検証。全実装条件と独立レビューはdocs/review/reports/M09-e167e2a0.md。",
       "dependencies": [],
       "ownerContract": "docs/tasks/M09.md",
       "compatibility": "unverified",
-      "evidenceNotes": {},
+      "evidenceNotes": {
+        "modelStart": "UI compound PK construction and relationship-used membership control refusal; exact key lists survive save/reload.",
+        "nativeModelJourney": "UI SK on the newly added native-model field survives save/apply and backup restoration; not FK/XK or all ordering combinations."
+      },
       "dependencyNotes": {}
     },
     {
@@ -931,19 +966,21 @@
         "modeler/help/Table.HTML",
         "modeler/help/TableKey.HTML"
       ],
-      "genericity": "not-exercised",
-      "evidence": [],
+      "genericity": "partial-exercise",
+      "evidence": ["modelStart"],
       "ownerTestLocations": [
         "packages/model/src/model-relations.test.ts",
         "packages/storage/src/model-relations.test.ts",
         "packages/legacy-import/src/model-relations.test.ts",
         "tests/e2e/modeler-relations.spec.ts"
       ],
-      "gap": "No O01 acceptance assertion for: 名前や並びでなくキーとドメインの対応で関係を判定・描画する. Candidate owner test locations are not passes. 原版1.4.50との分類・方向・複合キー・異常系・描画の実測比較、Windows/Mac比較は未検証。全実装基準は統合済み。",
+      "gap": "Partial O01 compound FAMILY classification/domain mapping/drawing only; 原版1.4.50との分類・方向・複合キー・異常系・描画の実測比較、Windows/Mac比較は未検証。全実装基準は統合済み。",
       "dependencies": [],
       "ownerContract": "docs/tasks/M10.md",
       "compatibility": "unverified",
-      "evidenceNotes": {},
+      "evidenceNotes": {
+        "modelStart": "UI graph drag selects compound PKs and reports FAMILY; exact two-pair domain mapping, endpoints and persisted edge are asserted."
+      },
       "dependencyNotes": {}
     },
     {
@@ -1530,7 +1567,8 @@
       "evidence": [
         "shared",
         "journey",
-        "workspace"
+        "workspace",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts"
@@ -1542,7 +1580,8 @@
       "evidenceNotes": {
         "shared": "Both definition origins edit a function name, diagnose duplicate IDs, save/reload/apply and run.",
         "journey": "Both origins save/apply the composed executable definition and execute unchanged binary.",
-        "workspace": "From-empty generated list/record functions; not every native definition attribute."
+        "workspace": "From-empty generated list/record functions; not every native definition attribute.",
+        "authoredModelJourney": "Empty UI model is converted; nine actual function definitions are UI-authored, saved/reloaded/applied and used; not every native attribute."
       },
       "dependencyNotes": {}
     },
@@ -1555,19 +1594,21 @@
       ],
       "genericity": "partial-exercise",
       "evidence": [
-        "workspace"
+        "workspace",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 取込保持だけでなく意味変換・検査",
+      "gap": "O01 directly exercises Web domain/alias/table/compound-key/relationship conversion and continued manual screen authoring. E02 broader function/Primary/Header/Detail conversion is implemented and tracked in docs/tasks/E02.md, but not all its combinations are exercised by this O01 selector; original GUI/Mac compatibility stays unverified.",
       "dependencies": [
         "native-grammar-SQL"
       ],
       "ownerContract": "docs/handoff/issues/E02.md",
       "compatibility": "unverified",
       "evidenceNotes": {
-        "workspace": "Generate list/record functions from model tables; no general Modeler conversion/merge claim."
+        "workspace": "Generate list/record functions from model tables; no general Modeler conversion/merge claim.",
+        "authoredModelJourney": "Real E02 preview/confirm converts explicitly aliased/domain-typed parent/child/control fields with mapped compound keys/reference and 13 provenance entries; original design unchanged and restored exactly."
       },
       "dependencyNotes": {
         "native-grammar-SQL": "General Modeler→runtime structure conversion without per-app rewrite."
@@ -1792,7 +1833,9 @@
       "genericity": "partial-exercise",
       "evidence": [
         "shared",
-        "journey"
+        "journey",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts",
@@ -1814,7 +1857,9 @@
       "compatibility": "unverified",
       "evidenceNotes": {
         "shared": "Function-name attribute editing and duplicate-ID validation only.",
-        "journey": "Function-name edit/save/reload and preservation/execution of composed type definitions; not UI authoring of every child element."
+        "journey": "Function-name edit/save/reload and preservation/execution of composed type definitions; not UI authoring of every child element.",
+        "nativeModelJourney": "UI adds a search child field to imported XF100 and an XF200 group-maintenance screen used for XF110 setup, saves/reloads/applies; not all eight type editors.",
+        "authoredModelJourney": "UI creates nine screens/rules with search, child/detail mapping, batch/aggregate, PDF phrase and Excel button; saved type sequence and runtime operations are asserted. XF390 and all optional attributes are not newly evidenced."
       },
       "dependencyNotes": {
         "R21-native": "Native AddRowList/external-exchange attributes and target mapping must remain editable and validated, not only preserved."
@@ -2324,7 +2369,9 @@
       "genericity": "partial-exercise",
       "evidence": [
         "journey",
-        "batch"
+        "batch",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application-batch-navigation.test.ts",
@@ -2339,7 +2386,9 @@
       "compatibility": "unverified",
       "evidenceNotes": {
         "journey": "Select filtered XF110 rows, enter edit and cancel/reenter.",
-        "batch": "Two prefixes traverse selection/edit/CHECK/recovery/cancel and update."
+        "batch": "Two prefixes traverse selection/edit/CHECK/recovery/cancel and update.",
+        "nativeModelJourney": "UI filters native XF110 rows, selects both offered rows and enters the editable list; the third row is excluded. No new PREV/cancel claim.",
+        "authoredModelJourney": "UI-created XF110 filters two child rows, selects them, enters edit and updates; a third row is excluded. No new PREV/cancel claim."
       },
       "dependencyNotes": {}
     },
@@ -2353,7 +2402,9 @@
       "genericity": "partial-exercise",
       "evidence": [
         "journey",
-        "batch"
+        "batch",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application-batch-update.test.ts",
@@ -2367,7 +2418,9 @@
       "compatibility": "unverified",
       "evidenceNotes": {
         "journey": "Immediate full snapshots at business rejection, post-write selected-set conflict, CHECK and cancellation before retry; selected-only success.",
-        "batch": "Existing all-row validation/recovery and selected set regression."
+        "batch": "Existing all-row validation/recovery and selected set regression.",
+        "nativeModelJourney": "UI XF110 selected update stores ID1=11 and ID2=12, compares the complete untouched ID3 row, and explicitly verifies 11/12/3 after restore via non-recovering read-only observations.",
+        "authoredModelJourney": "UI-authored XF110 stores selected quantities 11/12 and preserves the complete excluded row; restored values 11/12/3 are independently read without recovery. Not new late-failure evidence."
       },
       "dependencyNotes": {}
     },
@@ -2503,7 +2556,9 @@
       "evidence": [
         "journey",
         "pdf",
-        "pdfFailure"
+        "pdfFailure",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application-report-pdf.test.ts",
@@ -2519,7 +2574,9 @@
       "evidenceNotes": {
         "journey": "Download actual PDF text from header updated earlier, then regenerate after restore.",
         "pdf": "Two unrelated key/page layouts, uncommitted data/references and missing-record outcomes.",
-        "pdfFailure": "Explicit no-output missing-font failure; safety evidence only for that failure."
+        "pdfFailure": "Explicit no-output missing-font failure; safety evidence only for that failure.",
+        "nativeModelJourney": "Real one-page PDF contains the UI-updated header before and after restored project launch, using the imported XF290 definition.",
+        "authoredModelJourney": "UI-created XF290 DataSource phrase and built-in font generate one-page PDF with the actual updated parent title before/after restore, downloaded and decoded."
       },
       "dependencyNotes": {}
     },
@@ -2639,7 +2696,9 @@
       "evidence": [
         "journey",
         "aggregate",
-        "aggregateFailure"
+        "aggregateFailure",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/header-detail.test.ts",
@@ -2659,7 +2718,9 @@
       "evidenceNotes": {
         "journey": "Both origins: aggregate late AU rollback, CHECK, draft cancellation and stale child; full persistence snapshots before retry.",
         "aggregate": "Existing atomic add/update and child conflict extended with immediate CHECK/conflict persistence equality.",
-        "aggregateFailure": "Retained child mixed removal/create/update late failure extended with immediate persistence equality."
+        "aggregateFailure": "Retained child mixed removal/create/update late failure extended with immediate persistence equality.",
+        "nativeModelJourney": "UI header/detail edits: CHECK preserves full committed snapshot, save updates both values, reload and restored output observe saved state; no new conflict claim.",
+        "authoredModelJourney": "UI-created XF310 maps converted parent/child keys, CHECK leaves committed business/audit/version state equal and save updates header plus line; full restored state checked without recovery."
       },
       "dependencyNotes": {
         "R21-native": "Aggregate addition via native exchange must join the same atomic header/detail boundary."
@@ -2881,7 +2942,9 @@
       "evidence": [
         "journey",
         "recordCall",
-        "callProbe"
+        "callProbe",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application-execution.test.ts",
@@ -2917,7 +2980,9 @@
       "evidenceNotes": {
         "journey": "XF000→XF290→XF100 caller returns and repeated output from restored state.",
         "recordCall": "Input/child wait/recovery with parent state and once-only resume.",
-        "callProbe": "Captured return-map replacement/field identity method probe."
+        "callProbe": "Captured return-map replacement/field identity method probe.",
+        "nativeModelJourney": "UI XF100 row opens XF300 child and returns with the parent's exact search condition; output caller also resumes after list child closes.",
+        "authoredModelJourney": "UI-defined XF100→XF300 child shows converted detail rows and restores exact search condition; authored XF000→XF290/XF100 output calls resume and return outputs."
       },
       "dependencyNotes": {
         "R21-native": "Native exchange child wait/resume and parent frame lifetime.",
@@ -3034,7 +3099,9 @@
         "journey",
         "excel",
         "nativeExcel",
-        "excelFailure"
+        "excelFailure",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application-excel-output.test.ts",
@@ -3050,7 +3117,9 @@
         "journey": "Actual XLSX updated header before/after restore.",
         "excel": "Visible fields/order/format/draft across supported output surfaces.",
         "nativeExcel": "Unrelated native catalog filtered/sorted output.",
-        "excelFailure": "Foreign/stale/replay/download failure preserves state/data; not filesystem APIs."
+        "excelFailure": "Foreign/stale/replay/download failure preserves state/data; not filesystem APIs.",
+        "nativeModelJourney": "Actual XLSX worksheet contains filtered UI-updated header and numbered key before/after whole restore; not all cell formats/types.",
+        "authoredModelJourney": "UI-authored OUTPUT button downloads a real filtered XLSX worksheet containing the saved parent title and A07 key before/after restore; not all formats/types."
       },
       "dependencyNotes": {}
     },
@@ -3563,7 +3632,9 @@
       "genericity": "partial-exercise",
       "evidence": [
         "journey",
-        "numbering"
+        "numbering",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application-numbering.test.ts",
@@ -3575,7 +3646,9 @@
       "compatibility": "unverified",
       "evidenceNotes": {
         "journey": "AUTO_NUMBER P9 registration and restored independent next-number P1, source unchanged.",
-        "numbering": "UI number-control authoring, cancellation, copy/failure and reload; distinct from DetailRowNumberAuto."
+        "numbering": "UI number-control authoring, cancellation, copy/failure and reload; distinct from DetailRowNumberAuto.",
+        "nativeModelJourney": "All-UI control data and AUTO_NUMBER registration issue P9; after full restore UI registration issues P1 while source state remains unchanged.",
+        "authoredModelJourney": "Control schema originates from real Modeler aliases/conversion; UI sets AUTO_NUMBER/NumberingTable and control data, issues A07, then restored UI input issues A08 while source is unchanged."
       },
       "dependencyNotes": {}
     },
@@ -3911,7 +3984,8 @@
       "genericity": "partial-exercise",
       "evidence": [
         "shared",
-        "journey"
+        "journey",
+        "nativeModelJourney"
       ],
       "ownerTestLocations": [
         "packages/legacy-import/src/import.test.ts"
@@ -3924,7 +3998,8 @@
       "compatibility": "unverified",
       "evidenceNotes": {
         "shared": "Independent native XML unknown/sourceTree retention and aliased projection after edit/save/reload.",
-        "journey": "Supported general native exporter/importer path; not every native grammar element."
+        "journey": "Supported general native exporter/importer path; not every native grammar element.",
+        "nativeModelJourney": "Native xeaf enters through the actual UI import and keeps exact sourceTree through Modeler/Editor edits and whole restoration; not unknown-element diagnostics."
       },
       "dependencyNotes": {
         "native-grammar-SQL": "General native element and Java-script projection/diagnostics, not only dedicated fixtures."
@@ -4138,12 +4213,15 @@
         "design",
         "renamed",
         "calendar",
-        "workspace"
+        "workspace",
+        "modelStart",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全機能に対する汎用性検証 Current owner disposition: 全機能汎用性の残件はnative R21/U17、S03のnativeバイナリadapter、I04-I05/S12/R02/native grammar-SQL/U04、S23/S26のhost権限とS27、O02 schema ownership、原版/Mac環境。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全機能に対する汎用性検証 Current owner disposition: 全機能汎用性の残件はnative R21/U17、S03のnativeバイナリadapter、I04-I05/S12/R02/native grammar-SQL/U04、S23/S26のhost権限とS27、O02 schema ownership、原版/Mac環境。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。既存fixture起点の異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。Batch 1111a now adds complete UI-only A and B model-to-restore acceptance journeys in one unchanged server/build. A uses E02 conversion with explicit SQL domains/aliases; the earlier A conversion blocker is resolved. This is feature-level journey evidence, not exhaustive whole-O01/native grammar or original/Mac comparison. 原版互換と未実行のO01ケースは未検証。",
       "dependencies": [
         "R21-native",
         "U17",
@@ -4167,7 +4245,10 @@
         "design": "An unapplied design remains editable and persisted without creating physical application tables.",
         "renamed": "Preserved renamed compound-key regression.",
         "calendar": "Preserved unrelated one-table calendar regression.",
-        "workspace": "From-empty UI authoring regression."
+        "workspace": "From-empty UI authoring regression.",
+        "modelStart": "Actual SQL-domain/alias/compound parent-child/control Modeler design start; the separate authoredModelJourney selector covers all subsequent operations.",
+        "nativeModelJourney": "B UI-native import, model/screen edits, numbered registration, search/call, distinct XF110 batch and XF310 header/detail updates, PDF/XLSX and new-directory restore in same build as A; snapshots never run recovery.",
+        "authoredModelJourney": "A starts with empty UI design and conversion, authors screens and executes numbered/search/child/batch/aggregate/output/restore with full persisted equality and next input; same build/server as structurally distinct imported B."
       },
       "dependencyNotes": {
         "R21-native": "Genericity of all native row-add/external exchange journeys.",
@@ -4196,7 +4277,9 @@
       "genericity": "partial-exercise",
       "evidence": [
         "shared",
-        "journey"
+        "journey",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts",
@@ -4218,7 +4301,9 @@
       "compatibility": "unverified",
       "evidenceNotes": {
         "shared": "Save/apply split, stale draft refusal and cancelled inspection.",
-        "journey": "Both origins UI save/reload/apply then execute exact active revision."
+        "journey": "Both origins UI save/reload/apply then execute exact active revision.",
+        "nativeModelJourney": "UI model/key and screen changes save/reload before apply; active revision equals that inspected draft and survives restoration exactly.",
+        "authoredModelJourney": "Design/conversion remain unapplied until the UI-authored screens are saved/reloaded; explicit apply pins the inspected document/revision, preserved exactly after restore."
       },
       "dependencyNotes": {
         "I04-I05-external": "External DB connection/DDL migration/apply contract explicitly awaits I04/I05.",
@@ -4239,7 +4324,9 @@
         "journey",
         "backup",
         "importedBackup",
-        "dormantBackup"
+        "dormantBackup",
+        "nativeModelJourney",
+        "authoredModelJourney"
       ],
       "ownerTestLocations": [
         "packages/storage/src/project-backup.test.ts",
@@ -4257,7 +4344,9 @@
         "journey": "Actual whole restore, data/audit/revision equality, regenerated output and next number.",
         "backup": "Full SQLite/files/assets/revisions and cancelled preview.",
         "importedBackup": "Imported DB/source/report restoration and corrupted management data refusal.",
-        "dormantBackup": "Inactive imported/design-only definitions stay unapplied."
+        "dormantBackup": "Inactive imported/design-only definitions stay unapplied.",
+        "nativeModelJourney": "UI backup restores into another UUID directory with exact definitions and non-recovering read-only business/audit/version comparisons, explicit XF110 selected/unselected stock values, regenerated PDF/XLSX and next numbered UI registration; no alternate-root/server restart claim.",
+        "authoredModelJourney": "UI backup/restore preserves complete design/runtime/mapping/provenance and business/audit/version state in another UUID directory, displays restored model aliases/relationship, regenerates PDF/XLSX and allocates A08; source unchanged. No alternate-root/server restart claim."
       },
       "dependencyNotes": {
         "Mac-recovery": "Actual Windows↔Mac restore/recovery and regenerated outputs."

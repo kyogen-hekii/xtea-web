@@ -89,8 +89,41 @@ test('O01 semantic audit keeps direct R22/field assertions and concrete owner de
   };
   for (const [id, dependencies] of Object.entries(required))
     expect(row(id).dependencies, id).toEqual(expect.arrayContaining(dependencies));
-  // Fixture ingredients are not acceptance assertions for editing/derivation/control/logging.
-  for (const id of ['M07', 'M09', 'M10', 'E06', 'E10', 'E19', 'R14', 'O04'])
+  // Fixture ingredients alone are not editing evidence. The new model-start
+  // browser case actually constructs compound PKs and their domain-based FAMILY.
+  expect(row('M09').evidence).toEqual(['modelStart', 'nativeModelJourney']);
+  expect(row('M10').evidence).toEqual(['modelStart']);
+  expect(matrix.evidence.modelStart.scope).toContain('six explicit SQL domains');
+  expect(matrix.evidence.authoredModelJourney.scope).toContain('E02 preview/convert');
+  expect(matrix.evidence.authoredModelJourney.scope).toContain('UI A08 input, original unchanged');
+  expect(matrix.evidence.authoredModelJourney.scope).toContain(
+    'do not exhaust whole O01/native grammar',
+  );
+  for (const id of [
+    'E01',
+    'E02',
+    'E11',
+    'R09',
+    'R10',
+    'R15',
+    'R20',
+    'R29',
+    'R32',
+    'S16',
+    'O01',
+    'O02',
+    'O03',
+  ])
+    expect(row(id).evidence, id).toContain('authoredModelJourney');
+  for (const id of ['R09', 'R10']) expect(row(id).evidence).toContain('nativeModelJourney');
+  expect(matrix.evidence.nativeModelJourney.scope).toContain(
+    'distinct XF110 selection/edit/update',
+  );
+  expect(row('R10').evidenceNotes.nativeModelJourney).toContain('after restore');
+  expect(matrix.evidence.nativeModelJourney.scope).toContain(
+    'readOnly observations bypass initialization/recovery',
+  );
+  for (const id of ['M07', 'E06', 'E10', 'E19', 'R14', 'O04'])
     expect(row(id).evidence, id).toEqual([]);
   expect(matrix.evidence.r22Browser.origin).toBe('extended-owner');
   expect(matrix.evidence.r22Browser.execution).toBe('focused-browser');
