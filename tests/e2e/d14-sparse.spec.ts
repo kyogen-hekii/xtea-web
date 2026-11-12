@@ -46,22 +46,35 @@ for (const type of ['XF100', 'XF110', 'XF300'])
         text: "ITEMS_TITLE.value='summary complete';",
       });
     }
-    const seed = newFunction('SEED', items, 'XF000');
-    seed.table = '';
-    seed.scripts = [
-      {
-        id: 'seed',
-        name: 'seed',
-        event: 'execute',
-        phase: '',
-        attributes: {},
-        text:
-          type === 'XF300'
-            ? "var p=instance.createTableOperator('INSERT','ITEMS');p.addValue('ID',1);p.addValue('TITLE','parent');p.addValue('AMOUNT','1.00');p.execute();for(var i=1;i<=1203;i++){var op=instance.createTableOperator('INSERT','LINES');op.addValue('OWNER',1);op.addValue('SEQ',i);op.addValue('LABEL','row '+i);op.execute();}instance.commit();"
-            : "for(var i=1;i<=1203;i++){var op=instance.createTableOperator('INSERT','ITEMS');op.addValue('ID',i);op.addValue('TITLE','row '+i);op.addValue('AMOUNT','1.00');op.execute();}instance.commit();",
-      },
-    ];
-    doc.functions.push(seed);
+    // Seed 1,203 rows in chunks of at most 250 so no single guest step comes near the
+    // 750 ms wall-clock script budget on a loaded machine; the rows are the same as one loop.
+    const seedIds: string[] = [];
+    for (let from = 1; from <= 1203; from += 250) {
+      const to = Math.min(from + 249, 1203),
+        id = 'SEED' + seedIds.length;
+      const seed = newFunction(id, items, 'XF000');
+      seed.table = '';
+      const parent =
+        type === 'XF300' && from === 1
+          ? "var p=instance.createTableOperator('INSERT','ITEMS');p.addValue('ID',1);p.addValue('TITLE','parent');p.addValue('AMOUNT','1.00');p.execute();"
+          : '';
+      seed.scripts = [
+        {
+          id: 'seed',
+          name: 'seed',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text:
+            parent +
+            (type === 'XF300'
+              ? `for(var i=${from};i<=${to};i++){var op=instance.createTableOperator('INSERT','LINES');op.addValue('OWNER',1);op.addValue('SEQ',i);op.addValue('LABEL','row '+i);op.execute();}instance.commit();`
+              : `for(var i=${from};i<=${to};i++){var op=instance.createTableOperator('INSERT','ITEMS');op.addValue('ID',i);op.addValue('TITLE','row '+i);op.addValue('AMOUNT','1.00');op.execute();}instance.commit();`),
+        },
+      ];
+      doc.functions.push(seed);
+      seedIds.push(id);
+    }
     const { project } = await (
       await page.request.post('/api/projects', { data: { name: 'D14 sparse ' + type } })
     ).json();
@@ -76,12 +89,14 @@ for (const type of ['XF100', 'XF110', 'XF300'])
         })
       ).ok(),
     ).toBe(true);
-    const seeded = await (
-      await page.request.post(base + '/execute/SEED/start', {
-        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      })
-    ).json();
-    expect(seeded.status, seeded.error).toBe('completed');
+    for (const id of seedIds) {
+      const seeded = await (
+        await page.request.post(base + '/execute/' + id + '/start', {
+          data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        })
+      ).json();
+      expect(seeded.status, id + ': ' + seeded.error).toBe('completed');
+    }
     await page.goto('/#/projects/' + project.id + '/run');
     if (type === 'XF100')
       await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
