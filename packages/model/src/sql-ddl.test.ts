@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest';
+import {
+  multipleVolatilePredicates,
+  singleVolatilePredicates,
+  volatileDefault,
+} from '../../../tests/fixtures/sql-volatile-order';
 import { newDocument } from './application';
+import { incompatibleBlobCases } from '../../../tests/fixtures/sql-r11-cases';
 import {
   addTableFromSQL,
   parseCreateTable,
@@ -7,10 +13,78 @@ import {
   parseSqlDefault,
   validateSqlDefaultArguments,
   validateSqlDefaultCacheSafety,
+  validateSqlVolatileEvaluation,
+  sqlSysfunNames,
+  sqlSysfunVolatility,
   validateSqlRegeneratedOperand,
   sqlTokens,
   sqlTokenSpans,
 } from './sql-ddl';
+
+test('RV06 catalog explicitly classifies every routine; fixed RAND seeds remain volatile', () => {
+  expect(Object.keys(sqlSysfunVolatility).sort()).toEqual([...sqlSysfunNames].sort());
+  expect(
+    Object.entries(sqlSysfunVolatility)
+      .filter(([, value]) => value === 'volatile')
+      .map(([name]) => name)
+      .sort(),
+  ).toEqual(['RAND', 'RANDOM']);
+});
+test.each(multipleVolatilePredicates)(
+  'RV06 DEFAULT multi-call refusal preserves AST: %s',
+  (text) => {
+    const node = parseSqlDefault(volatileDefault(text)),
+      before = structuredClone(node);
+    expect(() => validateSqlDefaultCacheSafety(node)).toThrow(
+      /複数volatile呼出し.*D16\(a\).*区分1.*ADR 0008/,
+    );
+    expect(node).toEqual(before);
+  },
+);
+test.each(singleVolatilePredicates)(
+  'RV06 existing single-call/stable DEFAULT remains legal: %s',
+  (text) => {
+    const node = parseSqlDefault(volatileDefault(text));
+    expect(() => validateSqlDefaultCacheSafety(node)).not.toThrow();
+    expect(() => validateSqlDefaultCacheSafety(node)).not.toThrow();
+  },
+);
+test('RV06 graph aliases are not extra calls, but distinct call objects are; inputs propagate volatility', () => {
+  const call = { kind: 'sysfun', name: 'RANDOM', args: [], sql: 'SYSFUN.RANDOM()' };
+  expect(() =>
+    validateSqlVolatileEvaluation({
+      value: call,
+      outputs: [{ value: call }],
+      selector: call,
+      betweenLeft: call,
+    }),
+  ).not.toThrow();
+  expect(() => validateSqlVolatileEvaluation({ left: call, right: structuredClone(call) })).toThrow(
+    '複数volatile呼出し',
+  );
+  expect(() =>
+    validateSqlVolatileEvaluation({
+      kind: 'concat',
+      args: [
+        { kind: 'input', slot: 0, nondeterministic: true },
+        { kind: 'input', slot: 1, nondeterministic: true },
+      ],
+    }),
+  ).toThrow('複数volatile呼出し');
+  expect(() => validateSqlVolatileEvaluation(call)).not.toThrow();
+});
+
+test.each(incompatibleBlobCases)(
+  'RV03 BLOB/bit CASE is a check-time type error, including NULL/dead branches: %s',
+  (expression) => {
+    const node = parseSqlDefault('DATE(LENGTH(' + expression + '))');
+    const before = structuredClone(node);
+    expect(() => validateSqlDefaultArguments(node)).toThrow(
+      /ConditionalNode.*BLOB\(java.sql.Blob\).*byte\[\]/,
+    );
+    expect(node).toEqual(before);
+  },
+);
 
 test('regenerable input slots are followed except through NULLIF retained left, never its right', () => {
   const input = {
@@ -91,17 +165,9 @@ test.each([
   },
 );
 
-test.each(['DATE(PI())', 'DATE(COS(0))'])(
-  'unresolved standard SYSFUN aliases remain ordinary implementation work, not D16 rare Java: %s',
-  (text) => {
-    try {
-      parseSqlDefault(text);
-      throw new Error('unresolved alias was accepted');
-    } catch (error) {
-      expect(String(error)).toContain('ABI/catalog');
-      expect(String(error)).not.toContain('D16');
-    }
-  },
+test.each(['PI()', 'COS(0)', '"PI"()', 'cos(0)'])(
+  'ordinary SYSFUN fallback is canonical, not a rare Java refusal: %s',
+  (text) => expect(parseSqlDefault('DATE(' + text + ')').sql).toMatch(/DATE\(SYSFUN\.(PI|COS)\(/),
 );
 
 test.each([
@@ -565,9 +631,43 @@ test.each([
 ])('continuation original binder/syntax refusals stay visible: %s', (text) =>
   expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow(),
 );
+test.each([
+  [1, 'REAL'],
+  [23, 'REAL'],
+  [24, 'DOUBLE'],
+  [52, 'DOUBLE'],
+] as const)('FLOAT(%s) has the source binary-precision family %s', (precision, family) => {
+  const node = parseSqlDefault(`DATE(CAST(1 AS FLOAT(${precision})))`);
+  expect(node.sql).toBe(`DATE(CAST(1 AS ${family}))`);
+  expect(parseSqlDefault(node.sql)).toEqual(node);
+});
+test.each([0, 53, -1, 1.5])('FLOAT(%s) is not a valid Derby precision', (precision) => {
+  expect(() => parseSqlDefault(`DATE(CAST(1 AS FLOAT(${precision})))`)).toThrow('FLOAT');
+});
+test.each([
+  "DATE(LENGTH(CAST(X'ff0020' AS BLOB(2))))",
+  "DATE(LENGTH(CAST('abc' AS LONG VARCHAR)))",
+  "DATE(LENGTH(CAST(X'ff' AS BLOB(1K))))",
+  "DATE(LENGTH(CAST(X'ff' AS LONG VARCHAR FOR BIT DATA)))",
+])('remaining binary CASTs retain canonical reopenable metadata: %s', (text) => {
+  const node = parseSqlDefault(text);
+  expect(validateSqlDefaultArguments(node)).toBe('DATE');
+  expect(parseSqlDefault(node.sql)).toEqual(node);
+});
+test.each([
+  'DATE(LENGTH(CAST(CAST(NULL AS BLOB) AS VARCHAR(2) FOR BIT DATA)))',
+  "DATE(LENGTH(COALESCE(CAST(NULL AS BLOB),X'00')))",
+  'DATE(LENGTH(NULLIF(CAST(NULL AS BLOB),CAST(NULL AS BLOB))))',
+  "DATE(LENGTH(CAST(X'00' AS BLOB(0))))",
+  "DATE(CAST('2028-02-29' AS LONG VARCHAR))",
+  "DATE(CAST(CAST('1' AS LONG VARCHAR) AS INTEGER))",
+])('LOB/compiler legality is independent of NULL: %s', (text) => {
+  expect(() => validateSqlDefaultArguments(parseSqlDefault(text))).toThrow();
+});
+
 test('SYSFUN body availability is not mislabeled as missing application routine material', () => {
   expect(validateSqlDefaultArguments(parseSqlDefault('DATE(SYSFUN.SIN(1))'))).toBe('DATE');
-  expect(() => parseSqlDefault('DATE(PI())')).toThrow('ABI/catalog');
+  expect(parseSqlDefault('DATE(PI())').sql).toBe('DATE(SYSFUN.PI())');
   expect(() => parseSqlDefault('DATE({fn CEIL(1)})')).toThrow('escapedValueFunction');
   expect(() => parseSqlDefault("DATE(CONCAT('a','b'))")).toThrow('ABI/catalog');
 });
@@ -604,8 +704,6 @@ test.each([
   expect(() => parseSqlDefault(text)).toThrow('NON_DETERMINISTIC_ILLEGAL'),
 );
 test.each([
-  ['DATE({fn TIMESTAMPDIFF(SQL_TSI_DAY,DATE(1),DATE(2))})', 'JVM timezone'],
-  ['TIMESTAMP({fn TIMESTAMPADD(SQL_TSI_MONTH,1,DATE(1))})', 'JVM timezone'],
   [
     "DATE(XMLSERIALIZE(XMLPARSE(DOCUMENT '<v>2028-02-29</v>' PRESERVE WHITESPACE) AS VARCHAR(100)))",
     'XML_DOC_ANY/sequence carrier',
@@ -757,6 +855,15 @@ test('simple CASE selector provenance does not include volatile WHEN values', ()
   if (node.kind !== 'temporal' || node.args[0]!.kind !== 'case') throw new Error('expected CASE');
   expect(node.args[0]!.selector).toMatchObject({ kind: 'atom', sql: '2' });
 });
+test.each(['UPPER', 'LOWER', 'UCASE', 'LCASE'])(
+  '%s retains the source database-locale refusal, not a host mapping',
+  (name) => {
+    expect(() => parseSqlDefault('DATE(LENGTH(' + name + "('i')))")).toThrow(
+      'DB territory/case-mapping',
+    );
+    expect(() => parseSqlDefault('DATE(LENGTH(' + name + "('i')))")).toThrow('D15');
+  },
+);
 
 test('constructor numeric expressions have a bounded shared-parser operation budget', () => {
   expect(() =>

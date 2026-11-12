@@ -5,6 +5,7 @@ import {
   sqliteRuntimeAffinity as affinity,
   nativeBinaryType,
   javaDoubleString,
+  javaFloatString,
   javaNumericInput,
   parseSqlDefault,
   parseSqlTemporal,
@@ -13,13 +14,14 @@ import {
   sqlTimestampDate,
   sqlExtractTemporal,
   sqlDefaultCastType,
-  sqlDefaultClob,
+  sqlDefaultBlob,
   sqlDefaultNondeterministic,
   sqlDefaultCoalesceReceiver as coalesceReceiver,
   validateSqlDefaultCacheSafety,
   validateSqlDefaultArguments,
   validateSqlImplicitNumericCast,
   type SqlDefault,
+  type SqlNativeContext,
   type ModelDocument,
   type ModelTable,
   type ModelField,
@@ -37,10 +39,12 @@ import {
   sqlNativeSysfun,
   sqlNativeBoolean,
   sqlNativeTemporal,
+  sqlNativeTemporalText,
   sqlNativeInt,
   sqlNativeBinaryCast,
   sqlNativeBinaryConcat,
   sqlNativeBinaryLength,
+  sqlNativeConcat,
 } from './sql-native-functions';
 import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
 import {
@@ -393,44 +397,106 @@ function defaultCastSize(node: Extract<SqlDefault, { kind: 'cast' }>): number {
           ? 5
           : 1;
 }
-function defaultStringType(node: SqlDefault): { width: number; varying: boolean } {
-  if (node.kind === 'input' && validateSqlDefaultArguments(node) === 'string')
-    return { width: node.size, varying: node.target !== 'CHAR' };
-  if (node.kind === 'cast' && sqlDefaultCastType(node.target) === 'string')
-    return { width: defaultCastSize(node), varying: node.target !== 'CHAR' };
+type DefaultStringType = {
+  width: number;
+  varying: boolean;
+  family: 'CHAR' | 'VARCHAR' | 'LONG VARCHAR' | 'CLOB';
+};
+/** ConcatenationOperatorNode:392–499: result family follows DECLARED types,
+ * not current values. CHAR+CHAR promotes at 254; a varying operand promotes
+ * at 4000; LONG stays LONG unless CLOB dominates. */
+function defaultStringType(node: SqlDefault): DefaultStringType {
+  const descriptor = (width: number, family: DefaultStringType['family']): DefaultStringType => ({
+    width,
+    family,
+    varying: family !== 'CHAR',
+  });
+  if (
+    (node.kind === 'input' || node.kind === 'cast') &&
+    validateSqlDefaultArguments(node) === 'string'
+  )
+    return descriptor(
+      node.kind === 'cast' ? defaultCastSize(node) : node.size,
+      node.target === 'CHAR'
+        ? 'CHAR'
+        : node.target === 'CLOB'
+          ? 'CLOB'
+          : ['LONGVARCHAR', 'LONG VARCHAR'].includes(node.target)
+            ? 'LONG VARCHAR'
+            : 'VARCHAR',
+    );
   if (node.kind === 'atom' && node.valueKind === 'string')
-    return { width: decodeDefault(node.sql)!.length, varying: false };
-  if (node.kind === 'register') return { width: 128, varying: true };
+    return descriptor(decodeDefault(node.sql)!.length, 'CHAR');
+  if (node.kind === 'register') return descriptor(128, 'VARCHAR');
   if (node.kind === 'builtin' && ['TRIM', 'SUBSTR'].includes(node.name)) {
     const source = defaultStringType(node.args[0]!);
     const length =
       node.name === 'SUBSTR' && node.args[2]?.kind === 'atom' && node.args[2].valueKind === 'number'
         ? Number(node.args[2].sql)
         : source.width;
-    return { width: Math.min(source.width, length), varying: true };
+    return descriptor(
+      Math.min(source.width, length),
+      source.family === 'CLOB' ? 'CLOB' : 'VARCHAR',
+    );
   }
   const types = resultArguments(node)
     .filter((arg) => validateSqlDefaultArguments(arg) === 'string')
     .map(defaultStringType);
-  return {
-    width:
-      node.kind === 'concat'
-        ? Math.min(
-            sqlDefaultClob(node) ? 2147483647 : Number.MAX_SAFE_INTEGER,
-            types.reduce((sum, type) => sum + type.width, 0),
-          )
-        : Math.max(0, ...types.map((type) => type.width)),
-    varying: types.some((type) => type.varying),
-  };
+  const clob = types.some((type) => type.family === 'CLOB'),
+    long = types.some((type) => type.family === 'LONG VARCHAR');
+  if (node.kind === 'concat') {
+    const sum = types.reduce(
+      (width, type) => width + (clob && type.family === 'LONG VARCHAR' ? 32768 : type.width),
+      0,
+    );
+    if (clob) return descriptor(Math.min(2147483647, sum), 'CLOB');
+    if (long || (types.some((type) => type.varying) && sum > 4000))
+      return descriptor(32700, 'LONG VARCHAR');
+    return descriptor(sum, sum > 254 || types.some((type) => type.varying) ? 'VARCHAR' : 'CHAR');
+  }
+  const family = clob
+    ? 'CLOB'
+    : long
+      ? 'LONG VARCHAR'
+      : types.some((type) => type.varying)
+        ? 'VARCHAR'
+        : 'CHAR';
+  return descriptor(Math.max(0, ...types.map((type) => type.width)), family);
+}
+/** A declared inferred LONG result is not proof of a SQLLongvarchar receiver:
+ * BinaryOperatorNode:495–537 chooses the higher-precedence operand (right on
+ * ties), whereas constant folding uses the result DVD. Do not claim its
+ * >32700 behavior without that provenance. The bounded fallback agrees for
+ * small/NULL values and visibly refuses oversized uncertain values. */
+function defaultConcatFamily(node: Extract<SqlDefault, { kind: 'concat' }>): string {
+  const family = defaultStringType(node).family;
+  if (family !== 'LONG VARCHAR') return family;
+  const rank = { CHAR: 0, VARCHAR: 1, 'LONG VARCHAR': 2, CLOB: 3 };
+  const [left, right] = node.args;
+  const receiver =
+    rank[defaultStringType(left!).family] > rank[defaultStringType(right!).family] ? left! : right!;
+  return (receiver.kind === 'cast' || receiver.kind === 'input') &&
+    defaultStringType(receiver).family === 'LONG VARCHAR'
+    ? family
+    : 'unverified LONG VARCHAR';
 }
 /** Binary result lineage for COALESCE's post-selection setWidth. Hex
  * literals are VARBIT (G:12002–12021), not fixed BIT. Conditions and NULLIF's
  * comparison operand never contribute to the result descriptor. */
-function defaultBinaryType(node: SqlDefault): { width: number; varying: boolean } {
-  if (node.kind === 'cast' || node.kind === 'input')
-    return { width: node.size, varying: !['CHAR FOR BIT DATA', 'BINARY'].includes(node.target) };
+function defaultBinaryType(node: SqlDefault): { width: number; varying: boolean; target: string } {
+  if (node.kind === 'cast' || node.kind === 'input') {
+    const target =
+      node.target === 'BLOB'
+        ? 'BLOB'
+        : ['LONGVARBINARY', 'LONG VARCHAR FOR BIT DATA'].includes(node.target)
+          ? 'LONG VARCHAR FOR BIT DATA'
+          : ['CHAR FOR BIT DATA', 'BINARY'].includes(node.target)
+            ? 'CHAR FOR BIT DATA'
+            : 'VARCHAR FOR BIT DATA';
+    return { width: node.size, varying: target !== 'CHAR FOR BIT DATA', target };
+  }
   if (node.kind === 'atom' && node.valueKind === 'binary')
-    return { width: (node.sql.length - 3) / 2, varying: true };
+    return { width: (node.sql.length - 3) / 2, varying: true, target: 'VARCHAR FOR BIT DATA' };
   const types = resultArguments(node)
     .filter((arg) => validateSqlDefaultArguments(arg) === 'binary')
     .map(defaultBinaryType);
@@ -438,14 +504,24 @@ function defaultBinaryType(node: SqlDefault): { width: number; varying: boolean 
     node.kind === 'concat'
       ? types.reduce((sum, type) => sum + type.width, 0)
       : Math.max(0, ...types.map((type) => type.width));
-  if (node.kind === 'concat' && width > 4000)
-    throw new StorageError(
-      'DEFAULT: LONG VARCHAR FOR BIT DATAのCOALESCE結果adapterは未実装です。',
-      422,
-    );
+  const varying = types.some((type) => type.varying) || (node.kind === 'concat' && width > 254);
+  const target = sqlDefaultBlob(node)
+    ? 'BLOB'
+    : types.some((type) => type.target === 'LONG VARCHAR FOR BIT DATA') ||
+        (node.kind === 'concat' && varying && width > 4000)
+      ? 'LONG VARCHAR FOR BIT DATA'
+      : varying
+        ? 'VARCHAR FOR BIT DATA'
+        : 'CHAR FOR BIT DATA';
   return {
-    width,
-    varying: types.some((type) => type.varying) || (node.kind === 'concat' && width > 254),
+    width:
+      target === 'BLOB'
+        ? Math.min(width, 2147483647)
+        : target === 'LONG VARCHAR FOR BIT DATA'
+          ? 32700
+          : width,
+    varying,
+    target,
   };
 }
 function nativeBinaryValue(sql: string): Uint8Array | null {
@@ -463,6 +539,7 @@ function implicitNumberType(character: SqlDefault, numeric: DefaultNumberType): 
     : numeric;
 }
 function defaultNumberType(node: SqlDefault): DefaultNumberType {
+  if (node.kind === 'calendar') return { family: 'bigint', bits: 64, precision: 19, scale: 0 };
   if (node.kind === 'sysfun')
     return node.name === 'SIGN'
       ? { family: 'integer', bits: 32, precision: 10, scale: 0 }
@@ -748,44 +825,37 @@ export function fixedNumericBinding(node: SqlDefault) {
 export function lowerSqlNativeExpression(
   node: SqlDefault,
   input: (slot: number, target: string) => string,
+  nativeContext?: SqlNativeContext,
 ) {
   validateDefaultCacheSafety(node);
-  const attach = (value: SqlDefault): SqlDefault =>
-    value.kind === 'input'
-      ? { ...value, sql: input(value.slot, value.target) }
+  const attach = (value: SqlDefault): SqlDefault => ({
+    ...value,
+    ...(nativeContext ? { nativeContext } : {}),
+    ...(value.kind === 'input'
+      ? { sql: input(value.slot, value.target) }
       : 'args' in value
-        ? { ...value, args: value.args.map(attach) }
-        : value;
+        ? { args: value.args.map(attach) }
+        : {}),
+  });
   const bound = bindDefaultCaseResults(attach(node), true);
   validateSqlDefaultArguments(bound);
-  const refusePendingBinary = (value: SqlDefault): void => {
-    if (
-      value.kind === 'builtin' &&
-      value.name === 'LENGTH' &&
-      validateSqlDefaultArguments(value.args[0]!) === 'binary'
-    )
-      throw new StorageError(
-        'LENGTH(binary): C7の共有catalog adapter統合待ちです。述語では拒否します。',
-        422,
-      );
-    if (value.kind === 'concat' && validateSqlDefaultArguments(value) === 'binary')
-      throw new StorageError(
-        'CONCAT(binary): C7の共有raw-byte catalog adapter統合待ちです。UTF-16で代用しません。',
-        422,
-      );
-    if ('args' in value) value.args.forEach(refusePendingBinary);
-  };
-  refusePendingBinary(bound);
   validateDefaultCapabilities(bound);
   const type = validateSqlDefaultArguments(bound);
   const descriptor = type === 'number' ? defaultNumberType(bound) : undefined;
   const string =
-    type === 'string' ? { ...defaultStringType(bound), clob: sqlDefaultClob(bound) } : undefined;
+    type === 'string'
+      ? {
+          ...defaultStringType(bound),
+          clob: defaultStringType(bound).family === 'CLOB',
+          long: defaultStringType(bound).family === 'LONG VARCHAR',
+        }
+      : undefined;
   return {
     sql: type === 'number' ? numericOperand(bound) : expressionOperand(bound),
     type,
     descriptor,
     string,
+    binary: type === 'binary' ? defaultBinaryType(bound) : undefined,
   };
 }
 export function fixedNumericConstant(node: SqlDefault): DerbyNumber | null {
@@ -1160,7 +1230,12 @@ function numericOperand(node: SqlDefault): string {
       ? '(xtea_sql_number_cast(' + literal(JSON.stringify(type)) + ',0,' + sql + '))'
       : sql;
   }
-  if (node.kind === 'builtin' || node.kind === 'extract' || node.kind === 'sysfun')
+  if (
+    node.kind === 'builtin' ||
+    node.kind === 'extract' ||
+    node.kind === 'sysfun' ||
+    node.kind === 'calendar'
+  )
     return evaluateNativeDefault(node);
   if (node.kind !== 'numeric')
     throw new StorageError('DEFAULT: 動的数値の型を確定できません。', 422);
@@ -1194,7 +1269,14 @@ function stringOperand(node: SqlDefault): string {
   if (validateSqlDefaultArguments(node) === 'binary') return expressionOperand(node);
   if (!currentDefault(node)) {
     const value = decodeDefault(evaluateNativeDefault(node));
-    return value === null ? 'NULL' : "X'" + Buffer.from(value, 'utf16le').toString('hex') + "'";
+    if (value === null) return 'NULL';
+    // Both carriers are accepted by the same catalog. Prefer compact native
+    // TEXT when UTF-8 round-trips losslessly; unconditional UTF-16 hex grows a
+    // legal 32700-char DEFAULT beyond the SQL/schema reader's 100000 limit.
+    // NUL and unpaired surrogates still need the exact raw UTF-16 carrier.
+    return !value.includes('\0') && Buffer.from(value, 'utf8').toString('utf8') === value
+      ? literal(value)
+      : "X'" + Buffer.from(value, 'utf16le').toString('hex') + "'";
   }
   return expressionOperand(node);
 }
@@ -1210,6 +1292,37 @@ function evaluateDefaultExpression(
 ): string {
   const type = validateSqlDefaultArguments(node);
   const dynamic = currentDefault(node);
+  if (node.kind === 'calendar') {
+    const context = node.nativeContext!;
+    const [receiver, other] = node.args;
+    const receiverType = validateSqlDefaultArguments(receiver!);
+    const otherType = validateSqlDefaultArguments(other!);
+    const sql =
+      otherType === 'null'
+        ? 'NULL'
+        : node.operator === 'TIMESTAMPADD'
+          ? numericOperand(other!)
+          : expressionOperand(other!);
+    return (
+      '(xtea_sql_calendar(' +
+      literal(node.operator) +
+      ',' +
+      literal(node.interval) +
+      ',' +
+      literal(receiverType === 'null' ? 'TIMESTAMP' : receiverType) +
+      ',' +
+      expressionOperand(receiver!) +
+      ',' +
+      literal(otherType === 'null' ? 'TIMESTAMP' : otherType) +
+      ',' +
+      sql +
+      ',' +
+      context.currentDateSQL +
+      ',' +
+      literal(JSON.stringify(context.calendarProfile)) +
+      '))'
+    );
+  }
   if (node.kind === 'sysfun') {
     if (!dynamic) return nativeNumber(node)?.text ?? 'NULL';
     const type = literal(JSON.stringify(sysfunParameterType(node)));
@@ -1271,7 +1384,7 @@ function evaluateDefaultExpression(
         const descriptor = defaultBinaryType(node);
         return (
           '(xtea_sql_binary_normalize(' +
-          literal(descriptor.varying ? 'VARCHAR FOR BIT DATA' : 'CHAR FOR BIT DATA') +
+          literal(descriptor.target) +
           ',' +
           descriptor.width +
           ',' +
@@ -1292,12 +1405,7 @@ function evaluateDefaultExpression(
     if (node.kind === 'scalar' && node.name === 'COALESCE' && type === 'binary') {
       const descriptor = defaultBinaryType(node);
       return literal(
-        sqlNativeBinaryCast(
-          nativeBinaryValue(sql),
-          descriptor.varying ? 'VARCHAR FOR BIT DATA' : 'CHAR FOR BIT DATA',
-          descriptor.width,
-          true,
-        ),
+        sqlNativeBinaryCast(nativeBinaryValue(sql), descriptor.target, descriptor.width, true),
       );
     }
     if (node.kind === 'scalar' && node.name === 'COALESCE' && type === 'string') {
@@ -1396,7 +1504,11 @@ function evaluateDefaultExpression(
     if (dynamic)
       return type === 'binary'
         ? '(xtea_sql_binary_concat(' + node.args.map(expressionOperand).join(',') + '))'
-        : '(xtea_sql_concat(' + node.args.map(stringOperand).join(',') + '))';
+        : '(xtea_sql_concat(' +
+            literal(defaultConcatFamily(node)) +
+            ',' +
+            node.args.map(stringOperand).join(',') +
+            '))';
     const args = node.args.map((arg) => decodeDefault(evaluateNativeDefault(arg)));
     if (args.includes(null)) return 'NULL';
     if (type === 'binary')
@@ -1406,7 +1518,7 @@ function evaluateDefaultExpression(
           Buffer.from(args[1]!.slice(2, -1), 'hex'),
         ),
       );
-    return literal(args.join(''));
+    return literal(sqlNativeConcat(defaultConcatFamily(node), args[0]!, args[1]!));
   }
   if (type === 'number') {
     if (dynamic)
@@ -1438,14 +1550,28 @@ function evaluateDefaultExpression(
     );
   }
   if (dynamic) {
-    const arg =
-      source === 'string' ? stringOperand(node.args[0]!) : expressionOperand(node.args[0]!);
+    let arg = source === 'string' ? stringOperand(node.args[0]!) : expressionOperand(node.args[0]!);
     if (source === 'null') return arg;
     if (['DATE', 'TIME', 'TIMESTAMP', 'boolean'].includes(type) && source === type) return arg;
     if (type === 'string') {
+      if (['DATE', 'TIME', 'TIMESTAMP'].includes(source))
+        arg =
+          '(xtea_sql_temporal_text(' +
+          literal(source) +
+          ',' +
+          arg +
+          ',' +
+          (foldedDefaultConstant(node) ? 1 : 0) +
+          ',' +
+          (node.nativeContext
+            ? literal(JSON.stringify(node.nativeContext.calendarProfile))
+            : 'NULL') +
+          '))';
       const value =
         source === 'number'
-          ? numericOperand(node.args[0]!)
+          ? defaultNumberType(node.args[0]!).family === 'real'
+            ? '(xtea_sql_real_text(' + numericOperand(node.args[0]!) + '))'
+            : numericOperand(node.args[0]!)
           : source === 'boolean'
             ? '(xtea_sql_boolean_text(' + arg + '))'
             : arg;
@@ -1468,6 +1594,14 @@ function evaluateDefaultExpression(
     if (source === 'TIMESTAMP' && type === 'TIME') return temporalExpression(node.args[0]!, 'TIME');
     if (source === 'DATE' && type === 'TIMESTAMP')
       return '(' + jdbcDateSQL(arg) + " || ' 00:00:00')";
+    if (type === 'TIMESTAMP' && source === 'string')
+      return (
+        '(xtea_sql_timestamp_cast(' +
+        arg +
+        ',' +
+        literal(JSON.stringify(node.nativeContext!.calendarProfile)) +
+        '))'
+      );
     if (['DATE', 'TIME', 'TIMESTAMP'].includes(type))
       return (
         '(xtea_sql_temporal(' +
@@ -1488,6 +1622,15 @@ function evaluateDefaultExpression(
   if (text === null) return 'NULL';
   if (type === 'string') {
     const size = defaultCastSize(node);
+    if (source === 'number' && defaultNumberType(node.args[0]!).family === 'real')
+      text = javaFloatString(Number(text));
+    if (['DATE', 'TIME', 'TIMESTAMP'].includes(source))
+      text = sqlNativeTemporalText(
+        source as 'DATE' | 'TIME' | 'TIMESTAMP',
+        text,
+        foldedDefaultConstant(node),
+        node.nativeContext?.calendarProfile,
+      )!;
     if (source === 'boolean') text = text.toLowerCase();
     if (
       text.length > size &&
@@ -1534,7 +1677,13 @@ function temporalExpression(
       value = decodeDefault(sql);
     if (value === null) return 'NULL';
     if (!binary)
-      return expressionOperand({ kind: 'temporal', type: target, args: [node], sql: '' });
+      return expressionOperand({
+        kind: 'temporal',
+        type: target,
+        args: [node],
+        sql: '',
+        ...(node.nativeContext ? { nativeContext: node.nativeContext } : {}),
+      });
     return literal(
       target === 'TIME'
         ? sqlTimestampTime(value, source === 'TIME')
@@ -1577,6 +1726,7 @@ function currentDefault(node: SqlDefault): boolean {
     return false;
   return (
     node.kind === 'input' ||
+    node.kind === 'calendar' ||
     node.kind === 'current' ||
     ('args' in node && node.args.some(currentDefault))
   );
@@ -1609,12 +1759,62 @@ function foldedDefaultConstant(node: SqlDefault): boolean {
     );
   return node.target === 'CHAR' || (source === 'boolean' && target === 'boolean');
 }
+function requireNativeCalendarContext(node: SqlDefault): SqlNativeContext {
+  const context = node.nativeContext,
+    profile = context?.calendarProfile;
+  if (
+    !profile ||
+    profile.kind !== 'fixed-offset' ||
+    !Number.isInteger(profile.offsetMilliseconds) ||
+    Math.abs(profile.offsetMilliseconds) > 86400000 ||
+    !context?.currentDateSQL
+  )
+    throw new StorageError(
+      'D15: JDBC日時演算/文字変換（JDBC Calendar/profile、JDBC getString、JDBC toString/calendar）には明示的calendar/clock profileが必要です。host/JVM timezoneやUTCを推測しません。',
+      422,
+    );
+  return context;
+}
 function validateDefaultCapabilities(node: SqlDefault): void {
   if (node.kind === 'atom' && node.valueKind === 'number') nativeNumber(node);
   if (node.kind === 'atom' && node.valueKind === 'temporal')
-    parseSqlTemporal(node.type, decodeDefault(node.sql)!);
+    parseSqlTemporal(node.type, decodeDefault(node.sql)!, undefined, true);
   if (node.kind === 'register') evaluateNativeDefault(node); // D15, even under NULL/dead CASE arms.
+  if (node.kind === 'calendar') {
+    requireNativeCalendarContext(node);
+    if (
+      node.operator === 'TIMESTAMPADD' &&
+      validateSqlDefaultArguments(node.args[1]!) !== 'null' &&
+      !['integer', 'bigint'].includes(defaultNumberType(node.args[1]!).family)
+    )
+      throw new StorageError(
+        'TernaryOperatorNode:889–897: TIMESTAMPADDのcountは整数型だけです。',
+        422,
+      );
+  }
   if ('args' in node) node.args.forEach(validateDefaultCapabilities);
+  // Recheck resolved descriptors too: VARCHAR concatenation may have become
+  // LONG at bind time even without an explicit LONG cast in authored text.
+  const longArgs =
+    'args' in node &&
+    node.args.some(
+      (arg) =>
+        validateSqlDefaultArguments(arg) === 'string' &&
+        defaultStringType(arg).family === 'LONG VARCHAR',
+    );
+  if (
+    longArgs &&
+    (node.kind === 'temporal' ||
+      node.kind === 'extract' ||
+      node.kind === 'numeric' ||
+      (node.kind === 'cast' && !['string', 'boolean'].includes(sqlDefaultCastType(node.target))) ||
+      (node.kind === 'scalar' && node.name === 'NULLIF') ||
+      (node.kind === 'predicate' && node.operator !== 'LIKE' && !node.operator.startsWith('IS ')))
+  )
+    throw new StorageError(
+      'CharTypeCompiler/DataTypeDescriptor: LONG VARCHARのこの変換/比較は原本で許可されません。',
+      422,
+    );
   if (
     node.kind === 'scalar' &&
     node.name === 'COALESCE' &&
@@ -1664,20 +1864,8 @@ function validateDefaultCapabilities(node: SqlDefault): void {
   if (node.kind === 'cast') {
     const source = validateSqlDefaultArguments(node.args[0]!);
     if (node.target === 'TIMESTAMP' && source === 'string' && !foldedDefaultConstant(node))
-      throw new StorageError(
-        'DEFAULT: 非定数文字のTIMESTAMP CASTにはJDBC Calendar/profile adapterが必要です。',
-        422,
-      );
+      requireNativeCalendarContext(node);
     const character = sqlDefaultCastType(node.target) === 'string';
-    if (
-      source === 'number' &&
-      defaultNumberType(node.args[0]!).family === 'real' &&
-      (character || ['DECIMAL', 'NUMERIC'].includes(node.target))
-    )
-      throw new StorageError(
-        'REAL getStringの文字/DECIMAL CASTには共有Float文字表示adapterが必要です。lossless数値carrierで代用しません。',
-        422,
-      );
     // CastNode:334–346 binds literal temporal -> CHAR through the JDBC
     // object's toString(), not SQLDate/SQLTime.getString(). VARCHAR and
     // non-constant CHAR casts follow the separate runtime getString path.
@@ -1686,15 +1874,8 @@ function validateDefaultCapabilities(node: SqlDefault): void {
       ['DATE', 'TIME', 'TIMESTAMP'].includes(source) &&
       foldedDefaultConstant(node)
     )
-      throw new StorageError(
-        'DEFAULT: E18: bind-folded日時のCHAR文字CASTにはJDBC toString/calendar表示adapterが必要です。損失なしcarrierを文字出力として代用しません。',
-        422,
-      );
-    if (character && source === 'TIMESTAMP')
-      throw new StorageError(
-        'DEFAULT: E18: TIMESTAMPの文字CASTにはJDBC getString/calendar表示adapterが必要です。損失なしcarrierを文字出力として代用しません。',
-        422,
-      );
+      requireNativeCalendarContext(node);
+    if (character && source === 'TIMESTAMP') requireNativeCalendarContext(node);
 
     if (foldedDefaultConstant(node)) evaluateDefaultExpression(node);
   }
@@ -1714,6 +1895,21 @@ function bindDefaultCaseResults(node: SqlDefault, runtime = false): SqlDefault {
     ...(mustRun && !foldedDefaultConstant(node) ? { runtimeDefault: true as const } : {}),
   };
   if (bound.kind !== 'case') return bound;
+  const results = resultArguments(bound).filter(
+    (arg) => validateSqlDefaultArguments(arg) !== 'null',
+  );
+  if (
+    results.some(
+      (arg) =>
+        validateSqlDefaultArguments(arg) === 'string' &&
+        defaultStringType(arg).family === 'LONG VARCHAR',
+    ) &&
+    results.some((arg) => validateSqlDefaultArguments(arg) !== 'string')
+  )
+    throw new StorageError(
+      'ConditionalNode:251–277: LONG VARCHARと別Java系列のCASE結果は原本で型互換ではありません。',
+      422,
+    );
   const target = validateSqlDefaultArguments(bound);
   return {
     ...bound,
@@ -1728,6 +1924,9 @@ function bindDefaultCaseResults(node: SqlDefault, runtime = false): SqlDefault {
         size: 0,
         scale: 0,
         args: [arg],
+        ...(bound.nativeContext || arg.nativeContext
+          ? { nativeContext: bound.nativeContext ?? arg.nativeContext }
+          : {}),
         sql: 'CAST(' + arg.sql + ' AS ' + target.toUpperCase() + ')',
       };
     }),
@@ -1754,7 +1953,9 @@ function evaluateNativeDefault(node: SqlDefault): string {
     );
   if (node.kind === 'atom')
     return node.valueKind === 'temporal'
-      ? node.type + ' ' + literal(parseSqlTemporal(node.type, decodeDefault(node.sql)!))
+      ? node.type +
+          ' ' +
+          literal(parseSqlTemporal(node.type, decodeDefault(node.sql)!, undefined, true))
       : node.sql;
   if (node.kind === 'numeric') {
     if (currentDefault(node)) return numericOperand(node);
@@ -2409,7 +2610,7 @@ function entries(
               table.id +
               '/' +
               reference.id +
-              ': 構文のみ検査。利用者の値は推測せず、強制参照・強制の下流依存があれば拒否します。',
+              ': 構文のみ検査。D11(c): 強制参照とその依存キーは形を検査し、条件は使用時の利用者セッションで確認します。',
           );
       } catch (error) {
         change.errors.push(table.id + '/' + reference.id + ': ' + String(error));

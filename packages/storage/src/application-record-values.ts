@@ -4,6 +4,7 @@ import {
   unpadChar,
   nativeBinaryType,
   referenceFetchedFields,
+  referenceKeyShapeProblems,
   fieldOptionDefinition,
   sourceField,
   type ModelReference,
@@ -339,15 +340,28 @@ export function validateStoredReferenceGraph(
           }
         }
       }
-      for (const reference of contextual)
-        if (reference.enforce)
-          fail(
-            table.id +
-              '/' +
-              reference.id +
-              ': 利用者ごとの動的参照条件、またはその別名に依存する強制参照は公開できません。' +
-              '公開時の整合性ポリシーを決定してください。',
-          );
+      // D11(c): per-user membership is a runtime fact, never a publication
+      // principal/row probe. Check the key shape of each enforced contextual
+      // reference and every contextual parent supplying its alias keys.
+      const requiredShape = new Set([...contextual].filter((reference) => reference.enforce));
+      let added = true;
+      while (added) {
+        added = false;
+        for (const reference of requiredShape)
+          for (const source of reference.fields) {
+            if (!source.includes('.')) continue;
+            const parent = table.references.find(
+              (item) => (item.alias || item.target) === source.slice(0, source.indexOf('.')),
+            );
+            if (parent && contextual.has(parent) && !requiredShape.has(parent)) {
+              requiredShape.add(parent);
+              added = true;
+            }
+          }
+      }
+      for (const reference of requiredShape)
+        for (const problem of referenceKeyShapeProblems(document, table, reference))
+          fail(table.id + '/' + reference.id + ': D11(c) 公開キー形: ' + problem.message);
     }
     const statement = db.prepare(
       'SELECT ' +
@@ -366,8 +380,9 @@ export function validateStoredReferenceGraph(
           ]),
       );
       for (const reference of table.references) {
-        // No enforced consumer can depend on this alias (checked above). Its
-        // syntax was validated, but its user-specific rows are not publish-time facts.
+        // D11(c): this dynamic branch (including enforced descendants) has
+        // syntax/key-shape checks, not one user's publish-time membership test.
+        // Independent static branches still receive the ordinary stored-row check.
         if (contextual.has(reference)) continue;
         const target = document.tables.find((item) => item.id === reference.target);
         if (!target) fail('参照先がありません: ' + reference.target);

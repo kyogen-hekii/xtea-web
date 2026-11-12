@@ -7,8 +7,11 @@ import {
 import {
   readSqlValueTokens,
   sqlDefaultClob,
+  sqlDefaultLongCharacter,
+  sqlDefaultBlob,
   sqlDefaultNondeterministic,
   validateSqlDefaultCacheSafety,
+  validateSqlVolatileEvaluation,
   validateSqlRegeneratedOperand,
   validateSqlDefaultArguments,
   type SqlDefault,
@@ -132,6 +135,8 @@ const reserved = new Set(
     ' ',
   ),
 );
+const binary = (field: { type: string }) =>
+  ['BINARY', 'VARBINARY', 'CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(field.type);
 const textual = (field: { type: string }) =>
   ['CHAR', 'VARCHAR', 'TEXT', 'LONGVARCHAR', 'LONG VARCHAR', 'CLOB'].includes(field.type);
 
@@ -1035,7 +1040,7 @@ class PredicateParser {
         // Literal prefixes belong to the shared value reader, not field
         // resolution (X'ff' must not become a column named X).
         if (
-          ['N', 'X'].includes(this.tokens[at]!.value.toUpperCase()) &&
+          ['N', 'X', 'DATE', 'TIME', 'TIMESTAMP'].includes(this.tokens[at]!.value.toUpperCase()) &&
           this.tokens[at + 1]?.kind === 'string'
         )
           return undefined;
@@ -1098,10 +1103,19 @@ class PredicateParser {
             : resultType === 'string'
               ? sqlDefaultClob(parsed.node)
                 ? 'CLOB'
-                : 'VARCHAR'
+                : sqlDefaultLongCharacter(parsed.node)
+                  ? 'LONGVARCHAR'
+                  : 'VARCHAR'
               : resultType === 'boolean'
                 ? 'BOOLEAN'
-                : resultType,
+                : resultType === 'binary'
+                  ? sqlDefaultBlob(parsed.node)
+                    ? 'BLOB'
+                    : parsed.node.kind === 'cast' &&
+                        parsed.node.target === 'LONG VARCHAR FOR BIT DATA'
+                      ? 'LONGVARBINARY'
+                      : 'VARBINARY'
+                  : resultType,
         start: this.tokens[start]!.start,
         end: this.end(),
       };
@@ -1172,7 +1186,7 @@ class PredicateParser {
     if (
       (token?.kind === 'word' &&
         (this.tokens[this.at + 1]?.value === '(' ||
-          (['N', 'X'].includes(token.value.toUpperCase()) &&
+          (['N', 'X', 'DATE', 'TIME', 'TIMESTAMP'].includes(token.value.toUpperCase()) &&
             this.tokens[this.at + 1]?.kind === 'string') ||
           ['CASE', 'CURRENT', 'CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP'].includes(
             token.value.toUpperCase(),
@@ -1294,6 +1308,16 @@ class PredicateParser {
   }
   private compatible(left: SqlExpression & { type: string }, right: SqlExpression): void {
     if (
+      ['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(left.type) ||
+      ('type' in right &&
+        ['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(right.type))
+    )
+      this.fail(
+        'DataTypeDescriptor:1336–1344: long binary/LOBは比較できません。',
+        'unsupported',
+        right,
+      );
+    if (
       right.kind === 'literal' &&
       right.value !== null &&
       right.valueType === 'number' &&
@@ -1319,6 +1343,7 @@ class PredicateParser {
     if (
       (right.kind === 'field' || right.kind === 'computed' || right.kind === 'aggregate') &&
       !(numeric(left) && numeric(right)) &&
+      !(binary(left) && binary(right)) &&
       !(textual(left) && textual(right)) &&
       left.type !== right.type
     )
@@ -1496,6 +1521,17 @@ function validatePredicateCacheSafety(root: SqlPredicate | SqlExpression): void 
     Object.values(node).forEach(inspect);
   };
   inspect(root);
+  // Separate computed operands/boolean arms/query clauses belong to this one
+  // statement too. Per-computed DEFAULT checks alone cannot see their total.
+  try {
+    validateSqlVolatileEvaluation(root);
+  } catch (error) {
+    throw new SqlParseError(
+      error instanceof Error ? error.message : String(error),
+      root,
+      'unsupported',
+    );
+  }
 }
 /** Shared finite editor/runtime grammar. Empty predicates mean no restriction.
  * Subqueries bind only explicitly supplied definition tables (or the root table). */

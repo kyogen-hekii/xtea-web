@@ -81,8 +81,17 @@ test('O02/S30 merge catalog math, RNG and raw-byte helpers replay in main and bo
           mode + ': ' + name,
         ).toEqual(expected);
     }
+    const beforeRefusal = helper.counts();
+    expect(() =>
+      compileFixedWhere(db, table, 'SYSFUN.RANDOM()>=0 AND SYSFUN.RANDOM()<1', 'r', {
+        logicalTables: true,
+      }),
+    ).toThrow('複数volatile呼出し');
+    expect(helper.counts()).toEqual(beforeRefusal);
+    // Independent statements retain both source-domain bounds without two calls.
     for (const text of [
-      'SYSFUN.RANDOM()>=0 AND SYSFUN.RANDOM()<1',
+      'SYSFUN.RANDOM()>=0',
+      'SYSFUN.RANDOM()<1',
       'CASE WHEN TRUE THEN SYSFUN.COS(0) ELSE SYSFUN.ASIN(2) END=1',
     ]) {
       const query = compileFixedWhere(db, table, text, 'r', { logicalTables: true });

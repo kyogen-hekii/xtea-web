@@ -177,6 +177,9 @@ test('S30 K1 REAL row arithmetic/promotion, comparison/IN, aggregates and NULL p
     ['LENGTH(R+S)=4', [1, 2, 3, 4]],
     ['CAST(ABS(-R) AS DOUBLE)=CAST(R AS DOUBLE)', [1, 2, 3, 4]],
     ['CAST(R AS INTEGER)=16777216', [1]],
+    ['CAST(R AS DECIMAL(20,10))=16777216', [1]],
+    ['CAST(R AS DECIMAL(20,10))=0.1000000000', [2]],
+    ['CAST(R AS DECIMAL(20,10))=0.1000000014', []],
     ['CAST(R AS DOUBLE)=(SELECT CAST(SUM(R) AS DOUBLE) FROM F i)', [1]],
     ['ID=(SELECT CAST(AVG(R)/CAST(4194304 AS REAL) AS INTEGER) FROM F i)', [1]],
     ['ID=(SELECT COUNT(DISTINCT R) FROM F i)', [4]],
@@ -215,8 +218,16 @@ test('S30 K1 REAL row arithmetic/promotion, comparison/IN, aggregates and NULL p
         () => run('CASE WHEN ID=1 THEN ' + expression + ' ELSE 1 END>0'),
         expression,
       ).toThrow();
-    for (const expression of ['CHAR(R)', 'CAST(R AS DECIMAL(10,2))'])
-      expect(() => run(expression + ' IS NULL'), expression).toThrow();
+    expect(run('CHAR(R) IS NULL')).toEqual([
+      [3, null, 3, 3],
+      [4, null, 0, 0],
+      [5, null, 2, 2],
+    ]);
+    expect(run("RTRIM(CHAR(R))='3.4028235E38'")).toEqual([
+      [1, 3.4028234663852886e38, 1, 1],
+      [2, 3.4028234663852886e38, 0.20000000298023224, 0.2],
+    ]);
+    expect(() => run('CAST(R AS DECIMAL(10,2)) IS NULL')).toThrow();
   } finally {
     db.close();
   }
@@ -665,7 +676,6 @@ test('1106c shared catalog bridge: source-defined string, temporal, CAST/CASE an
       ['SYSFUN.EXP(0) = 1', [1, 2, 3, 4]],
       ['SYSFUN.LN(1) = 0', [1, 2, 3, 4]],
       ['{fn LOG(1)} = 0', [1, 2, 3, 4]],
-      ['SYSFUN.RAND(ID) = SYSFUN.RAND(ID)', [1, 2, 3, 4]],
       ['SYSFUN.RAND(ID)=0.7308781907032909', [1]],
       ['SYSFUN.PI()=3.141592653589793', [1, 2, 3, 4]],
       ['{fn PI()}=3.141592653589793', [1, 2, 3, 4]],
@@ -706,6 +716,10 @@ test('1106c shared catalog bridge: source-defined string, temporal, CAST/CASE an
         [1],
       ],
     ];
+    // RV06: seeded calls remain catalog-volatile, even with equal arguments.
+    expect(() => compileFixedWhere(db, table, 'SYSFUN.RAND(ID) = SYSFUN.RAND(ID)', 'r')).toThrow(
+      '複数volatile呼出し',
+    );
     for (const [sql, ids] of cases)
       expect(run(sql), sql).toEqual(rows.filter((row) => ids.includes(Number(row[0]))));
     expect(run('CASE WHEN ID>0 THEN ID ELSE 1/0 END = ID')).toEqual(rows);
@@ -959,23 +973,21 @@ test('shared Derby row arithmetic and LENGTH return source-defined count/order/e
     table.fields.push({ ...newField('BIN', 'Binary'), type: 'BLOB', size: 20 });
     db.exec('ALTER TABLE records ADD COLUMN BIN BLOB');
     db.prepare('UPDATE records SET BIN=? WHERE ID=1').run(new Uint8Array([0, 255]));
-    // Until C7 integrates O02's raw-byte catalog, refuse both operations by
-    // name, even in a constant or cold branch; never decode binary as UTF-16.
+    // C7 now delegates to the same raw-byte catalog as DEFAULT. Preserve
+    // NULL/empty/high/odd bytes, never decode BINARY as UTF-16 text.
     for (const type of ['BLOB', 'VARBINARY']) {
       table.fields.at(-1)!.type = type;
-      for (const text of [
-        'LENGTH(BIN)=2',
-        'LENGTH(BIN || BIN)=2',
-        "LENGTH(X'ff')=1",
-        'ID=CASE WHEN TRUE THEN 1 ELSE LENGTH(BIN) END',
-      ])
-        expect(() => values(text), text).toThrow(/LENGTH\(binary\).*C7/);
-      for (const text of [
-        'BIN || BIN IS NULL',
-        "X'ff' || X'80' IS NULL",
-        "{fn CONCAT(BIN,X'00')} IS NULL",
-      ])
-        expect(() => values(text), text).toThrow(/CONCAT\(binary\).*C7/);
+      db.prepare('UPDATE records SET BIN=? WHERE ID=1').run(new Uint8Array([0, 255]));
+      for (const [text, ids] of [
+        ['LENGTH(BIN)=2', [1]],
+        ['LENGTH(BIN || BIN)=2', []],
+        ["LENGTH(X'ff')=1", [1, 2, 3, 4]],
+        ['ID=CASE WHEN TRUE THEN 1 ELSE LENGTH(BIN) END', [1]],
+        ['BIN || BIN IS NULL', [2, 3, 4]],
+        ["X'ff' || X'80' IS NULL", []],
+        ["{fn CONCAT(BIN,X'00')} IS NULL", [2, 3, 4]],
+      ] as [string, number[]][])
+        expect(values(text), text).toEqual(expected.filter((row) => ids.includes(Number(row[0]))));
       // Other binary carriers stay byte-exact, including high/odd/empty values.
       for (const bytes of [[255], [255, 0, 128], []]) {
         db.prepare('UPDATE records SET BIN=? WHERE ID=1').run(new Uint8Array(bytes));

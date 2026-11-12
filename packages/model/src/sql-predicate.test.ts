@@ -1,5 +1,9 @@
 import { expect, test } from 'vitest';
 import {
+  multipleVolatilePredicates,
+  singleVolatilePredicates,
+} from '../../../tests/fixtures/sql-volatile-order';
+import {
   regenerableQueryCases,
   regenerationPayloads,
 } from '../../../tests/fixtures/sql-regeneration';
@@ -15,6 +19,31 @@ table.fields = [
   { ...newField('VIRTUAL', 'virtual'), virtual: true },
 ];
 const scope = { table };
+test.each(multipleVolatilePredicates)(
+  'RV06 whole predicate multi-call check precedes execution: %s',
+  (text) => {
+    const before = structuredClone(table);
+    for (const value of [text, 'NOT (' + text + ')', 'NOT NOT (' + text + ')']) {
+      expect(() => parseSqlPredicate(value, scope)).toThrow(/複数volatile呼出し.*D16\(a\).*位置/s);
+    }
+    expect(table).toEqual(before);
+  },
+);
+test.each(singleVolatilePredicates)(
+  'RV06 single-call predicates/independent parses remain accepted: %s',
+  (text) => {
+    expect(parseSqlPredicate(text, scope)).not.toBeNull();
+    expect(parseSqlPredicate(text, scope)).not.toBeNull();
+  },
+);
+test('RV06 value-expression entry and statement-stable clocks share the policy', () => {
+  expect(() => parseSqlExpression('SYSFUN.RANDOM()+SYSFUN.RAND(1)', scope)).toThrow(
+    '複数volatile呼出し',
+  );
+  expect(
+    parseSqlExpression('SYSFUN.RANDOM()+YEAR(CURRENT_DATE)-YEAR(CURRENT_DATE)', scope),
+  ).toBeTruthy();
+});
 for (const [payloadKind, payload] of Object.entries(regenerationPayloads))
   test.each(regenerableQueryCases('BOUND', payload))(
     'RV-O02-1111A-01 ' + payloadKind + ' query path %s preserves its model',

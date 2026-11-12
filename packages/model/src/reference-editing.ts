@@ -146,6 +146,48 @@ export function referenceFetchedFields(
   ];
 }
 
+/** Pure key-shape checks shared by ordinary editing and D11(c) publication.
+ * Sizes remain ordinary warnings; a contextual enforced branch must promote
+ * them to publication errors because it cannot validate values using one user. */
+export function referenceKeyShapeProblems(
+  document: ModelDocument,
+  table: ModelTable,
+  ref: ModelReference,
+): ReferenceProblem[] {
+  const problems: ReferenceProblem[] = [];
+  const add = (path: string, message: string, severity: ReferenceProblem['severity'] = 'error') =>
+    problems.push({ path, message, severity });
+  const family = (type: string) =>
+    /^(CHAR|VARCHAR|TEXT|CLOB)$/.test(type)
+      ? 'STRING'
+      : /^(INTEGER|BIGINT|SMALLINT|NUMERIC|DECIMAL|FLOAT|DOUBLE|REAL)$/.test(type)
+        ? 'NUMBER'
+        : type;
+  const target = document.tables.find((item) => item.id === ref.target);
+  if (!target) add('target', '参照先テーブルがありません: ' + ref.target);
+  const keys = ref.targetFields.length ? ref.targetFields : target ? primaryKey(target) : [];
+  if (!keys.length || keys.length !== ref.fields.length)
+    add('fields', '複合参照キーの対応数が一致しません。');
+  if (new Set(keys).size !== keys.length) add('targetFields', '参照先キーが重複しています。');
+  ref.fields.forEach((source, i) => {
+    const resolved = sourceField(document, table, source);
+    if (!resolved) add('fields', '参照元項目がありません: ' + source);
+    const field = target?.fields.find((item) => item.id === keys[i]);
+    if (!field) add('targetFields', '参照先キー項目がありません: ' + (keys[i] ?? ''));
+    if (field?.virtual) add('targetFields', '参照先キーに仮想項目は使えません。');
+    if (resolved && field) {
+      if (family(resolved.field.type) !== family(field.type))
+        add('fields', '参照キーの型が一致しません: ' + source + ' → ' + field.id);
+      if (resolved.field.size !== field.size || resolved.field.scale !== field.scale)
+        add(
+          'fields',
+          '参照キーの桁数・小数桁が一致しません: ' + source + ' → ' + field.id,
+          'warning',
+        );
+    }
+  });
+  return problems;
+}
 /** Save accepts incomplete drafts; apply and runtime require resolved mappings. */
 export function referenceProblems(document: ModelDocument, table: ModelTable): ReferenceProblem[] {
   const problems: ReferenceProblem[] = [];
@@ -156,12 +198,6 @@ export function referenceProblems(document: ModelDocument, table: ModelTable): R
     severity: 'error' | 'warning' = 'error',
   ) => problems.push({ path: `references[${ref.id}].${path}`, message, severity });
   const aliases = table.references.map((ref) => ref.alias || ref.target);
-  const family = (type: string) =>
-    /^(CHAR|VARCHAR|TEXT|CLOB)$/.test(type)
-      ? 'STRING'
-      : /^(INTEGER|BIGINT|SMALLINT|NUMERIC|DECIMAL|FLOAT|DOUBLE|REAL)$/.test(type)
-        ? 'NUMBER'
-        : type;
   const edges = new Map<number, number[]>();
   table.references.forEach((ref, index) => {
     const alias = ref.alias || ref.target;
@@ -179,29 +215,9 @@ export function referenceProblems(document: ModelDocument, table: ModelTable): R
       add(ref, 'alias', '参照別名が空・重複、または主テーブルと衝突しています: ' + alias);
     if (/[.\s]/.test(alias)) add(ref, 'alias', '参照別名に空白・ピリオドは使用できません。');
     const target = document.tables.find((item) => item.id === ref.target);
-    if (!target) add(ref, 'target', '参照先テーブルがありません: ' + ref.target);
-    const keys = ref.targetFields.length ? ref.targetFields : target ? primaryKey(target) : [];
-    if (!keys.length || keys.length !== ref.fields.length)
-      add(ref, 'fields', '複合参照キーの対応数が一致しません。');
-    if (new Set(keys).size !== keys.length)
-      add(ref, 'targetFields', '参照先キーが重複しています。');
-    ref.fields.forEach((source, i) => {
-      const resolved = sourceField(document, table, source);
-      if (!resolved) add(ref, 'fields', '参照元項目がありません: ' + source);
-      const field = target?.fields.find((item) => item.id === keys[i]);
-      if (!field) add(ref, 'targetFields', '参照先キー項目がありません: ' + (keys[i] ?? ''));
-      if (field?.virtual) add(ref, 'targetFields', '参照先キーに仮想項目は使えません。');
-      if (resolved && field) {
-        if (family(resolved.field.type) !== family(field.type))
-          add(ref, 'fields', '参照キーの型が一致しません: ' + source + ' → ' + field.id);
-        if (resolved.field.size !== field.size || resolved.field.scale !== field.scale)
-          add(
-            ref,
-            'fields',
-            '参照キーの桁数・小数桁が一致しません: ' + source + ' → ' + field.id,
-            'warning',
-          );
-      }
+    for (const problem of referenceKeyShapeProblems(document, table, ref))
+      add(ref, problem.path, problem.message, problem.severity);
+    ref.fields.forEach((source) => {
       const qualifier = source.includes('.') ? source.split('.')[0] : table.id;
       if (qualifier !== table.id) {
         const dependency = aliases.indexOf(qualifier!);

@@ -8,6 +8,7 @@ import {
   type SqlTemporalFamily,
   type SqlExpression,
   type SqlDefault,
+  type SqlNativeContext,
   type SqlPredicate,
   type SqlSelect,
   type SqlFrom,
@@ -29,6 +30,8 @@ import { registerDerbyQueryAggregates } from './sql-query-aggregates';
 import type { DerbyNumericType } from './application-decimal';
 /** Executable single-relation readers must use this same explicit FROM alias. */
 export const FIXED_WHERE_ALIAS = 'xtea_base';
+const binary = (field: { type: string }) =>
+  ['BINARY', 'VARBINARY', 'CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(field.type);
 const numeric = (field: ModelField) =>
   ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(field.type);
 function fail(message: string): never {
@@ -46,6 +49,8 @@ export function compileFixedWhere(
   options?: {
     inspectAttribute?: (name: string) => void;
     logicalTables?: boolean;
+    /** Validated compiler input; never authored expression or session guesses. */
+    nativeContext?: SqlNativeContext;
     parameters?: readonly SQLInputValue[] | Readonly<Record<string, SQLInputValue>>;
   },
   document?: ModelDocument,
@@ -107,7 +112,11 @@ export function compileFixedWhere(
   function fieldOf(node: SqlExpression): ModelField | undefined {
     if (node.kind === 'computed') {
       node.inputs.forEach(fieldOf); // Credential checks include unselected CASE arms.
-      const bound = lowerSqlNativeExpression(expressionDescriptors(node), () => 'NULL');
+      const bound = lowerSqlNativeExpression(
+        expressionDescriptors(node),
+        () => 'NULL',
+        options?.nativeContext,
+      );
       return bound.descriptor
         ? numericField(bound.descriptor)
         : {
@@ -116,13 +125,23 @@ export function compileFixedWhere(
               bound.type === 'string'
                 ? bound.string?.clob
                   ? 'CLOB'
-                  : bound.string?.varying
-                    ? 'VARCHAR'
-                    : 'CHAR'
+                  : bound.string?.long
+                    ? 'LONGVARCHAR'
+                    : bound.string?.varying
+                      ? 'VARCHAR'
+                      : 'CHAR'
                 : bound.type === 'boolean'
                   ? 'BOOLEAN'
-                  : bound.type,
-            size: bound.string?.width ?? 30,
+                  : bound.binary
+                    ? bound.binary.target === 'BLOB'
+                      ? 'BLOB'
+                      : bound.binary.target === 'LONG VARCHAR FOR BIT DATA'
+                        ? 'LONGVARBINARY'
+                        : bound.binary.varying
+                          ? 'VARBINARY'
+                          : 'BINARY'
+                    : bound.type,
+            size: bound.string?.width ?? bound.binary?.width ?? 30,
             nullable: true,
           };
     }
@@ -203,6 +222,12 @@ export function compileFixedWhere(
     };
   }
   function key(field: ModelField, sql: string) {
+    if (['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type))
+      fail('DataTypeDescriptor:1336–1344: long binary/LOBは比較できません。');
+    // Equality-only canonical key for GROUP/SET/IN/uniqueness. SQLBinary
+    // ordering compares the original common prefix before ignoring a suffix;
+    // removing pads first is NOT an order-preserving transformation.
+    if (binary(field)) return 'xtea_sql_binary_key(' + sql + ')';
     if (field.type === 'TIMESTAMP') return 'xtea_timestamp_key(' + sql + ')';
     if (field.type === 'DOUBLE') return 'xtea_derby_double_key(' + sql + ')';
     if (field.type === 'REAL') return 'xtea_sql_real_key(' + sql + ')';
@@ -212,6 +237,10 @@ export function compileFixedWhere(
       : orderedExpression(field, sql);
   }
   function comparison(field: ModelField, left: string, right: string, operator: string) {
+    if (['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type))
+      fail('DataTypeDescriptor:1336–1344: long/LOBは比較できません。');
+    if (binary(field))
+      return '(xtea_sql_binary_compare(' + left + ', ' + right + ') ' + operator + ' 0)';
     if (numeric(field) && !['REAL', 'DOUBLE'].includes(field.type))
       return '(xtea_decimal_cmp(' + left + ', ' + right + ') ' + operator + ' 0)';
     return ['CHAR', 'VARCHAR', 'TEXT', 'LONGVARCHAR', 'LONG VARCHAR', 'CLOB'].includes(field.type)
@@ -220,6 +249,8 @@ export function compileFixedWhere(
   }
   function common(left: ModelField, right?: ModelField) {
     if (!right) return left;
+    if (binary(left) && binary(right))
+      return { ...left, type: 'VARBINARY', size: Math.max(left.size, right.size) };
     if (numeric(left) && numeric(right))
       return numericField(
         fixedNumericBinding({
@@ -339,6 +370,7 @@ export function compileFixedWhere(
     const lowered = lowerSqlNativeExpression(
       expressionDescriptors(node),
       (slot, target) => "xtea_sql_input('" + target + "',xtea_input_" + slot + '())',
+      options?.nativeContext,
     );
     // Parameterize only compiler-produced literals, never rewrite authored SQL.
     // This preserves repeated placeholder order in CASE/BETWEEN and leaves SQL

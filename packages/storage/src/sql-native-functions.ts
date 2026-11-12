@@ -1,4 +1,19 @@
 import type { DatabaseSync } from 'node:sqlite';
+import * as nativeCalendar from './sql-native-calendar';
+export {
+  sqlNativeTimestampAdd,
+  sqlNativeTimestampDiff,
+  sqlNativeTimestampValue,
+  sqlNativeTimestampCarrier,
+  sqlNativeTimestampField,
+  sqlNativeTemporalText,
+  sqlNativeTimestampCast,
+  sqlNativeTimestampIntervals,
+  sqlNativeUtcCalendar,
+  type SqlNativeTimestampInterval,
+  type SqlNativeTimestampValue,
+  type SqlNativeCalendarProfile,
+} from './sql-native-calendar';
 import {
   sqlNativeSin,
   sqlNativeCos,
@@ -40,6 +55,8 @@ import { sqlNativeLog } from './sql-native-log';
 export { sqlNativeLog } from './sql-native-log';
 import {
   javaDoubleString,
+  javaFloatString,
+  javaFloatDecimalString,
   javaNumericInput,
   parseFiniteFloat32,
   float32FunctionSource,
@@ -154,7 +171,12 @@ export function sqlNativeNumberCast(
   text = text
     .replace(/^([+-]?)\./, (_match, sign: string) => sign + '0.')
     .replace(/\.(?=[eE]|$)/, '.0');
-  if (type.family === 'decimal') return normalizeDerbyDecimal(text, type);
+  if (type.family === 'decimal') {
+    // SQLReal.typeToBigDecimal -> CHAR, SQLDecimal.getBigDecimal -> legacy
+    // Float.getString, not a widened double or ADR 0006 display approximation.
+    if (!character && type.sourceFamily === 'real') text = javaFloatDecimalString(Number(text));
+    return normalizeDerbyDecimal(text, type);
+  }
   const result = divideExactDecimalAtScale(text, '1', type.scale);
   const n = BigInt(result),
     bits = BigInt(type.bits ?? (type.family === 'bigint' ? 64 : 32));
@@ -189,6 +211,76 @@ export function sqlNativeTemporal(
     ['DATE', 'TIME', 'TIMESTAMP'].includes(source) ? (source as SqlTemporalFamily) : undefined,
   );
 }
+/** Public JDBC call ABI: evaluate receiver, then other expression, then the
+ * statement date. Promotion/getInt happen only inside the method, preserving
+ * SQLTime's NULL receiver and SQLTimestamp's NULL-before-getInt behavior. */
+export function sqlNativeCalendar(
+  operator: string,
+  interval: nativeCalendar.SqlNativeTimestampInterval,
+  receiverType: SqlTemporalFamily,
+  receiverValue: string | null,
+  otherType: SqlTemporalFamily,
+  otherValue: string | null,
+  currentDate: string,
+  profile: nativeCalendar.SqlNativeCalendarProfile,
+): string | null {
+  const receiver = nativeCalendar.sqlNativeTimestampValue(
+    receiverType,
+    receiverValue,
+    currentDate,
+    'receiver',
+  );
+  if (operator === 'TIMESTAMPDIFF') {
+    if (receiver === null || receiver.encodedDate === 0 || otherValue === null) return null;
+    const other = nativeCalendar.sqlNativeTimestampValue(
+      otherType,
+      otherValue,
+      currentDate,
+      'operand',
+    );
+    return nativeCalendar.sqlNativeTimestampDiff(interval, other, receiver, profile);
+  }
+  if (operator !== 'TIMESTAMPADD') throw new Error('JDBC calendar operatorが不正です。');
+  const result = nativeCalendar.sqlNativeTimestampAdd(interval, otherValue, receiver, profile);
+  try {
+    return nativeCalendar.sqlNativeTimestampCarrier(result);
+  } catch {
+    throw new Error(
+      'D16(a) 区分1（ADR 0008）: JDBC演算のmalformed intermediate DVDは標準TIMESTAMP carrierへ近似せず拒否します。内部nanos/timeは補正しません。',
+    );
+  }
+}
+
+/** SQLLongvarchar:140–160: super concatenates first, NULL skips the length
+ * check; a verified SQLLongvarchar receiver has the 32700 UTF-16-unit limit.
+ * Unknown legacy/inferred receiver lineage is an explicitly authorized
+ * category-3 fallback, not a claim that Derby rejects that result. */
+export function sqlNativeConcat(
+  family: string,
+  left: string | null,
+  right: string | null,
+): string | null {
+  if (
+    !['CHAR', 'VARCHAR', 'LONG VARCHAR', 'CLOB', 'legacy', 'unverified LONG VARCHAR'].includes(
+      family,
+    )
+  )
+    throw new Error('CONCAT: declared character familyが不正です。');
+  if (left === null || right === null) return null;
+  const value = left + right;
+  if (family === 'LONG VARCHAR' && value.length > 32700)
+    throw new Error('SQLLongvarchar:140–160: CONCATの32700文字制限を超えています。');
+  // Old persisted two-argument SQL lacks its declared family. Never guess a
+  // CLOB/unlimited result when LONG might have failed. Small results agree.
+  if ((family === 'legacy' || family === 'unverified LONG VARCHAR') && value.length > 32700)
+    throw new Error(
+      'D16(a) 区分3（ADR 0008）: ' +
+        family +
+        ' CONCATの32700文字超にはreceiver DVD/folding系列の確証がないため近似せず拒否します。legacy定義は再適用してください。',
+    );
+  return value;
+}
+
 /** SQLBit/SQLVarbit.setWidth: byte widths, 0x20 pad, CAST truncation.
  * BitTypeCompiler permits binary sources only. Callers bind type/width first;
  * NULL is propagated and every non-NULL result owns its storage. */
@@ -199,14 +291,26 @@ export function sqlNativeBinaryCast(
   errorOnTrunc = false,
 ): Uint8Array | null {
   if (
-    !['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(target) ||
+    !['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA', 'BLOB'].includes(
+      target,
+    ) ||
     !Number.isInteger(width) ||
-    width < (errorOnTrunc && target === 'VARCHAR FOR BIT DATA' ? 0 : 1) ||
-    width > (target === 'CHAR FOR BIT DATA' ? 254 : 32672)
+    width < (errorOnTrunc && target !== 'CHAR FOR BIT DATA' ? 0 : 1) ||
+    width >
+      (target === 'CHAR FOR BIT DATA'
+        ? 254
+        : target === 'BLOB'
+          ? 2147483647
+          : target === 'LONG VARCHAR FOR BIT DATA'
+            ? 32700
+            : 32672)
   )
     throw new Error('DEFAULT: binary CASTの型/幅が不正です。');
   if (value === null) return null;
-  if (errorOnTrunc && value.subarray(width).some((byte) => byte !== 0x20))
+  if (
+    errorOnTrunc &&
+    (target === 'BLOB' ? value.length > width : value.subarray(width).some((byte) => byte !== 0x20))
+  )
     throw new Error('DEFAULT: binary setWidthで非pad byteの切捨てが起きます。');
   const result = new Uint8Array(
     target === 'CHAR FOR BIT DATA' ? width : Math.min(width, value.length),
@@ -704,6 +808,106 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
       throw new Error('DEFAULT: native数値descriptorが不正です。');
     return type;
   };
+  // Internal typed-DVD ABI. Profiles and encoded objects are explicit JSON
+  // metadata; binary business values never pass through these text readers.
+  // No legacy default timezone/territory is inferred by registration.
+  const calendarString = (value: unknown): string => {
+    if (typeof value !== 'string') throw new Error('TIMESTAMP arithmetic: TEXT metadata required.');
+    return value;
+  };
+  const timestampDVD = (value: unknown): nativeCalendar.SqlNativeTimestampValue | null =>
+    value === null
+      ? null
+      : (JSON.parse(calendarString(value)) as nativeCalendar.SqlNativeTimestampValue | null);
+  const calendarProfile = (value: unknown): nativeCalendar.SqlNativeCalendarProfile =>
+    JSON.parse(calendarString(value)) as nativeCalendar.SqlNativeCalendarProfile;
+  const dvdWire = (value: nativeCalendar.SqlNativeTimestampValue | null) =>
+    value === null ? null : JSON.stringify(value);
+  db.function(
+    'xtea_sql_timestamp_dvd',
+    { deterministic: true },
+    (type, value, currentDate, role) => {
+      if (
+        !['DATE', 'TIME', 'TIMESTAMP'].includes(String(type)) ||
+        !['operand', 'receiver'].includes(String(role))
+      )
+        throw new Error('TIMESTAMP arithmetic: invalid typed input metadata.');
+      return dvdWire(
+        nativeCalendar.sqlNativeTimestampValue(
+          type as SqlTemporalFamily,
+          value === null ? null : calendarString(value),
+          calendarString(currentDate),
+          role as 'operand' | 'receiver',
+        ),
+      );
+    },
+  );
+  db.function(
+    'xtea_sql_timestamp_add',
+    { deterministic: true, useBigIntArguments: true },
+    (interval, count, value, profile) =>
+      dvdWire(
+        nativeCalendar.sqlNativeTimestampAdd(
+          String(interval) as nativeCalendar.SqlNativeTimestampInterval,
+          count === null
+            ? null
+            : typeof count === 'string' || typeof count === 'number' || typeof count === 'bigint'
+              ? String(count)
+              : calendarString(count),
+          timestampDVD(value),
+          calendarProfile(profile),
+        ),
+      ),
+  );
+  db.function(
+    'xtea_sql_timestamp_diff',
+    { deterministic: true },
+    (interval, left, right, profile) =>
+      nativeCalendar.sqlNativeTimestampDiff(
+        String(interval) as nativeCalendar.SqlNativeTimestampInterval,
+        timestampDVD(left),
+        timestampDVD(right),
+        calendarProfile(profile),
+      ),
+  );
+  db.function('xtea_sql_timestamp_carrier', { deterministic: true }, (value) =>
+    nativeCalendar.sqlNativeTimestampCarrier(timestampDVD(value)),
+  );
+  db.function('xtea_sql_timestamp_field', { deterministic: true }, (field, value) => {
+    if (!['YEAR', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND'].includes(String(field)))
+      throw new Error('TIMESTAMP arithmetic: invalid field.');
+    const result = nativeCalendar.sqlNativeTimestampField(
+      field as SqlTemporalField,
+      timestampDVD(value),
+    );
+    return result === null ? null : field === 'SECOND' ? sqlDoubleText(result) : String(result);
+  });
+  db.function('xtea_sql_temporal_text', { deterministic: true }, (type, value, folded, profile) =>
+    nativeCalendar.sqlNativeTemporalText(
+      String(type) as SqlTemporalFamily,
+      text(value),
+      Number(folded) === 1,
+      profile === null ? undefined : calendarProfile(profile),
+    ),
+  );
+  db.function('xtea_sql_timestamp_cast', { deterministic: true }, (value, profile) =>
+    nativeCalendar.sqlNativeTimestampCast(text(value), calendarProfile(profile)),
+  );
+  db.function(
+    'xtea_sql_calendar',
+    { deterministic: true },
+    (operator, interval, receiverType, receiver, otherType, other, date, profile) =>
+      sqlNativeCalendar(
+        String(operator),
+        String(interval) as nativeCalendar.SqlNativeTimestampInterval,
+        String(receiverType) as SqlTemporalFamily,
+        text(receiver),
+        String(otherType) as SqlTemporalFamily,
+        text(other),
+        String(date),
+        calendarProfile(profile),
+      ),
+  );
   db.function('xtea_sql_number', { deterministic: true }, (op, type, left, right) => {
     if (!['+', '-', '*', '/', 'MOD', 'ABS', 'SQRT', 'NEGATE', 'POSITIVE'].includes(String(op)))
       throw new Error('DEFAULT: native演算子が不正です。');
@@ -804,6 +1008,15 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
         : sqlNativeCompare(String(kind), text(left), text(right));
     return comparison === 0 ? null : left;
   });
+  // Equality canonicalization only (IN/GROUP/SET/uniqueness), never ORDER.
+  // SQLBinary compares the unmodified common prefix for ordering.
+  db.function('xtea_sql_binary_key', { deterministic: true }, (raw) => {
+    const value = binary(raw);
+    if (value === null) return null;
+    let end = value.length;
+    while (end && value[end - 1] === 0x20) end--;
+    return new Uint8Array(value.subarray(0, end));
+  });
   db.function('xtea_sql_binary_compare', { deterministic: true }, (left, right) =>
     sqlNativeCompareBinary(binary(left), binary(right)),
   );
@@ -819,18 +1032,30 @@ export function bindSqlNativeFunctions(db: DatabaseSync): void {
   db.function('xtea_sql_binary_length', { deterministic: true }, (value) =>
     sqlNativeBinaryLength(binary(value)),
   );
-  db.function('xtea_sql_concat', { deterministic: true }, (left, right) =>
-    left === null || right === null ? null : bytes(text(left)! + text(right)!),
+  db.function('xtea_sql_concat', { deterministic: true, varargs: true }, (...args) => {
+    if (args.length !== 2 && args.length !== 3) throw new Error('CONCATの内部引数数が不正です。');
+    const family = args.length === 3 ? String(args.shift()) : 'legacy';
+    return bytes(sqlNativeConcat(family, text(args[0]), text(args[1])));
+  });
+  db.function('xtea_sql_real_text', { deterministic: true }, (value) =>
+    value === null ? null : javaFloatString(Number(text(value))),
   );
   db.function('xtea_sql_character', { deterministic: true }, (target, size, error, value) => {
     const source = text(value),
       width = Number(size);
     if (source === null) return null;
     if (
-      !['CHAR', 'VARCHAR', 'CLOB'].includes(String(target)) ||
+      !['CHAR', 'VARCHAR', 'CLOB', 'LONG VARCHAR'].includes(String(target)) ||
       !Number.isInteger(width) ||
       width < 1 ||
-      width > (target === 'CLOB' ? 2147483647 : target === 'CHAR' ? 254 : 32672)
+      width >
+        (target === 'CLOB'
+          ? 2147483647
+          : target === 'CHAR'
+            ? 254
+            : target === 'LONG VARCHAR'
+              ? 32700
+              : 32672)
     )
       throw new Error('DEFAULT: CHAR/VARCHAR長が不正です。');
     if (error === 1 && /[^ ]/.test(source.slice(width)))
@@ -884,6 +1109,8 @@ export function sqlNativeFunctionSource(): string {
     sqlNativeNumber,
     sqlNativeNumberCast,
     sqlNativeTemporal,
+    sqlNativeConcat,
+    sqlNativeCalendar,
     sqlNativeTextBytes,
     sqlNativeText,
     sqlNativeInt,
@@ -923,6 +1150,8 @@ export function sqlNativeFunctionSource(): string {
     '\n' +
     sqlNativeHyperbolicFunctionSource() +
     '\n' +
+    nativeCalendar.sqlNativeCalendarFunctionSource() +
+    '\n' +
     Object.entries(helpers)
       .map(([name, fn]) => 'const ' + name + ' = ' + fn.toString() + ';')
       .join('\n');
@@ -931,6 +1160,8 @@ export function sqlNativeFunctionSource(): string {
   // embedded helpers, never arbitrary properties or caller-provided source.
   const imports = [
     'javaDoubleString',
+    'javaFloatString',
+    'javaFloatDecimalString',
     'javaNumericInput',
     'parseFiniteFloat32',
     'sqlExtractTemporal',
@@ -957,6 +1188,15 @@ export function sqlNativeFunctionSource(): string {
     'sqlNativeSinh',
     'sqlNativeCosh',
     'sqlNativeTanh',
+    'isSqlDate',
+    'isSqlTemporalValue',
+    'sqlNativeTimestampValue',
+    'sqlNativeTimestampField',
+    'sqlNativeTimestampCarrier',
+    'sqlNativeTimestampAdd',
+    'sqlNativeTimestampDiff',
+    'sqlNativeTemporalText',
+    'sqlNativeTimestampCast',
   ];
   return source.replace(
     new RegExp('(?:__vite_ssr_import_\\d+__|import_[\\w$]+)\\.(' + imports.join('|') + ')\\b', 'g'),

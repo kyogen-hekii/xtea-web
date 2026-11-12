@@ -1,4 +1,9 @@
 import { expect, test } from 'vitest';
+import { incompatibleBlobCases } from '../../../tests/fixtures/sql-r11-cases';
+import {
+  multipleVolatilePredicates,
+  volatileDefault,
+} from '../../../tests/fixtures/sql-volatile-order';
 import {
   regenerableQueryCases,
   regenerationPayloads,
@@ -138,6 +143,104 @@ const scopes: [string, (doc: ModelDocument, sql: string) => void][] = [
     },
   ],
 ];
+test.each([false, true])(
+  'RV06 %s multiple volatile calls preserve editable draft and all six active publication scopes',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      f.document.tables[0]!.fields.push(newField('NOT_STAGED', 'Must not stage'));
+      let revision = 1;
+      for (const text of multipleVolatilePredicates) {
+        for (const [, mutate] of scopes) mutate(f.document, text);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues).toHaveLength(scopes.length);
+        expect(
+          issues.every((issue) => /複数volatile呼出し.*D16\(a\).*位置/s.test(issue.message)),
+        ).toBe(true);
+        const state = structuredClone(f.store.application(f.id)),
+          before = f.snapshot();
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.planToken).toBe('');
+        expect(plan.changes).toEqual([]);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          '複数volatile呼出し',
+        );
+        expect(f.snapshot()).toEqual(before);
+        expect(f.store.application(f.id)).toEqual(state);
+        expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+        expect(state.activeRevision).toBe(1);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+test.each([false, true])(
+  'RV06 %s DEFAULT refusal remains saved/editable and never changes active schema/data/bindings/backups',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      f.document.tables[0]!.fields.push({
+        ...newField('BLOCKED_DEFAULT', 'Blocked default'),
+        type: 'DATE',
+        size: 10,
+        attributes: { Default: volatileDefault(multipleVolatilePredicates[0]) },
+      });
+      const saved = f.store.saveApplication(f.id, 1, f.definition);
+      const state = structuredClone(f.store.application(f.id)),
+        before = f.snapshot();
+      expect(JSON.stringify(f.store.planApplication(f.id, f.document.id))).toContain(
+        '複数volatile呼出し',
+      );
+      expect(() => f.store.applyApplication(f.id, 2, f.document.id)).toThrow('複数volatile呼出し');
+      expect(f.snapshot()).toEqual(before);
+      expect(f.store.application(f.id)).toEqual(state);
+      expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+      expect(state.activeRevision).toBe(1);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV03 %s BLOB/bit CASE refuses all six publication scopes atomically and preserves editable drafts',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      f.document.tables[0]!.fields.push(newField('NOT_STAGED', 'Must not be staged'));
+      let revision = 1;
+      for (const expression of incompatibleBlobCases) {
+        for (const [, mutate] of scopes) mutate(f.document, 'LENGTH(' + expression + ')=1');
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues).toHaveLength(scopes.length);
+        expect(issues.every((issue) => issue.message.includes('BLOB(java.sql.Blob)'))).toBe(true);
+        const state = structuredClone(f.store.application(f.id)),
+          before = f.snapshot();
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.blockingIssues.filter((issue) => issue.code === 'sql-predicate')).toHaveLength(
+          scopes.length,
+        );
+        expect(plan.planToken).toBe('');
+        expect(plan.changes).toEqual([]);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          'BLOB(java.sql.Blob)',
+        );
+        expect(f.snapshot()).toEqual(before);
+        expect(f.store.application(f.id)).toEqual(state);
+        expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+        expect(f.store.application(f.id).activeRevision).toBe(1);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
 test.each([false, true])(
   'D16 RV08 %s six predicate scopes preserve editable drafts, active definition, schema, data and backups after refusal',
   (native) => {

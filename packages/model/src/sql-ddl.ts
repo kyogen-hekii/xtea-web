@@ -67,39 +67,93 @@ const identifier = (value: string | undefined) =>
 const unquote = (value: string) =>
   /^["`[]/.test(value) ? value.slice(1, -1).replaceAll(value[0]! + value[0]!, value[0]!) : value;
 
+/** DataDictionaryImpl:231–255. Unqualified calls fall back here only after
+ * ordinary builtins; StaticMethodCallNode:270–279. No user-routine catalog is
+ * currently published by this platform, so no current-schema routine is hidden. */
+export const sqlSysfunNames = [
+  'PI',
+  'SIGN',
+  'CEIL',
+  'CEILING',
+  'FLOOR',
+  'DEGREES',
+  'RADIANS',
+  'RAND',
+  'EXP',
+  'LN',
+  'LOG',
+  'LOG10',
+  'ACOS',
+  'ASIN',
+  'ATAN',
+  'ATAN2',
+  'SINH',
+  'COSH',
+  'TANH',
+  'SIN',
+  'COS',
+  'TAN',
+  'COT',
+  'RANDOM',
+] as const;
+/** Explicit reliability for every catalog entry: adding a routine requires a
+ * classification, rather than silently treating a new routine as immutable.
+ * CURRENT_* / registers are statement-stable, not order-varying calls. */
+export const sqlSysfunVolatility: Record<
+  (typeof sqlSysfunNames)[number],
+  'immutable' | 'volatile'
+> = {
+  PI: 'immutable',
+  SIGN: 'immutable',
+  CEIL: 'immutable',
+  CEILING: 'immutable',
+  FLOOR: 'immutable',
+  DEGREES: 'immutable',
+  RADIANS: 'immutable',
+  RAND: 'volatile',
+  EXP: 'immutable',
+  LN: 'immutable',
+  LOG: 'immutable',
+  LOG10: 'immutable',
+  ACOS: 'immutable',
+  ASIN: 'immutable',
+  ATAN: 'immutable',
+  ATAN2: 'immutable',
+  SINH: 'immutable',
+  COSH: 'immutable',
+  TANH: 'immutable',
+  SIN: 'immutable',
+  COS: 'immutable',
+  TAN: 'immutable',
+  COT: 'immutable',
+  RANDOM: 'volatile',
+};
 export type SqlTemporalType = 'DATE' | 'TIME' | 'TIMESTAMP';
 export type SqlDefaultType = SqlTemporalType | 'number' | 'string' | 'binary' | 'boolean' | 'null';
-export type SqlDefault = { sql: string } & (
+export const sqlTimestampIntervals = [
+  'FRAC_SECOND',
+  'SECOND',
+  'MINUTE',
+  'HOUR',
+  'DAY',
+  'WEEK',
+  'MONTH',
+  'QUARTER',
+  'YEAR',
+] as const;
+/** Compiler-only execution inputs. Never inferred from host/session identity,
+ * persisted in authored SQL, or accepted as an authored SQL fragment. */
+export type SqlNativeContext = {
+  calendarProfile: { kind: 'fixed-offset'; offsetMilliseconds: number };
+  currentDateSQL: string;
+};
+export type SqlDefault = { sql: string; nativeContext?: SqlNativeContext } & (
   | { kind: 'atom'; valueKind: 'number'; numericKind: 'exact' | 'approximate' }
   | { kind: 'atom'; valueKind: 'string' | 'binary' | 'boolean' | 'null' }
   | { kind: 'atom'; valueKind: 'temporal'; type: SqlTemporalType }
   | {
       kind: 'sysfun';
-      name:
-        | 'PI'
-        | 'SIGN'
-        | 'CEIL'
-        | 'CEILING'
-        | 'FLOOR'
-        | 'DEGREES'
-        | 'RADIANS'
-        | 'RAND'
-        | 'EXP'
-        | 'LN'
-        | 'LOG'
-        | 'LOG10'
-        | 'ACOS'
-        | 'ASIN'
-        | 'ATAN'
-        | 'ATAN2'
-        | 'SINH'
-        | 'COSH'
-        | 'TANH'
-        | 'SIN'
-        | 'COS'
-        | 'TAN'
-        | 'COT'
-        | 'RANDOM';
+      name: (typeof sqlSysfunNames)[number];
       args: SqlDefault[];
     }
   | { kind: 'current'; name: string }
@@ -114,6 +168,12 @@ export type SqlDefault = { sql: string } & (
       nondeterministic?: true;
     }
   | { kind: 'temporal'; type: SqlTemporalType; args: SqlDefault[] }
+  | {
+      kind: 'calendar';
+      operator: 'TIMESTAMPADD' | 'TIMESTAMPDIFF';
+      interval: (typeof sqlTimestampIntervals)[number];
+      args: SqlDefault[];
+    }
   | {
       kind: 'numeric';
       operator: '+' | '-' | '*' | '/' | 'ABS' | 'NEGATE' | 'POSITIVE' | 'SQRT' | 'MOD';
@@ -151,9 +211,36 @@ export type SqlDefault = { sql: string } & (
 );
 /** Original catalog reliability, shared by DEFAULT and row-expression consumers. */
 export const sqlDefaultNondeterministic = (node: SqlDefault): boolean =>
-  (node.kind === 'sysfun' && ['RAND', 'RANDOM'].includes(node.name)) ||
+  (node.kind === 'sysfun' && sqlSysfunVolatility[node.name] === 'volatile') ||
   (node.kind === 'input' && !!node.nondeterministic) ||
   ('args' in node && node.args.some(sqlDefaultNondeterministic));
+/** D16(a), RV06: do not emulate operand order. Count the complete validated
+ * AST graph, not SQL text. Query outputs/selectors/BETWEEN may share nodes;
+ * provenance-only aliases are not additional calls. Annotated inputs denote
+ * at least one volatile call; predicate roots also inspect their actual inputs.
+ * Every invocation owns fresh state, so independent statements stay independent. */
+export function validateSqlVolatileEvaluation(root: unknown): void {
+  let calls = 0;
+  const seen = new WeakSet<object>();
+  const visit = (value: unknown): void => {
+    if (calls > 1 || !value || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    const node = value as Record<string, unknown>;
+    if (
+      (node.kind === 'sysfun' &&
+        sqlSysfunVolatility[node.name as keyof typeof sqlSysfunVolatility] === 'volatile') ||
+      (node.kind === 'input' && node.nondeterministic === true)
+    )
+      calls++;
+    for (const [key, child] of Object.entries(node))
+      if (!['selector', 'betweenLeft', 'nativeContext'].includes(key)) visit(child);
+  };
+  visit(root);
+  if (calls > 1)
+    throw new Error(
+      'DEFAULT/predicate: 複数volatile呼出しの評価順序はD16(a)区分1（ADR 0008）の仕様差として拒否します。1つの式に2個以上のvolatile呼出しを含められません。原本の呼出し順序/内部状態は模倣せず、原本の構文拒否とも主張しません。定義/旧データを変更せず拒否します。',
+    );
+}
 /** Constants and typed NULLs are receivers too (CoalesceFunctionNode:157–165).
  * This pure choice is shared by the D16 check and both value emitters. */
 export function sqlDefaultCoalesceReceiver(
@@ -228,17 +315,50 @@ export function validateSqlDefaultCacheSafety(node: SqlDefault): void {
       .forEach((arg) => validateSqlRegeneratedOperand(arg, 'IN/NOT IN list operand'));
   }
   if ('args' in node) node.args.forEach(validateSqlDefaultCacheSafety);
+  validateSqlVolatileEvaluation(node);
 }
 export const sqlDefaultCastType = (target: string): SqlDefaultType =>
   ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(target)
     ? 'number'
-    : ['CHAR', 'VARCHAR', 'CLOB'].includes(target)
+    : ['CHAR', 'VARCHAR', 'CLOB', 'LONG VARCHAR'].includes(target)
       ? 'string'
-      : ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(target)
+      : ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA', 'BLOB'].includes(
+            target,
+          )
         ? 'binary'
         : target === 'BOOLEAN'
           ? 'boolean'
           : (target as SqlTemporalType);
+/** BLOB is binary transport but a distinct compiler family. In particular,
+ * LOBTypeCompiler:44–57 forbids BLOB→bit/string even for typed NULL. */
+export function sqlDefaultBlob(node: SqlDefault): boolean {
+  if (node.kind === 'input' || node.kind === 'cast') return node.target === 'BLOB';
+  if (node.kind === 'concat') return node.args.some(sqlDefaultBlob);
+  if (node.kind === 'case')
+    return node.args.some(
+      (arg, i) => (i % 2 === 1 || i === node.args.length - 1) && sqlDefaultBlob(arg),
+    );
+  if (node.kind === 'scalar')
+    return node.name === 'NULLIF' ? sqlDefaultBlob(node.args[0]!) : node.args.some(sqlDefaultBlob);
+  return false;
+}
+/** LONG VARCHAR shares character transport, not CHAR's numeric/temporal or
+ * comparison eligibility (CharTypeCompiler:50–57; DataTypeDescriptor:1336). */
+export function sqlDefaultLongCharacter(node: SqlDefault): boolean {
+  if (node.kind === 'cast' || node.kind === 'input')
+    return ['LONG VARCHAR', 'LONGVARCHAR'].includes(node.target);
+  if (node.kind === 'concat')
+    return !sqlDefaultClob(node) && node.args.some(sqlDefaultLongCharacter);
+  if (node.kind === 'case')
+    return node.args.some(
+      (arg, i) => (i % 2 === 1 || i === node.args.length - 1) && sqlDefaultLongCharacter(arg),
+    );
+  if (node.kind === 'scalar')
+    return node.name === 'NULLIF'
+      ? sqlDefaultLongCharacter(node.args[0]!)
+      : node.args.some(sqlDefaultLongCharacter);
+  return false;
+}
 /** Preserve long-character result lineage without erasing its original
  * binder restrictions. Conditions/NULLIF comparison arms are not results. */
 export function sqlDefaultClob(node: SqlDefault): boolean {
@@ -257,7 +377,7 @@ export function sqlDefaultClob(node: SqlDefault): boolean {
 /** BinaryArithmeticOperatorNode:141–196 binds an ordinary implicit CAST,
  * not a datatype function. Call again after provisional inputs are resolved. */
 export function validateSqlImplicitNumericCast(character: SqlDefault, floating: boolean): void {
-  if (sqlDefaultClob(character))
+  if (sqlDefaultClob(character) || sqlDefaultLongCharacter(character))
     throw new Error(
       'DEFAULT: CLOBTypeCompiler:46–58: CLOBから数値への暗黙変換は原本で許可されません。',
     );
@@ -325,6 +445,19 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
     if (node.name === 'CURRENT_TIMESTAMP') return 'TIMESTAMP';
     throw new Error('DEFAULT: 不明なcurrent日時型です。');
   }
+  if (node.kind === 'calendar') {
+    const types = node.args.map(validateSqlDefaultArguments);
+    if (
+      !['DATE', 'TIME', 'TIMESTAMP', 'null'].includes(types[0]!) ||
+      !(
+        node.operator === 'TIMESTAMPADD'
+          ? ['number', 'null']
+          : ['DATE', 'TIME', 'TIMESTAMP', 'null']
+      ).includes(types[1]!)
+    )
+      throw new Error('DEFAULT: TernaryOperatorNode:886–937: JDBC日時演算の引数型が不正です。');
+    return node.operator === 'TIMESTAMPADD' ? 'TIMESTAMP' : 'number';
+  }
   if (node.kind === 'sysfun') {
     const types = node.args.map(validateSqlDefaultArguments);
     if (types.some((type) => type !== 'number' && type !== 'null'))
@@ -366,9 +499,9 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
   }
   if (node.kind === 'extract') {
     const source = validateSqlDefaultArguments(node.args[0]!);
-    if (sqlDefaultClob(node.args[0]!))
+    if (sqlDefaultClob(node.args[0]!) || sqlDefaultLongCharacter(node.args[0]!))
       throw new Error(
-        'DEFAULT: CLOBTypeCompiler:46–58: CLOBの日時EXTRACT変換は原本で許可されません。',
+        'DEFAULT: CLOB/CharTypeCompiler: LONG/CLOBの日時EXTRACT変換は原本で許可されません。',
       );
     const date = ['YEAR', 'MONTH', 'DAY'].includes(node.field);
     if (!['string', 'TIMESTAMP', date ? 'DATE' : 'TIME'].includes(source))
@@ -380,6 +513,17 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
   if (node.kind === 'cast') {
     const source = validateSqlDefaultArguments(node.args[0]!);
     const target = sqlDefaultCastType(node.target);
+    if (
+      (sqlDefaultLongCharacter(node.args[0]!) && !['string', 'boolean'].includes(target)) ||
+      (node.target === 'LONG VARCHAR' && !['string', 'boolean', 'null'].includes(source))
+    )
+      throw new Error(
+        'DEFAULT: CharTypeCompiler:50–57: LONG VARCHAR CASTの型が原本で許可されません。',
+      );
+    if (sqlDefaultBlob(node.args[0]!) && node.target !== 'BLOB')
+      throw new Error(
+        'DEFAULT: LOBTypeCompiler:44–57: BLOBからこの型へのCASTは原本で許可されません。',
+      );
     if (
       (sqlDefaultClob(node.args[0]!) && !['string', 'boolean'].includes(target)) ||
       (node.target === 'CLOB' && !['string', 'boolean', 'null'].includes(source))
@@ -420,7 +564,10 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
     } else if (['AND', 'OR', 'NOT'].includes(node.operator)) {
       if (types.some((type) => type !== 'boolean' && type !== 'null'))
         throw new Error('DEFAULT: 条件の引数の型はBOOLEANです。');
-    } else if (node.args.some(sqlDefaultClob) && !node.operator.startsWith('IS '))
+    } else if (
+      (node.args.some(sqlDefaultClob) || node.args.some(sqlDefaultLongCharacter)) &&
+      !node.operator.startsWith('IS ')
+    )
       throw new Error('DEFAULT: DataTypeDescriptor:1336–1344: CLOBの比較は原本で許可されません。');
     else if (types.includes('binary') && !node.operator.startsWith('IS '))
       throw new Error('DEFAULT: binary比較にはnative比較adapterが必要です。');
@@ -443,6 +590,17 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
       throw new Error(
         'DEFAULT: ConditionalNode:251–262: CLOBと別Java系列のCASE結果は原本で互換ではありません。',
       );
+    if (
+      results.some(sqlDefaultLongCharacter) &&
+      results.some((arg) => validateSqlDefaultArguments(arg) !== 'string')
+    )
+      throw new Error(
+        'DEFAULT: ConditionalNode:251–277: LONG VARCHARと別Java系列のCASE結果は原本で型互換ではありません。',
+      );
+    if (results.some(sqlDefaultBlob) && results.some((arg) => !sqlDefaultBlob(arg)))
+      throw new Error(
+        'DEFAULT: ConditionalNode:251–277 / TypeId:910–924: BLOB(java.sql.Blob)とbit(byte[])のCASE結果は原本で型互換ではありません。',
+      );
     const resultTypes = types.filter(
       (type, i) => (i % 2 === 1 || i === types.length - 1) && type !== 'null',
     );
@@ -456,18 +614,33 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
   if (node.kind === 'scalar') {
     const types = node.args.map(validateSqlDefaultArguments);
     if (node.name === 'NULLIF') {
-      if (node.args.some(sqlDefaultClob))
-        throw new Error('DEFAULT: CLOBのNULLIF比較は原本で許可されません。');
+      if (
+        node.args.some(sqlDefaultClob) ||
+        node.args.some(sqlDefaultBlob) ||
+        node.args.some(sqlDefaultLongCharacter)
+      )
+        throw new Error(
+          'DEFAULT: ' +
+            (node.args.some(sqlDefaultBlob) ? 'BLOB' : 'CLOB') +
+            'のNULLIF比較は原本で許可されません。',
+        );
       if (types[0] === 'null') throw new Error('DEFAULT: NULLIFの左辺は型付きにしてください。');
       defaultCommonType(types);
       return types[0]!;
     }
+    if (
+      node.args.some(sqlDefaultBlob) &&
+      node.args.some((arg, i) => types[i] !== 'null' && !sqlDefaultBlob(arg))
+    )
+      throw new Error(
+        'DEFAULT: CoalesceFunctionNode:172–180: BLOBとbitの系列はCOALESCE互換ではありません。',
+      );
     return defaultCommonType(types);
   }
   if (node.args.length !== 1 && !(node.type === 'TIMESTAMP' && node.args.length === 2))
     throw new Error('DEFAULT: 日時constructorの引数数が不正です。');
   const types = node.args.map(validateSqlDefaultArguments);
-  if (node.args.some(sqlDefaultClob))
+  if (node.args.some(sqlDefaultClob) || node.args.some(sqlDefaultLongCharacter))
     throw new Error(
       'DEFAULT: UnaryDateTimestampOperatorNode/TimeTypeCompiler: CLOBの日時constructor変換は原本で許可されません。',
     );
@@ -695,8 +868,24 @@ function readDefault(
     at = operand.end;
     need('AS');
     let target = upper(tokens[at++]) ?? '';
+    if (target === 'LONG') {
+      need('VARCHAR');
+      target = 'LONG VARCHAR';
+    }
     if (target === 'INT') target = 'INTEGER';
     if (target === 'DOUBLE' && upper(tokens[at]) === 'PRECISION') at++;
+    if (target === 'FLOAT') {
+      // G:4468–4499, TypeId:78–89: binary precision, not decimal digits.
+      let precision = 52;
+      if (tokens[at] === '(') {
+        at++;
+        if (!/^\d+$/.test(tokens[at] ?? '')) fail('FLOATの精度が不正です。');
+        precision = Number(tokens[at++]);
+        need(')');
+      }
+      if (precision < 1 || precision > 52) fail('FLOATの精度は1〜52です。');
+      target = precision <= 23 ? 'REAL' : 'DOUBLE';
+    }
     if (
       ![
         'SMALLINT',
@@ -709,6 +898,8 @@ function readDefault(
         'CHAR',
         'VARCHAR',
         'CLOB',
+        'BLOB',
+        'LONG VARCHAR',
         'DATE',
         'TIME',
         'TIMESTAMP',
@@ -720,17 +911,19 @@ function readDefault(
         ? 5
         : target === 'CHAR'
           ? 1
-          : target === 'CLOB'
+          : ['CLOB', 'BLOB'].includes(target)
             ? 2147483647
-            : 0,
+            : target === 'LONG VARCHAR'
+              ? 32700
+              : 0,
       scale = 0;
     if (tokens[at] === '(') {
-      if (!['CHAR', 'VARCHAR', 'CLOB', 'DECIMAL', 'NUMERIC'].includes(target))
+      if (!['CHAR', 'VARCHAR', 'CLOB', 'BLOB', 'DECIMAL', 'NUMERIC'].includes(target))
         fail('このCAST先には桁数を指定できません。');
       at++;
       if (!/^\d+$/.test(tokens[at] ?? '')) fail('CASTの桁数が不正です。');
       size = Number(tokens[at++]);
-      if (target === 'CLOB' && ['K', 'M', 'G'].includes(upper(tokens[at]) ?? '')) {
+      if (['CLOB', 'BLOB'].includes(target) && ['K', 'M', 'G'].includes(upper(tokens[at]) ?? '')) {
         size *= 1024 ** ({ K: 1, M: 2, G: 3 } as Record<string, number>)[upper(tokens[at++])!]!;
       }
       if (tokens[at] === ',') {
@@ -743,14 +936,14 @@ function readDefault(
       need(')');
     }
     if (
-      ['CHAR', 'VARCHAR', 'CLOB', 'DECIMAL', 'NUMERIC'].includes(target) &&
+      ['CHAR', 'VARCHAR', 'CLOB', 'BLOB', 'DECIMAL', 'NUMERIC'].includes(target) &&
       (!size ||
         size >
           (target === 'CHAR'
             ? 254
             : target === 'VARCHAR'
               ? 32672
-              : target === 'CLOB'
+              : ['CLOB', 'BLOB'].includes(target)
                 ? 2147483647
                 : 31) ||
         scale > size)
@@ -758,8 +951,8 @@ function readDefault(
       fail('CASTの精度が範囲外です。');
     let bitData = false;
     if (upper(tokens[at]) === 'FOR') {
-      if (!['CHAR', 'VARCHAR'].includes(target))
-        fail('FOR BIT DATAはCHAR/VARCHARだけに指定できます。');
+      if (!['CHAR', 'VARCHAR', 'LONG VARCHAR'].includes(target))
+        fail('FOR BIT DATAはCHAR/VARCHAR/LONG VARCHARだけに指定できます。');
       at++;
       need('BIT');
       need('DATA');
@@ -768,7 +961,9 @@ function readDefault(
     need(')');
     const typeSQL =
       target +
-      (size ? '(' + size + (scale ? ',' + scale : '') + ')' : '') +
+      (size && !target.startsWith('LONG VARCHAR')
+        ? '(' + size + (scale ? ',' + scale : '') + ')'
+        : '') +
       (bitData ? ' FOR BIT DATA' : '');
     if (bitData) target += ' FOR BIT DATA';
     return {
@@ -885,43 +1080,17 @@ function readDefault(
     const input = tokens.resolveInput(start);
     if (input) return input;
   }
-  if (
-    argument &&
+  const qualifiedSysfun =
     (upper(value) === 'SYSFUN' || value === '"SYSFUN"') &&
     tokens[at] === '.' &&
-    tokens[at + 2] === '('
-  ) {
-    const identifier = tokens[at + 1] ?? '';
-    const name = identifier.startsWith('"') ? unquote(identifier) : upper(identifier)!;
-    if (
-      [
-        'PI',
-        'SIGN',
-        'CEIL',
-        'CEILING',
-        'FLOOR',
-        'DEGREES',
-        'RADIANS',
-        'RAND',
-        'EXP',
-        'LN',
-        'LOG',
-        'LOG10',
-        'ACOS',
-        'ASIN',
-        'ATAN',
-        'ATAN2',
-        'SINH',
-        'COSH',
-        'TANH',
-        'SIN',
-        'COS',
-        'TAN',
-        'COT',
-        'RANDOM',
-      ].includes(name)
-    ) {
-      at += 3;
+    tokens[at + 2] === '(';
+  const routine = qualifiedSysfun ? (tokens[at + 1] ?? '') : value;
+  const sysfunName = routine.startsWith('"') ? unquote(routine) : upper(routine)!;
+  const knownSysfun = (sqlSysfunNames as readonly string[]).includes(sysfunName);
+  if (argument && (qualifiedSysfun || (tokens[at] === '(' && knownSysfun))) {
+    const name = sysfunName;
+    if (knownSysfun) {
+      at += qualifiedSysfun ? 3 : 1;
       const args: SqlDefault[] = [];
       if (tokens[at] !== ')') {
         while (true) {
@@ -980,6 +1149,10 @@ function readDefault(
   ) {
     if (upper(value) === 'GETCURRENTCONNECTION')
       fail('DEFAULT_RESTRICTIONのINTERNAL_SQL_ILLEGALで禁止される関数です。');
+    if (['UPPER', 'LOWER', 'UCASE', 'LCASE'].includes(upper(value)!))
+      fail(
+        'DB territory/case-mapping contextが未設定です（D15と同じlocale選択）。SQLChar:2613–2659,3075–3104はDB LocaleFinderを使います。JVM/host locale・SQLite ASCII・別Unicode versionでは代用せず、共有mapping/profile adapterも未実装です。',
+      );
     if (['XMLPARSE', 'XMLSERIALIZE', 'XMLEXISTS', 'XMLQUERY'].includes(upper(value)!))
       fail(
         'D16(a)区分3（ADR 0008）の仕様差: nested SQL XMLは拒否します（XML_DOC_ANY/sequence carrier・XPath・JAXP parser/DTD/serializer、SqlXmlUtil:145–215,262–290）。原本で許可される形ですが、ヘルプ・サンプル・取込projectで使用が分かれば実装対象へ戻します。定義のXML形式とは別で、近似文字列や外部DTD取得で代用しません。',
@@ -1146,10 +1319,46 @@ function readDefault(
         end: at,
       };
     }
-    if (['TIMESTAMPADD', 'TIMESTAMPDIFF'].includes(upper(tokens[at + 1]) ?? ''))
-      fail(
-        '原本で許可されるJDBC日時演算ですが、SQLTimestamp:987–1250のGregorianCalendar/JVM timezone・月年clamp・整数overflowを再現する明示的calendar profileがありません。SQLite/host日時で近似しません。',
-      );
+    if (['TIMESTAMPADD', 'TIMESTAMPDIFF'].includes(upper(tokens[at + 1]) ?? '')) {
+      const operator = upper(tokens[at + 1]) as 'TIMESTAMPADD' | 'TIMESTAMPDIFF';
+      at += 2;
+      need('(');
+      const interval = upper(tokens[at++])?.replace(/^SQL_TSI_/, '');
+      if (
+        !(sqlTimestampIntervals as readonly string[]).includes(interval ?? '') ||
+        !(upper(tokens[at - 1]) ?? '').startsWith('SQL_TSI_')
+      )
+        fail('JDBC intervalはSQL_TSI_*定数です。');
+      need(',');
+      const first = readDefaultArgument(tokens, at, depth + 1);
+      at = first.end;
+      need(',');
+      const receiver = readDefaultArgument(tokens, at, depth + 1);
+      at = receiver.end;
+      need(')');
+      need('}');
+      return {
+        node: {
+          kind: 'calendar',
+          operator,
+          interval: interval as (typeof sqlTimestampIntervals)[number],
+          // Receiver is generated first (TernaryOperatorNode:325–382), although
+          // the SQL spelling puts it last. Preserve that order in the value AST.
+          args: [receiver.node, first.node],
+          sql:
+            '{fn ' +
+            operator +
+            '(SQL_TSI_' +
+            interval +
+            ',' +
+            first.node.sql +
+            ',' +
+            receiver.node.sql +
+            ')}',
+        },
+        end: at,
+      };
+    }
     const escaped = upper(tokens[at + 1]) ?? '';
     if (
       ![

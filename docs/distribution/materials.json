@@ -7739,6 +7739,11 @@
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Project SQLite console adapter implementing documented query/update/module-list semantics with owner transaction, protected-table and O02 schema boundaries. No original dialog implementation copied. Existing original notices retained."
     },
+    "packages/storage/src/sql-native-calendar.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored source-audited SQLTimestamp/GregorianCalendar arithmetic core using independent Julian/Gregorian day mathematics and explicit fixed-offset profiles. Preserves original integer/nanos/ERA behavior; no Java implementation text, host Date/Intl arithmetic, implicit timezone selection or new dependency. Conservative compatibility origin mapping."
+    },
     "packages/storage/src/sql-native-trig.ts": {
       "classification": "ported",
       "originals": ["Netlib/fdlibm/s_sin.c", "Netlib/fdlibm/s_cos.c", "Netlib/fdlibm/s_tan.c", "Netlib/fdlibm/k_sin.c", "Netlib/fdlibm/k_cos.c", "Netlib/fdlibm/k_tan.c", "Netlib/fdlibm/e_rem_pio2.c", "Netlib/fdlibm/k_rem_pio2.c"],

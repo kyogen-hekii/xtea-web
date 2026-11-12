@@ -9,6 +9,41 @@ import {
   sqlExtractTemporal,
 } from './sql-temporal';
 
+test.each([
+  ['TIMESTAMP', '2028-2-29 3.', '2028-02-29 03:00:00'],
+  ['TIMESTAMP', '2028-2-29-4:', '2028-02-29 04:00:00'],
+  ['TIMESTAMP', '2028-2-29 5:06.', '2028-02-29 05:06:00'],
+  ['TIMESTAMP', '2028-2-29 1:02:03.', '2028-02-29 01:02:03'],
+  ['TIMESTAMP', '2028-2-29 1:02:03:', '2028-02-29 01:02:03'],
+  ['DATE', '２０２８-２-２９', '2028-02-29'],
+  ['DATE', '٢٠٢٨-٢-٢٩', '2028-02-29'],
+  ['TIME', '１２:３４:５６', '12:34:56'],
+] as const)(
+  'DateTimeParser standard branch %s(%s), independent of territory',
+  (type, text, expected) => {
+    expect(parseSqlTemporal(type, text)).toBe(expected);
+  },
+);
+test.each([
+  ['TIMESTAMP', '2028-2-29'],
+  ['TIMESTAMP', '2028-2-29T01:02:03'],
+  ['TIMESTAMP', '2028-2-29 1:2:03'],
+  ['TIMESTAMP', '2028-2-29 1:02:3'],
+  ['TIMESTAMP', '2028-2-29 1:02:03.1234567890'],
+  ['TIME', '01:02:03\t'],
+  ['DATE', '2028-02-29\t'],
+  ['DATE', '꧲꧰꧲꧸-꧲-꧲꧹'], // post-Java8 Myanmar Tai Laing Nd
+  ['DATE', '𝟚𝟘𝟚𝟠-𝟚-𝟚𝟡'], // surrogate pairs, not Character.isDigit(char)
+] as const)('nonstandard %s(%s) stays a visible D15 fallback, not host parsing', (type, text) => {
+  expect(() => parseSqlTemporal(type, text)).toThrow('D15');
+});
+test('JDBC DATE/TIME literals do not inherit constructor-only USA/European forms', () => {
+  expect(() => parseSqlTemporal('DATE', '02/29/2028', undefined, true)).toThrow('D15');
+  expect(() => parseSqlTemporal('TIME', '12 AM', undefined, true)).toThrow('D15');
+  expect(parseSqlTemporal('DATE', '02/29/2028')).toBe('2028-02-29');
+  expect(parseSqlTemporal('TIME', '12 AM')).toBe('24:00:00');
+});
+
 test('RV-S30-1106B-01 TIMESTAMP keys compare nanos, preserve encoded end-of-day and never change carriers', () => {
   const key = sqlTimestampComparisonKey;
   const t = '2028-02-29 12:30:00';

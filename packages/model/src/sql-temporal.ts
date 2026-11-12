@@ -89,88 +89,160 @@ export function sqlTimestampComparisonKey(value: string): string {
   return parts[1]! + '.' + (parts[2] ?? '').padEnd(9, '0');
 }
 
-/** Explicit original ISO/USA/European formats only. Localized fallback in
- * SQLDate/SQLTime/SQLTimestamp uses the database territory's DateFormat, which
- * SQLite does not have. Never replace that context with the server's locale. */
+/** DateTimeParser:58–130,175–223. Java 8 Character.isDigit(char) is
+ * BMP-only. These Nd starts come from its pinned UnicodeData (6.2), not the
+ * host Unicode tables; supplementary/newer digits must not become accepted. */
+function sqlTemporalDigits(text: string): string {
+  const starts = [
+    0x0030, 0x0660, 0x06f0, 0x07c0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66, 0x0ce6,
+    0x0d66, 0x0e50, 0x0ed0, 0x0f20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+    0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xaa50, 0xabf0, 0xff10,
+  ];
+  return text.replace(/./g, (char) => {
+    const code = char.charCodeAt(0),
+      start = starts.find((zero) => code >= zero && code < zero + 10);
+    return start === undefined ? char : String(code - start);
+  });
+}
+function sqlTemporalParser(text: string) {
+  let at = 0,
+    separator = '';
+  const syntax = (): never => {
+    throw new Error('standard datetime syntax');
+  };
+  const update = () => {
+    separator = text[at] ?? '';
+    if (separator === ' ' && /^ *$/.test(text.slice(at))) {
+      at = text.length;
+      separator = '';
+    }
+  };
+  return {
+    get separator() {
+      return separator;
+    },
+    nextSeparator: () => /[^\p{L}\p{N}]/u.exec(text.slice(1))?.[0] ?? '',
+    integer(max: number, truncated: boolean, separators: string[], fraction = false) {
+      const start = at;
+      while (/^[0-9]$/.test(text[at] ?? '')) at++;
+      const count = at - start;
+      if (count > max || (truncated ? count === 0 && !fraction : count !== max)) syntax();
+      let value = Number(text.slice(start, at));
+      update();
+      if (!separators.includes(separator)) syntax();
+      if (separator) at++;
+      if (fraction) value *= 10 ** (max - count);
+      return value;
+    },
+    choice() {
+      const value = text.slice(at, at + 2);
+      if (value !== 'AM' && value !== 'PM') syntax();
+      at += 2;
+      update();
+      return value;
+    },
+    end() {
+      if (!/^ *$/.test(text.slice(at))) syntax();
+      separator = '';
+    },
+  };
+}
+/** The three original standard grammars, including their separator/end quirks.
+ * SQLDate:420–471; SQLTime:429–518; SQLTimestamp:568–600. No locale fallback. */
+function parseSqlStandardTemporal(
+  type: SqlTemporalFamily,
+  text: string,
+  jdbcEscape: boolean,
+): string {
+  const p = sqlTemporalParser(text),
+    next = p.nextSeparator();
+  let year = 0,
+    month = 0,
+    day = 0,
+    hour = 0,
+    minute = 0,
+    second = 0,
+    fraction = '';
+  if (type === 'TIMESTAMP' || next === '-') {
+    year = p.integer(4, false, ['-']);
+    month = p.integer(2, true, ['-']);
+    day = p.integer(2, true, type === 'DATE' ? ['-', ' ', ''] : ['-', ' ']);
+    if (p.separator) {
+      const expected = p.separator === ' ' ? ':' : '.';
+      hour = p.integer(2, true, ['.', ':']);
+      if (p.separator === expected) {
+        minute = p.integer(2, false, ['.', ':']);
+        if (p.separator === expected) {
+          second = p.integer(2, false, ['.', ':', '']);
+          if (p.separator === '.') {
+            p.integer(9, true, [''], true);
+            const digits = /\.(\d*) *$/.exec(text)?.[1] ?? '';
+            fraction = digits ? '.' + digits : '';
+          }
+        }
+      }
+    }
+  } else if (type === 'DATE') {
+    if (jdbcEscape || !['/', '.'].includes(next)) throw new Error('standard date syntax');
+    const first = p.integer(2, true, [next]),
+      last = p.integer(2, true, [next]);
+    year = p.integer(4, false, ['']);
+    month = next === '/' ? first : last;
+    day = next === '/' ? last : first;
+  } else {
+    hour = p.integer(2, true, ['.', ':', ' ']);
+    let ampm = '';
+    if (p.separator === '.') {
+      if (jdbcEscape) throw new Error('standard time syntax');
+      minute = p.integer(2, false, ['.', '']);
+      if (p.separator === '.') second = p.integer(2, false, ['']);
+    } else if (p.separator === ':') {
+      minute = p.integer(2, false, [':', ' ', '']);
+      if (p.separator === ':') second = p.integer(2, false, ['']);
+      else if (p.separator === ' ') ampm = p.choice();
+    } else ampm = p.choice();
+    if (ampm) {
+      if (jdbcEscape) throw new Error('standard time syntax');
+      if (hour > 12) throw new Error('時刻の範囲が不正です: ' + text);
+      if (ampm === 'AM' && hour === 12) hour = minute === 0 ? 24 : 0;
+      if (ampm === 'PM' && hour < 12) hour += 12;
+    }
+  }
+  p.end();
+  const date = String(year).padStart(4, '0') + '-' + pad(month) + '-' + pad(day);
+  const time = pad(hour) + ':' + pad(minute) + ':' + pad(second);
+  if ((type !== 'TIME' || next === '-') && !isSqlDate(date))
+    throw new Error('日時定数の範囲が不正です: ' + text);
+  if (!isSqlTemporalValue('TIME', time)) throw new Error('時刻の範囲が不正です: ' + text);
+  return type === 'DATE' ? date : type === 'TIME' ? time : date + ' ' + time + fraction;
+}
+/** Localized fallback requires D15's explicit database profile, never Date/Intl.
+ * Same-type typed copies retain their lossless carrier. */
 export function parseSqlTemporal(
   type: SqlTemporalFamily,
   input: string,
   source?: SqlTemporalFamily,
+  jdbcEscape = false,
 ): string {
-  const text = input.replace(/ +$/, '');
-  const fail = (value: string): never => {
+  const text = sqlTemporalDigits(input);
+  let result: string;
+  try {
+    result = parseSqlStandardTemporal(
+      source === 'DATE' && type === 'TIMESTAMP' ? 'DATE' : type,
+      text,
+      jdbcEscape,
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('範囲')) throw error;
     throw new Error(
       'D15 DB日時context: locale固有の日時には明示的なDB territory/formatの決定が必要です: ' +
-        value,
+        input,
     );
-  };
-  const date = (value: string): string => {
-    let parts = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T-].*)?$/.exec(value)?.slice(1, 4);
-    if (!parts) {
-      const usa = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
-      const eur = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(value);
-      if (usa) parts = [usa[3]!, usa[1]!, usa[2]!];
-      if (eur) parts = [eur[3]!, eur[2]!, eur[1]!];
-    }
-    if (!parts) return fail(value);
-    if (/^\d{4}-\d{1,2}-\d{1,2}[ T-]/.test(value)) parseSqlTemporal('TIMESTAMP', value);
-    const [y, m, d] = parts.map(Number) as [number, number, number];
-    const result = String(y).padStart(4, '0') + '-' + pad(m) + '-' + pad(d);
-    if (!isSqlDate(result)) throw new Error('日時定数の範囲が不正です: ' + value);
-    return result;
-  };
-  const time = (value: string): string => {
-    if (/^\d{4}-\d{1,2}-\d{1,2}[ T-]/.test(value)) {
-      parseSqlTemporal('TIMESTAMP', value);
-      value = value
-        .replace(/^\d{4}-\d{1,2}-\d{1,2}[ T-]/, '')
-        .replace(/^(\d{1,2}[:.]\d{1,2}[:.]\d{1,2})(?:\.\d{1,9})?$/, '$1');
-    }
-    const am = /^(\d{1,2})(?::(\d{2}))? (AM|PM)$/.exec(value);
-    const regular = /^(\d{1,2})([:.])(\d{2})(?:\2(\d{2}))?$/.exec(value);
-    let h: number, m: number, s: number;
-    if (am) {
-      h = Number(am[1]);
-      m = Number(am[2] ?? 0);
-      s = 0;
-      if (h > 12) throw new Error('時刻の範囲が不正です: ' + value);
-      if (am[3] === 'PM' && h < 12) h += 12;
-      if (am[3] === 'AM' && h === 12) h = m === 0 ? 24 : 0;
-    } else if (regular) {
-      h = Number(regular[1]);
-      m = Number(regular[3]);
-      s = Number(regular[4] ?? 0);
-    } else return fail(value);
-    const result = pad(h) + ':' + pad(m) + ':' + pad(s);
-    if (!isSqlTemporalValue('TIME', result)) throw new Error('時刻の範囲が不正です: ' + value);
-    return result;
-  };
-  if (type === 'DATE') {
-    const result = date(text);
-    // SQLDate.setFrom(SQLTimestamp) also crosses getDate(Calendar); ordinary
-    // DATE(string) parsing and same-type DATE copies do not.
-    return source === 'TIMESTAMP' ? sqlTimestampDate(result, false) : result;
   }
-  if (type === 'TIME') {
-    const result = time(text);
-    // SQLTime.setFrom(SQLTimestamp) crosses getTime(Calendar), unlike parsing
-    // a character timestamp directly. The original explicitly loses hour 24
-    // on this JDBC conversion; do not apply that conversion to TIME values.
-    return source === 'TIMESTAMP' && result === '24:00:00' ? '00:00:00' : result;
-  }
-  if (source === 'DATE') return sqlTimestampDate(date(text), false) + ' 00:00:00';
-  const stamp =
-    /^(\d{4}-\d{1,2}-\d{1,2})[ T-](\d{1,2})[:.](\d{1,2})[:.](\d{1,2})(\.\d{1,9})?$/.exec(text);
-  if (!stamp) {
-    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(text)) return date(text) + ' 00:00:00';
-    return fail(text);
-  }
-  return (
-    date(stamp[1]!) +
-    ' ' +
-    time(stamp[2] + ':' + pad(Number(stamp[3])) + ':' + pad(Number(stamp[4]))) +
-    (stamp[5] ?? '')
-  );
+  if (source === 'DATE' && type === 'TIMESTAMP')
+    return sqlTimestampDate(result, false) + ' 00:00:00';
+  if (type === 'DATE' && source === 'TIMESTAMP') return sqlTimestampDate(result, false);
+  return type === 'TIME' && source === 'TIMESTAMP' && result === '24:00:00' ? '00:00:00' : result;
 }
 
 /** Context-free constructor spellings, distinct from DATE/TIMESTAMP literals.
@@ -205,6 +277,9 @@ export function sqlTemporalFunctionSource(): string {
     daysInMonth,
     isSqlDate,
     isSqlTemporalValue,
+    sqlTemporalDigits,
+    sqlTemporalParser,
+    parseSqlStandardTemporal,
     sqlOrdinalDate,
     sqlTimestampDate,
     sqlTimestampTime,

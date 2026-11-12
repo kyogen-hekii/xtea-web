@@ -2,7 +2,7 @@ import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
-import { newField, newTable, type ApplicationDefinition } from '@xtea/model';
+import { newField, newTable, newFunction, type ApplicationDefinition } from '@xtea/model';
 import { authoredApplyDefinition, importedApplyXml } from '../fixtures/application-apply';
 import { completeReferenceFixture } from '../fixtures/reference-editor';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -836,7 +836,7 @@ test('D7 inspection names retained index/trigger/views and refused CHECK before 
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
 });
 
-test('dynamic reference inspection permits the non-enforced subset and visibly refuses enforced alias descendants on empty data', async ({
+test('D11(c) dynamic reference inspection publishes enforced alias descendants by key shape and checks the current session at use', async ({
   page,
 }) => {
   const { project } = await (
@@ -847,6 +847,27 @@ test('dynamic reference inspection permits the non-enforced subset and visibly r
   const doc = definition.documents[0]!;
   const table = doc.tables[0]!;
   table.references[0]!.attributes.FixedWhere = "REGION = 'USER_ATTRIBUTE:Region'";
+  table.references[0]!.attributes.Optional = 'F';
+  table.references[1]!.attributes.Optional = 'F';
+  doc.scripts.push({
+    id: 'login-region',
+    name: '',
+    event: 'LoginScript',
+    phase: '',
+    attributes: {},
+    text: "session.setAttribute('Region','west');",
+  });
+  const scope = newFunction('Dynamic_Scope', table, 'XF000');
+  scope.table = '';
+  scope.scripts.push({
+    id: 'set-region',
+    name: '',
+    event: 'execute',
+    phase: '',
+    attributes: {},
+    text: "session.setAttribute('Region',instance.parmMap.get('Region'));",
+  });
+  doc.functions.push(scope);
   await page.goto('/#/projects/' + project.id + '/editor');
   await importWeb(page, definition);
   await inspect(page);
@@ -856,19 +877,93 @@ test('dynamic reference inspection permits the non-enforced subset and visibly r
   await expect(dialog(page)).toBeHidden();
   await reloadSettled(page);
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
+  // A missing optional upstream lookup makes downstream keys NULL; the native
+  // empty-key rule skips those. Enforce the conditional root too so this case
+  // observes an actual per-session membership check, not a NULL-key exemption.
+  table.references[0]!.enforce = true;
   table.references[1]!.enforce = true;
   await page.goto('/#/projects/' + project.id + '/editor');
   await importWeb(page, definition);
   await inspect(page);
-  await expect(dialog(page)).toContainText('公開時の整合性ポリシー');
-  await expect(dialog(page)).toContainText('別名に依存する強制参照');
+  await expect(dialog(page)).toContainText('D11(c)');
+  await expect(dialog(page)).toContainText('強制参照とその依存キーは形を検査');
+  await expect(dialog(page)).toContainText('条件は使用時の利用者セッションで確認');
+  await expect(
+    dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
+  ).toBeEnabled();
+  const inspected = snapshot(project.id);
+  await cancelInspection(page);
+  expect(snapshot(project.id)).toEqual(inspected);
+  await inspect(page);
+  await confirm(page);
+  await expect(dialog(page)).toBeHidden();
+  await reloadSettled(page);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
+  const create = (fn: string, values: Record<string, string>) =>
+    page.request.post(base + '/execute/' + fn + '/records', {
+      data: { definitionRevision: 2, values },
+    });
+  expect(
+    (
+      await create(doc.tables[1]!.id + '_Edit', {
+        SPACE: 'N',
+        TOKEN: 'A',
+        REGION: 'west',
+        NUMBER: '9',
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await create(doc.tables[2]!.id + '_Edit', {
+        ZONE: 'west',
+        NO: '9',
+        NAME: 'arrived',
+        STATE: 'active',
+      })
+    ).ok(),
+  ).toBe(true);
+  expect((await create(table.id + '_Edit', { ID: 'one', TENANT: 'N', CODE: 'A' })).ok()).toBe(true);
+  for (const [region, accepted] of [
+    ['east', false],
+    ['west', true],
+  ] as const) {
+    const changed = await (
+      await page.request.post(base + '/execute/' + scope.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 2,
+          parameters: { Region: region },
+        },
+      })
+    ).json();
+    expect(changed.status, changed.error).toBe('completed');
+    expect(
+      (await (await page.request.get(base + '/execute')).json()).session.attributes.Region,
+    ).toBe(region);
+    const before = snapshot(project.id);
+    const response = await create(table.id + '_Edit', { ID: 'two', TENANT: 'N', CODE: 'A' });
+    expect(response.ok()).toBe(accepted);
+    if (!accepted) {
+      expect(await response.text()).toContain('参照先');
+      expect(snapshot(project.id)).toEqual(before);
+    }
+  }
+  // Contextual ancestors still have strict key-shape checks even with valid
+  // stored values. Publication must not test membership using this session.
+  table.fields.find((field) => field.id === 'CODE')!.size = 9;
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await importWeb(page, definition);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('D11(c) 公開キー形');
+  await expect(dialog(page)).toContainText('桁数');
   await expect(
     dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
   ).toBeDisabled();
   const before = snapshot(project.id);
   await cancelInspection(page);
   expect(snapshot(project.id)).toEqual(before);
-  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
 });
 
 test('D7 applies an unrelated-column type rebuild with unmanaged CHECK/default SQL, refusing a later change to its owning column', async ({

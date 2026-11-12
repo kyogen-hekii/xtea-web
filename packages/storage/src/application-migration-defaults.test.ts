@@ -2,12 +2,83 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import { incompatibleBlobCases } from '../../../tests/fixtures/sql-r11-cases';
+import {
+  multipleVolatilePredicates,
+  singleVolatilePredicates,
+  volatileDefault,
+} from '../../../tests/fixtures/sql-volatile-order';
 import { newDocument, newField, newTable, parseCreateTable } from '@xtea/model';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { inspectMigration, executeMigration } from './application-migration';
 import { applicationTypeProblem } from './application-physical-values';
 import { transaction, openDatabase } from './sqlite';
 import { sqlNativeSysfun, type SqlNativeSysfun } from './sql-native-functions';
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test(`RV04 ${source} static LONG concatenation enforces 32700/32701 atomically`, () => {
+    const expression = (right: number) =>
+      "DATE(CASE WHEN LENGTH(CAST('" +
+      'a'.repeat(16350) +
+      "' AS LONG VARCHAR)||CAST('" +
+      'b'.repeat(right) +
+      "' AS LONG VARCHAR))=32700 THEN 1 ELSE 2 END)";
+    const f = fixture('NULL', 'DATE');
+    try {
+      f.apply();
+      const physical = String(
+        f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+      );
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+      definitionSource(f, expression(16350), 'DATE', source);
+      expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+      f.apply();
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('boundary')");
+      expect(f.db.prepare('SELECT V FROM "' + physical + '" WHERE ID=?').get('boundary')!.V).toBe(
+        '1970-01-01',
+      );
+      definitionSource(f, expression(16351), 'DATE', source);
+      const metadata = structuredClone(f.document);
+      const snapshot = () => ({
+        schema: f.db.prepare('SELECT * FROM sqlite_schema ORDER BY type,name').all(),
+        bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+        rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '" ORDER BY ID').all(),
+      });
+      const before = snapshot();
+      expect(
+        f
+          .inspect()
+          .flatMap((change) => change.errors)
+          .join(),
+      ).toContain('32700');
+      expect(() => f.apply()).toThrow('32700');
+      expect(snapshot()).toEqual(before);
+      expect(f.document).toEqual(metadata);
+    } finally {
+      f.db.close();
+    }
+  });
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each(singleVolatilePredicates)(
+    `RV06 ${source} one-call/stable DEFAULT remains executable: %s`,
+    (predicate) => {
+      const expression = volatileDefault(predicate),
+        f = fixture(expression, 'DATE');
+      try {
+        definitionSource(f, expression, 'DATE', source);
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('single')");
+        expect(f.db.prepare('SELECT V FROM "' + physical + '"').get()!.V).toBe('1970-01-01');
+      } finally {
+        f.db.close();
+      }
+    },
+  );
 
 const longPercentRun = '%'.repeat(258);
 const polarityVariants = (condition: string) =>
@@ -112,6 +183,17 @@ function controlledRandom(db: ReturnType<typeof openDatabase>) {
     },
   };
 }
+// These historical sequence examples are now explicit RV06 category-1
+// refusals, not deleted tests or a claim to reproduce their evaluation order.
+const multipleCallOrderCases = new Set([
+  'IN volatile list is eager before deterministic left',
+  'NOT IN volatile list is supported',
+  'searched CASE lazy branches',
+  'simple CASE volatile WHEN values not selector',
+  'LIKE receiver pattern escape once in order',
+  'AND NULL left evaluates right once',
+  'OR TRUE left skips right',
+]);
 const defaultEvaluationCases = [
   [
     'regeneration control: retained NULLIF in BETWEEN',
@@ -391,6 +473,24 @@ for (const source of ['authored', 'sql', 'native'] as const)
         definitionSource(f, expression, type, source);
         let rng = controlledRandom(db);
         const metadata = structuredClone(f.document);
+        if (multipleCallOrderCases.has(_name)) {
+          const snapshot = () => ({
+            schema: db.prepare('SELECT * FROM sqlite_schema ORDER BY type,name').all(),
+            bindings: db.prepare('SELECT * FROM xtea_table_bindings').all(),
+          });
+          const before = snapshot();
+          expect(
+            f
+              .inspect()
+              .flatMap((change) => change.errors)
+              .join(),
+          ).toContain('複数volatile呼出し');
+          expect(() => f.apply()).toThrow('複数volatile呼出し');
+          expect(rng.calls).toEqual([]);
+          expect(f.document).toEqual(metadata);
+          expect(snapshot()).toEqual(before);
+          return;
+        }
         expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
         transaction(db, () => f.apply());
         const q =
@@ -938,13 +1038,13 @@ for (const source of ['authored', 'sql', 'native'] as const)
   );
 
 for (const source of ['authored', 'sql', 'native'] as const)
-  test(`RANDOM ${source} literal parameter bind error precedes incompatible result column`, () => {
+  test(`RAND ${source} single-call literal parameter bind error precedes incompatible result column`, () => {
     const f = fixture('NULL', 'DOUBLE');
     try {
       f.apply();
       definitionSource(
         f,
-        'DATE(CASE WHEN TRUE THEN SYSFUN.RANDOM() ELSE SYSFUN.RAND(2147483648) END)',
+        'DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.RAND(2147483648) END)',
         'DOUBLE',
         source,
       );
@@ -959,6 +1059,41 @@ for (const source of ['authored', 'sql', 'native'] as const)
       f.db.close();
     }
   });
+
+for (const source of ['authored', 'native'] as const)
+  test.each(['UPPER', 'LOWER', 'UCASE', 'LCASE'])(
+    `database-locale ${source} %s refusal retains metadata/schema/bindings/rows`,
+    (name) => {
+      const f = fixture('NULL', 'DATE');
+      try {
+        f.apply();
+        const q =
+          '"' +
+          String(f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical) +
+          '"';
+        f.db.exec('INSERT INTO ' + q + "(ID) VALUES('kept')");
+        definitionSource(f, 'DATE(LENGTH(' + name + "('i')))", 'DATE', source);
+        const metadata = structuredClone(f.document);
+        const snapshot = () => ({
+          schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+          bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+          rows: f.db.prepare('SELECT * FROM ' + q).all(),
+        });
+        const before = snapshot();
+        expect(
+          f
+            .inspect()
+            .flatMap((change) => change.errors)
+            .join(),
+        ).toContain('DB territory/case-mapping');
+        expect(() => f.apply()).toThrow('D15');
+        expect(snapshot()).toEqual(before);
+        expect(f.document).toEqual(metadata);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
 
 for (const [expression, type, expected] of [
   ['(( /* safe comment */ +9.223372036854775807e18))', 'BIGINT', 9223372036854775807n],
@@ -1456,7 +1591,7 @@ test.each([
     }
   },
 );
-test.each(['DATE(APP.MY_DATE())', "DATE(UPPER('2028-02-29'))", 'DATE(ACOS(0))'])(
+test.each(['DATE(APP.MY_DATE())', "DATE(UPPER('2028-02-29'))", 'DATE(UNRESOLVED_FUNCTION(0))'])(
   'open native constructor expression %s stays visibly refused without mutation (not a claim of invalid original SQL)',
   (expression) => {
     const f = fixture('NULL', 'DATE');
@@ -1571,8 +1706,8 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ['DATE(CAST(CAST(NULL AS DATE) AS CHAR(10)))', 'DATE', null],
     ['TIME(CAST(CAST(NULL AS TIME) AS CHAR(8)))', 'TIME', null],
     ["DATE(LENGTH(CAST({d '2028-2-29'} AS VARCHAR(10))))", 'DATE', '1970-01-10'],
-    ["DATE(LENGTH(CAST({t '1.02'} AS VARCHAR(8))))", 'DATE', '1970-01-08'],
-    ["TIME(CAST({t '24.00.00'} AS VARCHAR(8)))", 'TIME', '00:00:00'],
+    ["DATE(LENGTH(CAST(TIME('1.02') AS VARCHAR(8))))", 'DATE', '1970-01-08'],
+    ["TIME(CAST(TIME('24.00.00') AS VARCHAR(8)))", 'TIME', '00:00:00'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(99999 AS DECIMAL(2,0)) END)', 'DATE', '1970-01-02'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE CAST(1/0 AS INTEGER) END)', 'DATE', '1970-01-02'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(DATE(1/0)) END)', 'DATE', '1970-01-02'],
@@ -1841,6 +1976,54 @@ for (const imported of ['authored', 'sql', 'native'] as const)
       '1970-01-02',
     ],
     ['DATE(SYSFUN.PI())', 'DATE', '1970-01-03'],
+    ['DATE(PI())', 'DATE', '1970-01-03'],
+    ['DATE(ACOS(-1))', 'DATE', '1970-01-03'],
+    ['DATE(LENGTH(CHAR(CAST(1.2 AS REAL))))', 'DATE', '1970-01-24'],
+    [
+      'DATE(CASE WHEN CAST(CAST(0.1 AS REAL) AS DECIMAL(20,18))=0.1 THEN 1 ELSE 2 END)',
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE(CASE WHEN CAST(CAST(1.2 AS REAL) AS DECIMAL(20,9))=1.2 THEN 1 ELSE 2 END)',
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE(CAST(CAST(10000000000000 AS REAL) AS DECIMAL(20,0))-9999999799999)',
+      'DATE',
+      '1970-01-01',
+    ],
+    [
+      'DATE(CAST(CAST(10000000000000000 AS REAL) AS DECIMAL(25,0))-10000000299999998)',
+      'DATE',
+      '1970-01-02',
+    ],
+    [
+      'DATE(CASE WHEN CAST(CAST(-1.2345 AS REAL) AS DECIMAL(12,3))=-1.234 THEN 3 ELSE 2 END)',
+      'DATE',
+      '1970-01-03',
+    ],
+    ['DATE(CAST(CAST(NULL AS REAL) AS DECIMAL(20,10)))', 'DATE', null],
+    [
+      'DATE(CASE WHEN TRUE THEN 2 ELSE CAST(CAST(1e38 AS REAL) AS DECIMAL(10,2)) END)',
+      'DATE',
+      '1970-01-02',
+    ],
+    [
+      'DATE(CASE WHEN CAST(CAST(1e-45 AS REAL) AS DECIMAL(31,31))=0 THEN 2 ELSE 3 END)',
+      'DATE',
+      '1970-01-02',
+    ],
+    ['DATE(CAST(2.5 AS FLOAT(23)))', 'DATE', '1970-01-02'],
+    ["DATE(LENGTH(CAST(X'ff0020' AS BLOB(2))))", 'DATE', '1970-01-02'],
+    ["DATE(LENGTH(CAST(X'ff0020' AS LONG VARCHAR FOR BIT DATA)))", 'DATE', '1970-01-03'],
+    [
+      "DATE(LENGTH(COALESCE(CAST(X'ff' AS VARCHAR(3000) FOR BIT DATA)||CAST(X'ff' AS VARCHAR(2000) FOR BIT DATA),CAST(X'ff' AS CHAR(1) FOR BIT DATA))))",
+      'DATE',
+      '1970-01-02',
+    ],
+    ["TIMESTAMP('2028-2-29 3.')", 'TIMESTAMP', '2028-02-29 03:00:00'],
     ['DATE({fn PI()})', 'DATE', '1970-01-03'],
     ['DATE(SYSFUN.CEIL(1.1))', 'DATE', '1970-01-02'],
     ['DATE({fn CEILING(1.1)})', 'DATE', '1970-01-02'],
@@ -2801,10 +2984,8 @@ for (const imported of ['authored', 'sql', 'native'] as const)
       "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(TRUE AS CHAR(3) FOR BIT DATA))))",
       'CASTの引数の型',
     ],
-    [
-      "DATE(LENGTH(COALESCE(CAST(X'ff' AS VARCHAR(3000) FOR BIT DATA)||CAST(X'ff' AS VARCHAR(2000) FOR BIT DATA),CAST(X'ff' AS CHAR(1) FOR BIT DATA))))",
-      'LONG VARCHAR FOR BIT DATA',
-    ],
+    ["DATE(LENGTH(CAST({t '1.02'} AS VARCHAR(8))))", 'D15'],
+    ["TIME(CAST({t '24.00.00'} AS VARCHAR(8)))", 'D15'],
     ['DATE(SYSFUN.COT(0))', 'SYSFUNのDOUBLE結果'],
     ['DATE(SYSFUN.COT(5e-324))', 'SYSFUNのDOUBLE結果'],
     ['DATE(CASE WHEN TRUE THEN 2 ELSE SYSFUN.SIN(1e400) END)', 'DOUBLE引数'],
@@ -2844,10 +3025,7 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(DATE('2028-02-30')) END)", '日時定数'],
     ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(TIME('24:00:01')) END)", '時刻'],
     ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(TIMESTAMP('2028-02-30 12:00:00')) END)", '日時定数'],
-    [
-      "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(DATE('2028-02-29') AS CHAR(2))) END)",
-      '文字CAST',
-    ],
+    ["DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(CAST(DATE('2028-02-29') AS CHAR(2))) END)", 'D15'],
     [
       "DATE(CASE WHEN LENGTH(CAST(CURRENT_DATE AS VARCHAR(7)))=7 THEN CURRENT_DATE ELSE DATE('2001-01-01') END)",
       '文字CAST',
@@ -2866,6 +3044,16 @@ for (const imported of ['authored', 'sql', 'native'] as const)
     ],
     ['DATE(LENGTH(CAST(TIMESTAMP(NULL) AS VARCHAR(29))))', 'JDBC getString'],
     ['DATE(CAST(CURRENT_TIMESTAMP AS VARCHAR(29)))', 'JDBC getString'],
+    ['DATE({fn TIMESTAMPDIFF(SQL_TSI_DAY,DATE(1),DATE(2))})', 'D15'],
+    ['TIMESTAMP({fn TIMESTAMPADD(SQL_TSI_MONTH,1,DATE(1))})', 'D15'],
+    ['DATE(LENGTH(CAST(CAST(NULL AS BLOB) AS VARCHAR(3) FOR BIT DATA)))', 'LOBTypeCompiler'],
+    ...multipleVolatilePredicates.map(
+      (expression) => [volatileDefault(expression), '複数volatile呼出し'] as [string, string],
+    ),
+    ...incompatibleBlobCases.map(
+      (expression) =>
+        ['DATE(LENGTH(' + expression + '))', 'BLOB(java.sql.Blob)'] as [string, string],
+    ),
     ["DATE(CAST('1' AS CLOB(20))+1)", 'CLOBから数値'],
     ["DATE(1+COALESCE(CAST('1' AS CLOB(20)),CAST(NULL AS CLOB(20))))", 'CLOBから数値'],
     ["DATE(CASE WHEN TRUE THEN 2 ELSE TRIM(CAST('1' AS CLOB(20)))+1 END)", 'CLOBから数値'],
@@ -3500,6 +3688,8 @@ for (const source of ['authored', 'sql', 'native'] as const)
     'LIKE',
     'DIVIDE',
     'DECIMAL_OVERFLOW',
+    'REAL_DECIMAL_OVERFLOW',
+    'LONG_CONCAT_OVERFLOW',
     'COALESCE_ARGUMENT',
     'COALESCE_SELECTED',
     'COALESCE_BOOLEAN',
@@ -3522,6 +3712,12 @@ for (const source of ['authored', 'sql', 'native'] as const)
       const receiver =
         'CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST(NULL AS VARCHAR(10)) ELSE VARCHAR(CURRENT_DATE) END';
       const reviewCases: Partial<Record<typeof operation, string>> = {
+        LONG_CONCAT_OVERFLOW:
+          "DATE(CASE WHEN LENGTH(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN CAST('a' AS VARCHAR(2)) ELSE CAST('aa' AS VARCHAR(2)) END AS LONG VARCHAR)||CAST('" +
+          'x'.repeat(32699) +
+          "' AS LONG VARCHAR))>0 THEN 2 ELSE 3 END)",
+        REAL_DECIMAL_OVERFLOW:
+          'DATE(CAST(CAST(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 2 ELSE 1e38 END AS REAL) AS DECIMAL(10,2)))',
         DECIMAL_OVERFLOW:
           'DATE(((CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 1 ELSE 9999999999999999999999999999999 END)+1)-(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN 0 ELSE 9999999999999999999999999999999 END))',
         COALESCE_ARGUMENT:
@@ -3581,42 +3777,49 @@ for (const source of ['authored', 'sql', 'native'] as const)
         db = openDatabase(path);
         db.function('current_date', () => '2030-03-01');
         const before = db.prepare('SELECT * FROM ' + q).all();
-        const retained = operation.startsWith('BINARY_')
-          ? {
-              schema: db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
-              bindings: db
-                .prepare('SELECT * FROM xtea_table_bindings ORDER BY document,table_id')
-                .all(),
-              metadata: structuredClone(f.document),
-            }
-          : undefined;
+        const retained =
+          operation.startsWith('BINARY_') ||
+          operation === 'REAL_DECIMAL_OVERFLOW' ||
+          operation === 'LONG_CONCAT_OVERFLOW'
+            ? {
+                schema: db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+                bindings: db
+                  .prepare('SELECT * FROM xtea_table_bindings ORDER BY document,table_id')
+                  .all(),
+                metadata: structuredClone(f.document),
+              }
+            : undefined;
         expect(() => db.exec('INSERT INTO ' + q + "(ID) VALUES('invalid')")).toThrow(
-          operation === 'SUBSTR'
-            ? 'SUBSTRの位置'
-            : operation === 'LOCATE'
-              ? '文字の開始位置'
-              : operation === 'LIKE'
-                ? 'ESCAPEシーケンス'
-                : operation === 'DIVIDE' ||
-                    operation === 'COALESCE_ARGUMENT' ||
-                    operation === 'ATAN_ARGUMENT' ||
-                    operation === 'ATAN2_ARGUMENT' ||
-                    operation === 'TANH_ARGUMENT' ||
-                    operation === 'BINARY_COALESCE_ARGUMENT' ||
-                    operation === 'BINARY_NULLIF_ARGUMENT'
-                  ? 'ゼロ除算'
-                  : operation === 'DECIMAL_OVERFLOW' || operation === 'COALESCE_SELECTED'
-                    ? 'DECIMAL CAST'
-                    : operation === 'EXP_OVERFLOW' ||
-                        operation === 'LOG_DOMAIN' ||
-                        operation === 'ASIN_DOMAIN' ||
-                        operation === 'ACOS_DOMAIN' ||
-                        operation === 'LOG10_DOMAIN' ||
-                        operation === 'SINH_OVERFLOW' ||
-                        operation === 'COSH_OVERFLOW' ||
-                        operation === 'COT_OVERFLOW'
-                      ? 'SYSFUNのDOUBLE結果'
-                      : 'BOOLEAN CAST',
+          operation === 'LONG_CONCAT_OVERFLOW'
+            ? '32700'
+            : operation === 'SUBSTR'
+              ? 'SUBSTRの位置'
+              : operation === 'LOCATE'
+                ? '文字の開始位置'
+                : operation === 'LIKE'
+                  ? 'ESCAPEシーケンス'
+                  : operation === 'DIVIDE' ||
+                      operation === 'COALESCE_ARGUMENT' ||
+                      operation === 'ATAN_ARGUMENT' ||
+                      operation === 'ATAN2_ARGUMENT' ||
+                      operation === 'TANH_ARGUMENT' ||
+                      operation === 'BINARY_COALESCE_ARGUMENT' ||
+                      operation === 'BINARY_NULLIF_ARGUMENT'
+                    ? 'ゼロ除算'
+                    : operation === 'DECIMAL_OVERFLOW' ||
+                        operation === 'REAL_DECIMAL_OVERFLOW' ||
+                        operation === 'COALESCE_SELECTED'
+                      ? 'DECIMAL CAST'
+                      : operation === 'EXP_OVERFLOW' ||
+                          operation === 'LOG_DOMAIN' ||
+                          operation === 'ASIN_DOMAIN' ||
+                          operation === 'ACOS_DOMAIN' ||
+                          operation === 'LOG10_DOMAIN' ||
+                          operation === 'SINH_OVERFLOW' ||
+                          operation === 'COSH_OVERFLOW' ||
+                          operation === 'COT_OVERFLOW'
+                        ? 'SYSFUNのDOUBLE結果'
+                        : 'BOOLEAN CAST',
         );
         expect(db.prepare('SELECT * FROM ' + q).all()).toEqual(before);
         if (retained) {
