@@ -27,6 +27,9 @@ test('reference default preserves the tabs caller and never resolves Java throug
   expect(referenceProbeOptions(['--sql-connections'], lab).profile).toBe('--sql-connections');
   expect(referenceProbeOptions(['--interactive'], lab).profile).toBe('--interactive');
   expect(referenceProbeOptions(['--prompt-calls'], lab).profile).toBe('--prompt-calls');
+  expect(referenceProbeOptions(['--owner-outcomes'], lab).profile).toBe('--owner-outcomes');
+  expect(referenceProbeOptions(['--batch-dispatch'], lab).profile).toBe('--batch-dispatch');
+  expect(referenceProbeOptions(['--record-delete'], lab).profile).toBe('--record-delete');
 });
 
 test('reference core accepts an explicit absolute JDK with spaces without mutating environment', () => {
@@ -78,6 +81,9 @@ test.each([
   ['--sql-connections', '--session-scalars'],
   ['--interactive', '--sql-connections'],
   ['--prompt-calls', '--interactive'],
+  ['--owner-outcomes', '--prompt-calls'],
+  ['--batch-dispatch', '--owner-outcomes'],
+  ['--record-delete', '--batch-dispatch'],
   ['--java-home=relative'],
   ['--java-home='],
   ['--java-home=' + resolve('jdk8'), '--java-home=' + resolve('other')],

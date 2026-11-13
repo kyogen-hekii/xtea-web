@@ -2,7 +2,10 @@ import { newDocument, newFunction, type ModelDocument } from '@xtea/model';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import reference from '../../docs/inventory/driver-batch-1111a-reference.json';
 export type NativeBatch = (typeof reference.binary.batchWrites)[number];
-export function o09NativeBatch(imported: boolean, original: NativeBatch) {
+export function o09NativeBatch(
+  imported: boolean,
+  original: Pick<NativeBatch, 'definitionXml' | 'beforeDetails'>,
+) {
   const { bundle, sources } = importLegacyFiles({
     name: 'Native batch',
     files: [{ name: 'batch.xeaf', base64: Buffer.from(original.definitionXml).toString('base64') }],

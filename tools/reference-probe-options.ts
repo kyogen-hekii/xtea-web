@@ -22,6 +22,9 @@ export function referenceProbeOptions(options: string[], lab: string) {
     | '--sql-connections'
     | '--interactive'
     | '--prompt-calls'
+    | '--owner-outcomes'
+    | '--batch-dispatch'
+    | '--record-delete'
     | undefined;
   let explicitJava = false;
   for (const option of options) {
@@ -43,7 +46,10 @@ export function referenceProbeOptions(options: string[], lab: string) {
       option === '--session-scalars' ||
       option === '--sql-connections' ||
       option === '--interactive' ||
-      option === '--prompt-calls'
+      option === '--prompt-calls' ||
+      option === '--owner-outcomes' ||
+      option === '--batch-dispatch' ||
+      option === '--record-delete'
     ) {
       if (profile) throw new Error('Specify exactly one reference profile.');
       profile = option;
