@@ -1993,7 +1993,7 @@
       "status": "implemented",
       "workPackage": "P08",
       "acceptance": "データと句を用紙へ組み版してPDFを生成する",
-      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: 帳票のエラー（定義の読込エラー、フォントや不正な図形を拒否するWebの方針を含む）は、共有の未確定作業を戻してMap 99で呼出元へ返し、PDFは出さない（XF290.java:145–161）。PDFの資源上限は終端の拒否。原版配布版のレイアウト・フォント・異常系出力とWindows/Mac動作・回復の比較は未検証。安全性差・描画差はdocs/report-pdf-runtime.mdに明示。",
+      "remaining": "1113（docs/review/reports/FIX-70963416.md）: O09-1113A-01/03/04/05を解消: NULLの数値項目、iText 2.1.7の折返しとPhrase.addChunkの結合条件、画像の横位置、PDF417のCP437を原版に合わせた。1111a（docs/review/reports/RTF-5fe43745.md）: 帳票のエラー（定義の読込エラー、フォントや不正な図形を拒否するWebの方針を含む）は、共有の未確定作業を戻してMap 99で呼出元へ返し、PDFは出さない（XF290.java:145–161）。PDFの資源上限は終端の拒否。原版配布版のレイアウト・フォント・異常系出力とWindows/Mac動作・回復の比較は未検証。安全性差・描画差はdocs/report-pdf-runtime.mdに明示。",
       "sources": ["driver/help/Function290.HTML"],
       "implementationEvidence": [
         "packages/model/src/report-definition.ts",
@@ -2002,7 +2002,8 @@
         "packages/storage/src/application-report-adapters.ts",
         "packages/storage/src/application-execution.ts",
         "docs/review/reports/R15-74a2fe08.md",
-        "docs/review/reports/RTF-5fe43745.md"
+        "docs/review/reports/RTF-5fe43745.md",
+        "docs/review/reports/FIX-70963416.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2024,7 +2025,7 @@
       "status": "implemented",
       "workPackage": "P08",
       "acceptance": "文字書式と図形・画像・バーコードを正しい位置へ出力する",
-      "remaining": "1111a（docs/review/reports/OUT-3183a13a.md）: 原版の実測（D17）で見つかったO09-1111A-08（専用帳票が原版7ページ・Web6ページ）を解消。段落の間隔、見出しの確保、脚注、行の収まり判定、行ごとの画像の高さと絶対ベースライン（iText PdfLine.java:200–204、PdfDocument.java:1324）、改ページ前に現在の行を元のページへ出す順序を原版に合わせ、境界のPDFを実測して固定した（docs/inventory/report-boundary-1111a-reference.md）。1111a（docs/review/reports/R16-b314885c.md）: O09-1106C-03を解消。画像が取れないときは、生成元の帳票機能と定義上の位置・理由を警告に示してその部分を省き、PDFの生成と通常の確定を続ける（XF290.java:471–476、505–508、547–632、XFUtility.java:1693–1728）。警告に画像の値・認証情報・ホストのパスは出さない。XF390の失敗セルは既定フォントでファイル名を描く（XF390.java:898–908、981–991）。安全でない・他プロジェクトの資産は読まない。原版配布版の配置・スタイル・画像・バーコード異常系とWindows/Mac印刷・回復の比較は未検証。旧PDF417非ASCII互換も未検証。",
+      "remaining": "1113（docs/review/reports/FIX-70963416.md）: 図形（Line・Rect）が文字の流れを分けないよう原版に合わせた。1111a（docs/review/reports/OUT-3183a13a.md）: 原版の実測（D17）で見つかったO09-1111A-08（専用帳票が原版7ページ・Web6ページ）を解消。段落の間隔、見出しの確保、脚注、行の収まり判定、行ごとの画像の高さと絶対ベースライン（iText PdfLine.java:200–204、PdfDocument.java:1324）、改ページ前に現在の行を元のページへ出す順序を原版に合わせ、境界のPDFを実測して固定した（docs/inventory/report-boundary-1111a-reference.md）。1111a（docs/review/reports/R16-b314885c.md）: O09-1106C-03を解消。画像が取れないときは、生成元の帳票機能と定義上の位置・理由を警告に示してその部分を省き、PDFの生成と通常の確定を続ける（XF290.java:471–476、505–508、547–632、XFUtility.java:1693–1728）。警告に画像の値・認証情報・ホストのパスは出さない。XF390の失敗セルは既定フォントでファイル名を描く（XF390.java:898–908、981–991）。安全でない・他プロジェクトの資産は読まない。原版配布版の配置・スタイル・画像・バーコード異常系とWindows/Mac印刷・回復の比較は未検証。旧PDF417非ASCII互換も未検証。",
       "sources": ["driver/help/Function290.HTML", "driver/help/EditCodes.HTML"],
       "implementationEvidence": [
         "packages/model/src/report-definition.ts",
@@ -2033,7 +2034,8 @@
         "packages/storage/src/application-report-pdf.ts",
         "docs/review/reports/R16-c96dce32.md",
         "docs/review/reports/R16-b314885c.md",
-        "docs/review/reports/OUT-3183a13a.md"
+        "docs/review/reports/OUT-3183a13a.md",
+        "docs/review/reports/FIX-70963416.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2662,7 +2664,7 @@
       "status": "implemented",
       "workPackage": "P08",
       "acceptance": "表示対象・列順・書式をExcelへ出力する",
-      "remaining": "1111a（docs/review/reports/FIX-2675c995.md）: O09-1111A-12を解消。SQLのNULLの数値は、原版どおり0／0.0の数値セルとして列の数値書式で書く（XF100.java:5353–5383、1847–1848、1877–1887）。DB・画面・PDFは変えない。1111a（docs/review/reports/OUT-3183a13a.md）: O09-1111A-09を解消。原版どおり大きな小数は数値のセル（double、例 1.0E18）として書き、doubleが正確な値と異なるときは実行メッセージに警告を出す。DB・画面・PDFは正確な値のまま。原版配布版と実Excelアプリの出力・異常系、Windows/Mac操作・回復の全条件比較は未検証。",
+      "remaining": "1113（docs/review/reports/FIX-70963416.md）: O09-1113A-06を解消: XF110の明細列の空の日付は原版どおり空文字列のセル。一括項目の空の日付はD18待ち。1111a（docs/review/reports/FIX-2675c995.md）: O09-1111A-12を解消。SQLのNULLの数値は、原版どおり0／0.0の数値セルとして列の数値書式で書く（XF100.java:5353–5383、1847–1848、1877–1887）。DB・画面・PDFは変えない。1111a（docs/review/reports/OUT-3183a13a.md）: O09-1111A-09を解消。原版どおり大きな小数は数値のセル（double、例 1.0E18）として書き、doubleが正確な値と異なるときは実行メッセージに警告を出す。DB・画面・PDFは正確な値のまま。原版配布版と実Excelアプリの出力・異常系、Windows/Mac操作・回復の全条件比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function200.HTML",
@@ -2677,7 +2679,8 @@
         "apps/web/src/RuntimeOutputMenu.tsx",
         "docs/review/reports/R32-0b396ab4.md",
         "docs/review/reports/OUT-3183a13a.md",
-        "docs/review/reports/FIX-2675c995.md"
+        "docs/review/reports/FIX-2675c995.md",
+        "docs/review/reports/FIX-70963416.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3263,7 +3266,7 @@
       "status": "implemented",
       "workPackage": "P09",
       "acceptance": "型付き変数取得・更新と特殊値展開を再現する",
-      "remaining": "1111a（docs/review/reports/FIX-0b54748d.md）: O09-1106C-01を解消。setSystemVariantは共通の独立記録（ADR 0004）で確定し、呼出し元の取消後も残る（Session.java:2152–2174、XFTableOperator.java:114–122、671–680）。原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
+      "remaining": "1113（docs/review/reports/O09-c9d9d3eb.md）: 原版の独立したシステム変数の4結果を採取して比較（W10）。差09（短いIDで行を作らない）と10（物理表がないとき既定値を返す）はFIX-1113bで原版に合わせる。1111a（docs/review/reports/FIX-0b54748d.md）: O09-1106C-01を解消。setSystemVariantは共通の独立記録（ADR 0004）で確定し、呼出し元の取消後も残る（Session.java:2152–2174、XFTableOperator.java:114–122、671–680）。原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
       "sources": ["driver/help/Session.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-session.ts",
@@ -3271,7 +3274,8 @@
         "packages/storage/src/application-float32.ts",
         "docs/session-runtime.md",
         "docs/review/reports/S14-e29f1724.md",
-        "docs/review/reports/FIX-0b54748d.md"
+        "docs/review/reports/FIX-0b54748d.md",
+        "docs/review/reports/O09-c9d9d3eb.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4287,7 +4291,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
-      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: RTFで原版との差O09-1111A-01a/01b/02/04/05/06と負数チェック文字を解消し、該当する原版の結果を期待する試験は通常の検証に変わった。1113（docs/review/reports/O09-5594c308.md）: M1監査の残り作業のうちW07（XF290の項目書式・資産・PDF417とXF110/XF200のExcel出力）、W01（6領域の版差の対応表）、W02（XF100/XF110の行・参照・Holdの流れ）を原版で採取して比較。見つけた差O09-1113A-01〜08は原版の結果を期待する試験として記録（02と07はD18待ち）。1111a（docs/review/reports/FIX-2675c995.md）: 採取で見つかった差のうち12（Excelの空の数値セル）と13（XF110 CHECKの確定）を解消し、14（内部表現だけの差）は比較の対象外として記録。1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
+      "remaining": "1113（docs/review/reports/O09-c9d9d3eb.md）: W10（S14のシステム変数）、W11（XF200の保持された再読込）、W12（APIの投影、残り96+197ポインタ）を原版で採取して比較。差O09-1113A-09〜21を記録（処置はFIX-1113b、17と18の整数あふれはD16区分1、14はD19、21の今日の日付はD18）。1111a（docs/review/reports/RTF-5fe43745.md）: RTFで原版との差O09-1111A-01a/01b/02/04/05/06と負数チェック文字を解消し、該当する原版の結果を期待する試験は通常の検証に変わった。1113（docs/review/reports/O09-5594c308.md）: M1監査の残り作業のうちW07（XF290の項目書式・資産・PDF417とXF110/XF200のExcel出力）、W01（6領域の版差の対応表）、W02（XF100/XF110の行・参照・Holdの流れ）を原版で採取して比較。見つけた差O09-1113A-01〜08は原版の結果を期待する試験として記録（02と07はD18待ち）。1111a（docs/review/reports/FIX-2675c995.md）: 採取で見つかった差のうち12（Excelの空の数値セル）と13（XF110 CHECKの確定）を解消し、14（内部表現だけの差）は比較の対象外として記録。1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4307,7 +4311,8 @@
         "docs/review/reports/O09-ed9e3c76.md",
         "docs/review/reports/FIX-2675c995.md",
         "docs/review/reports/O09-5594c308.md",
-        "docs/review/reports/RTF-5fe43745.md"
+        "docs/review/reports/RTF-5fe43745.md",
+        "docs/review/reports/O09-c9d9d3eb.md"
       ],
       "verification": {
         "status": "partial-tests",
