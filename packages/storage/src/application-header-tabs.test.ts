@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -22,6 +22,7 @@ import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { listSnapshotRetention } from './application-list-read-snapshot';
+import { HeaderInvocation } from './application-runtime';
 
 function setup(change?: (model: ReturnType<typeof headerTabsFixture>) => void, prefix = 'XTabs') {
   const model = headerTabsFixture(prefix);
@@ -82,6 +83,129 @@ const counters = (m: ReturnType<typeof headerTabsFixture>) => {
     detail.scripts.push(readCounter('t' + index, 'T' + index + '_READS')),
   );
 };
+
+for (const operation of ['search', 'tab'] as const)
+  for (const overwrite of [undefined, '00', '99'] as const)
+    test(`RV-RTF-1111A-04 retained XF300 ${operation} cancel/overwrite=${overwrite ?? 'none'} closes once without re-wait`, async () => {
+      const retained = listSnapshotRetention();
+      const f = setup((m) => {
+        const update = (title: string) =>
+          `var op=instance.createTableOperator('Update','${m.headerTableId}');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.addValue('TITLE','${title}');op.execute();`;
+        m.header.scripts.push(headerRule(update('pending prefix'), 'AR', 'AR()'));
+        if (overwrite)
+          m.document.functions.find((fn) => fn.id === m.childId)!.scripts[0]!.text =
+            `instance.returnMap.put('RETURN_CODE','${overwrite}');`;
+        const target = m.details[operation === 'search' ? 0 : 1]!;
+        if (operation === 'tab') target.attributes.InitialListing = 'T';
+        target.scripts.push(
+          headerRule(
+            `
+          var reads=(instance.getVariant('cancelReads')||0)+1;instance.setVariant('cancelReads',reads);
+          if(reads===${operation === 'search' ? 2 : 1}) {
+            ${update('cancel read')}
+            instance.cancelWithMessage('');
+            var immediate=instance.returnMap.get('RETURN_CODE');
+            ${
+              overwrite
+                ? `var cancelledMap=instance.returnMap;instance.callFunction('${m.childId}');
+              if(cancelledMap===instance.returnMap)throw Error('child did not replace return Map');
+              instance.returnMap.put('MAP_REPLACED',true);`
+                : ''
+            }
+            instance.returnMap.put('IMMEDIATE_CANCEL_CODE',immediate);
+            instance.returnMap.put('READ_CONTINUED',true);
+          }`,
+            'BR',
+          ),
+        );
+        m.root.scripts[0]!.text += "instance.returnMap.put('CALLER_RESUMED',1);";
+      }, 'RetainedCancel');
+      f.seed(0, { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'task row' });
+      f.seed(1, { DAY: '2026-11-12', REF: 'A', TEXT: 'log row' });
+      const observe = () => {
+        const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+        try {
+          return {
+            row: db
+              .prepare(
+                'SELECT TITLE,UPDCOUNTER FROM ' +
+                  quoteIdentifier(physicalTable(db, f.document.id, f.headerTableId)),
+              )
+              .get(),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db
+              .prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key')
+              .all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const before = observe();
+      const closed = vi.spyOn(HeaderInvocation.prototype, 'close');
+      const cancelled = vi.spyOn(HeaderInvocation.prototype, 'requestClose');
+      try {
+        const state = await f.store.startExecution(
+          f.id,
+          f.rootId,
+          { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+          'owner',
+        );
+        expect(dialog(state).tab).toBe('task');
+        expect(state.commits).toBe(0);
+        expect(closed).toHaveBeenCalledTimes(0);
+        expect(observe()).toEqual(before); // startup write is still pending
+        const input =
+          operation === 'search'
+            ? { action: 'headerQuery' as const, query: { search: 'task', refresh: randomUUID() } }
+            : { action: 'headerTab' as const, source: 'log' };
+        const done = await f.reply(state, input);
+        // XF300.java:1184–1190 marks01/closing without interrupting the read;
+        // :1170–1182 close commits only the final non99 Map, even after override.
+        expect(cancelled).toHaveBeenCalledTimes(1);
+        expect(done.status, JSON.stringify(done)).toBe('completed');
+        expect(done.pending).toBeUndefined();
+        expect(done.result).toMatchObject({
+          RETURN_CODE: overwrite ?? '01',
+          IMMEDIATE_CANCEL_CODE: '01',
+          READ_CONTINUED: true,
+          CALLER_RESUMED: 1,
+        });
+        expect(done.result?.MAP_REPLACED).toBe(overwrite ? true : undefined);
+        expect(done.commits).toBe(overwrite === '99' ? 0 : 1);
+        expect(closed).toHaveBeenCalledTimes(1);
+        const after = observe();
+        if (overwrite === '99') expect(after).toEqual(before);
+        else {
+          expect(after.row).toEqual({ TITLE: 'cancel read', UPDCOUNTER: before.row!.UPDCOUNTER });
+          expect(after.history).toHaveLength(before.history.length + 2);
+          expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+          expect(after.versions).toEqual(
+            before.versions.map((version) =>
+              version.table_id === f.headerTableId
+                ? { ...version, token: expect.any(String) }
+                : version,
+            ),
+          );
+          expect(
+            after.versions.find((version) => version.table_id === f.headerTableId)!.token,
+          ).not.toBe(
+            before.versions.find((version) => version.table_id === f.headerTableId)!.token,
+          );
+        }
+        expect(await f.reply(state, input)).toEqual(done); // exact retry cannot close/commit twice
+        expect(f.store.executionState(f.id, done.id, 'owner')).toEqual(done);
+        expect(closed).toHaveBeenCalledTimes(1);
+        await f.store.closeExecutions();
+        expect(closed).toHaveBeenCalledTimes(1);
+        expect(listSnapshotRetention()).toEqual(retained);
+        rmSync(join(f.store.root, f.id), { recursive: true }); // SQLite, snapshots and VM already retired
+      } finally {
+        await f.store.closeExecutions();
+        closed.mockRestore();
+        cancelled.mockRestore();
+      }
+    });
 
 test('XF300 retains header field variant and dynamic global across tabs, searches and child return', async () => {
   const f = setup((m) => {

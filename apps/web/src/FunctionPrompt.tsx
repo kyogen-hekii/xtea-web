@@ -39,6 +39,7 @@ import {
 import { activityTimeout } from './activity';
 import { useApi, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { MetadataFilters } from './MetadataFilters';
 import { ScreenTable } from './ScreenLayout';
 import { useFieldChoices } from './FieldChoices';
@@ -205,6 +206,7 @@ export function FunctionPrompt({
   onLink,
   selected = [],
   message,
+  messageSeverity,
   busy = false,
   externalError,
   outputNotice,
@@ -244,6 +246,7 @@ export function FunctionPrompt({
   ) => void;
   selected?: NonNullable<ExecutionReply['selections']>;
   message?: string;
+  messageSeverity?: 'error';
   busy?: boolean;
   externalError?: string;
   outputNotice?: ReactNode;
@@ -442,7 +445,7 @@ export function FunctionPrompt({
         {loadPage && (
           <p className="muted">この一覧を閉じると、この処理でそれまでに行った変更が確定します。</p>
         )}
-        {message && <p role="status">{message}</p>}
+        <ExecutionMessage dialog={{ message: message ?? '', messageSeverity }} fallback="status" />
         <label>
           候補を検索
           <input

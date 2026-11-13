@@ -26,6 +26,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
       reference === 'late-failure' ? 'found' : reference,
       true,
     );
+    f.root.scripts[0]!.text += "instance.returnMap.put('AFTER_REPORT',true);";
     if (reference === 'late-failure')
       f.second.scripts.find((s) => s.phase === 'AR()')!.text +=
         "throw Error('late resumed browser event');";
@@ -145,9 +146,16 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
     }
     const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     if (reference === 'late-failure') {
-      expect(state.status).toBe('failed');
-      expect(state.error).toContain('late resumed browser event');
-      expect(state.outputs).toBeUndefined();
+      // XF390:188–201,493–532 / XF000:471–497: shared rollback and
+      // native99 return, followed by caller continuation; no report delivered.
+      expect(state.status).toBe('completed');
+      expect(state.result.RETURN_CODE).toBe('99');
+      expect(state.result.AFTER_REPORT).toBe(true);
+      expect(state.logs.join('\n')).toContain('late resumed browser event');
+      expect(state.outputs ?? []).toEqual([]);
+      await expect(
+        page.getByRole('alert').filter({ hasText: 'late resumed browser event' }),
+      ).toBeVisible();
       await expect(link).toHaveCount(0);
       expect(raw()).toEqual(before);
     } else {

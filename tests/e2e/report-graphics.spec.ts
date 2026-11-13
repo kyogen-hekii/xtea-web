@@ -1,6 +1,5 @@
 import { expect, test } from './support/runtime-test';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { reportGraphicsReviewFixture } from '../fixtures/report-graphics-review';
 import {
@@ -299,6 +298,7 @@ test('malformed barcode and invalid coordinates never deliver a PDF or commit th
 }) => {
   for (const value of ['&Line(0;NaN;20;20)', '&Barcode(Graphics_Document.TITLE;EAN8)']) {
     const f = reportGraphicsFixture();
+    f.root.scripts[0]!.text += "instance.returnMap.put('AFTER_REPORT',true);";
     f.report.phrases = [f.report.phrases![4]!];
     f.report.phrases[0]!.attributes.Value = value;
     const { project } = await (
@@ -311,13 +311,21 @@ test('malformed barcode and invalid coordinates never deliver a PDF or commit th
     await page.request.post(base + '/application/apply', {
       data: { revision: 1, documentId: f.document.id },
     });
-    const state = await (
-      await page.request.post(base + '/execute/' + f.root.id + '/start', {
-        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      })
-    ).json();
-    expect(state.status, JSON.stringify(state)).toBe('failed');
-    expect(state.outputs).toBeUndefined();
+    await page.goto('/#/projects/' + project.id + '/run');
+    const started = page.waitForResponse((response) =>
+      response.url().endsWith('/execute/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const state = await (await started).json();
+    // XF290626–632 / XFUtility1856–1891 warns/omits native bad chunks.
+    // Reviewed Web policy refuses invalid/partial output; the report owner
+    // rolls back and returns99 (XF290315–354), not a terminal host failure.
+    expect(state.status, JSON.stringify(state)).toBe('completed');
+    expect(state.result.RETURN_CODE).toBe('99');
+    expect(state.result.AFTER_REPORT).toBe(true);
+    expect(state.errorDiagnostics?.length).toBeGreaterThan(0);
+    await expect(page.getByRole('alert')).toBeVisible();
+    expect(state.outputs ?? []).toEqual([]);
     expect(state.commits).toBe(0);
     expect((await readRecords(page, base + '/execute/Graphics_List/records')).total).toBe(0);
   }

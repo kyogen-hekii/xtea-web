@@ -10,6 +10,8 @@ import {
 import { assertMainWrite, physicalTable } from './application-store';
 import { boundValue } from './application-record-values';
 import { reserveNumber, type NumberState } from './numbering-journal';
+
+class NegativeCheckCharacter extends Error {}
 import { StorageError } from './errors';
 
 function integer(value: unknown, name: string) {
@@ -36,7 +38,9 @@ export function formatNextNumber(state: NumberState) {
   const text = (number < 0 ? '-' : '') + String(Math.abs(number)).padStart(width, '0');
   let check = '';
   if (state.FGWITHCD.trim() === 'T') {
-    if (number < 0) throw new StorageError('負数には採番のチェック文字を付けられません。', 422);
+    // Session.java:1980–2011,2033–2059: formatting fails before the UPDATE;
+    // getNextNumber catches that failure and returns its initial empty string.
+    if (number < 0) throw new NegativeCheckCharacter();
     const sum = [...text].reduce((sum, char) => {
       const digit = Number(char);
       return sum + (digit % 2 ? digit * 3 : digit);
@@ -84,20 +88,30 @@ export function getNextNumber(
   document: ModelDocument,
   numberId: unknown,
 ): string {
-  return reserveNumber(db, target(db, document, numberId), (state) => {
-    const result = formatNextNumber(state);
-    const width = Number(state.NRNUMDIGIT);
-    let current = (integer(state.NRCURRENT, 'NRCURRENT') + 1) | 0;
-    if (width >= 1 && width <= 9 && current === 10 ** width) current = 1;
-    return {
-      state: {
-        ...state,
-        NRCURRENT: String(current),
-        UPDCOUNTER: String((integer(state.UPDCOUNTER, 'UPDCOUNTER') + 1) | 0),
+  try {
+    return reserveNumber(
+      db,
+      target(db, document, numberId),
+      (state) => {
+        const result = formatNextNumber(state);
+        const width = Number(state.NRNUMDIGIT);
+        let current = (integer(state.NRCURRENT, 'NRCURRENT') + 1) | 0;
+        if (width >= 1 && width <= 9 && current === 10 ** width) current = 1;
+        return {
+          state: {
+            ...state,
+            NRCURRENT: String(current),
+            UPDCOUNTER: String((integer(state.UPDCOUNTER, 'UPDCOUNTER') + 1) | 0),
+          },
+          result,
+        };
       },
-      result,
-    };
-  });
+      { result: '' },
+    );
+  } catch (error) {
+    if (error instanceof NegativeCheckCharacter) return '';
+    throw error;
+  }
 }
 export function setNextNumber(
   db: DatabaseSync,

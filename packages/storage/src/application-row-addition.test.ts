@@ -513,7 +513,7 @@ test('source XF000 normal 99 is a returned Map, not a child exception, and Sessi
 });
 
 for (const exception of [false, true])
-  test(`source XF000 ${exception ? 'child exception' : 'normal99'} distinguishes error propagation without weakening commit behavior`, async () => {
+  test(`source XF000 ${exception ? 'caught child exception' : 'normal99'} returns99 without poisoning a later explicit commit`, async () => {
     const { model, store, id, draft, add } = setup(false, ({ child, document, dictionary }) => {
       const nested = structuredClone(child);
       nested.id = child.id + '_NESTED';
@@ -524,12 +524,17 @@ for (const exception of [false, true])
       child.scripts[0]!.text = `try { instance.callFunction('${nested.id}'); } catch(e) {} const op=instance.createTableOperator('Insert','${dictionary.id}');op.setValueOf('STATE','Z');op.setValueOf('DESCRIPTION','explicit after call');op.execute();instance.commit();`;
     });
     const call = await add({ action: 'call', button: 0, draft });
-    expect(call.child!.status).toBe(exception ? 'failed' : 'completed');
-    if (!exception) expect(call.child!.result!.RETURN_CODE).toBe('99');
+    // XF000:349–357,471–497,538–544,579–627: callFunction marks eventual99,
+    // but the caught child exception returned a Map and explicit commit still runs.
+    expect(call.child!.status, call.child!.error).toBe('completed');
+    expect(call.child!.result!.RETURN_CODE).toBe('99');
+    if (exception) expect(call.child!.logs.join('\n')).toContain('child exception');
     await add({ action: 'finish', executionId: call.child!.id });
-    expect(store.applicationList(id, model.dictionary.id + '_CRUD', {}, 'owner').total).toBe(
-      exception ? 1 : 2,
-    );
+    const saved = store.applicationList(id, model.dictionary.id + '_CRUD', {}, 'owner');
+    expect(saved.total).toBe(2);
+    expect(saved.records.find((row) => row.key.STATE === 'Z')?.values).toMatchObject({
+      [model.dictionary.id + '.DESCRIPTION']: 'explicit after call',
+    });
   });
 
 test('candidate BC scripts cannot eagerly persist side effects; final shared save commits them atomically', async () => {

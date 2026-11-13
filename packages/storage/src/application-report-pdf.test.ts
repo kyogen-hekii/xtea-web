@@ -148,10 +148,12 @@ test.each(['rule', 'font', 'format', 'graphics'])(
         f.report.phrases![1]!.attributes.Value = '&Image(mark.png;0;NaN;20;20)';
     });
     const state = await f.start();
-    expect(state.status).toBe('failed');
-    expect(state.error).toBeTruthy();
+    // XF290:148–161,315–329 returns native99; XF000:471–497 continues.
+    expect(state.status).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).not.toBe('');
     expect(state.commits).toBe(0);
-    expect(state.outputs).toBeUndefined();
+    expect(state.outputs ?? []).toEqual([]);
     expect(f.store.applicationList(f.id, 'Invoice_List', {}, 'owner').total).toBe(0);
   },
 );

@@ -867,11 +867,27 @@ for (const alternate of [false, true])
           );
         }
       } else {
-        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-        if (outcome !== 'cancel')
-          expect(done.error).toContain(
+        if (!direct && outcome !== 'cancel') {
+          expect(done.pending?.dialog.title, done.error).toBe('Caller after report');
+          expect(done.logs.join('\n')).toContain(
             `option ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
           );
+          expect(observe()).toEqual(committed);
+          await expect(
+            page.getByRole('dialog', { name: 'Caller after report', exact: true }),
+          ).toBeVisible();
+          expect(
+            (await page.request.delete(base + '/execute/runs/' + started.id, { data: {} })).ok(),
+          ).toBe(true);
+          done = await state();
+          expect(done.status).toBe('cancelled');
+        } else {
+          expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+          if (outcome !== 'cancel')
+            expect(done.error).toContain(
+              `option ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+            );
+        }
         expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
         expect(done.outputs ?? []).toEqual([]);
         expect(observe()).toEqual(committed);
@@ -1143,11 +1159,27 @@ for (const alternate of [false, true])
           expect((await attributes()).optionH).toBe(mode === 'rollback' ? undefined : 'pending');
         }
       } else {
-        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-        if (outcome !== 'cancel')
-          expect(done.error).toContain(
+        if (!direct && outcome !== 'cancel') {
+          expect(done.pending?.dialog.title, done.error).toBe('Caller after header report');
+          expect(done.logs.join('\n')).toContain(
             `option ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
           );
+          expect(observe()).toEqual(committed);
+          await expect(
+            page.getByRole('dialog', { name: 'Caller after header report', exact: true }),
+          ).toBeVisible();
+          expect(
+            (await page.request.delete(base + '/execute/runs/' + started.id, { data: {} })).ok(),
+          ).toBe(true);
+          done = await state();
+          expect(done.status).toBe('cancelled');
+        } else {
+          expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+          if (outcome !== 'cancel')
+            expect(done.error).toContain(
+              `option ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+            );
+        }
         expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
         expect(done.outputs ?? []).toEqual([]);
         expect(observe()).toEqual(committed);

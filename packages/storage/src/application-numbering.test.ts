@@ -22,7 +22,7 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { writeApplicationRecord } from './application-runtime';
 import { migrateLegacyNumbering } from './numbering-migration';
-import { bindSession, newRuntimeSession } from './application-session';
+import { bindSession, newRuntimeSession, runtimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import {
   beginNumberingPreview,
@@ -356,7 +356,8 @@ test('uncommitted control edits and invalid requests cannot create an unrecovera
     endTransaction(db, false);
     expect(rows()).toEqual(before);
     expect(() => setNextNumber(db, document, 'PLAIN', 2.5)).toThrow('32ビット');
-    expect(() => getNextNumber(db, document, "' OR 1=1 --")).toThrow('制御行');
+    // Session.java:1980–2011: an absent bound ID returns empty without writes.
+    expect(getNextNumber(db, document, "' OR 1=1 --")).toBe('');
     expect(rows()).toEqual(before);
     expect(getNextNumber(db, document, 'PLAIN')).toBe('P9');
   } finally {
@@ -364,7 +365,7 @@ test('uncommitted control edits and invalid requests cannot create an unrecovera
   }
 });
 
-test('guest APIs reject missing rows, malformed definitions and control values before independent changes', () => {
+test('guest APIs return empty for missing get rows and reject malformed definitions and controls before changes', () => {
   const { db, document, physical, rows } = setup('Malformed');
   bindSession(db, newRuntimeSession(db, document, 1), document);
   const call = (text: string) =>
@@ -374,9 +375,13 @@ test('guest APIs reject missing rows, malformed definitions and control values b
     });
   try {
     const initial = rows();
-    expect(() => call("session.getNextNumber('MISSING')")).toThrow('制御行');
+    // Session.java:1980–2011 returns empty, not an exception, for absent get IDs.
+    expect(
+      call("session.setAttribute('missingNumber', session.getNextNumber('MISSING'))"),
+    ).toBeUndefined();
+    expect(runtimeSession(db).attributes.missingNumber).toBe('');
     expect(() => call("session.setNextNumber('MISSING', 3)")).toThrow('制御行');
-    expect(() => call(`session.getNextNumber("' OR 1=1 --")`)).toThrow('制御行');
+    expect(() => call(`session.getNextNumber("' OR 1=1 --")`)).not.toThrow();
     expect(rows()).toEqual(initial);
     for (const [column, value] of [
       ['NRCURRENT', 2147483648],
@@ -456,7 +461,62 @@ test('zero width, signed values, 32-bit overflow and counter overflow follow the
   }
 });
 
-test.fails('O09-1111A-NEGATIVECD negative check-character numbering returns captured native values', () => {
+test('empty numbering returns leave preview, Evaluator accessor and durable state untouched', () => {
+  const f = setup('EmptyNumber');
+  try {
+    f.db.exec(
+      'UPDATE ' + f.physical + " SET NRCURRENT=-7,FGWITHCD='T' WHERE rtrim(IDNUMBER)='PLAIN'",
+    );
+    const state = newRuntimeSession(f.db, f.document, 1);
+    bindSession(f.db, state, f.document);
+    const table = f.document.tables.find((table) => table.id !== f.numbers.id)!;
+    const before = f.rows();
+    const history = () => f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all();
+    const versions = () => f.db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all();
+    const durable = {
+      history: history(),
+      versions: versions(),
+      revision: persistentDataChange(f.db),
+    };
+    // Session.java:1980–2011,2033–2059; XFTableEvaluator.java:1631–1640.
+    evaluateLoginScript(f.db, {
+      ...f.document,
+      scripts: [
+        {
+          id: 'empty',
+          name: '',
+          event: 'LoginScript',
+          phase: '',
+          attributes: {},
+          text: `var ev=instance.createTableEvaluator('${table.id}');
+         session.setAttribute('empty',JSON.stringify([session.getNextNumber('ABSENT'),session.getNextNumber('PLAIN'),ev.getFieldOf('${table.id}_ID').getAutoNumber()]));`,
+        },
+      ],
+    });
+    expect(JSON.parse(state.attributes.empty!)).toEqual(['', '', '']);
+    f.db.exec('BEGIN IMMEDIATE');
+    const endPreview = beginNumberingPreview(f.db);
+    try {
+      expect(getNextNumber(f.db, f.document, 'ABSENT')).toBe('');
+      expect(getNextNumber(f.db, f.document, 'PLAIN')).toBe('');
+      expect(f.rows()).toEqual(before);
+    } finally {
+      endPreview();
+      endTransaction(f.db, false);
+    }
+    expect(f.rows()).toEqual(before);
+    expect({
+      history: history(),
+      versions: versions(),
+      revision: persistentDataChange(f.db),
+    }).toEqual(durable);
+  } finally {
+    if (f.db.isTransaction) endTransaction(f.db, false);
+    f.db.close();
+  }
+});
+
+test('O09-1111A-NEGATIVECD negative check-character numbering returns captured native values', () => {
   const { db, document, physical, rows } = setup('NativeNegativeCD');
   const edge = JSON.parse(
     readFileSync('docs/inventory/driver-core-1111a-reference.json', 'utf8'),
@@ -598,7 +658,7 @@ test('Evaluator field getAutoNumber uses the shared control-table reservation AP
   }
 });
 
-test('AUTO_NUMBER validates before reserving; checkOnly previews explicit numbering and failed creates keep consumed numbers', () => {
+test('AUTO_NUMBER checks rules before reserving; CHECK previews and SQL/AC failures retain consumed numbers', () => {
   const { db, path, store, id, document, rows: controls, numbers } = setup('Auto');
   const table = document.tables[1]!;
   const physical = quote(physicalTable(db, document.id, table.id));
@@ -655,19 +715,24 @@ test('AUTO_NUMBER validates before reserving; checkOnly previews explicit number
     expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
     expect(
       run(
-        `ev.setValueOf('$TABLE_LABEL','a'.repeat(101)); const count=ev.insert(); session.setAttribute('Result',JSON.stringify({count,error:ev.getFieldOf('$TABLE_LABEL').getError()}));`,
+        `ev.setValueOf('$TABLE_LABEL','a'.repeat(101)); const count=ev.insert(); session.setAttribute('Result',JSON.stringify({count,error:ev.getFieldOf('$TABLE_LABEL').getError(),id:ev.getValueOf('$TABLE_ID')}));`,
       ),
-    ).toMatchObject({ count: 0, error: expect.any(String) });
-    expect(controls()).toEqual(before);
+    ).toEqual({ count: -1, error: '', id: 'P9' });
+    // XFTableEvaluator.java:547–562,690–765,919–975: SK lookup does not
+    // validate VARCHAR storage length. The SQL fails AFTER number assignment.
+    expect(controls().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({
+      NRCURRENT: 1,
+      UPDCOUNTER: 1,
+    });
     expect(
       run(
         `ev.setValueOf('$TABLE_LABEL','actual'); const count=ev.insert(); session.setAttribute('Result',JSON.stringify({count,id:ev.getValueOf('$TABLE_ID')}));`,
       ),
-    ).toEqual({ count: 1, id: 'P9' });
+    ).toEqual({ count: 1, id: 'P1' });
     expect(db.prepare('SELECT LABEL FROM ' + physical).get()!.LABEL).toBe('actual');
     endTransaction(db, false);
     expect(db.prepare('SELECT * FROM ' + physical).all()).toEqual([]);
-    expect(controls().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 1 });
+    expect(controls().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 2 });
     db.exec('BEGIN IMMEDIATE');
     expect(
       run(
@@ -676,7 +741,7 @@ test('AUTO_NUMBER validates before reserving; checkOnly previews explicit number
     ).toBe('後処理失敗');
     expect(db.prepare('SELECT * FROM ' + physical).all()).toEqual([]);
     endTransaction(db, false);
-    expect(controls().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 2 });
+    expect(controls().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 3 });
   } finally {
     if (db.isTransaction) endTransaction(db, false);
     db.close();
@@ -685,7 +750,7 @@ test('AUTO_NUMBER validates before reserving; checkOnly previews explicit number
     definitionRevision: 1,
     values: { LABEL: '画面から保存' },
   })!;
-  expect(saved.key).toEqual({ ID: 'P2' });
+  expect(saved.key).toEqual({ ID: 'P3' });
   expect(() =>
     store.writeApplicationRecord(id, 'Auto_Edit', 'create', {
       definitionRevision: 1,
@@ -701,7 +766,7 @@ test('AUTO_NUMBER validates before reserving; checkOnly previews explicit number
           ' WHERE IDNUMBER=?',
       )
       .get('PLAIN'.padEnd(16))!.NRCURRENT,
-  ).toBe(3);
+  ).toBe(4);
   reopened.close();
 });
 

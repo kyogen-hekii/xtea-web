@@ -100,7 +100,9 @@ export type RecordControl = {
   error: string;
   color: string;
 };
-export type CheckListDialog = {
+/** Host-classified caught exceptions, separate from guest RETURN_CODE/messages. */
+export type ExecutionMessagePresentation = { messageSeverity?: 'error' };
+export type CheckListDialog = ExecutionMessagePresentation & {
   kind: 'checklist';
   title: string;
   /** Requested pixel width, constrained to the viewport by the browser. */
@@ -119,7 +121,7 @@ export type RecordButton = {
   enabled: boolean;
   reason?: string;
 };
-export type RecordDialog = {
+export type RecordDialog = ExecutionMessagePresentation & {
   kind: 'record';
   functionId: string;
   title: string;
@@ -141,7 +143,7 @@ export type RecordDialog = {
   captions?: Record<string, string>;
 };
 /** Native XF300 DialogCheckRead, suspended inside the same listing/transaction. */
-export type HeaderReadDialog = {
+export type HeaderReadDialog = ExecutionMessagePresentation & {
   kind: 'headerRead';
   functionId: string;
   tab: string;
@@ -153,7 +155,7 @@ export type HeaderReadDialog = {
   nextRow: number;
   countUnit: number;
 };
-export type HeaderDialog = {
+export type HeaderDialog = ExecutionMessagePresentation & {
   kind: 'header';
   functionId: string;
   title: string;
@@ -178,7 +180,7 @@ export type HeaderDialog = {
     reason?: string;
   }[];
 };
-export type BatchDialog = {
+export type BatchDialog = ExecutionMessagePresentation & {
   kind: 'batch';
   functionId: string;
   stage: 'main' | 'edit';
@@ -204,7 +206,7 @@ export type BatchDialog = {
   dependencies: string[];
   batch?: import('./batch-grouping').BatchInput & { choices: FieldChoiceMap };
 };
-export type AggregateDialog = {
+export type AggregateDialog = ExecutionMessagePresentation & {
   kind: 'aggregate';
   functionId: string;
   title: string;
@@ -228,7 +230,7 @@ export function workspaceFileExtension(path: string): string | undefined {
     dot = name.lastIndexOf('.');
   return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : undefined;
 }
-export type WorkspaceFileDialog = {
+export type WorkspaceFileDialog = ExecutionMessagePresentation & {
   kind: 'workspaceFile';
   title: string;
   message: string;
@@ -260,7 +262,7 @@ export type TimerConsoleState = {
   processOmitted?: number;
   executed: boolean;
 };
-export type TimerConsoleDialog = {
+export type TimerConsoleDialog = ExecutionMessagePresentation & {
   kind: 'timerConsole';
   title: string;
   message: string;
@@ -268,45 +270,47 @@ export type TimerConsoleDialog = {
   fields: ScriptDialogField[];
   executed: boolean;
 };
-export type ScriptDialog =
-  | TimerConsoleDialog
-  | WorkspaceFileDialog
-  | AggregateDialog
-  | BatchDialog
-  | CheckListDialog
-  | RecordDialog
-  | HeaderDialog
-  | HeaderReadDialog
-  | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
-  | {
-      kind: 'selection';
-      functionId: string;
-      referenceId?: string;
-      /** Source-backed XF100 row behavior; reference pickers use single selection. */
-      rowMode?: XF100SelectionMode;
-      /** Derived from rowMode=multiple, never from RETURN_ROWS presence alone. */
-      multiple?: boolean;
-      allowNull?: boolean;
-      /** Authoritative Position-resolved XF100 buttons, including visible dependencies. */
-      buttons?: HeaderDialog['buttons'];
-      /** LINKED warnings/errors are separate from the retained list return message. */
-      actionError?: string;
-      selected?: { key: RecordValues; revision: string }[];
-      /** Last explicitly loaded page, retained with the suspended invocation across browser reloads. */
-      page?: AppPage;
-      lastQuery?: ExecuteQuery;
-      /** Unsearched filter input retained while a filter prompt suspends this list. */
-      filterDraft?: RecordValues;
-      /** Prepared without listing rows or executing list read rules. */
-      metadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices' | 'filterPromptLists'> & {
-        diagnostic?: string;
-      };
-      title: string;
-      message: string;
-      options: string[];
-      fields: ScriptDialogField[];
-      parameters: RecordValues;
-    };
+export type ScriptDialog = ExecutionMessagePresentation &
+  (
+    | TimerConsoleDialog
+    | WorkspaceFileDialog
+    | AggregateDialog
+    | BatchDialog
+    | CheckListDialog
+    | RecordDialog
+    | HeaderDialog
+    | HeaderReadDialog
+    | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
+    | {
+        kind: 'selection';
+        functionId: string;
+        referenceId?: string;
+        /** Source-backed XF100 row behavior; reference pickers use single selection. */
+        rowMode?: XF100SelectionMode;
+        /** Derived from rowMode=multiple, never from RETURN_ROWS presence alone. */
+        multiple?: boolean;
+        allowNull?: boolean;
+        /** Authoritative Position-resolved XF100 buttons, including visible dependencies. */
+        buttons?: HeaderDialog['buttons'];
+        /** LINKED warnings/errors are separate from the retained list return message. */
+        actionError?: string;
+        selected?: { key: RecordValues; revision: string }[];
+        /** Last explicitly loaded page, retained with the suspended invocation across browser reloads. */
+        page?: AppPage;
+        lastQuery?: ExecuteQuery;
+        /** Unsearched filter input retained while a filter prompt suspends this list. */
+        filterDraft?: RecordValues;
+        /** Prepared without listing rows or executing list read rules. */
+        metadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices' | 'filterPromptLists'> & {
+          diagnostic?: string;
+        };
+        title: string;
+        message: string;
+        options: string[];
+        fields: ScriptDialogField[];
+        parameters: RecordValues;
+      }
+  );
 export const executionQuerySchema = z
   .object({
     stepId: z.uuid(),
@@ -453,6 +457,10 @@ export type ExecutionState = {
   sequence?: number;
   commits: number;
   logs: string[];
+  /** Host-classified exception log entries; never inferred from code99 or text. */
+  errorDiagnostics?: string[];
+  /** Positions of classified log entries, so identical guest text stays ordinary. */
+  errorLogIndices?: number[];
   /** Visible XF000 console is separate from the process log. */
   console?: TimerConsoleState;
   /** Armed ancestor reservations can be stopped without dismissing the active child. */

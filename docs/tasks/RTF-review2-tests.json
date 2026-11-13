@@ -1,0 +1,2757 @@
+{
+  "schemaVersion": 1,
+  "task": "RTF-1111a",
+  "finding": "RV-RTF-1111A-05",
+  "base": "110d6833",
+  "implementationRevision": "b8d553961b00216101dc2c8ab2df382924a71054",
+  "evidenceKind": "worker self-check, not a gate verdict or independent review",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.19.0",
+    "browserWorkers": 2,
+    "unitMaxWorkers": 2,
+    "scriptBudgetOverride": null
+  },
+  "sources": [
+    {
+      "path": "apps/web/src/components.tsx",
+      "sha256": "6a9220e4e3f4de76731d45883621befb0555a0604df3f7b65cae7ffedad4f992"
+    },
+    {
+      "path": "apps/web/src/components-focus.test.tsx",
+      "sha256": "15461b4d0ad726dabe7abb75b3c0393d703ffd088466a7002bd640c3e11424a7"
+    },
+    {
+      "path": "tests/e2e/input-dialog.spec.ts",
+      "sha256": "13f43f665157abdadfdaf8a7031af7ae973ec7f8238a06191131f4868b8165a9"
+    }
+  ],
+  "staticChecks": {
+    "tsc": "passed once",
+    "vpCheck": "passed once; zero errors, six existing warnings",
+    "scopeNote": "These checks preceded browser-only expected-effect corrections. Production/UI and unit-test source bytes are unchanged since those checks; final browser assertions require fresh coordinator gate checks.",
+    "build": "npm run build passed freshly before browser runs; local staging only, distributionApproved=false",
+    "diffCheck": "git diff --check passed"
+  },
+  "units": {
+    "path": ".scratch/rtf/review2-modal-units.json",
+    "sha256": "d745d428754e119b8283e4651d96425aff1c7e89f0a3ed3913465477e73d2881",
+    "total": 53,
+    "passed": 53,
+    "failed": 0,
+    "files": [
+      {
+        "file": "components-focus.test.tsx",
+        "cases": [
+          {
+            "title": "same-name options retain the selected index and Enter reply after suspension (launcher focus provider: false)",
+            "status": "passed"
+          },
+          {
+            "title": "same-name options retain the selected index and Enter reply after suspension (launcher focus provider: true)",
+            "status": "passed"
+          },
+          {
+            "title": "timer Stop is opt-in, remains operable while a child is busy, and never replies to the dialog",
+            "status": "passed"
+          },
+          {
+            "title": "nested ancestor Stop remains distinct from the active timer and never replies to a busy dialog",
+            "status": "passed"
+          },
+          {
+            "title": "ready/mode focus settles before interaction, never redirects input or resets its caret",
+            "status": "passed"
+          },
+          {
+            "title": "ready restores remembered input without scrolling, reveals errors, skips disabled input and resets on mode change",
+            "status": "passed"
+          },
+          {
+            "title": "RV-RTF-1111A-05 new request remount cannot inherit the previous same-title Cancel focus",
+            "status": "passed"
+          },
+          {
+            "title": "RV-RTF-1111A-05 restoring the same request after a same-title child preserves its own field memory",
+            "status": "passed"
+          },
+          {
+            "title": "closing a modal returns focus to its connected enabled opener",
+            "status": "passed"
+          },
+          {
+            "title": "modal Escape has its own whole-dialog route, including heading focus; close click remains distinct",
+            "status": "passed"
+          },
+          {
+            "title": "modal names pending status and blocks native IME/repeat Enter without stealing child keys",
+            "status": "passed"
+          },
+          {
+            "title": "modal does not cancel when a child has already consumed Escape",
+            "status": "passed"
+          },
+          {
+            "title": "modal Escape route respects busy, modifiers, repeat, composition and the topmost dialog",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "file": "editor-launch.test.tsx",
+        "cases": [
+          {
+            "title": "navigation and version-check suspension close the top-layer dialog without unmounting or cancelling its draft; recovery restores it",
+            "status": "passed"
+          },
+          {
+            "title": "restoring nested DOM modals opens the parent first, retains drafts and the child's original opener",
+            "status": "passed"
+          },
+          {
+            "title": "restoring nested portal modals opens the parent first, retains drafts and the child's original opener",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "file": "HostFeedback.test.tsx",
+        "cases": [
+          {
+            "title": "only a scoped pending hint loads feedback; reads do not acknowledge and explicit ack removes exactly one entry",
+            "status": "passed"
+          },
+          {
+            "title": "hint filtering excludes feedback and session-end endpoints but not legitimate function names",
+            "status": "passed"
+          },
+          {
+            "title": "pending hint before mount survives StrictMode replay; a cleared session refreshes without replaying scripts",
+            "status": "passed"
+          },
+          {
+            "title": "late feedback body cannot populate a replacement authentication scope",
+            "status": "passed"
+          },
+          {
+            "title": "logout while a file body is pending prevents object URL creation and download",
+            "status": "passed"
+          },
+          {
+            "title": "a delayed old end completion cannot retire a reopened generation or interrupt its held file body",
+            "status": "passed"
+          },
+          {
+            "title": "an old retirement callback loses authority on authentication",
+            "status": "passed"
+          },
+          {
+            "title": "an old retirement callback loses authority on project roundtrip",
+            "status": "passed"
+          },
+          {
+            "title": "an old retirement callback loses authority on unmount",
+            "status": "passed"
+          },
+          {
+            "title": "one feedback view follows the top native modal and survives closing a child without changing focus or ownership",
+            "status": "passed"
+          },
+          {
+            "title": "feedback button uses the real top Modal keyboard handling exactly once, including all key guards",
+            "status": "passed"
+          },
+          {
+            "title": "feedback link uses the real top Modal keyboard handling exactly once, including all key guards",
+            "status": "passed"
+          },
+          {
+            "title": "real Modal external content is removed on authentication replacement under StrictMode",
+            "status": "passed"
+          },
+          {
+            "title": "malformed or active URL entries fail closed without rendering a link",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "file": "runtime-controls.test.tsx",
+        "cases": [
+          {
+            "title": "inline retained focus reveals the first eligible invalid control on ready and new offers",
+            "status": "passed"
+          },
+          {
+            "title": "inline ordinary initial and remembered focus preserve scroll without stealing settled input",
+            "status": "passed"
+          },
+          {
+            "title": "output popup keyboard guards match screen guards and Escape restores the table opener",
+            "status": "passed"
+          },
+          {
+            "title": "shortcuts click enabled controls once, reject modifiers/repeat/IME and ignore a background dialog",
+            "status": "passed"
+          },
+          {
+            "title": "checkbox Enter selection and arrows use row controls without stealing editable-field arrows",
+            "status": "passed"
+          },
+          {
+            "title": "tab arrows skip disabled tabs and ignore repeated navigation",
+            "status": "passed"
+          },
+          {
+            "title": "Shift+Enter in editable batch cells activates only their enabled prompt, not a background field",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "file": "RuntimeMenuHelp.test.tsx",
+        "cases": [
+          {
+            "title": "owner project help opens a script-free sandbox; external links need server authorization",
+            "status": "passed"
+          },
+          {
+            "title": "opaque fragment navigation is applied after document load without guest DOM access",
+            "status": "passed"
+          },
+          {
+            "title": "root external activation rechecks after preflight and closes its blank window on denial",
+            "status": "passed"
+          },
+          {
+            "title": "allowed root external activation uses only the newly checked URL and has no opener",
+            "status": "passed"
+          },
+          {
+            "title": "external viewer launch retains the source document cursor and rechecks at actual use",
+            "status": "passed"
+          },
+          {
+            "title": "closing a held external launch retires its window and cannot navigate on a late body",
+            "status": "passed"
+          },
+          {
+            "title": "late resolution/body cannot authorize a replacement project and missing/unsafe help stays visible",
+            "status": "passed"
+          },
+          {
+            "title": "HTML subset strips active markup, all attributes, resources and navigation, retaining text and explicit link targets",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "file": "RuntimeOutputMenu.test.tsx",
+        "cases": [
+          {
+            "title": "table popup and keyboard menu invoke the same slot; Escape closes only the menu and restores focus",
+            "status": "passed"
+          },
+          {
+            "title": "disabled slots remain visible, busy screens and non-table inputs do not hijack context menus",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "file": "ScopedRuntimeMenuHelp.test.tsx",
+        "cases": [
+          {
+            "title": "runtime help uses only the granted-menu selector; navigation carries the opaque document cursor",
+            "status": "passed"
+          },
+          {
+            "title": "runtime help resolves and activates through the originating bound transport",
+            "status": "passed"
+          },
+          {
+            "title": "late activation is aborted and cannot publish into a replacement menu/project",
+            "status": "passed"
+          },
+          {
+            "title": "replaced bound identity retires held help and a new menu remains operable",
+            "status": "passed"
+          },
+          {
+            "title": "a held external launch cannot navigate after bound authentication replacement",
+            "status": "passed"
+          },
+          {
+            "title": "external help is revalidated by the service; incomplete runtime scope never calls owner assets",
+            "status": "passed"
+          }
+        ]
+      }
+    ]
+  },
+  "browserRuns": [
+    {
+      "path": ".scratch/rtf/review2-browser-initial.json",
+      "sha256": "c247c45d9127881e3c08a574ca2c7f6f86733a0fd91078c6988d891c575e0b40",
+      "stats": {
+        "startTime": "2026-11-12T08:50:25.581Z",
+        "duration": 121385.508,
+        "expected": 55,
+        "skipped": 26,
+        "unexpected": 1,
+        "flaky": 0
+      },
+      "workers": 2,
+      "counts": {
+        "passed": 55,
+        "failed": 1,
+        "not-run": 25,
+        "interrupted": 1
+      }
+    },
+    {
+      "path": ".scratch/rtf/review2-browser-expanded-stopped.json",
+      "sha256": "9b5983a59bb973d547b0c85e94b356a3d65ee7ebfab99015de3ea21d8d081fd7",
+      "stats": {
+        "startTime": "2026-11-12T08:59:35.837Z",
+        "duration": 92068.331,
+        "expected": 38,
+        "skipped": 213,
+        "unexpected": 1,
+        "flaky": 0
+      },
+      "workers": 2,
+      "counts": {
+        "passed": 38,
+        "failed": 1,
+        "not-run": 212,
+        "interrupted": 1
+      }
+    },
+    {
+      "path": ".scratch/rtf/review2-browser-completed.json",
+      "sha256": "03a6010c6e7a1d1b60587c775d869a22c09b1ca6522f319d2e7bbcccec8df2ff",
+      "stats": {
+        "startTime": "2026-11-12T09:03:38.431Z",
+        "duration": 690788.78,
+        "expected": 246,
+        "skipped": 0,
+        "unexpected": 1,
+        "flaky": 0
+      },
+      "workers": 2,
+      "counts": {
+        "passed": 246,
+        "failed": 1
+      }
+    },
+    {
+      "path": ".scratch/rtf/review2-browser-input-final.json",
+      "sha256": "a7822d8639d2707fdad922d8f5efd8cb94efb165dbd459d104157dcbcc8e12c6",
+      "stats": {
+        "startTime": "2026-11-12T09:17:27.690Z",
+        "duration": 214627.962,
+        "expected": 48,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "workers": 2,
+      "counts": {
+        "passed": 48
+      }
+    }
+  ],
+  "browserLatest": {
+    "total": 252,
+    "passed": 250,
+    "files": [
+      {
+        "file": "aggregate-review.spec.ts",
+        "total": 7,
+        "counts": {
+          "passed": 7
+        }
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "total": 10,
+        "counts": {
+          "passed": 10
+        }
+      },
+      {
+        "file": "buttons.spec.ts",
+        "total": 1,
+        "counts": {
+          "passed": 1
+        }
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "total": 7,
+        "counts": {
+          "passed": 7
+        }
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "total": 9,
+        "counts": {
+          "passed": 9
+        }
+      },
+      {
+        "file": "header-execution.spec.ts",
+        "total": 3,
+        "counts": {
+          "passed": 3
+        }
+      },
+      {
+        "file": "header-tabs.spec.ts",
+        "total": 5,
+        "counts": {
+          "passed": 3,
+          "failed": 1,
+          "not-run": 1
+        }
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "total": 12,
+        "counts": {
+          "passed": 12
+        }
+      },
+      {
+        "file": "host-live-feedback.spec.ts",
+        "total": 6,
+        "counts": {
+          "passed": 6
+        }
+      },
+      {
+        "file": "input-chooser.spec.ts",
+        "total": 4,
+        "counts": {
+          "passed": 4
+        }
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "total": 45,
+        "counts": {
+          "passed": 45
+        }
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "total": 24,
+        "counts": {
+          "passed": 24
+        }
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "total": 8,
+        "counts": {
+          "passed": 8
+        }
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "total": 28,
+        "counts": {
+          "passed": 28
+        }
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "total": 83,
+        "counts": {
+          "passed": 83
+        }
+      }
+    ],
+    "cases": [
+      {
+        "file": "buttons.spec.ts",
+        "title": "numbered buttons survive editor save and reload; restrictions follow number through copy and slot changes",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4762,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 owner project HTML/PDF isolation, document-relative navigation, visible denials and menu F1 focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3335,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 RV01 owner external click rechecks destination after preflight",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1580,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 RV01 owner external F1 rechecks destination after preflight",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1592,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 RV01 viewer external launch rechecks the originating document after selection",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1728,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 RV01 runtime menu revocation after external preflight cannot launch",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2286,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 RV01 runtime menu revocation after external selection cannot launch",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2588,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 Japanese named CMap renders Unicode and ink using only application build resources",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1465,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 RV03 development Vite path renders Japanese and non-embedded Helvetica PDF help",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3567,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 PDF missing-font refuses incomplete pages and retains download without external fallback",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1670,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 PDF missing-bundled-map refuses incomplete pages and retains download without external fallback",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1518,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 authored absolute path host help uses canonical folders and admitted menu grants",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4719,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "help-viewer.spec.ts",
+        "title": "R31 native imported file URL host help uses canonical folders and admitted menu grants",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4465,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "RV-S03-09: Decimal 6/7/8/9 caller fallback and setter zero survive InputDialog reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2129,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "typed fields, areas, responsive dimensions, errors, repeat request and cancellation (TypedBrowser)",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2921,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "typed fields, areas, responsive dimensions, errors, repeat request and cancellation (Other_Definitions_39)",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2859,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "keyboard Enter accepts a request, while Escape can close an unfinished numeric draft",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1378,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "nested prompt cancellation/restoration uses retained parent fields and trusted typed GET under changed IDs",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3047,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF000: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5369,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF110: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore",
+        "project": "",
+        "status": "passed",
+        "durationMs": 10734,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore",
+        "project": "",
+        "status": "passed",
+        "durationMs": 10668,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE compound keys: BD/AD typed nested InputDialog, cancellation/error correction, reload and coherent persistence",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7163,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE date keys: BD/AD typed nested InputDialog, cancellation/error correction, reload and coherent persistence",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7446,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE BD InputDialog prompt commit shares the real checkpoint across reload and later cancellation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2931,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE BD InputDialog prompt rollback shares the real checkpoint across reload and later cancellation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2712,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE BD InputDialog prompt normal99 shares the real checkpoint across reload and later cancellation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2516,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE AD InputDialog prompt commit shares the real checkpoint across reload and later cancellation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2527,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE AD InputDialog prompt rollback shares the real checkpoint across reload and later cancellation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2611,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF310 DELETE AD InputDialog prompt normal99 shares the real checkpoint across reload and later cancellation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2863,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "RV-S23-01: atomic cancelled prompt returns a normal99 map without an error diagnostic after reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2195,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "RV-S23-01: atomic cancelled prompt returns a normal99 map with MENU routing after reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1670,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "RV-S23-01: preview cancelled prompt returns a normal99 map without an error diagnostic after reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2840,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "RV-S23-01: preview cancelled prompt returns a normal99 map with MENU routing after reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2471,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "RV-S23-03: exact Long GET survives cancel, reload, re-PUT and original candidate identity",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3490,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore and original candidate identity",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2571,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 InputDialog Web: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+        "project": "",
+        "status": "passed",
+        "durationMs": 11937,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 InputDialog ImportedDate: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+        "project": "",
+        "status": "passed",
+        "durationMs": 11680,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 InputDialog Preview: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+        "project": "",
+        "status": "passed",
+        "durationMs": 11690,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 BR InputDialog prompt commit: shared boundary survives reload and later input decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2126,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 BR InputDialog prompt rollback: shared boundary survives reload and later input decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2024,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 BR InputDialog prompt normal99: shared boundary survives reload and later input decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2056,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 AR() InputDialog prompt commit: shared boundary survives reload and later input decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2487,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 AR() InputDialog prompt rollback: shared boundary survives reload and later input decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2429,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 AR() InputDialog prompt normal99: shared boundary survives reload and later input decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2452,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 Web: typed header/multiple detail bindings, nested prompts, validation, reload/replay and real PDF with child checkpoint",
+        "project": "",
+        "status": "passed",
+        "durationMs": 14144,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 Modern: typed header/multiple detail bindings, nested prompts, validation, reload/replay and real PDF with child checkpoint",
+        "project": "",
+        "status": "passed",
+        "durationMs": 14826,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 Legacy: typed header/multiple detail bindings, nested prompts, validation, reload/replay and real PDF with child checkpoint",
+        "project": "",
+        "status": "passed",
+        "durationMs": 10846,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 0 prompt commit: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2512,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 0 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2317,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 0 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2497,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 5 prompt commit: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3243,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 5 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2943,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 5 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2956,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 15 prompt commit: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3903,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 15 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3808,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 15 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3701,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 nested detail InputDialog cancellation after reload rolls back pending effects; stale nested reply cannot resume",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3899,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 nested InputDialog execution cancellation after reload rolls back all pending effects",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1998,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF200 exact definition keys, disabled operations, modifier/repeat/IME guards, check and reload focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2749,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "ordinary XF300: disabled tabs/keys, nested child focus, tab arrows, search, pending/stale and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3923,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "ordinary prompt Shift+Enter, scoped child keys, row navigation/selection and caller focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3618,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF110 Number/Position aliases, checkbox Enter/arrows, search, edit CHECK and recovery focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4135,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF310 ordinary definition keys, disabled CALL/UPDATE, child scope/focus and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3044,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF310 retained definition keys, disabled CALL/UPDATE, child scope/focus and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3431,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "R22 ordinary composite-key: DELETE aliases, dynamic guards, numbering waits and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5070,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "R22 nested date-key: DELETE aliases, dynamic guards, numbering waits and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4716,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "RV-R31-04 ordinary composite-key: REMOVE_ROW selected target, slots, cancel/focus, BD veto and DB effects",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5426,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "RV-R31-04 nested date-key: REMOVE_ROW selected target, slots, cancel/focus, BD veto and DB effects",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7096,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "RV-R31-01: portalled candidate search Enter belongs to the child; guarded parent Enter never saves",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2651,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "RV-R31-02: every final ADD_SELECTED slot retains its ID, disabled state and aliases",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2173,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "RV-R31-02: an imported ADD_SELECTED without a candidate owner remains visible with its dependency",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1631,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "RV-R31-03: read-only ordinary XF310 focuses an available operation on opening and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2423,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF100: OUTPUT final-slot aliases, click/key parity, pending guards and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3272,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF110: OUTPUT final-slot aliases, click/key parity, pending guards and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2542,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF200: OUTPUT final-slot aliases, click/key parity, pending guards and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3321,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF300: OUTPUT final-slot aliases, click/key parity, pending guards and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3612,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF310: OUTPUT final-slot aliases, click/key parity, pending guards and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2860,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "selected-menu F1 and click view and download only authorized relative help; unsafe/missing references remain visible",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2241,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF290 rejects an unsupported button draft without inventing a screen; active PDF retains native keyboard activation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1616,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF390 web ordinary caller: report key/click parity, nested scope, cancel, recovery and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 6866,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF390 modern retained caller: report key/click parity, nested scope, cancel, recovery and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 6672,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "keyboard-controls.spec.ts",
+        "title": "XF390 legacy ordinary caller: report key/click parity, nested scope, cancel, recovery and focus",
+        "project": "",
+        "status": "passed",
+        "durationMs": 6315,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "aggregate-review.spec.ts",
+        "title": "R20 review ordinary 1280px: initial error correction, draft-aware BC, continuous typing, calculated CHECK/restore/save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5660,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "aggregate-review.spec.ts",
+        "title": "R20 review ordinary 390px: initial error correction, draft-aware BC, continuous typing, calculated CHECK/restore/save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4506,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "aggregate-review.spec.ts",
+        "title": "R20 review child 1280px: initial error correction, draft-aware BC, continuous typing, calculated CHECK/restore/save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5476,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "aggregate-review.spec.ts",
+        "title": "R20 review child 390px: initial error correction, draft-aware BC, continuous typing, calculated CHECK/restore/save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5038,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "aggregate-review.spec.ts",
+        "title": "RV-08 ordinary: row-aware header BD veto survives CHECK/save/reload; another row can be removed",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3379,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "aggregate-review.spec.ts",
+        "title": "RV-08 child: row-aware header BD veto survives CHECK/save/reload; another row can be removed",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2934,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "aggregate-review.spec.ts",
+        "title": "R20 review: disabled numbered UPDATE cannot be submitted from the common-child editor",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2806,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "BatchUpdateBrowser: all-row errors, CHECK/retry/restore, UPDATE and exact selected set",
+        "project": "",
+        "status": "passed",
+        "durationMs": 6361,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "DifferentUpdateBrowser: all-row errors, CHECK/retry/restore, UPDATE and exact selected set",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5090,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: ordinary main heading click closes normally",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2082,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: ordinary main heading Escape returns MENU",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2350,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: ordinary edit heading click closes normally",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3199,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: ordinary edit heading Escape returns MENU",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2535,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: child main heading click closes normally",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1941,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: child main heading Escape returns MENU",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2322,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: child edit heading click closes normally",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2492,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "batch-update.spec.ts",
+        "title": "R10-RV03: child edit heading Escape returns MENU",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2261,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "title": "new unsaved definition previews, navigates, edits layout and persists before any apply/launch",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3347,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "title": "imported draft layout, hidden fields, diagnostics and function keys have no DB/session/numbering effects and never change active definitions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5885,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "title": "native imported Order, TabField and unknown attributes use canonical preview without executing rules",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2053,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "title": "RV01/02/04: native owner links, actual 400px columns, legacy batch recovery, structure width and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5080,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "title": "RV03/06: real XF110 select/edit stages share preview captions, filter margins and stacked logical columns",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3585,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "title": "RV05/07: saved candidate columns, button Position order and Number aliases match runtime at 390px",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7889,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "definition-preview.spec.ts",
+        "title": "RV03: native XF310 default detail columns are horizontal in both preview and real editor",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1339,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "XF100: authenticated real XLSX download preserves visible screen, current draft, repeat and parent frame on narrow UI",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2305,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "XF200: authenticated real XLSX download preserves visible screen, current draft, repeat and parent frame on narrow UI",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1871,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "XF300: authenticated real XLSX download preserves visible screen, current draft, repeat and parent frame on narrow UI",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2356,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "XF310: authenticated real XLSX download preserves visible screen, current draft, repeat and parent frame on narrow UI",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2028,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "XF110: authenticated real XLSX download preserves visible screen, current draft, repeat and parent frame on narrow UI",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1892,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "unrelated definition/API: foreign cookie, project, stale step, replay, invalid files, failed download recovery and no database writes",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1908,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "XF110 edit-stage browser payload exports unsaved detail and batch inputs with revision checks and no UPDATE",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1995,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "focused formatted numeric input exports by function key without blur, rounding stored values, or changing draft",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1776,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "excel-output.spec.ts",
+        "title": "a structurally unrelated imported catalog exports visible column order, current sort/filter and survives repeat downloads",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3069,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "header-execution.spec.ts",
+        "title": "common XF300 retains search and tab through child save, browser recovery and mobile layout",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5563,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "header-execution.spec.ts",
+        "title": "detail read input resumes the pending search instead of using a separate query connection",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2386,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "header-execution.spec.ts",
+        "title": "detail rows call their function and checked rows return to the caller",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2882,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "header-tabs.spec.ts",
+        "title": "the common frame reaches the 20th tab, keeps rows and query state, and survives a child and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4735,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "header-tabs.spec.ts",
+        "title": "RV01 empty partial tab on non-first entry survives re-entry before/after continue and read-all",
+        "project": "",
+        "status": "failed",
+        "durationMs": 1462,
+        "errors": [
+          "Error: interrupted\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"\u001b[7mcomplet\u001b[27med\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mfail\u001b[27med\"\u001b[39m\n\n  184 |       })\n  185 |     ).json();\n> 186 |     expect(seeded.status, seeded.error).toBe('completed');\n      |                                         ^\n  187 |     await page.goto('/#/projects/' + project.id + '/run');\n  188 |     await page\n  189 |       .getByRole('button', { name: `${m.header.name} ${m.headerId} XF300`, exact: true })\n    at C:\\Users\\minnie\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\worktrees\\xtea-web\\rtf-1111a\\tests\\e2e\\header-tabs.spec.ts:186:41"
+        ],
+        "report": ".scratch/rtf/review2-browser-expanded-stopped.json"
+      },
+      {
+        "file": "header-tabs.spec.ts",
+        "title": "RV01 empty partial tab with disabled first tab survives re-entry before/after continue and read-all",
+        "project": "",
+        "status": "not-run",
+        "durationMs": 0,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-expanded-stopped.json"
+      },
+      {
+        "file": "header-tabs.spec.ts",
+        "title": "a deferred tab waits for the search press while HEADER-20 re-lists readable tabs and clears deferred ones",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2791,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "header-tabs.spec.ts",
+        "title": "an active tab disabled by a re-read keeps the frame usable",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2332,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-input-final.json"
+      },
+      {
+        "file": "host-live-feedback.spec.ts",
+        "title": "S26 RV01 owner: record diagnostics and URLs use the shared presentation and survive close",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2268,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "host-live-feedback.spec.ts",
+        "title": "S26 RV01 owner: add diagnostics and URLs use the shared presentation and survive close",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1955,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "host-live-feedback.spec.ts",
+        "title": "S26 RV01 owner: console diagnostics and URLs use the shared presentation and survive close",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1691,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "host-live-feedback.spec.ts",
+        "title": "S26 RV01 runtime: record diagnostics and URLs use the shared presentation and survive close",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2922,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "host-live-feedback.spec.ts",
+        "title": "S26 RV01 runtime: add diagnostics and URLs use the shared presentation and survive close",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2722,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "host-live-feedback.spec.ts",
+        "title": "S26 RV01 runtime: console diagnostics and URLs use the shared presentation and survive close",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2272,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "input-chooser.spec.ts",
+        "title": "S23 host chooser canonical paths, cancellation, nested restore and changed files (owner, imported=false)",
+        "project": "",
+        "status": "passed",
+        "durationMs": 6095,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "input-chooser.spec.ts",
+        "title": "S23 host chooser canonical paths, cancellation, nested restore and changed files (runtime, imported=false)",
+        "project": "",
+        "status": "passed",
+        "durationMs": 9281,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "input-chooser.spec.ts",
+        "title": "S23 host chooser canonical paths, cancellation, nested restore and changed files (owner, imported=true)",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7338,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "input-chooser.spec.ts",
+        "title": "S23 host chooser canonical paths, cancellation, nested restore and changed files (runtime, imported=true)",
+        "project": "",
+        "status": "passed",
+        "durationMs": 9779,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "SQLite preview downloads exactly the disposable apply artifact and compares structure without changing project state",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2238,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "SQLite preview ignores delayed obsolete responses and closing the dialog safely disposes pending UI work",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2524,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "imported design previews composite reordered keys, settings, selection and download without DB apply; persists only on explicit save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3631,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "narrow accessible UI, conditional exclusions, invalid settings/input diagnostics and disabled download",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2092,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "new design-only model uses the same renderer and needs no runtime application or shared domain",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1745,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "RV-M35-01: backslash-quote logical comments cannot be downloaded under either comment style",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1663,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "RV-M35-02: hash-comment SQL fragment bypass is an error even when general warnings are hidden",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1584,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "modeler-ddl.spec.ts",
+        "title": "RV-M35-03: unsaved invalid physical sizes/scales block preview/download until corrected",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4520,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: named input/error/status, IME/textarea, rejected draft/retry/reload and large shared dialogs",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4867,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: XF100 paginated long rows and XF200 primary edit/save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4344,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: XF300 20 long tabs and reachable child operation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3847,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: XF110 reachable edit/check/update with long values",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5652,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: XF310 long labels, last row edit/check/save and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 8032,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: XF290 primary PDF download",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1738,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: XF390 primary PDF download",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3686,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: authored unapplied Modeler and Editor save/reload long content",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3887,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: imported unapplied Modeler and Editor save/reload long content",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3831,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: genuine authored design-only model without business database",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3429,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 1440: genuine imported design-only model without business database",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3462,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: named input/error/status, IME/textarea, rejected draft/retry/reload and large shared dialogs",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4172,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: XF100 paginated long rows and XF200 primary edit/save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3918,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: XF300 20 long tabs and reachable child operation",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3537,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: XF110 reachable edit/check/update with long values",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5523,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: XF310 long labels, last row edit/check/save and reload",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7655,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: XF290 primary PDF download",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1715,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: XF390 primary PDF download",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2827,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: authored unapplied Modeler and Editor save/reload long content",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3447,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: imported unapplied Modeler and Editor save/reload long content",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3351,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: genuine authored design-only model without business database",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2449,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 390: genuine imported design-only model without business database",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2413,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 RV01: editable hidden drafts are excluded and forged storage cannot change confirm after recovery",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1558,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 RV01: editable hidden drafts are excluded and forged storage cannot change cancel after recovery",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1651,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 RV03: tall 390px dialog scrolls the rejected field and error into view after bottom submission",
+        "project": "",
+        "status": "passed",
+        "durationMs": 1924,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll",
+        "project": "",
+        "status": "passed",
+        "durationMs": 9207,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 RV04: 390px nested modal XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll",
+        "project": "",
+        "status": "passed",
+        "durationMs": 8793,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "o08-accessibility.spec.ts",
+        "title": "O08 failed restore never enables stale input; explicit retry recovers the same rejected draft",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2019,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "ordered duplicate options, keyboard, width, reload, repeated request and cancel: BrowserOptions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4767,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "ordered duplicate options, keyboard, width, reload, repeated request and cancel: RenamedGraph",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3778,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "mouse choice and cancel button return numeric values; leaving the run discards provisional writes",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2155,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 ordinary options: save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3242,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 ordinary options: check",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2830,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 ordinary options: decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2633,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 ordinary options: failure",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3332,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 ordinary options: cancel",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2729,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 atomic/common child options: save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3085,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 atomic/common child options: check",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2643,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 atomic/common child options: decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2431,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 atomic/common child options: failure",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3048,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF110 atomic/common child options: cancel",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2354,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 ordinary options: save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2708,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 ordinary options: check",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2307,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 ordinary options: decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2117,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 ordinary options: failure",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2764,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 ordinary options: cancel",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2385,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 atomic/common child options: save",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2932,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 atomic/common child options: check",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2421,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 atomic/common child options: decline",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2432,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 atomic/common child options: failure",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2898,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "resumed XF310 atomic/common child options: cancel",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2473,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices direct finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3913,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices child decline: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3480,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices child failure: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4177,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices child cancel: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4383,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices checkpoint cancel: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4591,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices atomicCheck finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3993,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices atomicWrite finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4091,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices atomicCheck failure: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4338,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices atomicWrite cancel: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4348,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options composite invoices rollback finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4738,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule direct finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4324,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule child decline: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3510,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule child failure: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4060,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule child cancel: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4427,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule checkpoint cancel: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4251,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule atomicCheck finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3954,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule atomicWrite finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3984,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule atomicCheck failure: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4188,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule atomicWrite cancel: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4333,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "native DELETE options date schedule rollback finish: restore and replay across BD/AD",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4076,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single ordinary direct finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3475,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single ordinary common child finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4094,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single ordinary common child decline: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2267,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single ordinary common child failure: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3634,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single ordinary common child cancel: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2956,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single checkpoint common child cancel: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3654,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single rollback common child finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4006,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single check common child finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3916,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound ordinary direct finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4147,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound ordinary common child finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4351,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound ordinary common child decline: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2380,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound ordinary common child failure: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3946,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound ordinary common child cancel: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3071,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound checkpoint common child cancel: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3954,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound rollback common child finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4362,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound check common child finish: repeat, nested, widths, restore and shared checkpoints",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3939,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary direct finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7574,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 8296,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child decline H:second: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2566,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child failure H:third: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4269,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child cancel H:nested: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3422,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child decline L:second: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5348,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child failure L:third: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 6532,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child cancel L:nested: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5986,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child failure N:fresh: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7563,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single checkpoint common child cancel L:third: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7408,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single rollback common child finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 8260,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single check common child finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7610,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary direct finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7717,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 8296,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child decline H:second: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 2410,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child failure H:third: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3866,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child cancel H:nested: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 3196,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child decline L:second: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 4973,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child failure L:third: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 6380,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child cancel L:nested: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 5755,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child failure N:fresh: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7133,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound checkpoint common child cancel L:third: header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7578,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound rollback common child finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 8282,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound check common child finish : header/detail repeats, child, widths, restore and shared transactions",
+        "project": "",
+        "status": "passed",
+        "durationMs": 7328,
+        "errors": [],
+        "report": ".scratch/rtf/review2-browser-completed.json"
+      }
+    ]
+  },
+  "limitations": [
+    "Header-tabs non-first-entry bulk seed failed once with interrupted before any UI/Modal navigation, under unchanged production 750ms script step budget. No budget override, backend edits, fixture reduction or blind retry. Precise capacity/root cause and baseline reproduction remain for coordinator triage.",
+    "The disabled-first-tab sibling seed case was not executed. Those two cases were explicitly excluded from the last selected header run; the other three header cases passed.",
+    "The first report failure had obsolete expectations including rolled-back caller/BR effects. Corrected to source-backed exact retained effects plus unchanged audit/version, PDF, replay, reload and focus checks.",
+    "The first XF390 expectation correction assumed stage15 was exercised in all designs. Legacy has one detail block, hence last exercised failure at stage5. Corrected selection and reran the complete 45-case input-dialog spec successfully.",
+    "No npm run gate, full integration verdict, independent re-review or deployment was performed."
+  ]
+}

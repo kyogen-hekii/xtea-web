@@ -165,14 +165,15 @@ export function configureNestedReportFailure(
   ];
 }
 
-/** RV01: a valid XF000 throws through the control bridge inside a nested report.
+/** RV01: XF000 catches its script exception and returns99 (XF000:349–357,579–627).
+ * The inner report deliberately rejects that result with its own exception.
  * Checkpoints deliberately include ancestor work, as native shared commits do. */
 export function configureNestedReportCallFailure(
   f: ReturnType<typeof reportArgumentsFixture>,
   invocation: 'instance' | 'session',
   leafInvocation: 'instance' | 'session',
   checkpoint: 'none' | 'parent' | 'leaf' = 'none',
-  outcome: 'success' | 'priorFailure' | 'parentError' | 'invalidMap' = 'success',
+  outcome: 'success' | 'priorFailure' | 'priorTerminal' | 'parentError' | 'invalidMap' = 'success',
 ) {
   const checkpointReport = structuredClone(f.report);
   checkpointReport.id += '_Checkpoint';
@@ -180,7 +181,14 @@ export function configureNestedReportCallFailure(
   const prior = newFunction(f.prefix + '_PriorFailure', f.table, 'XF000');
   prior.table = '';
   prior.scripts = [
-    reportRule('priorFailure', 'execute', '', "throw Error('prior unrecovered function failure');"),
+    reportRule(
+      'priorFailure',
+      'execute',
+      '',
+      outcome === 'priorTerminal'
+        ? 'instance.returnMap={};' // Invalid terminal Map is not a caught script failure/valid99.
+        : "throw Error('prior unrecovered function failure');",
+    ),
   ];
   f.document.functions.push(prior);
   const call = (api: 'instance' | 'session', id: string) =>
@@ -213,11 +221,11 @@ export function configureNestedReportCallFailure(
         p.put('CHILD_ZERO',0);object.value=2;
         instance.returnMap=new p.constructor({RETURN_CODE:0,RETURN_MESSAGE:'',ZERO:0,EMPTY:'',NIL:null,OBJECT:object});
         ${call(leafInvocation, f.child.id)}
-        throw Error('throwing function unexpectedly returned');
+        throw Error('report deliberately rejects returned child99');
       } else {
         var old=instance.returnMap;
         ${checkpoint === 'parent' ? `${f.note('CHECKPOINT')}session.setAttribute('checkpoint','parent');instance.commit();` : ''}
-        ${outcome === 'priorFailure' ? `try{${call(leafInvocation, prior.id)}}catch(error){instance.returnMap.put('PRIOR_FAILURE_CAUGHT',true);}` : ''}
+        ${outcome === 'priorFailure' || outcome === 'priorTerminal' ? `try{${call(leafInvocation, prior.id)}}catch(error){instance.returnMap.put('PRIOR_FAILURE_CAUGHT',true);}` : ''}
         ${f.note('PARENT')}session.setAttribute('parentPending','discard');
         p.put('INNER',true);
         ${invocation === 'instance' ? `instance.callFunction('${f.report.id}');var failed=instance.returnMap;` : `var failed=session.executeFunction('${f.report.id}',p);`}

@@ -193,9 +193,11 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     terminal.text += `var effect=instance.createTableOperator('Insert','${f.destination.id}');effect.setValueOf('NO','effect');effect.setValueOf('AREA','temp');effect.execute();throw Error('late reference output failure');`;
     publish();
     const failed = await run();
-    expect(failed.status).toBe('failed');
-    expect(failed.error).toContain('late reference output failure');
-    expect(failed.outputs).toBeUndefined();
+    // XF390:188–201,493–507 catches read/render errors and returns99 to its caller.
+    expect(failed.status).toBe('completed');
+    expect(failed.result?.RETURN_CODE).toBe('99');
+    expect(failed.logs.join('\n')).toContain('late reference output failure');
+    expect(failed.outputs ?? []).toEqual([]);
     expect(raw()).toEqual(before);
     terminal.text = originalText;
     publish();

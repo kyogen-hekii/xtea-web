@@ -35,10 +35,13 @@ import { MetadataFilters } from './MetadataFilters';
 import { ExecutionReturnContext, useRuntimeDetachedAggregate } from './ExecutionReturnContext';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 
-function childOutcomeMessage(
+export function childOutcomeMessage(
   child: NonNullable<AggregateAdditionState['child']>,
 ): string | undefined {
   if (child.status === 'cancelled' || child.status === 'failed') return child.error;
+  // A detached child may complete without another dialog. Preserve the same
+  // host-classified error when its retained parent consumes the result.
+  if (child.errorDiagnostics?.length) return child.errorDiagnostics.join('\n');
   return child.result?.RETURN_MESSAGE != null &&
     !['00', '10'].includes(String(child.result.RETURN_CODE))
     ? listChildMessage(child.result)

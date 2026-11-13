@@ -1,6 +1,5 @@
 import { expect, test } from './support/runtime-test';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { portableReportAssetsFixture } from '../fixtures/portable-report-assets';
 import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
@@ -133,6 +132,7 @@ test('I07 XF390 consumer warns for missing/foreign images and unsafe paths but r
     'encoding',
   ]) {
     const f = portableReportAssetsFixture();
+    f.root.scripts[0]!.text += "instance.returnMap.put('AFTER_REPORT',true);";
     if (kind === 'unsafe image')
       f.report.phrases![0]!.attributes.Value = '&Image(../pictures/mark.png;0;0;12;12)';
     if (kind === 'network folder')
@@ -162,14 +162,16 @@ test('I07 XF390 consumer warns for missing/foreign images and unsafe paths but r
       data: { revision: 1, documentId: f.document.id, planToken: plan.planToken },
     });
     expect(applied.ok(), await applied.text()).toBe(true);
-    const state = await (
-      await page.request.post(base + '/execute/' + f.root.id + '/start', {
-        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      })
-    ).json();
+    await page.goto('/#/projects/' + target + '/run');
+    const started = page.waitForResponse((response) =>
+      response.url().endsWith('/execute/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const state = await (await started).json();
     if (kind.includes('image') || kind.includes('folder')) {
       expect(state.status, JSON.stringify(state)).toBe('completed');
       expect(state.result.RETURN_CODE).toBe('00');
+      expect(state.result.AFTER_REPORT).toBe(true);
       expect(state.outputs).toHaveLength(1);
       expect(state.outputs[0].warnings.length).toBeGreaterThan(0);
       expect(state.logs).toEqual(expect.arrayContaining(state.outputs[0].warnings));
@@ -190,9 +192,15 @@ test('I07 XF390 consumer warns for missing/foreign images and unsafe paths but r
         expect(pdf.unicodeText.match(/日本語/g)).toHaveLength(7);
       }
     } else {
-      expect(state.status, JSON.stringify(state)).toBe('failed');
-      expect(state.error).toMatch(/PDF/);
-      expect(state.outputs).toBeUndefined();
+      // Session671–682 natively substitutes fonts. Reviewed I07 refuses
+      // substitution, but that report error still returns99 to the caller
+      // (XF390493–532; coordinator clarification recorded in RTF.md).
+      expect(state.status, JSON.stringify(state)).toBe('completed');
+      expect(state.result.RETURN_CODE).toBe('99');
+      expect(state.logs.join('\n')).toMatch(/PDF/);
+      expect(state.result.AFTER_REPORT).toBe(true);
+      await expect(page.getByRole('alert').filter({ hasText: /PDF/ })).toBeVisible();
+      expect(state.outputs ?? []).toEqual([]);
       expect(state.commits).toBe(0);
       expect((await readRecords(page, base + '/execute/Portable_List/records')).total).toBe(0);
     }

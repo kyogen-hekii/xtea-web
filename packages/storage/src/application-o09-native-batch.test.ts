@@ -176,7 +176,7 @@ for (const original of reference.binary.batchWrites.filter(
       }
     },
   );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1111A-02 batch caller continues after original child99 authored/imported %s',
   async (imported) => {
     const native = reference.binary.batchWrites.find((c) => c.case === 'child99')!,

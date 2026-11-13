@@ -30,6 +30,7 @@ import {
 } from '@xtea/model';
 import { useApi, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 import { RecordInput } from './RecordInput';
@@ -761,7 +762,9 @@ export function AggregateEditor({
       )}
       {retained?.dialog.message &&
         retained.dialog.message !== suppressedMessage &&
-        !snapshot?.rowAddition?.offerId && <Notice>{retained.dialog.message}</Notice>}
+        !snapshot?.rowAddition?.offerId && (
+          <ExecutionMessage dialog={retained.dialog} fallback="error" />
+        )}
       <AggregateRowAdditions
         promptRef={runtimeScope && !retained ? promptRef : undefined}
         id={id}

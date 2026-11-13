@@ -1,0 +1,811 @@
+{
+  "task": "RV-RTF-1111A-11: terminal resource failures dominate earlier ordinary report batch failures",
+  "base": "f7f6fe7f",
+  "implementation": "0af336e4",
+  "kind": "Worker self-check only; not a gate or independent review",
+  "scope": {
+    "production": [
+      "packages/storage/src/application-report-pdf.ts",
+      "packages/storage/src/application-report-graphics.ts"
+    ],
+    "ordinaryPolicy": "Ordinary glyph/font/read/rule/render failures remain native-owner rollback/Map99/caller continuation/alert/no PDF. No blanket terminal branding.",
+    "terminalPolicy": "Any already-raised trusted host refusal wins over ordinary sibling errors, preserving original Error identity/status/field/cause.",
+    "budgets": "Existing200000 text,100 pages,16MiB PDF,2000 graphics,200000 rectangles,32Mi aggregate pixels, per-image quotas, VM heap and test budgets unchanged."
+  },
+  "aggregationAudit": [
+    {
+      "surface": "shared selector",
+      "fix": "Factories capture synchronous throws; allSettled drains all parallel parts. Serial settlement retains phase/table ordering and prior peak concurrency. First trusted terminal wins; otherwise first ordinary error remains ordinary."
+    },
+    {
+      "surface": "phrase tokens / fallback",
+      "fix": "Collect token errors while inspecting subsequent tokens; fallback recursion no longer returns early over a later refusal."
+    },
+    {
+      "surface": "phrases / table cells / rows",
+      "fix": "Replace all three fail-fast Promise.all sites; preserve input order and drain all started images/font consumers."
+    },
+    {
+      "surface": "caption / headings / rows / total / tables",
+      "fix": "Serial batches settle later independent parts even after ordinary failures; invalid row shape cannot prevent a later row refusal from being observed."
+    },
+    {
+      "surface": "fonts / images",
+      "fix": "Shared font/image promises are awaited by drained consumers. Font decode and both image recovery catches preserve trusted failures rather than wrapping/omitting them; ordinary unavailable-image omission remains unchanged."
+    },
+    {
+      "surface": "drawing batches / serialization",
+      "fix": "Collect errors across drawing lines/paragraphs/cells/rows/tables/footers so later page/output-byte refusals dominate. Already-known terminal drawing errors skip a redundant large save allocation. Never publish bytes after any collected failure."
+    },
+    {
+      "surface": "scope boundary",
+      "fix": "Do not reorder/drain application SQL or native read/rule events; this change is confined to pure renderer parts. No terminal is fabricated for a dependent stage that never raised one. Host cancellation race remains a cancellation boundary, not a rendering result aggregation."
+    }
+  ],
+  "acceptance": {
+    "newCases": [
+      {
+        "name": "RV11 direct caption-total: all started parts settle and terminal identity wins",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 direct heading-total: all started parts settle and terminal identity wins",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 direct sync-row: all started parts settle and terminal identity wins",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 direct delayed-images: all started parts settle and terminal identity wins",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/instance/phrases: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/instance/tokens: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/instance/images: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/instance/draw-pages: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/instance/ordinary: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/session/phrases: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/session/tokens: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/session/images: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/session/draw-pages: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF290/session/ordinary: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/phrases: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/tokens: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/images: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/draw-pages: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/ordinary: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/cells: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/heading-rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/phrase-row: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/instance/tables: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/phrases: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/tokens: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/images: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/draw-pages: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/ordinary: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/cells: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/heading-rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/phrase-row: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-modern/session/tables: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/phrases: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/tokens: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/images: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/draw-pages: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/ordinary: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/cells: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/heading-rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/instance/phrase-row: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/phrases: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/tokens: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/images: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/draw-pages: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/ordinary: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/cells: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/heading-rows: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      },
+      {
+        "name": "RV11 XF390-legacy/session/phrase-row: terminal siblings dominate ordinary errors without publishing partial output",
+        "status": "passed"
+      }
+    ],
+    "runtimeCases": 48,
+    "runtimeTerminalCases": 42,
+    "runtimeOrdinaryControls": 6,
+    "directIdentityDrainCases": 4,
+    "effects": "KEEP commit/Session attribute survives; shared PENDING rolled back; AFTER SQL/Session/commit forbidden for terminal cases; no result/PDF. Exact SQL/history/version prefixes and stable terminal-state retrieval. Ordinary controls still commit AFTER and return99/00 by instance/Session adoption."
+  },
+  "verification": {
+    "units": {
+      "path": ".scratch/rtf/round11-units.json",
+      "sha256": "f5317f7240b258b4abaf0ae79a15fe86dfe6d0bc872035a1452e56033e55f508",
+      "passed": 1642,
+      "failed": 0,
+      "pending": 0,
+      "files": [
+        {
+          "path": "packages/model/src/header-detail-report.test.ts",
+          "sha256": "06c8881bd939b9ed34455b6fe79dd885db138f3179051f068671cee609e419f8",
+          "passed": 3,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/model/src/o09-comparison.test.ts",
+          "sha256": "042c093404e9c72867fab5d96ea104e1b6964f8f403469e60bedf0afcf1d2673",
+          "passed": 57,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/model/src/report-definition.test.ts",
+          "sha256": "5229ae0d59725383721fd4c49f9fd27a70b6caefadb2bec7686a4513189e84a2",
+          "passed": 18,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-call-report-lifetime.test.ts",
+          "sha256": "b2e99250718e6cbb18a8e3ea1b9df7bd5e7ac34087a14f59a8b3d6bf10a6a732",
+          "passed": 72,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-header-detail-report-events.test.ts",
+          "sha256": "20f038fb41e62b1f4d5c929dd11aa0bf544044bd9a5bd990fb7045b6244e6617",
+          "passed": 42,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-header-detail-report-field-values-review.test.ts",
+          "sha256": "653fe63518b70d0f1fd449ee4fb1565e83f7cc3899d5f05b75897ca6379ae8ef",
+          "passed": 8,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-header-detail-report.test.ts",
+          "sha256": "3b4a5725e6c231ecb451e7231ba77e6b7ef61da811819faa9916fa2bcb3ed052",
+          "passed": 24,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-malformed-report.test.ts",
+          "sha256": "2e5588caf5973684d88a4385661d997f16e7c6f5ec0295818af0311af50b4d1f",
+          "passed": 16,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-native-owner-terminal.test.ts",
+          "sha256": "2abe7607b6d80e879f92cc3391b8b671e7cbb03afdf142dff6f1c29badbcb010",
+          "passed": 24,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-core-outcomes.test.ts",
+          "sha256": "756d298ade8cef698409a7549342b15ef6fb303105f54516373548466a35467b",
+          "passed": 8,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-definitions.test.ts",
+          "sha256": "29d596e1e34de1f3d2a304abe8957f15ad522afc956eadc7d44a1593a5084db0",
+          "passed": 19,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-editor-outcomes.test.ts",
+          "sha256": "3f10188a180bff36c6294866855d04c7497e85d9ed8ea92e686f7bcd3cd6ccff",
+          "passed": 12,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-group-keys.test.ts",
+          "sha256": "254a73627f6973f8324be5cc4967dba7e2341f88e46a1817694b7ded9133cfaf",
+          "passed": 10,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-list-outcomes.test.ts",
+          "sha256": "7854bfe2cbef482bcea8840a3f9f6a4fa1a37c70c61004cecc7bc76ff33f5f38",
+          "passed": 14,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-modeler-outcomes.test.ts",
+          "sha256": "46acf3b77128ed1ade8ba2148b4da2f0ebd8190f3d1f0a188f22924927f34690",
+          "passed": 18,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-batch.test.ts",
+          "sha256": "33649d53642672baef264c503da5e0e9d5c947f91fc48373c07c1b5cc871741b",
+          "passed": 21,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-core.test.ts",
+          "sha256": "e5dc039a9679f68c3c2f6573a83e6c2d68c0ced85c4ce2cd1647f23532f01b01",
+          "passed": 22,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-fonts.test.ts",
+          "sha256": "941eba44a37add777a6c0cb555b03ac34a2d639d36a719898fefd35b5f971cab",
+          "passed": 12,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-numbering.test.ts",
+          "sha256": "05778d8cd477e4a127baf6e020296fe863569d556edfa7a64c6e884d8111232d",
+          "passed": 8,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-outputs.test.ts",
+          "sha256": "9c200e89defa4d2c3fa5fad3627e2ad64f0ec17e3aceeb8fda333035e5326b7a",
+          "passed": 28,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-owners.test.ts",
+          "sha256": "ab22532823644923fd7cd8c6730c86ac9e207e554d4adabc30e8f027ea83727c",
+          "passed": 98,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-record.test.ts",
+          "sha256": "8e2c7edc696e1020a83b299899c7a9671bbfed68fe39b226a40067d618d4cb61",
+          "passed": 11,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-output-outcomes.test.ts",
+          "sha256": "05ec5a55eef4534d307c231cfb1e7b69dd33ce4a2600192104408ba2263ce579",
+          "passed": 12,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-producer.test.ts",
+          "sha256": "881e79d17db80755bda4f1b05ac1f98d595c73c589c670c91918d8d0198241ad",
+          "passed": 14,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-sql-publication.test.ts",
+          "sha256": "fcbc0396eee6c8c491065a7a03a3884e88b4e65c843df673b6620ad42cfd8004",
+          "passed": 16,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-workspace-outcomes.test.ts",
+          "sha256": "8bc76492afa22df8f1253d9c423d23d8ad742fe704ee3e3894323c0322a3c21e",
+          "passed": 2,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-record-successor.test.ts",
+          "sha256": "1fae72a06566cc6a65acbdcde5bde30f8b43f24a20f72a75c175bfb1416354af",
+          "passed": 43,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+          "sha256": "d21abdec8e3c5a2a00b863754af96abca1de97b14f2241e729e87dacf9535419",
+          "passed": 293,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-component-boundaries.test.ts",
+          "sha256": "0c11824c4f0812d472daaa85cbd4a9b402076adebbd4687cfda2e5000069358c",
+          "passed": 3,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-error-return.test.ts",
+          "sha256": "f3752bc9b2a891e1452345b36fc53f8b5836ccd4566834c7fb19c79ba2c31a36",
+          "passed": 116,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-field-values.test.ts",
+          "sha256": "ed77272de551997f490d707ee14ffc37b0bbc28780d04a4f1864d4f7ebb58295",
+          "passed": 12,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-graphics-review.test.ts",
+          "sha256": "dc1a0363222bde32ef6a66865573d6a5e0e11a95a2fcf8900fdd9ddd5fbf8904",
+          "passed": 5,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-graphics.test.ts",
+          "sha256": "c69533f67c4f5f998b69c093428d3a8ef1f74418f3212f334b5769fafea018f2",
+          "passed": 9,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-image-recovery.test.ts",
+          "sha256": "7268c6a8cb5831d8dc2a0208f385974cbc7a654c1f087ec58a207d313c6d0027",
+          "passed": 82,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-pdf.test.ts",
+          "sha256": "352e87ee036ce44ab43be4f310f25a9590031a771a8614939b5afdafda024100",
+          "passed": 27,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-policy-refusal.test.ts",
+          "sha256": "29ecda21a54615a8549c01bfa4de2f285f97dfbbfe47fab95e8ca650790e0a00",
+          "passed": 24,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-prompt.test.ts",
+          "sha256": "8daf9831d67128395e706cc4f28b98fe5b047cf8c97f7fd10a7ecc9be6cda586",
+          "passed": 119,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-resource-limits.test.ts",
+          "sha256": "e6000869311cc3d5eefab3224f6f91fbb96d140cef00c8841ee1d4cd45b195ab",
+          "passed": 18,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-terminal-aggregation.test.ts",
+          "sha256": "a10062b5610f70d657d15363b613a4e45af8c6bc4fd308589f16415801f7d8b8",
+          "passed": 52,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-transactions.test.ts",
+          "sha256": "351d3a683b46e82012199d3966eb4774c2f19fb0fb0993d7d3a965a61de8bf52",
+          "passed": 157,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/application-terminal-host-origin.test.ts",
+          "sha256": "488b775e6f9d0ebd80e168e80d7eed9771633ac0ff5fd19b3beb5db7a5e4c363",
+          "passed": 42,
+          "failed": 0,
+          "pending": 0
+        },
+        {
+          "path": "packages/storage/src/project-assets-report.test.ts",
+          "sha256": "298521b4f4375cc9336fa701b10e1e769a520b6838b87c8a19828045363e435c",
+          "passed": 51,
+          "failed": 0,
+          "pending": 0
+        }
+      ],
+      "canonicalStorageO09": {
+        "files": 17,
+        "passed": 325
+      },
+      "modelO09": {
+        "path": "packages/model/src/o09-comparison.test.ts",
+        "sha256": "042c093404e9c72867fab5d96ea104e1b6964f8f403469e60bedf0afcf1d2673",
+        "passed": 57,
+        "failed": 0,
+        "pending": 0
+      },
+      "options": "--maxWorkers=2 --no-file-parallelism --reporter=json",
+      "sourceInputs": "All three changed TS files frozen before static/build and complete unit/browser verification; no subsequent source/assertion change."
+    },
+    "browsers": {
+      "path": ".scratch/rtf/round11-browsers.json",
+      "sha256": "71b643231a08d5687ad8f37e95960b62278331648e04c8f41957015b7b71c39d",
+      "stats": {
+        "startTime": "2026-11-13T00:23:28.847Z",
+        "duration": 94499.343,
+        "expected": 43,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "errors": [],
+      "port": 59363,
+      "root": "run-1794529408781-24852-a90a9c0369274ff0922928e6c7ec748f",
+      "exitStatus": 0,
+      "options": "Eight complete report-related specs; --workers=2 --retries=0; fresh build, allocated port and invocation data root",
+      "files": [
+        {
+          "path": "tests/e2e/field-values.spec.ts",
+          "sha256": "21c9c2afbedc666440254ec757537ac6fa932cfc8a0df52833fbb9a8c569d4f8",
+          "passed": 6,
+          "caseNames": [
+            "field-values.spec.ts > RV-S03-B2 sorted buffer null: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites",
+            "field-values.spec.ts > RV-S03-B2 sorted buffer values: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites",
+            "field-values.spec.ts > XF390 typed NULL/current-old fields and independent sorted blocks survive header, detail and child browser restoration into real PDF",
+            "field-values.spec.ts > same-raw XF110 NULL draft survives browser restoration and PREV/NEXT before CHECK",
+            "field-values.spec.ts > XF110 typed old values and field identity survive PREV/NEXT, rule input wait, browser restore and retry",
+            "field-values.spec.ts > typed values and old snapshots survive a failed save, reload, checkOnly and successful save"
+          ]
+        },
+        {
+          "path": "tests/e2e/header-detail-report-events.spec.ts",
+          "sha256": "d51e799caa1eda090f28e8d90b89f71f2c173d37edbd8179313daa8f0ea088e0",
+          "passed": 4,
+          "caseNames": [
+            "header-detail-report-events.spec.ts > S02 XF390 browser found: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback",
+            "header-detail-report-events.spec.ts > S02 XF390 browser missing: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback",
+            "header-detail-report-events.spec.ts > S02 XF390 browser nullable: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback",
+            "header-detail-report-events.spec.ts > S02 XF390 browser late-failure: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback"
+          ]
+        },
+        {
+          "path": "tests/e2e/header-detail-report.spec.ts",
+          "sha256": "98d1066a769bba991c4e507db38f3a0a56c752e8da47b2eb1766cd18bc676f13",
+          "passed": 4,
+          "caseNames": [
+            "header-detail-report.spec.ts > I04 XF390 downloads a PDF with snapshot header/detail and a main reference",
+            "header-detail-report.spec.ts > XF390 Web Dispatch: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download",
+            "header-detail-report.spec.ts > XF390 imported compound Inspection: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download",
+            "header-detail-report.spec.ts > XF390 legacy imported single-detail: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download"
+          ]
+        },
+        {
+          "path": "tests/e2e/project-assets-report.spec.ts",
+          "sha256": "2203d3dff25599f23c93f55e4432a58c9911ebba35d04b1bbca6d1b8511774e7",
+          "passed": 2,
+          "caseNames": [
+            "project-assets-report.spec.ts > I07 portable XF390 fonts/images/attachment references survive UI package import/reload and feed the real PDF consumer",
+            "project-assets-report.spec.ts > I07 XF390 consumer warns for missing/foreign images and unsafe paths but rejects font failures atomically"
+          ]
+        },
+        {
+          "path": "tests/e2e/report-field-values.spec.ts",
+          "sha256": "f4ae0c0768e71e15f8a0c8d5dc9e748898994bd925fd32b573d73e35bf612515",
+          "passed": 4,
+          "caseNames": [
+            "report-field-values.spec.ts > RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survive reload into PDF while DB text stays raw",
+            "report-field-values.spec.ts > RV-S03-02: a declared active-reference numeric NULL fails without a PDF or caller writes",
+            "report-field-values.spec.ts > RV-INT-01 XF290 typed physical/reference: existing key getter with unused primary NULL succeeds through reload, input and child waits into actual PDF",
+            "report-field-values.spec.ts > RV-INT-01 XF290 renamed missing-reference: existing key getter with unused primary NULL succeeds through reload, input and child waits into actual PDF"
+          ]
+        },
+        {
+          "path": "tests/e2e/report-graphics.spec.ts",
+          "sha256": "99381fc6a777a7442640042b3af186a21956f71849656f0986f2db4626717900",
+          "passed": 4,
+          "caseNames": [
+            "report-graphics.spec.ts > server XF290 warns visibly for missing/unsafe images while preserving formatting, graphics, six barcodes and secure browser download",
+            "report-graphics.spec.ts > RV-R16-1111A-03 two child reports at the same failed image position show their own function beside each PDF without secrets",
+            "report-graphics.spec.ts > RV01–04: default server PDF preserves native empty clock/BOOLEAN/header semantics and externally formats image/barcode values",
+            "report-graphics.spec.ts > malformed barcode and invalid coordinates never deliver a PDF or commit the caller"
+          ]
+        },
+        {
+          "path": "tests/e2e/report-pdf.spec.ts",
+          "sha256": "42622c8d2215048a16d99231003cb49979328645c0f3afdd876c9eb50916ca50",
+          "passed": 4,
+          "caseNames": [
+            "report-pdf.spec.ts > Dispatch: common caller generates downloadable PDF from uncommitted record and references, including narrow browser",
+            "report-pdf.spec.ts > Certificate: common caller generates downloadable PDF from uncommitted record and references, including narrow browser",
+            "report-pdf.spec.ts > RV05: ordinary XF310 borrowed CALL_TO_ADD child publishes downloadable PDF independently of return routing",
+            "report-pdf.spec.ts > missing report fonts and unconnected graphics fail explicitly without output or committed caller rows"
+          ]
+        },
+        {
+          "path": "tests/e2e/report-transactions.spec.ts",
+          "sha256": "b9395f5836b8c884a0e529f1f1512fcfe1e6fa8142cf70543811e954ad4c15aa",
+          "passed": 15,
+          "caseNames": [
+            "report-transactions.spec.ts > XF290 child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF290 missing-01: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF290 handled-99: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-modern child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-modern missing-01: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-modern handled-99: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-legacy child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-legacy missing-01: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-legacy handled-99: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > RV08 XF290/missingCode: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF290/ordinary: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-modern/missingCode: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-modern/ordinary: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-legacy/missingCode: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-legacy/ordinary: native record CALL keeps terminal origin and earlier checkpoint across replay/reload"
+          ]
+        }
+      ],
+      "allFinalStatusesPassed": true,
+      "allExpectedStatusesPassed": true,
+      "allSingleAttemptRetryZero": true
+    },
+    "staticCommands": [
+      {
+        "command": "npx --no-install tsc --noEmit",
+        "path": ".scratch/rtf/round11-tsc.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0
+      },
+      {
+        "command": "npx --no-install vp check",
+        "path": ".scratch/rtf/round11-check.log",
+        "sha256": "0ab52f3d1d445c48dd8802e09b876fed9ab4e444c434ea51381fa4a3972edef8",
+        "exit": 0
+      },
+      {
+        "command": "npm run build",
+        "path": ".scratch/rtf/round11-build.log",
+        "sha256": "23f4d4b7777b5c6fa5b788f359058ed749c049f42b6cba21eac1b3ecc04b7451",
+        "exit": 0
+      },
+      {
+        "command": "node tools/check-e2e-sync.mjs",
+        "path": ".scratch/rtf/round11-browser-sync.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0
+      },
+      {
+        "command": "npx --no-install vp fmt --check <three changed TS files>",
+        "path": ".scratch/rtf/round11-format-check.log",
+        "sha256": "c6d546fb6cafc799ab1ebcc601981605b9c8f3b84f36562057e6c4aa3ff18d20",
+        "exit": 0
+      }
+    ],
+    "intermediateAttempts": [
+      {
+        "path": ".scratch/rtf/round11-mixed-first.json",
+        "sha256": "6c082b745ab6306374ae830e2f39bed8d28845cdaa2eb191489c3799a572ea30",
+        "passed": 10,
+        "failed": 38,
+        "pending": 0,
+        "disposition": "10pass/38fail: first48 runtime cases; publication/write fixture setup failed for38 (imported source-node IDs duplicated; MORE absent from edit definition)."
+      },
+      {
+        "path": ".scratch/rtf/round11-new-final.json",
+        "sha256": "c5cc6692161600d6f995a974ce9da10b8d0b474e294f8d5b8756d2288803663e",
+        "passed": 135,
+        "failed": 22,
+        "pending": 0,
+        "disposition": "135pass/22fail: four direct tests called reportDefinition with the wrong signature;18 runtime fixtures exceeded their inherited field widths. Existing real caps/image/graphics suites passed."
+      },
+      {
+        "path": ".scratch/rtf/round11-mixed-final.json",
+        "sha256": "34e71e3b46f2e65d51457ee5a89bc45b30f1ae611fde1cb01cefb4bd5cb521bf",
+        "passed": 34,
+        "failed": 18,
+        "pending": 0,
+        "disposition": "34pass/18fail: corrected fixture publication/widths; CLOB values render native object external text (49-character xtea.NativeClob identity), not200001 scalar characters, so no resource refusal was actually raised. Corrected test content to allowed VARCHAR300000, leaving production CLOB behavior unchanged."
+      },
+      {
+        "path": ".scratch/rtf/round11-cell-diagnostic.json",
+        "sha256": "616db81319952c23ed1a0603a4574f364233f4a0e62f3d6fe69ad5d26fea1de2",
+        "passed": 0,
+        "failed": 1,
+        "pending": 51,
+        "disposition": "One targeted fixture diagnostic (51 unselected); completed PDF exposed that the intended cell cap was not reached."
+      },
+      {
+        "path": ".scratch/rtf/round11-cell-input-diagnostic.json",
+        "sha256": "a4dee5c1f61892b16fc2c61a505f8099139261ae567578760f5cd4710dbd6e59",
+        "passed": 0,
+        "failed": 1,
+        "pending": 51,
+        "disposition": "One targeted fixture diagnostic (51 unselected); passthrough spy confirmed real XF390 table and row/cell inputs. Temporary spy removed."
+      },
+      {
+        "path": ".scratch/rtf/round11-cell-value-diagnostic.json",
+        "sha256": "7b803059984e4867ba4cb02443c8d64d48ffeff06040b11eec31812726ea19fa",
+        "passed": 0,
+        "failed": 1,
+        "pending": 51,
+        "disposition": "One targeted fixture diagnostic (51 unselected); confirmed native CLOB external object text. Temporary spy removed; no producer mocked."
+      },
+      {
+        "path": ".scratch/rtf/round11-mixed-accepted.json",
+        "sha256": "9aa464f9a5a7e77ede49888360c473244a94aa4b15febd3d18727502858fb1c6",
+        "passed": 52,
+        "failed": 0,
+        "pending": 0,
+        "disposition": "52/52 accepted after explicit source/fixture triage. Later production change only avoids redundant serialization allocation once drawing already established a terminal failure; all52 rerun freshly in final42-file verdict."
+      }
+    ],
+    "effectiveSources": [
+      {
+        "path": "packages/storage/src/application-report-pdf.ts",
+        "sha256": "7ba5225d55cbf5df9e76c054f863539e73e6467efbb4cf00510edecb27fb739b"
+      },
+      {
+        "path": "packages/storage/src/application-report-graphics.ts",
+        "sha256": "bd49597ccaafd40c0dc65220bc6571cb22d23fe62d830db946c327ca20ad5066"
+      },
+      {
+        "path": "packages/storage/src/application-report-terminal-aggregation.test.ts",
+        "sha256": "a10062b5610f70d657d15363b613a4e45af8c6bc4fd308589f16415801f7d8b8"
+      }
+    ]
+  },
+  "limits": [
+    "No worker gate, recursive delegation, package/binary install, heap/time/budget increase, deployment, push, ledger edit or canonical O09 capture/reader/matrix changes.",
+    "One fresh complete selected unit verdict and one fresh complete eight-spec browser verdict; not an all-package/full integration verdict or renewed21-spec/666-case evidence.",
+    "Independent review and fresh coordinator integration-tip full gate remain pending.",
+    "Prior wrapper stderr-warning failure was not repeated: native stderr uses Continue and real CLI exit status is recorded."
+  ]
+}

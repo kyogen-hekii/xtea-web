@@ -1,9 +1,11 @@
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { reportTransactionFixture, transactionReportKinds } from '../fixtures/report-transactions';
 import { reportRule } from '../fixtures/report-pdf';
+import { nativeOwnerTerminalFixture } from '../fixtures/native-owner-terminal';
 import {
   physicalTable,
   quoteIdentifier as quote,
@@ -34,7 +36,7 @@ for (const kind of transactionReportKinds)
             'report',
             'BU',
             'AR()',
-            `if(${f.prefix}Parent_PROJECT_TITLE.value!=='before'){instance.parmMap.put('MODE',${f.prefix}Parent_PROJECT_TITLE.value);${f.call}}`,
+            `if(${f.prefix}Parent_PROJECT_TITLE.value!=='before'){instance.parmMap.put('MODE',${f.prefix}Parent_PROJECT_TITLE.value);${f.call}if(instance.returnMap.get('RETURN_CODE')==='99')throw Error('report failed after child checkpoint');}`, // Application chooses retry; native report99 itself does not throw.
           ),
         );
         f.table.scripts = [
@@ -244,5 +246,150 @@ for (const kind of transactionReportKinds)
       expect(observe()).toEqual(checkpoint);
       expect(await attributes()).toMatchObject({ parent: 'pending', report: 'kept' });
       expect((await attributes()).pending).toBeUndefined();
+      expect(errors).toEqual([]);
+    });
+
+for (const kind of transactionReportKinds)
+  for (const ending of ['missingCode', 'ordinary'] as const)
+    test(`RV08 ${kind}/${ending}: native record CALL keeps terminal origin and earlier checkpoint across replay/reload`, async ({
+      page,
+    }) => {
+      const f = nativeOwnerTerminalFixture(kind, 'instance', ending);
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: 'RV08 native owner' } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const seed of f.seeds)
+        expect(
+          (
+            await page.request.post(base + '/execute/' + seed.functionId + '/records', {
+              data: { definitionRevision: 1, values: seed.values },
+            })
+          ).ok(),
+        ).toBe(true);
+      const observe = () => {
+        const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
+          readOnly: true,
+        });
+        try {
+          return {
+            tables: f.document.tables.map((t) =>
+              db
+                .prepare(
+                  'SELECT * FROM ' + quote(physicalTable(db, f.document.id, t.id)) + ' ORDER BY 1',
+                )
+                .all(),
+            ),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const attributes = async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes;
+      const before = observe();
+      const start = await page.request.post(base + '/execute/' + f.root.id + '/start', {
+        data: { requestId: randomUUID(), definitionRevision: 1, parameters: f.parameters },
+      });
+      expect(start.ok()).toBe(true);
+      const run = await start.json();
+      expect(run.pending?.dialog.kind, run.error).toBe('record');
+      expect(run.commits).toBe(1);
+      const kept = observe(),
+        notesIndex = f.document.tables.findIndex((t) => t.id === f.lookup.id);
+      expect(kept.tables[notesIndex]).toEqual([
+        { CODE: 'KEEP', LABEL: 'KEEP', UPDCOUNTER: 0 },
+        ...before.tables[notesIndex]!,
+      ]);
+      expect(kept.tables.filter((_, index) => index !== notesIndex)).toEqual(
+        before.tables.filter((_, index) => index !== notesIndex),
+      );
+      expect(kept.history.slice(0, before.history.length)).toEqual(before.history);
+      expect(kept.versions.slice(0, before.versions.length)).toEqual(before.versions);
+      expect(kept.history.length).toBe(before.history.length + 1);
+      expect(kept.versions.length).toBe(before.versions.length + 1);
+      expect(await attributes()).toEqual({ keep: 'kept' });
+      await page.goto('/#/projects/' + project.id + '/run');
+      const owner = page.getByRole('dialog', { name: f.owner.name, exact: true });
+      await expect(owner).toBeVisible();
+      await reloadSettled(page);
+      const replyUrl = base + '/execute/runs/' + run.id + '/reply';
+      const posted = page.waitForRequest(
+        (request) => request.method() === 'POST' && request.url().endsWith(replyUrl),
+      );
+      const replied = page.waitForResponse((response) => response.url().endsWith(replyUrl));
+      await owner.getByRole('button', { name: 'Run nested report', exact: true }).click();
+      const input = (await posted).postDataJSON();
+      let state = await (await replied).json();
+      await settled(page);
+      const replay = await page.request.post(replyUrl, { data: input });
+      expect(replay.ok()).toBe(true);
+      expect(await replay.json()).toEqual(state);
+      if (ending === 'ordinary') {
+        await expect(owner).toBeVisible();
+        expect(state.status, state.error).toBe('waiting');
+        expect(observe()).toEqual(kept);
+        expect(await attributes()).toEqual({ keep: 'kept' });
+        await reloadSettled(page);
+        const closed = page.waitForResponse((response) => response.url().endsWith(replyUrl));
+        await owner.getByRole('button', { name: 'Close owner', exact: true }).click();
+        state = await (await closed).json();
+        await settled(page);
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result).toMatchObject({ RETURN_CODE: '99', AFTER_RAN: true });
+        expect(state.commits).toBe(2);
+        const after = observe();
+        expect(after.tables[notesIndex]).toEqual([
+          { CODE: 'AFTER', LABEL: 'AFTER', UPDCOUNTER: 0 },
+          ...kept.tables[notesIndex]!,
+        ]);
+        expect(after.tables.filter((_, index) => index !== notesIndex)).toEqual(
+          kept.tables.filter((_, index) => index !== notesIndex),
+        );
+        expect(after.history.slice(0, kept.history.length)).toEqual(kept.history);
+        expect(after.versions.slice(0, kept.versions.length)).toEqual(kept.versions);
+        expect(after.history.length).toBe(kept.history.length + 1);
+        expect(after.versions.length).toBe(kept.versions.length + 1);
+        expect(await attributes()).toEqual({ keep: 'kept', after: 'kept' });
+      } else {
+        expect(state.status, state.error).toBe('failed');
+        expect(state.error).toContain('RETURN_CODE must be a non-null scalar');
+        expect(state.result).toBeUndefined();
+        expect(state.pending).toBeUndefined();
+        expect(state.commits).toBe(1);
+        expect(observe()).toEqual(kept);
+        expect(await attributes()).toEqual({ keep: 'kept' });
+      }
+      expect(state.outputs ?? []).toEqual([]);
+      await expect(owner).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(
+        0,
+      );
+      const final = observe(),
+        session = await attributes();
+      await reloadSettled(page);
+      expect(observe()).toEqual(final);
+      expect(await attributes()).toEqual(session);
+      expect(await (await page.request.get(base + '/execute/runs/' + run.id)).json()).toEqual(
+        state,
+      );
       expect(errors).toEqual([]);
     });

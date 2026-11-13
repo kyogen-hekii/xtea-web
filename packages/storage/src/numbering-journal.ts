@@ -396,6 +396,12 @@ function repairAppliedKeys(
   }
 }
 
+class MissingNumberRow extends StorageError {
+  constructor(key: string) {
+    super('独立確定: 制御行が見つかりません: ' + key.trimEnd(), 409);
+  }
+}
+
 function read(db: DatabaseSync, target: NumberTarget): NumberState {
   const rows = db
     .prepare(
@@ -406,7 +412,8 @@ function read(db: DatabaseSync, target: NumberTarget): NumberState {
         ' WHERE IDNUMBER=?',
     )
     .all(target.key);
-  if (rows.length !== 1) failure('制御行が見つからないか重複しています: ' + target.key.trimEnd());
+  if (!rows.length) throw new MissingNumberRow(target.key);
+  if (rows.length !== 1) failure('制御行が重複しています: ' + target.key.trimEnd());
   return Object.fromEntries(
     columns.map((key) => {
       if (rows[0]![key] == null) failure('制御行の' + key + 'がNULLです。');
@@ -935,6 +942,7 @@ export function reserveNumber<T>(
   db: DatabaseSync,
   target: NumberTarget,
   change: (state: NumberState) => { state: NumberState; result: T },
+  missing?: { result: T },
 ): T {
   // Number reservations commit independently of the main business transaction.
   // They need the same trusted identity barrier as an ordinary checkpoint.
@@ -942,7 +950,16 @@ export function reserveNumber<T>(
   const preview = previews.get(db)?.at(-1);
   if (preview) {
     const key = JSON.stringify(target);
-    const next = change({ ...(preview.get(key) ?? read(db, target)) });
+    let before = preview.get(key);
+    if (!before) {
+      try {
+        before = read(db, target);
+      } catch (error) {
+        if (missing && error instanceof MissingNumberRow) return missing.result;
+        throw error;
+      }
+    }
+    const next = change({ ...before });
     preview.set(key, next.state);
     trackNumberingChanges(db, () => mirror(db, target, next.state));
     return next.result;
@@ -962,7 +979,24 @@ export function reserveNumber<T>(
     });
     let expected: NumberState;
     try {
-      expected = read(committed, target);
+      try {
+        expected = read(committed, target);
+      } catch (error) {
+        if (!missing || !(error instanceof MissingNumberRow)) throw error;
+        // Only a genuinely absent, committed AND live row has the native empty
+        // return. Never conceal pending control edits or journal recovery errors.
+        try {
+          read(db, target);
+        } catch (liveError) {
+          if (!(liveError instanceof MissingNumberRow)) throw liveError;
+          if (own) {
+            authorizeConnection(db);
+            db.exec('COMMIT');
+          }
+          return missing.result;
+        }
+        return failure('採番制御行の変更を先に確定してください。');
+      }
       for (const event of pending(committed, log, opened.id))
         if (
           !isRecordEvent(event) &&

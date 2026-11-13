@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CheckListDialog } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { RuntimeHelp } from './runtime-controls';
 
 export function ExecutionCheckList({
@@ -59,6 +60,7 @@ export function ExecutionCheckList({
           if (!busy) onReply(false, checked);
         }}
       >
+        <ExecutionMessage dialog={dialog} fallback="error" />
         {error && <Notice>{error}</Notice>}
         <label>
           候補を絞り込む

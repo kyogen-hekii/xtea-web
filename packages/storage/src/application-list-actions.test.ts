@@ -280,7 +280,7 @@ test.each(['10', '20', '30', '00', '01', '11', '21', '99'])(
 );
 
 test.each(['ADD', 'CALL'])(
-  '%s exception closes the list and rolls back pending child writes',
+  '%s XF000 exception returns99, retains the list and rolls back pending child writes',
   async (kind) => {
     const f = setup((doc) => {
       doc.functions[1]!.scripts = script(
@@ -290,8 +290,11 @@ test.each(['ADD', 'CALL'])(
     let state = await f.start();
     f.query(state);
     state = await f.button(state, kind === 'ADD' ? '1' : '2');
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('child exception');
+    // XF000.java:349–357,579–627 returns99; XF100.java:1349–1360
+    // handles this as a normal child Map, rather than an executeFunction throw.
+    expect(state.status).toBe('waiting');
+    expect(state.logs.join(' ')).toContain('child exception');
+    expect((await f.button(state, '0')).status).toBe('completed');
     expect(
       f.store.applicationRecord(f.id, f.edit.id, { PART: '2028', TAG: 'A' }).values[
         f.table.id + '.LABEL'
@@ -682,11 +685,15 @@ test.each(['row', 'link'] as const)(
     });
     expect(state.status, state.error).toBe('waiting');
     expect(state.pending?.dialog.kind === 'selection' && state.pending.dialog.page).toEqual(page);
-    expect(
-      state.pending?.dialog.kind === 'selection' &&
-        (kind === 'link' ? state.pending.dialog.actionError : state.pending.dialog.message),
-    ).toContain('recoverable child');
-    if (kind === 'link') expect(state.pending?.dialog.message).toBe('');
+    // XF000:349–357,579–627 returns Map99 without RETURN_MESSAGE, but shows
+    // its separate native exception popup. XF100:2142–2157 keeps the row code
+    // message; LINKED (2070–2081) need not fabricate actionError to preserve the child alert.
+    expect(state.logs.join(' ')).toContain('recoverable child');
+    if (kind === 'row') expect(state.pending?.dialog.message).toContain('異常終了');
+    else if (state.pending?.dialog.kind === 'selection')
+      expect(state.pending.dialog.actionError).toBe('');
+    if (kind === 'link') expect(state.pending?.dialog.message).toContain('recoverable child');
+    expect(state.pending?.dialog.messageSeverity).toBe('error');
     expect((await f.button(state, '0')).status).toBe('completed');
   },
 );

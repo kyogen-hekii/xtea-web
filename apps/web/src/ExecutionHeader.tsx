@@ -12,6 +12,7 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { DetailTable } from './HeaderDetailRunner';
 import { RuntimeOutputMenu } from './RuntimeOutputMenu';
 import { ScreenStructure } from './ScreenLayout';
@@ -96,7 +97,7 @@ export function ExecutionHeader({
         <RuntimeHelp />
         {outputNotice}
         {error && <Notice>{error}</Notice>}
-        {dialog.message && <p role="status">{dialog.message}</p>}
+        <ExecutionMessage dialog={dialog} fallback="status" />
         <ScreenStructure document={document} fn={fn}>
           <dl className="record-summary" style={{ display: 'block' }}>
             {recordFieldRows(fn.fields).map((row, index) => (

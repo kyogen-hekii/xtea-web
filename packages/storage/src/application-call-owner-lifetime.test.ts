@@ -290,7 +290,10 @@ for (const scenario of ['cancel', '99', 'error', 'committed-error', 'rollback'])
     const restored = aggregate(state);
     expect(restored.input?.header.TITLE).toBe('held');
     expect(restored.input?.rows).toEqual([]);
-    if (scenario.includes('error')) expect(restored.message).toContain('addition child failure');
+    // XF000.java:349–357,579–627: error99 suppresses GET without inventing
+    // RETURN_MESSAGE. Preserve its diagnostic separately from the restored draft.
+    if (scenario.includes('error'))
+      expect(state.logs.join(' ')).toContain('addition child failure');
     state = await reply(state, { cancel: true });
     expect(state.status, state.error).toBe('completed');
     expect(logs()).toEqual(scenario === 'committed-error' ? ['before'] : []);

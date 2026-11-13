@@ -1,0 +1,478 @@
+{
+  "task": "RTF malformed report-definition diagnostics and source-backed return outcome",
+  "base": "3bc14da7",
+  "kind": "implementation self-check; NOT a gate or independent review",
+  "correctionOfPriorClassification": "The two failures predated RV08 on e29b9aff but are branch regressions relative to main, not pre-existing main failures. Coordinator cites passing main full gates e9300c96/4a194456; worker did not run those gates.",
+  "sourceDecision": {
+    "ordinaryDispatch": "Session3156–3163 /3086–3093 calls execute(functionElement,parmMap). XF390120–201 and XF29096–161 load specifications INSIDE execute try/catch, rollback/stamp99 and return current Map. XF000471–497 and XF200947–955 adopt normal99; XFInputDialogField442–460 skips GET and preserves input.",
+    "preload": "Session1050–1100 invokes setFunctionSpecifications directly outside execute; Web failed-preparation diagnostics are advisory and ordinary dispatch retries. Do not confuse this with an escaping ordinary-call failure."
+  },
+  "sourceSha256": {
+    "apps/web/src/ExecutionCheckList.tsx": "a28444301cba0607250cb73e9aace81108d0f466b8a0ec53a1641876f0ba46d7",
+    "packages/storage/src/application-execution.ts": "6de8f4784cd04a4a1a06c8eccb5b0993a9747c39c6f9c883da12ce9ff76bf70e",
+    "packages/storage/src/application-call-lifetime.test.ts": "286459bd87d61ff51da162005b2893eed3f6665fafea02cf70c5f261ef0da4df",
+    "packages/storage/src/application-input-prompt.test.ts": "4c87a1c555535e6ef77213ee60bfac3183cfb7fb7b0b363a87c30485eb8cbaa9",
+    "packages/storage/src/application-record-continuation.test.ts": "4a2bcc74018374ea52251521143faf02bbc25fd71fb07f79bdbb08694d5b4d58",
+    "packages/storage/src/application-header-detail-report.test.ts": "3b4a5725e6c231ecb451e7231ba77e6b7ef61da811819faa9916fa2bcb3ed052",
+    "packages/storage/src/application-reference-report.test.ts": "db7faa9e7a196d9f94b7d8dae336ab7a5f87da062936efc039c8a5115baa2403",
+    "packages/storage/src/application-malformed-report.test.ts": "2e5588caf5973684d88a4385661d997f16e7c6f5ec0295818af0311af50b4d1f",
+    "tests/fixtures/malformed-report.ts": "68cc0168769de3838b49f2a1806e3812a28dd1858b0b31d1de8c98bffbbc0255",
+    "tests/e2e/malformed-report.spec.ts": "e1a7206402fb98fc0c335e8087b204139b4c2596754a79c5b32cad277dac8c42"
+  },
+  "units": {
+    "passingObservedCases": 485,
+    "failingObservedCases": 32,
+    "files": 16,
+    "fullPassingVerdict": false,
+    "runs": [
+      {
+        "report": ".scratch/rtf/definition-callers-final.json",
+        "maxWorkers": 2,
+        "success": true,
+        "command": "npx vp test run packages/storage/src/application-call-lifetime.test.ts packages/storage/src/application-input-prompt.test.ts packages/storage/src/application-malformed-report.test.ts packages/storage/src/application-preparation.test.ts packages/storage/src/application-record-continuation.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-call-lifetime.test.ts",
+            "passed": 71,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-input-prompt.test.ts",
+            "passed": 14,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-malformed-report.test.ts",
+            "passed": 16,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-preparation.test.ts",
+            "passed": 1,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-record-continuation.test.ts",
+            "passed": 14,
+            "failed": [],
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/definition-core-final.json",
+        "maxWorkers": 2,
+        "success": true,
+        "command": "npx vp test run packages/model/src/header-detail-report.test.ts packages/model/src/report-definition.test.ts packages/storage/src/application-native-owner-terminal.test.ts packages/storage/src/application-report-error-return.test.ts packages/storage/src/application-terminal-host-origin.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/model/src/header-detail-report.test.ts",
+            "passed": 3,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/model/src/report-definition.test.ts",
+            "passed": 18,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-native-owner-terminal.test.ts",
+            "passed": 24,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-error-return.test.ts",
+            "passed": 116,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-terminal-host-origin.test.ts",
+            "passed": 42,
+            "failed": [],
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/definition-validation-final.json",
+        "maxWorkers": 2,
+        "success": false,
+        "command": "npx vp test run packages/storage/src/application-header-detail-report-events.test.ts packages/storage/src/application-header-detail-report.test.ts packages/storage/src/application-reference-report.test.ts packages/storage/src/application-report-events.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+            "passed": 20,
+            "failed": [
+              "S02 XF390 H/BR exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 H/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 H/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 H/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 H/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 H/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 H/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 L/BR exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 L/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 L/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 L/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 L/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 L/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 L/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 N/BR exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 N/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 N/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 N/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 N/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 N/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 N/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+              "S02 XF390 late terminal failure after all input/child replies rolls back buffered blocks and audit/versions"
+            ],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-header-detail-report.test.ts",
+            "passed": 20,
+            "failed": [
+              "XF390 font failure rolls back shared work and publishes no partial PDF",
+              "XF390 rule failure rolls back shared work and publishes no partial PDF",
+              "XF390 fixed failure rolls back shared work and publishes no partial PDF",
+              "XF390 width failure rolls back shared work and publishes no partial PDF"
+            ],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-reference-report.test.ts",
+            "passed": 14,
+            "failed": [
+              "E08 Web report failures preserve rows/audit/tokens, source metadata and active definition; correction retries",
+              "E08 imported report failures preserve rows/audit/tokens, source metadata and active definition; correction retries"
+            ],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-events.test.ts",
+            "passed": 17,
+            "failed": [
+              "S02 XF290 exception at BR stops later events and rolls back caller/rule effects",
+              "S02 XF290 exception at BR() stops later events and rolls back caller/rule effects",
+              "S02 XF290 exception at BR(zed) stops later events and rolls back caller/rule effects",
+              "S02 XF290 exception at AR(zed) stops later events and rolls back caller/rule effects",
+              "S02 XF290 exception at BR(alpha) stops later events and rolls back caller/rule effects",
+              "S02 XF290 exception at AR(alpha) stops later events and rolls back caller/rule effects",
+              "S02 XF290 exception at AR() stops later events and rolls back caller/rule effects",
+              "S02 XF290 terminal exception after all input/child waits rolls back and delivers no PDF"
+            ],
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/definition-dialogs-final.json",
+        "maxWorkers": 2,
+        "success": true,
+        "command": "npx vp test run packages/storage/src/application-check-list-report.test.ts packages/storage/src/application-header-detail-report.test.ts packages/storage/src/application-option-report.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-check-list-report.test.ts",
+            "passed": 51,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-header-detail-report.test.ts",
+            "passed": 24,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-option-report.test.ts",
+            "passed": 38,
+            "failed": [],
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/definition-historical-final.json",
+        "maxWorkers": 2,
+        "success": true,
+        "command": "npx vp test run packages/storage/src/application-reference-report.test.ts --testNamePattern 'malformed historical' --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-reference-report.test.ts",
+            "passed": 2,
+            "failed": [],
+            "skipped": 16
+          }
+        ]
+      }
+    ]
+  },
+  "remainingBranchBlockers": {
+    "count": 32,
+    "scope": "ordinary rule/render exception expectations outside malformed-definition task; not main-baseline claims, not waived",
+    "cases": [
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 H/BR exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 H/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 H/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 H/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 H/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 H/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 H/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 L/BR exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 L/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 L/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 L/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 L/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 L/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 L/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 N/BR exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 N/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 N/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 N/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 N/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 N/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 N/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "name": "S02 XF390 late terminal failure after all input/child replies rolls back buffered blocks and audit/versions",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-reference-report.test.ts",
+        "name": "E08 Web report failures preserve rows/audit/tokens, source metadata and active definition; correction retries",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-reference-report.test.ts",
+        "name": "E08 imported report failures preserve rows/audit/tokens, source metadata and active definition; correction retries",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 exception at BR stops later events and rolls back caller/rule effects",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 exception at BR() stops later events and rolls back caller/rule effects",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 exception at BR(zed) stops later events and rolls back caller/rule effects",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 exception at AR(zed) stops later events and rolls back caller/rule effects",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 exception at BR(alpha) stops later events and rolls back caller/rule effects",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 exception at AR(alpha) stops later events and rolls back caller/rule effects",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 exception at AR() stops later events and rolls back caller/rule effects",
+        "status": "failed"
+      },
+      {
+        "file": "packages/storage/src/application-report-events.test.ts",
+        "name": "S02 XF290 terminal exception after all input/child waits rolls back and delivers no PDF",
+        "status": "failed"
+      }
+    ]
+  },
+  "newAcceptance": {
+    "malformedRuntimeCases": 14,
+    "publicationRefusalCases": 2,
+    "historicalPredicateCases": 2,
+    "browserCases": 8,
+    "assertions": "native99/no fabricated RETURN_MESSAGE; direct-root failed presentation distinct; InputDialog skips GET and retains draft; visible caller diagnostic, replay/reload, caller message retained, notice once/no stale reuse; exact committed SQL/history/version/Session and no PDF; definitions remain editable"
+  },
+  "browser": {
+    "passed": 27,
+    "runs": [
+      {
+        "report": ".scratch/rtf/definition-browser-focused.json",
+        "passed": 13,
+        "failed": 0,
+        "flaky": 0,
+        "skipped": 0,
+        "workers": 2,
+        "retries": 0,
+        "port": 49675,
+        "root": "fresh invocation-managed .scratch/e2e-runs directory"
+      },
+      {
+        "report": ".scratch/rtf/definition-browser-controls.json",
+        "passed": 14,
+        "failed": 0,
+        "flaky": 0,
+        "skipped": 0,
+        "workers": 2,
+        "retries": 0,
+        "port": 64816,
+        "root": "fresh invocation-managed .scratch/e2e-runs directory"
+      }
+    ],
+    "focusedGrep": "malformed|checklist restores|large checklist|typed fields|nested prompt cancellation|XF300 header|keyboard Enter|checklist resumes|RV-S23-01|XF390 checklist Web single ordinary common failure N:AR\\(\\)|XF390 checklist Web single ordinary common finish|XF390 checklist imported compound ordinary common finish|S23 XF390 Modern|XF290 InputDialog Web",
+    "broadRemainderPending": true
+  },
+  "static": {
+    "typescript": {
+      "command": "npx tsc --noEmit",
+      "invocations": 1,
+      "exitCode": 0,
+      "log": ".scratch/rtf/definition-tsc.log"
+    },
+    "check": {
+      "command": "npx vp check",
+      "invocations": 1,
+      "exitCode": 0,
+      "errors": 0,
+      "existingWarnings": 6,
+      "log": ".scratch/rtf/definition-check.log"
+    },
+    "timing": "Passing static inputs include all production/new acceptance code; later source-cited assertion-only header-report updates and isolated historical guard tests were formatted and unit-exercised, not a second static invocation. Coordinator gate must check final tip freshly.",
+    "build": {
+      "command": "npm run build",
+      "exitCode": 0,
+      "log": ".scratch/rtf/definition-build-final.log",
+      "deployment": false
+    },
+    "browserSync": {
+      "command": "node tools/check-e2e-sync.mjs",
+      "exitCode": 0
+    }
+  },
+  "triage": [
+    {
+      "report": ".scratch/rtf/definition-first.json",
+      "issue": "7 XF290 trial fixtures refused at publication before runtime;2 InputDialog fixture values exceeded default field size. Keep publication guards and classify explicitly; increase fixture field size (not a platform budget)."
+    },
+    {
+      "report": ".scratch/rtf/definition-matrix.json",
+      "issue": "XF290 malformed KeyFields also refused at publication; replaced unreachable runtime expectations with2 explicit editable-draft publication refusal cases, not a bypass."
+    },
+    {
+      "report": ".scratch/rtf/definition-browser-new.json",
+      "issue": "2 test selectors used OK rather than real 確定;2 CheckList cases exposed actual omission of server dialog.message from UI. Fixed selector and component Notice; all8 new cases passed freshly."
+    },
+    {
+      "log": ".scratch/rtf/definition-browser-final-live.log",
+      "timeoutSeconds": 360,
+      "verdict": "NONE;111-case full three-spec attempt incomplete, not counted. No residual matching worker; no production/heap budget change or blind repeat. Fresh narrowed direct-risk runs27/27 passed."
+    },
+    {
+      "report": ".scratch/rtf/definition-validation-final.json",
+      "issue": "36 wider failures:4 font/rule/fixed/width cases reconciled by source and rerun passed in full header-report file. Remaining32 ordinary error expectations recorded as branch blockers rather than changing production99 or rewriting outside scope."
+    }
+  ],
+  "focusedGateCommand": "npm run gate -- --focused --spec tests/e2e/malformed-report.spec.ts --spec tests/e2e/check-list.spec.ts --spec tests/e2e/input-dialog.spec.ts --grep \"malformed|checklist restores|large checklist|typed fields|nested prompt cancellation|XF300 header|keyboard Enter|checklist resumes|RV-S23-01|XF390 checklist Web single ordinary common failure N:AR\\(\\)|XF390 checklist Web single ordinary common finish|XF390 checklist imported compound ordinary common finish|S23 XF390 Modern|XF290 InputDialog Web\" --reason \"Source-backed malformed report99, visible caller diagnostics, retained drafts/replay and existing checklist/input controls\"",
+  "limitations": [
+    "Not all units pass:32 additional branch expectation cases need coordinator disposition before clean broad/full gate",
+    "Independent review, coordinator focused gate and integration-tip full gate pending; no worker gate",
+    "Incomplete111-case browser attempt and unselected broad regressions are not certified passing",
+    "Historical RV05 header-tabs seed limitation remains uncertified",
+    "No deployment, push, delegation, binary install, inventory/dashboard edit or production-budget/heap increase"
+  ]
+}

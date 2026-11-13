@@ -433,10 +433,15 @@ for (const kind of transactionReportKinds) {
       expect(checkpoint.history.length).toBe(before.history.length + 3);
       expect(checkpoint.versions.length).toBe(before.versions.length + 3);
       expect(f.session()).toMatchObject({ parent: 'pending', report: 'kept' });
-      const done = save
+      let done = save
         ? await f.store.cancelExecution(f.id, state.id, 'owner')
         : await f.reply(state, { choice: 0 });
-      expect(done.status).toBe(save ? 'cancelled' : 'failed');
+      if (!save) {
+        expect(done.pending?.dialog.title, done.error).toBe('Parent after report');
+        expect(done.logs.join('\n')).toContain('after child commit');
+        done = await f.store.cancelExecution(f.id, done.id, 'owner');
+      }
+      expect(done.status).toBe('cancelled');
       expect(f.raw()).toEqual(checkpoint);
       expect(f.session().pending).toBeUndefined();
       expect(done.outputs ?? []).toEqual([]);
@@ -551,9 +556,12 @@ for (const kind of transactionReportKinds) {
     expect(f.raw()).toEqual(before);
     const reserved = journal();
     expect(reserved.length).toBe(beforeJournal.length + 1);
-    const failed = await f.reply(waiting, { choice: 0 });
-    expect(failed.status).toBe('failed');
-    expect(failed.error).toContain('after report reservation');
+    const resumed = await f.reply(waiting, { choice: 0 });
+    expect(resumed.pending?.dialog.title, resumed.error).toBe('Parent after report');
+    expect(resumed.logs.join('\n')).toContain('after report reservation');
+    const failed = await f.reply(resumed, { choice: 0 });
+    expect(failed.status, failed.error).toBe('completed');
+    expect(failed.result!.RETURN_CODE).toBe('99');
     expect(journal()).toEqual(reserved);
     const after = f.raw();
     expect(after.tables.slice(0, -1)).toEqual(before.tables.slice(0, -1));
@@ -562,7 +570,7 @@ for (const kind of transactionReportKinds) {
     expect(after.versions.at(-1)).not.toEqual(before.versions.at(-1));
     expect(f.session().number).toBeUndefined();
     expect(f.session().parent).toBeUndefined();
-    expect(await f.reply(waiting, { choice: 0 })).toEqual(failed);
+    expect(await f.reply(waiting, { choice: 0 })).toEqual(resumed);
     expect(f.raw()).toEqual(after);
     expect(journal()).toEqual(reserved);
   });
@@ -606,7 +614,11 @@ for (const kind of transactionReportKinds) {
         expect(f.session()).toEqual({ parent: 'pending', first: 'kept' });
         const result = await f.reply(waiting, { choice: 0 });
         const fails = mode === 'error' || mode === 'output';
-        expect(result.status, JSON.stringify(result)).toBe(fails ? 'failed' : 'completed');
+        // Session.executeFunction receives the caught Map99, so the caller's
+        // following explicit commit still runs (XF000:538–544).
+        expect(result.status, JSON.stringify(result)).toBe('completed');
+        expect(result.result!.RETURN_CODE).toBe('00');
+        if (fails) expect(result.logs.join('\n')).toMatch(/later block failed|font|glyph|文字/i);
         const after = f.raw();
         if (mode === 'close' || mode === '01') {
           expect(after.tables[1]!.map((row) => row.CODE)).toEqual(['FIRST', 'PARENT', 'SECOND']);
@@ -652,7 +664,7 @@ for (const kind of transactionReportKinds) {
           const before = f.raw();
           const result = await f.start(direct ? f.report.id : f.root.id);
           expect(result.status, JSON.stringify(result)).toBe(
-            mode.includes('error') ? 'failed' : 'completed',
+            mode.includes('error') && direct ? 'failed' : 'completed',
           );
           const after = f.raw();
           const committed = ['close', '01', 'commit-error'].includes(mode);
@@ -719,7 +731,7 @@ for (const kind of transactionReportKinds) {
           const result = await f.reply(wait, { choice: 0 });
           expect(await f.reply(wait, { choice: 0 })).toEqual(result);
           expect(() => f.reply(wait, { cancel: true })).toThrow();
-          expect(result.status, JSON.stringify(result)).toBe(fails ? 'failed' : 'waiting');
+          expect(result.status, JSON.stringify(result)).toBe('waiting');
           const checkpoint = f.raw();
           const codes =
             commitsReport || mode === 'close' || mode === '01'
@@ -736,8 +748,16 @@ for (const kind of transactionReportKinds) {
             codes.includes('REPORT') ? (commitsReport ? 'kept' : 'pending') : undefined,
           );
           if (fails) {
+            expect(result.pending?.dialog.title).toBe('Caller after output');
+            expect(result.logs.join('\n')).toMatch(/detail event failed|font|glyph|文字/i);
             expect(result.outputs ?? []).toEqual([]);
             expect(result.commits).toBe(commitsReport ? 2 : 1);
+            const done = await f.reply(result, { choice: 0 });
+            expect(done.status, done.error).toBe('completed');
+            expect(done.result!.RETURN_CODE).toBe('99');
+            expect(done.commits).toBe(commitsReport ? 3 : 2);
+            expect(done.outputs ?? []).toEqual([]);
+            expect(f.raw()).toEqual(checkpoint);
           } else if (mode === '99') {
             // A handled ordinary99 cancels the report frame, not prior caller work.
             const done = await f.reply(result, { choice: 0 });
@@ -825,10 +845,16 @@ for (const kind of transactionReportKinds) {
               expect(f.session()).toEqual({});
             }
             expect(f.session().post).toBeUndefined();
-            const done = cancel
+            let done = cancel
               ? await f.store.cancelExecution(f.id, after.id, 'owner')
               : await f.reply(after, { choice: 0 });
-            expect(done.status).toBe(cancel ? 'cancelled' : 'failed');
+            if (!cancel) {
+              expect(done.pending?.dialog.title, done.error).toBe('Parent after report');
+              expect(done.logs.join('\n')).toContain('after nested checkpoint');
+              done = await f.reply(done, { choice: 0 });
+              expect(done.result!.RETURN_CODE).toBe('99');
+            }
+            expect(done.status).toBe(cancel ? 'cancelled' : 'completed');
             expect(done.outputs ?? []).toEqual([]);
             expect(f.raw()).toEqual(checkpoint);
             expect(f.session().post).toBeUndefined();

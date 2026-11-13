@@ -273,9 +273,11 @@ test.each(['commit-error', 'rollback-success', 'cancel', 'return99'] as const)(
     });
     const state = await f.start();
     if (kind === 'commit-error') {
-      expect(state.status).toBe('failed');
-      expect(state.error).toContain('after checkpoint');
-      expect(state.outputs).toBeUndefined();
+      // XF390:188–201,493–507 returns99 but cannot undo an earlier commit.
+      expect(state.status).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.logs.join('\n')).toContain('after checkpoint');
+      expect(state.outputs ?? []).toEqual([]);
       expect(state.commits).toBe(1);
       expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(1);
     } else {
@@ -395,8 +397,9 @@ test.each(['error', 'external'] as const)(
       state = await f.store.cancelExecution(f.id, state.id, 'owner');
       expect(state.status).toBe('cancelled');
     } else {
-      expect(state.status).toBe('failed');
-      expect(state.error).toContain('real failure after cancel');
+      expect(state.status).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.logs.join('\n')).toContain('real failure after cancel');
     }
     expect(state.outputs ?? []).toEqual([]);
     expect(state.commits).toBe(0);

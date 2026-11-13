@@ -120,9 +120,11 @@ for (const stage of ['BR', 'BR()', 'BR(zed)', 'AR(zed)', 'BR(alpha)', 'AR(alpha)
     });
     const before = f.raw();
     const state = await f.start();
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('stop:' + stage);
-    expect(state.outputs).toBeUndefined();
+    // XF290:148–161,315–329 returns caught-error99; XF000:471–497 continues.
+    expect(state.status).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).toContain('stop:' + stage);
+    expect(state.outputs ?? []).toEqual([]);
     expect(f.raw()).toEqual(before);
   });
 
@@ -151,9 +153,10 @@ test('S02 XF290 terminal exception after all input/child waits rolls back and de
     expect(done.status, done.error).toBe('waiting');
     done = await f.reply(done);
   }
-  expect(done.status).toBe('failed');
-  expect(done.error).toContain('late resumed report event');
-  expect(done.outputs).toBeUndefined();
+  expect(done.status).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('99');
+  expect(done.logs.join('\n')).toContain('late resumed report event');
+  expect(done.outputs ?? []).toEqual([]);
   expect(f.raw()).toEqual(before);
 });
 

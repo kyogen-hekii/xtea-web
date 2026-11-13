@@ -1,0 +1,274 @@
+{
+  "task": "RV-RTF-1111A-07",
+  "base": "408187e5",
+  "kind": "implementation self-check; NOT a gate or independent review",
+  "finalCodeSha256": {
+    "packages/storage/src/errors.ts": "b5418185be507c0eef1c85c969800ae6b8929c8e684888067d00905b6540061f",
+    "packages/storage/src/application-argument-contracts.ts": "00ba7863e9404de9abc7947f5631efcaba2161f70c74a5377744a1ca221bba74",
+    "packages/storage/src/application-rule-execution.ts": "caf15511d4c8828f626a17e08b24bd95eebb8b06c495ce77da709c7b4a8c3e48",
+    "packages/storage/src/application-execution.ts": "d8471a8c5fc717d77a4c2621b133f59375ac870d93980be6dc0844cd2a87e49a",
+    "packages/storage/src/application-report-error-return.test.ts": "f3752bc9b2a891e1452345b36fc53f8b5836ccd4566834c7fb19c79ba2c31a36",
+    "packages/storage/src/application-terminal-host-origin.test.ts": "488b775e6f9d0ebd80e168e80d7eed9771633ac0ff5fd19b3beb5db7a5e4c363",
+    "packages/storage/src/application-report-argument-contracts.test.ts": "d21abdec8e3c5a2a00b863754af96abca1de97b14f2241e729e87dacf9535419",
+    "tests/e2e/argument-contracts.spec.ts": "a13ac78e84d762df1cd70bd0f84b76e0525daf03fb4c9bdc49c415aa8f3738c8"
+  },
+  "units": {
+    "finalCodeSelectedPassingTests": 180,
+    "finalCodeFiles": 4,
+    "cumulativeDistinctCompleteFilePassingTests": 879,
+    "cumulativeCompleteFiles": 16,
+    "sameRevisionFullUnitVerdict": false,
+    "runs": [
+      {
+        "report": ".scratch/rtf/review5-consumers-final.json",
+        "stage": "before final shared child-boundary guards",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-control-budget.test.ts packages/storage/src/application-execution-authorization.test.ts packages/storage/src/application-report-argument-contracts.test.ts packages/storage/src/application-report-transactions.test.ts packages/storage/src/application-rule-execution.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-control-budget.test.ts",
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-execution-authorization.test.ts",
+            "passed": 2,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+            "passed": 293,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-transactions.test.ts",
+            "passed": 157,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-rule-execution.test.ts",
+            "passed": 12,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/review5-origin-and-guards-final.json",
+        "stage": "before final shared child-boundary guards/type-only fixes",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run apps/server/src/function-authorization-lifecycle.test.ts apps/server/src/function-authorization.test.ts packages/storage/src/application-call-report-lifetime.test.ts packages/storage/src/application-o09-core-outcomes.test.ts packages/storage/src/application-o09-native-core.test.ts packages/storage/src/application-record-rule-call.test.ts packages/storage/src/application-report-error-return.test.ts packages/storage/src/application-terminal-host-origin.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "apps/server/src/function-authorization-lifecycle.test.ts",
+            "passed": 17,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "apps/server/src/function-authorization.test.ts",
+            "passed": 5,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-call-report-lifetime.test.ts",
+            "passed": 72,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-o09-core-outcomes.test.ts",
+            "passed": 8,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-o09-native-core.test.ts",
+            "passed": 13,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-record-rule-call.test.ts",
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-error-return.test.ts",
+            "passed": 116,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-terminal-host-origin.test.ts",
+            "passed": 42,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/review5-origin-final.json",
+        "stage": "after type-only fixes, before final shared child-boundary guards",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-argument-contracts.test.ts packages/storage/src/application-report-error-return.test.ts packages/storage/src/application-terminal-host-origin.test.ts packages/storage/src/application-timer-console.test.ts packages/storage/src/application-timer-execution.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-argument-contracts.test.ts",
+            "passed": 39,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-error-return.test.ts",
+            "passed": 116,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-terminal-host-origin.test.ts",
+            "passed": 42,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-timer-console.test.ts",
+            "passed": 24,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-timer-execution.test.ts",
+            "passed": 50,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/review5-tip-origin-final.json",
+        "stage": "final production code",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-report-error-return.test.ts packages/storage/src/application-terminal-host-origin.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-report-error-return.test.ts",
+            "passed": 116,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-terminal-host-origin.test.ts",
+            "passed": 42,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/review5-tip-corrective-final.json",
+        "stage": "final production code",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-report-argument-contracts.test.ts packages/storage/src/application-report-transactions.test.ts --testNamePattern 'CHECK owns|close cannot escape a waiting parent CHECK|recovery.*priorTerminal' --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+            "passed": 6,
+            "failed": 0,
+            "skipped": 287
+          },
+          {
+            "file": "packages/storage/src/application-report-transactions.test.ts",
+            "passed": 16,
+            "failed": 0,
+            "skipped": 141
+          }
+        ]
+      }
+    ]
+  },
+  "browser": {
+    "report": ".scratch/rtf/review5-tip-browser-final.json",
+    "passed": 29,
+    "failed": 0,
+    "flaky": 0,
+    "skipped": 0,
+    "port": 53497,
+    "workers": 2,
+    "retries": 0,
+    "root": "fresh invocation-managed .scratch/e2e-runs root",
+    "command": "npx playwright test tests/e2e/argument-contracts.spec.ts tests/e2e/report-transactions.spec.ts --grep 'RV01|browser restore/cancel retains' --workers=2 --retries=0 --reporter=list,json"
+  },
+  "static": {
+    "typescript": {
+      "command": "npx tsc --noEmit",
+      "invocations": 1,
+      "exitCode": 1,
+      "log": ".scratch/rtf/review5-tsc.log",
+      "diagnostics": [
+        "QuickJSContextResult.value requires success/failure narrowing",
+        "StorageError status 403 is not in its supported type union"
+      ],
+      "fixes": [
+        "Dispose error or value using the discriminated success/failure branch",
+        "Use supported status 401 for the new synthetic denial fixture"
+      ],
+      "rerun": "pending coordinator gate; not rerun under the once-only worker instruction",
+      "passingVerdict": false
+    },
+    "check": {
+      "command": "npx vp check",
+      "invocations": 1,
+      "exitCode": 0,
+      "errors": 0,
+      "existingWarnings": 6,
+      "log": ".scratch/rtf/review5-check.log",
+      "stage": "before two type-only fixes and final child-boundary guards; affected files formatted afterward"
+    },
+    "build": {
+      "command": "npm run build",
+      "exitCode": 0,
+      "stage": "final production code",
+      "log": ".scratch/rtf/review5-tip-build.log",
+      "deployment": false
+    }
+  },
+  "triage": [
+    {
+      "report": ".scratch/rtf/review5-targeted.json",
+      "issue": "41 new bridge harness failures: missing bound Session; fixed harness and strengthened timer-preview assertion"
+    },
+    {
+      "report": ".scratch/rtf/review5-report-regressions.json",
+      "passed": 520,
+      "failed": 83,
+      "decisions": "70 replay refusals: permit authenticated read/replay while preserving poisoned execution; 7 CHECK close refusals: brand terminal Map finalization, not ordinary preview commit validation; 6 prior-terminal cases: must fail before later dialog, updated unit/browser contracts"
+    },
+    {
+      "log": ".scratch/rtf/review5-complete-consumers-final-live.log",
+      "timeoutSeconds": 240,
+      "verdict": "NONE; no completed test report, not counted",
+      "diagnosis": "Seven-file 636-case combined rerun exceeded command bound without completed file output; process-tree check found no residual matching worker. No testcase failure established. Four targeted terminal-boundary cases then passed in 12.64s; bounded two-file origin suite158 and corrective/prior-terminal22 passed freshly. Complete broad final-code rerun remains pending; no blind rerun or budget/heap increase."
+    }
+  ],
+  "focusedGateCommand": "npm run gate -- --focused --spec tests/e2e/argument-contracts.spec.ts --spec tests/e2e/report-transactions.spec.ts --spec tests/e2e/check-list.spec.ts --spec tests/e2e/s12-runtime-admission.spec.ts --reason \"RV07 trusted terminal origin across report/parent VMs, denied commit and SQLite barrier, ordinary Map99/replay, CHECK correction and admission lifecycle\"",
+  "limitations": [
+    "No worker gate or independent review; integration-tip full gate required",
+    "TypeScript passing recheck remains pending after the two fixes",
+    "Only180 selected units and29 browser cases have fresh final-code evidence; cumulative879 unit tests are not a same-revision full verdict",
+    "Full argument/checklist/admission/browser consumers and broad unit rerun remain for coordinator gates",
+    "RV05 header-tabs bulk-seed interruption and unrun sibling remain uncertified",
+    "No deployment, push, package approval, binary install, heap/production-budget change or unrelated ledger/dashboard edit"
+  ]
+}

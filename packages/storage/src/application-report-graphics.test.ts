@@ -132,8 +132,11 @@ test.each([
     f.report.phrases![4]!.attributes.Value = value;
   });
   const state = await f.start();
-  expect(state.status, state.error).toBe('failed');
-  expect(state.outputs).toBeUndefined();
+  // XF290:148–161,315–329 returns renderer-error99 while rolling back its caller.
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).not.toBe('');
+  expect(state.outputs ?? []).toEqual([]);
   expect(state.commits).toBe(0);
   expect(f.store.applicationList(f.id, 'Graphics_List', {}, 'owner').total).toBe(0);
 });

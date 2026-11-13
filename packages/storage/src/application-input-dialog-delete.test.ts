@@ -233,14 +233,27 @@ for (const phase of ['BD', 'AD'] as const)
     s = await prompt(h, s, 'explode');
     s = await h.accepted(s);
     inputWait(s, phase);
-    expect(s.pending!.dialog.message).toContain('delete prompt exploded');
+    // XF000.java:349–357,579–627: returned99 retains input, diagnosis is a log.
+    expect(s.logs.join(' ')).toContain('delete prompt exploded');
     expect(s.pending!.dialog.fields[0]!.value).toBe('explode');
     expect(h.snapshot()).toEqual(before);
     s = await nestedExchange(h, s);
     s = await h.accepted(s);
-    if (phase === 'BD') s = await h.accepted(s);
+    if (phase === 'BD') {
+      // Child99 rolled back shared pending work (XF000.java:579–627),
+      // invalidating this staged DELETE's offer. Retry from its retained owner.
+      expect(s.pending!.dialog.kind, s.error).toBe('aggregate');
+      expect(h.snapshot()).toEqual(before);
+      s = await h.deleting(s);
+      s = await h.accepted(s);
+      s = await h.accepted(s);
+      expect(h.snapshot().tables[2]).toHaveLength(2);
+    } else {
+      // AD already deleted before the child's shared rollback. Native explicit
+      // rollback removes both the DELETE and its pending BD/AD rule effects.
+      expect(h.snapshot()).toEqual(before);
+    }
     expect(s.status, s.error).toBe('completed');
-    expect(h.snapshot().tables[2]).toHaveLength(2);
     expect(h.snapshot().session.DeletePromptEffect).toBeUndefined();
   });
 

@@ -421,14 +421,28 @@ test('record CALL rereads only on 10/20, using the same VM and current mode rath
 });
 
 test('XF390 owning report runtime diagnoses malformed block definitions on direct and common invocation', async () => {
-  const { f, start } = setup('MalformedXF390', (f) => {
+  const { f, start, reply } = setup('MalformedXF390', (f) => {
     f.controller.type = 'XF390';
     f.form.scripts[0]!.text = `instance.callFunction('${f.controller.id}');`;
   });
-  for (const state of [await start(f.controller.id, {}), await start()]) {
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('表ブロックは1〜10');
-  }
+  // XF390:147–153 loads specifications inside execute's catch188–192;
+  // :493–507 rolls back and returns99. A native caller receives that Map,
+  // not an escaping exception (XF000:471–497); diagnostics are separate.
+  const direct = await start(f.controller.id, {});
+  expect(direct.status).toBe('failed'); // Direct-root presentation only.
+  expect(direct.error).toContain('表ブロックは1〜10');
+  expect(direct.result?.RETURN_CODE).toBe('99');
+  const common = await start();
+  expect(common.status, common.error).toBe('waiting');
+  expect(common.pending?.dialog.kind).toBe('record');
+  expect(common.pending?.dialog.message).toContain('表ブロックは1〜10');
+  expect(common.logs.join('\n')).toContain('表ブロックは1〜10');
+  expect(common.commits).toBe(0);
+  const closed = await reply(common, { cancel: true, values: {} });
+  expect(closed.status, closed.error).toBe('completed');
+  expect(closed.result?.RETURN_CODE).toBe('99');
+  expect(closed.result).not.toHaveProperty('RETURN_MESSAGE');
+  expect(closed.outputs ?? []).toEqual([]);
 });
 
 test('XF310 uses its owning runtime and explicitly rejects a malformed aggregate rather than emulating another screen', async () => {

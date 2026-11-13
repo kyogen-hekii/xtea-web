@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { expect, test } from 'vitest';
 import matrixJson from '../../../docs/inventory/o09-comparisons.json';
 import ledger from '../../../docs/inventory/capabilities.json';
@@ -410,19 +410,37 @@ test('O09 identifies explicit expected-failure declarations rather than comments
   expect(readerDeclarationMode(source, 'alias')).toBe('fails');
 });
 test('O09 expected-native alarms require explicit catalog classification and cannot become match evidence', () => {
-  const comparison = matrix.comparisons.find((c) => c.id === '1111a2-owner-XF100-cancel')!;
-  expect(comparison.expectedFailure).toBe(true);
-  const bad = structuredClone(matrix);
+  const resolved = matrix.comparisons.find((c) => c.id === '1111a2-owner-XF100-cancel')!;
+  expect(resolved.expectedFailure).toBe(false);
+  expect(resolved.difference).toBeNull();
+  // The former native alarm is now fixed. Exercise the alarm guard with an
+  // explicit test-only inverted reader instead of depending on a product bug.
+  mkdirSync(join(root, '.scratch'), { recursive: true });
+  const file = join(mkdtempSync(join(root, '.scratch/o09-alarm-')), 'alarm.test.ts');
+  writeFileSync(file, `test.fails(${JSON.stringify(resolved.test.name)},()=>{});`);
+  const comparison = {
+    ...resolved,
+    expectedFailure: true,
+    difference: 'Synthetic expected-native guard alarm; never compatibility evidence.',
+    test: {
+      ...resolved.test,
+      file: relative(root, file).replaceAll('\\', '/'),
+      sha256: sha256(readFileSync(file)),
+    },
+  };
+  const fixture = structuredClone(matrix);
+  fixture.comparisons[fixture.comparisons.findIndex((c) => c.id === comparison.id)] = comparison;
+  const bad = structuredClone(fixture);
   delete bad.comparisons.find((c) => c.id === comparison.id)!.expectedFailure;
   expect(inspect(bad)).toContain(
     'inverted test.fails cannot be an ordinary comparison reader: ' + comparison.id,
   );
-  const wrong = structuredClone(matrix);
+  const wrong = structuredClone(fixture);
   wrong.comparisons.find((c) => c.id === comparison.id)!.difference = null;
   expect(inspect(wrong)).toContain(
     'expected-failure reader must be an explicit recorded test.fails: ' + comparison.id,
   );
-  const m = structuredClone(matrix);
+  const m = structuredClone(fixture);
   m.definitionAudits = [];
   m.comparisons = [comparison];
   const input = [

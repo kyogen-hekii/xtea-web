@@ -17,6 +17,7 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { MetadataFilters } from './MetadataFilters';
 import { RecordInput } from './RecordInput';
 import { useBinaryReadTracker } from './RecordBinaryInput';
@@ -240,11 +241,7 @@ export function ExecutionBatch({
         {(error || dialog.metadata.diagnostic) && (
           <Notice>{error || dialog.metadata.diagnostic}</Notice>
         )}
-        {dialog.message && (
-          <p role="status" style={{ whiteSpace: 'pre-line' }}>
-            {dialog.message}
-          </p>
-        )}
+        <ExecutionMessage dialog={dialog} fallback="status" />
         {!edit && (
           <>
             <MetadataFilters

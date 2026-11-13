@@ -88,12 +88,18 @@ test('XF110 filter prompts retain offers/checks/drafts on cancel, exception, nes
       values: { '1': value },
     });
   state = await prompt('explode');
+  // XF000:579–597 presents a native popup and returns99; XF110:4334–4371
+  // skips GET. Preserve the actual child exception as a separate host alert.
   expect(batch(state).message).toContain('recoverable retained prompt');
+  expect(batch(state).messageSeverity).toBe('error');
+  expect(state.logs.join('\n')).toContain('recoverable retained prompt');
   expect(batch(state).filters['1']).toBe('explode');
   expect(batch(state).selected).toEqual(selected);
   expect(batch(state).page).toEqual(page);
   state = await prompt('cancel draft');
   expect(state.pending!.dialog.kind).toBe('input');
+  expect(state.pending!.dialog.message).not.toContain('recoverable retained prompt');
+  expect(state.pending!.dialog.messageSeverity).toBeUndefined();
   expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
   state = await f.reply(state, { cancel: true });
   expect(batch(state).filters['1']).toBe('cancel draft');
@@ -328,7 +334,11 @@ for (const rowPrompt of [false, true])
     ).toThrow();
     state = await prompt('explode');
     expect(aggregate(state).snapshot[rowPrompt ? 'rows' : 'header']).toBeDefined();
-    expect(JSON.stringify(aggregate(state))).toContain('recoverable retained prompt');
+    // XF000:579–597's popup survives separately from the returned99;
+    // XF310:6541–6590,9967–9995 skips GET and preserves drafts/field identity.
+    expect(aggregate(state).message).toContain('recoverable retained prompt');
+    expect(aggregate(state).messageSeverity).toBe('error');
+    expect(state.logs.join('\n')).toContain('recoverable retained prompt');
     expect(aggregate(state).input!.header.TITLE).toBe(rowPrompt ? 'header draft' : 'explode');
     expect(aggregate(state).input!.rows[0]!.values.LABEL).toBe(
       rowPrompt ? 'explode' : 'detail draft',
@@ -336,6 +346,8 @@ for (const rowPrompt of [false, true])
     input = aggregate(state).input! as typeof input;
     state = await prompt('cancel draft');
     expect(state.pending!.dialog.kind).toBe('input');
+    expect(state.pending!.dialog.message).not.toContain('recoverable retained prompt');
+    expect(state.pending!.dialog.messageSeverity).toBeUndefined();
     if (rowPrompt) expect(state.pending!.dialog.message).toBe('Header header draft');
     expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
     state = await f.reply(state, { cancel: true });

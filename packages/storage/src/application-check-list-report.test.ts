@@ -204,10 +204,36 @@ for (const alternate of [false, true])
             s = await f.reply(prior, answer);
             expect(await f.reply(prior, answer)).toEqual(s);
             if (stage === stop) {
-              expect(s.status, s.error).toBe('failed');
-              expect(s.error).toContain(
-                `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
-              );
+              if (stop === 'child' && outcome === 'failure') {
+                // XF000:349–357,579–627 returns99; XF290:359–369 adopts it.
+                // The shared selection is still A;B, so the report/caller continue.
+                expect(s.logs.join('\n')).toContain('checklist failure: child');
+                checklist(s, 'AR()');
+                expect(f.raw()).toEqual(baseline);
+                s = await f.reply(s);
+                checklist(s, 'caller');
+                expect(f.raw()).toEqual(baseline);
+                s = await f.reply(s);
+                expect(s.status, s.error).toBe('completed');
+                expect(s.result!.RETURN_CODE).toBe('99');
+              } else {
+                // XF290:145–161,315–369 returns the caught report's current99;
+                // XF000:471–497 adopts it and still runs the caller's checklist.
+                checklist(s, 'caller');
+                expect(s.logs.join('\n')).toContain(
+                  stop === 'child'
+                    ? 'parent did not share child result'
+                    : `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+                );
+                if (stop === 'child')
+                  expect(s.logs.join('\n')).toContain('checklist declined: child');
+                expect(f.raw()).toEqual(baseline);
+                const caller = s;
+                s = await f.reply(caller);
+                expect(await f.reply(caller)).toEqual(s);
+                expect(s.status, s.error).toBe('completed');
+                expect(s.result!.RETURN_CODE).toBe('99');
+              }
             }
           }
           if (stage === stop) break;
@@ -226,7 +252,7 @@ for (const alternate of [false, true])
         ])
           expect(f.attributes()[key]).toBeUndefined();
         expect((await f.probe()).result).toMatchObject({
-          SELECTED: outcome === 'failure' ? 'A;B' : '',
+          SELECTED: outcome === 'cancel' ? '' : 'A;B',
           COUNT: 2,
         });
       });
@@ -270,8 +296,17 @@ for (const alternate of [false, true])
         outcome === 'cancel'
           ? await f.store.cancelExecution(f.id, s.id, 'owner')
           : await f.reply(s);
-      expect(s.status).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-      if (outcome === 'failure') expect(await f.reply(prior)).toEqual(s);
+      if (outcome === 'cancel') expect(s.status).toBe('cancelled');
+      else {
+        expect(await f.reply(prior)).toEqual(s);
+        checklist(s, 'caller');
+        expect(f.raw()).toEqual(checkpoint);
+        const caller = s;
+        s = await f.reply(caller);
+        expect(await f.reply(caller)).toEqual(s);
+        expect(s.status, s.error).toBe('completed');
+        expect(s.result!.RETURN_CODE).toBe('99');
+      }
       expect(f.raw()).toEqual(checkpoint);
       expect(f.attributes().check4).toBeUndefined();
       expect(s.outputs ?? []).toEqual([]);

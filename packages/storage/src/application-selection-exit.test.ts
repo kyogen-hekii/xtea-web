@@ -364,15 +364,18 @@ test.each(['10', '20', '30', '01', '99'])(
   },
 );
 
-test('thrown child exception is not a normal 99 map and retains the outer list', async () => {
+test('XF000 child exception returns a 99 map and follows its inherited MENU route', async () => {
   const f = setup('KEYS', false, true);
   const state = await f.start(true, { RETURN_TO: 'MENU', CHILD_THROW: 'yes' });
   const row = f.query(state).records[0]!;
   const next = await f.reply(state, { selection: { key: row.key, revision: row.revision } });
-  expect(next.pending?.dialog.kind, next.error).toBe('selection');
+  // XF000.java:349–357,579–627; Session.java:2992–2999: exceptions return
+  // the current Map99, including inherited RETURN_TO, not a thrown call failure.
+  expect(next.status, next.error).toBe('completed');
+  expect(next.result?.RETURN_CODE).toBe('99');
+  expect(next.result?.RETURN_TO).toBe('MENU');
   expect(next.logs.join(' ')).toContain('detail exception');
   expect(next.commits).toBe(0);
-  expect((await f.reply(next, { cancel: true })).result?.RETURN_CODE).toBe('00');
 });
 
 test.each(['MENU', 'ANCESTOR'])(

@@ -380,9 +380,11 @@ for (const imported of [false, true])
     phase.text += `var effect=instance.createTableOperator('Insert','${f.destination.id}');effect.setValueOf('ZONE','effect');effect.setValueOf('NO','effect');effect.execute();throw Error('reference failure');`;
     f.saveApply();
     const failed = await f.run();
-    expect(failed.status).toBe('failed');
-    expect(failed.error).toContain('reference failure');
-    expect(failed.outputs).toBeUndefined();
+    // XF290:148–161,315–329 returns caught-error99, not an invocation exception.
+    expect(failed.status).toBe('completed');
+    expect(failed.result?.RETURN_CODE).toBe('99');
+    expect(failed.logs.join('\n')).toContain('reference failure');
+    expect(failed.outputs ?? []).toEqual([]);
     expect(f.raw()).toEqual(before);
     phase.text = originalText;
     f.entry.references[1]!.attributes.FixedWhere = 'STATE = (SELECT 1)';
@@ -401,6 +403,21 @@ for (const imported of [false, true])
     f.saveApply();
     expect((await f.run()).result?.NAME).toBe('arrived');
     expect(f.store.application(f.id).definition!.documents[0]!.sourceTree).toBe(source);
+    expect(f.raw()).toEqual(before);
+  });
+
+for (const imported of [false, true])
+  test(`malformed historical XF290 predicate remains a visible atomic refusal (${imported ? 'imported' : 'Web'})`, async () => {
+    // Exercise this definition guard independently: the larger recovery test's
+    // earlier ordinary-error expectation is a separate RTF reconciliation.
+    const f = setup('MalformedHistorical', imported);
+    const before = f.raw();
+    f.entry.references[1]!.attributes.FixedWhere = 'STATE = (SELECT 1)';
+    f.installLegacyActive();
+    const state = await f.run('null');
+    expect(state.status).toBe('failed');
+    expect(state.error).toContain('固定検索条件');
+    expect(state.outputs).toBeUndefined();
     expect(f.raw()).toEqual(before);
   });
 

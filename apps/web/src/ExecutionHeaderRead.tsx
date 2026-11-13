@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { HeaderReadDialog, ScriptParameters } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 
 /** The native read decision stops only the listing, not the parent function. */
 export function ExecutionHeaderRead({
@@ -20,7 +21,7 @@ export function ExecutionHeaderRead({
   return (
     <Modal title={dialog.title} busy={busy} onClose={() => onReply(true)}>
       {error && <Notice>{error}</Notice>}
-      <p>{dialog.message}</p>
+      <ExecutionMessage dialog={dialog} />
       <p role="status">
         {dialog.page.readCount}行読取・{dialog.page.records.length}件選択
       </p>

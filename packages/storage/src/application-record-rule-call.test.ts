@@ -407,9 +407,12 @@ test('an after-update child commit followed by failure preserves both parent dat
   let state = await f.start();
   record(state);
   state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: '確定済み' } });
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('failure after commit');
-  expect(state.commits).toBe(1);
+  // XF000.java:349–357,579–627 returns Map99 and resumes the AU caller;
+  // XF200.java:1685–1704 completes its successful UPDATE with20 afterwards.
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('20');
+  expect(state.logs.join(' ')).toContain('failure after commit');
+  expect(state.commits).toBe(2); // child explicit commit, then XF200 successful UPDATE close
   expect(f.snapshot().rows[0]!.LABEL).toBe('確定済み');
   expect(f.snapshot().history).toHaveLength(2);
   const parent = f.snapshot().history.find((r) => r.function_id === f.form.id)!;

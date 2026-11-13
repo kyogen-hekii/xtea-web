@@ -212,14 +212,22 @@ for (const failure of ['BU', 'AU', 'AC', 'child'])
       batchValues: { [f.header.id + '.COMMENT']: 'atomic' },
     });
     if (failure === 'child') {
-      expect(state.pending!.dialog.kind).toBe('option');
-      await reply({ choice: 0 });
+      // XF000:349–357,579–627 returns99; XF110_SubList:1429–1444 ignores
+      // returned Maps and still visits both generated batch keys.
+      for (let key = 0; key < 2; key++) {
+        expect(state.pending?.dialog.kind, state.error).toBe('option');
+        await reply({ choice: 0 });
+      }
+      expect(state.logs.join('\n')).toContain('late child');
     }
     if (failure === 'BU') {
       expect(state.status).toBe('waiting');
       expect(state.pending!.dialog.message).toContain('late validation');
       await reply({ cancel: true });
-    } else expect(state.result!.RETURN_CODE).toBe('99');
+    } else {
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result!.RETURN_CODE).toBe(failure === 'child' ? '20' : '99');
+    }
     expect(snapshot()).toEqual(before);
     // Native AUTO_NUMBER reservations are independently journalled, unlike business writes.
     expect(

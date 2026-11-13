@@ -178,13 +178,19 @@ for (const mode of ['decline', 'stop', 'exception'] as const)
           mode === 'decline'
             ? await h.reply(s, { cancel: true, checked: [] })
             : await h.answer(s, title);
+        // XF000:349–357,579–627 returns99 after shared rollback. XF310's
+        // header BD resumes (:1905–1955), but its details now exist again.
         expect(h.aggregate(s).message).toContain(
-          mode === 'decline'
-            ? title === 'Delete child'
-              ? 'delete child declined'
-              : 'delete checklist declined'
-            : 'delete checklist exception',
+          title === 'Delete child'
+            ? '明細から参照されているため削除できません。'
+            : mode === 'decline'
+              ? 'delete checklist declined'
+              : 'delete checklist exception',
         );
+        if (title === 'Delete child')
+          expect(s.logs.join('\n')).toContain(
+            mode === 'decline' ? 'delete child declined' : 'delete checklist exception',
+          );
         expect(h.aggregate(s).input?.rows.map((row) => row.operation)).toEqual([
           'delete',
           'delete',

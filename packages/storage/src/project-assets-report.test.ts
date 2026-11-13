@@ -231,10 +231,13 @@ for (const form of ['web', 'modern', 'legacy'])
           expect(pdf.unicodeText.match(/日本語/g)).toHaveLength(form === 'legacy' ? 5 : 7);
         }
       } else {
-        expect(state.status).toBe('failed');
-        expect(state.error).toMatch(/PDF/);
+        // XF390:188–201 catches font/render exceptions and returns99; this is
+        // not an invocation authorization denial. Asset isolation below remains mandatory.
+        expect(state.status).toBe('completed');
+        expect(state.result?.RETURN_CODE).toBe('99');
+        expect(state.logs.join('\n')).toMatch(/PDF/);
         expect(state.commits).toBe(0);
-        expect(state.outputs).toBeUndefined();
+        expect(state.outputs ?? []).toEqual([]);
         expect(f.store.applicationList(f.target, 'Portable_List', {}, 'owner').total).toBe(0);
       }
       expect(f.store.exportAssets(f.target)).toEqual(f.bundle);

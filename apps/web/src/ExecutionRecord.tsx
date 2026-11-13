@@ -19,6 +19,7 @@ import {
   RuntimeHelp,
 } from './runtime-controls';
 import { Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { RecordInput } from './RecordInput';
 import type { BinaryReadTracker } from './RecordBinaryInput';
 import { fieldColor, FieldStateMessages } from './FieldPresentation';
@@ -77,14 +78,7 @@ export function ExecutionRecord({
     >
       <RuntimeHelp />
       {outputNotice}
-      {dialog.message &&
-        (dialog.messageKind === 'success' ? (
-          <p className="success-notice" role="status">
-            {dialog.message}
-          </p>
-        ) : (
-          <Notice>{dialog.message}</Notice>
-        ))}
+      <ExecutionMessage dialog={dialog} fallback={dialog.messageKind} />
       {error && <Notice>{error}</Notice>}
       <form
         // Validation belongs to the retained execution, which can reveal an inactive error tab.

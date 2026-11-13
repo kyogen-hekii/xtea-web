@@ -194,43 +194,40 @@ for (const [kind, imported] of [
       const first = await t.reply(resumed);
       expect(await t.reply(resumed)).toEqual(first);
       const done = await t.details(first);
-      if (ending === 'error' || ending === 'committed-error') {
-        expect(done.status).toBe('failed');
-        expect(t.raw()).toEqual(checkpoint);
-        expect(done.outputs ?? []).toEqual([]);
-        expect(t.attributes().reportTail).toBeUndefined();
-      } else {
-        expect(done.status, done.error).toBe('completed');
-        expect(done.result).toMatchObject({
-          RETURN_CODE: '00',
-          TURNS: 1,
-          HELD: 'retained draft',
-          ANSWER: 'kept answer',
-          CHILD_CODE: ending === 'save' ? '10' : ending === 'cancel' ? '11' : '99',
-        });
-        expect(done.outputs).toHaveLength(1);
-        const pdf = await inspectPdf(
-          t.store.executionOutput(t.id, done.id, done.outputs![0]!.id, 'owner').bytes,
-        );
-        expect(pdf.text).toContain('retained draft');
-        if (t.f.detailTable) {
-          expect(done.result?.BLOCKS).toBe(t.f.report.details.length);
-          for (let block = 1; block <= t.f.report.details.length; block++)
-            expect(pdf.text).toContain('retained row ' + block);
-        }
-        const after = t.raw();
-        expect(after.tables[0]).toEqual(before.tables[0]); // In-memory fields never write the report row.
-        expect(after.tables[1]!.map((r) => r.CODE)).toEqual(
-          ending === 'save'
-            ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL', 'SAVED']
-            : ending === 'cancel'
-              ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL']
-              : ['REPORT_TAIL'],
-        );
-        expect(after.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
-        expect(after.versions.slice(0, checkpoint.versions.length)).toEqual(checkpoint.versions);
-        expect(t.attributes().reportTail).toBe('pending');
+      // XF000.java:349–357,579–627: exceptions return99, so this report's
+      // deliberate RETURN_CODE00 override and remaining tail now execute.
+      if (ending === 'error' || ending === 'committed-error')
+        expect(done.logs.join(' ')).toContain('lifetime child failure');
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '00',
+        TURNS: 1,
+        HELD: 'retained draft',
+        ANSWER: 'kept answer',
+        CHILD_CODE: ending === 'save' ? '10' : ending === 'cancel' ? '11' : '99',
+      });
+      expect(done.outputs).toHaveLength(1);
+      const pdf = await inspectPdf(
+        t.store.executionOutput(t.id, done.id, done.outputs![0]!.id, 'owner').bytes,
+      );
+      expect(pdf.text).toContain('retained draft');
+      if (t.f.detailTable) {
+        expect(done.result?.BLOCKS).toBe(t.f.report.details.length);
+        for (let block = 1; block <= t.f.report.details.length; block++)
+          expect(pdf.text).toContain('retained row ' + block);
       }
+      const after = t.raw();
+      expect(after.tables[0]).toEqual(before.tables[0]); // In-memory fields never write the report row.
+      expect(after.tables[1]!.map((r) => r.CODE)).toEqual(
+        ending === 'save'
+          ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL', 'SAVED']
+          : ending === 'cancel' || ending === 'committed-error'
+            ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL']
+            : ['REPORT_TAIL'],
+      );
+      expect(after.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+      expect(after.versions.slice(0, checkpoint.versions.length)).toEqual(checkpoint.versions);
+      expect(t.attributes().reportTail).toBe('pending');
     });
 
 for (const cancel of [false, true])
@@ -379,12 +376,16 @@ test.each(transactionReportKinds)(
       if (state.pending!.dialog.kind !== 'record') throw Error('missing parent');
       expect(state.pending!.dialog.mode).toBe('EDIT');
       expect(state.pending!.dialog.values[t.f.table.id + '.TITLE']).toBe('accepted record draft');
-      if (ending === 'committed-error') expect(state.pending!.dialog.message).toContain('失敗');
+      // The report resumed from the native child99 and explicitly returned00.
+      if (ending === 'committed-error') {
+        expect(state.pending!.dialog.message).toContain('正常');
+        expect(state.logs.join(' ')).toContain('lifetime child failure');
+      }
       state = await t.reply(state, { action: 'check' });
       expect(state.pending?.dialog.kind, state.error).toBe('record');
       await t.reply(state, { cancel: true });
       expect(t.raw().tables[0]).toEqual(checkpoint.tables[0]);
-      expect(t.attributes().reportTail).toBe(ending === 'cancel' ? 'pending' : undefined);
+      expect(t.attributes().reportTail).toBe('pending');
     }
   },
 );

@@ -593,7 +593,10 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
     state = await f.prompt(state, 'code99');
     state = await f.reply(state, { values: { '0': 'must not GET' } });
     expect(f.value(state)).toBe('code99');
-    expect(JSON.stringify(state.pending)).toContain('候補の呼出を終了しました');
+    // XF290:148–161 / XF390:188–201 shows the renderer diagnostic and
+    // returns99, not a fabricated prompt-call exception prefix.
+    expect(JSON.stringify(state.pending)).toContain('PDF');
+    expect(state.logs.join('\n')).toContain('PDF');
     expect(state.commits).toBe(0);
     state = await f.reply(state);
     expect(state.status, JSON.stringify(state)).toBe('completed');

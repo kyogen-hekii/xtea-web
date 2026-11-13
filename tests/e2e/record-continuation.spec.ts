@@ -240,6 +240,8 @@ for (const type of ['XF290', 'XF390'] as const)
       `,
         ),
       );
+      // Missing-font refusal follows report rollback/Map99, not host-terminal
+      // cancellation (XF290315–354 / XF390493–532; reviewed I07 policy).
       if (outcome === 'renderError') f.child.phrases![0]!.attributes.FontID = 'missing-font';
       const { project } = await (
         await page.request.post('/api/projects', { data: { name: 'Report successor ' + outcome } })

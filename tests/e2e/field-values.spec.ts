@@ -17,6 +17,7 @@ for (const mode of ['null', 'values'] as const)
     page,
   }) => {
     const f = reportFieldValuesReviewFixture('BrowserBuffer' + mode, mode);
+    f.root.scripts[0]!.text += "instance.returnMap.put('AFTER_REPORT',true);";
     const { project } = await (
       await page.request.post('/api/projects', { data: { name: 'Sorted field buffer review' } })
     ).json();
@@ -43,9 +44,14 @@ for (const mode of ['null', 'values'] as const)
     const state = await (await response).json();
     const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     if (mode === 'null') {
-      expect(state.status).toBe('failed');
+      // XF390:188–201,493–532 returns error99 after shared rollback;
+      // XF000:471–497 resumes its caller instead of throwing that Map.
+      expect(state.status).toBe('completed');
+      expect(state.result.RETURN_CODE).toBe('99');
+      expect(state.result.AFTER_REPORT).toBe(true);
+      expect(state.logs.join('\n')).toContain('NULL');
       expect(state.commits).toBe(0);
-      expect(state.outputs).toBeUndefined();
+      expect(state.outputs ?? []).toEqual([]);
       await expect(page.getByRole('alert')).toContainText('NULL');
       await expect(link).toHaveCount(0);
     } else {

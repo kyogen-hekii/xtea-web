@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, degrees, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import { isTerminalHostError, terminalHostError } from './errors';
 import {
   editorSystemOf,
   resolvePrintFont,
@@ -86,6 +87,32 @@ type Prepared = {
   ascent: number;
 };
 
+/** Preserve trusted refusal identity; ordinary renderer failures stay ordinary. */
+function throwReportFailures(failures: readonly unknown[]) {
+  if (failures.length) throw failures.find(isTerminalHostError) ?? failures[0];
+}
+
+/** Drain every independently started part before selecting an error. Factories
+ * also capture synchronous validation throws. Serial batches retain ordering and
+ * peak concurrency across phases/tables while still inspecting later parts. */
+async function settleReportParts<T>(
+  parts: readonly (() => T | PromiseLike<T>)[],
+  parallel = true,
+): Promise<T[]> {
+  let settled: PromiseSettledResult<T>[] = [];
+  if (parallel) settled = await Promise.allSettled(parts.map(async (part) => part()));
+  else
+    for (const part of parts) {
+      try {
+        settled.push({ status: 'fulfilled', value: await part() });
+      } catch (reason) {
+        settled.push({ status: 'rejected', reason });
+      }
+    }
+  throwReportFailures(settled.flatMap((part) => (part.status === 'rejected' ? [part.reason] : [])));
+  return settled.flatMap((part) => (part.status === 'fulfilled' ? [part.value] : []));
+}
+
 /** Session:671–682 font-ID resolution, without its silent Times-Roman fallback.
  * Embedded Unicode fonts retain ToUnicode maps; missing glyphs fail before any commit. */
 export async function resolveReportFont(
@@ -129,7 +156,8 @@ export async function resolveReportFont(
   const asset = assets.find((asset) => asset.path === resolution.path)!;
   try {
     return await pdf.embedFont(Buffer.from(asset.base64, 'base64'), { subset: true });
-  } catch {
+  } catch (error) {
+    if (isTerminalHostError(error)) throw error;
     throw new Error('PDFフォントを読み込めません: ' + name);
   }
 }
@@ -212,76 +240,87 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     input.signal?.throwIfAborted();
     const glyphs = new Set(font.getCharacterSet());
     const atoms: Atom[] = [];
+    const tokenFailures: unknown[] = [];
+    let fallback: Prepared | undefined;
     for (const [tokenIndex, token] of phrase.tokens.entries()) {
-      input.signal?.throwIfAborted();
-      if (['Image', 'DataSourceImage', 'Barcode', 'Line', 'Rect'].includes(token.kind)) {
-        if (!input.graphics) throw new Error('PDF描画アダプター未接続 (R16): ' + token.kind);
-        const graphic = await input.graphics({
-          signal: input.signal,
-          pdf,
-          font,
-          token,
-          phrase,
-          warning: input.warning,
-          position: position + ' / ' + token.kind + ' ' + (tokenIndex + 1),
-          assets: input.assets,
-          document: input.document,
-          fn: context.fn ?? input.fn,
-          values: context.values ?? {},
-          externalValue: (source) => {
-            input.signal?.throwIfAborted();
-            if (!context.externalValue) throw new Error('PDFデータソース外部表現アダプター未接続');
-            return context.externalValue(source);
-          },
-        });
+      try {
         input.signal?.throwIfAborted();
-        if (graphic) {
-          if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
-            throw new Error('PDF描画サイズが不正です。');
-          atoms.push({ graphic, width: graphic.width });
+        if (['Image', 'DataSourceImage', 'Barcode', 'Line', 'Rect'].includes(token.kind)) {
+          if (!input.graphics) throw new Error('PDF描画アダプター未接続 (R16): ' + token.kind);
+          const graphic = await input.graphics({
+            signal: input.signal,
+            pdf,
+            font,
+            token,
+            phrase,
+            warning: input.warning,
+            position: position + ' / ' + token.kind + ' ' + (tokenIndex + 1),
+            assets: input.assets,
+            document: input.document,
+            fn: context.fn ?? input.fn,
+            values: context.values ?? {},
+            externalValue: (source) => {
+              input.signal?.throwIfAborted();
+              if (!context.externalValue)
+                throw new Error('PDFデータソース外部表現アダプター未接続');
+              return context.externalValue(source);
+            },
+          });
+          input.signal?.throwIfAborted();
+          if (graphic) {
+            if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
+              throw new Error('PDF描画サイズが不正です。');
+            atoms.push({ graphic, width: graphic.width });
+            continue;
+          }
+          // Omit the unavailable chunk before wrapping: zero-width placeholder
+          // atoms would still affect line heights. Only XF390 detail cells use text.
+          if (!context.imageFallback || token.kind !== 'DataSourceImage') continue;
+          // XF390:898–908,981–991 constructs Cell(String), not a Phrase
+          // using fontTableCellData. Its default is Helvetica/12/normal/black.
+          // This image-only cell has already validated its configured font above;
+          // do not relax ordinary font failures or substitute for other text.
+          const text = context.externalValue!(token.args[0]!);
+          const fallbackPhrase = {
+            ...phrase,
+            fontSize: 12,
+            style: 'NORMAL',
+            tokens: [{ kind: 'Text', args: [text], raw: '' }],
+          };
+          cellFallbackFont ??= pdf.embedFont(StandardFonts.Helvetica);
+          fallback = await prepare(
+            fallbackPhrase,
+            width,
+            {
+              ...context,
+              imageFallback: false,
+              text: () => ({ text }),
+            },
+            position,
+            await cellFallbackFont,
+            flowingParagraph,
+          );
           continue;
         }
-        // Omit the unavailable chunk before wrapping: zero-width placeholder
-        // atoms would still affect line heights. Only XF390 detail cells use text.
-        if (!context.imageFallback || token.kind !== 'DataSourceImage') continue;
-        // XF390:898–908,981–991 constructs Cell(String), not a Phrase
-        // using fontTableCellData. Its default is Helvetica/12/normal/black.
-        // This image-only cell has already validated its configured font above;
-        // do not relax ordinary font failures or substitute for other text.
-        const text = context.externalValue!(token.args[0]!);
-        const fallbackPhrase = {
-          ...phrase,
-          fontSize: 12,
-          style: 'NORMAL',
-          tokens: [{ kind: 'Text', args: [text], raw: '' }],
-        };
-        cellFallbackFont ??= pdf.embedFont(StandardFonts.Helvetica);
-        return prepare(
-          fallbackPhrase,
-          width,
-          {
-            ...context,
-            imageFallback: false,
-            text: () => ({ text }),
-          },
-          position,
-          await cellFallbackFont,
-          flowingParagraph,
-        );
-      }
-      const value = context.text(token);
-      totalText += value.text.length;
-      if (totalText > 200000) throw new Error('PDFの文字数上限を超えています。');
-      for (const char of value.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')) {
-        if (char !== '\n' && !glyphs.has(char.codePointAt(0)!))
-          throw new Error('PDFフォントに文字がありません: ' + char + ' (' + phrase.fontId + ')');
-        atoms.push({
-          text: char,
-          width: char === '\n' ? 0 : font.widthOfTextAtSize(char, phrase.fontSize),
-          color: value.color,
-        });
+        const value = context.text(token);
+        totalText += value.text.length;
+        if (totalText > 200000)
+          throw terminalHostError(new Error('PDFの文字数上限を超えています。'));
+        for (const char of value.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')) {
+          if (char !== '\n' && !glyphs.has(char.codePointAt(0)!))
+            throw new Error('PDFフォントに文字がありません: ' + char + ' (' + phrase.fontId + ')');
+          atoms.push({
+            text: char,
+            width: char === '\n' ? 0 : font.widthOfTextAtSize(char, phrase.fontSize),
+            color: value.color,
+          });
+        }
+      } catch (error) {
+        tokenFailures.push(error);
       }
     }
+    throwReportFailures(tokenFailures);
+    if (fallback) return fallback;
     const ascent = Math.max(
       phrase.fontSize,
       ...atoms.map((a) => a.graphic?.ascent ?? a.graphic?.height ?? 0),
@@ -305,48 +344,77 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     );
     return { phrase, font, lines, leading, lineHeights, ascent };
   };
-  const prepared = await Promise.all(
-    def.phrases.map((phrase) =>
-      prepare(
-        phrase,
-        phrase.block === 'HEADER'
-          ? bodyWidth / (headerCount > 1 ? 2 : 1) - 4
-          : bodyWidth - phrase.left - phrase.right,
-        { phrase, ...input, ...(phrase.block === 'FOOTER' ? input.footer : {}) },
-      ),
-    ),
-  );
-  const tables = [];
-  for (const [tableIndex, table] of (input.tables ?? []).entries()) {
-    const sum = table.widths.reduce((a, b) => a + b, 0);
-    if (sum <= 0 || table.headings.length !== table.widths.length)
-      throw new Error('PDF表のカラム幅が不正です。');
-    const widths = table.widths.map((width) => (bodyWidth * width) / Math.max(100, sum));
-    const cells = (row: ReportCellInput[], rowPosition: string) => {
-      if (row.length !== widths.length) throw new Error('PDF表のセル数が不正です。');
-      return Promise.all(
-        row.map((cell, i) =>
-          prepare(
-            cell.phrase,
-            widths[i]! - 4,
-            cell,
-            '表 ' + (tableIndex + 1) + ' / ' + rowPosition + ' / 列 ' + (i + 1),
-            undefined,
-            false,
+  let prepared: Prepared[] = [];
+  const tables: {
+    widths: number[];
+    caption?: Prepared;
+    headings: Prepared[];
+    rows: Prepared[][];
+    total?: Prepared[];
+  }[] = [];
+  await settleReportParts(
+    [
+      async () => {
+        prepared = await settleReportParts(
+          def.phrases.map(
+            (phrase) => () =>
+              prepare(
+                phrase,
+                phrase.block === 'HEADER'
+                  ? bodyWidth / (headerCount > 1 ? 2 : 1) - 4
+                  : bodyWidth - phrase.left - phrase.right,
+                { phrase, ...input, ...(phrase.block === 'FOOTER' ? input.footer : {}) },
+              ),
           ),
-        ),
-      );
-    };
-    tables.push({
-      widths,
-      caption: table.caption
-        ? await prepare(table.caption.phrase, bodyWidth, table.caption)
-        : undefined,
-      headings: await cells(table.headings, '見出し'),
-      rows: await Promise.all(table.rows.map((row, index) => cells(row, '行 ' + (index + 1)))),
-      total: table.total ? await cells(table.total, '合計') : undefined,
-    });
-  }
+        );
+      },
+      ...(input.tables ?? []).map((table, tableIndex) => async () => {
+        const sum = table.widths.reduce((a, b) => a + b, 0);
+        if (sum <= 0 || table.headings.length !== table.widths.length)
+          throw new Error('PDF表のカラム幅が不正です。');
+        const widths = table.widths.map((width) => (bodyWidth * width) / Math.max(100, sum));
+        const cells = (row: ReportCellInput[], rowPosition: string) => {
+          if (row.length !== widths.length) throw new Error('PDF表のセル数が不正です。');
+          return settleReportParts(
+            row.map(
+              (cell, i) => () =>
+                prepare(
+                  cell.phrase,
+                  widths[i]! - 4,
+                  cell,
+                  '表 ' + (tableIndex + 1) + ' / ' + rowPosition + ' / 列 ' + (i + 1),
+                  undefined,
+                  false,
+                ),
+            ),
+          );
+        };
+        const result: (typeof tables)[number] = { widths, headings: [], rows: [] };
+        await settleReportParts(
+          [
+            async () => {
+              if (table.caption)
+                result.caption = await prepare(table.caption.phrase, bodyWidth, table.caption);
+            },
+            async () => {
+              result.headings = await cells(table.headings, '見出し');
+            },
+            async () => {
+              result.rows = await settleReportParts(
+                table.rows.map((row, index) => () => cells(row, '行 ' + (index + 1))),
+              );
+            },
+            async () => {
+              if (table.total) result.total = await cells(table.total, '合計');
+            },
+          ],
+          false,
+        );
+        tables.push(result);
+      }),
+    ],
+    false,
+  );
   const headers = prepared.filter((p) => p.phrase.block === 'HEADER');
   const rows: { cells: Prepared[]; height: number }[] = [];
   for (let i = 0; i < headers.length; i += headerCount > 1 ? 2 : 1) {
@@ -361,6 +429,14 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
   const limit = bottom + footerHeight;
   const bodyTop = def.page[1] - top - headerHeight;
   if (bodyTop - limit < 12) throw new Error('PDFヘッダー・余白がページ内に収まりません。');
+  const drawingFailures: unknown[] = [];
+  const drawPart = (part: () => void) => {
+    try {
+      part();
+    } catch (error) {
+      drawingFailures.push(error);
+    }
+  };
   const drawLine = (
     page: PDFPage,
     p: Prepared,
@@ -368,53 +444,55 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     x: number,
     y: number,
     width: number,
-  ) => {
-    const used = line.reduce((sum, atom) => sum + atom.width, 0);
-    if (p.phrase.alignment === 'RIGHT') x += width - used;
-    if (p.phrase.alignment === 'CENTER') x += (width - used) / 2;
-    // Draw runs rather than single glyphs: Unicode extraction and shaping stay intact.
-    for (let i = 0; i < line.length;) {
-      const atom = line[i]!;
-      if (atom.graphic) {
-        atom.graphic.draw(page, x, y);
-        x += atom.width;
-        i++;
-        continue;
-      }
-      let text = '',
-        advance = 0;
-      while (i < line.length && !line[i]!.graphic && line[i]!.color === atom.color) {
-        text += line[i]!.text;
-        advance += line[i]!.width;
-        i++;
-      }
-      if (text) {
-        const custom = !Object.values(StandardFonts).includes(p.font.name as StandardFonts);
-        const opts = {
-          x,
-          y,
-          size: p.phrase.fontSize,
-          font: p.font,
-          color: color(atom.color),
-          ...(custom && p.phrase.style.includes('ITALIC') ? { xSkew: degrees(12) } : {}),
-        };
-        page.drawText(text, opts);
-        if (custom && p.phrase.style.includes('BOLD'))
-          page.drawText(text, { ...opts, x: x + 0.25 });
-        if (p.phrase.style === 'UNDERLINE')
-          page.drawLine({
-            start: { x, y: y - 1.5 },
-            end: { x: x + advance, y: y - 1.5 },
-            thickness: 0.5,
+  ) =>
+    drawPart(() => {
+      const used = line.reduce((sum, atom) => sum + atom.width, 0);
+      if (p.phrase.alignment === 'RIGHT') x += width - used;
+      if (p.phrase.alignment === 'CENTER') x += (width - used) / 2;
+      // Draw runs rather than single glyphs: Unicode extraction and shaping stay intact.
+      for (let i = 0; i < line.length;) {
+        const atom = line[i]!;
+        if (atom.graphic) {
+          atom.graphic.draw(page, x, y);
+          x += atom.width;
+          i++;
+          continue;
+        }
+        let text = '',
+          advance = 0;
+        while (i < line.length && !line[i]!.graphic && line[i]!.color === atom.color) {
+          text += line[i]!.text;
+          advance += line[i]!.width;
+          i++;
+        }
+        if (text) {
+          const custom = !Object.values(StandardFonts).includes(p.font.name as StandardFonts);
+          const opts = {
+            x,
+            y,
+            size: p.phrase.fontSize,
+            font: p.font,
             color: color(atom.color),
-          });
+            ...(custom && p.phrase.style.includes('ITALIC') ? { xSkew: degrees(12) } : {}),
+          };
+          page.drawText(text, opts);
+          if (custom && p.phrase.style.includes('BOLD'))
+            page.drawText(text, { ...opts, x: x + 0.25 });
+          if (p.phrase.style === 'UNDERLINE')
+            page.drawLine({
+              start: { x, y: y - 1.5 },
+              end: { x: x + advance, y: y - 1.5 },
+              thickness: 0.5,
+              color: color(atom.color),
+            });
+        }
+        x += advance;
       }
-      x += advance;
-    }
-  };
+    });
   const footerFont = def.pageNumbers ? await pdf.embedFont(StandardFonts.Helvetica) : undefined;
   const newPage = () => {
-    if (pdf.getPageCount() >= 100) throw new Error('PDFページ数の上限(100)を超えています。');
+    if (pdf.getPageCount() >= 100)
+      throw terminalHostError(new Error('PDFページ数の上限(100)を超えています。'));
     const page = pdf.addPage(def.page);
     let y = def.page[1] - top;
     if (headers.length === 1)
@@ -484,110 +562,126 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     // Native addSpacing does nothing on the freshly opened empty next page.
     if (!pendingPage) y -= p.phrase.spacingAfter;
   };
-  for (const p of prepared.filter((p) => p.phrase.block === 'PARAGRAPH')) drawParagraph(p);
+  for (const p of prepared.filter((p) => p.phrase.block === 'PARAGRAPH'))
+    drawPart(() => drawParagraph(p));
   for (const table of tables) {
-    if (pendingPage) advancePage();
-    const height = (cells: Prepared[]) =>
-      Math.max(...cells.map((p) => p.lines.length * p.leading)) + 4;
-    const headingHeight = height(table.headings);
-    if (headingHeight + 20 > bodyTop - limit)
-      throw new Error('PDF表見出しがページ内に収まりません。');
-    const drawCells = (
-      cells: Prepared[],
-      offsets: number[],
-      counts: number[],
-      rowHeight: number,
-      shade = false,
-    ) => {
-      let x = left;
-      cells.forEach((p, i) => {
-        const width = table.widths[i]!;
-        page.drawRectangle({
-          x,
-          y: y - rowHeight,
-          width,
-          height: rowHeight,
-          borderWidth: 0.5,
-          borderColor: rgb(0, 0, 0),
-          ...(shade ? { color: rgb(0.9, 0.9, 0.9) } : {}),
-        });
-        p.lines
-          .slice(offsets[i], offsets[i]! + counts[i]!)
-          .forEach((line, n) =>
-            drawLine(page, p, line, x + 2, y - 2 - p.ascent - n * p.leading, width - 4),
-          );
-        x += width;
-      });
-      y -= rowHeight;
-    };
-    const heading = () => {
+    drawPart(() => {
       if (pendingPage) advancePage();
-      drawCells(
-        table.headings,
-        table.headings.map(() => 0),
-        table.headings.map((p) => p.lines.length),
-        headingHeight,
-        true,
-      );
-    };
-    const captionHeight = table.caption
-      ? table.caption.lineHeights.reduce((sum, height) => sum + height, 0) +
-        table.caption.phrase.spacingAfter
-      : 0;
-    const first = table.rows[0] ?? table.total;
-    const firstHeight = first
-      ? Math.min(height(first), Math.max(...first.map((p) => p.leading)) + 4)
-      : 0;
-    if (captionHeight + headingHeight + firstHeight > bodyTop - limit)
-      throw new Error('PDF表キャプション・見出しがページ内に収まりません。');
-    if (y - captionHeight - headingHeight - firstHeight < limit) {
-      page = newPage();
-      y = bodyTop;
-    }
-    if (table.caption) drawParagraph(table.caption);
-    heading();
-    const allRows = [...table.rows, ...(table.total ? [table.total] : [])];
-    for (const [index, cells] of allRows.entries()) {
-      // Keep the last data row and total together when their combined height fits a page.
-      const next = index === table.rows.length - 1 ? table.total : undefined;
-      const together = height(cells) + (next ? height(next) : 0);
-      if (y - together < limit && together + headingHeight <= bodyTop - limit) {
+      const height = (cells: Prepared[]) =>
+        Math.max(...cells.map((p) => p.lines.length * p.leading)) + 4;
+      const headingHeight = height(table.headings);
+      if (headingHeight + 20 > bodyTop - limit)
+        throw new Error('PDF表見出しがページ内に収まりません。');
+      const drawCells = (
+        cells: Prepared[],
+        offsets: number[],
+        counts: number[],
+        rowHeight: number,
+        shade = false,
+      ) => {
+        let x = left;
+        cells.forEach((p, i) => {
+          const width = table.widths[i]!;
+          page.drawRectangle({
+            x,
+            y: y - rowHeight,
+            width,
+            height: rowHeight,
+            borderWidth: 0.5,
+            borderColor: rgb(0, 0, 0),
+            ...(shade ? { color: rgb(0.9, 0.9, 0.9) } : {}),
+          });
+          p.lines
+            .slice(offsets[i], offsets[i]! + counts[i]!)
+            .forEach((line, n) =>
+              drawLine(page, p, line, x + 2, y - 2 - p.ascent - n * p.leading, width - 4),
+            );
+          x += width;
+        });
+        y -= rowHeight;
+      };
+      const heading = () => {
+        if (pendingPage) advancePage();
+        drawCells(
+          table.headings,
+          table.headings.map(() => 0),
+          table.headings.map((p) => p.lines.length),
+          headingHeight,
+          true,
+        );
+      };
+      const captionHeight = table.caption
+        ? table.caption.lineHeights.reduce((sum, height) => sum + height, 0) +
+          table.caption.phrase.spacingAfter
+        : 0;
+      const first = table.rows[0] ?? table.total;
+      const firstHeight = first
+        ? Math.min(height(first), Math.max(...first.map((p) => p.leading)) + 4)
+        : 0;
+      if (captionHeight + headingHeight + firstHeight > bodyTop - limit)
+        throw new Error('PDF表キャプション・見出しがページ内に収まりません。');
+      if (y - captionHeight - headingHeight - firstHeight < limit) {
         page = newPage();
         y = bodyTop;
-        heading();
       }
-      const offsets = cells.map(() => 0);
-      while (cells.some((p, i) => offsets[i]! < p.lines.length)) {
-        const counts = cells.map((p, i) =>
-          Math.min(
-            p.lines.length - offsets[i]!,
-            Math.max(0, Math.floor((y - limit - 4) / p.leading)),
-          ),
-        );
-        if (cells.some((p, i) => offsets[i]! < p.lines.length && counts[i] === 0)) {
-          if (y === bodyTop - headingHeight)
-            throw new Error('PDF表の行・画像がページ内に収まりません。');
-          page = newPage();
-          y = bodyTop;
-          heading();
-          continue;
-        }
-        const rowHeight = Math.max(...cells.map((p, i) => counts[i]! * p.leading)) + 4;
-        drawCells(cells, offsets, counts, rowHeight, index === table.rows.length);
-        counts.forEach((n, i) => {
-          offsets[i] = offsets[i]! + n;
+      if (table.caption) drawParagraph(table.caption);
+      heading();
+      const allRows = [...table.rows, ...(table.total ? [table.total] : [])];
+      for (const [index, cells] of allRows.entries()) {
+        drawPart(() => {
+          // Keep the last data row and total together when their combined height fits a page.
+          const next = index === table.rows.length - 1 ? table.total : undefined;
+          const together = height(cells) + (next ? height(next) : 0);
+          if (y - together < limit && together + headingHeight <= bodyTop - limit) {
+            page = newPage();
+            y = bodyTop;
+            heading();
+          }
+          const offsets = cells.map(() => 0);
+          while (cells.some((p, i) => offsets[i]! < p.lines.length)) {
+            const counts = cells.map((p, i) =>
+              Math.min(
+                p.lines.length - offsets[i]!,
+                Math.max(0, Math.floor((y - limit - 4) / p.leading)),
+              ),
+            );
+            if (cells.some((p, i) => offsets[i]! < p.lines.length && counts[i] === 0)) {
+              if (y === bodyTop - headingHeight)
+                throw new Error('PDF表の行・画像がページ内に収まりません。');
+              page = newPage();
+              y = bodyTop;
+              heading();
+              continue;
+            }
+            const rowHeight = Math.max(...cells.map((p, i) => counts[i]! * p.leading)) + 4;
+            drawCells(cells, offsets, counts, rowHeight, index === table.rows.length);
+            counts.forEach((n, i) => {
+              offsets[i] = offsets[i]! + n;
+            });
+            if (cells.some((p, i) => offsets[i]! < p.lines.length)) {
+              page = newPage();
+              y = bodyTop;
+              heading();
+            }
+          }
         });
-        if (cells.some((p, i) => offsets[i]! < p.lines.length)) {
-          page = newPage();
-          y = bodyTop;
-          heading();
-        }
       }
-    }
-    y -= 6;
+      y -= 6;
+    });
   }
-  for (const p of prepared.filter((p) => p.phrase.block === 'FOOTER')) drawParagraph(p);
-  const bytes = await pdf.save({ useObjectStreams: false });
-  if (bytes.length > 16 * 1024 * 1024) throw new Error('PDF出力サイズの上限(16MB)を超えています。');
+  for (const p of prepared.filter((p) => p.phrase.block === 'FOOTER'))
+    drawPart(() => drawParagraph(p));
+  // Preparation has drained and drawing is synchronous: a known resource
+  // refusal must not start another potentially large serialization allocation.
+  throwReportFailures(drawingFailures.filter(isTerminalHostError));
+  let bytes: Uint8Array = new Uint8Array();
+  try {
+    bytes = await pdf.save({ useObjectStreams: false });
+    if (bytes.length > 16 * 1024 * 1024)
+      throw terminalHostError(new Error('PDF出力サイズの上限(16MB)を超えています。'));
+  } catch (error) {
+    drawingFailures.push(error);
+  }
+  throwReportFailures(drawingFailures);
   return bytes;
 }

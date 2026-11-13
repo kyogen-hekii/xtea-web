@@ -1,0 +1,224 @@
+{
+  "task": "RV-RTF-1111A-08",
+  "base": "e29b9aff",
+  "kind": "implementation self-check; NOT a gate or independent review",
+  "implementation": "One invokeTracked catch retains trusted terminal origin across callee throws, graph transfer and final Map validation before any native caller can reset/wrap/recover; successful returned99 remains ordinary",
+  "sourceSha256": {
+    "packages/storage/src/application-execution.ts": "e128266f79f3fe2fe91a1e68f60ae6827c70483b240fa13f41da78733bfdbc3c",
+    "packages/storage/src/application-native-owner-terminal.test.ts": "2abe7607b6d80e879f92cc3391b8b671e7cbb03afdf142dff6f1c29badbcb010",
+    "tests/fixtures/native-owner-terminal.ts": "55304b9cf318d552da2321f0962376d87065460a07607303efd4f7ba28f8f496",
+    "tests/e2e/report-transactions.spec.ts": "b9395f5836b8c884a0e529f1f1512fcfe1e6fa8142cf70543811e954ad4c15aa"
+  },
+  "units": {
+    "distinctPassed": 924,
+    "distinctFailed": 2,
+    "files": 14,
+    "verdict": "target matrix and related regression evidence; NOT all passing",
+    "runs": [
+      {
+        "report": ".scratch/rtf/review6-core.json",
+        "sourceStage": "final production code",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-native-owner-terminal.test.ts packages/storage/src/application-report-error-return.test.ts packages/storage/src/application-terminal-host-origin.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-native-owner-terminal.test.ts",
+            "passed": 24,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-error-return.test.ts",
+            "passed": 116,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-terminal-host-origin.test.ts",
+            "passed": 42,
+            "failed": [],
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/review6-report-consumers.json",
+        "sourceStage": "final production code",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-report-argument-contracts.test.ts packages/storage/src/application-report-transactions.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+            "passed": 293,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-report-transactions.test.ts",
+            "passed": 157,
+            "failed": [],
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/review6-owner-consumers.json",
+        "sourceStage": "final production code",
+        "success": true,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-call-owner-lifetime.test.ts packages/storage/src/application-call-report-lifetime.test.ts packages/storage/src/application-record-rule-call.test.ts packages/storage/src/application-record-successor.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-call-owner-lifetime.test.ts",
+            "passed": 51,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-call-report-lifetime.test.ts",
+            "passed": 72,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-record-rule-call.test.ts",
+            "passed": 15,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-record-successor.test.ts",
+            "passed": 43,
+            "failed": [],
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "report": ".scratch/rtf/review6-caller-families.json",
+        "sourceStage": "final production code",
+        "success": false,
+        "maxWorkers": 2,
+        "command": "npx vp test run packages/storage/src/application-call-lifetime.test.ts packages/storage/src/application-grouped-lifetime.test.ts packages/storage/src/application-header-calls.test.ts packages/storage/src/application-input-prompt.test.ts packages/storage/src/application-prompt-exchange.test.ts --maxWorkers=2",
+        "files": [
+          {
+            "file": "packages/storage/src/application-call-lifetime.test.ts",
+            "passed": 70,
+            "failed": [
+              "XF390 owning report runtime diagnoses malformed block definitions on direct and common invocation"
+            ],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-grouped-lifetime.test.ts",
+            "passed": 2,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-header-calls.test.ts",
+            "passed": 19,
+            "failed": [],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-input-prompt.test.ts",
+            "passed": 13,
+            "failed": [
+              "InputDialog XF390 target invokes the report owner and preserves input on malformed block definitions"
+            ],
+            "skipped": 0
+          },
+          {
+            "file": "packages/storage/src/application-prompt-exchange.test.ts",
+            "passed": 7,
+            "failed": [],
+            "skipped": 0
+          }
+        ]
+      }
+    ]
+  },
+  "newAcceptance": {
+    "unitCases": 24,
+    "terminalCases": 18,
+    "ordinary99Controls": 6,
+    "dimensions": "XF290/XF390-modern/XF390-legacy × outer instance/Session × missing RETURN_CODE/invalid Map/real VM fault/ordinary Error",
+    "assertions": "earlier checkpoint only; exact SQL/history/version/Session; no later root commit guard, pending/result/output, resumed SQL or live frame; idempotent reply and teardown",
+    "browserCases": 6
+  },
+  "browser": {
+    "report": ".scratch/rtf/review6-browser-consumers.json",
+    "passed": 75,
+    "failed": 0,
+    "flaky": 0,
+    "skipped": 0,
+    "workers": 2,
+    "retries": 0,
+    "port": 65421,
+    "root": "fresh invocation-managed .scratch/e2e-runs directory",
+    "command": "npx playwright test tests/e2e/report-transactions.spec.ts tests/e2e/call-lifetime.spec.ts tests/e2e/argument-contracts.spec.ts --grep 'RV08|RV01|browser restore/cancel retains|ordinary' --workers=2 --retries=0 --reporter=list,json"
+  },
+  "baselineComparison": {
+    "report": ".scratch/rtf/review6-base-comparison.json",
+    "baseProductionSource": "e29b9aff exactly; git diff --exit-code on the only changed production file returned0",
+    "expectedFailures": 8,
+    "split": "six new missingCode cases expose the pre-fix completed/continued outer caller; two existing malformed-XF390 cases fail identically on base",
+    "command": "npx vp test run packages/storage/src/application-native-owner-terminal.test.ts packages/storage/src/application-call-lifetime.test.ts packages/storage/src/application-input-prompt.test.ts --testNamePattern 'malformed block definitions|RV08 .*missingCode' --maxWorkers=2",
+    "sourceRestoredSha256": "e128266f79f3fe2fe91a1e68f60ae6827c70483b240fa13f41da78733bfdbc3c",
+    "restoration": "RV08 source restored byte-identically to its typechecked, built and passing source; no baseline source left in the worktree",
+    "passingEvidence": false
+  },
+  "knownPreExistingFailures": [
+    {
+      "file": "packages/storage/src/application-call-lifetime.test.ts:419-431",
+      "test": "XF390 owning report runtime diagnoses malformed block definitions on direct and common invocation",
+      "observed": "common invocation waits on the record owner rather than failed; identical at base e29b9aff",
+      "disposition": "outside bounded marked-terminal RV08 correction; coordinator must triage unmarked malformed-definition behavior/expectation before a clean broad gate; not silently waived"
+    },
+    {
+      "file": "packages/storage/src/application-input-prompt.test.ts:265-290",
+      "test": "InputDialog XF390 target invokes the report owner and preserves input on malformed block definitions",
+      "observed": "input remains but prompt message is empty rather than block-definition diagnostic; identical at base e29b9aff",
+      "disposition": "outside bounded correction; coordinator-owned follow-up, no production or assertion change here"
+    }
+  ],
+  "static": {
+    "typescript": {
+      "command": "npx tsc --noEmit",
+      "invocations": 1,
+      "exitCode": 0,
+      "log": ".scratch/rtf/review6-tsc.log"
+    },
+    "check": {
+      "command": "npx vp check",
+      "invocations": 1,
+      "exitCode": 0,
+      "errors": 0,
+      "existingWarnings": 6,
+      "log": ".scratch/rtf/review6-check.log"
+    },
+    "build": {
+      "command": "npm run build",
+      "exitCode": 0,
+      "log": ".scratch/rtf/review6-build.log",
+      "deployment": false
+    }
+  },
+  "triage": [
+    {
+      "report": ".scratch/rtf/review6-new-first.json",
+      "failed": 24,
+      "cause": "new test exact SQL fixture omitted physical UPDCOUNTER0; corrected expected metadata, no production change. Fresh24 and full core182 then passed"
+    }
+  ],
+  "focusedGateCommand": "npm run gate -- --focused --spec tests/e2e/report-transactions.spec.ts --spec tests/e2e/call-lifetime.spec.ts --spec tests/e2e/argument-contracts.spec.ts --grep \"RV08|RV01|browser restore/cancel retains|ordinary\" --reason \"RV08 common throw-boundary terminal origin, native CALL recovery, exact durable prefix/replay and ordinary report99 continuation\"",
+  "limitations": [
+    "Two pre-existing unit failures remain concrete broad-gate blockers; do not interpret this as an all-passing verdict",
+    "Independent review and coordinator focused/integration-tip full gates pending; worker ran no gate",
+    "No deployment, push, binary install, production-budget/heap change, recursive delegation or inventory/dashboard edit",
+    "Historical RV05 header-tabs seed interruption/unrun sibling and other unselected browser cases remain uncertified"
+  ]
+}

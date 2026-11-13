@@ -164,7 +164,11 @@ test('RV05: ordinary XF310 borrowed CALL_TO_ADD child publishes downloadable PDF
 test('missing report fonts and unconnected graphics fail explicitly without output or committed caller rows', async ({
   page,
 }) => {
+  // Session671–682 natively substitutes Times-Roman/Cp1252. Reviewed I07
+  // refuses that substitution, through report rollback/Map99 (XF290315–354),
+  // not a host-terminal failure; keep this implementation difference visible.
   const f = reportFixture('Failure');
+  f.root.scripts[0]!.text += "instance.returnMap.put('AFTER_REPORT',true);";
   f.document.editorSystem!.printFonts[0]!.attributes.PDFFontName = 'missing.ttf';
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Failed PDF' } })
@@ -177,7 +181,15 @@ test('missing report fonts and unconnected graphics fail explicitly without outp
     data: { revision: 1, documentId: f.document.id },
   });
   await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/execute/' + f.root.id + '/start'),
+  );
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const state = await (await started).json();
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result).toMatchObject({ RETURN_CODE: '99', AFTER_REPORT: true });
+  expect(state.outputs ?? []).toEqual([]);
+  expect(state.commits).toBe(0);
   await expect(page.getByRole('alert')).toContainText('PDFフォント');
   await expect(page.getByRole('link', { name: 'PDFをダウンロード' })).toHaveCount(0);
   const rows = await readRecords(page, base + '/execute/Failure_List/records', { settle: true });

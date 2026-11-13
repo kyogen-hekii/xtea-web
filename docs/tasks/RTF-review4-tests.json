@@ -1,0 +1,895 @@
+{
+  "schemaVersion": 1,
+  "finding": "RV-RTF-1111A-06",
+  "base": "af3aea210cc61001a97aa45ffde1bf259c61a9ad",
+  "evidenceKind": "worker self-check, not a gate verdict or independent review",
+  "sources": [
+    {
+      "path": "packages/storage/src/application-check-list-header-detail-report.test.ts",
+      "sha256": "a867a394703d8bb33a1dabd6a0e1d4c24a28b1beb856b67dd7abd73c9929020a"
+    },
+    {
+      "path": "packages/storage/src/application-check-list-report.test.ts",
+      "sha256": "0f9b2cefe3f96760b0e2a1156a255556676e9ae0c368bc60ad2888a10823f582"
+    },
+    {
+      "path": "packages/storage/src/application-evaluator-header-detail-report.test.ts",
+      "sha256": "6099eeafe59c4b9621aa1b847c14b177109b5d3fef00f169e46e149b7f3d13d1"
+    },
+    {
+      "path": "packages/storage/src/application-evaluator-report.test.ts",
+      "sha256": "4649aab5828c18c051ef57ef59ca6093d0662ff68e168ee6879800ffa966c012"
+    },
+    {
+      "path": "packages/storage/src/application-execution.ts",
+      "sha256": "69beee9e7183e3ed634474bfbebe642e3dfc26d148cdbb3ad16090cc7cc8b4cf"
+    },
+    {
+      "path": "packages/storage/src/application-input-dialog-header-detail-report.test.ts",
+      "sha256": "7a541b33f315194d91e7a77b236a89a64da6070cb5f7324048420502d9974914"
+    },
+    {
+      "path": "packages/storage/src/application-input-dialog-report.test.ts",
+      "sha256": "567d7a2d5b1fd0c717700ae22bed09d7ff79e2229f342038187e1a777522598e"
+    },
+    {
+      "path": "packages/storage/src/application-option-header-detail-report.test.ts",
+      "sha256": "1cedd54dd97d2a45cd3dd2e098e5105ea4ca31939a40e733269f3c12f042f58a"
+    },
+    {
+      "path": "packages/storage/src/application-option-report.test.ts",
+      "sha256": "9b9ff411ab37907a97a572b870acf489f3c1722375542c4ecc33c726b00fa657"
+    },
+    {
+      "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "sha256": "5522f20cf96ef22a06e64a4103e859a82c63db53ec65b7876c5605b93df889e4"
+    },
+    {
+      "path": "packages/storage/src/application-report-transactions.test.ts",
+      "sha256": "351d3a683b46e82012199d3966eb4774c2f19fb0fb0993d7d3a965a61de8bf52"
+    },
+    {
+      "path": "tests/e2e/argument-contracts.spec.ts",
+      "sha256": "a83358263f67383023d46194c598d977fb1b8c89a2c2de2bbe4be5e464c0e900"
+    },
+    {
+      "path": "tests/e2e/check-list.spec.ts",
+      "sha256": "e7a16823b4d829a7f63b05525b828056a6a0ca1c26dafd2b11b51a2e16540a03"
+    },
+    {
+      "path": "tests/e2e/input-dialog.spec.ts",
+      "sha256": "e1e9b9a1c594e5a730574bcf4ef63dc12e55ffa25b0bdb6f36c3262e70412548"
+    },
+    {
+      "path": "tests/e2e/option-dialog.spec.ts",
+      "sha256": "da4aecb1e7b9b678412e7488f3723265ea57441e06eb6ec9c099fcbf4260d2d7"
+    },
+    {
+      "path": "tests/e2e/report-transactions.spec.ts",
+      "sha256": "c39a25f3b43617ff46ae7e350aa6759707130344809764711468a65316315991"
+    },
+    {
+      "path": "tests/e2e/table-evaluator-report.spec.ts",
+      "sha256": "1926644b0735357d8c0401a9d7b379649605862f7bdbeb8a681857b22da0c3b1"
+    },
+    {
+      "path": "packages/storage/src/application-report-error-return.test.ts",
+      "sha256": "54856b387bc89bfce13ce6bf994d5e58ae064060646d65e6842d3b2b58d625fc"
+    }
+  ],
+  "decisions": {
+    "26": "XF290 single child decline logs child99; parent report catches its own empty-selection exception and returns current99; XF000 adopts it, executes caller checklist, then returns99 without resurrecting pending effects.",
+    "28": "Same native continuation for imported compound definitions. Both original cases retain exact SQL/history/version/session rollback and reply-replay assertions.",
+    "directRootPresentation": "Valid report return is not thrown internally. Existing direct-root failed UI status/error/no-output presentation remains separate, now with native Map99 in result. A nested XF000 caller can still continue/commit and finish99; Session does not adopt its caller Map.",
+    "terminalRefusals": "A real failedChild cannot be repaired by report error recovery. Invalid terminal Maps, VM stack corruption, denied report dispatch and external cancellation remain terminal; prior real checkpoints survive.",
+    "existingConsumers": "Option callers explicitly commit their CALLER_AFTER row even after caught report99; exact table prefix, new row/counter, audit/version increment and session checks added. Input cleanup tests explicitly cancel the resumed outer caller; no accidental caller-tail commit. Authored caller guards still throw their own errors; original report diagnostic is separately asserted in logs."
+  },
+  "unitRuns": [
+    {
+      "path": ".scratch/rtf/review4-families-final.json",
+      "sha256": "486684078948daabb6027dab4ca301828108733c7d2a757a704ec474b189d7ef",
+      "total": 663,
+      "passed": 607,
+      "failed": 56,
+      "pending": 0
+    },
+    {
+      "path": ".scratch/rtf/review4-options-final.json",
+      "sha256": "cfed3cf55577e581a79a38477790302c01ddd6dc6341b5e5877e69a6f171a3cf",
+      "total": 106,
+      "passed": 106,
+      "failed": 0,
+      "pending": 0
+    },
+    {
+      "path": ".scratch/rtf/review4-contract-consumers-final.json",
+      "sha256": "e23b176664596a7fea9a86f4442ce5241980a7eafae30adf1eb210e3cccb5750",
+      "total": 450,
+      "passed": 450,
+      "failed": 0,
+      "pending": 0
+    }
+  ],
+  "unitLatest": {
+    "total": 1113,
+    "passed": 1113,
+    "failed": 0,
+    "pending": 0,
+    "files": [
+      {
+        "path": "packages/storage/src/application-call-report-lifetime.test.ts",
+        "sourceSha256": "b2e99250718e6cbb18a8e3ea1b9df7bd5e7ac34087a14f59a8b3d6bf10a6a732",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 72,
+        "passed": 72,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-check-list-header-detail-report.test.ts",
+        "sourceSha256": "a867a394703d8bb33a1dabd6a0e1d4c24a28b1beb856b67dd7abd73c9929020a",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 123,
+        "passed": 123,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-check-list-report.test.ts",
+        "sourceSha256": "0f9b2cefe3f96760b0e2a1156a255556676e9ae0c368bc60ad2888a10823f582",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 51,
+        "passed": 51,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-header-detail-report.test.ts",
+        "sourceSha256": "6099eeafe59c4b9621aa1b847c14b177109b5d3fef00f169e46e149b7f3d13d1",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 136,
+        "passed": 136,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-report.test.ts",
+        "sourceSha256": "4649aab5828c18c051ef57ef59ca6093d0662ff68e168ee6879800ffa966c012",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 24,
+        "passed": 24,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-execution-authorization.test.ts",
+        "sourceSha256": "2b92f1591ac36e62c4d5f639b97e31937f8b64f5260fbbba12fdbf0df6560be2",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 2,
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog-header-detail-report.test.ts",
+        "sourceSha256": "7a541b33f315194d91e7a77b236a89a64da6070cb5f7324048420502d9974914",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 32,
+        "passed": 32,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog-report.test.ts",
+        "sourceSha256": "567d7a2d5b1fd0c717700ae22bed09d7ff79e2229f342038187e1a777522598e",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 48,
+        "passed": 48,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-core-outcomes.test.ts",
+        "sourceSha256": "3b08fb08d26ae10b380e1020a30826f500e594a0aa46f87ccc087ad8c50f8675",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 8,
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-core.test.ts",
+        "sourceSha256": "7d94fa16518d840873a4501a69c37719cdb99589fbbbafb78049700948583f74",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 13,
+        "passed": 13,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-option-header-detail-report.test.ts",
+        "sourceSha256": "1cedd54dd97d2a45cd3dd2e098e5105ea4ca31939a40e733269f3c12f042f58a",
+        "report": ".scratch/rtf/review4-options-final.json",
+        "total": 68,
+        "passed": 68,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-option-report.test.ts",
+        "sourceSha256": "9b9ff411ab37907a97a572b870acf489f3c1722375542c4ecc33c726b00fa657",
+        "report": ".scratch/rtf/review4-options-final.json",
+        "total": 38,
+        "passed": 38,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-record-rule-call.test.ts",
+        "sourceSha256": "38e2522eea3f9832330cd88f413fc089f0135694f75feb7cfb6e3dc7f3e74b23",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 15,
+        "passed": 15,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-error-return.test.ts",
+        "sourceSha256": "54856b387bc89bfce13ce6bf994d5e58ae064060646d65e6842d3b2b58d625fc",
+        "report": ".scratch/rtf/review4-families-final.json",
+        "total": 33,
+        "passed": 33,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+        "sourceSha256": "5522f20cf96ef22a06e64a4103e859a82c63db53ec65b7876c5605b93df889e4",
+        "report": ".scratch/rtf/review4-contract-consumers-final.json",
+        "total": 293,
+        "passed": 293,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-transactions.test.ts",
+        "sourceSha256": "351d3a683b46e82012199d3966eb4774c2f19fb0fb0993d7d3a965a61de8bf52",
+        "report": ".scratch/rtf/review4-contract-consumers-final.json",
+        "total": 157,
+        "passed": 157,
+        "failed": 0,
+        "pending": 0
+      }
+    ],
+    "newMatrix": [
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/instance/none: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/instance/parent: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/instance/report: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/session/none: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/session/parent: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/session/report: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290: caller rollback after caught report99 preserves only the prior checkpoint",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290: direct caught report error retains native99 with separate error presentation and no PDF",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/invalidMap: genuine terminal refusal still poisons a caught call and blocks later commit",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290/vm: genuine terminal refusal still poisons a caught call and blocks later commit",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF290: authorization refusal is not converted into a report99",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/instance/none: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/instance/parent: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/instance/report: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/session/none: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/session/parent: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/session/report: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern: caller rollback after caught report99 preserves only the prior checkpoint",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern: direct caught report error retains native99 with separate error presentation and no PDF",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/invalidMap: genuine terminal refusal still poisons a caught call and blocks later commit",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern/vm: genuine terminal refusal still poisons a caught call and blocks later commit",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-modern: authorization refusal is not converted into a report99",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/instance/none: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/instance/parent: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/instance/report: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/session/none: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/session/parent: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/session/report: cancelled checklist -> caught report99 -> caller commit and continuation",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy: caller rollback after caught report99 preserves only the prior checkpoint",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy: direct caught report error retains native99 with separate error presentation and no PDF",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/invalidMap: genuine terminal refusal still poisons a caught call and blocks later commit",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy/vm: genuine terminal refusal still poisons a caught call and blocks later commit",
+        "status": "passed"
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "title": "RV06 XF390-legacy: authorization refusal is not converted into a report99",
+        "status": "passed"
+      }
+    ]
+  },
+  "browser": {
+    "path": ".scratch/rtf/review4-browser.json",
+    "sha256": "9c84bd90d96614ee9d20ef3130127a0b33cc98ac89780b22192eeb911ba08067",
+    "port": 52837,
+    "workers": 2,
+    "retries": 0,
+    "stats": {
+      "startTime": "2026-11-12T12:11:47.527Z",
+      "duration": 180670.805,
+      "expected": 85,
+      "skipped": 0,
+      "unexpected": 0,
+      "flaky": 0
+    },
+    "cases": [
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF290 header Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF290 header Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF290 header Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF290 header Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern header Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern header Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern header Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern header Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern detail Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern detail Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern detail Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-modern detail Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy header Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy header Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy header Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy header Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy detail Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy detail Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy detail Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "XF390-legacy detail Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call instance/instance/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call instance/instance/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call instance/instance/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call instance/session/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call instance/session/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call instance/session/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call session/instance/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call session/instance/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call session/instance/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call session/session/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call session/session/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 recovered nested call session/session/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call instance/priorFailure distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call instance/priorTerminal distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call instance/parentError distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call instance/invalidMap distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call session/priorFailure distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call session/priorTerminal distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call session/parentError distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "argument-contracts.spec.ts",
+        "title": "RV01 nested call session/invalidMap distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist Web single ordinary common decline at BR(party): BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist Web single ordinary common decline at child: BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist Web single ordinary common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist Web single checkpoint common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist imported compound ordinary common decline at BR(party): BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist imported compound ordinary common decline at child: BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist imported compound ordinary common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "check-list.spec.ts",
+        "title": "XF290 checklist imported compound checkpoint common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 BR InputDialog prompt commit: shared boundary survives reload and later input decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 BR InputDialog prompt rollback: shared boundary survives reload and later input decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 BR InputDialog prompt normal99: shared boundary survives reload and later input decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 AR() InputDialog prompt commit: shared boundary survives reload and later input decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 AR() InputDialog prompt rollback: shared boundary survives reload and later input decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "XF290 AR() InputDialog prompt normal99: shared boundary survives reload and later input decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 0 prompt commit: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 0 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 0 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 5 prompt commit: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 5 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 5 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 15 prompt commit: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 15 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "title": "S23 XF390 stage 15 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single ordinary common child decline: repeat, nested, widths, restore and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options Web single ordinary common child failure: repeat, nested, widths, restore and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound ordinary common child decline: repeat, nested, widths, restore and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF290 options imported compound ordinary common child failure: repeat, nested, widths, restore and shared checkpoints",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child decline H:second: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child failure H:third: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child decline L:second: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child failure L:third: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options Web single ordinary common child failure N:fresh: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child decline H:second: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child failure H:third: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child decline L:second: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child failure L:third: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "option-dialog.spec.ts",
+        "title": "XF390 options imported compound ordinary common child failure N:fresh: header/detail repeats, child, widths, restore and shared transactions",
+        "status": "passed"
+      },
+      {
+        "file": "report-transactions.spec.ts",
+        "title": "XF290 child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+        "status": "passed"
+      },
+      {
+        "file": "report-transactions.spec.ts",
+        "title": "XF390-modern child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+        "status": "passed"
+      },
+      {
+        "file": "report-transactions.spec.ts",
+        "title": "XF390-legacy child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+        "status": "passed"
+      },
+      {
+        "file": "table-evaluator-report.spec.ts",
+        "title": "XF290 Evaluator uncaught: actual report invocation survives reload during nested child wait",
+        "status": "passed"
+      },
+      {
+        "file": "table-evaluator-report.spec.ts",
+        "title": "XF390 header Evaluator uncaught: actual report invocation survives reload during nested child wait",
+        "status": "passed"
+      },
+      {
+        "file": "table-evaluator-report.spec.ts",
+        "title": "XF390 detail Evaluator uncaught: actual report invocation survives reload during nested child wait",
+        "status": "passed"
+      },
+      {
+        "file": "table-evaluator-report.spec.ts",
+        "title": "XF390 legacy-header Evaluator uncaught: actual report invocation survives reload during nested child wait",
+        "status": "passed"
+      },
+      {
+        "file": "table-evaluator-report.spec.ts",
+        "title": "XF390 legacy-detail Evaluator uncaught: actual report invocation survives reload during nested child wait",
+        "status": "passed"
+      }
+    ],
+    "command": "npx playwright test tests/e2e/argument-contracts.spec.ts tests/e2e/check-list.spec.ts tests/e2e/table-evaluator-report.spec.ts tests/e2e/report-transactions.spec.ts tests/e2e/option-dialog.spec.ts tests/e2e/input-dialog.spec.ts --grep \"RV01| Maps .*/(error|outputError) |XF290 checklist.*(decline|failure)|Evaluator uncaught|child-retry|options .*common child (decline|failure)|XF290 .*InputDialog prompt|S23 XF390 stage .*prompt\" --workers=2 --max-failures=1 --retries=0 --forbid-only --reporter=list,json"
+  },
+  "checks": {
+    "tsc": "passed once after final code edits",
+    "vpCheck": "passed once after final code edits; zero errors/six existing warnings",
+    "build": "fresh npm run build passed; local staging only, not distribution approval",
+    "diff": "git diff --check passed"
+  },
+  "triage": [
+    "An initial broad report filter exceeded600s and an early sequential four-file group exceeded240s; neither produced a verdict. No passing evidence is inferred. Subsequent bounded two-worker groups produced the linked complete reports.",
+    "One reporter startup used unsupported comma syntax; corrected to repeated reporter arguments before tests ran.",
+    "The first new test draft sent checklist-only reply fields to an OptionDialog and expected boolean rather than existing string Session attributes; corrected the harness, not production behavior.",
+    "The terminal prior-Map regression exposed genuine failedChild state being erased by an outer report catch. Added a hard guard; prior-terminal cases now fail before offering further continuation, retaining only committed prefixes.",
+    "The first broad family run found181 stale expectations. The next run found56 remaining Option cases incorrectly expecting no caller commit. Updated them to prove the source-authored CALLER_AFTER commit and exact data effects; final Option106/106 supersedes those results.",
+    "Units ran with maxWorkers2; later bounded groups used default file parallelism, at most two files concurrently. No memory/budget override, repeated blind retries or recursive delegation."
+  ],
+  "limitations": [
+    "No npm run gate, independent review, full-unit/full-browser integration verdict or deployment was performed.",
+    "Only the explicit85 browser cases ran. Unselected broad regressions in the six consumers remain for coordinator focused/full gates.",
+    "Other-owner XF100/XF110 diagnostics and afterInsert returned-code policy are unchanged and not newly certified as source-equivalent by this correction.",
+    "Source formatting followed some unit runs; the final TypeScript/check/build and browser runs used formatted final code. Coordinator gate must run fresh inputs; this record cannot authorize evidence reuse or integration."
+  ]
+}

@@ -51,7 +51,11 @@ for (const commit of [false, true])
       batchValues: { [f.header.id + '.COMMENT']: 'lifetime' },
     });
     expect(state.status, state.error).toBe('completed');
-    expect(state.result!.RETURN_CODE).toBe(commit ? '99' : '20');
+    // XF110_SubList:1429–1459 ignores the XF000 error Map and closes UPDATE;
+    // XF110:1288–1292 supplies20. A real earlier commit is never undone.
+    expect(state.result!.RETURN_CODE).toBe('20');
+    expect(state.commits).toBe(commit ? 2 : 1);
+    if (commit) expect(state.logs.join('\n')).toContain('second follow-up');
     const db = openDatabase(join(store.root, id, 'data.sqlite3'));
     const table = (name: string) => quoteIdentifier(physicalTable(db, f.document.id, name));
     expect(db.prepare('SELECT * FROM ' + table(f.header.id)).all()).toHaveLength(commit ? 2 : 0);

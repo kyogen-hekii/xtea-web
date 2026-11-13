@@ -202,7 +202,12 @@ test('native ordered prompt metadata survives import/edit/persistence and shares
   });
   expect(state.pending?.dialog.kind, state.error).toBe('record');
   if (state.pending?.dialog.kind !== 'record') throw Error(state.error);
+  // XF000:579–597 shows a separate native exception popup, then returns99;
+  // XF200:3797–3833 skips GET while retaining the form; the child popup remains visible.
+  // Web carries the popup as an error alert outside guest RETURN_MESSAGE.
   expect(state.pending.dialog.message).toContain('record prompt explosion');
+  expect(state.pending.dialog.messageSeverity).toBe('error');
+  expect(state.logs.join('\n')).toContain('record prompt explosion');
   expect(state.pending.dialog.values).toMatchObject({ 'Row.TEXT': 'explode', 'Row.OTHER': 'keep' });
   state = await reply(state, {
     action: 'prompt',
@@ -210,6 +215,8 @@ test('native ordered prompt metadata survives import/edit/persistence and shares
     values: { 'Row.TEXT': 'draft' },
   });
   expect(state.pending?.dialog.kind).toBe('input');
+  expect(state.pending?.dialog.message).not.toContain('record prompt explosion');
+  expect(state.pending?.dialog.messageSeverity).toBeUndefined();
   state = store.executionState(id, state.id, 'owner');
   state = await reply(state, { cancel: true });
   if (state.pending?.dialog.kind !== 'record') throw Error(state.error);

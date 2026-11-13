@@ -2967,6 +2967,12 @@ export class HeaderInvocation {
   private ownsKeyInputMap = false;
   closedAtEntry = false;
 
+  /** XF300.java:1184–1190: script cancellation closes this owner. The guest
+   * owns the immediate01 mutation, including any subsequent script override. */
+  requestClose() {
+    this.closedAtEntry = true;
+  }
+
   constructor(
     private db: DatabaseSync,
     functionId: string,

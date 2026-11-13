@@ -129,7 +129,7 @@ for (const imported of [false, true]) {
   test(`O09 ${route} rollback API probe reaches the BR body outside an inverted alarm`, async () => {
     expect((await rollbackFlow()).startsWith('entered|')).toBe(true);
   });
-  test.fails(`O09-1111A-06 ${route} rollback BR rule reaches its next statement`, async () => {
+  test(`O09-1111A-06 ${route} rollback BR rule reaches its next statement`, async () => {
     expect(await rollbackFlow()).toBe('entered|returned|');
   });
   for (const original of reference.binary.ownerCloses) {
@@ -201,7 +201,7 @@ for (const imported of [false, true]) {
         expect(observed.state.pending).toBeUndefined();
       });
     if (original.case === 'cancel' && ['XF100', 'XF300'].includes(original.owner))
-      test.fails(`O09-1111A-05 ${route} ${original.owner}/${original.case} returns captured native rows and code`, async () => {
+      test(`O09-1111A-05 ${route} ${original.owner}/${original.case} returns captured native rows and code`, async () => {
         await compare();
       });
     else if (original.owner === 'XF100' && original.case === 'error-close')

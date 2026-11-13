@@ -29,6 +29,7 @@ import {
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
+import { ExecutionLog, ExecutionMessage } from './ExecutionMessage';
 import { useBinaryReadTracker } from './RecordBinaryInput';
 import { ExecutionHeader } from './ExecutionHeader';
 import { ExecutionHeaderRead } from './ExecutionHeaderRead';
@@ -1079,9 +1080,11 @@ export function ScriptLauncher({
           {state?.status === 'cancelled' && <p role="status">処理を中止しました。</p>}
           {!!state?.logs.length && (
             <div className="execution-log" role="log">
-              {state.logs.map((line, index) => (
-                <p key={index}>{line}</p>
-              ))}
+              <ExecutionLog
+                lines={state.logs}
+                errorIndices={!state.pending && !state.error ? state.errorLogIndices : undefined}
+                diagnostics={!state.pending && !state.error ? state.errorDiagnostics : undefined}
+              />
             </div>
           )}
           {!running && (
@@ -1353,6 +1356,8 @@ export function ScriptLauncher({
         <ReferencePicker
           key={pending.stepId}
           title={selection.title}
+          message={selection.message}
+          messageSeverity={selection.messageSeverity}
           loadPage={loadSelection}
           onSelect={select}
           onClose={() => {
@@ -1427,6 +1432,7 @@ export function ScriptLauncher({
           }
           selected={selection.selected}
           message={selection.message}
+          messageSeverity={selection.messageSeverity}
           onSelectRows={
             (selection.rowMode ?? xf100SelectionMode(selectionFunction)) === 'multiple'
               ? async (selections) => {
@@ -1604,9 +1610,7 @@ export function ScriptLauncher({
         >
           <RuntimeHelp />
           <div className="script-dialog">
-            {pending.dialog.kind !== 'input' && pending.dialog.message && (
-              <p>{pending.dialog.message}</p>
-            )}
+            {pending.dialog.kind !== 'input' && <ExecutionMessage dialog={pending.dialog} />}
             {pending.dialog.kind === 'input' ? (
               <ExecutionInputDialog
                 key={pending.stepId}

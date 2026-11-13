@@ -1,0 +1,191 @@
+{
+  "scope": "RTF review-round1 worker self-checks. Not gate evidence, independent review or integration authorization.",
+  "reviewTarget": "15ac6ca1",
+  "reviewReport": "01a1cebb",
+  "planCommit": "9cf2388b",
+  "cases": {
+    "RV-RTF-1111A-01": "done",
+    "RV-RTF-1111A-02": "done",
+    "RV-RTF-1111A-03": "done",
+    "RV-RTF-1111A-04": "done",
+    "list-memory": "done"
+  },
+  "executions": [
+    {
+      "report": ".scratch/rtf/review-list-memory.json",
+      "command": "npx vp test run packages/storage/src/application-list-memory.test.ts --maxWorkers=1 --reporter=json --outputFile=.scratch/rtf/review-list-memory.json",
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "durationSeconds": 251.75940795898438
+    },
+    {
+      "report": ".scratch/rtf/review-acceptance.json",
+      "command": "npx vp test run packages/storage/src/application-header-execution.test.ts packages/storage/src/application-header-tabs.test.ts packages/storage/src/application-list-lifecycle.test.ts packages/storage/src/application-numbering.test.ts packages/storage/src/application-o09-native-core.test.ts packages/storage/src/application-rtf-evaluator-review.test.ts packages/storage/src/application-table-evaluator.test.ts --maxWorkers=2 --no-file-parallelism --reporter=json --outputFile=.scratch/rtf/review-acceptance.json",
+      "passed": 204,
+      "failed": 0,
+      "skipped": 0,
+      "durationSeconds": 144.6157253417969
+    },
+    {
+      "report": ".scratch/rtf/review-consumers.json",
+      "command": "npx vp test run packages/model/src/o01-evidence.test.ts packages/model/src/o09-comparison.test.ts packages/storage/src/application-evaluator-bindings.test.ts packages/storage/src/application-evaluator-boundaries.test.ts packages/storage/src/application-evaluator-callers.test.ts packages/storage/src/application-evaluator-cleanup.test.ts packages/storage/src/application-evaluator-header-detail-report.test.ts packages/storage/src/application-evaluator-report.test.ts packages/storage/src/application-header-tabs.test.ts packages/storage/src/application-o09-native-numbering.test.ts packages/storage/src/application-subdb-evaluator.test.ts --maxWorkers=2 --no-file-parallelism --reporter=json --outputFile=.scratch/rtf/review-consumers.json",
+      "passed": 393,
+      "failed": 4,
+      "skipped": 0,
+      "durationSeconds": 373.5719694824219
+    },
+    {
+      "report": ".scratch/rtf/review-header-tabs-final.json",
+      "command": "npx vp test run packages/storage/src/application-header-tabs.test.ts --maxWorkers=1 --reporter=json --outputFile=.scratch/rtf/review-header-tabs-final.json",
+      "passed": 30,
+      "failed": 0,
+      "skipped": 0,
+      "durationSeconds": 26.773000244140626
+    }
+  ],
+  "suites": [
+    {
+      "file": "packages/model/src/o01-evidence.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 5,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/model/src/o09-comparison.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 42,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-bindings.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 3,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-boundaries.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 7,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-callers.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 34,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-cleanup.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 4,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-header-detail-report.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 136,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-report.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 24,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-header-execution.test.ts",
+      "report": ".scratch/rtf/review-acceptance.json",
+      "passed": 43,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-header-tabs.test.ts",
+      "report": ".scratch/rtf/review-header-tabs-final.json",
+      "passed": 30,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-list-lifecycle.test.ts",
+      "report": ".scratch/rtf/review-acceptance.json",
+      "passed": 26,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-list-memory.test.ts",
+      "report": ".scratch/rtf/review-list-memory.json",
+      "passed": 14,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-numbering.test.ts",
+      "report": ".scratch/rtf/review-acceptance.json",
+      "passed": 41,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-o09-native-core.test.ts",
+      "report": ".scratch/rtf/review-acceptance.json",
+      "passed": 13,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-o09-native-numbering.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 8,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-rtf-evaluator-review.test.ts",
+      "report": ".scratch/rtf/review-acceptance.json",
+      "passed": 10,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-subdb-evaluator.test.ts",
+      "report": ".scratch/rtf/review-consumers.json",
+      "passed": 104,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-table-evaluator.test.ts",
+      "report": ".scratch/rtf/review-acceptance.json",
+      "passed": 41,
+      "failed": [],
+      "skipped": 0
+    }
+  ],
+  "passed": 585,
+  "failed": [],
+  "skipped": 0,
+  "staticChecks": {
+    "typescript": "npx tsc --noEmit: passed",
+    "check": "npx vp check: passed, zero errors/six pre-existing warnings"
+  },
+  "memory": {
+    "file": "packages/storage/src/application-list-memory.test.ts",
+    "sha256": "faf69d15923b0e961730ea4ab4150477bb28bbd3493de6bc1187a6e4eed35f7b",
+    "heapLimitBytes": 16777216,
+    "assertionsUnchanged": true,
+    "workerCount": 1,
+    "passed": 14
+  },
+  "triage": "review-consumers contained four new token assertions that incorrectly assumed TableOperator version tokens equal audit IDs (the independent numbering journal uses that identity, ordinary operator writes do not). The final header-tabs file rerun supersedes those assertions: unchanged other version records plus a rotated header token, exact audit increments, row effects, replay and teardown remain asserted. Earlier fixture/cached-read probe failures are not counted as passes."
+}

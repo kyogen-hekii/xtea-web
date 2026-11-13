@@ -180,8 +180,12 @@ for (const caller of ['direct', 'common'] as const)
             ? 'API呼出回数'
             : mode === 'interrupt'
               ? 'interrupt'
-              : 'report evaluator late failure',
+              : caller === 'common'
+                ? 'parent cannot see report evaluator writes'
+                : 'report evaluator late failure',
         );
+      if (mode === 'uncaught')
+        expect(failed.logs.join('\n')).toContain('report evaluator late failure');
       expect(failed.error ?? '').not.toMatch(/no such savepoint|復帰順序/);
       expect(failed.commits).toBe(0);
       expect(failed.outputs).toBeUndefined();

@@ -1,0 +1,2150 @@
+{
+  "task": "RTF review10: canonical report99, RV-RTF-1111A-09 and RV-RTF-1111A-10",
+  "base": "5e72dacb817da0b3729a6e95a628ec5222ca0dbc",
+  "implementation": "202bb52b",
+  "evidenceKind": "Worker self-check, not a gate or independent review",
+  "decisions": {
+    "reportErrors": "Font/graphics/encoding/glyph and rule/read rendering failures roll back shared pending effects, return Map99, continue caller, show a host-classified alert and publish no PDF.",
+    "hostFailures": "PDF text200000/page100/bytes16MiB plus existing output/aggregate graphics/authorization/VM/invalid-Map failures remain trusted terminal refusals.",
+    "policyRecords": [
+      "docs/review/reports/I07-ead1400b.md",
+      "docs/tasks/I07-evidence.md",
+      "docs/review/reports/R15-74a2fe08.md",
+      "docs/review/reports/R16-b314885c.md"
+    ],
+    "dedicatedAdrFound": false,
+    "nativeSources": [
+      "Session671–682",
+      "XF29096–161,315–354,547–632",
+      "XF390120–201,493–532",
+      "XFUtility1856–1891",
+      "XF000471–497,579–627"
+    ]
+  },
+  "verification": {
+    "finalDistinctUnits": {
+      "passed": 1956,
+      "failed": 0,
+      "pending": 0,
+      "files": 101,
+      "canonicalO09": {
+        "passed": 382,
+        "files": 18
+      }
+    },
+    "unitReports": [
+      {
+        "scope": "required",
+        "path": ".scratch/rtf/round10-required-units.json",
+        "sha256": "935a7d56e430cbf33e646ac2257362c276c2feae100881dce68336cc191553c3",
+        "passed": 1407,
+        "failed": 0,
+        "files": 37
+      },
+      {
+        "scope": "additional",
+        "path": ".scratch/rtf/round10-extra-units.json",
+        "sha256": "a258fe7141a269d98f6440eb67aa7dac5c8b4e256047b0f205c16a1f8805fbb8",
+        "passed": 531,
+        "failed": 0,
+        "files": 63
+      },
+      {
+        "scope": "initial",
+        "path": ".scratch/rtf/round10-new-tests.json",
+        "sha256": "fadebde80bbef6adb0935161f7b0b8baabaa71b11f271006309803e5193944a1",
+        "passed": 80,
+        "failed": 0,
+        "files": 4
+      }
+    ],
+    "unitScopeNote": "Required37 files include all prior20 plus all17 storage O09 files; model O09 is already in prior20. Additional63 include the complete web suite, runtime log12/error-diagnostics16/timer console+retention. Initial80 overlaps those scopes except resource-limit18; only that18-case resource-limit result file is added to final totals. Subsequent changes are comments/formatting and one assertion-only ScriptLauncher forwarding guard, not production/type-bearing changes.",
+    "unitOptions": "--maxWorkers=2 --no-file-parallelism --reporter=json",
+    "unitFiles": [
+      {
+        "path": "apps/web/src/activity.test.ts",
+        "sha256": "d5de6ca238e8501458c5417913d3f810f82a00bbf40381beb5ae89e036343410",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/AggregateEditor-race.test.tsx",
+        "sha256": "71d812976b5067785ee42c4d669d8426826d92542f93d49dd92dcdfc94bf8742",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/AggregateRowAdditions-runtime.test.tsx",
+        "sha256": "11cfa0d7baca2e1a8425c2dc298b1baa7a9832f785a50db58f4c18a7dfbc5971",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ApplicationStudio-history.test.tsx",
+        "sha256": "7674d097a51a2e60395251f6f39cb0b1f21bd1cbc3e458f256c99f683cd68e14",
+        "status": "passed",
+        "passed": 1,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/AppOwnerRecovery.test.tsx",
+        "sha256": "aa063e2d8083c180b6702ee16a40a947e8f44a011eeff791cfeac5a5ad9c3cc3",
+        "status": "passed",
+        "passed": 14,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/AppRuntimeLifetime.test.tsx",
+        "sha256": "41236f9dccf55b51a2b77acbd090d66e1b00ea39c1749c80b47379b75d407dd1",
+        "status": "passed",
+        "passed": 6,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/AppStartGuard-real.test.tsx",
+        "sha256": "9306b5e9a39114f74f63f2cf67e404ac3e4e165f5cc999c2e13e7fa74a80cdef",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/components-focus.test.tsx",
+        "sha256": "15461b4d0ad726dabe7abb75b3c0393d703ffd088466a7002bd640c3e11424a7",
+        "status": "passed",
+        "passed": 13,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/D13-list-consumers-real.test.tsx",
+        "sha256": "d75caba9579c15eb77945032b569091e8119ee188804f87df71ff1f94a7562e2",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/definition-bookmarks.test.ts",
+        "sha256": "4d927e41e092cf3597828ae5cd075f03a651083ddbcac74319cddb6c37b99ed8",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/definition-scan-syntax.test.ts",
+        "sha256": "e8c3b8842ec348348ab180f6816ae3b7231a0a7f4da8cc813e38b128438db7cf",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/DefinitionPreview.test.tsx",
+        "sha256": "59acfd8102c0f5946255d594e554388f2b75e4803c80bac45d1017f41c26f70f",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/DefinitionScan.test.tsx",
+        "sha256": "a806ce9e1f8e1b67f18f835ebcf48de8d6a0af4531a00de6efbbe87a7fa619c7",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/detail-call.test.ts",
+        "sha256": "523af6635f15e8e7217b357a17f35bed2c723ceac4f1ee6de494f0860ff91288",
+        "status": "passed",
+        "passed": 11,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/editor-bookmark-targets.test.ts",
+        "sha256": "46cf497b3f32c18983c2f7b7c033a8c52622585070a102b5494b6353ec621e16",
+        "status": "passed",
+        "passed": 10,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/editor-launch.test.tsx",
+        "sha256": "eb3920b8fe9550665cf8e8e94732aa5f5f7b75e0462dcbdd73192afa99143e44",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/editor-preferences.test.ts",
+        "sha256": "2c1579582f9919cd7ebb23ede27b6d04881ed54c5346089ea4f21e43629a3b26",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ExecutionMessage.test.tsx",
+        "sha256": "204bf9bd8fd9d48dd5a449620bff3a6e67348e989b02f153ece1af9e6c90ab52",
+        "status": "passed",
+        "passed": 30,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ExecutionReturnContext.test.tsx",
+        "sha256": "8f09e9d50ee82ec7d7b00ce796dbe5f2d873d3b02eb699714e9aad62dca2e2f1",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/FieldChoices.test.tsx",
+        "sha256": "bac5a907e0d92d7dd4ca9aa296810c0b8de404ebfba788f7d22c959b412e4f10",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/FunctionAttributeEditor.test.tsx",
+        "sha256": "290e3d2b4676c06de27e1b4b08aa51224b5f15bda43610308f9ee9dfa6e0da3f",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/FunctionPrompt-pagination.test.tsx",
+        "sha256": "ba2797243a3ea501d4869596cce171697867fb51d35382e4cb073507ff638b26",
+        "status": "passed",
+        "passed": 1,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/FunctionPrompt.test.tsx",
+        "sha256": "8841fa95c5e0c90274c9871c184832f58103dbfef696db02a378de703dc2bbd3",
+        "status": "passed",
+        "passed": 11,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/help-pdf.test.ts",
+        "sha256": "6a723e5e613ba1d8e2b472e7fefa7b56bb07ec204593237ae65650140a3afd85",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/HostChooser.test.tsx",
+        "sha256": "bee88e015793ab4c9bf789894d63e04bf491922fdc8a38bf8267b7a5baade1ee",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/HostFeedback.test.tsx",
+        "sha256": "b43722be4328f47ee2080a6cd8d0b83952915d5d94ea5c97398393c4fa2fc27d",
+        "status": "passed",
+        "passed": 14,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/input-dialog-draft.test.ts",
+        "sha256": "8029e2aad61314dfa725524533fa09273445e01c1f0b65d61c17d15668513c3f",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/legacy-reader-guards.test.tsx",
+        "sha256": "15923726ab3816b0175e43535159788dc53f4ce932f25d8801bedd9e92226b03",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/o09-editor-launch.test.tsx",
+        "sha256": "74c0b4be12bc2c4732887cff2d495adb43781dfd380b5cf79ebd48e68c1ba181",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/o09-runtime-controls.test.tsx",
+        "sha256": "fd8d7468e54a36bb01146f9627494c40ae5622620bfa3dc80d4f36ce014eab36",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/OrdinaryStartGuard-real.test.tsx",
+        "sha256": "a9179125a3689419619512e90a4c4a50b73bfb4e967d3f88a5a4104ee7c957d8",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/PromptListFilter.test.tsx",
+        "sha256": "e429d7b08e64b535d3c3ef7b853ca8a19e9116c13c9272058f9861d02f5d5bb4",
+        "status": "passed",
+        "passed": 10,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RecordBinaryInput.test.tsx",
+        "sha256": "7ecee80626cc7daa2384e0f2645181288824e6f80ad3ec88a4c77a9a28ccc129",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RecordImageInput.test.tsx",
+        "sha256": "06ae6fb12de534d79554969e6e3436e267322f90d374540be6d6475c7b6dcfee",
+        "status": "passed",
+        "passed": 11,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RecordInput.test.tsx",
+        "sha256": "d8e368c130fc56ca3818fc6de4ce105d97ea7c470449cc84ee71a9ab18a8e131",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/runtime-controls.test.tsx",
+        "sha256": "326a36566b5ee90eb6f5f7453de01157eea9c241785b759d462600a9c1274f62",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/runtime-download.test.ts",
+        "sha256": "8662993c7b1e08e409ac531e52980fc75f0bc42a0f1feceda55a1f066b28fa08",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/runtime-fetch.test.ts",
+        "sha256": "5acc5250b38ed0369668fc5facca759b3c640a9c0d3abbcdd54d4ed30f56e471",
+        "status": "passed",
+        "passed": 58,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/runtime-view.test.ts",
+        "sha256": "1ed086a49c924157fe6ef48f1f3d0294afe4b24bb354baf32554167fba1ce7fb",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeAggregateDetached-real.test.tsx",
+        "sha256": "bc8b9edf6338fe45f5a9ddca973e773870282986655e8fb27c85ca3fbe465938",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeAggregateRestore-real.test.tsx",
+        "sha256": "9d26f672e0d5c2d2210e92b8a4f9a83d593633fe3d26300a6dba737b9726a9c0",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeApplicationRunner-real.test.tsx",
+        "sha256": "1c795e0ea309520599dfcb37aac21ca4c7cccdbccff86d93b05eb86cda1a3678",
+        "status": "passed",
+        "passed": 46,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeApplicationRunner.test.tsx",
+        "sha256": "ba1d0e43a911e22e5eccf4dd0917b8f78f377151f73f6cdbbfeab404ccdccf7c",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeBoundFetch-real.test.tsx",
+        "sha256": "3f60c1952085a576050cd5a4c5b93e172faf25b9de50e97d2adcaca463da94c4",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeExecutionProvider.test.tsx",
+        "sha256": "716b3819204aeaebb12b5aa9f88c3601913559a4622416e39dadd9989b9374e7",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeMenuHelp.test.tsx",
+        "sha256": "403a5edba91a3f062c0aa2dc9b4526f84bf8547c44cf5d9c94a15fc0787906ce",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeOutputMenu.test.tsx",
+        "sha256": "a505878c3285541918b8b853a7ff9297059d630c73c61de06be548c2646c3772",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimePrompt-real.test.tsx",
+        "sha256": "ed8b65d3339eb400923c41827954c384fd6368061939d53574ca4fb05d91f107",
+        "status": "passed",
+        "passed": 6,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/RuntimeRetirement-real.test.tsx",
+        "sha256": "4e8e6156739cb40b386d8b0809486c5928a824d1c786a72e38d91e6570f1900f",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ScopedRecordImageInput.test.tsx",
+        "sha256": "587ad17c43282d592863ad74d1e0d4dfccae34a6dc380e58f9a9a570b124f7d4",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ScopedRuntimeMenuHelp.test.tsx",
+        "sha256": "b9953d431a4c9a9252b028455ce05adc5079132000d4460e721ae66d54d31fba",
+        "status": "passed",
+        "passed": 6,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/script-completion.test.ts",
+        "sha256": "62fd84c88dc315ba280181e75c1353fe3f0149f615c758e1a459b874116f2b43",
+        "status": "passed",
+        "passed": 1,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/script-editing.test.ts",
+        "sha256": "1c35939140c8a27135882c2434b8835cf7679bc913abdd2456b1d77fd090d05e",
+        "status": "passed",
+        "passed": 11,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/script-syntax.test.ts",
+        "sha256": "9a84aab8683d8360fbd86bff7c3a87b08efc8c7ec7a894b81e0f86f4aedaf80c",
+        "status": "passed",
+        "passed": 6,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ScriptEditor-selection.test.tsx",
+        "sha256": "60c652a95759ae974fe96b7cb2962ac40cdcf6a8d9150a04d2ac0597d618eb8e",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ScriptLauncher-runtime-scope.test.tsx",
+        "sha256": "3c190180ac796a43f85ff6bfa864887f92fa96c299039a3246ef5d39c1cf9e17",
+        "status": "passed",
+        "passed": 19,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/ScriptSyntaxCheck.test.tsx",
+        "sha256": "14240f07076430cc47fdcd3aaa44bb03111142ab3523be453bf00bd90f53c2bb",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/SqlCompatibilityContext.test.tsx",
+        "sha256": "4df8f64047899f485b367ba72952d9080f3bc9739af7a44f9ee3edbdc757f242",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "apps/web/src/TimerConsole.test.tsx",
+        "sha256": "4c10c3616871e8655c73484d1d77a06074a6dc0e67c39a0c3fcbc60201454b48",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/model/src/header-detail-report.test.ts",
+        "sha256": "06c8881bd939b9ed34455b6fe79dd885db138f3179051f068671cee609e419f8",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/model/src/o09-comparison.test.ts",
+        "sha256": "042c093404e9c72867fab5d96ea104e1b6964f8f403469e60bedf0afcf1d2673",
+        "status": "passed",
+        "passed": 57,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/model/src/report-definition.test.ts",
+        "sha256": "5229ae0d59725383721fd4c49f9fd27a70b6caefadb2bec7686a4513189e84a2",
+        "status": "passed",
+        "passed": 18,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-call-report-lifetime.test.ts",
+        "sha256": "b2e99250718e6cbb18a8e3ea1b9df7bd5e7ac34087a14f59a8b3d6bf10a6a732",
+        "status": "passed",
+        "passed": 72,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-error-diagnostics.test.ts",
+        "sha256": "c098b6781557a42344ad7255716e55b6d5fb25dc9771309be26507b8fbe7680b",
+        "status": "passed",
+        "passed": 16,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "sha256": "20f038fb41e62b1f4d5c929dd11aa0bf544044bd9a5bd990fb7045b6244e6617",
+        "status": "passed",
+        "passed": 42,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report-field-values-review.test.ts",
+        "sha256": "653fe63518b70d0f1fd449ee4fb1565e83f7cc3899d5f05b75897ca6379ae8ef",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report.test.ts",
+        "sha256": "3b4a5725e6c231ecb451e7231ba77e6b7ef61da811819faa9916fa2bcb3ed052",
+        "status": "passed",
+        "passed": 24,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-log-diagnostics.test.ts",
+        "sha256": "92e71211065441a82c9c5eb16530d7a9bee7dc385707710a0ed4ef487b6754b1",
+        "status": "passed",
+        "passed": 12,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-malformed-report.test.ts",
+        "sha256": "2e5588caf5973684d88a4385661d997f16e7c6f5ec0295818af0311af50b4d1f",
+        "status": "passed",
+        "passed": 16,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-native-owner-terminal.test.ts",
+        "sha256": "2abe7607b6d80e879f92cc3391b8b671e7cbb03afdf142dff6f1c29badbcb010",
+        "status": "passed",
+        "passed": 24,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-core-outcomes.test.ts",
+        "sha256": "756d298ade8cef698409a7549342b15ef6fb303105f54516373548466a35467b",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-definitions.test.ts",
+        "sha256": "29d596e1e34de1f3d2a304abe8957f15ad522afc956eadc7d44a1593a5084db0",
+        "status": "passed",
+        "passed": 19,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-editor-outcomes.test.ts",
+        "sha256": "3f10188a180bff36c6294866855d04c7497e85d9ed8ea92e686f7bcd3cd6ccff",
+        "status": "passed",
+        "passed": 12,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-group-keys.test.ts",
+        "sha256": "254a73627f6973f8324be5cc4967dba7e2341f88e46a1817694b7ded9133cfaf",
+        "status": "passed",
+        "passed": 10,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-list-outcomes.test.ts",
+        "sha256": "7854bfe2cbef482bcea8840a3f9f6a4fa1a37c70c61004cecc7bc76ff33f5f38",
+        "status": "passed",
+        "passed": 14,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-modeler-outcomes.test.ts",
+        "sha256": "46acf3b77128ed1ade8ba2148b4da2f0ebd8190f3d1f0a188f22924927f34690",
+        "status": "passed",
+        "passed": 18,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-batch.test.ts",
+        "sha256": "33649d53642672baef264c503da5e0e9d5c947f91fc48373c07c1b5cc871741b",
+        "status": "passed",
+        "passed": 21,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-core.test.ts",
+        "sha256": "e5dc039a9679f68c3c2f6573a83e6c2d68c0ced85c4ce2cd1647f23532f01b01",
+        "status": "passed",
+        "passed": 22,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-fonts.test.ts",
+        "sha256": "941eba44a37add777a6c0cb555b03ac34a2d639d36a719898fefd35b5f971cab",
+        "status": "passed",
+        "passed": 12,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-numbering.test.ts",
+        "sha256": "05778d8cd477e4a127baf6e020296fe863569d556edfa7a64c6e884d8111232d",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-outputs.test.ts",
+        "sha256": "9c200e89defa4d2c3fa5fad3627e2ad64f0ec17e3aceeb8fda333035e5326b7a",
+        "status": "passed",
+        "passed": 28,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-owners.test.ts",
+        "sha256": "ab22532823644923fd7cd8c6730c86ac9e207e554d4adabc30e8f027ea83727c",
+        "status": "passed",
+        "passed": 98,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-record.test.ts",
+        "sha256": "8e2c7edc696e1020a83b299899c7a9671bbfed68fe39b226a40067d618d4cb61",
+        "status": "passed",
+        "passed": 11,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-output-outcomes.test.ts",
+        "sha256": "05ec5a55eef4534d307c231cfb1e7b69dd33ce4a2600192104408ba2263ce579",
+        "status": "passed",
+        "passed": 12,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-producer.test.ts",
+        "sha256": "881e79d17db80755bda4f1b05ac1f98d595c73c589c670c91918d8d0198241ad",
+        "status": "passed",
+        "passed": 14,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-sql-publication.test.ts",
+        "sha256": "fcbc0396eee6c8c491065a7a03a3884e88b4e65c843df673b6620ad42cfd8004",
+        "status": "passed",
+        "passed": 16,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-o09-workspace-outcomes.test.ts",
+        "sha256": "8bc76492afa22df8f1253d9c423d23d8ad742fe704ee3e3894323c0322a3c21e",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-record-successor.test.ts",
+        "sha256": "1fae72a06566cc6a65acbdcde5bde30f8b43f24a20f72a75c175bfb1416354af",
+        "status": "passed",
+        "passed": 43,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+        "sha256": "d21abdec8e3c5a2a00b863754af96abca1de97b14f2241e729e87dacf9535419",
+        "status": "passed",
+        "passed": 293,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-error-return.test.ts",
+        "sha256": "f3752bc9b2a891e1452345b36fc53f8b5836ccd4566834c7fb19c79ba2c31a36",
+        "status": "passed",
+        "passed": 116,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-field-values.test.ts",
+        "sha256": "ed77272de551997f490d707ee14ffc37b0bbc28780d04a4f1864d4f7ebb58295",
+        "status": "passed",
+        "passed": 12,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-graphics.test.ts",
+        "sha256": "c69533f67c4f5f998b69c093428d3a8ef1f74418f3212f334b5769fafea018f2",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-image-recovery.test.ts",
+        "sha256": "7268c6a8cb5831d8dc2a0208f385974cbc7a654c1f087ec58a207d313c6d0027",
+        "status": "passed",
+        "passed": 82,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-pdf.test.ts",
+        "sha256": "352e87ee036ce44ab43be4f310f25a9590031a771a8614939b5afdafda024100",
+        "status": "passed",
+        "passed": 27,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-policy-refusal.test.ts",
+        "sha256": "29ecda21a54615a8549c01bfa4de2f285f97dfbbfe47fab95e8ca650790e0a00",
+        "status": "passed",
+        "passed": 24,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-prompt.test.ts",
+        "sha256": "8daf9831d67128395e706cc4f28b98fe5b047cf8c97f7fd10a7ecc9be6cda586",
+        "status": "passed",
+        "passed": 119,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-report-resource-limits.test.ts",
+        "sha256": "e6000869311cc3d5eefab3224f6f91fbb96d140cef00c8841ee1d4cd45b195ab",
+        "status": "passed",
+        "passed": 18,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-terminal-host-origin.test.ts",
+        "sha256": "488b775e6f9d0ebd80e168e80d7eed9771633ac0ff5fd19b3beb5db7a5e4c363",
+        "status": "passed",
+        "passed": 42,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-timer-console.test.ts",
+        "sha256": "9e8d3bb2a67f1ab5004dad31cd3dbc63d33465e49558d5b949fb52e2a3ea0e8c",
+        "status": "passed",
+        "passed": 24,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/application-timer-retention.test.ts",
+        "sha256": "9484a37e40ed4627bbe45855acf1119785279572d0d769bc054c2b98249c8887",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "pending": 0
+      },
+      {
+        "path": "packages/storage/src/project-assets-report.test.ts",
+        "sha256": "298521b4f4375cc9336fa701b10e1e769a520b6838b87c8a19828045363e435c",
+        "status": "passed",
+        "passed": 51,
+        "failed": 0,
+        "pending": 0
+      }
+    ],
+    "newCases": [
+      {
+        "path": "packages/storage/src/application-report-policy-refusal.test.ts",
+        "cases": [
+          {
+            "name": "render-policy XF290/instance/font: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF290/instance/encoding: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF290/instance/coordinates: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF290/instance/barcode: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF290/session/font: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF290/session/encoding: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF290/session/coordinates: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF290/session/barcode: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/instance/font: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/instance/encoding: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/instance/coordinates: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/instance/barcode: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/session/font: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/session/encoding: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/session/coordinates: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-modern/session/barcode: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/instance/font: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/instance/encoding: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/instance/coordinates: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/instance/barcode: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/session/font: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/session/encoding: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/session/coordinates: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          },
+          {
+            "name": "render-policy XF390-legacy/session/barcode: returns99 with an alert, caller continues and committed prefix survives",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-log-diagnostics.test.ts",
+        "cases": [
+          {
+            "name": "RV09 instance/replace-error: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 instance/replace-status: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 instance/overflow: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 instance/overflow-retain: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 session/replace-error: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 session/replace-status: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 session/overflow: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 session/overflow-retain: runtime log mutations never relabel ordinary status or erase exception history",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 retained-console instance/replace: status cannot relabel a caught exception after console disposal",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 retained-console instance/overflow: status cannot relabel a caught exception after console disposal",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 retained-console session/replace: status cannot relabel a caught exception after console disposal",
+            "status": "passed"
+          },
+          {
+            "name": "RV09 retained-console session/overflow: status cannot relabel a caught exception after console disposal",
+            "status": "passed"
+          }
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-report-resource-limits.test.ts",
+        "cases": [
+          {
+            "name": "RV10 XF290/instance/text: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF290/instance/pages: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF290/instance/bytes: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF290/session/text: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF290/session/pages: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF290/session/bytes: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-modern/instance/text: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-modern/instance/pages: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-modern/instance/bytes: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-modern/session/text: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-modern/session/pages: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-modern/session/bytes: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-legacy/instance/text: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-legacy/instance/pages: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-legacy/instance/bytes: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-legacy/session/text: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-legacy/session/pages: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          },
+          {
+            "name": "RV10 XF390-legacy/session/bytes: real PDF limit survives guest catch and keeps only the earlier checkpoint",
+            "status": "passed"
+          }
+        ]
+      }
+    ],
+    "browsers": {
+      "path": ".scratch/rtf/round10-browsers.json",
+      "sha256": "81431e35252aaa29c6ef662a84570179fa7b34f8ead8eee66a6f69645a42e886",
+      "stats": {
+        "startTime": "2026-11-12T22:56:27.157Z",
+        "duration": 1175501.846,
+        "expected": 666,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "errors": [],
+      "wrapper": {
+        "exitStatus": null,
+        "exitMarkerPresent": false,
+        "diagnostic": "Windows PowerShell ErrorActionPreference=Stop promoted the benign WebServer NO_COLOR/FORCE_COLOR stderr warning into NativeCommandError. Parent wrapper exited before writing its marker; Playwright continued and wrote a complete666-case JSON at08:16. Every final status is passed, expectedStatus passed, one result/retry0; no test or report errors. No rerun. Polling only the absent marker initially misidentified the invocation as still active.",
+        "stderrPath": ".scratch/rtf/round10-browser-launch.err",
+        "stderrSha256": "3f5416256bdc7ccb30015a926138b2c6436bd8ff6a4047e6caf2b9195b0a3ec6",
+        "futureLauncher": "Use a Node child-process launcher or locally Continue native stderr handling; do not classify stderr warnings as CLI failure or infer liveness solely from a missing exit marker."
+      },
+      "files": [
+        {
+          "path": "tests/e2e/aggregate-numbering-delete.spec.ts",
+          "sha256": "2bf33ad0e58e35b20b9d0332946db72c22f0ee8621bea2c01fbc985d51504e85",
+          "total": 6,
+          "passed": 6,
+          "attempts": 6,
+          "caseTitles": [
+            "aggregate-numbering-delete.spec.ts > RV05 browser composite/integer orders: candidate cancellation retains empty DELETE context",
+            "aggregate-numbering-delete.spec.ts > RV05 browser composite/integer orders: candidate cancellation retains grid DELETE context",
+            "aggregate-numbering-delete.spec.ts > RV05 browser date/char routes: candidate cancellation retains empty DELETE context",
+            "aggregate-numbering-delete.spec.ts > RV05 browser date/char routes: candidate cancellation retains grid DELETE context",
+            "aggregate-numbering-delete.spec.ts > R22 Web composite-key invoices: author/save/reload numbering, CHECK, save and header confirmation/cancel/delete",
+            "aggregate-numbering-delete.spec.ts > R22 native date-key schedule: author/save/reload numbering, CHECK, save and header confirmation/cancel/delete"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/argument-contracts.spec.ts",
+          "sha256": "63c08b4125e584f52ebcdfcd4f6a4a743c7ccf667c6bf22726f7f7862a4c942a",
+          "total": 277,
+          "passed": 277,
+          "attempts": 277,
+          "caseTitles": [
+            "argument-contracts.spec.ts > XF290 header Maps instance/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 header Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF290 nested failed report instance returns a live99 Map and continues after browser reload/replay",
+            "argument-contracts.spec.ts > XF290 nested failed report session returns a live99 Map and continues after browser reload/replay",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern header Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/removeFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/nullFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/zeroFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/emptyFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/removeFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/nullFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/zeroFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/emptyFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern detail Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-modern nested failed report instance returns a live99 Map and continues after browser reload/replay",
+            "argument-contracts.spec.ts > XF390-modern nested failed report session returns a live99 Map and continues after browser reload/replay",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy header Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/removeFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/nullFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/zeroFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/emptyFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps instance/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/zero preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/replace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/string99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/long99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/cancel preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/lateKeys preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/lateReplace preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/removeFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/nullFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/zeroFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/emptyFileName preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/missing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/null preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/invalidMap99 preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/lateMissing preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/lateNull preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/lateMap preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/error preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy detail Maps session/outputError preserve nested continuation, reload/replay and output/transaction contracts",
+            "argument-contracts.spec.ts > XF390-legacy nested failed report instance returns a live99 Map and continues after browser reload/replay",
+            "argument-contracts.spec.ts > XF390-legacy nested failed report session returns a live99 Map and continues after browser reload/replay",
+            "argument-contracts.spec.ts > RV01 recovered nested call instance/instance/none preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call instance/instance/parent preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call instance/instance/leaf preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call instance/session/none preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call instance/session/parent preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call instance/session/leaf preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call session/instance/none preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call session/instance/parent preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call session/instance/leaf preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call session/session/none preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call session/session/parent preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 recovered nested call session/session/leaf preserves reload/replay, checkpoints and continuation PDF",
+            "argument-contracts.spec.ts > RV01 nested call instance/priorFailure distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > RV01 nested call instance/priorTerminal distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > RV01 nested call instance/parentError distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > RV01 nested call instance/invalidMap distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > RV01 nested call session/priorFailure distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > RV01 nested call session/priorTerminal distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > RV01 nested call session/parentError distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > RV01 nested call session/invalidMap distinguishes returned99 from terminal failure and retains checkpoints",
+            "argument-contracts.spec.ts > header DELETE instance/zero retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/string99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/float99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/missing retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/null retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/object retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/invalidMap99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/lateMissing retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/lateNull retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/lateKeys retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/late99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/lateFloat99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotFloat99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotCodeAccessor retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotReplacementFloat99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshot99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/lateLong99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotLong99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotNull retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotInvalidMap99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotEpoch retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE instance/snapshotValueOnly retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/zero retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/string99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/float99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/missing retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/null retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/object retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/invalidMap99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/lateMissing retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/lateNull retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/lateKeys retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/late99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/lateFloat99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotFloat99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotCodeAccessor retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotReplacementFloat99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshot99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/lateLong99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotLong99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotNull retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotInvalidMap99 retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotEpoch retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > header DELETE session/snapshotValueOnly retains live Maps through BD/child/AD browser reloads and replay",
+            "argument-contracts.spec.ts > RV-11 record instance/fresh returns the same mutable Map and preserves Session non-adoption",
+            "argument-contracts.spec.ts > RV-11 record instance/existing returns the same mutable Map and preserves Session non-adoption",
+            "argument-contracts.spec.ts > RV-11 record instance/parameters returns the same mutable Map and preserves Session non-adoption",
+            "argument-contracts.spec.ts > RV-11 record session/fresh returns the same mutable Map and preserves Session non-adoption",
+            "argument-contracts.spec.ts > RV-11 record session/existing returns the same mutable Map and preserves Session non-adoption",
+            "argument-contracts.spec.ts > RV-11 record session/parameters returns the same mutable Map and preserves Session non-adoption",
+            "argument-contracts.spec.ts > RV-12 instance/root/add-remove preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 instance/root/values preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 instance/nested/add-remove preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 instance/nested/values preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 instance/returned/add-remove preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 instance/returned/values preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 session/root/add-remove preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 session/root/values preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 session/nested/add-remove preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 session/nested/values preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 session/returned/add-remove preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > RV-12 session/returned/values preserves Map epochs and value-only iterators through nested waits, reloads and replay",
+            "argument-contracts.spec.ts > live Map state survives header ADD, reload and reply replay without changing parent data",
+            "argument-contracts.spec.ts > XF100 consumes a nonempty-list message from both maps; XF200 retains its return copy",
+            "argument-contracts.spec.ts > XF200 CALL copies arguments, preserves explicit empty message, rereads child writes and rolls them back on close",
+            "argument-contracts.spec.ts > RV-01 XF100 malformed close rolls back parent/read writes after reload and reply replay",
+            "argument-contracts.spec.ts > RV-01 XF300 malformed close rolls back parent/read writes after reload and reply replay",
+            "argument-contracts.spec.ts > XF110 retained nested Map return survives reload/close/replay with numeric zero and parent state",
+            "argument-contracts.spec.ts > XF310 retained nested Map return survives reload/close/replay with numeric zero and parent state",
+            "argument-contracts.spec.ts > retained XF310 CALL_TO_ADD 00 maps only declared arguments/returns and keeps parent after reload/replay",
+            "argument-contracts.spec.ts > retained XF310 CALL_TO_ADD 10 maps only declared arguments/returns and keeps parent after reload/replay",
+            "argument-contracts.spec.ts > RV-04/05 SubList zero cancellation after reload preserves code and conditional parent checkpoint",
+            "argument-contracts.spec.ts > RV-04/05 SubList 99 cancellation after reload preserves code and conditional parent checkpoint",
+            "argument-contracts.spec.ts > RV-04/05 SubList missing cancellation after reload preserves code and conditional parent checkpoint",
+            "argument-contracts.spec.ts > RV-04/05 SubList null cancellation after reload preserves code and conditional parent checkpoint",
+            "argument-contracts.spec.ts > RV-07 main API-time Map mutation and keep final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-07 main API-time Map mutation and child-zero final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-07 main API-time Map mutation and child-99 final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-07 aggregateRead API-time Map mutation and keep final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-07 aggregateRead API-time Map mutation and child-zero final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-07 aggregateRead API-time Map mutation and child-99 final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-07 aggregateWrite API-time Map mutation and keep final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-07 aggregateWrite API-time Map mutation and child-zero final code survive reload/replay",
+            "argument-contracts.spec.ts > RV-06 XF200 diagnostic stays separate from absent return message across rule wait/reload/replay",
+            "argument-contracts.spec.ts > RV-06 XF200 diagnostic stays separate from text return message across rule wait/reload/replay"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/batch-update.spec.ts",
+          "sha256": "16c084dccc804970452396cf7ced30ea7384a5b402f9d6271e9ff2b0741e974b",
+          "total": 10,
+          "passed": 10,
+          "attempts": 10,
+          "caseTitles": [
+            "batch-update.spec.ts > BatchUpdateBrowser: all-row errors, CHECK/retry/restore, UPDATE and exact selected set",
+            "batch-update.spec.ts > DifferentUpdateBrowser: all-row errors, CHECK/retry/restore, UPDATE and exact selected set",
+            "batch-update.spec.ts > R10-RV03: ordinary main heading click closes normally",
+            "batch-update.spec.ts > R10-RV03: ordinary main heading Escape returns MENU",
+            "batch-update.spec.ts > R10-RV03: ordinary edit heading click closes normally",
+            "batch-update.spec.ts > R10-RV03: ordinary edit heading Escape returns MENU",
+            "batch-update.spec.ts > R10-RV03: child main heading click closes normally",
+            "batch-update.spec.ts > R10-RV03: child main heading Escape returns MENU",
+            "batch-update.spec.ts > R10-RV03: child edit heading click closes normally",
+            "batch-update.spec.ts > R10-RV03: child edit heading Escape returns MENU"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/call-lifetime.spec.ts",
+          "sha256": "40f46449a0c6751d669650e3dcbd943fddf57c970181f3f3ce6925734f0a48c8",
+          "total": 48,
+          "passed": 48,
+          "attempts": 48,
+          "caseTitles": [
+            "call-lifetime.spec.ts > R29 ordinary XF290 save: reload at input, nested child and continuation retains the VM and real shared checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF290 cancel: reload at input, nested child and continuation retains the VM and real shared checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF290 99: reload at input, nested child and continuation retains the VM and real shared checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF290 committed-error: reload at input, nested child and continuation retains the VM and real shared checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary report normal99 after a saved nested child returns normally with its rendered PDF, without another commit",
+            "call-lifetime.spec.ts > R29 ordinary XF000 caller cancellation after recovered report close preserves child/report checkpoints but discards its uncommitted tail",
+            "call-lifetime.spec.ts > R29 ordinary record button → report cancel: recovery returns to accepted parent draft without reread",
+            "call-lifetime.spec.ts > R29 ordinary record button → report committed-error: recovery returns to accepted parent draft without reread",
+            "call-lifetime.spec.ts > R29 ordinary XF390-modern/save: reload preserves header and independent block scopes through nested waits and real checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF390-modern/cancel: reload preserves header and independent block scopes through nested waits and real checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF390-modern/committed-error: reload preserves header and independent block scopes through nested waits and real checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF200 → XF390-modern: retained parent draft restores before download and a new launch never reuses the consumed report",
+            "call-lifetime.spec.ts > R29 ordinary XF390-legacy/save: reload preserves header and independent block scopes through nested waits and real checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF390-legacy/cancel: reload preserves header and independent block scopes through nested waits and real checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF390-legacy/committed-error: reload preserves header and independent block scopes through nested waits and real checkpoints",
+            "call-lifetime.spec.ts > R29 ordinary XF200 → XF390-legacy: retained parent draft restores before download and a new launch never reuses the consumed report",
+            "call-lifetime.spec.ts > ordinary record button CALL suspends input and grandchild, reloads, and retains draft, mode and VM without replay",
+            "call-lifetime.spec.ts > ordinary child save and explicit commit survive parent cancel; 99 and exceptions discard only uncommitted work",
+            "call-lifetime.spec.ts > RV-01: ordinary XF200 MENU/00 preserves CALL code and finishes any routed reread first",
+            "call-lifetime.spec.ts > RV-01: ordinary XF200 MENU/20 preserves CALL code and finishes any routed reread first",
+            "call-lifetime.spec.ts > RV-01: ordinary XF200 MENU/30 preserves CALL code and finishes any routed reread first",
+            "call-lifetime.spec.ts > ordinary XF100 read rules use the same retained stack, with input/child recovery and page recovery",
+            "call-lifetime.spec.ts > ordinary XF110 read retains its owner through input, saved grandchild and reload without replay",
+            "call-lifetime.spec.ts > ordinary XF310 read retains its owner through input, saved grandchild and reload without replay",
+            "call-lifetime.spec.ts > ordinary XF310 CALL_TO_ADD MENU/00 closes after any mapped BC wait and preserves child commits",
+            "call-lifetime.spec.ts > ordinary XF310 CALL_TO_ADD MENU/99 closes after any mapped BC wait and preserves child commits",
+            "call-lifetime.spec.ts > ordinary XF310 CALL_TO_ADD MENU/missing closes after any mapped BC wait and preserves child commits",
+            "call-lifetime.spec.ts > ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and explicit child commit survives parent stop",
+            "call-lifetime.spec.ts > ordinary XF310 recovery before key selection completes uses the live run and restarts only after SAVE with its resolved key",
+            "call-lifetime.spec.ts > RV-02: restored XF310 key-cancel then header reselection starts a fresh run, not the old recovery snapshot",
+            "call-lifetime.spec.ts > RV-02: restored XF310 parent-cancel then header reselection starts a fresh run, not the old recovery snapshot",
+            "call-lifetime.spec.ts > RV-02: restored XF310 stop then header reselection starts a fresh run, not the old recovery snapshot",
+            "call-lifetime.spec.ts > RV-02: restored XF310 header-reselect then header reselection starts a fresh run, not the old recovery snapshot",
+            "call-lifetime.spec.ts > RV-02 adjacent: leaving a restored edit for another function consumes its snapshot before the first return",
+            "call-lifetime.spec.ts > RV-02 adjacent: leaving a restored batch for another function consumes its snapshot before the first return",
+            "call-lifetime.spec.ts > RV-03: ordinary CALL_TO_ADD BC parent cancel after reload closes the retained owner and preserves the saved grandchild",
+            "call-lifetime.spec.ts > R22 ordinary number-BC: reload at rule/child/return retains VM and cancels only uncommitted effects",
+            "call-lifetime.spec.ts > R22 ordinary detail-BD: reload at rule/child/return retains VM and cancels only uncommitted effects",
+            "call-lifetime.spec.ts > R22 ordinary detail-AD: reload at rule/child/return retains VM and cancels only uncommitted effects",
+            "call-lifetime.spec.ts > R22 ordinary header-BD: reload at rule/child/return retains VM and cancels only uncommitted effects",
+            "call-lifetime.spec.ts > R22 ordinary header-AD: reload at rule/child/return retains VM and cancels only uncommitted effects",
+            "call-lifetime.spec.ts > R22 pre-BC native number and accepted draft survive cancelled child and repeated reload without another BC",
+            "call-lifetime.spec.ts > R22 header AD native child99 after explicit commit survives reload and parent cancellation without replay",
+            "call-lifetime.spec.ts > RV-05 ordinary header AD 99: reload resumes once, returns99 rather than false deletion30, and preserves the shared checkpoint",
+            "call-lifetime.spec.ts > RV-05 ordinary header AD rollback: reload resumes once, returns99 rather than false deletion30, and preserves the shared checkpoint",
+            "call-lifetime.spec.ts > RV-04: ordinary XF310 row-input cancellation after browser reload closes the owner, preserving the saved child",
+            "call-lifetime.spec.ts > RV-04: ordinary XF310 row-call cancellation after browser reload closes the owner, preserving the saved child",
+            "call-lifetime.spec.ts > RV-04: ordinary XF310 reload cancellation after browser reload closes the owner, preserving the saved child"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/check-list.spec.ts",
+          "sha256": "e7a16823b4d829a7f63b05525b828056a6a0ca1c26dafd2b11b51a2e16540a03",
+          "total": 58,
+          "passed": 58,
+          "attempts": 58,
+          "caseTitles": [
+            "check-list.spec.ts > checklist restores initial choices after reload, keeps filtered choices and saves once",
+            "check-list.spec.ts > checklist resumes the retained XF100 field owner after reload",
+            "check-list.spec.ts > checklist resumes the retained XF200 field owner after reload",
+            "check-list.spec.ts > XF300 header and detail checklist callers resume in the same browser frame",
+            "check-list.spec.ts > large checklist, duplicate mapping, width, sort and repeated cancellation (ManyChecks)",
+            "check-list.spec.ts > large checklist, duplicate mapping, width, sort and repeated cancellation (AlternateChecks)",
+            "check-list.spec.ts > XF310 DELETE checklist compound save: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist compound decline: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist compound exception: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist compound checkpoint: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist compound rollback: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist date save: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist date decline: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist date exception: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist date checkpoint: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF310 DELETE checklist date rollback: BD/AD choices survive reload and shared transactions",
+            "check-list.spec.ts > XF110 common owner checklist before/after atomic writes restores choices, CHECK draft and saves once",
+            "check-list.spec.ts > XF310 common owner checklist before/after atomic writes restores choices, CHECK draft and saves once",
+            "check-list.spec.ts > XF390 checklist Web single ordinary direct finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single ordinary common finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single ordinary common decline L:BR(unit): header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single ordinary common failure N:AR(): header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single ordinary common cancel L:child: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single checkpoint common failure L:AR(): header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single rollback common finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single check common finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single ordinary common failure caller: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single ordinary direct native H:BR: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist Web single ordinary direct native L:BR: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary direct finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary common finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary common decline L:BR(unit): header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary common failure N:AR(): header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary common cancel L:child: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound checkpoint common failure L:AR(): header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound rollback common finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound check common finish : header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary common failure caller: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary direct native H:BR: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF390 checklist imported compound ordinary direct native L:BR: header/detail/reference/output choices restore without replay across shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single ordinary direct finish: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single ordinary common finish: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single ordinary common decline at BR(party): BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single ordinary common decline at child: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single ordinary common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single ordinary common cancel at child: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single checkpoint common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single rollback common finish: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist Web single check common finish: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound ordinary direct finish: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound ordinary common finish: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound ordinary common decline at BR(party): BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound ordinary common decline at child: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound ordinary common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound ordinary common cancel at child: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound checkpoint common failure at AR(): BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound rollback common finish: BR/AR/child selections survive reload and shared checkpoints",
+            "check-list.spec.ts > XF290 checklist imported compound check common finish: BR/AR/child selections survive reload and shared checkpoints"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/detail-row-add.spec.ts",
+          "sha256": "72bd90909a95420935c8f7a69825898126508d5c872a4468ffece8651471f499",
+          "total": 20,
+          "passed": 20,
+          "attempts": 20,
+          "caseTitles": [
+            "detail-row-add.spec.ts > candidate selection purchase composite numeric supports cancellation, multiple rows and atomic final save",
+            "detail-row-add.spec.ts > candidate selection delivery DATE/CHAR supports cancellation, multiple rows and atomic final save",
+            "detail-row-add.spec.ts > owner aggregate navigation still guards an external button bearing the runtime recovery attribute",
+            "detail-row-add.spec.ts > external-add waits use the parent common execution, restore edits and reject forged/replayed steps",
+            "detail-row-add.spec.ts > RV-R21-03 multi-row BC updates the visible header, readonly constraint and next external PUT",
+            "detail-row-add.spec.ts > RV-R21-02 accepted row versions survive child-wait reload and preserve the first new edit",
+            "detail-row-add.spec.ts > RV-R21-06 deleted row ignores a delayed common reply and preserves final saved input",
+            "detail-row-add.spec.ts > RV-R21-06 deleted row error ignores a delayed common reply and preserves final saved input",
+            "detail-row-add.spec.ts > RV-R21-06 newer header preview ignores a delayed common reply and preserves final saved input",
+            "detail-row-add.spec.ts > INT-RV01 delayed BC constraints/diagnostics are discarded with newer row input through final SAVE",
+            "detail-row-add.spec.ts > INT-RV01 delayed BC constraints/diagnostics are discarded with row deletion through final SAVE",
+            "detail-row-add.spec.ts > INT-RV01 round 2 initial automatic preview discard preserves row identity/offer for direct SAVE",
+            "detail-row-add.spec.ts > INT-RV01 round 2 initial automatic preview discard preserves row identity/offer for CHECK then SAVE",
+            "detail-row-add.spec.ts > INT-RV01 round 2 stale preview discard restores valid one-time BC variant/field coherence when only quantity changes",
+            "detail-row-add.spec.ts > INT-RV01 round 2 stale preview discard restores invalid one-time BC variant/field coherence when only quantity changes",
+            "detail-row-add.spec.ts > INT-RV01 round 3 global var: quantity-only stale intent cannot consume an invalid one-time calculation",
+            "detail-row-add.spec.ts > INT-RV01 round 3 closure: quantity-only stale intent cannot consume an invalid one-time calculation",
+            "detail-row-add.spec.ts > INT-RV01 round 3 lexical graph: quantity-only stale intent cannot consume an invalid one-time calculation",
+            "detail-row-add.spec.ts > INT-RV01 accepted BC holds edits through a delayed executed reply and retains complete lexical state with its calculation",
+            "detail-row-add.spec.ts > external child failure and malformed mapped replies show useful errors without replacing edits"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/field-values.spec.ts",
+          "sha256": "21c9c2afbedc666440254ec757537ac6fa932cfc8a0df52833fbb9a8c569d4f8",
+          "total": 6,
+          "passed": 6,
+          "attempts": 6,
+          "caseTitles": [
+            "field-values.spec.ts > RV-S03-B2 sorted buffer null: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites",
+            "field-values.spec.ts > RV-S03-B2 sorted buffer values: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites",
+            "field-values.spec.ts > XF390 typed NULL/current-old fields and independent sorted blocks survive header, detail and child browser restoration into real PDF",
+            "field-values.spec.ts > same-raw XF110 NULL draft survives browser restoration and PREV/NEXT before CHECK",
+            "field-values.spec.ts > XF110 typed old values and field identity survive PREV/NEXT, rule input wait, browser restore and retry",
+            "field-values.spec.ts > typed values and old snapshots survive a failed save, reload, checkOnly and successful save"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/header-detail-report-events.spec.ts",
+          "sha256": "d51e799caa1eda090f28e8d90b89f71f2c173d37edbd8179313daa8f0ea088e0",
+          "total": 4,
+          "passed": 4,
+          "attempts": 4,
+          "caseTitles": [
+            "header-detail-report-events.spec.ts > S02 XF390 browser found: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback",
+            "header-detail-report-events.spec.ts > S02 XF390 browser missing: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback",
+            "header-detail-report-events.spec.ts > S02 XF390 browser nullable: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback",
+            "header-detail-report-events.spec.ts > S02 XF390 browser late-failure: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/header-detail-report.spec.ts",
+          "sha256": "98d1066a769bba991c4e507db38f3a0a56c752e8da47b2eb1766cd18bc676f13",
+          "total": 4,
+          "passed": 4,
+          "attempts": 4,
+          "caseTitles": [
+            "header-detail-report.spec.ts > I04 XF390 downloads a PDF with snapshot header/detail and a main reference",
+            "header-detail-report.spec.ts > XF390 Web Dispatch: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download",
+            "header-detail-report.spec.ts > XF390 imported compound Inspection: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download",
+            "header-detail-report.spec.ts > XF390 legacy imported single-detail: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/header-tabs.spec.ts",
+          "sha256": "c157abd8e54ee20852bcfbf36b69a1daad1658651defb9d1a485c85da3414018",
+          "total": 5,
+          "passed": 5,
+          "attempts": 5,
+          "caseTitles": [
+            "header-tabs.spec.ts > the common frame reaches the 20th tab, keeps rows and query state, and survives a child and reload",
+            "header-tabs.spec.ts > RV01 empty partial tab on non-first entry survives re-entry before/after continue and read-all",
+            "header-tabs.spec.ts > RV01 empty partial tab with disabled first tab survives re-entry before/after continue and read-all",
+            "header-tabs.spec.ts > a deferred tab waits for the search press while HEADER-20 re-lists readable tabs and clears deferred ones",
+            "header-tabs.spec.ts > an active tab disabled by a re-read keeps the frame usable"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/input-dialog.spec.ts",
+          "sha256": "3eac4f72c1fb9015d381d25fde1101ded4fbc0020c508e5fd7097576a320b5d5",
+          "total": 45,
+          "passed": 45,
+          "attempts": 45,
+          "caseTitles": [
+            "input-dialog.spec.ts > RV-S03-09: Decimal 6/7/8/9 caller fallback and setter zero survive InputDialog reload",
+            "input-dialog.spec.ts > typed fields, areas, responsive dimensions, errors, repeat request and cancellation (TypedBrowser)",
+            "input-dialog.spec.ts > typed fields, areas, responsive dimensions, errors, repeat request and cancellation (Other_Definitions_39)",
+            "input-dialog.spec.ts > keyboard Enter accepts a request, while Escape can close an unfinished numeric draft",
+            "input-dialog.spec.ts > nested prompt cancellation/restoration uses retained parent fields and trusted typed GET under changed IDs",
+            "input-dialog.spec.ts > XF000: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore",
+            "input-dialog.spec.ts > XF110: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore",
+            "input-dialog.spec.ts > XF310: atomic InputDialog prompts before/after mutation, CHECK, nested cancellation and browser restore",
+            "input-dialog.spec.ts > XF310 DELETE compound keys: BD/AD typed nested InputDialog, cancellation/error correction, reload and coherent persistence",
+            "input-dialog.spec.ts > XF310 DELETE date keys: BD/AD typed nested InputDialog, cancellation/error correction, reload and coherent persistence",
+            "input-dialog.spec.ts > XF310 DELETE BD InputDialog prompt commit shares the real checkpoint across reload and later cancellation",
+            "input-dialog.spec.ts > XF310 DELETE BD InputDialog prompt rollback shares the real checkpoint across reload and later cancellation",
+            "input-dialog.spec.ts > XF310 DELETE BD InputDialog prompt normal99 shares the real checkpoint across reload and later cancellation",
+            "input-dialog.spec.ts > XF310 DELETE AD InputDialog prompt commit shares the real checkpoint across reload and later cancellation",
+            "input-dialog.spec.ts > XF310 DELETE AD InputDialog prompt rollback shares the real checkpoint across reload and later cancellation",
+            "input-dialog.spec.ts > XF310 DELETE AD InputDialog prompt normal99 shares the real checkpoint across reload and later cancellation",
+            "input-dialog.spec.ts > RV-S23-01: atomic cancelled prompt returns a normal99 map without an error diagnostic after reload",
+            "input-dialog.spec.ts > RV-S23-01: atomic cancelled prompt returns a normal99 map with MENU routing after reload",
+            "input-dialog.spec.ts > RV-S23-01: preview cancelled prompt returns a normal99 map without an error diagnostic after reload",
+            "input-dialog.spec.ts > RV-S23-01: preview cancelled prompt returns a normal99 map with MENU routing after reload",
+            "input-dialog.spec.ts > RV-S23-03: exact Long GET survives cancel, reload, re-PUT and original candidate identity",
+            "input-dialog.spec.ts > RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore and original candidate identity",
+            "input-dialog.spec.ts > XF290 InputDialog Web: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+            "input-dialog.spec.ts > XF290 InputDialog ImportedDate: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+            "input-dialog.spec.ts > XF290 InputDialog Preview: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+            "input-dialog.spec.ts > XF290 BR InputDialog prompt commit: shared boundary survives reload and later input decline",
+            "input-dialog.spec.ts > XF290 BR InputDialog prompt rollback: shared boundary survives reload and later input decline",
+            "input-dialog.spec.ts > XF290 BR InputDialog prompt normal99: shared boundary survives reload and later input decline",
+            "input-dialog.spec.ts > XF290 AR() InputDialog prompt commit: shared boundary survives reload and later input decline",
+            "input-dialog.spec.ts > XF290 AR() InputDialog prompt rollback: shared boundary survives reload and later input decline",
+            "input-dialog.spec.ts > XF290 AR() InputDialog prompt normal99: shared boundary survives reload and later input decline",
+            "input-dialog.spec.ts > S23 XF390 Web: typed header/multiple detail bindings, nested prompts, validation, reload/replay and real PDF with child checkpoint",
+            "input-dialog.spec.ts > S23 XF390 Modern: typed header/multiple detail bindings, nested prompts, validation, reload/replay and real PDF with child checkpoint",
+            "input-dialog.spec.ts > S23 XF390 Legacy: typed header/multiple detail bindings, nested prompts, validation, reload/replay and real PDF with child checkpoint",
+            "input-dialog.spec.ts > S23 XF390 stage 0 prompt commit: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 0 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 0 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 5 prompt commit: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 5 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 5 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 15 prompt commit: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 15 prompt rollback: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 stage 15 prompt normal99: reload restores typed parent and shares checkpoint on decline",
+            "input-dialog.spec.ts > S23 XF390 nested detail InputDialog cancellation after reload rolls back pending effects; stale nested reply cannot resume",
+            "input-dialog.spec.ts > XF290 nested InputDialog execution cancellation after reload rolls back all pending effects"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/nested-transactions.spec.ts",
+          "sha256": "28005d6349eac17565bab9e67600f33687a28235bd0ab501dfd54966a0317e07",
+          "total": 4,
+          "passed": 4,
+          "attempts": 4,
+          "caseTitles": [
+            "nested-transactions.spec.ts > nested child commit survives parent browser cancel and reload; uncommitted work does not",
+            "nested-transactions.spec.ts > XF310 nested DELETE child checkpoint survives late error, browser reload, stale retry, corrected deletion and parent cancel",
+            "nested-transactions.spec.ts > XF110 nested CHECK/reload/save checkpoints before parent browser cancel",
+            "nested-transactions.spec.ts > XF310 nested CHECK/reload/save checkpoints before parent browser cancel"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/option-dialog.spec.ts",
+          "sha256": "da4aecb1e7b9b678412e7488f3723265ea57441e06eb6ec9c099fcbf4260d2d7",
+          "total": 83,
+          "passed": 83,
+          "attempts": 83,
+          "caseTitles": [
+            "option-dialog.spec.ts > ordered duplicate options, keyboard, width, reload, repeated request and cancel: BrowserOptions",
+            "option-dialog.spec.ts > ordered duplicate options, keyboard, width, reload, repeated request and cancel: RenamedGraph",
+            "option-dialog.spec.ts > mouse choice and cancel button return numeric values; leaving the run discards provisional writes",
+            "option-dialog.spec.ts > resumed XF110 ordinary options: save",
+            "option-dialog.spec.ts > resumed XF110 ordinary options: check",
+            "option-dialog.spec.ts > resumed XF110 ordinary options: decline",
+            "option-dialog.spec.ts > resumed XF110 ordinary options: failure",
+            "option-dialog.spec.ts > resumed XF110 ordinary options: cancel",
+            "option-dialog.spec.ts > resumed XF110 atomic/common child options: save",
+            "option-dialog.spec.ts > resumed XF110 atomic/common child options: check",
+            "option-dialog.spec.ts > resumed XF110 atomic/common child options: decline",
+            "option-dialog.spec.ts > resumed XF110 atomic/common child options: failure",
+            "option-dialog.spec.ts > resumed XF110 atomic/common child options: cancel",
+            "option-dialog.spec.ts > resumed XF310 ordinary options: save",
+            "option-dialog.spec.ts > resumed XF310 ordinary options: check",
+            "option-dialog.spec.ts > resumed XF310 ordinary options: decline",
+            "option-dialog.spec.ts > resumed XF310 ordinary options: failure",
+            "option-dialog.spec.ts > resumed XF310 ordinary options: cancel",
+            "option-dialog.spec.ts > resumed XF310 atomic/common child options: save",
+            "option-dialog.spec.ts > resumed XF310 atomic/common child options: check",
+            "option-dialog.spec.ts > resumed XF310 atomic/common child options: decline",
+            "option-dialog.spec.ts > resumed XF310 atomic/common child options: failure",
+            "option-dialog.spec.ts > resumed XF310 atomic/common child options: cancel",
+            "option-dialog.spec.ts > native DELETE options composite invoices direct finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices child decline: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices child failure: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices child cancel: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices checkpoint cancel: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices atomicCheck finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices atomicWrite finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices atomicCheck failure: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices atomicWrite cancel: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options composite invoices rollback finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule direct finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule child decline: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule child failure: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule child cancel: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule checkpoint cancel: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule atomicCheck finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule atomicWrite finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule atomicCheck failure: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule atomicWrite cancel: restore and replay across BD/AD",
+            "option-dialog.spec.ts > native DELETE options date schedule rollback finish: restore and replay across BD/AD",
+            "option-dialog.spec.ts > XF290 options Web single ordinary direct finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options Web single ordinary common child finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options Web single ordinary common child decline: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options Web single ordinary common child failure: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options Web single ordinary common child cancel: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options Web single checkpoint common child cancel: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options Web single rollback common child finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options Web single check common child finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound ordinary direct finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound ordinary common child finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound ordinary common child decline: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound ordinary common child failure: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound ordinary common child cancel: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound checkpoint common child cancel: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound rollback common child finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF290 options imported compound check common child finish: repeat, nested, widths, restore and shared checkpoints",
+            "option-dialog.spec.ts > XF390 options Web single ordinary direct finish : header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child finish : header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child decline H:second: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child failure H:third: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child cancel H:nested: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child decline L:second: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child failure L:third: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child cancel L:nested: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single ordinary common child failure N:fresh: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single checkpoint common child cancel L:third: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single rollback common child finish : header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options Web single check common child finish : header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary direct finish : header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child finish : header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child decline H:second: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child failure H:third: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child cancel H:nested: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child decline L:second: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child failure L:third: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child cancel L:nested: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound ordinary common child failure N:fresh: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound checkpoint common child cancel L:third: header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound rollback common child finish : header/detail repeats, child, widths, restore and shared transactions",
+            "option-dialog.spec.ts > XF390 options imported compound check common child finish : header/detail repeats, child, widths, restore and shared transactions"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/project-assets-report.spec.ts",
+          "sha256": "2203d3dff25599f23c93f55e4432a58c9911ebba35d04b1bbca6d1b8511774e7",
+          "total": 2,
+          "passed": 2,
+          "attempts": 2,
+          "caseTitles": [
+            "project-assets-report.spec.ts > I07 portable XF390 fonts/images/attachment references survive UI package import/reload and feed the real PDF consumer",
+            "project-assets-report.spec.ts > I07 XF390 consumer warns for missing/foreign images and unsafe paths but rejects font failures atomically"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/prompt-exchange.spec.ts",
+          "sha256": "6ea922f9af0ee8dde62a83a9490764cb2d5e15f6fde525c8ec4febdd280a3bad",
+          "total": 35,
+          "passed": 35,
+          "attempts": 35,
+          "caseTitles": [
+            "prompt-exchange.spec.ts > RV-R28-07: XF390 detail cancel01/99 finish private PDFs, nested selection/reload retains report state",
+            "prompt-exchange.spec.ts > retained filter prompt: error/cancel/nested selection/reload preserves drafts and successful exchange",
+            "prompt-exchange.spec.ts > retained header prompt: error/cancel/nested selection/reload preserves drafts and successful exchange",
+            "prompt-exchange.spec.ts > retained detail prompt: error/cancel/nested selection/reload preserves drafts and successful exchange",
+            "prompt-exchange.spec.ts > RV-R28-02/03 cell code 00: empty route continues, reload and UPDATE preserve only accepted GET",
+            "prompt-exchange.spec.ts > RV-R28-02/03 cell code 10: empty route continues, reload and UPDATE preserve only accepted GET",
+            "prompt-exchange.spec.ts > RV-R28-04 detail prompt sends colliding header source without changing the independent row value",
+            "prompt-exchange.spec.ts > InputDialog nested prompters use one retained run, restore drafts on reload/cancel and exchange zero/empty/false/null",
+            "prompt-exchange.spec.ts > numeric GET rounds before re-prompt and confirmation (editable=true)",
+            "prompt-exchange.spec.ts > numeric GET rounds before re-prompt and confirmation (editable=false)",
+            "prompt-exchange.spec.ts > record to script to InputDialog to list restores the same parent draft, and a prompt exception remains recoverable",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > RV-R28-05: ordinary99 alone renders a PDF after successful parent close, but never applies GET",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > RV-R28-06: recovered report error and XF200 cancel expose only no PDFs after outer success",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > RV-R28-06: recovered report error and XF200 cancel expose only committed PDFs after outer success",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 XF110 BatchField prompt retains edit drafts and emits an authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 XF110 cell prompt retains edit drafts and emits an authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 prompt from record: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 prompt from list: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 prompt from batch: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 prompt from headerFilter: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 prompt from header: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 prompt from detail: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF290 retained prompt target > real XF290 prompt from input: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > RV-R28-05: ordinary99 alone renders a PDF after successful parent close, but never applies GET",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > RV-R28-06: recovered report error and XF200 cancel expose only no PDFs after outer success",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > RV-R28-06: recovered report error and XF200 cancel expose only committed PDFs after outer success",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 XF110 BatchField prompt retains edit drafts and emits an authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 XF110 cell prompt retains edit drafts and emits an authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 prompt from record: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 prompt from list: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 prompt from batch: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 prompt from headerFilter: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 prompt from header: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 prompt from detail: error/cancel/99/nested reload, authoritative GET and authorized PDF",
+            "prompt-exchange.spec.ts > XF390 retained prompt target > real XF390 prompt from input: error/cancel/99/nested reload, authoritative GET and authorized PDF"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/r08-list-actions.spec.ts",
+          "sha256": "756bf1c6102167b910359344dc46d73413cc61bd825ed88cb80577c8fee5fcfe",
+          "total": 9,
+          "passed": 9,
+          "attempts": 9,
+          "caseTitles": [
+            "r08-list-actions.spec.ts > configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout",
+            "r08-list-actions.spec.ts > RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them",
+            "r08-list-actions.spec.ts > configured RETURN_ROWS and NULL retain authoritative source return semantics in the browser",
+            "r08-list-actions.spec.ts > RV-R08-05: shared row-return values survive refresh/reload before MENU routing (nested=false)",
+            "r08-list-actions.spec.ts > RV-R08-05: shared row-return values survive refresh/reload before self routing (nested=false)",
+            "r08-list-actions.spec.ts > RV-R08-05: shared row-return values survive refresh/reload before MENU routing (nested=true)",
+            "r08-list-actions.spec.ts > RV-R08-05: shared row-return values survive refresh/reload before self routing (nested=true)",
+            "r08-list-actions.spec.ts > RV-02: keyboard resolves duplicate position definitions through the final Position action",
+            "r08-list-actions.spec.ts > RV-02: keyboard resolves duplicate number definitions through the final Position action"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/record-continuation.spec.ts",
+          "sha256": "c0c22e9839d1b16811dd228af21b3f8004e30a9e8a510c03eb31f15c99c2a98e",
+          "total": 23,
+          "passed": 23,
+          "attempts": 23,
+          "caseTitles": [
+            "record-continuation.spec.ts > Editor persists composite detail numbering and browser copy/repeat leaves the source intact",
+            "record-continuation.spec.ts > XF110 configured successor save: committed insertion, retained child and parent result",
+            "record-continuation.spec.ts > XF110 configured successor cancel: committed insertion, retained child and parent result",
+            "record-continuation.spec.ts > XF110 configured successor error: committed insertion, retained child and parent result",
+            "record-continuation.spec.ts > XF310 configured successor save: committed insertion, retained child and parent result",
+            "record-continuation.spec.ts > XF310 configured successor cancel: committed insertion, retained child and parent result",
+            "record-continuation.spec.ts > XF310 configured successor error: committed insertion, retained child and parent result",
+            "record-continuation.spec.ts > XF290 report successor success: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF290 report successor cancel: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF290 report successor headerCancel: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF290 report successor 99: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF290 report successor error: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF290 report successor commitError: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF290 report successor renderError: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF390 report successor success: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF390 report successor cancel: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF390 report successor headerCancel: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF390 report successor 99: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF390 report successor error: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF390 report successor commitError: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > XF390 report successor renderError: durable insertion, child output/checkpoint and parent 10 in browser",
+            "record-continuation.spec.ts > continuous registration survives reload and preserves the saved row when the next input is cancelled",
+            "record-continuation.spec.ts > insertion opens the configured child after commit, then returns to the list"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/report-field-values.spec.ts",
+          "sha256": "f4ae0c0768e71e15f8a0c8d5dc9e748898994bd925fd32b573d73e35bf612515",
+          "total": 4,
+          "passed": 4,
+          "attempts": 4,
+          "caseTitles": [
+            "report-field-values.spec.ts > RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survive reload into PDF while DB text stays raw",
+            "report-field-values.spec.ts > RV-S03-02: a declared active-reference numeric NULL fails without a PDF or caller writes",
+            "report-field-values.spec.ts > RV-INT-01 XF290 typed physical/reference: existing key getter with unused primary NULL succeeds through reload, input and child waits into actual PDF",
+            "report-field-values.spec.ts > RV-INT-01 XF290 renamed missing-reference: existing key getter with unused primary NULL succeeds through reload, input and child waits into actual PDF"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/report-graphics.spec.ts",
+          "sha256": "99381fc6a777a7442640042b3af186a21956f71849656f0986f2db4626717900",
+          "total": 4,
+          "passed": 4,
+          "attempts": 4,
+          "caseTitles": [
+            "report-graphics.spec.ts > server XF290 warns visibly for missing/unsafe images while preserving formatting, graphics, six barcodes and secure browser download",
+            "report-graphics.spec.ts > RV-R16-1111A-03 two child reports at the same failed image position show their own function beside each PDF without secrets",
+            "report-graphics.spec.ts > RV01–04: default server PDF preserves native empty clock/BOOLEAN/header semantics and externally formats image/barcode values",
+            "report-graphics.spec.ts > malformed barcode and invalid coordinates never deliver a PDF or commit the caller"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/report-pdf.spec.ts",
+          "sha256": "42622c8d2215048a16d99231003cb49979328645c0f3afdd876c9eb50916ca50",
+          "total": 4,
+          "passed": 4,
+          "attempts": 4,
+          "caseTitles": [
+            "report-pdf.spec.ts > Dispatch: common caller generates downloadable PDF from uncommitted record and references, including narrow browser",
+            "report-pdf.spec.ts > Certificate: common caller generates downloadable PDF from uncommitted record and references, including narrow browser",
+            "report-pdf.spec.ts > RV05: ordinary XF310 borrowed CALL_TO_ADD child publishes downloadable PDF independently of return routing",
+            "report-pdf.spec.ts > missing report fonts and unconnected graphics fail explicitly without output or committed caller rows"
+          ],
+          "nonPassing": []
+        },
+        {
+          "path": "tests/e2e/report-transactions.spec.ts",
+          "sha256": "b9395f5836b8c884a0e529f1f1512fcfe1e6fa8142cf70543811e954ad4c15aa",
+          "total": 15,
+          "passed": 15,
+          "attempts": 15,
+          "caseTitles": [
+            "report-transactions.spec.ts > XF290 child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF290 missing-01: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF290 handled-99: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-modern child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-modern missing-01: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-modern handled-99: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-legacy child-retry: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-legacy missing-01: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > XF390-legacy handled-99: browser restore/cancel retains only shared committed business, audit, revisions and Session",
+            "report-transactions.spec.ts > RV08 XF290/missingCode: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF290/ordinary: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-modern/missingCode: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-modern/ordinary: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-legacy/missingCode: native record CALL keeps terminal origin and earlier checkpoint across replay/reload",
+            "report-transactions.spec.ts > RV08 XF390-legacy/ordinary: native record CALL keeps terminal origin and earlier checkpoint across replay/reload"
+          ],
+          "nonPassing": []
+        }
+      ],
+      "port": 52100,
+      "options": "21 complete specs; --workers=2 --retries=0 --reporter=line,json",
+      "freshRoot": "run-1794524187148-26360-82f857393dd04bd4b8b18a3225d4ad73",
+      "scopeNote": "Union of all previous20 and the eight expressly requested report-related specs; header-detail-report adds one complete spec."
+    },
+    "static": [
+      {
+        "command": "npx --no-install tsc --noEmit",
+        "exit": 0,
+        "path": ".scratch/rtf/round10-tsc.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "npx --no-install vp check",
+        "exit": 0,
+        "path": ".scratch/rtf/round10-check.log",
+        "notes": "Run once; zero errors/six existing warnings. Later changes only comments/assertion/formatting.",
+        "sha256": "9202b97286650094029cf3470e6497b341375427c2db80e51f75ec16dc4e4055"
+      },
+      {
+        "command": "npm run build",
+        "exit": 0,
+        "path": ".scratch/rtf/round10-build.log",
+        "sha256": "549e9515a0c4e61b27be488797990e4e458249cf5cab7688c015d1c4d4ef873b"
+      },
+      {
+        "command": "node tools/check-e2e-sync.mjs",
+        "exit": 0,
+        "path": ".scratch/rtf/round10-browser-sync.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "recordValidation": {
+      "jsonParseAndScopeValidation": "pass:1956 distinct unit cases/101 files;666 browser cases/21 files, all expected passed and single-attempt retry0",
+      "explicitDocFormatter": {
+        "exit": 2,
+        "reason": "vp fmt and fmt --check on only docs/tasks/RTF.md and this JSON found no targets because project ignore rules exclude documentation/evidence; no format/lint verdict is claimed for those attempts.",
+        "logs": [
+          ".scratch/rtf/round10-record-format.log",
+          ".scratch/rtf/round10-record-format-check.log"
+        ]
+      },
+      "changedTsFormatting": {
+        "exit": 0,
+        "path": ".scratch/rtf/round10-final-format-check.log",
+        "sha256": "332b4b80d914897832e57f8f7ac8579b20599e1f1f423d94e6ab849e33fb222a"
+      },
+      "scratchLauncher": "Future-only local scratch PowerShell launcher now uses Continue around native invocation and captures LASTEXITCODE explicitly; not executed again."
+    },
+    "effectiveChangedSources": [
+      {
+        "path": "apps/web/src/ExecutionMessage.test.tsx",
+        "sha256": "204bf9bd8fd9d48dd5a449620bff3a6e67348e989b02f153ece1af9e6c90ab52"
+      },
+      {
+        "path": "apps/web/src/ExecutionMessage.tsx",
+        "sha256": "ad7fc99c9f2aaddf619c6bd5d2befce47cbcda873eaeea7baf83d2f6f3829023"
+      },
+      {
+        "path": "apps/web/src/ScriptLauncher.tsx",
+        "sha256": "83c7f6697250ea5fca284f95daa5b2319d5a1b8c0ddc7500c7521e0ed7fa6c59"
+      },
+      {
+        "path": "packages/model/src/report-definition.ts",
+        "sha256": "358612044dcc88e32c2512e64e67d4f026dd2df66f5c1379c97075b4085f3812"
+      },
+      {
+        "path": "packages/storage/src/application-execution.ts",
+        "sha256": "7f43977879203eb9ebe477994a6644cfdba777e00e713042df96039b7ee59593"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report.test.ts",
+        "sha256": "3b4a5725e6c231ecb451e7231ba77e6b7ef61da811819faa9916fa2bcb3ed052"
+      },
+      {
+        "path": "packages/storage/src/application-log-diagnostics.test.ts",
+        "sha256": "92e71211065441a82c9c5eb16530d7a9bee7dc385707710a0ed4ef487b6754b1"
+      },
+      {
+        "path": "packages/storage/src/application-record-successor.test.ts",
+        "sha256": "1fae72a06566cc6a65acbdcde5bde30f8b43f24a20f72a75c175bfb1416354af"
+      },
+      {
+        "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+        "sha256": "d21abdec8e3c5a2a00b863754af96abca1de97b14f2241e729e87dacf9535419"
+      },
+      {
+        "path": "packages/storage/src/application-report-graphics.test.ts",
+        "sha256": "c69533f67c4f5f998b69c093428d3a8ef1f74418f3212f334b5769fafea018f2"
+      },
+      {
+        "path": "packages/storage/src/application-report-graphics.ts",
+        "sha256": "0aeecaa2bcdde3057f344fc11bf566fcf80de4bb06774ba82b0a7331278f0b19"
+      },
+      {
+        "path": "packages/storage/src/application-report-pdf.test.ts",
+        "sha256": "352e87ee036ce44ab43be4f310f25a9590031a771a8614939b5afdafda024100"
+      },
+      {
+        "path": "packages/storage/src/application-report-pdf.ts",
+        "sha256": "5b21afb85c5f1a64492b357f24a15c52661333b62a9fc81b6fe971240f183f4a"
+      },
+      {
+        "path": "packages/storage/src/application-report-policy-refusal.test.ts",
+        "sha256": "29ecda21a54615a8549c01bfa4de2f285f97dfbbfe47fab95e8ca650790e0a00"
+      },
+      {
+        "path": "packages/storage/src/application-report-prompt.test.ts",
+        "sha256": "8daf9831d67128395e706cc4f28b98fe5b047cf8c97f7fd10a7ecc9be6cda586"
+      },
+      {
+        "path": "packages/storage/src/application-report-resource-limits.test.ts",
+        "sha256": "e6000869311cc3d5eefab3224f6f91fbb96d140cef00c8841ee1d4cd45b195ab"
+      },
+      {
+        "path": "packages/storage/src/project-assets-report.test.ts",
+        "sha256": "298521b4f4375cc9336fa701b10e1e769a520b6838b87c8a19828045363e435c"
+      },
+      {
+        "path": "tests/e2e/argument-contracts.spec.ts",
+        "sha256": "63c08b4125e584f52ebcdfcd4f6a4a743c7ccf667c6bf22726f7f7862a4c942a"
+      },
+      {
+        "path": "tests/e2e/project-assets-report.spec.ts",
+        "sha256": "2203d3dff25599f23c93f55e4432a58c9911ebba35d04b1bbca6d1b8511774e7"
+      },
+      {
+        "path": "tests/e2e/record-continuation.spec.ts",
+        "sha256": "c0c22e9839d1b16811dd228af21b3f8004e30a9e8a510c03eb31f15c99c2a98e"
+      },
+      {
+        "path": "tests/e2e/report-graphics.spec.ts",
+        "sha256": "99381fc6a777a7442640042b3af186a21956f71849656f0986f2db4626717900"
+      },
+      {
+        "path": "tests/e2e/report-pdf.spec.ts",
+        "sha256": "42622c8d2215048a16d99231003cb49979328645c0f3afdd876c9eb50916ca50"
+      }
+    ]
+  },
+  "limits": [
+    "No worker gate, recursive delegation, binary/package install, heap/production budget increase, deployment, push or ledger changes.",
+    "Canonical O09 captures/readers/matrix payloads unchanged.",
+    "Native fallback/keyword omission and possible temporary partial-file artifacts are not claimed equivalent to Web no-substitution/atomic refusal.",
+    "Selected scopes are not an all-package/full integration verdict; fresh coordinator integration gate and independent review remain pending."
+  ]
+}

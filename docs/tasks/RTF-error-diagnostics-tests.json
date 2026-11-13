@@ -1,0 +1,651 @@
+{
+  "task": "RTF error-level native caught-child diagnostics",
+  "base": "14c28b02",
+  "initialCommit": "09d922e1",
+  "coordinatorGateReference": "49ac2076; coordinator reported15609 passing units and first-browser-stop; NOT worker evidence",
+  "production": {
+    "classification": "recordExceptionDiagnostic only from recoverable native exception catches; never code99/text/name heuristics",
+    "presentation": "ExecutionMessage uses Notice for host severity and preserves ordinary fallback; common ExecutionLog uses classified entry positions, not text equality",
+    "routing": "next-dialog severity consumed once; history available to completed logs and detached XF310 results; native maps/SQL/checkpoints/terminal-origin guards unchanged"
+  },
+  "unitFirst": {
+    "report": ".scratch/rtf/error-diagnostic-first.json",
+    "passed": 159,
+    "failed": 13,
+    "pending": 0,
+    "files": [
+      {
+        "file": "apps/web/src/ExecutionMessage.test.tsx",
+        "passed": 11,
+        "failed": [
+          {
+            "name": "AggregateEditor routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\AggregateEditor.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionBatch routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionBatch.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionCheckList routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionCheckList.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionHeader routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionHeader.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionHeaderRead routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionHeaderRead.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionInputDialog routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionInputDialog.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionOption routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionOption.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionRecord routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionRecord.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ExecutionWorkspaceFile routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ExecutionWorkspaceFile.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "FunctionPrompt routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\FunctionPrompt.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ReferencePicker routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ReferencePicker.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "ScriptLauncher routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\ScriptLauncher.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          },
+          {
+            "name": "TimerConsole routes retained diagnostics through the shared rendering rule",
+            "messages": [
+              "Error: ENOENT: no such file or directory, open 'C:\\apps\\web\\src\\TimerConsole.tsx'\n    at readFileSync (node:fs:484:20)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/apps/web/src/ExecutionMessage.test.tsx:59:20\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+            ]
+          }
+        ]
+      },
+      {
+        "file": "packages/storage/src/application-error-diagnostics.test.ts",
+        "passed": 16,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-malformed-report.test.ts",
+        "passed": 16,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "passed": 116,
+        "failed": []
+      }
+    ]
+  },
+  "unitRegression": {
+    "report": ".scratch/rtf/error-diagnostic-regressions.json",
+    "passed": 188,
+    "failed": 0,
+    "pending": 0,
+    "files": [
+      {
+        "file": "apps/web/src/components-focus.test.tsx",
+        "passed": 13,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ExecutionMessage.test.tsx",
+        "passed": 24,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-call-lifetime.test.ts",
+        "passed": 71,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-input-prompt.test.ts",
+        "passed": 14,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-native-owner-terminal.test.ts",
+        "passed": 24,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-terminal-host-origin.test.ts",
+        "passed": 42,
+        "failed": []
+      }
+    ]
+  },
+  "unitNewAcceptance": {
+    "report": ".scratch/rtf/error-diagnostic-final-new.json",
+    "passed": 43,
+    "failed": 0,
+    "pending": 0,
+    "files": [
+      {
+        "file": "apps/web/src/ExecutionMessage.test.tsx",
+        "passed": 27,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-error-diagnostics.test.ts",
+        "passed": 16,
+        "failed": []
+      }
+    ]
+  },
+  "unitFinal": {
+    "report": ".scratch/rtf/error-diagnostic-final-regressions.json",
+    "passed": 691,
+    "failed": 0,
+    "pending": 0,
+    "files": [
+      {
+        "file": "apps/web/src/activity.test.ts",
+        "passed": 7,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/AggregateEditor-race.test.tsx",
+        "passed": 3,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/AggregateRowAdditions-runtime.test.tsx",
+        "passed": 8,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ApplicationStudio-history.test.tsx",
+        "passed": 1,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/AppOwnerRecovery.test.tsx",
+        "passed": 14,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/AppRuntimeLifetime.test.tsx",
+        "passed": 6,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/AppStartGuard-real.test.tsx",
+        "passed": 4,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/components-focus.test.tsx",
+        "passed": 13,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/D13-list-consumers-real.test.tsx",
+        "passed": 9,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/definition-bookmarks.test.ts",
+        "passed": 3,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/definition-scan-syntax.test.ts",
+        "passed": 4,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/DefinitionPreview.test.tsx",
+        "passed": 8,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/DefinitionScan.test.tsx",
+        "passed": 7,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/detail-call.test.ts",
+        "passed": 11,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/editor-bookmark-targets.test.ts",
+        "passed": 10,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/editor-launch.test.tsx",
+        "passed": 3,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/editor-preferences.test.ts",
+        "passed": 4,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ExecutionMessage.test.tsx",
+        "passed": 28,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ExecutionReturnContext.test.tsx",
+        "passed": 5,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/FieldChoices.test.tsx",
+        "passed": 5,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/FunctionAttributeEditor.test.tsx",
+        "passed": 4,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/FunctionPrompt-pagination.test.tsx",
+        "passed": 1,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/FunctionPrompt.test.tsx",
+        "passed": 11,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/help-pdf.test.ts",
+        "passed": 8,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/HostChooser.test.tsx",
+        "passed": 5,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/HostFeedback.test.tsx",
+        "passed": 14,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/input-dialog-draft.test.ts",
+        "passed": 2,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/legacy-reader-guards.test.tsx",
+        "passed": 5,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/o09-editor-launch.test.tsx",
+        "passed": 2,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/o09-runtime-controls.test.tsx",
+        "passed": 2,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/OrdinaryStartGuard-real.test.tsx",
+        "passed": 2,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/PromptListFilter.test.tsx",
+        "passed": 10,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RecordBinaryInput.test.tsx",
+        "passed": 4,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RecordImageInput.test.tsx",
+        "passed": 11,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RecordInput.test.tsx",
+        "passed": 7,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/runtime-controls.test.tsx",
+        "passed": 7,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/runtime-download.test.ts",
+        "passed": 3,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/runtime-fetch.test.ts",
+        "passed": 58,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/runtime-view.test.ts",
+        "passed": 3,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeAggregateDetached-real.test.tsx",
+        "passed": 8,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeAggregateRestore-real.test.tsx",
+        "passed": 3,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeApplicationRunner-real.test.tsx",
+        "passed": 46,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeApplicationRunner.test.tsx",
+        "passed": 7,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeBoundFetch-real.test.tsx",
+        "passed": 3,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeExecutionProvider.test.tsx",
+        "passed": 4,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeMenuHelp.test.tsx",
+        "passed": 8,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeOutputMenu.test.tsx",
+        "passed": 2,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimePrompt-real.test.tsx",
+        "passed": 6,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/RuntimeRetirement-real.test.tsx",
+        "passed": 5,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ScopedRecordImageInput.test.tsx",
+        "passed": 9,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ScopedRuntimeMenuHelp.test.tsx",
+        "passed": 6,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/script-completion.test.ts",
+        "passed": 1,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/script-editing.test.ts",
+        "passed": 11,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/script-syntax.test.ts",
+        "passed": 6,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ScriptEditor-selection.test.tsx",
+        "passed": 2,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ScriptLauncher-runtime-scope.test.tsx",
+        "passed": 19,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/ScriptSyntaxCheck.test.tsx",
+        "passed": 4,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/SqlCompatibilityContext.test.tsx",
+        "passed": 5,
+        "failed": []
+      },
+      {
+        "file": "apps/web/src/TimerConsole.test.tsx",
+        "passed": 2,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-error-diagnostics.test.ts",
+        "passed": 16,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-malformed-report.test.ts",
+        "passed": 16,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-native-owner-terminal.test.ts",
+        "passed": 24,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-report-error-return.test.ts",
+        "passed": 116,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-terminal-host-origin.test.ts",
+        "passed": 42,
+        "failed": []
+      },
+      {
+        "file": "packages/storage/src/application-timer-retention.test.ts",
+        "passed": 8,
+        "failed": []
+      }
+    ]
+  },
+  "browserBefore": {
+    "report": ".scratch/rtf/error-diagnostic-browser.json",
+    "startTime": "2026-11-12T20:07:07.001Z",
+    "duration": 1350545.094,
+    "expected": 636,
+    "skipped": 0,
+    "unexpected": 2,
+    "flaky": 0,
+    "files": [
+      "aggregate-numbering-delete.spec.ts",
+      "argument-contracts.spec.ts",
+      "batch-update.spec.ts",
+      "call-lifetime.spec.ts",
+      "check-list.spec.ts",
+      "detail-row-add.spec.ts",
+      "header-tabs.spec.ts",
+      "input-dialog.spec.ts",
+      "nested-transactions.spec.ts",
+      "option-dialog.spec.ts",
+      "prompt-exchange.spec.ts",
+      "r08-list-actions.spec.ts",
+      "record-continuation.spec.ts",
+      "report-transactions.spec.ts"
+    ],
+    "failures": [
+      {
+        "file": "input-dialog.spec.ts",
+        "name": "XF290 InputDialog Web: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+        "errors": [
+          {
+            "location": {
+              "file": "C:\\Users\\minnie\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\worktrees\\xtea-web\\rtf-1111a\\tests\\e2e\\input-dialog.spec.ts",
+              "column": 47,
+              "line": 885
+            },
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoContainText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert')\nExpected substring: \u001b[32m\"Report amount\"\u001b[39m\nError: strict mode violation: getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert') resolved to 2 elements:\n    1) <div role=\"alert\" class=\"notice\" id=\"_r_2_-error\">Report amountの値・型・桁数を確認してください。</div> aka locator('[id=\"_r_2_-error\"]')\n    2) <div role=\"alert\" class=\"notice\">Report BR wait↵ReportInputPrompt / prompt: report…</div> aka getByText('Report BR wait')\n\nCall log:\n\u001b[2m  - Expect \"toContainText\" getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert')\u001b[22m\n\n\n  883 |       await dialog.getByLabel('Report amount').fill('1.234');\n  884 |       await dialog.getByRole('button', { name: '確定', exact: true }).click();\n> 885 |       await expect(dialog.getByRole('alert')).toContainText('Report amount');\n      |                                               ^\n  886 |       await dialog.getByLabel('Report amount').fill('2.25');\n  887 |       await dialog.getByLabel('Report code', { exact: true }).fill('draft');\n  888 |       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();\n    at C:\\Users\\minnie\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\worktrees\\xtea-web\\rtf-1111a\\tests\\e2e\\input-dialog.spec.ts:885:47"
+          }
+        ]
+      },
+      {
+        "file": "input-dialog.spec.ts",
+        "name": "XF290 InputDialog ImportedDate: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint",
+        "errors": [
+          {
+            "location": {
+              "file": "C:\\Users\\minnie\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\worktrees\\xtea-web\\rtf-1111a\\tests\\e2e\\input-dialog.spec.ts",
+              "column": 47,
+              "line": 885
+            },
+            "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoContainText\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator: getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert')\nExpected substring: \u001b[32m\"Report amount\"\u001b[39m\nError: strict mode violation: getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert') resolved to 2 elements:\n    1) <div role=\"alert\" class=\"notice\" id=\"_r_2_-error\">Report amountの値・型・桁数を確認してください。</div> aka locator('[id=\"_r_2_-error\"]')\n    2) <div role=\"alert\" class=\"notice\">Report BR wait↵ReportInputPrompt / Effects編集: rep…</div> aka getByText('Report BR wait')\n\nCall log:\n\u001b[2m  - Expect \"toContainText\" getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('dialog', { name: 'Report BR input', exact: true }).getByRole('alert')\u001b[22m\n\u001b[2m    2 × locator resolved to <div role=\"alert\" class=\"notice\">Report BR wait↵ReportInputPrompt / Effects編集: rep…</div>\u001b[22m\n\u001b[2m      - unexpected value \"Report BR wait\u001b[22m\n\u001b[2mReportInputPrompt / Effects編集: report input prompt exploded\"\u001b[22m\n\n\n  883 |       await dialog.getByLabel('Report amount').fill('1.234');\n  884 |       await dialog.getByRole('button', { name: '確定', exact: true }).click();\n> 885 |       await expect(dialog.getByRole('alert')).toContainText('Report amount');\n      |                                               ^\n  886 |       await dialog.getByLabel('Report amount').fill('2.25');\n  887 |       await dialog.getByLabel('Report code', { exact: true }).fill('draft');\n  888 |       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();\n    at C:\\Users\\minnie\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\worktrees\\xtea-web\\rtf-1111a\\tests\\e2e\\input-dialog.spec.ts:885:47"
+          }
+        ]
+      }
+    ]
+  },
+  "browserFinal": {
+    "report": ".scratch/rtf/error-diagnostic-browser-final.json",
+    "startTime": "2026-11-12T20:40:53.230Z",
+    "duration": 1106173.0210000002,
+    "expected": 638,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0,
+    "files": [
+      "aggregate-numbering-delete.spec.ts",
+      "argument-contracts.spec.ts",
+      "batch-update.spec.ts",
+      "call-lifetime.spec.ts",
+      "check-list.spec.ts",
+      "detail-row-add.spec.ts",
+      "header-tabs.spec.ts",
+      "input-dialog.spec.ts",
+      "nested-transactions.spec.ts",
+      "option-dialog.spec.ts",
+      "prompt-exchange.spec.ts",
+      "r08-list-actions.spec.ts",
+      "record-continuation.spec.ts",
+      "report-transactions.spec.ts"
+    ],
+    "failures": []
+  },
+  "triage": [
+    "Initial Vite startup refused new production source missing materials.json origin mapping; registered project-authored ExecutionMessage, no unit verdict claimed for startup failure.",
+    "13 initial UI consumer guards used new URL with import.meta.url under jsdom/Vite and resolved to C:/apps/...; fixed test source reads to the worktree-relative path.16 runtime/new classifier cases and existing report/malformed cases already passed.",
+    "First14-spec browser run636 pass/2 fail: InputDialog Web/ImportedDate strict getByRole(alert) assumed a singleton after a genuine retained exception and a new numeric validation error. Narrowed the validation locator and explicitly asserted the exception alert; neither error was removed/downgraded.",
+    "Self-check refined completed-log provenance to entry indices so an ordinary identical string cannot inherit severity. Existing console truncation/recording and guest-message shifts rebase those indices; limits unchanged. Detached result consumers retain host-classified diagnostics without inventing Map fields."
+  ],
+  "static": {
+    "tsc": {
+      "command": "npx --no-install tsc --noEmit",
+      "invocations": 1,
+      "exitCode": 0,
+      "log": ".scratch/rtf/error-diagnostic-tsc.log"
+    },
+    "check": {
+      "command": "npx --no-install vp check",
+      "invocations": 1,
+      "exitCode": 0,
+      "errors": 0,
+      "existingWarnings": 6,
+      "log": ".scratch/rtf/error-diagnostic-check.log"
+    },
+    "scope": "Passed on09d922e1 implementation. Later log-index/detached-result refinements passed final units/build/browser, but static commands were not rerun under the one-run limit; coordinator gate must check final tip."
+  },
+  "browserEnvironment": {
+    "workerCap": 2,
+    "retries": 0,
+    "maxFailures": 0,
+    "firstPort": 51711,
+    "finalPort": 57314,
+    "freshInvocationDataRoots": true,
+    "build": ".scratch/rtf/error-diagnostic-build-final2.log",
+    "buildExit": 0,
+    "browserSyncExit": 0
+  },
+  "sourceSha256": {
+    "apps/web/src/AggregateEditor.tsx": "38bdb2dd2479a32494d865c250acb9a6645a976e9e3b235eef5d371cee185f52",
+    "apps/web/src/AggregateRowAdditions.tsx": "61e8d09f698e918a356c64799ae9106349bf0dd71c5a1fb5e36ab4b698ab766a",
+    "apps/web/src/ExecutionBatch.tsx": "3b97215a9d76b0852772042720980a3846c8efe62d342cf8c2c0737621fd2a6f",
+    "apps/web/src/ExecutionCheckList.tsx": "d744017ad3968c6ddf1a3a36a806d31c95dd963728c0327865e0a7aea54182f8",
+    "apps/web/src/ExecutionHeader.tsx": "cf48b8bd72121ab45c12f907e2b578e1f9121bf4850134176a3a3c0b06dc2c1d",
+    "apps/web/src/ExecutionHeaderRead.tsx": "27bfc640bfab6240e8a6998a938b4e49c9a8ca25ef96a0849db437b70809ca9c",
+    "apps/web/src/ExecutionInputDialog.tsx": "a903929b23a3397361d6d3a5bfa75e2c0b9997a2b395b923d4c257352aed52d6",
+    "apps/web/src/ExecutionMessage.test.tsx": "c34dea8223e5a78f6d2bb2469bd6bc6c10dcbe0bd366a87ef78b55f515d978ec",
+    "apps/web/src/ExecutionMessage.tsx": "113bfabdbc8182382756160a7d2f9bc9172ec96b085ff466aa9de42c58d17423",
+    "apps/web/src/ExecutionOption.tsx": "ac1d12919f2f6e621e6cf435c199b7b1ee1f6b32a0feaf50efcb6b40b2600959",
+    "apps/web/src/ExecutionRecord.tsx": "6798deba45a6229aa5298e3db8c22289255acce8bb4bf04351f78bdfa5f21670",
+    "apps/web/src/ExecutionWorkspaceFile.tsx": "9878353a3cea4f31787eabccb6794fd99489c7ab05c2f92ec1e0ebc7f150016b",
+    "apps/web/src/FunctionPrompt.tsx": "90863b2f1f5ee4a7c7d90c41c6807a959327cf057858273a0ea306eaa2b591e9",
+    "apps/web/src/ReferencePicker.tsx": "077a80442b2ff061ef161337f89bd31e378de1a42fdfff09b9528838d03a4d29",
+    "apps/web/src/ScriptLauncher.tsx": "7249b12e49f21718c1bf644507fc0caece0884b7baa60b779e191f98d77ecc41",
+    "apps/web/src/TimerConsole.tsx": "b932a2c3f229b9c3d6bd3c7140846eac4565ab8fce36696d79b165d3dc1485df",
+    "packages/model/src/execution.ts": "1949e0696dd03a5084408adf0baa3a27d03b5177e8a8bcf1dcacb40de31b6879",
+    "packages/storage/src/application-error-diagnostics.test.ts": "c098b6781557a42344ad7255716e55b6d5fb25dc9771309be26507b8fbe7680b",
+    "packages/storage/src/application-execution.ts": "42d6e7cae363da3f7a2c15d22b0f2d4870369a7d28cdbf0efd57a06028d6363e",
+    "tests/e2e/input-dialog.spec.ts": "3eac4f72c1fb9015d381d25fde1101ded4fbc0020c508e5fd7097576a320b5d5"
+  },
+  "limitations": [
+    "Final691 unit cases across65 files and638 browsers across14 specs passed; not an all-unit or integration gate verdict.",
+    "No source modifications after the final successful691-unit group/build/638-browser run except documentation/evidence.",
+    "Fresh final static scope remains coordinator gate responsibility as described above.",
+    "No independent review, worker gate, deployment, push, recursive delegation, installation or production-budget/heap increase."
+  ],
+  "focusedGateCommand": "npm run gate -- --focused --spec tests/e2e/detail-row-add.spec.ts --spec tests/e2e/call-lifetime.spec.ts --spec tests/e2e/record-continuation.spec.ts --spec tests/e2e/prompt-exchange.spec.ts --spec tests/e2e/input-dialog.spec.ts --spec tests/e2e/check-list.spec.ts --spec tests/e2e/option-dialog.spec.ts --spec tests/e2e/argument-contracts.spec.ts --spec tests/e2e/report-transactions.spec.ts --spec tests/e2e/header-tabs.spec.ts --spec tests/e2e/batch-update.spec.ts --spec tests/e2e/aggregate-numbering-delete.spec.ts --spec tests/e2e/r08-list-actions.spec.ts --spec tests/e2e/nested-transactions.spec.ts --reason \"Native caught99 diagnostics remain alerts in every caller; ordinary99 and validation coexistence, retained drafts/replay, log identity and RV07/08 terminal behavior\""
+}

@@ -145,7 +145,27 @@ for (const kind of transactionReportKinds) {
             'zeroFileName',
             'emptyFileName',
           ].includes(outcome);
-          if (success) {
+          // outputError is a font-policy refusal, not a host resource cap:
+          // XF290315–354 / XF390493–532 report-error rollback/Map99 applies.
+          if (outcome === 'error' || outcome === 'outputError') {
+            state = await replyRecoveredReportCall(page, state, base, 'Parent after report Maps');
+            expect(state.status, state.error).toBe('completed');
+            expect(state.result.RETURN_CODE).toBe(invocation === 'instance' ? '99' : '00');
+            expect(state.result.PARENT_OK).toBe(true);
+            const returned = invocation === 'instance' ? state.result : state.result.CHILD_RESULT;
+            expect(returned).toMatchObject({
+              RETURN_CODE: '99',
+              ZERO: 0,
+              EMPTY: '',
+              OBJECT: { value: 3 },
+            });
+            expect(returned).not.toHaveProperty('OUTPUT_ID');
+            expect(state.logs.join('\n')).toMatch(
+              outcome === 'error' ? /report Map failure/ : /font|Font|フォント/,
+            );
+            expect(state.commits).toBe(0);
+            expect(state.outputs ?? []).toEqual([]);
+          } else if (success) {
             expect(state.pending?.dialog.title, state.error).toBe('Parent after report Maps');
             await reloadSettled(page);
             const dialog = page.getByRole('dialog', {
@@ -349,7 +369,7 @@ async function installRecoveredReportCall(
   invocation: 'instance' | 'session',
   leafInvocation: 'instance' | 'session',
   checkpoint: 'none' | 'parent' | 'leaf',
-  outcome: 'success' | 'priorFailure' | 'parentError' | 'invalidMap' = 'success',
+  outcome: 'success' | 'priorFailure' | 'priorTerminal' | 'parentError' | 'invalidMap' = 'success',
 ) {
   const f = reportArgumentsFixture();
   configureNestedReportCallFailure(f, invocation, leafInvocation, checkpoint, outcome);
@@ -471,14 +491,21 @@ for (const invocation of ['instance', 'session'] as const)
         state = await replyRecoveredReportCall(page, state, f.base, 'Continued nested call');
         expect(state.status, state.error).toBe('completed');
         expect(state.result!.RETURN_CODE).toBe('00');
+        // XF000:286–302,349–357,579–627; XF290:359–369. An instance
+        // leaf call adopts its parameter-copy Map; Session retains the report Map.
         expect(state.result!.FAILED_REPORT).toMatchObject({
           RETURN_CODE: '99',
-          RETURN_MESSAGE: '',
           ZERO: 0,
           EMPTY: '',
-          NIL: null,
           OBJECT: { value: 2 },
+          ...(leafInvocation === 'instance'
+            ? { TENANT: '2026', KEY: 'one', NULL_VALUE: null, CHILD_ZERO: 0, INNER: true }
+            : { RETURN_MESSAGE: '', NIL: null }),
         });
+        if (leafInvocation === 'instance') {
+          expect(state.result!.FAILED_REPORT).not.toHaveProperty('RETURN_MESSAGE');
+          expect(state.result!.FAILED_REPORT).not.toHaveProperty('NIL');
+        }
         expect(state.result!.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
         expect(state.logs.join('\n')).toContain('nested valid function failure');
         expect(state.commits).toBe(checkpoint === 'parent' ? 3 : checkpoint === 'leaf' ? 2 : 1);
@@ -517,8 +544,8 @@ for (const invocation of ['instance', 'session'] as const)
       });
 
 for (const invocation of ['instance', 'session'] as const)
-  for (const outcome of ['priorFailure', 'parentError', 'invalidMap'] as const)
-    test(`RV01 nested call ${invocation}/${outcome} retains genuine failure diagnostics and prior checkpoints`, async ({
+  for (const outcome of ['priorFailure', 'priorTerminal', 'parentError', 'invalidMap'] as const)
+    test(`RV01 nested call ${invocation}/${outcome} distinguishes returned99 from terminal failure and retains checkpoints`, async ({
       page,
     }) => {
       const f = await installRecoveredReportCall(
@@ -533,16 +560,50 @@ for (const invocation of ['instance', 'session'] as const)
           .attributes;
       expect(kept.tables[1]).toMatchObject([{ CODE: 'CHECKPOINT' }]);
       await page.goto('/#/projects/' + f.project.id + '/run');
-      let state = await replyRecoveredReportCall(page, f.state, f.base, 'Nested throwing function');
-      state = await replyRecoveredReportCall(page, state, f.base, 'Continued nested call');
-      expect(state.status).toBe('failed');
-      expect(state.error).toMatch(
-        outcome === 'priorFailure'
-          ? /失敗した処理の変更は確定できません/
-          : outcome === 'parentError'
-            ? /parent unrecovered failure/
-            : /returnMap must be a Map/,
-      );
+      let state = f.state;
+      if (outcome !== 'priorTerminal') {
+        state = await replyRecoveredReportCall(page, state, f.base, 'Nested throwing function');
+        state = await replyRecoveredReportCall(page, state, f.base, 'Continued nested call');
+      }
+      if (outcome === 'priorFailure') {
+        // A valid XF000 failure is caught before return99, not an escaping failure.
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result!.RETURN_CODE).toBe('00');
+        expect(state.result).not.toHaveProperty('PRIOR_FAILURE_CAUGHT');
+        expect(state.logs.join('\n')).toContain('prior unrecovered function failure');
+        expect(state.commits).toBe(3);
+        expect(state.outputs).toHaveLength(1);
+        const after = f.observe();
+        expect(after.tables[0]).toEqual(kept.tables[0]);
+        expect(after.tables.slice(2)).toEqual(kept.tables.slice(2));
+        expect(after.tables[1]!.map((row) => row.CODE)).toEqual(['AFTER', 'CHECKPOINT']);
+        expect(after.history.slice(0, kept.history.length)).toEqual(kept.history);
+        expect(after.versions.slice(0, kept.versions.length)).toEqual(kept.versions);
+        expect(after.history.length).toBe(kept.history.length + 1);
+        expect(after.versions.length).toBe(kept.versions.length + 1);
+        expect(
+          (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
+        ).toEqual({ ...sessionKept, afterFailure: 'kept' });
+        const url = await page
+          .getByRole('link', { name: 'PDFをダウンロード', exact: true })
+          .getAttribute('href');
+        expect((await inspectPdf(await (await page.request.get(url!)).body())).text).toContain(
+          'RV01 report bytes',
+        );
+        await reloadSettled(page);
+        expect(f.observe()).toEqual(after);
+        return;
+      }
+      if (outcome === 'parentError') {
+        expect(state.status).toBe('failed');
+        expect(state.result!.RETURN_CODE).toBe('99');
+        expect(state.logs.join('\n')).toContain('parent unrecovered failure');
+      } else {
+        expect(state.status).toBe('failed');
+        expect(state.error).toMatch(
+          outcome === 'priorTerminal' ? /RETURN_CODE|returnMap/ : /returnMap must be a Map/,
+        );
+      }
       expect(state.commits).toBe(1);
       expect(state.outputs ?? []).toEqual([]);
       expect(f.observe()).toEqual(kept);

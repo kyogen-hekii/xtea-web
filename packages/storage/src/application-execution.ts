@@ -60,7 +60,13 @@ import { executeTableOperator, type OperatorRequest } from './application-table-
 import { missingReferenceValue } from './application-record-values';
 import { validateHeaderKeyDialogValue } from './application-header-key-input';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
-import { FieldValidationError, StorageError, TimerPreviewBoundaryError } from './errors';
+import {
+  FieldValidationError,
+  StorageError,
+  TimerPreviewBoundaryError,
+  isTerminalHostError,
+  terminalHostError,
+} from './errors';
 import { assertMainWrite } from './application-store';
 import { ListReadSnapshot } from './application-list-read-snapshot';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
@@ -191,13 +197,18 @@ export class ScriptExecution {
   private cleanupFailure?: Error;
   /** Whole-transaction loss is fatal to every frame sharing this connection. */
   private transactionFailure?: Error;
+  private terminalHostFailure?: Error;
+  /** Native catches show an error independently of their returned Map99. */
+  private readonly exceptionDiagnostics = new Set<string>();
   private assertTransactionOwner() {
     if (this.transactionFailure) throw this.transactionFailure;
   }
   private loseTransaction(cause?: unknown) {
-    this.transactionFailure ??= new Error(
-      '取引が失われたため処理を終了しました。' + (cause instanceof Error ? cause.message : ''),
-      { cause },
+    this.transactionFailure ??= terminalHostError(
+      new Error(
+        '取引が失われたため処理を終了しました。' + (cause instanceof Error ? cause.message : ''),
+        { cause },
+      ),
     );
     // Guest code can catch a COMMIT exception. Retire SQL immediately so a
     // subsequent operator cannot autocommit outside the lost frame stack.
@@ -468,6 +479,17 @@ export class ScriptExecution {
     while (!step.done) {
       const read = step.value;
       try {
+        read.rules.enableSyncControl(
+          (input) => {
+            if (input.action === 'commit') this.commit();
+            else if (input.action === 'rollback') this.rollback();
+            else if (input.action === 'cancel') {
+              if (input.args[0]) this.appendLog(String(input.args[0]));
+            } else throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
+            return null;
+          },
+          () => this.markWrite(),
+        );
         step = steps.next(applicationList(this.db, read.functionId, read.query, read.rules, true));
       } catch (error) {
         step = steps.throw(error);
@@ -833,10 +855,12 @@ export class ScriptExecution {
           await read.rules.enableAsync(
             (input) => {
               const frame = this.batchFrame;
-              if (input.action === 'cancel' && frame?.fn.id === dialog.functionId) {
-                // The guest cancellation API owns the immediate Map mutation.
-                // This flag only closes the frame; never reset later script/child codes.
-                frame.close = { message: String(input.args[0] ?? '') };
+              if (input.action === 'cancel') {
+                // XF100 changes its Map only; XF110 also closes the active frame.
+                // The guest owns01 and any subsequent script/child override.
+                if (frame?.fn.id === dialog.functionId)
+                  frame.close = { message: String(input.args[0] ?? '') };
+                else if (input.args[0]) this.appendLog(String(input.args[0]));
                 return Promise.resolve(null);
               }
               return this.control(input, depth, dialog.functionId);
@@ -958,7 +982,7 @@ export class ScriptExecution {
     private readonly timerLeaseMs: number = 300000,
     private readonly timerLimits: TimerExecutionLimits = {},
     /** Trusted host barrier, absent for owner/local executions. */
-    private readonly authorize?: (phase: ExecutionAuthorizationPhase) => void,
+    private readonly authorizationHook?: (phase: ExecutionAuthorizationPhase) => void,
     private readonly frames?: ExecutionFrameObserver,
   ) {
     // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
@@ -975,7 +999,7 @@ export class ScriptExecution {
       logs: [],
     };
     this.checkpoint = structuredClone(session);
-    if (authorize) bindTransactionGuard(db, () => authorize('commit'));
+    if (authorizationHook) bindTransactionGuard(db, () => this.authorize('commit'));
     bindSession(db, session, this.document, preparation);
   }
 
@@ -1760,6 +1784,17 @@ export class ScriptExecution {
   ) {
     this.assertTransactionOwner();
     this.authorize?.('presentation');
+    if (this.exceptionDiagnostics.size) {
+      const messages = [...this.exceptionDiagnostics].filter(
+        (message) => !dialog.message.includes(message),
+      );
+      this.exceptionDiagnostics.clear();
+      dialog = {
+        ...dialog,
+        message: [dialog.message, ...messages].filter(Boolean).join('\n'),
+        messageSeverity: 'error',
+      };
+    }
     if (!preserveSelection) {
       this.offered.clear();
       this.offeredOrder.clear();
@@ -1823,6 +1858,52 @@ export class ScriptExecution {
       console: { ...console, lines: all.slice(-limit), omitted },
     };
   }
+  /** The single error-level classifier: called only from native exception
+   * catches, never for guest RETURN_CODE99/RETURN_MESSAGE or ordinary logging.
+   * Keep provenance outside Maps and preserve it for both dialogs and log replay. */
+  private recordExceptionDiagnostic(message: string, alreadyLogged = false) {
+    if (!alreadyLogged) this.appendLog(message);
+    this.exceptionDiagnostics.add(message);
+    const count =
+      this.state.console || this.retainedConsoleRecord
+        ? boundedConsoleText(message).text.split('\n').length
+        : 1;
+    const first = Math.max(this.consoleProcessOmitted ? 1 : 0, this.state.logs.length - count);
+    this.state = {
+      ...this.state,
+      errorDiagnostics: [...new Set([...(this.state.errorDiagnostics ?? []), message])].slice(-200),
+      errorLogIndices: [
+        ...new Set([
+          ...(this.state.errorLogIndices ?? []),
+          ...Array.from({ length: this.state.logs.length - first }, (_, index) => first + index),
+        ]),
+      ].slice(-200),
+    };
+  }
+
+  /** Delete a process entry and its identity together. Diagnostic history is
+   * separate, so bounded log retention never erases a caught exception alert. */
+  private deleteLog(index: number) {
+    if (index < 0 || index >= this.state.logs.length) return;
+    this.state = {
+      ...this.state,
+      logs: this.state.logs.filter((_, position) => position !== index),
+      errorLogIndices: (this.state.errorLogIndices ?? [])
+        .filter((position) => position !== index)
+        .map((position) => (position > index ? position - 1 : position)),
+    };
+  }
+  private replaceLastStatusLog() {
+    const index = this.state.logs.length - 1;
+    // Native exceptions have a separate popup/log channel, not a replaceable
+    // status line. Keep them, and append the new ordinary status instead.
+    if (
+      index >= (this.consoleProcessOmitted ? 1 : 0) &&
+      !this.state.errorLogIndices?.includes(index)
+    )
+      this.deleteLog(index);
+  }
+
   /** All console-owned process messages share a bounded, visibly truncated log. */
   private appendLog(message: string) {
     if (!this.state.console && !this.retainedConsoleRecord) {
@@ -1833,7 +1914,11 @@ export class ScriptExecution {
       };
       return;
     }
+    const prefix = this.consoleProcessOmitted ? 1 : 0;
     const previous = this.consoleProcessOmitted ? this.state.logs.slice(1) : this.state.logs;
+    const indices = (this.state.errorLogIndices ?? [])
+      .map((index) => index - prefix)
+      .filter((index) => index >= 0);
     const bounded = boundedConsoleText(message);
     const all = [...previous, ...bounded.text.split('\n')];
     const limit = this.timerLimits.lines ?? 200;
@@ -1846,8 +1931,17 @@ export class ScriptExecution {
           ? { console: { ...this.state.console, processOmitted: this.consoleProcessOmitted } }
           : {}),
         logs: [`${this.consoleProcessOmitted} lines omitted`, ...all.slice(-(limit - 1))],
+        errorLogIndices: indices
+          .map((index) => index - Math.max(0, all.length - (limit - 1)) + 1)
+          .filter((index) => index >= 1),
       };
-    } else this.state = { ...this.state, sequence: ++this.stateSequence, logs: all };
+    } else
+      this.state = {
+        ...this.state,
+        sequence: ++this.stateSequence,
+        logs: all,
+        errorLogIndices: indices,
+      };
   }
   private recordConsole() {
     const console = this.state.console;
@@ -1872,6 +1966,12 @@ export class ScriptExecution {
         ...(consoleCount ? console.lines.slice(-consoleCount) : []),
       ];
       const omitted = previousOmitted + lines.length - kept.length;
+      this.state.errorLogIndices = (this.state.errorLogIndices ?? [])
+        .map(
+          (index) =>
+            index - (this.consoleProcessOmitted ? 1 : 0) - (process.length - processCount) + 1,
+        )
+        .filter((index) => index >= 1 && index <= processCount);
       this.state.logs = [`${omitted} lines omitted`, ...kept];
       return omitted;
     }
@@ -2049,12 +2149,38 @@ export class ScriptExecution {
     this.state = { ...this.state, sequence: ++this.stateSequence };
     return Promise.resolve(this.visibleState());
   }
+  private rememberHostFailure(error: unknown) {
+    if (isTerminalHostError(error)) this.terminalHostFailure ??= error;
+  }
+  private hostTurn<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      this.rememberHostFailure(error);
+      throw error;
+    }
+  }
+  /** A trusted denial remains terminal even if a guest catches or replaces it. */
+  private authorize(phase: ExecutionAuthorizationPhase) {
+    // Authenticated read/replay still works after a failed run. Execution turns
+    // and checkpoints remain poisoned; the hook separately revalidates readers.
+    if (this.terminalHostFailure && phase !== 'reply' && phase !== 'output')
+      throw this.terminalHostFailure;
+    try {
+      this.authorizationHook?.(phase);
+    } catch (error) {
+      this.terminalHostFailure = terminalHostError(error);
+      throw this.terminalHostFailure;
+    }
+  }
   private guard() {
+    if (this.terminalHostFailure) throw this.terminalHostFailure;
     if (this.stopped) throw new Error('処理を中止しました。');
     this.assertTransactionOwner();
     this.authorize?.('dispatch');
     const limit = this.state.console?.schedule ? (this.timerLimits.operations ?? 10000) : 10000;
-    if (++this.operations > limit) throw new Error('処理のAPI呼出回数が上限を超えました。');
+    if (++this.operations > limit)
+      throw terminalHostError(new Error('処理のAPI呼出回数が上限を超えました。'));
   }
   private resetSession() {
     Object.assign(this.session, structuredClone(this.checkpoint));
@@ -2071,6 +2197,7 @@ export class ScriptExecution {
     });
   }
   private commit() {
+    if (this.terminalHostFailure) throw this.terminalHostFailure;
     this.assertTransactionOwner();
     if (TableEvaluators.inOperation(this.db))
       throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
@@ -2555,6 +2682,7 @@ export class ScriptExecution {
         RETURN_MESSAGE: message,
       };
       this.selectionRules?.replaceReturnMap(returned);
+      this.recordExceptionDiagnostic(message);
       return { parameters, returnMap: returned, normalErrorReturn: true, childError: message };
     } finally {
       try {
@@ -3713,7 +3841,14 @@ export class ScriptExecution {
     const boundary = this.boundary();
     try {
       await frame.rules.enableAsync(
-        (input) => this.control(input, depth, functionId),
+        (input) => {
+          if (input.action === 'cancel') {
+            frame.requestClose();
+            if (input.args[0]) this.appendLog(String(input.args[0]));
+            return Promise.resolve(null);
+          }
+          return this.control(input, depth, functionId);
+        },
         () => this.markWrite(),
       );
       let message = await frame.open();
@@ -3724,6 +3859,12 @@ export class ScriptExecution {
         return result;
       }
       for (;;) {
+        if (frame.closedAtEntry) {
+          const result = frame.result();
+          this.endBoundary(boundary);
+          this.commitReturn(result.returnMap, functionId);
+          return result;
+        }
         const reply = await this.dialog(frame.dialog(message));
         this.guard();
         if (reply.cancel) {
@@ -3942,17 +4083,27 @@ export class ScriptExecution {
       if (result.returnMap.RETURN_CODE === '99') this.resetSession();
       this.publishSession(structuredClone(this.session), 'close');
       if (this.state.console) this.recordConsole();
+      // Keep direct-launch error presentation separate from invocation semantics.
+      // There is no suspended caller here: retain the existing failed UI badge,
+      // but expose the native Map99 instead of throwing it away as an exception.
+      const reportDiagnostic = ['XF290', 'XF390'].includes(
+        this.document.functions.find((fn) => fn.id === this.state.functionId)?.type ?? '',
+      )
+        ? result.childError
+        : undefined;
       this.state = {
         ...this.state,
-        status: 'completed',
+        status: reportDiagnostic ? 'failed' : 'completed',
+        ...(reportDiagnostic ? { error: reportDiagnostic } : {}),
         result: result.returnMap,
-        outputs:
-          // XF290.execute renders an ordinary99 before returning normally. Other
-          // callers'99 completion still suppresses their enclosing output set.
-          result.returnMap.RETURN_CODE === '99' &&
-          !['XF290', 'XF390'].includes(
-            this.document.functions.find((fn) => fn.id === this.state.functionId)?.type ?? '',
-          )
+        outputs: reportDiagnostic
+          ? undefined
+          : // XF290.execute renders an ordinary99 before returning normally. Other
+            // callers'99 completion still suppresses their enclosing output set.
+            result.returnMap.RETURN_CODE === '99' &&
+              !['XF290', 'XF390'].includes(
+                this.document.functions.find((fn) => fn.id === this.state.functionId)?.type ?? '',
+              )
             ? []
             : [...this.outputs.values()].map(({ bytes, ...meta }) => ({
                 ...meta,
@@ -4174,21 +4325,18 @@ export class ScriptExecution {
             depth + 1,
             input.args[2] as MapTransfer | undefined,
           );
-          // Preserve existing screen/XF000 corrective recovery for actual report
-          // errors, not deliberately returned99. Report scripts themselves receive
-          // the native error Map and may continue through either call API.
+          // XF290:145–161,315–369 / XF390:188–201,493–542 return their
+          // caught-error Map99. Its diagnostic is already logged separately:
+          // never turn that valid return back into an exception/commit poison.
+          // Other owners' existing diagnostic contracts are separate.
           const childError = (result as { childError?: string }).childError;
           const callerType = this.document.functions.find((fn) => fn.id === callerId)?.type;
           const reportError = ['XF290', 'XF390'].includes(
             this.document.functions.find((fn) => fn.id === String(input.args[0]))?.type ?? '',
           );
-          if (
-            childError &&
-            (callerType === 'XF000' ||
-              (reportError && !['XF290', 'XF390'].includes(callerType ?? '')))
-          )
-            throw new Error(childError);
+          if (childError && !reportError && callerType === 'XF000') throw new Error(childError);
         } catch (error) {
+          this.rememberHostFailure(error);
           // No child work ran at a clean preview boundary; it is an actionable
           // CHECK refusal, not a failed child that poisons a later correction.
           if (!(error instanceof TimerPreviewBoundaryError)) this.failedChild = true;
@@ -4232,21 +4380,11 @@ export class ScriptExecution {
       case 'log':
         if (input.action === 'status' && this.state.console) {
           this.consoleLine(String(input.args[0]), !!input.args[1]);
-        } else if (this.state.console || this.retainedConsoleRecord) {
-          if (
-            !this.state.console &&
-            input.action === 'status' &&
-            input.args[1] &&
-            this.state.logs.length > (this.consoleProcessOmitted ? 1 : 0)
-          )
-            this.state.logs.pop();
-          this.appendLog(String(input.args[0]));
         } else {
-          const logs = [...this.state.logs];
-          if (input.action === 'status' && input.args[1]) logs.pop();
-          logs.push(String(input.args[0]));
-          if (logs.length > 200) logs.shift();
-          this.state = { ...this.state, sequence: ++this.stateSequence, logs };
+          if (input.action === 'status' && input.args[1]) this.replaceLastStatusLog();
+          this.appendLog(String(input.args[0]));
+          if (!this.state.console && !this.retainedConsoleRecord)
+            while (this.state.logs.length > 200) this.deleteLog(0);
         }
         break;
       default:
@@ -4286,30 +4424,34 @@ export class ScriptExecution {
     depth: number,
     transfer?: MapTransfer,
   ) {
-    // Script calls carry their own graph and restore it inside the suspended VM.
-    // UI calls have no VM on the stack: use the nearest owning frame, preserving shallow
-    // copy semantics (object values shared even when HEADER/CALL copy the Map itself).
-    const reportDiagnosticCall =
-      !transfer &&
-      ['XF290', 'XF390'].includes(
-        this.document.functions.find((fn) => fn.id === functionId)?.type ?? '',
-      );
-    const owner = transfer ? undefined : this.graphOwner;
-    // UI-generated parameters are a fresh Map, while retaining shared values.
-    // Script calls (and XF300 ADD) explicitly carry the shared argument Map root.
-    if (owner) transfer = { ...owner.mapGraph(), parametersMapId: undefined };
-    let graph: MapTransfer | undefined = transfer
-      ? { ...transfer, returned: { ...transfer.parameters }, returnedMapId: undefined }
-      : undefined;
-    const result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
-      graph = value;
-    });
-    // Direct launch/UI recovery predates native script error-Map support. Keep its
-    // diagnostic path (and unadopted caller Maps), not an empty returned message.
-    if (reportDiagnosticCall && result.childError) throw new Error(result.childError);
-    owner?.applyGraph(graph);
-    validateReturnMap(result.returnMap, functionId);
-    return { ...result, graph };
+    try {
+      // Script calls carry their own graph and restore it inside the suspended VM.
+      // UI calls have no VM on the stack: use the nearest owning frame, preserving shallow
+      // copy semantics (object values shared even when HEADER/CALL copy the Map itself).
+      const owner = transfer ? undefined : this.graphOwner;
+      // UI-generated parameters are a fresh Map, while retaining shared values.
+      // Script calls (and XF300 ADD) explicitly carry the shared argument Map root.
+      if (owner) transfer = { ...owner.mapGraph(), parametersMapId: undefined };
+      let graph: MapTransfer | undefined = transfer
+        ? { ...transfer, returned: { ...transfer.parameters }, returnedMapId: undefined }
+        : undefined;
+      const result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
+        graph = value;
+      });
+      if (this.terminalHostFailure) throw this.terminalHostFailure;
+      // A native caught-report diagnostic is not a failed invocation. Apply its
+      // graph/current Map exactly as on any other valid return, including UI calls.
+      // Invalid Maps and genuine host refusals still throw through the guards below.
+      owner?.applyGraph(graph);
+      validateReturnMap(result.returnMap, functionId);
+      return { ...result, graph };
+    } catch (error) {
+      // Retain trusted origin BEFORE a native caller can catch/reset/wrap it.
+      // This includes callee throws and terminal graph/Map failures, not just
+      // successful returns. Ordinary report99 and unmarked errors stay ordinary.
+      this.rememberHostFailure(error);
+      throw this.terminalHostFailure ?? error;
+    }
   }
 
   private async invokeFunction(
@@ -4579,11 +4721,17 @@ export class ScriptExecution {
           [...this.outputs.values()].reduce((sum, out) => sum + out.bytes.length, bytes.length) >
             32 * 1024 * 1024
         )
-          throw new Error('一連のPDF出力の上限(20件/32MB)を超えています。');
+          throw terminalHostError(new Error('一連のPDF出力の上限(20件/32MB)を超えています。'));
         closing = true;
-        const result = rules.finalizeReportReturn({ name, id }, fn.type === 'XF390');
-        capture(result.graph);
-        validateReturnMap(result.returnMap, functionId);
+        let result: ReturnType<RuleExecution['finalizeReportReturn']>;
+        try {
+          result = rules.finalizeReportReturn({ name, id }, fn.type === 'XF390');
+          capture(result.graph);
+          validateReturnMap(result.returnMap, functionId);
+        } catch (error) {
+          // Invalid terminal Maps/serialization cannot become a caught report99.
+          throw terminalHostError(error);
+        }
         const output: ReportOutput = {
           id,
           name,
@@ -4615,20 +4763,32 @@ export class ScriptExecution {
         if (
           closing ||
           this.stopped ||
+          // A real failed child/host refusal may have been caught by guest code.
+          // Its later commit refusal is not an ordinary report error to repair.
+          this.failedChild ||
+          isTerminalHostError(error) ||
           error instanceof RuleVMError ||
           (error instanceof StorageError && !(error instanceof RuleScriptError))
         )
           throw error;
         const message = error instanceof Error ? error.message : String(error);
         this.appendLog(message);
-        rules.setReportReturnCode('99');
-        const result = rules.finalizeReportReturn();
-        capture(result.graph);
-        // This frame recovered its nested call exception as a valid native99 Map.
-        // Restore only its own failure state, after capture succeeds: prior caller
-        // failures and unrecoverable/invalid terminal Maps must remain blocking.
-        this.failedChild = failedBefore;
-        return { ...result, normalErrorReturn: true, childError: message };
+        try {
+          rules.setReportReturnCode('99');
+          const result = rules.finalizeReportReturn();
+          capture(result.graph);
+          // Only a valid ordinary-error Map may recover this frame. A failure
+          // while finalizing that Map is terminal, never another script error99.
+          this.failedChild = failedBefore;
+          // XF290:148–151 / XF390:188–192 shows every caught report error,
+          // not only setup errors. Keep that diagnostic separate from native99.
+          // Direct roots display it via failed presentation; native callers need
+          // it in their next dialog as well as the log, never a fabricated Map key.
+          this.recordExceptionDiagnostic(message, true);
+          return { ...result, normalErrorReturn: true, childError: message };
+        } catch (recoveryError) {
+          throw terminalHostError(recoveryError);
+        }
       } finally {
         this.graphOwner = parent;
         rules.close();
@@ -5080,7 +5240,7 @@ export class ScriptExecution {
         const message = error.message;
         // Native cancelWithScriptException displays its diagnostic before returning
         // 99. Keep it visible even if a caller ignores/replaces the child's Map.
-        this.appendLog(message);
+        this.recordExceptionDiagnostic(message);
         returned = { ...returned, RETURN_CODE: '99', RETURN_MESSAGE: message };
         return { parameters, returnMap: returned, normalErrorReturn: true };
       } finally {
@@ -5190,60 +5350,80 @@ export class ScriptExecution {
     const evaluators = new TableEvaluators(this.db, this.document, functionId, () =>
       this.markWrite(),
     );
-    const evaluatorBridge = vm.newFunction('__evaluator', (request) => {
-      const input = JSON.parse(vm.getString(request)) as EvaluatorRequest;
-      if (input.action !== 'abort') this.guard();
-      return vm.newString(JSON.stringify(evaluators.request(input)));
-    });
-    const sessionBridge = vm.newFunction('__session', (request) => {
-      this.guard();
-      evaluators.assertActive();
-      const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
-      if (!Object.hasOwn(methods, input.name))
-        throw new Error('未対応のSession APIです: ' + input.name);
-      const began = Date.now();
-      const response = vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
-      // A thrown refusal/argument error earns no host-time credit.
-      if (
-        [
-          'executeProgram',
-          'browseFile',
-          'editFile',
-          'sendMail',
-          'requestWebService',
-          'createWebServiceRequest',
-          'getAddressFromZipNo',
-        ].includes(input.name)
-      )
-        deadline += Date.now() - began;
-      return response;
-    });
-    const tableBridge = vm.newFunction('__table', (request) => {
-      this.guard();
-      evaluators.assertActive();
-      const input = JSON.parse(vm.getString(request)) as OperatorRequest;
-      const result = executeTableOperator(this.db, this.document, input, functionId);
-      if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
-        evaluators.noteWrite();
-      return vm.newString(JSON.stringify(result));
-    });
+    const evaluatorBridge = vm.newFunction('__evaluator', (request) =>
+      this.hostTurn(() => {
+        const input = JSON.parse(vm.getString(request)) as EvaluatorRequest;
+        if (input.action !== 'abort') this.guard();
+        return vm.newString(JSON.stringify(evaluators.request(input)));
+      }),
+    );
+    const sessionBridge = vm.newFunction('__session', (request) =>
+      this.hostTurn(() => {
+        this.guard();
+        evaluators.assertActive();
+        const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
+        if (!Object.hasOwn(methods, input.name))
+          throw new Error('未対応のSession APIです: ' + input.name);
+        const began = Date.now();
+        const response = vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
+        // A thrown refusal/argument error earns no host-time credit.
+        if (
+          [
+            'executeProgram',
+            'browseFile',
+            'editFile',
+            'sendMail',
+            'requestWebService',
+            'createWebServiceRequest',
+            'getAddressFromZipNo',
+          ].includes(input.name)
+        )
+          deadline += Date.now() - began;
+        return response;
+      }),
+    );
+    const tableBridge = vm.newFunction('__table', (request) =>
+      this.hostTurn(() => {
+        this.guard();
+        evaluators.assertActive();
+        const input = JSON.parse(vm.getString(request)) as OperatorRequest;
+        const result = executeTableOperator(this.db, this.document, input, functionId);
+        if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
+          evaluators.noteWrite();
+        return vm.newString(JSON.stringify(result));
+      }),
+    );
+    let cancelled = false;
     const controlBridge = vm.newAsyncifiedFunction('__control', (request) => {
       // Refused calls must not suspend or replenish the guest's budget.
-      this.guard();
-      evaluators.assertActive();
-      const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
-      if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
-        throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
+      const input = this.hostTurn(() => {
+        this.guard();
+        evaluators.assertActive();
+        const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+        if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
+          throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
+        return input;
+      });
       const began = Date.now();
       pendingHostControls++;
       return (async () => {
         let completed = false;
         try {
-          const result = await this.control(input, depth, functionId);
+          // XF000.cancelWithMessage marks errorHasOccured but does not throw
+          // or interrupt the remaining script (XF000.java:571–577,616–627).
+          let result: unknown;
+          if (input.action === 'cancel' && depth > 0 && !consoleMode) {
+            cancelled = true;
+            if (input.args[0]) this.appendLog(String(input.args[0]));
+            result = null;
+          } else result = await this.control(input, depth, functionId);
           this.guard();
           const response = vm.newString(JSON.stringify(result));
           completed = true;
           return response;
+        } catch (error) {
+          this.rememberHostFailure(error);
+          throw error;
         } finally {
           pendingHostControls--;
           // Pause only elapsed successful host work, never renew guest time.
@@ -5264,12 +5444,20 @@ export class ScriptExecution {
     try {
       const evaluate = async (text: string, label: string) => {
         const result = await vm.evalCodeAsync(text, label);
+        if (this.terminalHostFailure) {
+          if (result.error) result.error.dispose();
+          else result.value.dispose();
+          evaluators.abortPending();
+          throw this.terminalHostFailure;
+        }
         if (result.error) {
-          const error = vm.dump(result.error) as { message?: string };
+          const error = vm.dump(result.error) as { name?: string; message?: string };
           result.error.dispose();
           // An interrupted guest may never run TableEvaluator.write's catch.
           // Host unwind precedes invokeFunction's ancestor-savepoint rollback.
           evaluators.abortPending();
+          if (error.name === 'InternalError')
+            throw new RuleVMError(error.message ?? 'スクリプトエンジンを中断しました。');
           throw new Error(
             functionId + ' / ' + label + ': ' + (error.message ?? 'スクリプトエラー'),
           );
@@ -5314,7 +5502,7 @@ export class ScriptExecution {
           'environment',
         )
       ).dispose();
-      if (!repeatedScript && (hasScript || !consoleMode))
+      if (!repeatedScript && (hasScript || !consoleMode) && (!depth || consoleMode))
         for (const shared of sharedScripts)
           (await evaluate(shared.text, shared.name || shared.id)).dispose();
       let stickyError = false;
@@ -5335,9 +5523,39 @@ export class ScriptExecution {
               'timer script',
             )
           ).dispose();
-        } else
-          for (const script of scripts)
-            (await evaluate(script.text, script.name || script.id)).dispose();
+        } else {
+          try {
+            if (depth && !consoleMode)
+              for (const shared of sharedScripts)
+                (await evaluate(shared.text, shared.name || shared.id)).dispose();
+            for (const script of scripts)
+              (await evaluate(script.text, script.name || script.id)).dispose();
+          } catch (error) {
+            // XF000.execute catches child script exceptions, rolls back and
+            // returns its Map99 (XF000.java:349–357,579–627; Session:2992–2999).
+            // External cancellation, invalid VMs/atomic cleanup and console
+            // ownership remain terminal rather than becoming a normal child map.
+            if (
+              !depth ||
+              consoleMode ||
+              this.stopped ||
+              this.failedChild ||
+              this.previewDepth ||
+              TableEvaluators.inOperation(this.db) ||
+              isTransactionCheckpointProhibited(this.db) ||
+              evaluators.failure ||
+              isTerminalHostError(error) ||
+              error instanceof RuleVMError
+            )
+              throw error;
+            this.guard();
+            this.authorize?.('dispatch');
+            this.recordExceptionDiagnostic(error instanceof Error ? error.message : String(error));
+            cancelled = true;
+          }
+        }
+        if (cancelled)
+          (await evaluate('instance.returnMap.put("RETURN_CODE","99")', 'error close')).dispose();
         const output = await evaluate(
           '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
           'result',
@@ -5390,7 +5608,7 @@ export class ScriptExecution {
               );
           } else if (raw.returnMap.RETURN_MESSAGE != null && raw.returnMap.RETURN_MESSAGE !== '') {
             this.appendLog(String(raw.returnMap.RETURN_MESSAGE));
-            if (this.state.logs.length > 200) this.state.logs.shift();
+            if (this.state.logs.length > 200) this.deleteLog(0);
           }
           capture(raw.graph);
           // XF000 normal 99 ordinarily rolls back shared pending work. Inside an atomic/preview

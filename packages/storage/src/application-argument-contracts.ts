@@ -1,5 +1,5 @@
 import { isLongTransfer, type ScriptParameters } from '@xtea/model';
-import { StorageError } from './errors';
+import { StorageError, terminalHostError } from './errors';
 
 /** Native closeFunction dereferences RETURN_CODE. Do not silently repair deletion/null. */
 export function validateReturnMap(values: ScriptParameters, functionId = ''): ScriptParameters {
@@ -8,9 +8,11 @@ export function validateReturnMap(values: ScriptParameters, functionId = ''): Sc
     code == null ||
     (!isLongTransfer(code) && !['string', 'number', 'boolean'].includes(typeof code))
   )
-    throw new StorageError(
-      `${functionId}: RETURN_CODE must be a non-null scalar (key missing, null or invalid).`,
-      422,
+    throw terminalHostError(
+      new StorageError(
+        `${functionId}: RETURN_CODE must be a non-null scalar (key missing, null or invalid).`,
+        422,
+      ),
     );
   return values;
 }

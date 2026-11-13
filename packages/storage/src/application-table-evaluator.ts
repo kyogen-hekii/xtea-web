@@ -8,6 +8,7 @@ import {
   retainedScriptBindings,
   type ModelDocument,
   type ModelTable,
+  type ModelField,
   type RecordValues,
 } from '@xtea/model';
 import { assertMainWrite, quoteIdentifier as quote } from './application-store';
@@ -41,6 +42,23 @@ import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where'
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { onTransactionRollback } from './sqlite';
+
+// XFTableEvaluator.java:1616–1625 checks CHAR length only. VARCHAR length
+// belongs to the SQL operation (-1), not a field error (0), even in CHECK.
+function evaluatorField(field: ModelField, value: string | null) {
+  return field.type === 'VARCHAR' && value !== null
+    ? { ...field, size: Math.max(field.size, value.length) }
+    : field;
+}
+function evaluatorLookupTable(table: ModelTable, values: RecordValues): ModelTable {
+  return {
+    ...table,
+    fields: table.fields.map((field) => evaluatorField(field, values[field.id] ?? null)),
+  };
+}
+function evaluatorNormalized(table: ModelTable, values: RecordValues, skip: string[] = []) {
+  return normalized(evaluatorLookupTable(table, values), values, skip);
+}
 
 type Entry = {
   table: ModelTable;
@@ -314,7 +332,7 @@ export class TableEvaluators {
       if (!field || (alias !== table.id && !ref?.displayFields.includes(fieldId)))
         throw new Error('Evaluator項目がありません: ' + alias + '.' + fieldId);
       try {
-        const normalized = normalizeNativeFieldValue(field, value);
+        const normalized = normalizeNativeFieldValue(evaluatorField(field, value), value);
         const choices = fieldChoices(this.db, this.document, field);
         const selected =
           normalized !== null && field.type === 'CHAR' ? unpadChar(normalized) : normalized;
@@ -517,8 +535,12 @@ export class TableEvaluators {
         !before ||
         JSON.stringify(before) !== JSON.stringify(entry.current) ||
         this.version(table, before) !== entry.currentVersion
-      )
+      ) {
+        // XFTableEvaluator.java:624–630: optimistic UPDATE affects zero rows;
+        // BU has already run, but AU must not run and no exception escapes.
+        if (kind === 'update') return { count: 0 };
         throw new StorageError('取得後にデータが変更されています。再取得してください。', 409);
+      }
       if (
         primaryKey(table).some(
           (id) =>
@@ -530,13 +552,22 @@ export class TableEvaluators {
     }
     try {
       if (kind !== 'delete') {
-        values = { ...inputValues, ...normalized(table, inputValues, auto) };
+        values = { ...inputValues, ...evaluatorNormalized(table, inputValues, auto) };
         validateFieldChoices(this.db, this.document, table, values, auto);
       }
       if (kind === 'delete') guardDelete(this.db, this.document, table, values);
       else {
         validateReferences(this.db, this.document, table, values);
-        validateUniqueKeys(this.db, this.document, table, values, before, auto);
+        // XFTableEvaluator.java:690–765,919–975 binds the complete key to
+        // a SELECT. VARCHAR length constrains storage, not duplicate lookup.
+        validateUniqueKeys(
+          this.db,
+          this.document,
+          evaluatorLookupTable(table, values),
+          values,
+          before,
+          auto,
+        );
       }
     } catch (error) {
       if (error instanceof StorageError && error.status !== 500)
@@ -564,13 +595,42 @@ export class TableEvaluators {
         throw new StorageError('明細内連番が上限に達しています。', 422, detail);
       generated[detail] = String(next);
     }
+    values = { ...values, ...generated };
+    const emptyNumbers = Object.keys(generated).filter(
+      (id) =>
+        generated[id] === '' &&
+        table.fields.some((field) => field.id === id && ['CHAR', 'VARCHAR'].includes(field.type)),
+    );
     if (kind !== 'delete') {
-      values = { ...values, ...generated };
-      values = { ...values, ...normalized(table, values) };
-      validateFieldChoices(this.db, this.document, table, values);
+      // XFTableEvaluator.java:548–562 assigns numbers AFTER input validation,
+      // then writes their SQL string values (:845–877; XFUtility:926–935).
+      // A generated empty character value is not a new missing user input:
+      // NOT NULL CHAR stores a blank padded key, while ordinary blank inputs
+      // still go through the unchanged pre-generation required validation.
+      values = { ...values, ...evaluatorNormalized(table, values, emptyNumbers) };
+      validateFieldChoices(this.db, this.document, table, values, emptyNumbers);
       validateReferences(this.db, this.document, table, values);
-      validateUniqueKeys(this.db, this.document, table, values, before);
+      validateUniqueKeys(
+        this.db,
+        this.document,
+        evaluatorLookupTable(table, values),
+        values,
+        before,
+      );
     }
+    if (
+      kind !== 'delete' &&
+      table.fields.some(
+        (field) =>
+          !field.virtual &&
+          field.type === 'VARCHAR' &&
+          values[field.id] !== null &&
+          (values[field.id]?.length ?? 0) > field.size,
+      )
+    )
+      // SQLite has no VARCHAR bound: emulate the SQL constraint result at the
+      // same persistence boundary. XFTableOperator.java:630–648,702–709.
+      return { count: -1, values, generated };
     const fields: RecordValues = {};
     // DELETE consumes only its guarded PK/current-row snapshot, not an
     // INSERT/UPDATE payload or next counter. Never validate unused native values.
@@ -591,11 +651,13 @@ export class TableEvaluators {
             // nullable checks and AC/AU; DECIMAL parameters still need their scale.
             .map((field) => [
               field.id,
-              normalizeFieldValue(
-                field,
-                nativeFieldWriteValue(field, values[field.id] ?? null),
-                primaryKey(table).includes(field.id),
-              ),
+              emptyNumbers.includes(field.id)
+                ? (values[field.id] ?? null)
+                : normalizeFieldValue(
+                    field,
+                    nativeFieldWriteValue(field, values[field.id] ?? null),
+                    primaryKey(table).includes(field.id),
+                  ),
             ]),
         ),
       );

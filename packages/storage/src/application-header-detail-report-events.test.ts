@@ -161,9 +161,11 @@ for (const [label, ownerIndex] of [
       });
       const before = f.raw();
       const state = await f.start();
-      expect(state.status).toBe('failed');
-      expect(state.error).toContain('stop:' + label + '/' + phase);
-      expect(state.outputs).toBeUndefined();
+      // XF390:188–201,493–507 returns caught-error99 to XF000:471–497.
+      expect(state.status).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.logs.join('\n')).toContain('stop:' + label + '/' + phase);
+      expect(state.outputs ?? []).toEqual([]);
       expect(f.raw()).toEqual(before);
     });
 
@@ -178,9 +180,10 @@ test('S02 XF390 late terminal failure after all input/child replies rolls back b
     expect(state.status, state.error).toBe('waiting');
     state = await f.reply(state);
   }
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('late resumed failure');
-  expect(state.outputs).toBeUndefined();
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('late resumed failure');
+  expect(state.outputs ?? []).toEqual([]);
   expect(f.raw()).toEqual(before);
 });
 

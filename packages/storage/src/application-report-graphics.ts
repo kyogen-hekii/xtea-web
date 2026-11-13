@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { isTerminalHostError, terminalHostError } from './errors';
 import { rgb, type PDFPage, type PDFDocument, type PDFImage } from 'pdf-lib';
 import { resolveAsset, sourceField } from '@xtea/model';
 import { encodeBarcode } from '@xtea/model/barcode';
@@ -37,7 +38,7 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
     budget = { commands: 0, rectangles: 0, pixels: 0, images: new Map() };
     budgets.set(pdf, budget);
   }
-  if (++budget.commands > 2000) throw new Error('PDF描画は2000個以内です。');
+  if (++budget.commands > 2000) throw terminalHostError(new Error('PDF描画は2000個以内です。'));
   const args = token.args;
   // XF290:470 draws Line/Rect only in PARAGRAPH. Header chunks get null cb
   // (505/523), so geometry and Barcode are excluded, but images remain valid.
@@ -70,7 +71,8 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
   if (token.kind === 'Barcode') {
     const data = encodeBarcode(externalValue(args[0]!), args[1] || 'NW7');
     budget.rectangles += data.rectangles.length;
-    if (budget.rectangles > 200000) throw new Error('PDFバーコードの描画上限を超えています。');
+    if (budget.rectangles > 200000)
+      throw terminalHostError(new Error('PDFバーコードの描画上限を超えています。'));
     const scale = 0.8; // iText default X and 24-point linear bar height.
     const size = 8;
     // Controls stay in the encoded payload, but are not printable label glyphs.
@@ -168,15 +170,17 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
         if ('image/' + meta.format !== asset.mime) return '画像のコーデックが形式と一致しません';
         pixels = (meta.width ?? 0) * (meta.height ?? 0);
         png = await decoder.png().toBuffer();
-      } catch {
+      } catch (error) {
+        if (isTerminalHostError(error)) throw error;
         return '画像を読み込めません（破損・非対応形式・画素数上限16Miを確認）';
       }
       currentBudget.pixels += pixels;
       if (currentBudget.pixels > 32 * 1024 * 1024)
-        throw new Error('PDF画像の合計画素数上限32Miを超えています。');
+        throw terminalHostError(new Error('PDF画像の合計画素数上限32Miを超えています。'));
       try {
         return await pdf.embedPng(png);
-      } catch {
+      } catch (error) {
+        if (isTerminalHostError(error)) throw error;
         return '画像をPDF用に読み込めません';
       }
     })();

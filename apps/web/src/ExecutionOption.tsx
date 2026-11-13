@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ScriptDialog } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { acceptsRuntimeKey, RuntimeHelp } from './runtime-controls';
 
 export function ExecutionOption({
@@ -33,7 +34,7 @@ export function ExecutionOption({
     >
       <RuntimeHelp />
       <div className="script-dialog">
-        {dialog.message && <p>{dialog.message}</p>}
+        <ExecutionMessage dialog={dialog} />
         {error && <Notice>{error}</Notice>}
         <div className="dialog-options" role="group" aria-label="選択肢">
           {dialog.options.map((option, index) => (

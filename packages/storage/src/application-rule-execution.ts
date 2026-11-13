@@ -26,7 +26,13 @@ import {
   type AppFieldState,
   type ModelField,
 } from '@xtea/model';
-import { FieldValidationError, StorageError, TimerPreviewBoundaryError } from './errors';
+import {
+  FieldValidationError,
+  StorageError,
+  TimerPreviewBoundaryError,
+  isTerminalHostError,
+  terminalHostError,
+} from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
@@ -43,7 +49,12 @@ import type { MapTransfer } from './application-map-transfer';
 export class RuleScriptError extends StorageError {}
 
 /** Resource exhaustion/interruption invalidates the VM, not the submitted data. */
-export class RuleVMError extends Error {}
+export class RuleVMError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    terminalHostError(this);
+  }
+}
 
 export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
 
@@ -86,6 +97,11 @@ export class RuleExecution {
   private deadline = 0;
   private operations = 0;
   private vmFailure?: string;
+  private terminalHostFailure?: Error;
+
+  private rememberHostFailure(error: unknown) {
+    if (isTerminalHostError(error)) this.terminalHostFailure ??= error;
+  }
   private pendingHostControls = 0;
   private synchronousTurns = 0;
   private trustedParser?: QuickJSHandle;
@@ -159,6 +175,20 @@ export class RuleExecution {
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
   private control?: RuleControl;
+  private syncControl?: (input: { action: string; args: unknown[] }) => unknown;
+
+  /** Legacy synchronous list queries still execute standard checkpoint APIs.
+   * Only the guest script turn permits them; serializers/getters stay guarded. */
+  enableSyncControl(
+    control: (input: { action: string; args: unknown[] }) => unknown,
+    onWrite: () => void,
+  ) {
+    // An async VM cannot suspend through a legacy synchronous /query turn.
+    // Keep its original serializer/checkpoint guard around the Asyncify bridge.
+    if (this.asyncVm) return;
+    this.syncControl = control;
+    this.onWrite = onWrite;
+  }
   /** Preserve this one actionable host refusal through the async guest bridge. */
   private timerPreviewFailure?: TimerPreviewBoundaryError;
   private onWrite?: () => void;
@@ -207,6 +237,7 @@ export class RuleExecution {
   }
 
   private context() {
+    if (this.terminalHostFailure) throw this.terminalHostFailure;
     if (this.vmFailure) throw new RuleVMError(this.vmFailure);
     if (this.closed) throw new Error('終了したルール実行は再利用できません。');
     if (this.vm) return this.vm;
@@ -238,9 +269,15 @@ export class RuleExecution {
         const input = JSON.parse(vm.getString(request)) as T;
         // Abort is a validated cleanup-only operation. Exhausting an API quota
         // must not prevent a guest finally from releasing its own savepoint.
-        if (!(name === '__evaluator' && (input as EvaluatorRequest).action === 'abort'))
-          this.countApi();
-        return vm.newString(JSON.stringify(run(input)));
+        const cleanup = name === '__evaluator' && (input as EvaluatorRequest).action === 'abort';
+        if (this.terminalHostFailure && !cleanup) throw this.terminalHostFailure;
+        if (!cleanup) this.countApi();
+        try {
+          return vm.newString(JSON.stringify(run(input)));
+        } catch (error) {
+          this.rememberHostFailure(error);
+          throw error;
+        }
       });
       vm.setProp(vm.global, name, handle);
       handle.dispose();
@@ -288,6 +325,7 @@ export class RuleExecution {
     });
     if (this.asyncVm && this.control) {
       const handle = this.asyncVm.newAsyncifiedFunction('__control', (request) => {
+        if (this.terminalHostFailure) throw this.terminalHostFailure;
         this.countApi();
         const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
         evaluators.assertActive();
@@ -308,6 +346,7 @@ export class RuleExecution {
             completed = true;
             return response;
           } catch (error) {
+            this.rememberHostFailure(error);
             if (error instanceof TimerPreviewBoundaryError) this.timerPreviewFailure = error;
             throw error;
           } finally {
@@ -324,6 +363,14 @@ export class RuleExecution {
     } else
       bridge('__control', (input: { action: string; args: unknown[] }) => {
         evaluators.assertActive();
+        if (this.syncControl) {
+          if (['commit', 'rollback'].includes(input.action)) {
+            assertTransactionCheckpointAllowed(this.db);
+            if (evaluators.inOperation)
+              throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
+          }
+          return this.syncControl(input);
+        }
         if (input.action === 'cancel') throw new Error(String(input.args[0]));
         throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
       });
@@ -624,7 +671,7 @@ export class RuleExecution {
         this.vmFailure ??= message;
     }
     this.vmFailure ??= this.evaluators?.failure ?? undefined;
-    if (message || this.vmFailure) {
+    if (message !== undefined || this.vmFailure || this.terminalHostFailure) {
       result.value?.dispose();
       // Async interruption can skip all guest catch/finally blocks. Unwind this
       // VM's Evaluators while their SQL points still exist, BEFORE the caller
@@ -637,6 +684,9 @@ export class RuleExecution {
         this.vmFailure ??= 'TableEvaluatorの保存点の復旧に失敗しました。';
         throw new RuleVMError(this.vmFailure, { cause: cleanupError });
       }
+      // Preserve actual host origin even if guest code swallowed/replaced the
+      // Error. Ordinary same-text guest Errors remain RuleScriptError below.
+      if (this.terminalHostFailure) throw this.terminalHostFailure;
       if (this.vmFailure) throw new RuleVMError(this.vmFailure);
       if (timerPreviewFailure && message === timerPreviewFailure.message)
         throw new StorageError((label ? label + ': ' : '') + message, 422);
@@ -1956,7 +2006,11 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.context();
     for (const source of this.sources(scripts, label)) {
-      this.serialize(source.text, source.label).dispose();
+      // Native read scripts may commit/rollback; trusted host serializers may not.
+      (this.syncControl
+        ? this.eval(source.text, source.label)
+        : this.serialize(source.text, source.label)
+      ).dispose();
       this.evaluators?.assertActive();
     }
   }

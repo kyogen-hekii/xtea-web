@@ -193,6 +193,11 @@ export function Modal({
   const titleId = useId();
   const memory = useRuntimeFocus();
   const screen = focusKey ?? title;
+  // A request may remount after a child, so mount alone is not a reset. Remember
+  // focus for this screen AND reset/request identity: a fresh input step must
+  // not adopt a previous step's Cancel button merely because its title matches.
+  // Unversioned modal/inline screens retain their existing shared memory key.
+  const memoryKey = focusResetKey === undefined ? screen : JSON.stringify([screen, focusResetKey]);
   const ready = useRef(false);
   const previousBusy = useRef(true);
   const previousFocusKey = useRef(focusResetKey);
@@ -231,7 +236,7 @@ export function Modal({
     if (!dialog.open || [...window.document.querySelectorAll('dialog[open]')].at(-1) !== dialog)
       return;
     const elements = focusable(dialog).filter((element) => element.closest('dialog') === dialog);
-    const remembered = reset ? undefined : memory?.get(screen);
+    const remembered = reset ? undefined : memory?.get(memoryKey);
     const target =
       elements.find((element) => element.getAttribute('aria-invalid') === 'true') ??
       elements.find((element) => focusIdentity(element) === remembered) ??
@@ -239,7 +244,7 @@ export function Modal({
       elements.find((element) => element.matches('input,select,textarea')) ??
       elements.find((element) => !element.closest('.modal-heading'));
     restoreRuntimeFocus(target);
-  }, [busy, memory, screen, focusResetKey, visible]);
+  }, [busy, memory, memoryKey, focusResetKey, visible]);
   return (
     <dialog
       ref={attach}
@@ -271,7 +276,7 @@ export function Modal({
       }}
       onFocusCapture={(event) => {
         if (ready.current && !busy && event.target instanceof HTMLElement)
-          memory?.set(screen, focusIdentity(event.target));
+          memory?.set(memoryKey, focusIdentity(event.target));
       }}
       onKeyDown={(event) => {
         if (!visible || event.defaultPrevented) return;

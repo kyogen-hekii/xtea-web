@@ -167,13 +167,16 @@ for (const phase of phases)
       }
       const answer = { stepId: state.pending!.stepId, cancel: false, values: {} };
       const completed = await store.replyExecution(id, state.id, answer, 'owner');
-      // Thrown child failures poison this script invocation (native XF310.callFunction
-      // also closes on an exception). Preview child save/rollback cannot checkpoint.
+      // XF000.java:349–357,579–627 returns child99 and resumes this caller.
+      // The later XF310 cancellation still returns21. Actual preview checkpoint
+      // refusals remain terminal host failures, not converted child Maps.
       const failed =
-        ending.includes('error') ||
-        (phase === 'number-BC' && ['save', 'rollback'].includes(ending));
+        phase === 'number-BC' &&
+        (ending.includes('error') || ['save', 'rollback'].includes(ending));
       expect(completed.status, completed.error).toBe(failed ? 'failed' : 'completed');
       expect(completed.pending).toBeUndefined();
+      if (ending.includes('error') && phase !== 'number-BC')
+        expect(completed.logs.join('\n')).toContain('child lifetime failure');
       if (!failed)
         expect(completed.result).toMatchObject({
           RETURN_CODE: '21',

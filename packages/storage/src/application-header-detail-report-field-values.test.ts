@@ -131,9 +131,11 @@ for (const native of [false, true]) {
       ).toBe(0);
     }
     const failed = await f.finish(await f.start(false, true));
-    expect(failed.status).toBe('failed');
-    expect(failed.error).toContain('S03 late rollback');
-    expect(failed.outputs).toBeUndefined();
+    // XF390:188–201,493–507 returns error99; XF000:471–497 adopts it normally.
+    expect(failed.status).toBe('completed');
+    expect(failed.result?.RETURN_CODE).toBe('99');
+    expect(failed.logs.join('\n')).toContain('S03 late rollback');
+    expect(failed.outputs ?? []).toEqual([]);
     expect(failed.commits).toBe(0);
     expect(
       f.store.applicationList(f.id, f.root.id.replace('_Run', '_List'), {}, 'owner').total,
@@ -181,9 +183,10 @@ test('XF390 header numeric physical NULL remains a failing read, with caller rol
     { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
     'owner',
   );
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('NULL');
-  expect(state.outputs).toBeUndefined();
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('NULL');
+  expect(state.outputs ?? []).toEqual([]);
   expect(state.commits).toBe(0);
   expect(f.store.applicationList(f.id, f.root.id.replace('_Run', '_List'), {}, 'owner').total).toBe(
     0,

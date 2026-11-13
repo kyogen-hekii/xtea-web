@@ -146,7 +146,12 @@ export function checkListHeaderReportFixture(
           phase === 'AR()' && label !== 'N'
             ? `
           instance.getVariant('checkTrace').push('${label}:child');
-          var heldMap=instance.returnMap;session.executeFunction('${children.get(label)}',instance.parmMap);${stable}
+          // XF000.java:349–357,579–627 returns99 rather than throwing. This
+          // synthetic owner-failure probe explicitly rejects that child result;
+          // unhandled native99 continuation is covered by RTF native-core tests.
+          var heldMap=instance.returnMap,childResult=session.executeFunction('${children.get(label)}',instance.parmMap);${stable}
+          if(childResult.get('RETURN_CODE')==='99' && instance.parmMap.get('STOP')==='${label}:child' && ['decline','failure'].indexOf(instance.parmMap.get('OUTCOME'))>=0)
+            throw Error('checklist '+(instance.parmMap.get('OUTCOME')==='decline'?'declined':'failure')+': ${label}:child');
           if(heldMap!==instance.returnMap)throw Error('session child replaced caller Map');
           if(session.getCheckListDialog().getListSelected()!=='A;B')throw Error('child result not shared');
           ${label === 'L' ? (mode === 'checkpoint' ? 'instance.commit();' : mode === 'rollback' ? 'instance.rollback();' : '') : ''}

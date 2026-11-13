@@ -83,6 +83,36 @@ for (const kind of transactionReportKinds) {
     return { ...f, store, id, raw, start, reply };
   }
 
+  async function caughtReportError(
+    f: ReturnType<typeof setup>,
+    state: ExecutionState,
+    before: unknown,
+    sessionBefore: unknown,
+    invocation: 'instance' | 'session',
+    outcome: string,
+  ) {
+    // XF290:145–161,315–369 / XF390:188–201,493–542 return current99;
+    // the outer XF000 continues instead of catching a fabricated exception.
+    expect(state.pending?.dialog.title, state.error).toBe('Parent after report Maps');
+    const sent = state;
+    state = await f.reply(sent);
+    expect(await f.reply(sent)).toEqual(state);
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result!.RETURN_CODE).toBe(invocation === 'instance' ? '99' : '00');
+    expect(state.result!.PARENT_OK).toBe(true);
+    const returned = invocation === 'instance' ? state.result! : state.result!.CHILD_RESULT;
+    expect(returned).toMatchObject({ RETURN_CODE: '99', ZERO: 0, EMPTY: '', OBJECT: { value: 3 } });
+    expect(returned).not.toHaveProperty('OUTPUT_ID');
+    expect(returned).not.toHaveProperty('REMOVE_RETURN');
+    expect(state.logs.join('\n')).toMatch(
+      outcome === 'error' ? /report Map failure/ : /font|Font|フォント/,
+    );
+    expect(state.commits).toBe(0);
+    expect(state.outputs ?? []).toEqual([]);
+    expect(f.raw()).toEqual(before);
+    expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(sessionBefore);
+  }
+
   if (kind !== 'XF290')
     for (const invocation of ['instance', 'session'] as const)
       for (const outcome of [
@@ -124,6 +154,10 @@ for (const kind of transactionReportKinds) {
             const sent = state;
             state = await f.reply(sent);
             expect(await f.reply(sent)).toEqual(state);
+          }
+          if (outcome === 'error' || outcome === 'outputError') {
+            await caughtReportError(f, state, before, sessionBefore, invocation, outcome);
+            return;
           }
           const invalid = [
             'missing',
@@ -369,6 +403,10 @@ for (const kind of transactionReportKinds) {
           state = await f.reply(sent);
           expect(await f.reply(sent)).toEqual(state);
         }
+        if (outcome === 'error' || outcome === 'outputError') {
+          await caughtReportError(f, state, before, sessionBefore, invocation, outcome);
+          return;
+        }
         expect(state.status).toBe('failed');
         expect(state.error).toMatch(
           outcome.includes('Map')
@@ -511,14 +549,21 @@ for (const kind of transactionReportKinds) {
           expect(await f.reply(continued)).toEqual(state);
           expect(state.status, state.error).toBe('completed');
           expect(state.result!.RETURN_CODE).toBe('00');
+          // XF000:286–302,349–357,579–627 returns its parameter-copy Map99.
+          // XF290:359–369 / XF390:534–542 adopt that Map only for instance.callFunction.
           expect(state.result!.FAILED_REPORT).toMatchObject({
             RETURN_CODE: '99',
-            RETURN_MESSAGE: '',
             ZERO: 0,
             EMPTY: '',
-            NIL: null,
             OBJECT: { value: 2 },
+            ...(leafInvocation === 'instance'
+              ? { TENANT: '2026', KEY: 'one', NULL_VALUE: null, CHILD_ZERO: 0, INNER: true }
+              : { RETURN_MESSAGE: '', NIL: null }),
           });
+          if (leafInvocation === 'instance') {
+            expect(state.result!.FAILED_REPORT).not.toHaveProperty('RETURN_MESSAGE');
+            expect(state.result!.FAILED_REPORT).not.toHaveProperty('NIL');
+          }
           expect(state.result!.FAILED_REPORT).not.toHaveProperty('FILE_NAME');
           expect(state.result!.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
           expect(state.logs.join('\n')).toContain('nested valid function failure');
@@ -552,29 +597,66 @@ for (const kind of transactionReportKinds) {
         });
 
   for (const invocation of ['instance', 'session'] as const)
-    for (const outcome of ['priorFailure', 'parentError', 'invalidMap'] as const)
-      test(`RV01 ${kind} recovery ${invocation}/${outcome} never hides unrelated or terminal failures`, async () => {
+    for (const outcome of ['priorFailure', 'priorTerminal', 'parentError', 'invalidMap'] as const)
+      test(`RV01 ${kind} recovery ${invocation}/${outcome} distinguishes returned99 from unrelated terminal failures`, async () => {
         const f = setup('session', 'zero', (f) =>
           configureNestedReportCallFailure(f, invocation, invocation, 'parent', outcome),
         );
         let state = await f.start(reportArgumentParameters, f.report.id);
-        expect(state.pending?.dialog.title, state.error).toBe('Nested throwing function');
+        if (outcome !== 'priorTerminal')
+          expect(state.pending?.dialog.title, state.error).toBe('Nested throwing function');
         const kept = f.raw(),
           sessionKept = f.store.activeApplication(f.id, 'owner').session.attributes;
         expect(kept.tables[1]).toMatchObject([{ CODE: 'CHECKPOINT' }]);
-        state = await f.reply(state);
-        expect(state.pending?.dialog.title, state.error).toBe('Continued nested call');
-        const sent = state;
-        state = await f.reply(sent);
-        expect(await f.reply(sent)).toEqual(state);
-        expect(state.status).toBe('failed');
-        expect(state.error).toMatch(
-          outcome === 'priorFailure'
-            ? /失敗した処理の変更は確定できません/
-            : outcome === 'parentError'
-              ? /parent unrecovered failure/
-              : /returnMap must be a Map/,
-        );
+        if (outcome !== 'priorTerminal') {
+          state = await f.reply(state);
+          expect(state.pending?.dialog.title, state.error).toBe('Continued nested call');
+          const sent = state;
+          state = await f.reply(sent);
+          expect(await f.reply(sent)).toEqual(state);
+        }
+        if (outcome === 'priorFailure') {
+          // XF000:349–357,579–627 caught this valid script failure itself.
+          // Report callFunction (:359–369/:534–542) has no XF000 sticky-error flag.
+          expect(state.status, state.error).toBe('completed');
+          expect(state.result!.RETURN_CODE).toBe('00');
+          expect(state.result).not.toHaveProperty('PRIOR_FAILURE_CAUGHT');
+          expect(state.result!.FAILED_REPORT).toMatchObject({ RETURN_CODE: '99' });
+          expect(state.logs.join('\n')).toContain('prior unrecovered function failure');
+          expect(state.commits).toBe(3);
+          expect(state.outputs).toHaveLength(1);
+          expect(
+            (
+              await inspectPdf(
+                f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner').bytes,
+              )
+            ).text,
+          ).toContain('Map report bytes');
+          const after = f.raw();
+          expect(after.tables[0]).toEqual(kept.tables[0]);
+          expect(after.tables.slice(2)).toEqual(kept.tables.slice(2));
+          expect(after.tables[1]!.map((row) => row.CODE)).toEqual(['AFTER', 'CHECKPOINT']);
+          expect(after.history.slice(0, kept.history.length)).toEqual(kept.history);
+          expect(after.versions.slice(0, kept.versions.length)).toEqual(kept.versions);
+          expect(after.history.length).toBe(kept.history.length + 1);
+          expect(after.versions.length).toBe(kept.versions.length + 1);
+          expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+            ...sessionKept,
+            afterFailure: 'kept',
+          });
+          return;
+        }
+        if (outcome === 'parentError') {
+          // Direct-root error presentation is separate; its native Map99 survives.
+          expect(state.status).toBe('failed');
+          expect(state.result!.RETURN_CODE).toBe('99');
+          expect(state.logs.join('\n')).toContain('parent unrecovered failure');
+        } else {
+          expect(state.status).toBe('failed');
+          expect(state.error).toMatch(
+            outcome === 'priorTerminal' ? /RETURN_CODE|returnMap/ : /returnMap must be a Map/,
+          );
+        }
         expect(state.commits).toBe(1);
         expect(state.outputs ?? []).toEqual([]);
         expect(f.raw()).toEqual(kept);

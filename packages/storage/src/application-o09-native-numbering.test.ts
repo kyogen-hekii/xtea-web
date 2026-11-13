@@ -149,7 +149,7 @@ for (const imported of [false, true]) {
       await f.store.closeExecutions();
     }
   });
-  test.fails(`O09-1111A-04 ${route} missing numbering ID returns the captured native empty string`, async () => {
+  test(`O09-1111A-04 ${route} missing numbering ID returns the captured native empty string`, async () => {
     const f = setup(imported, missing.controlRows!);
     try {
       expect(missing.value).toBe('');

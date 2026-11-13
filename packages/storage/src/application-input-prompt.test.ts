@@ -168,7 +168,8 @@ test.each(['cancel', 'code99', 'exception', 'invalid'])(
     if (outcome === 'cancel') state = await f.reply(state, { cancel: true });
     if (outcome === 'invalid') state = await f.reply(state, { values: { '0': 'will not apply' } });
     expect(fields(state).code).toBe('accepted parent draft');
-    if (outcome === 'exception') expect(state.pending!.dialog.message).toContain('child exploded');
+    // XF000.java:349–357,579–627 returns99: GET is suppressed, diagnostic logged.
+    if (outcome === 'exception') expect(state.logs.join(' ')).toContain('child exploded');
     if (outcome === 'invalid') expect(state.pending!.dialog.message).toContain('受け取る項目');
     state = await f.reply(f.restored(state), {});
     expect(state.status, state.error).toBe('completed');
@@ -226,7 +227,8 @@ test.each([false, true])(
     );
     state = await f.prompt(state);
     expect(fields(state).code).toBe('accepted parent draft');
-    expect(state.pending!.dialog.message).toContain('child exploded');
+    // XF000.java:349–357,579–627: normal child99 retains the accepted draft.
+    expect(state.logs.join(' ')).toContain('child exploded');
     state = await f.reply(state, { cancel: true });
     expect(state.status, state.error).toBe('completed');
     expect(state.commits).toBe(commit ? 1 : 0);
@@ -281,8 +283,14 @@ test.each(['XF390'] as const)(
     expect(field.promptDiagnostic).toBeUndefined();
     const call = inputPromptCall(field, state.pending!.dialog.fields);
     expect(call.functionId).toBe(child.id);
+    // XF390:147–153,188–201 returns a caught setup-error Map99.
+    // XFInputDialogField:442–460 skips GET for99 without throwing or losing
+    // the input. Its native report error popup is represented in this dialog.
     const returned = await f.prompt(state);
     expect(fields(returned).code).toBe('accepted parent draft');
+    expect(returned.error).toBeUndefined();
+    expect(returned.commits).toBe(0);
+    expect(returned.logs.join('\n')).toContain('表ブロックは1〜10');
     expect(returned.pending!.dialog.message).toContain('表ブロックは1〜10');
     await f.store.cancelExecution(f.id, returned.id, 'owner');
   },

@@ -459,7 +459,7 @@ async function prepareDeleteInput(page: Page, alternate = false) {
       .getByRole('button', { name: '削除する', exact: true })
       .click();
   };
-  return { ...f, base, id, before, snapshot, editor, deleting };
+  return { ...f, base, id, before, snapshot, editor, deleting, runId: started.id as string };
 }
 
 for (const alternate of [false, true])
@@ -491,9 +491,18 @@ for (const alternate of [false, true])
     await bd.getByRole('button', { name: 'Delete codeを検索して選択' }).click();
     await reloadSettled(page);
     await prompt.getByRole('button', { name: '確定', exact: true }).click();
-    await expect(bd.locator('.input-dialog-message')).toContainText('delete prompt exploded');
+    // XF000.java:349–357,579–627 returns99: no GET/error-message adoption.
+    await settled(page);
+    const prompt99 = await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json();
+    expect(prompt99.logs.join(' ')).toContain('delete prompt exploded');
     await expect(bd.getByLabel('Delete code', { exact: true })).toHaveValue('explode');
     expect(h.snapshot()).toEqual(h.before);
+    // The native child99 rolls back shared work, not just a local prompt tail.
+    // Explicitly abandon this accepted input and retry DELETE from its live owner.
+    await bd.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(h.editor).toBeVisible();
+    expect(h.snapshot()).toEqual(h.before);
+    await h.deleting();
     for (const phase of ['BD', 'AD']) {
       const dialog = phase === 'BD' ? bd : ad;
       await expect(dialog.getByLabel('Delete code', { exact: true })).toBeFocused();
@@ -865,14 +874,22 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
         await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
         await reloadSettled(page);
         await prompt.getByRole('button', { name: '確定', exact: true }).click();
-        await expect(dialog.locator('.input-dialog-message')).toContainText(
-          'report input prompt exploded',
-        );
+        // XF000.java:349–357,579–627: Map99 suppresses GET; diagnosis is logged.
+        await settled(page);
+        const prompt99 = await (await page.request.get(runUrl)).json();
+        expect(prompt99.logs.join(' ')).toContain('report input prompt exploded');
+        if (design !== 'Preview') {
+          expect(prompt99.pending.dialog.messageSeverity).toBe('error');
+          await expect(
+            dialog.getByRole('alert').filter({ hasText: 'report input prompt exploded' }),
+          ).toBeVisible();
+        }
         await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('explode');
       }
       await dialog.getByLabel('Report amount').fill('1.234');
       await dialog.getByRole('button', { name: '確定', exact: true }).click();
-      await expect(dialog.getByRole('alert')).toContainText('Report amount');
+      // The retained exception and new local validation are both genuine alerts.
+      await expect(dialog.getByRole('alert').filter({ hasText: 'Report amount' })).toBeVisible();
       await dialog.getByLabel('Report amount').fill('2.25');
       await dialog.getByLabel('Report code', { exact: true }).fill('draft');
       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
@@ -926,9 +943,27 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
           expect(h.snapshot()).toEqual(h.before);
         } else {
           expect(state.pending?.dialog.title, state.error).toBe('Caller after input report');
-          expect(h.snapshot().tables[2]).toHaveLength(11);
-          expect(h.snapshot().history.length - h.before.history.length).toBe(11);
-          expect(h.snapshot().versions.length - h.before.versions.length).toBe(11);
+          // XF000.java:579–627: the first prompt's exception rolled back the
+          // caller ID1, BR ID10 and prompt ID100. Only resumed report writes survive.
+          const committedEffects = [
+            ...inputReportPhases.slice(1).map((phase, index) => ({
+              ID: 11 + index,
+              TEXT: phase,
+              UPDCOUNTER: 0,
+            })),
+            ...inputReportPhases.map((phase, index) => ({
+              ID: 20 + index,
+              TEXT: 'after ' + phase,
+              UPDCOUNTER: 0,
+            })),
+          ];
+          expect(h.snapshot().tables[2]).toEqual(committedEffects);
+          expect(h.snapshot().history.length - h.before.history.length).toBe(
+            committedEffects.length,
+          );
+          expect(h.snapshot().versions.length - h.before.versions.length).toBe(
+            committedEffects.length,
+          );
           const caller = page
             .getByRole('dialog', { name: 'Caller after input report' })
             .getByLabel('Caller value');
@@ -962,7 +997,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
               expect(
                 await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json(),
               ).toEqual(state);
-              expect(h.snapshot().tables[2]).toHaveLength(11);
+              expect(h.snapshot().tables[2]).toEqual(committedEffects);
             } else await reloadSettled(page);
           } finally {
             releaseRestore?.();
@@ -979,7 +1014,10 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
               INPUT4: { code: 'chosen', amount: 2.25, locked: 'returned' },
             },
           });
-          expect(h.snapshot().tables[2]).toHaveLength(12);
+          expect(h.snapshot().tables[2]).toEqual([
+            { ID: 2, TEXT: 'tail', UPDCOUNTER: 0 },
+            ...committedEffects,
+          ]);
           expect(h.snapshot().tables.slice(0, 2)).toEqual(h.before.tables.slice(0, 2));
           const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
           const url = await link.getAttribute('href');
@@ -1030,8 +1068,15 @@ for (const index of [0, 4])
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
       await pressKey(dialog.getByLabel('Report code', { exact: true }), 'Escape');
       const done = await (await response).json();
-      expect(done.status).toBe('failed');
-      expect(done.error).toContain('Report input declined');
+      expect(done.pending?.dialog.title, done.error).toBe('Caller after input report');
+      expect(done.logs.join('\n')).toContain('Report input declined');
+      expect(h.snapshot()).toEqual(checkpoint);
+      expect(
+        (await page.request.delete(h.base + '/execute/runs/' + h.runId, { data: {} })).ok(),
+      ).toBe(true);
+      expect(
+        (await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json()).status,
+      ).toBe('cancelled');
       expect(done.outputs ?? []).toEqual([]);
       expect(h.snapshot()).toEqual(checkpoint);
     });
@@ -1041,6 +1086,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
     page,
   }) => {
     const h = await prepareHeaderDetailInput(page, design);
+    const failedPromptStages = [0, 5, 15].filter((index) => index < h.stages.length);
     const prompt = page.getByRole('dialog', { name: 'Report input prompt', exact: true });
     const nested = page.getByRole('dialog', { name: 'Report nested input', exact: true });
     for (let index = 0; index < h.stages.length; index++) {
@@ -1054,7 +1100,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
       await expect(dialog.getByLabel('Report text')).toHaveValue('line 1\nline 2');
       expect(h.snapshot()).toEqual(h.before);
       let chosen = false;
-      if ([0, 5, 15].includes(index)) {
+      if (failedPromptStages.includes(index)) {
         const runUrl = h.base + '/execute/runs/' + h.runId;
         const offered = await (await page.request.get(runUrl)).json();
         for (const values of [{ '6': 'forged' }, { '7': 'forged' }, { unknown: 'forged' }])
@@ -1074,9 +1120,10 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
         await reloadSettled(page);
         await prompt.getByRole('button', { name: '確定', exact: true }).click();
-        await expect(dialog.locator('.input-dialog-message')).toContainText(
-          'report input prompt exploded',
-        );
+        // XF000.java:349–357,579–627: Map99 suppresses GET; diagnosis is logged.
+        await settled(page);
+        const prompt99 = await (await page.request.get(runUrl)).json();
+        expect(prompt99.logs.join(' ')).toContain('report input prompt exploded');
         await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('explode');
         await dialog.getByLabel('Report code', { exact: true }).fill('draft');
         await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
@@ -1129,8 +1176,17 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
       else {
         expect(state.pending?.dialog.title, state.error).toBe('Caller after Input390');
         expect(state.commits).toBe(1);
-        const effects = h.stages.length * 2 + 1;
-        expect(h.snapshot().tables[2]).toHaveLength(effects);
+        // Each exploded XF000 prompt rolls back the shared pending prefix.
+        // Its after-write and subsequent stages survive, not the pending prefix.
+        // Legacy has only one detail block, so its last exercised failure is stage5.
+        // Keep exact stage order, not just count.
+        const committedTexts = h.stages
+          .slice(failedPromptStages.at(-1)!)
+          .flatMap((stage, index) =>
+            index === 0 ? ['after ' + stage] : [stage, 'after ' + stage],
+          );
+        const effects = committedTexts.length;
+        expect(h.snapshot().tables[2]!.map((row) => row.TEXT)).toEqual(committedTexts);
         expect(h.snapshot().history.length - h.before.history.length).toBe(effects);
         expect(h.snapshot().versions.length - h.before.versions.length).toBe(effects);
         await reloadSettled(page);
@@ -1145,17 +1201,17 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         expect(done.commits).toBe(2);
         for (let i = 0; i < h.stages.length; i++)
           expect(done.result.INPUTS[h.stages[i]!]).toMatchObject({
-            code: [0, 5, 15].includes(i) ? 'chosen' : 'draft',
+            code: failedPromptStages.includes(i) ? 'chosen' : 'draft',
             amount: 2.25,
             date: '2024-02-29',
             flag: false,
             empty: '',
-            locked: [0, 5, 15].includes(i) ? 'returned' : 'trusted',
+            locked: failedPromptStages.includes(i) ? 'returned' : 'trusted',
             padded: '0012',
             kanji: '日本語',
             text: 'line 1\nline 2',
           });
-        expect(h.snapshot().tables[2]).toHaveLength(effects + 1);
+        expect(h.snapshot().tables[2]!.map((row) => row.TEXT)).toEqual(['tail', ...committedTexts]);
         expect(h.snapshot().tables.filter((_, i) => i !== 2)).toEqual(
           h.before.tables.filter((_, i) => i !== 2),
         );
@@ -1205,8 +1261,15 @@ for (const index of [0, 5, 15])
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
       await pressKey(dialog.getByLabel('Report code', { exact: true }), 'Escape');
       const done = await (await response).json();
-      expect(done.status).toBe('failed');
-      expect(done.error).toContain('Input390 declined');
+      expect(done.pending?.dialog.title, done.error).toBe('Caller after Input390');
+      expect(done.logs.join('\n')).toContain('Input390 declined');
+      expect(h.snapshot()).toEqual(checkpoint);
+      expect(
+        (await page.request.delete(h.base + '/execute/runs/' + h.runId, { data: {} })).ok(),
+      ).toBe(true);
+      expect(
+        (await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json()).status,
+      ).toBe('cancelled');
       expect(done.outputs ?? []).toEqual([]);
       expect(h.snapshot()).toEqual(checkpoint);
     });

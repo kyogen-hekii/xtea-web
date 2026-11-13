@@ -190,7 +190,8 @@ for (const variant of ['XF290', 'header', 'detail', 'legacy-header', 'legacy-det
       const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
       if (mode === 'uncaught') {
         expect(done.status, done.error).toBe('failed');
-        expect(done.error).toContain('report evaluator late failure');
+        expect(done.error).toContain('parent cannot see report evaluator writes');
+        expect(done.logs.join('\n')).toContain('report evaluator late failure');
         expect(done.outputs).toBeUndefined();
         await expect(link).toHaveCount(0);
         expect((await rows(f.document.id + '_List')).total).toBe(0);

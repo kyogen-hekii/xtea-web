@@ -116,8 +116,8 @@ export function evaluatorReportFixture(prefix = 'ReportEvaluator') {
       read.setValueOf('${w}_QTY',8);
       if(read.update(true)!==0 || read.update()!==1) throw Error('update/checkOnly');
       stale.setValueOf('${w}_QTY',99);
-      var conflict=false;try { stale.update(); } catch(e) { conflict=e.message.includes('取得後にデータが変更'); }
-      if(!conflict) throw Error('stale evaluator was not rejected');
+      // XFTableEvaluator.java:624–630: stale UPDATE returns0, without AU.
+      if(stale.update()!==0) throw Error('stale evaluator was not rejected');
       var fresh=instance.createTableEvaluator('${w}');fresh.addKeyValue('CODE','PROBE');
       if(!fresh.next() || fresh.getValueOf('${w}_QTY')!==8 || fresh.delete(true)!==0 || fresh.delete()!==1) throw Error('delete/checkOnly');
       fresh.clear();if(fresh.next()) throw Error('deleted row');

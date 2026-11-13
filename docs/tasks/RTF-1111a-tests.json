@@ -1,0 +1,664 @@
+{
+  "scope": "RTF worker self-checks, not gate or independent review; latest completed file result only, not duplicate attempts",
+  "commandShape": "npx vp test run <files in report> --maxWorkers=2 --no-file-parallelism --reporter=json --outputFile=<report>; control-final used --maxWorkers=1",
+  "suites": [
+    {
+      "file": "packages/model/src/o01-evidence.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468245456.2917,
+      "passed": 5,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/model/src/o09-comparison.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468173347.5793,
+      "passed": 42,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-aggregate-numbering-delete.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466589189.0347,
+      "passed": 18,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-async-reconciliation-numbering.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466681022.918,
+      "passed": 12,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-batch-navigation.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464257052.2717,
+      "passed": 23,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-call-delete-lifetime.test.ts",
+      "report": ".scratch/rtf/native99-owner-consumers.json",
+      "endTime": 1794467733090.601,
+      "passed": 75,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-call-lifetime.test.ts",
+      "report": ".scratch/rtf/lifetime-backup-consumers.json",
+      "endTime": 1794467384613.329,
+      "passed": 71,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-call-owner-lifetime.test.ts",
+      "report": ".scratch/rtf/native-and-caller-final.json",
+      "endTime": 1794466344391.9822,
+      "passed": 51,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-call-report-lifetime.test.ts",
+      "report": ".scratch/rtf/native99-owner-consumers.json",
+      "endTime": 1794467709638.0632,
+      "passed": 72,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-check-list-callers.test.ts",
+      "report": ".scratch/rtf/lifetime-backup-consumers.json",
+      "endTime": 1794467453662.2568,
+      "passed": 4,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-check-list-header-detail-report.test.ts",
+      "report": ".scratch/rtf/native99-owner-consumers.json",
+      "endTime": 1794467684670.1204,
+      "passed": 123,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-control-budget.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468219843.8733,
+      "passed": 14,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-controls-boundary.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464079445.8818,
+      "passed": 19,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-d14-pagination.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468146342.9006,
+      "passed": 13,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-bindings.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464115241.9216,
+      "passed": 3,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-boundaries.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464119916.745,
+      "passed": 7,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-callers.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464030965.3076,
+      "passed": 34,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-cleanup.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464112855.395,
+      "passed": 4,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-evaluator-report.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464103726.3572,
+      "passed": 24,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-execution-authorization.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466682640.3892,
+      "passed": 2,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-execution-quota.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466687514.7637,
+      "passed": 1,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-execution.test.ts",
+      "report": ".scratch/rtf/first-fixed.json",
+      "endTime": 1794463218403.542,
+      "passed": 14,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-field-state.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794467004730.4678,
+      "passed": 16,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-field-values-completion.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794466998265.005,
+      "passed": 104,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-field-values-lifetime.test.ts",
+      "report": ".scratch/rtf/lifetime-backup-consumers.json",
+      "endTime": 1794467388160.4243,
+      "passed": 4,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-field-values.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794466968744.7593,
+      "passed": 54,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-filter-review.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466638245.6584,
+      "passed": 32,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-frame-transactions.test.ts",
+      "report": ".scratch/rtf/first-fixed.json",
+      "endTime": 1794463194422.6213,
+      "passed": 17,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-header-detail-report-field-values.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794467061486.138,
+      "passed": 26,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-header-detail-report-r24.test.ts",
+      "report": ".scratch/rtf/lifetime-backup-consumers.json",
+      "endTime": 1794467310676.3987,
+      "passed": 18,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-header-execution.test.ts",
+      "report": ".scratch/rtf/first-fixed.json",
+      "endTime": 1794463184934.573,
+      "passed": 43,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-header-tabs.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464281264.3657,
+      "passed": 24,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-initial-listing.test.ts",
+      "report": ".scratch/rtf/native-and-caller-final.json",
+      "endTime": 1794466362038.8818,
+      "passed": 13,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-input-dialog-callers.test.ts",
+      "report": ".scratch/rtf/input-call-consumers.json",
+      "endTime": 1794468550185.8325,
+      "passed": 25,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-input-dialog-delete.test.ts",
+      "report": ".scratch/rtf/dialog-corrections-final.json",
+      "endTime": 1794469148735.1194,
+      "passed": 18,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-input-dialog-header-detail-report.test.ts",
+      "report": ".scratch/rtf/dialog-consumers-final.json",
+      "endTime": 1794468755967.659,
+      "passed": 32,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-input-dialog-report.test.ts",
+      "report": ".scratch/rtf/dialog-consumers-final.json",
+      "endTime": 1794468775609.2095,
+      "passed": 48,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-input-dialog-review.test.ts",
+      "report": ".scratch/rtf/input-call-consumers.json",
+      "endTime": 1794468606778.381,
+      "passed": 8,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-input-dialog.test.ts",
+      "report": ".scratch/rtf/input-call-consumers.json",
+      "endTime": 1794468584467.0518,
+      "passed": 14,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-input-prompt.test.ts",
+      "report": ".scratch/rtf/dialog-consumers-final.json",
+      "endTime": 1794468788364.6665,
+      "passed": 14,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-interpreter-templates.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464069974.3042,
+      "passed": 24,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-list-actions.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466567548.1262,
+      "passed": 95,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-list-lifecycle.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464338949.4001,
+      "passed": 26,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-list-persistence.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464478298.5,
+      "passed": 38,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-list-plain.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466661064.6775,
+      "passed": 12,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-long-transfer.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794467077975.5063,
+      "passed": 2,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-map-iteration-epoch.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794467076322.268,
+      "passed": 53,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-native-binary.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794466975423.214,
+      "passed": 18,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-nested-transactions.test.ts",
+      "report": ".scratch/rtf/first.json",
+      "endTime": 1794462988579.6064,
+      "passed": 7,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-numbering.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468194465.9482,
+      "passed": 41,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-o09-core-outcomes.test.ts",
+      "report": ".scratch/rtf/first-fixed.json",
+      "endTime": 1794463225146.4436,
+      "passed": 8,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-o09-list-outcomes.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464617929.8843,
+      "passed": 14,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-o09-native-core.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468233686.3672,
+      "passed": 13,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-o09-native-numbering.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468245207.7446,
+      "passed": 8,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-o09-native-owners.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468215795.692,
+      "passed": 88,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-option-delete.test.ts",
+      "report": ".scratch/rtf/dialog-consumers-final.json",
+      "endTime": 1794468866695.7139,
+      "passed": 102,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-option-dialog.test.ts",
+      "report": ".scratch/rtf/dialog-consumers-final.json",
+      "endTime": 1794468868530.4902,
+      "passed": 4,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-option-header-detail-report.test.ts",
+      "report": ".scratch/rtf/dialog-corrections-final.json",
+      "endTime": 1794469127440.353,
+      "passed": 68,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-option-owners.test.ts",
+      "report": ".scratch/rtf/dialog-consumers-final.json",
+      "endTime": 1794468832444.3342,
+      "passed": 24,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-option-report.test.ts",
+      "report": ".scratch/rtf/dialog-corrections-final.json",
+      "endTime": 1794469139529.4229,
+      "passed": 38,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-option-rule.test.ts",
+      "report": ".scratch/rtf/dialog-consumers-final.json",
+      "endTime": 1794468834434.109,
+      "passed": 4,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-preview-discard-review.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794467012930.7393,
+      "passed": 24,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-prompt-review.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794467053367.99,
+      "passed": 25,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-record-continuation.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466653481.3286,
+      "passed": 14,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-record-rule-call.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468241296.172,
+      "passed": 15,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-return-routing.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464599485.2107,
+      "passed": 21,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-rtf-control.test.ts",
+      "report": ".scratch/rtf/control-final.json",
+      "endTime": 1794469258776.212,
+      "passed": 7,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-rule-execution.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794464037656.8796,
+      "passed": 12,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-runtime-owner-collision.test.ts",
+      "report": ".scratch/rtf/field-map-consumers.json",
+      "endTime": 1794467024931.7896,
+      "passed": 19,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-selection-exit.test.ts",
+      "report": ".scratch/rtf/first-fixed.json",
+      "endTime": 1794463211740.5645,
+      "passed": 18,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-subdb-evaluator.test.ts",
+      "report": ".scratch/rtf/evaluator-consumers.json",
+      "endTime": 1794463997200.3518,
+      "passed": 104,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-table-evaluator.test.ts",
+      "report": ".scratch/rtf/acceptance-final.json",
+      "endTime": 1794468227135.796,
+      "passed": 41,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-timer-console.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464369812.6865,
+      "passed": 24,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-timer-execution.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464207149.3818,
+      "passed": 50,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/application-timer-lifetime.test.ts",
+      "report": ".scratch/rtf/frame-list-consumers.json",
+      "endTime": 1794464183658.5872,
+      "passed": 40,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/connection-lifecycle.test.ts",
+      "report": ".scratch/rtf/input-call-consumers.json",
+      "endTime": 1794468537233.8271,
+      "passed": 30,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/numbering-key-upgrade.test.ts",
+      "report": ".scratch/rtf/number-security-consumers.json",
+      "endTime": 1794466675212.0225,
+      "passed": 16,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/project-backup-review.test.ts",
+      "report": ".scratch/rtf/lifetime-backup-consumers.json",
+      "endTime": 1794467303634.4006,
+      "passed": 71,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/project-backup.test.ts",
+      "report": ".scratch/rtf/lifetime-backup-consumers.json",
+      "endTime": 1794467284862.9607,
+      "passed": 15,
+      "failed": [],
+      "skipped": 0
+    },
+    {
+      "file": "packages/storage/src/sqlite-long-paths.test.ts",
+      "report": ".scratch/rtf/lifetime-backup-consumers.json",
+      "endTime": 1794467451016.0361,
+      "passed": 7,
+      "failed": [],
+      "skipped": 0
+    }
+  ],
+  "passed": 2381,
+  "failed": [],
+  "skipped": 0,
+  "additionalDirectCommands": [
+    {
+      "command": "npx vp test run packages/storage/src/application-evaluator-header-detail-report.test.ts --maxWorkers=1",
+      "passed": 136
+    },
+    {
+      "command": "npx vp test run apps/web/src/D13-list-consumers-real.test.tsx --maxWorkers=1",
+      "passed": 9
+    }
+  ],
+  "incomplete": [
+    "Combined evaluator consumer command timed out at240s; split reruns completed, including the single-file136-case PDF suite.",
+    "Combined number/list/UI command timed out at600s; narrower number/list/UI commands completed except capacity-only application-list-memory.",
+    "application-list-memory standalone timed out at300s; no passing claim. Read-only100k heap/materialization probes do not exercise the changed Execution sync-control registration or error-close/counter branches. No retry; full-gate capacity coverage remains pending."
+  ]
+}

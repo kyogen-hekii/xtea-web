@@ -418,16 +418,12 @@ test('one-row DetailFunction calls child once, handles cancellation and RETURN_T
     store.queryExecution(id, state.id, state.pending.stepId, {}, 'owner');
     const next = await store.awaitExecutionState(id, state.id, 'owner');
     if (cancelled) {
-      expect(next.pending?.dialog.kind).toBe('selection');
-      expect(next.pending?.stepId).not.toBe(state.pending.stepId);
+      // XF000.java:571–627 returns99; inherited caller RETURN_TO now routes
+      // that actual Map through XF100.java:2153–2157, without a thrown child.
+      expect(next.status, next.error).toBe('completed');
+      expect(next.result?.RETURN_CODE).toBe('99');
+      expect(next.commits).toBe(0);
       expect(next.logs.join(' ')).toContain('child cancelled');
-      const closed = await store.replyExecution(
-        id,
-        state.id,
-        { stepId: next.pending!.stepId, cancel: true, values: {} },
-        'owner',
-      );
-      expect(closed.status).toBe('completed');
     } else {
       expect(next.status).toBe('completed');
       expect(next.result?.RETURN_TO).toBe('EXTERNAL');

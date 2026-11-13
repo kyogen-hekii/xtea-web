@@ -173,8 +173,11 @@ test.each(['Web', 'imported'] as const)(
     );
     const failure = setup(route === 'imported', 'failure');
     const failed = await failure.start();
-    expect(failed.status).toBe('failed');
-    expect(failed.outputs).toBeUndefined();
+    // XF290:148–161 catches renderer failure; XF000 receives native99.
+    expect(failed.status).toBe('completed');
+    expect(failed.result?.RETURN_CODE).toBe('99');
+    expect(failed.logs.join('\n')).not.toBe('');
+    expect(failed.outputs ?? []).toEqual([]);
     expect(failed.commits).toBe(0);
     expect(failure.store.applicationList(failure.id, 'Graphics_List', {}, 'owner').total).toBe(0);
     const cancel = setup(route === 'imported', 'cancel');

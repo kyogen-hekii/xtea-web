@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ExecutionState } from '@xtea/model';
 import { Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { acceptsRuntimeKey } from './runtime-controls';
 
 type TimerInput = Pick<
@@ -77,6 +78,10 @@ export function TimerConsole({
       </p>
       {error && <Notice>{error}</Notice>}
       {state.error && <Notice>{state.error}</Notice>}
+      {state.pending?.dialog.kind === 'timerConsole' &&
+        state.pending.dialog.messageSeverity === 'error' && (
+          <ExecutionMessage dialog={state.pending.dialog} />
+        )}
       <fieldset>
         <legend>実行条件</legend>
         <label>

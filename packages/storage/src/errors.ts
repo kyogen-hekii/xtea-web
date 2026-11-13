@@ -8,6 +8,18 @@ export class StorageError extends Error {
   }
 }
 
+/** Host-only provenance: guest names/messages cannot manufacture this marker.
+ * Keep the original object (including StorageError status/field/cause) intact. */
+const terminalHostFailures = new WeakSet<Error>();
+export function terminalHostError(cause: unknown): Error {
+  const error = cause instanceof Error ? cause : new Error(String(cause));
+  terminalHostFailures.add(error);
+  return error;
+}
+export function isTerminalHostError(error: unknown): error is Error {
+  return error instanceof Error && terminalHostFailures.has(error);
+}
+
 /** An ordinary field/value validation count, not an unsupported definition,
  * script exception, ownership conflict or database/tool failure. Callers may
  * retain its diagnostic while completing the native validation checkpoint. */

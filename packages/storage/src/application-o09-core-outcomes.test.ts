@@ -244,7 +244,8 @@ test.each(['Web', 'imported'] as const)(
     instance.returnMap.put('WinningEvents',JSON.stringify(instance.getVariant('O09UpdateEvents')));
     instance.returnMap.put('WinningSession',JSON.stringify([session.getAttribute('BU'),session.getAttribute('AU')]));
     instance.setVariant('O09UpdateEvents',[]);
-    stale.setValueOf('${f.model.items}_LABEL','loser');var message='';try{stale.update();}catch(e){message=e.message;}
+    stale.setValueOf('${f.model.items}_LABEL','loser');var message='',count;try{count=stale.update();}catch(e){message=e.message;}
+    instance.returnMap.put('ConflictCount',count);
     instance.returnMap.put('LosingEvents',JSON.stringify(instance.getVariant('O09UpdateEvents')));
     instance.returnMap.put('LosingSession',JSON.stringify([session.getAttribute('BU'),session.getAttribute('AU')]));
     instance.returnMap.put('Conflict',message);session.setSystemVariant('MARK','winner');instance.commit();`;
@@ -261,7 +262,9 @@ test.each(['Web', 'imported'] as const)(
       'owner',
     );
     expect(done.status, done.error).toBe('completed');
-    expect(done.result?.Conflict).toContain('取得後にデータが変更');
+    // XFTableEvaluator:624–630: stale UPDATE returns0 after BU, with no AU/throw.
+    expect(done.result?.Conflict).toBe('');
+    expect(done.result?.ConflictCount).toBe(0);
     expect(JSON.parse(String(done.result?.WinningEvents))).toEqual([
       { event: 'BU', label: 'winner', BU: '1', AU: null },
       { event: 'AU', label: 'winner', BU: '1', AU: '1' },
@@ -271,9 +274,10 @@ test.each(['Web', 'imported'] as const)(
     expect(JSON.parse(String(done.result?.LosingEvents))).toEqual([
       { event: 'BU', label: 'loser', BU: '2', AU: '1' },
     ]);
-    expect(JSON.parse(String(done.result?.LosingSession))).toEqual(['1', '1']);
+    // A normal count0 does not throw/undo BU's Session write; AU never runs.
+    expect(JSON.parse(String(done.result?.LosingSession))).toEqual(['2', '1']);
     const winner = f.snapshot();
-    expect(winner.session).toEqual({ BC: '1', AC: '1', BU: '1', AU: '1' });
+    expect(winner.session).toEqual({ BC: '1', AC: '1', BU: '2', AU: '1' });
     expect(winner.items).toEqual([{ ID: 'E', LABEL: 'winner', QUANTITY: 1, UPDCOUNTER: 1 }]);
     expect(() =>
       f.store.writeApplicationRecord(

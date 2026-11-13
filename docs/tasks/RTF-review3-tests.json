@@ -1,0 +1,770 @@
+{
+  "schemaVersion": 1,
+  "task": "RTF-1111a gate unit correction after review3",
+  "base": "a0cefab95fce67791278131facc6f7ef991a76c9",
+  "evidenceKind": "worker self-check; not independent review or gate/integration authorization",
+  "originalGateLog": {
+    "path": "gate-s12/.scratch/gate/a0cefab95fce.focused.7285c656-d944-4172-8a1b-f023a024356b.unit.log",
+    "strippedPath": ".scratch/rtf/review3-units.log",
+    "strippedSha256": "03af708630ce279a9378f05b46a81211dc8ac4a6fd11169741acd8a999ddb692",
+    "failed": 39
+  },
+  "productionChanges": false,
+  "changedTestInputs": [
+    {
+      "path": "apps/server/src/batch-grouped-update.test.ts",
+      "sha256": "6a1574a6539dcceaa57abf68471cd3514aea15b04c38e8ae30afeb7007a25a93"
+    },
+    {
+      "path": "packages/storage/src/application-addition-integration.test.ts",
+      "sha256": "be684c3b22ed1b58ecf9359b5a80919145c12d9b5eb54a9839fa38dca88c3f4a"
+    },
+    {
+      "path": "packages/storage/src/application-check-list-delete.test.ts",
+      "sha256": "e490e5c3c2676e604cdc2cb6f49d61f3391f2d339826337ad0594d99df800a09"
+    },
+    {
+      "path": "packages/storage/src/application-check-list-report.test.ts",
+      "sha256": "910468691257689197d76b331c929659ccca812c8c5ca70e6fd85bb6297e9913"
+    },
+    {
+      "path": "packages/storage/src/application-grouped-lifetime.test.ts",
+      "sha256": "7b6b4fbb637245858ea30fa4b967e4c8951c4cfcdc8d5f2bfb893099b5a9a17b"
+    },
+    {
+      "path": "packages/storage/src/application-prompt-exchange.test.ts",
+      "sha256": "3f89c1d610ec2880268d12daa216db69e05eb125aad3e241bdc95411b64511c0"
+    },
+    {
+      "path": "packages/storage/src/application-prompt.test.ts",
+      "sha256": "8e2fbc31074f7d91a0cc4829be759b3f10934b535a9c4475dff5cc8a9ee49d11"
+    },
+    {
+      "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "sha256": "76013d4e34770ba28a837b048061402c9e355882635bdb2bdc2152555c0e8abd"
+    },
+    {
+      "path": "packages/storage/src/application-retained-prompt.test.ts",
+      "sha256": "0ecc9e566780588564e48792483b5b1570174d0c81a8e05eb206c6bbe6403f4e"
+    },
+    {
+      "path": "packages/storage/src/application-row-addition.test.ts",
+      "sha256": "55b23f79d215fc0429f2bfa374c49437e2c1b983afd4f80e5c6079c95e2afb1f"
+    },
+    {
+      "path": "tests/e2e/argument-contracts.spec.ts",
+      "sha256": "c4c5cafd35db02e88a3d94bcc1fb9ee7f3e063020e4dda321d14faeedf3ffaeb"
+    },
+    {
+      "path": "tests/fixtures/report-arguments.ts",
+      "sha256": "fcbb24b729550003514b5b05e03b3ed1cc9175561194e715ebbee25ee563c17f"
+    }
+  ],
+  "nativeSources": [
+    {
+      "path": "../.orchestration/sources/XF000.java",
+      "sha256": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb"
+    },
+    {
+      "path": "../.orchestration/sources/Session.java",
+      "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d"
+    },
+    {
+      "path": "../.orchestration/sources/XF100.java",
+      "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57"
+    },
+    {
+      "path": "../.orchestration/sources/XF110.java",
+      "sha256": "d98a8338b7e38389cccececabf1b5be58a09d746362857dd99287ff983450059"
+    },
+    {
+      "path": "../.orchestration/sources/XF200.java",
+      "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4"
+    },
+    {
+      "path": "../.orchestration/sources/XF310.java",
+      "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4"
+    },
+    {
+      "path": "../.orchestration/sources/XeadDriver/src/xeadDriver/XF110_SubList.java",
+      "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717"
+    },
+    {
+      "path": "../.orchestration/sources/XeadDriver/src/xeadDriver/XF290.java",
+      "sha256": "6b394c14c603c51974002d79cf8b78847ee6dca69983905bc502b5321d8a6e60"
+    },
+    {
+      "path": "../.orchestration/sources/XeadDriver/src/xeadDriver/XF390.java",
+      "sha256": "05caa90a7ada374aa9978464318e9df1c9d07de0c83cf7d0f0fff4f7645c38f7"
+    }
+  ],
+  "decisions": [
+    {
+      "decisionId": "01",
+      "originalFile": "apps/server/src/batch-grouped-update.test.ts",
+      "originalTitle": "grouped UPDATE child failure rolls back detail/batch/audit/versions",
+      "currentTitle": "grouped UPDATE child failure rolls back detail/batch/audit/versions",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "02",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovered call instance/instance/none can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF290 recovered call instance/instance/none can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "03",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovered call instance/instance/parent can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF290 recovered call instance/instance/parent can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "04",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovered call instance/instance/leaf can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF290 recovered call instance/instance/leaf can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "05",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovered call session/instance/none can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF290 recovered call session/instance/none can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "06",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovered call session/instance/parent can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF290 recovered call session/instance/parent can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "07",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovered call session/instance/leaf can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF290 recovered call session/instance/leaf can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "08",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovered call instance/instance/none can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-modern recovered call instance/instance/none can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "09",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovered call instance/instance/parent can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-modern recovered call instance/instance/parent can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "10",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovered call instance/instance/leaf can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-modern recovered call instance/instance/leaf can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "11",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovered call session/instance/none can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-modern recovered call session/instance/none can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "12",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovered call session/instance/parent can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-modern recovered call session/instance/parent can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "13",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovered call session/instance/leaf can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-modern recovered call session/instance/leaf can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "14",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovered call instance/instance/none can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-legacy recovered call instance/instance/none can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "15",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovered call instance/instance/parent can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-legacy recovered call instance/instance/parent can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "16",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovered call instance/instance/leaf can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-legacy recovered call instance/instance/leaf can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "17",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovered call session/instance/none can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-legacy recovered call session/instance/none can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "18",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovered call session/instance/parent can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-legacy recovered call session/instance/parent can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "19",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovered call session/instance/leaf can commit continuation without losing a prior checkpoint",
+      "currentTitle": "RV01 XF390-legacy recovered call session/instance/leaf can commit continuation without losing a prior checkpoint",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "20",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovery instance/priorFailure never hides unrelated or terminal failures",
+      "currentTitle": "RV01 XF290 recovery instance/priorFailure distinguishes returned99 from unrelated terminal failures",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "21",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF290 recovery session/priorFailure never hides unrelated or terminal failures",
+      "currentTitle": "RV01 XF290 recovery session/priorFailure distinguishes returned99 from unrelated terminal failures",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "22",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovery instance/priorFailure never hides unrelated or terminal failures",
+      "currentTitle": "RV01 XF390-modern recovery instance/priorFailure distinguishes returned99 from unrelated terminal failures",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "23",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-modern recovery session/priorFailure never hides unrelated or terminal failures",
+      "currentTitle": "RV01 XF390-modern recovery session/priorFailure distinguishes returned99 from unrelated terminal failures",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "24",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovery instance/priorFailure never hides unrelated or terminal failures",
+      "currentTitle": "RV01 XF390-legacy recovery instance/priorFailure distinguishes returned99 from unrelated terminal failures",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "25",
+      "originalFile": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "originalTitle": "RV01 XF390-legacy recovery session/priorFailure never hides unrelated or terminal failures",
+      "currentTitle": "RV01 XF390-legacy recovery session/priorFailure distinguishes returned99 from unrelated terminal failures",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "26",
+      "originalFile": "packages/storage/src/application-check-list-report.test.ts",
+      "originalTitle": "XF290 checklist single decline at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "currentTitle": "XF290 checklist single decline at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "27",
+      "originalFile": "packages/storage/src/application-check-list-report.test.ts",
+      "originalTitle": "XF290 checklist single failure at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "currentTitle": "XF290 checklist single failure at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "28",
+      "originalFile": "packages/storage/src/application-check-list-report.test.ts",
+      "originalTitle": "XF290 checklist compound decline at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "currentTitle": "XF290 checklist compound decline at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "29",
+      "originalFile": "packages/storage/src/application-check-list-report.test.ts",
+      "originalTitle": "XF290 checklist compound failure at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "currentTitle": "XF290 checklist compound failure at child: rollback rows/history/tokens/attributes, not UI, no replayed writes",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "30",
+      "originalFile": "packages/storage/src/application-check-list-delete.test.ts",
+      "originalTitle": "XF310 DELETE checklist decline at Delete child rolls back the shared uncommitted attempt",
+      "currentTitle": "XF310 DELETE checklist decline at Delete child rolls back the shared uncommitted attempt",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "31",
+      "originalFile": "packages/storage/src/application-check-list-delete.test.ts",
+      "originalTitle": "XF310 DELETE checklist exception at Delete child rolls back the shared uncommitted attempt",
+      "currentTitle": "XF310 DELETE checklist exception at Delete child rolls back the shared uncommitted attempt",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "32",
+      "originalFile": "packages/storage/src/application-retained-prompt.test.ts",
+      "originalTitle": "XF110 filter prompts retain offers/checks/drafts on cancel, exception, nested reload and non99 exchange",
+      "currentTitle": "XF110 filter prompts retain offers/checks/drafts on cancel, exception, nested reload and non99 exchange",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "33",
+      "originalFile": "packages/storage/src/application-retained-prompt.test.ts",
+      "originalTitle": "XF310 header prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+      "currentTitle": "XF310 header prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "34",
+      "originalFile": "packages/storage/src/application-retained-prompt.test.ts",
+      "originalTitle": "XF310 detail prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+      "currentTitle": "XF310 detail prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "35",
+      "originalFile": "packages/storage/src/application-prompt.test.ts",
+      "originalTitle": "root XF100 retains unsent filters, its offered page and VM after prompt exception",
+      "currentTitle": "root XF100 retains unsent filters, its offered page and VM after prompt exception",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "36",
+      "originalFile": "packages/storage/src/application-prompt-exchange.test.ts",
+      "originalTitle": "native ordered prompt metadata survives import/edit/persistence and shares record to script error/normal/cancel exchange",
+      "currentTitle": "native ordered prompt metadata survives import/edit/persistence and shares record to script error/normal/cancel exchange",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "37",
+      "originalFile": "packages/storage/src/application-addition-integration.test.ts",
+      "originalTitle": "ordinary CALL_TO_ADD explicit commit/session checkpoint survives child exception and parent discard",
+      "currentTitle": "ordinary CALL_TO_ADD explicit commit/session checkpoint survives child exception and parent discard",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "38",
+      "originalFile": "packages/storage/src/application-grouped-lifetime.test.ts",
+      "originalTitle": "grouped follow-up explicit commit then exception keeps common transaction semantics",
+      "currentTitle": "grouped follow-up explicit commit then exception keeps common transaction semantics",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    },
+    {
+      "decisionId": "39",
+      "originalFile": "packages/storage/src/application-row-addition.test.ts",
+      "originalTitle": "source XF000 child exception distinguishes error propagation without weakening commit behavior",
+      "currentTitle": "source XF000 caught child exception returns99 without poisoning a later explicit commit",
+      "status": "passed",
+      "decision": "Retain native caught-XF000 Map99 behavior; reconcile caller-specific expectations. See matching row/source keys in docs/tasks/RTF.md."
+    }
+  ],
+  "unitTotals": {
+    "total": 832,
+    "passed": 832,
+    "failed": 0,
+    "pending": 0,
+    "files": 20
+  },
+  "unitRuns": [
+    {
+      "group": "requested",
+      "path": ".scratch/rtf/review3-requested.json",
+      "sha256": "9eec9088454418a787842858751c1b944acc4b95783c6d42ffdcc7499b115bb5",
+      "total": 456,
+      "passed": 456,
+      "failed": 0,
+      "pending": 0,
+      "command": "npx vp test run apps/server/src/batch-grouped-update.test.ts packages/storage/src/application-addition-integration.test.ts packages/storage/src/application-check-list-delete.test.ts packages/storage/src/application-check-list-report.test.ts packages/storage/src/application-grouped-lifetime.test.ts packages/storage/src/application-prompt-exchange.test.ts packages/storage/src/application-prompt.test.ts packages/storage/src/application-report-argument-contracts.test.ts packages/storage/src/application-retained-prompt.test.ts packages/storage/src/application-row-addition.test.ts --maxWorkers=2 --no-file-parallelism --reporter=json --outputFile=.scratch/rtf/review3-requested.json",
+      "files": [
+        {
+          "path": "apps/server/src/batch-grouped-update.test.ts",
+          "sha256": "6a1574a6539dcceaa57abf68471cd3514aea15b04c38e8ae30afeb7007a25a93",
+          "total": 10,
+          "passed": 10,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-addition-integration.test.ts",
+          "sha256": "be684c3b22ed1b58ecf9359b5a80919145c12d9b5eb54a9839fa38dca88c3f4a",
+          "total": 5,
+          "passed": 5,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-check-list-delete.test.ts",
+          "sha256": "e490e5c3c2676e604cdc2cb6f49d61f3391f2d339826337ad0594d99df800a09",
+          "total": 27,
+          "passed": 27,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-check-list-report.test.ts",
+          "sha256": "910468691257689197d76b331c929659ccca812c8c5ca70e6fd85bb6297e9913",
+          "total": 51,
+          "passed": 51,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-grouped-lifetime.test.ts",
+          "sha256": "7b6b4fbb637245858ea30fa4b967e4c8951c4cfcdc8d5f2bfb893099b5a9a17b",
+          "total": 2,
+          "passed": 2,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-prompt-exchange.test.ts",
+          "sha256": "3f89c1d610ec2880268d12daa216db69e05eb125aad3e241bdc95411b64511c0",
+          "total": 7,
+          "passed": 7,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-prompt.test.ts",
+          "sha256": "8e2fbc31074f7d91a0cc4829be759b3f10934b535a9c4475dff5cc8a9ee49d11",
+          "total": 11,
+          "passed": 11,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+          "sha256": "76013d4e34770ba28a837b048061402c9e355882635bdb2bdc2152555c0e8abd",
+          "total": 293,
+          "passed": 293,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-retained-prompt.test.ts",
+          "sha256": "0ecc9e566780588564e48792483b5b1570174d0c81a8e05eb206c6bbe6403f4e",
+          "total": 22,
+          "passed": 22,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-row-addition.test.ts",
+          "sha256": "55b23f79d215fc0429f2bfa374c49437e2c1b983afd4f80e5c6079c95e2afb1f",
+          "total": 28,
+          "passed": 28,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "group": "o09-core",
+      "path": ".scratch/rtf/review3-o09-core.json",
+      "sha256": "60966d1bb14cabc3c78437bcada17eba6e358d2226cd05b9ea8a9abe4a4b7f81",
+      "total": 21,
+      "passed": 21,
+      "failed": 0,
+      "pending": 0,
+      "command": "npx vp test run packages/storage/src/application-o09-core-outcomes.test.ts packages/storage/src/application-o09-native-core.test.ts --maxWorkers=2 --no-file-parallelism --reporter=json --outputFile=.scratch/rtf/review3-o09-core.json",
+      "files": [
+        {
+          "path": "packages/storage/src/application-o09-core-outcomes.test.ts",
+          "sha256": "3b08fb08d26ae10b380e1020a30826f500e594a0aa46f87ccc087ad8c50f8675",
+          "total": 8,
+          "passed": 8,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-o09-native-core.test.ts",
+          "sha256": "7d94fa16518d840873a4501a69c37719cdb99589fbbbafb78049700948583f74",
+          "total": 13,
+          "passed": 13,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "group": "consumers",
+      "path": ".scratch/rtf/review3-consumers.json",
+      "sha256": "cf52cc499e33eb0c29ce4634c360158551e762a1770da38faeef9b9a611fa602",
+      "total": 355,
+      "passed": 355,
+      "failed": 0,
+      "pending": 0,
+      "command": "npx vp test run packages/storage/src/application-batch-grouping.test.ts packages/storage/src/application-call-delete-lifetime.test.ts packages/storage/src/application-call-owner-lifetime.test.ts packages/storage/src/application-call-report-lifetime.test.ts packages/storage/src/application-control-budget.test.ts packages/storage/src/application-header-tabs.test.ts packages/storage/src/application-input-dialog-report.test.ts packages/storage/src/application-record-rule-call.test.ts --maxWorkers=2 --no-file-parallelism --reporter=json --outputFile=.scratch/rtf/review3-consumers.json",
+      "files": [
+        {
+          "path": "packages/storage/src/application-batch-grouping.test.ts",
+          "sha256": "6064067a15757b01334171010aa68b820fe701167248a397f0d64839a537eccd",
+          "total": 50,
+          "passed": 50,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-call-delete-lifetime.test.ts",
+          "sha256": "cf508c8ec25da7c1ccb2837da83bff1a3d1714f079f58747adc30ded0ac5e8b6",
+          "total": 75,
+          "passed": 75,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-call-owner-lifetime.test.ts",
+          "sha256": "26fa48704d5fe45c39e278528c2017a7cc5dc1870196a6e0b6c027da6bd10a84",
+          "total": 51,
+          "passed": 51,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-call-report-lifetime.test.ts",
+          "sha256": "b2e99250718e6cbb18a8e3ea1b9df7bd5e7ac34087a14f59a8b3d6bf10a6a732",
+          "total": 72,
+          "passed": 72,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-control-budget.test.ts",
+          "sha256": "779e46d1183c823da220679cd92ca5e4fd8ab906be85a385743d1f1829c9eab5",
+          "total": 14,
+          "passed": 14,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-header-tabs.test.ts",
+          "sha256": "139595e744891abade3860438622b0db4b438d4c3c5e92df740094292f892634",
+          "total": 30,
+          "passed": 30,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-input-dialog-report.test.ts",
+          "sha256": "5aaa134f4c2ec634392077f10187da25bccd150fba2a78f1ed7c9b8d958031f2",
+          "total": 48,
+          "passed": 48,
+          "failed": 0
+        },
+        {
+          "path": "packages/storage/src/application-record-rule-call.test.ts",
+          "sha256": "38e2522eea3f9832330cd88f413fc089f0135694f75feb7cfb6e3dc7f3e74b23",
+          "total": 15,
+          "passed": 15,
+          "failed": 0
+        }
+      ]
+    }
+  ],
+  "addedTerminalCases": [
+    {
+      "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "title": "RV01 XF290 recovery instance/priorTerminal distinguishes returned99 from unrelated terminal failures",
+      "status": "passed"
+    },
+    {
+      "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "title": "RV01 XF290 recovery session/priorTerminal distinguishes returned99 from unrelated terminal failures",
+      "status": "passed"
+    },
+    {
+      "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "title": "RV01 XF390-modern recovery instance/priorTerminal distinguishes returned99 from unrelated terminal failures",
+      "status": "passed"
+    },
+    {
+      "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "title": "RV01 XF390-modern recovery session/priorTerminal distinguishes returned99 from unrelated terminal failures",
+      "status": "passed"
+    },
+    {
+      "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "title": "RV01 XF390-legacy recovery instance/priorTerminal distinguishes returned99 from unrelated terminal failures",
+      "status": "passed"
+    },
+    {
+      "file": "packages/storage/src/application-report-argument-contracts.test.ts",
+      "title": "RV01 XF390-legacy recovery session/priorTerminal distinguishes returned99 from unrelated terminal failures",
+      "status": "passed"
+    }
+  ],
+  "browser": {
+    "path": ".scratch/rtf/review3-argument-browser.json",
+    "sha256": "5a7bfb9941fcf96b16617d250f0f0ba00961652af89a5bf6587ce9a5e85a15f2",
+    "command": "npx playwright test tests/e2e/argument-contracts.spec.ts --grep RV01 --workers=2 --max-failures=1 --retries=0 --forbid-only --reporter=list,json",
+    "port": 55919,
+    "configuredWorkers": 2,
+    "actualWorkers": 1,
+    "stats": {
+      "startTime": "2026-11-12T10:53:42.059Z",
+      "duration": 53804.407999999996,
+      "expected": 20,
+      "skipped": 0,
+      "unexpected": 0,
+      "flaky": 0
+    },
+    "cases": [
+      {
+        "title": "RV01 recovered nested call instance/instance/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call instance/instance/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call instance/instance/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call instance/session/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call instance/session/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call instance/session/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call session/instance/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call session/instance/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call session/instance/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call session/session/none preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call session/session/parent preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 recovered nested call session/session/leaf preserves reload/replay, checkpoints and continuation PDF",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call instance/priorFailure distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call instance/priorTerminal distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call instance/parentError distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call instance/invalidMap distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call session/priorFailure distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call session/priorTerminal distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call session/parentError distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      },
+      {
+        "title": "RV01 nested call session/invalidMap distinguishes returned99 from terminal failure and retains checkpoints",
+        "status": "passed",
+        "workerIndex": 0
+      }
+    ]
+  },
+  "checks": {
+    "tsc": "npx tsc --noEmit: passed once after final code edits",
+    "vpCheck": "npx vp check: passed once after final code edits; zero errors/six existing warnings",
+    "build": "npm run build: fresh local build/staging passed; no distribution approval",
+    "diff": "git diff --check: passed"
+  },
+  "environment": {
+    "node": "v24.19.0",
+    "platform": "win32",
+    "scriptBudgetOverride": null,
+    "unitMaxWorkers": 2,
+    "fileParallelism": false
+  },
+  "limitations": [
+    "No npm run gate, independent review, full integration verification or deployment was performed. Prior344 browser passes are coordinator-reported historical evidence, not a new verdict.",
+    "Only the20 RV01 cases of the browser argument-contracts consumer were selected; broad browser regressions remain for the coordinator gate.",
+    "The original39 changes are reconciliations at the valid non-console XF000 boundary, not certification of every other child type or all returnMap consumers.",
+    "Separate source finding: checklist decline rows26/28 still use the pre-existing report-to-XF000 childError translation for their outer failed status. XF290.execute returns its error Map in native source; source equivalence of that separate translation remains for a coordinator-owned compatibility correction. This is not an accepted D16 return-value specification difference.",
+    "The six added priorTerminal unit cases and two browser cases test the existing Web malformed-terminal-Map refusal, not an assertion of identical Nashorn failure wording/handling."
+  ]
+}

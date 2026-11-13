@@ -546,7 +546,11 @@ for (const caller of ['filter', 'header', 'detail'] as const) {
       await parent.getByLabel('プロジェクト名', { exact: true }).fill('unsaved header');
     await value.fill('explode');
     await prompt.click();
-    await expect(parent.getByText(/recoverable retained prompt/).first()).toBeVisible();
+    // XF000579–627 returns99; native prompt owners keep drafts/no GET, but
+    // the exception popup remains error-level (XF1104334–4371/XF3106541–6590).
+    await expect(
+      parent.getByRole('alert').filter({ hasText: /recoverable retained prompt/ }),
+    ).toBeVisible();
     await expect(value).toHaveValue('explode');
     await value.fill('cancel draft');
     await prompt.click();
@@ -840,7 +844,10 @@ test('record to script to InputDialog to list restores the same parent draft, an
   await parent.getByLabel('費用', { exact: true }).fill('999999999999999999.99');
   await parent.getByLabel('作業名', { exact: true }).fill('explode');
   await parent.getByRole('button', { name: '所属コードを検索して選択' }).click();
-  await expect(parent).toContainText('recoverable prompt error');
+  // XF2003797–3833 catches prompt exceptions without replacing the parent.
+  await expect(
+    parent.getByRole('alert').filter({ hasText: 'recoverable prompt error' }),
+  ).toBeVisible();
   await expect(parent.getByLabel('作業名', { exact: true })).toHaveValue('explode');
   await parent.getByLabel('作業名', { exact: true }).fill('accepted draft');
   await parent.getByRole('button', { name: '所属コードを検索して選択' }).click();

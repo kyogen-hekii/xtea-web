@@ -240,8 +240,13 @@ for (const index of [0, 5, 15]) {
           s,
           failure === 'decline' ? { cancel: true } : { values: { '0': 'reject' } },
         );
-        expect(s.status).toBe('failed');
-        expect(s.error).toContain('Input390 ' + (failure === 'decline' ? 'declined' : 'rejected'));
+        expect(s.pending?.dialog.title, s.error).toBe('Caller after Input390');
+        expect(s.logs.join('\n')).toContain(
+          'Input390 ' + (failure === 'decline' ? 'declined' : 'rejected'),
+        );
+        expect(h.snapshot()).toEqual(before);
+        s = await h.store.cancelExecution(h.id, s.id, 'owner');
+        expect(s.status).toBe('cancelled');
       }
       expect(h.snapshot()).toEqual(before);
       expect(s.outputs ?? []).toEqual([]);
@@ -260,8 +265,9 @@ for (const index of [0, 5, 15]) {
       expect(s.pending!.dialog.fields[6]!.value).toBe(
         operation === 'normal99' || operation === 'explode' ? 'trusted' : 'returned',
       );
+      // XF000.java:349–357,579–627: returned99 suppresses GET; logs retain diagnosis.
       if (operation === 'explode')
-        expect(s.pending!.dialog.message).toContain('report input prompt exploded');
+        expect(s.logs.join(' ')).toContain('report input prompt exploded');
       const checkpoint = h.snapshot();
       if (operation === 'commit') {
         expect(checkpoint.tables[2]).toHaveLength(3 + index * 2);
@@ -270,8 +276,11 @@ for (const index of [0, 5, 15]) {
         expect(checkpoint.session.ReportInput100).toBe('prompt');
       } else expect(checkpoint).toEqual(before);
       s = await h.accepted(s, { cancel: true });
-      expect(s.status).toBe('failed');
-      expect(s.error).toContain('Input390 declined');
+      expect(s.pending?.dialog.title, s.error).toBe('Caller after Input390');
+      expect(s.logs.join('\n')).toContain('Input390 declined');
+      expect(h.snapshot()).toEqual(checkpoint);
+      s = await h.store.cancelExecution(h.id, s.id, 'owner');
+      expect(s.status).toBe('cancelled');
       expect(h.snapshot()).toEqual(checkpoint);
       expect(s.outputs ?? []).toEqual([]);
     });

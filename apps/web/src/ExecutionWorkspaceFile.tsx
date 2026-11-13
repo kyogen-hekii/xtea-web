@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { workspaceFileExtension, type WorkspaceFileDialog } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 
 /** Chooses an existing project file, never a browser filename masquerading as a host path. */
 export function ExecutionWorkspaceFile({
@@ -23,7 +24,7 @@ export function ExecutionWorkspaceFile({
   return (
     <Modal title={dialog.title} busy={busy} onClose={() => !busy && onReply(true)}>
       <div className="script-dialog">
-        <p>{dialog.message}</p>
+        <ExecutionMessage dialog={dialog} />
         <p>
           開始フォルダー: {dialog.directory || '（プロジェクト直下）'} / 拡張子:{' '}
           {dialog.extensions.join(', ') || 'すべて'}

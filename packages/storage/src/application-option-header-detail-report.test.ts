@@ -75,6 +75,23 @@ async function setup(alternate: boolean, mode: OptionHeaderReportMode = 'ordinar
   const attributes = () => store.activeApplication(id, 'owner').session.attributes;
   return { ...f, store, id, start, reply, raw, attributes };
 }
+function callerCommit(
+  f: Awaited<ReturnType<typeof setup>>,
+  before: ReturnType<Awaited<ReturnType<typeof setup>>['raw']>,
+) {
+  const after = f.raw(),
+    effects = before.tables.length - 1;
+  expect(after.tables.map((rows, index) => (index === effects ? rows.slice(0, -1) : rows))).toEqual(
+    before.tables,
+  );
+  expect(after.tables[effects]!.at(-1)).toMatchObject({ CODE: 'CALLER_AFTER' });
+  expect(String(after.tables[effects]!.at(-1)!.UPDCOUNTER)).toBe('0');
+  expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+  expect(after.versions.slice(0, before.versions.length)).toEqual(before.versions);
+  expect(after.history.length).toBe(before.history.length + 1);
+  expect(after.versions.length).toBe(before.versions.length + 1);
+  expect(f.attributes().optionCallerAfter).toBe('pending');
+}
 function option(s: ExecutionState) {
   expect(s.status, JSON.stringify(s)).toBe('waiting');
   expect(s.pending!.dialog.kind).toBe('option');
@@ -222,16 +239,23 @@ for (const alternate of [false, true])
           s = await f.reply(prior, answer);
           expect(await f.reply(prior, answer)).toEqual(s);
           if (stage === stop) {
-            expect(s.status, JSON.stringify(s)).toBe('failed');
-            expect(s.error).toContain(
+            expect(s.pending?.dialog.title, s.error).toBe('Caller after header report');
+            expect(s.logs.join('\n')).toContain(
               `option ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
             );
+            expect(f.raw()).toEqual(baseline);
+            const caller = s;
+            s = await f.reply(caller, { choice: 0 });
+            expect(await f.reply(caller, { choice: 0 })).toEqual(s);
+            expect(s.status, s.error).toBe('completed');
+            expect(s.result!.RETURN_CODE).toBe('99');
             break;
           }
         }
-        expect(s.commits).toBe(0);
+        expect(s.commits).toBe(outcome === 'cancel' ? 0 : 1);
         expect(s.outputs ?? []).toEqual([]);
-        expect(f.raw()).toEqual(baseline);
+        if (outcome === 'cancel') expect(f.raw()).toEqual(baseline);
+        else callerCommit(f, baseline);
         for (const key of [
           'optionParent',
           'optionH',
@@ -279,9 +303,18 @@ for (const alternate of [false, true])
         outcome === 'cancel'
           ? await f.store.cancelExecution(f.id, s.id, 'owner')
           : await f.reply(s, { choice: 1 });
-      expect(s.status).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-      if (outcome === 'failure') expect(await f.reply(prior, { choice: 1 })).toEqual(s);
-      expect(f.raw()).toEqual(checkpoint);
+      if (outcome === 'cancel') expect(s.status).toBe('cancelled');
+      else {
+        expect(await f.reply(prior, { choice: 1 })).toEqual(s);
+        expect(s.pending?.dialog.title, s.error).toBe('Caller after header report');
+        expect(f.raw()).toEqual(checkpoint);
+        s = await f.reply(s, { choice: 0 });
+        expect(s.status, s.error).toBe('completed');
+        expect(s.result!.RETURN_CODE).toBe('99');
+      }
+      if (outcome === 'cancel') expect(f.raw()).toEqual(checkpoint);
+      else callerCommit(f, checkpoint);
+      expect(s.commits).toBe(outcome === 'cancel' ? 1 : 2);
       expect(f.attributes().optionLTail).toBeUndefined();
       expect(s.outputs ?? []).toEqual([]);
     });

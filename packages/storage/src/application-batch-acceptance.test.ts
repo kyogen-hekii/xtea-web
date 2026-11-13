@@ -268,7 +268,7 @@ test('G03.2 zero rows never insert a batch or call the successor', async () => {
   }
 });
 
-test('G03.2 a real successor exception rolls back all uncommitted groups/details/audit/versions', async () => {
+test('G03.2 a caught successor exception returns99 while batch completes20 with uncommitted effects rolled back', async () => {
   const f = await fixture([null, '2', null, '10'], true);
   try {
     await f.reply({ action: 'batchQuery', query: { search: '', offset: 0, direction: 'asc' } });
@@ -278,8 +278,10 @@ test('G03.2 a real successor exception rolls back all uncommitted groups/details
     const before = f.snapshot();
     const done = await f.button('UPDATE');
     expect(done.status).toBe('completed');
-    expect(done.result?.RETURN_CODE).toBe('99');
-    expect(done.result?.RETURN_MESSAGE).toContain('acceptance successor failed');
+    // XF000:579–627 catches/rolls back and returns99; XF110_SubList:1429–1459
+    // ignores the successor Map and completes its UPDATE with20.
+    expect(done.result?.RETURN_CODE).toBe('20');
+    expect(done.logs.join('\n')).toContain('acceptance successor failed');
     expect(f.snapshot()).toEqual(before);
   } finally {
     await f.close();

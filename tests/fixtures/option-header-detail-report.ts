@@ -106,6 +106,10 @@ export function optionHeaderReportFixture(
       ${answer('second', title + ' choices', label + ':second')}
       d.setWidth(620);
       instance.callFunction('${child.id}');var nested=instance.returnMap.get('${label}_NESTED');
+       // XF000.java:349–357,579–627 returns99. Explicit owner rejection keeps
+       // this synthetic failure probe about report rollback, not Web call throws.
+       if(instance.returnMap.get('RETURN_CODE')==='99' && instance.parmMap.get('STOP')==='${label}:nested' && ['decline','failure'].indexOf(instance.parmMap.get('OUTCOME'))>=0)
+         throw Error('option '+(instance.parmMap.get('OUTCOME')==='decline'?'declined':'failure')+': ${label}:nested');
       if(held!==${field} || held.value!==original || instance.getVariant('option${label}Live')!==live || d.getRowCount()!==4 || d.getOptionAt(1)!=='Same')throw Error('dialog owner state lost');
       ${label === 'L' ? (mode === 'checkpoint' ? 'instance.commit();' : mode === 'rollback' ? 'instance.rollback();' : '') : ''}
       ${note(label + '_TAIL')}session.setAttribute('option${label}Tail','pending');

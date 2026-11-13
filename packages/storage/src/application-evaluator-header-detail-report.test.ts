@@ -272,8 +272,12 @@ for (const location of ['header', 'detail'] as const) {
                 ? 'API呼出回数'
                 : mode === 'interrupt'
                   ? 'interrupt'
-                  : 'report evaluator late failure',
+                  : caller === 'common'
+                    ? 'parent cannot see report evaluator writes'
+                    : 'report evaluator late failure',
             );
+          if (mode === 'uncaught')
+            expect(failed.logs.join('\n')).toContain('report evaluator late failure');
           expect(failed.error ?? '').not.toMatch(/no such savepoint|復帰順序/);
           expect(failed.commits).toBe(0);
           expect(failed.outputs).toBeUndefined();
@@ -389,7 +393,8 @@ for (const location of ['header', 'detail'] as const) {
         var next=detail('alpha');if(next.insert()!==1 || next.getValueOf('${l}_SEQ')!=='2') throw Error('next sequence');
         var conflict=instance.createTableEvaluator('${l}');conflict.addKeyValue('OWNER','alpha');conflict.addKeyValue('SEQ',1);if(!conflict.next()) throw Error('sequence lookup');
         var fresh=instance.createTableEvaluator('${l}');fresh.addKeyValue('OWNER','alpha');fresh.addKeyValue('SEQ',1);fresh.next();fresh.setValueOf('${l}_TEXT','changed');if(fresh.update()!==1) throw Error('sequence update');
-        conflict.setValueOf('${l}_TEXT','stale');var refused=false;try { conflict.update(); } catch(error) { refused=error.message.includes('取得後にデータが変更'); } if(!refused) throw Error('sequence conflict');
+        // XFTableEvaluator.java:624–630 returns0 for a stale UPDATE, not an exception.
+        conflict.setValueOf('${l}_TEXT','stale');if(conflict.update()!==0) throw Error('sequence conflict');
         instance.rollback();
         var retry=detail('alpha');if(retry.insert()!==1 || retry.getValueOf('${l}_SEQ')!=='1') throw Error('rollback consumed number');
         instance.returnMap.put('SEQUENCE',retry.getValueOf('${l}_SEQ'));

@@ -173,37 +173,33 @@ for (const ending of ['save', 'cancel', '99', 'committed-error'] as const)
           : ['CHILD_BEFORE', 'REPORT_BEFORE'],
       );
     const done = await finishReportLifetime(page);
-    if (ending === 'committed-error') {
-      expect(done.status).toBe('failed');
-      expect(t.raw()).toEqual(checkpoint);
-      await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(
-        0,
-      );
-    } else {
-      expect(done.status, done.error).toBe('completed');
-      expect(done.result).toMatchObject({
-        RETURN_CODE: '00',
-        TURNS: 1,
-        HELD: 'retained draft',
-        ANSWER: 'browser answer',
-        CHILD_CODE: ending === 'save' ? '10' : ending === 'cancel' ? '11' : '99',
-      });
-      const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
-      await expect(link).toBeVisible();
-      const pdf = await page.request.get((await link.getAttribute('href'))!);
-      expect((await inspectPdf(await pdf.body())).text).toContain('retained draft');
-      const after = t.raw();
-      expect(after.tables[0]).toEqual(before.tables[0]);
-      expect(after.tables[1]!.map((r) => r.CODE)).toEqual(
-        ending === 'save'
-          ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL', 'SAVED']
-          : ending === 'cancel'
-            ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL']
-            : ['REPORT_TAIL'],
-      );
-      expect(after.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
-      expect(after.versions.slice(0, checkpoint.versions.length)).toEqual(checkpoint.versions);
-    }
+    // XF000.java:349–357,579–627 returns99 and resumes the report, whose
+    // definition explicitly overrides00 and writes REPORT_TAIL afterwards.
+    if (ending === 'committed-error')
+      expect(done.logs.join(' ')).toContain('lifetime child failure');
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({
+      RETURN_CODE: '00',
+      TURNS: 1,
+      HELD: 'retained draft',
+      ANSWER: 'browser answer',
+      CHILD_CODE: ending === 'save' ? '10' : ending === 'cancel' ? '11' : '99',
+    });
+    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+    await expect(link).toBeVisible();
+    const pdf = await page.request.get((await link.getAttribute('href'))!);
+    expect((await inspectPdf(await pdf.body())).text).toContain('retained draft');
+    const after = t.raw();
+    expect(after.tables[0]).toEqual(before.tables[0]);
+    expect(after.tables[1]!.map((r) => r.CODE)).toEqual(
+      ending === 'save'
+        ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL', 'SAVED']
+        : ending === 'cancel' || ending === 'committed-error'
+          ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL']
+          : ['REPORT_TAIL'],
+    );
+    expect(after.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+    expect(after.versions.slice(0, checkpoint.versions.length)).toEqual(checkpoint.versions);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
@@ -348,45 +344,39 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const) {
         await finishReportLifetime(page),
       );
       if (delayedBootstrap) expect(delayedBootstrap()).toBe(1);
-      if (ending === 'committed-error') {
-        expect(done.status).toBe('failed');
-        expect(t.raw()).toEqual(checkpoint);
-        await expect(
-          page.getByRole('link', { name: 'PDFをダウンロード', exact: true }),
-        ).toHaveCount(0);
-      } else {
-        expect(done.status, done.error).toBe('completed');
-        expect(done.result).toMatchObject({
-          RETURN_CODE: '00',
-          TURNS: 1,
-          BLOCKS: t.f.report.details.length,
-          HELD: 'retained draft',
-          ANSWER: 'browser answer',
-        });
-        const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
-        await expect(link).toBeVisible();
-        const event = page.waitForEvent('download');
-        await link.click();
-        const download = await event;
-        const pdf = await inspectPdf(readFileSync((await download.path())!));
-        expect(pdf.text).toContain('retained draft');
-        for (let block = 1; block <= t.f.report.details.length; block++)
-          expect(pdf.text).toContain('retained row ' + block);
-        const foreign = await browser.newContext();
-        try {
-          expect(
-            (
-              await foreign.request.get(
-                new URL((await link.getAttribute('href'))!, page.url()).href,
-              )
-            ).status(),
-          ).toBe(404);
-        } finally {
-          await foreign.close();
-        }
-        expect(t.raw().tables[0]).toEqual(before.tables[0]);
-        expect(t.raw().history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+      // XF000.java:349–357,579–627: native99 resumes the retained report;
+      // this fixture deliberately overrides00, so output/tail still complete.
+      if (ending === 'committed-error')
+        expect(done.logs.join(' ')).toContain('lifetime child failure');
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '00',
+        TURNS: 1,
+        BLOCKS: t.f.report.details.length,
+        HELD: 'retained draft',
+        ANSWER: 'browser answer',
+      });
+      const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+      await expect(link).toBeVisible();
+      const event = page.waitForEvent('download');
+      await link.click();
+      const download = await event;
+      const pdf = await inspectPdf(readFileSync((await download.path())!));
+      expect(pdf.text).toContain('retained draft');
+      for (let block = 1; block <= t.f.report.details.length; block++)
+        expect(pdf.text).toContain('retained row ' + block);
+      const foreign = await browser.newContext();
+      try {
+        expect(
+          (
+            await foreign.request.get(new URL((await link.getAttribute('href'))!, page.url()).href)
+          ).status(),
+        ).toBe(404);
+      } finally {
+        await foreign.close();
       }
+      expect(t.raw().tables[0]).toEqual(before.tables[0]);
+      expect(t.raw().history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
       expect(errors).toEqual([]);
     });
 
@@ -550,7 +540,8 @@ test('ordinary child save and explicit commit survive parent cancel; 99 and exce
   for (const scenario of ['99', 'error', 'committed-error']) {
     await open();
     await parent.getByRole('button', { name: '呼出 ' + scenario, exact: true }).click();
-    await expect(parent).toContainText(scenario === '99' ? '99' : 'child failure');
+    // XF000.java:349–357 returns Map99, not a thrown call error.
+    await expect(parent).toContainText(/99|異常終了/);
     await parent.getByRole('button', { name: '閉じる', exact: true }).last().click();
     await expect(parent).toBeHidden();
   }
@@ -804,6 +795,11 @@ test('ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and
     await expect(child).toBeVisible();
     await reloadSettled(page);
     await expect(child.getByRole('button', { name: '99', exact: true })).toBeEnabled();
+    const replied = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
+    );
     await child
       .getByRole('button', {
         name: action === 'cancel' ? 'キャンセル' : action === '99' ? '99' : 'error after commit',
@@ -812,8 +808,10 @@ test('ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and
       .click();
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('accepted draft');
     await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toHaveCount(0);
-    if (action === 'error')
-      await expect(page.getByRole('alert')).toContainText('committed addition failure');
+    // A native99 is a normal result; the original diagnostic stays in the log,
+    // not an invented error alert/RETURN_MESSAGE. Draft/rows remain asserted above.
+    const returned = await (await replied).json();
+    if (action === 'error') expect(returned.logs.join(' ')).toContain('committed addition failure');
   }
   const stopped = page.waitForResponse(
     (response) =>
@@ -1257,7 +1255,7 @@ test('R22 pre-BC native number and accepted draft survive cancelled child and re
   expect(raw()).toEqual(before);
 });
 
-test('R22 header AD child exception after explicit commit survives reload and terminal parent failure without replay', async ({
+test('R22 header AD native child99 after explicit commit survives reload and parent cancellation without replay', async ({
   page,
 }) => {
   const { raw, editor } = await setupAggregateCall(page, 'header-AD', 'committed-error');
@@ -1287,7 +1285,10 @@ test('R22 header AD child exception after explicit commit survives reload and te
   );
   await after.getByRole('button', { name: '確定', exact: true }).click();
   const completed = await (await terminal).json();
-  expect(completed.status).toBe('failed');
+  // XF000.java:349–357,579–627 returns99; XF310 cancellation then returns21.
+  expect(completed.status, completed.error).toBe('completed');
+  expect(completed.result.RETURN_CODE).toBe('21');
+  expect(completed.logs.join(' ')).toContain('child lifetime failure');
   expect(completed.commits).toBe(1);
   expect(completed.logs).toContain('retained header-AD / 1 / 1');
   await expect(editor).toHaveCount(0);

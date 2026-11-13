@@ -100,7 +100,7 @@ for (const type of ['XF000', 'XF200'] as const)
         `
         instance.setStatusMessage('ready');
         for(var i=0;i<64;i++) {
-          try { ${operation}; ${['success', 'sessionSuccess', 'childSuccess'].includes(refusal) ? '' : "throw Error('refused effect ran');"} }
+          try { ${operation}; ${refusal === 'childFailure' ? "if(instance.returnMap.get('RETURN_CODE')!=='99') throw Error('missing native99');" : ['success', 'sessionSuccess', 'childSuccess'].includes(refusal) ? '' : "throw Error('refused effect ran');"} }
           catch(error) { if(String(error.message).indexOf('${expected}')<0) throw error; }
           for(var spin=0;spin<10000;spin++) {}
         }
@@ -187,6 +187,11 @@ for (const type of ['XF000', 'XF200'] as const)
         if (refusal === 'success') {
           expect(state.logs.length).toBeGreaterThan(1);
           expect(state.logs.every((line) => line === 'ready' || line === 'tick')).toBe(true);
+        } else if (refusal === 'childFailure') {
+          // XF000.java:349–357,579–627: native child exceptions return99;
+          // diagnostics are logs, not thrown controls or invented Map values.
+          expect(state.logs[0]).toBe('ready');
+          expect(state.logs.slice(1).every((line) => line.includes('child refused'))).toBe(true);
         } else expect(state.logs).toEqual(['ready']);
         expect(state.commits).toBe(0);
         expect(state.pending).toBeUndefined();

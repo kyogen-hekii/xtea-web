@@ -280,10 +280,15 @@ test.each(['font', 'rule', 'fixed', 'width'])(
       if (kind === 'width') f.first.columns[0]!.attributes!.Width = '0';
     });
     const state = await f.start();
-    expect(state.status).toBe('failed');
-    expect(state.error).toBeTruthy();
+    // XF390:147–153,188–201,493–507 catches setup/render/rule errors,
+    // rolls back and returns99; this fixture's XF000 caller continues normally
+    // (XF000:471–497). The diagnostic is separate from the returned Map.
+    expect(state.status).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.error).toBeUndefined();
+    expect(state.logs.join('\n')).toBeTruthy();
     expect(state.commits).toBe(0);
-    expect(state.outputs).toBeUndefined();
+    expect(state.outputs ?? []).toEqual([]);
     expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(0);
   },
 );

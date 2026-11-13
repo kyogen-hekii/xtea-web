@@ -215,10 +215,13 @@ for (let index = 0; index < inputReportPhases.length; index++) {
           s,
           failure === 'decline' ? { cancel: true } : { values: { '0': 'reject' } },
         );
-        expect(s.status, JSON.stringify(s)).toBe('failed');
-        expect(s.error).toContain(
+        expect(s.pending?.dialog.title, s.error).toBe('Caller after input report');
+        expect(s.logs.join('\n')).toContain(
           failure === 'decline' ? 'Report input declined' : 'Report input rejected',
         );
+        expect(h.snapshot()).toEqual(before);
+        s = await h.store.cancelExecution(h.id, s.id, 'owner');
+        expect(s.status).toBe('cancelled');
       }
       expect(h.snapshot()).toEqual(before);
       expect(s.outputs ?? []).toEqual([]);
@@ -239,8 +242,9 @@ for (let index = 0; index < inputReportPhases.length; index++) {
       s = await h.accepted(s);
       wait(s, index);
       expect(s.pending!.dialog.fields[0]!.value).toBe(operation);
+      // XF000.java:349–357,579–627: returned99 suppresses GET; logs retain diagnosis.
       if (operation === 'explode')
-        expect(s.pending!.dialog.message).toContain('report input prompt exploded');
+        expect(s.logs.join(' ')).toContain('report input prompt exploded');
       else expect(s.pending!.dialog.message).not.toContain('候補の呼出を終了');
       const checkpoint = h.snapshot();
       if (operation === 'commit') {

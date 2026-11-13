@@ -959,11 +959,26 @@ for (const alternate of [false, true])
           }
         }
       } else {
-        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-        if (outcome !== 'cancel')
-          expect(done.error).toContain(
-            `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
-          );
+        if (!direct && outcome === 'failure') {
+          expect(done.logs.join('\n')).toContain(`checklist failure: ${stop}`);
+          expect(observe()).toEqual(committed);
+          await answer('caller');
+          done = await state();
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result.RETURN_CODE).toBe('99');
+        } else {
+          expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+          if (outcome !== 'cancel') {
+            expect(done.logs.join('\n')).toContain(
+              `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+            );
+            expect(done.error).toContain(
+              !direct && outcome === 'decline'
+                ? 'caller session result'
+                : `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+            );
+          }
+        }
         expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
         expect(done.outputs ?? []).toEqual([]);
         expect(observe()).toEqual(committed);
@@ -988,6 +1003,7 @@ const reportCheckCases: {
   { mode: 'ordinary', outcome: 'finish', direct: true },
   { mode: 'ordinary', outcome: 'finish' },
   { mode: 'ordinary', outcome: 'decline', stop: 'BR(party)' },
+  { mode: 'ordinary', outcome: 'decline', stop: 'child' },
   { mode: 'ordinary', outcome: 'failure', stop: 'AR()' },
   { mode: 'ordinary', outcome: 'cancel', stop: 'child' },
   { mode: 'checkpoint', outcome: 'failure', stop: 'AR()' },
@@ -996,7 +1012,7 @@ const reportCheckCases: {
 ];
 for (const alternate of [false, true])
   for (const { mode, outcome, direct = false, stop } of reportCheckCases)
-    test(`XF290 checklist ${alternate ? 'imported compound' : 'Web single'} ${mode} ${direct ? 'direct' : 'common'} ${outcome}: BR/AR/child selections survive reload and shared checkpoints`, async ({
+    test(`XF290 checklist ${alternate ? 'imported compound' : 'Web single'} ${mode} ${direct ? 'direct' : 'common'} ${outcome}${stop ? ' at ' + stop : ''}: BR/AR/child selections survive reload and shared checkpoints`, async ({
       page,
     }) => {
       const f = checkListReportFixture(alternate, mode);
@@ -1223,11 +1239,31 @@ for (const alternate of [false, true])
           expect((await attributes()).check0).toBe(mode === 'rollback' ? undefined : 'pending');
         }
       } else {
-        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-        if (outcome !== 'cancel')
-          expect(done.error).toContain(
+        if (!direct && outcome !== 'cancel') {
+          expect(done.logs.join('\n')).toContain(
             `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
           );
+          if (stop === 'child')
+            expect(done.logs.join('\n')).toContain('parent did not share child result');
+          expect(observe()).toEqual(committed);
+          const caller = page.getByRole('dialog', {
+            name: checkListReportTitle('caller'),
+            exact: true,
+          });
+          await caller.getByRole('checkbox', { name: 'Alpha', exact: true }).check();
+          await caller.getByRole('checkbox', { name: 'Beta', exact: true }).check();
+          await caller.getByRole('button', { name: '選択を確定', exact: true }).click();
+          await settled(page);
+          done = await state();
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result.RETURN_CODE).toBe('99');
+        } else {
+          expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+          if (outcome !== 'cancel')
+            expect(done.error).toContain(
+              `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+            );
+        }
         expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
         expect(done.outputs ?? []).toEqual([]);
         expect(observe()).toEqual(committed);

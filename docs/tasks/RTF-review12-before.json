@@ -1,0 +1,5046 @@
+{
+  "task": "RTF six retained-diagnostic integration failures: complete before inventories",
+  "kind": "Coordinator failed full gate plus independent worker four-file reproduction; scopes/revisions are not interchangeable",
+  "gate": {
+    "path": "../integration/1028a/.scratch/gate/3ae4571624c4.json",
+    "sha256": "16c8b7a4745790437cfd2396a3bfbce310c2491fc2f463fd1aa62bfcc289fdfc",
+    "revision": "3ae4571624c4fc1edb9f8d8aa026af9c0ad3454f",
+    "ok": false,
+    "unitStep": {
+      "name": "unit",
+      "command": "C:\\Users\\minnie\\AppData\\Local\\mise\\installs\\node\\24.19.0\\node.exe C:\\Users\\minnie\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\worktrees\\xtea-web\\integration\\1028a\\node_modules\\vite-plus\\bin\\vp test run",
+      "exit": 1,
+      "ok": false,
+      "seconds": 1638,
+      "summary": "6 ⎯⎯⎯⎯⎯⎯⎯",
+      "log": ".scratch/gate/3ae4571624c4.6c59ebef-5ffd-49d0-af00-52851a1c9f54.unit.log",
+      "counts": {},
+      "complete": false,
+      "noTests": false,
+      "reused": false,
+      "cache": {
+        "eligible": false,
+        "reason": "untracked or ignored unit/unknown inputs"
+      },
+      "slotWaitSeconds": 0
+    },
+    "rawLog": {
+      "path": "../integration/1028a/.scratch/gate/3ae4571624c4.6c59ebef-5ffd-49d0-af00-52851a1c9f54.unit.log",
+      "sha256": "03bf5542544356d7852557f492d9bd7f236b7015a12ef6b1fd1fbc9b3cd27a6c"
+    },
+    "consoleSummary": {
+      "files": 574,
+      "failedFiles": 4,
+      "passedFiles": 570,
+      "totalCases": 15814,
+      "passed": 15778,
+      "failed": 6,
+      "expectedFail": 26,
+      "skipped": 4
+    },
+    "allFileOutcomes": [
+      {
+        "path": "packages/storage/src/application-filter-floating.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-filter-floating.test.ts (12 tests) 158468ms"
+      },
+      {
+        "path": "packages/storage/src/application-script-syntax.test.ts",
+        "status": "passed",
+        "total": 216,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-script-syntax.test.ts (216 tests) 164919ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-memory.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-memory.test.ts (14 tests) 263513ms"
+      },
+      {
+        "path": "apps/server/src/runtime-session-recovery.test.ts",
+        "status": "passed",
+        "total": 49,
+        "detail": "| 1 skipped",
+        "consoleLine": "✓ apps/server/src/runtime-session-recovery.test.ts (49 tests | 1 skipped) 121173ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-argument-contracts.test.ts",
+        "status": "passed",
+        "total": 293,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-argument-contracts.test.ts (293 tests) 122237ms"
+      },
+      {
+        "path": "packages/storage/src/application-migration-defaults.test.ts",
+        "status": "passed",
+        "total": 3129,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-migration-defaults.test.ts (3129 tests) 324297ms"
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-header-detail-report.test.ts",
+        "status": "passed",
+        "total": 136,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-evaluator-header-detail-report.test.ts (136 tests) 109164ms"
+      },
+      {
+        "path": "packages/storage/src/sqlite-helper.test.ts",
+        "status": "passed",
+        "total": 46,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sqlite-helper.test.ts (46 tests) 96817ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-read-count.test.ts",
+        "status": "passed",
+        "total": 34,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-read-count.test.ts (34 tests) 105996ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-evaluator.test.ts",
+        "status": "passed",
+        "total": 104,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-evaluator.test.ts (104 tests) 82614ms"
+      },
+      {
+        "path": "packages/storage/src/application-check-list-header-detail-report.test.ts",
+        "status": "passed",
+        "total": 123,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-check-list-header-detail-report.test.ts (123 tests) 70047ms"
+      },
+      {
+        "path": "apps/server/src/legacy-auth-compat.test.ts",
+        "status": "passed",
+        "total": 44,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/legacy-auth-compat.test.ts (44 tests) 68488ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-transactions.test.ts",
+        "status": "passed",
+        "total": 157,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-transactions.test.ts (157 tests) 78491ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-prompt.test.ts",
+        "status": "passed",
+        "total": 119,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-prompt.test.ts (119 tests) 64810ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-persistence.test.ts",
+        "status": "passed",
+        "total": 38,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-persistence.test.ts (38 tests) 72783ms"
+      },
+      {
+        "path": "packages/storage/src/sql-locale-context.test.ts",
+        "status": "passed",
+        "total": 174,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-locale-context.test.ts (174 tests) 80584ms"
+      },
+      {
+        "path": "packages/storage/src/application-filter-review.test.ts",
+        "status": "passed",
+        "total": 32,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-filter-review.test.ts (32 tests) 62692ms"
+      },
+      {
+        "path": "packages/storage/src/application-fix-1112a.test.ts",
+        "status": "passed",
+        "total": 120,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-fix-1112a.test.ts (120 tests) 62341ms"
+      },
+      {
+        "path": "packages/model/src/o09-comparison.test.ts",
+        "status": "passed",
+        "total": 57,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/o09-comparison.test.ts (57 tests) 49334ms"
+      },
+      {
+        "path": "apps/server/src/runtime-restored-prompts.test.ts",
+        "status": "passed",
+        "total": 30,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-restored-prompts.test.ts (30 tests) 59130ms"
+      },
+      {
+        "path": "packages/storage/src/data-native-binary-boundaries.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/data-native-binary-boundaries.test.ts (9 tests) 57203ms"
+      },
+      {
+        "path": "packages/storage/src/application-d14-pagination.test.ts",
+        "status": "passed",
+        "total": 13,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-d14-pagination.test.ts (13 tests) 48833ms"
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog-header-detail-report.test.ts",
+        "status": "passed",
+        "total": 32,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-input-dialog-header-detail-report.test.ts (32 tests) 43303ms"
+      },
+      {
+        "path": "packages/storage/src/application-predicate-publication.test.ts",
+        "status": "passed",
+        "total": 86,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-predicate-publication.test.ts (86 tests) 43411ms"
+      },
+      {
+        "path": "packages/storage/src/application-option-delete.test.ts",
+        "status": "passed",
+        "total": 102,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-option-delete.test.ts (102 tests) 43018ms"
+      },
+      {
+        "path": "packages/storage/src/application-rule-events-review.test.ts",
+        "status": "passed",
+        "total": 68,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-rule-events-review.test.ts (68 tests) 47969ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-error-return.test.ts",
+        "status": "passed",
+        "total": 116,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-error-return.test.ts (116 tests) 37395ms"
+      },
+      {
+        "path": "packages/storage/src/project-assets-report.test.ts",
+        "status": "passed",
+        "total": 51,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/project-assets-report.test.ts (51 tests) 37141ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-producer.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-producer.test.ts (14 tests) 37362ms"
+      },
+      {
+        "path": "apps/server/src/owner-stamp-race.test.ts",
+        "status": "passed",
+        "total": 44,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/owner-stamp-race.test.ts (44 tests) 41119ms"
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog-report.test.ts",
+        "status": "passed",
+        "total": 48,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-input-dialog-report.test.ts (48 tests) 24037ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-controls.test.ts",
+        "status": "passed",
+        "total": 51,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-controls.test.ts (51 tests) 29692ms"
+      },
+      {
+        "path": "packages/storage/src/application-option-header-detail-report.test.ts",
+        "status": "passed",
+        "total": 68,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-option-header-detail-report.test.ts (68 tests) 33116ms"
+      },
+      {
+        "path": "packages/storage/src/host-http.test.ts",
+        "status": "passed",
+        "total": 33,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-http.test.ts (33 tests) 33304ms"
+      },
+      {
+        "path": "packages/storage/src/project-backup-review.test.ts",
+        "status": "passed",
+        "total": 71,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/project-backup-review.test.ts (71 tests) 23523ms"
+      },
+      {
+        "path": "apps/server/src/script-syntax.test.ts",
+        "status": "passed",
+        "total": 23,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/script-syntax.test.ts (23 tests) 29621ms"
+      },
+      {
+        "path": "packages/storage/src/application-call-delete-lifetime.test.ts",
+        "status": "passed",
+        "total": 75,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-call-delete-lifetime.test.ts (75 tests) 31041ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "status": "failed",
+        "total": 95,
+        "detail": "| 1 failed",
+        "consoleLine": "❯ packages/storage/src/application-list-actions.test.ts (95 tests | 1 failed) 32682ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-review.test.ts",
+        "status": "passed",
+        "total": 52,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-review.test.ts (52 tests) 29567ms"
+      },
+      {
+        "path": "packages/storage/src/application-interpreter-templates.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-interpreter-templates.test.ts (24 tests) 30643ms"
+      },
+      {
+        "path": "packages/storage/src/application-call-report-lifetime.test.ts",
+        "status": "passed",
+        "total": 72,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-call-report-lifetime.test.ts (72 tests) 32697ms"
+      },
+      {
+        "path": "apps/server/src/runtime-image-scope.test.ts",
+        "status": "passed",
+        "total": 22,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-image-scope.test.ts (22 tests) 30667ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-phase-veto.test.ts",
+        "status": "passed",
+        "total": 54,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-phase-veto.test.ts (54 tests) 28935ms"
+      },
+      {
+        "path": "packages/storage/src/header-detail.test.ts",
+        "status": "passed",
+        "total": 29,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/header-detail.test.ts (29 tests) 24824ms"
+      },
+      {
+        "path": "apps/server/src/function-authorization-lifecycle.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/function-authorization-lifecycle.test.ts (17 tests) 24981ms"
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-callers.test.ts",
+        "status": "passed",
+        "total": 34,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-evaluator-callers.test.ts (34 tests) 32180ms"
+      },
+      {
+        "path": "apps/server/src/legacy-auth.test.ts",
+        "status": "passed",
+        "total": 15,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/legacy-auth.test.ts (15 tests) 26352ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-tabs.test.ts",
+        "status": "passed",
+        "total": 30,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-tabs.test.ts (30 tests) 28268ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-route-close.test.ts",
+        "status": "passed",
+        "total": 63,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-route-close.test.ts (63 tests) 25552ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-numbering-delete.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-numbering-delete.test.ts (18 tests) 22091ms"
+      },
+      {
+        "path": "packages/storage/src/application-filter-groups.test.ts",
+        "status": "passed",
+        "total": 34,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-filter-groups.test.ts (34 tests) 26298ms"
+      },
+      {
+        "path": "packages/storage/src/application-batch-grouping.test.ts",
+        "status": "passed",
+        "total": 50,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-batch-grouping.test.ts (50 tests) 22701ms"
+      },
+      {
+        "path": "packages/storage/src/application-delete-transactions.test.ts",
+        "status": "passed",
+        "total": 30,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-delete-transactions.test.ts (30 tests) 26981ms"
+      },
+      {
+        "path": "apps/server/src/runtime-direct-presentation.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-direct-presentation.test.ts (17 tests) 24475ms"
+      },
+      {
+        "path": "packages/storage/src/application-call-lifetime.test.ts",
+        "status": "passed",
+        "total": 71,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-call-lifetime.test.ts (71 tests) 26553ms"
+      },
+      {
+        "path": "packages/storage/src/application-numbering.test.ts",
+        "status": "passed",
+        "total": 42,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-numbering.test.ts (42 tests) 26078ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-owners.test.ts",
+        "status": "passed",
+        "total": 98,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-native-owners.test.ts (98 tests) 33357ms"
+      },
+      {
+        "path": "packages/storage/src/application-argument-resume-review.test.ts",
+        "status": "passed",
+        "total": 61,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-argument-resume-review.test.ts (61 tests) 26936ms"
+      },
+      {
+        "path": "packages/storage/src/application-delete-argument-contracts.test.ts",
+        "status": "passed",
+        "total": 58,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-delete-argument-contracts.test.ts (58 tests) 23804ms"
+      },
+      {
+        "path": "packages/storage/src/application-batch-update.test.ts",
+        "status": "passed",
+        "total": 28,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-batch-update.test.ts (28 tests) 23076ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-values-review.test.ts",
+        "status": "passed",
+        "total": 53,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-values-review.test.ts (53 tests) 23686ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-values-completion.test.ts",
+        "status": "passed",
+        "total": 104,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-values-completion.test.ts (104 tests) 25200ms"
+      },
+      {
+        "path": "apps/server/src/runtime-auth.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-auth.test.ts (10 tests) 22094ms"
+      },
+      {
+        "path": "packages/storage/src/application-check-list-report.test.ts",
+        "status": "passed",
+        "total": 51,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-check-list-report.test.ts (51 tests) 22660ms"
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-report.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-evaluator-report.test.ts (24 tests) 21190ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-calls.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-calls.test.ts (19 tests) 21161ms"
+      },
+      {
+        "path": "packages/storage/src/application-d13-review.test.ts",
+        "status": "passed",
+        "total": 44,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-d13-review.test.ts (44 tests) 22114ms"
+      },
+      {
+        "path": "packages/storage/src/application-argument-review.test.ts",
+        "status": "passed",
+        "total": 54,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-argument-review.test.ts (54 tests) 20868ms"
+      },
+      {
+        "path": "packages/storage/src/application-batch-numeric-keys.test.ts",
+        "status": "passed",
+        "total": 34,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-batch-numeric-keys.test.ts (34 tests) 20244ms"
+      },
+      {
+        "path": "packages/storage/src/application-timer-execution.test.ts",
+        "status": "passed",
+        "total": 50,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-timer-execution.test.ts (50 tests) 20853ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-migration.test.ts",
+        "status": "passed",
+        "total": 34,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-migration.test.ts (34 tests) 19785ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report-events.test.ts",
+        "status": "passed",
+        "total": 42,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-detail-report-events.test.ts (42 tests) 16475ms"
+      },
+      {
+        "path": "apps/server/src/host-http.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/host-http.test.ts (3 tests) 17197ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-key-input.test.ts",
+        "status": "passed",
+        "total": 322,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-key-input.test.ts (322 tests) 15984ms"
+      },
+      {
+        "path": "packages/storage/src/application-reference-report.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-reference-report.test.ts (18 tests) 16491ms"
+      },
+      {
+        "path": "packages/storage/src/application-query.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-query.test.ts (7 tests) 19020ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-execution.test.ts",
+        "status": "passed",
+        "total": 43,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-execution.test.ts (43 tests) 17398ms"
+      },
+      {
+        "path": "apps/web/src/D13-list-consumers-real.test.tsx",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/D13-list-consumers-real.test.tsx (9 tests) 19453ms"
+      },
+      {
+        "path": "packages/storage/src/sql-standard-families.test.ts",
+        "status": "passed",
+        "total": 67,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-standard-families.test.ts (67 tests) 18079ms"
+      },
+      {
+        "path": "packages/storage/src/application-map-iteration-epoch.test.ts",
+        "status": "passed",
+        "total": 53,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-map-iteration-epoch.test.ts (53 tests) 14510ms"
+      },
+      {
+        "path": "packages/storage/src/application-call-owner-lifetime.test.ts",
+        "status": "passed",
+        "total": 51,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-call-owner-lifetime.test.ts (51 tests) 17737ms"
+      },
+      {
+        "path": "apps/server/src/runtime-revocation.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-revocation.test.ts (12 tests) 16270ms"
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog-callers.test.ts",
+        "status": "passed",
+        "total": 25,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-input-dialog-callers.test.ts (25 tests) 16322ms"
+      },
+      {
+        "path": "packages/storage/src/application-table-operator.test.ts",
+        "status": "passed",
+        "total": 22,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-table-operator.test.ts (22 tests) 15270ms"
+      },
+      {
+        "path": "packages/storage/src/application-batch-navigation.test.ts",
+        "status": "passed",
+        "total": 23,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-batch-navigation.test.ts (23 tests) 15187ms"
+      },
+      {
+        "path": "apps/server/src/runtime-presentation-service.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-presentation-service.test.ts (9 tests) 14155ms"
+      },
+      {
+        "path": "apps/server/src/owner-cache.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/owner-cache.test.ts (14 tests) 16260ms"
+      },
+      {
+        "path": "packages/storage/src/numbering-key-upgrade.test.ts",
+        "status": "passed",
+        "total": 16,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/numbering-key-upgrade.test.ts (16 tests) 17110ms"
+      },
+      {
+        "path": "packages/storage/src/application-r12-crud.test.ts",
+        "status": "passed",
+        "total": 25,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-r12-crud.test.ts (25 tests) 16152ms"
+      },
+      {
+        "path": "packages/storage/src/application-option-report.test.ts",
+        "status": "passed",
+        "total": 38,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-option-report.test.ts (38 tests) 15412ms"
+      },
+      {
+        "path": "packages/storage/src/application-check-list-delete.test.ts",
+        "status": "passed",
+        "total": 27,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-check-list-delete.test.ts (27 tests) 16494ms"
+      },
+      {
+        "path": "packages/storage/src/connection-lifecycle.test.ts",
+        "status": "passed",
+        "total": 30,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/connection-lifecycle.test.ts (30 tests) 13748ms"
+      },
+      {
+        "path": "packages/storage/src/application-return-map-identity.test.ts",
+        "status": "passed",
+        "total": 40,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-return-map-identity.test.ts (40 tests) 16503ms"
+      },
+      {
+        "path": "packages/storage/src/application-dynamic-reference-validation.test.ts",
+        "status": "passed",
+        "total": 53,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-dynamic-reference-validation.test.ts (53 tests) 16116ms"
+      },
+      {
+        "path": "packages/storage/src/project-backup.test.ts",
+        "status": "passed",
+        "total": 15,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/project-backup.test.ts (15 tests) 15274ms"
+      },
+      {
+        "path": "apps/server/src/host-feedback.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/host-feedback.test.ts (8 tests) 15093ms"
+      },
+      {
+        "path": "packages/storage/src/application-row-addition.test.ts",
+        "status": "passed",
+        "total": 28,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-row-addition.test.ts (28 tests) 14824ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-key-input.test.ts",
+        "status": "passed",
+        "total": 41,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-key-input.test.ts (41 tests) 15114ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-successor.test.ts",
+        "status": "passed",
+        "total": 43,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-successor.test.ts (43 tests) 13972ms"
+      },
+      {
+        "path": "packages/storage/src/application-d13-pagination.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-d13-pagination.test.ts (12 tests) 13352ms"
+      },
+      {
+        "path": "packages/storage/src/application-excel-output.test.ts",
+        "status": "passed",
+        "total": 41,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-excel-output.test.ts (41 tests) 15089ms"
+      },
+      {
+        "path": "packages/storage/src/application-runtime-owner-collision.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-runtime-owner-collision.test.ts (19 tests) 13582ms"
+      },
+      {
+        "path": "apps/server/src/project-assets-review.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/project-assets-review.test.ts (7 tests) 12825ms"
+      },
+      {
+        "path": "packages/storage/src/application-timer-retention.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-timer-retention.test.ts (8 tests) 16776ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-values.test.ts",
+        "status": "passed",
+        "total": 54,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-values.test.ts (54 tests) 12971ms"
+      },
+      {
+        "path": "apps/web/src/RuntimePrompt-real.test.tsx",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimePrompt-real.test.tsx (6 tests) 14497ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-review.test.ts",
+        "status": "passed",
+        "total": 44,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-review.test.ts (44 tests) 13366ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-output-fields.test.ts",
+        "status": "passed",
+        "total": 30,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-output-fields.test.ts (30 tests) 14167ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeAggregateDetached-real.test.tsx",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeAggregateDetached-real.test.tsx (8 tests) 12067ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-lifecycle.test.ts",
+        "status": "passed",
+        "total": 26,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-lifecycle.test.ts (26 tests) 11818ms"
+      },
+      {
+        "path": "packages/model/src/o09-reader-process.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/o09-reader-process.test.ts (17 tests) 12283ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-detail-report.test.ts (24 tests) 12260ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-outputs.test.ts",
+        "status": "passed",
+        "total": 28,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-native-outputs.test.ts (28 tests) 14775ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-delete-events.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-delete-events.test.ts (18 tests) 12612ms"
+      },
+      {
+        "path": "packages/storage/src/application-prompt-review.test.ts",
+        "status": "passed",
+        "total": 25,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-prompt-review.test.ts (25 tests) 12876ms"
+      },
+      {
+        "path": "packages/storage/src/application-timer-lifetime.test.ts",
+        "status": "passed",
+        "total": 40,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-timer-lifetime.test.ts (40 tests) 11306ms"
+      },
+      {
+        "path": "apps/web/src/AppOwnerRecovery.test.tsx",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/AppOwnerRecovery.test.tsx (14 tests) 11638ms"
+      },
+      {
+        "path": "packages/storage/src/application-timer-console.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-timer-console.test.ts (24 tests) 11894ms"
+      },
+      {
+        "path": "apps/server/src/project-users.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/project-users.test.ts (11 tests) 12129ms"
+      },
+      {
+        "path": "packages/storage/src/application-output-1111a.test.ts",
+        "status": "passed",
+        "total": 42,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-output-1111a.test.ts (42 tests) 10292ms"
+      },
+      {
+        "path": "packages/storage/src/application-native-owner-terminal.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-native-owner-terminal.test.ts (24 tests) 9587ms"
+      },
+      {
+        "path": "apps/server/src/legacy-export.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/legacy-export.test.ts (18 tests) 11766ms"
+      },
+      {
+        "path": "apps/server/src/owner-credentials.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/owner-credentials.test.ts (18 tests) 11818ms"
+      },
+      {
+        "path": "apps/server/src/host-access.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/host-access.test.ts (4 tests) 10841ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-header-batch.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-header-batch.test.ts (14 tests) 10653ms"
+      },
+      {
+        "path": "packages/storage/src/application-argument-contracts.test.ts",
+        "status": "passed",
+        "total": 39,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-argument-contracts.test.ts (39 tests) 10924ms"
+      },
+      {
+        "path": "apps/server/src/sql-console.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/sql-console.test.ts (6 tests) 11213ms"
+      },
+      {
+        "path": "packages/storage/src/application-system-variant-recovery.test.ts",
+        "status": "passed",
+        "total": 23,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-system-variant-recovery.test.ts (23 tests) 10509ms"
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog-delete.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-input-dialog-delete.test.ts (18 tests) 10387ms"
+      },
+      {
+        "path": "apps/server/src/admission.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/admission.test.ts (11 tests) 10707ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-filter-conditions.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-filter-conditions.test.ts (8 tests) 12610ms"
+      },
+      {
+        "path": "packages/storage/src/application-option-owners.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-option-owners.test.ts (24 tests) 9982ms"
+      },
+      {
+        "path": "apps/server/src/batch-grouped-update.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/batch-grouped-update.test.ts (10 tests) 10123ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-http-pagination.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-http-pagination.test.ts (11 tests) 10365ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-references.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-detail-references.test.ts (3 tests) 10190ms"
+      },
+      {
+        "path": "packages/storage/src/application-preview-discard-review.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-preview-discard-review.test.ts (24 tests) 8643ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-plain.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-plain.test.ts (12 tests) 9402ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-events.test.ts",
+        "status": "passed",
+        "total": 25,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-events.test.ts (25 tests) 8909ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report-field-values.test.ts",
+        "status": "passed",
+        "total": 26,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-detail-report-field-values.test.ts (26 tests) 9239ms"
+      },
+      {
+        "path": "packages/storage/src/application-frame-transactions.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-frame-transactions.test.ts (17 tests) 9321ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-continuation.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-continuation.test.ts (11 tests) 9022ms"
+      },
+      {
+        "path": "packages/storage/src/application-check-list-retained.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-check-list-retained.test.ts (19 tests) 9363ms"
+      },
+      {
+        "path": "packages/storage/src/application-filter-history.test.ts",
+        "status": "passed",
+        "total": 20,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-filter-history.test.ts (20 tests) 9139ms"
+      },
+      {
+        "path": "packages/storage/src/application-apply-review.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-apply-review.test.ts (24 tests) 10210ms"
+      },
+      {
+        "path": "packages/storage/src/application-apply.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-apply.test.ts (17 tests) 9578ms"
+      },
+      {
+        "path": "packages/storage/src/application-table-evaluator.test.ts",
+        "status": "passed",
+        "total": 41,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-table-evaluator.test.ts (41 tests) 9413ms"
+      },
+      {
+        "path": "packages/storage/src/sql-review-r11.test.ts",
+        "status": "passed",
+        "total": 42,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-review-r11.test.ts (42 tests) 10276ms"
+      },
+      {
+        "path": "packages/storage/src/workspace-files.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/workspace-files.test.ts (11 tests) 9109ms"
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "status": "failed",
+        "total": 22,
+        "detail": "| 3 failed",
+        "consoleLine": "❯ packages/storage/src/application-retained-prompt.test.ts (22 tests | 3 failed) 9257ms"
+      },
+      {
+        "path": "packages/storage/src/runtime.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/runtime.test.ts (7 tests) 8670ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-continuation.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-continuation.test.ts (14 tests) 11065ms"
+      },
+      {
+        "path": "packages/storage/src/application-retained-argument-contracts.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-retained-argument-contracts.test.ts (19 tests) 10925ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-rule-call.test.ts",
+        "status": "passed",
+        "total": 15,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-rule-call.test.ts (15 tests) 10114ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-sql-publication.test.ts",
+        "status": "passed",
+        "total": 16,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-sql-publication.test.ts (16 tests) 14019ms"
+      },
+      {
+        "path": "packages/storage/src/application-controls-boundary.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-controls-boundary.test.ts (19 tests) 10017ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeApplicationRunner-real.test.tsx",
+        "status": "passed",
+        "total": 46,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeApplicationRunner-real.test.tsx (46 tests) 9848ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report-r24.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-detail-report-r24.test.ts (18 tests) 10480ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-read-events.test.ts",
+        "status": "passed",
+        "total": 33,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-read-events.test.ts (33 tests) 13639ms"
+      },
+      {
+        "path": "packages/storage/src/application-malformed-report.test.ts",
+        "status": "passed",
+        "total": 16,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-malformed-report.test.ts (16 tests) 8288ms"
+      },
+      {
+        "path": "apps/server/src/auth.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/auth.test.ts (12 tests) 9188ms"
+      },
+      {
+        "path": "packages/storage/src/application-native-empty-writes.test.ts",
+        "status": "passed",
+        "total": 15,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-native-empty-writes.test.ts (15 tests) 8923ms"
+      },
+      {
+        "path": "packages/storage/src/sql-console.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-console.test.ts (10 tests) 9602ms"
+      },
+      {
+        "path": "packages/storage/src/sql-compatibility-context-runtime.test.ts",
+        "status": "passed",
+        "total": 34,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-compatibility-context-runtime.test.ts (34 tests) 9800ms"
+      },
+      {
+        "path": "apps/server/src/auth-evidence.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/auth-evidence.test.ts (3 tests) 8302ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-core.test.ts",
+        "status": "passed",
+        "total": 22,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-native-core.test.ts (22 tests) 9483ms"
+      },
+      {
+        "path": "packages/storage/src/application-instance-state.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-instance-state.test.ts (11 tests) 8031ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-output-outcomes.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-output-outcomes.test.ts (12 tests) 8608ms"
+      },
+      {
+        "path": "packages/storage/src/data-review.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/data-review.test.ts (12 tests) 5912ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-revisions.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-revisions.test.ts (4 tests) 7596ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-execution.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-execution.test.ts (10 tests) 8764ms"
+      },
+      {
+        "path": "packages/storage/src/application-terminal-host-origin.test.ts",
+        "status": "passed",
+        "total": 42,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-terminal-host-origin.test.ts (42 tests) 8640ms"
+      },
+      {
+        "path": "packages/storage/src/application-execution.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-execution.test.ts (14 tests) 6800ms"
+      },
+      {
+        "path": "packages/storage/src/application-reference-check-events.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-reference-check-events.test.ts (10 tests) 6681ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-batch.test.ts",
+        "status": "passed",
+        "total": 21,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-native-batch.test.ts (21 tests) 10108ms"
+      },
+      {
+        "path": "packages/storage/src/application-native-binary.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-native-binary.test.ts (18 tests) 7733ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-state.test.ts",
+        "status": "passed",
+        "total": 16,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-state.test.ts (16 tests) 7576ms"
+      },
+      {
+        "path": "packages/storage/src/application-system-variants.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-system-variants.test.ts (11 tests) 8706ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-candidate-delete.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-candidate-delete.test.ts (8 tests) 6793ms"
+      },
+      {
+        "path": "packages/storage/src/zip-address.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/zip-address.test.ts (6 tests) 7154ms"
+      },
+      {
+        "path": "packages/storage/src/application-keyboard-controls.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-keyboard-controls.test.ts (11 tests) 7936ms"
+      },
+      {
+        "path": "packages/storage/src/application-execution-quota.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-execution-quota.test.ts (1 test) 6328ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-detail-numbering.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-detail-numbering.test.ts (6 tests) 6478ms"
+      },
+      {
+        "path": "packages/storage/src/application-filter-prompt.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-filter-prompt.test.ts (8 tests) 7292ms"
+      },
+      {
+        "path": "apps/server/src/project-backup.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/project-backup.test.ts (5 tests) 7201ms"
+      },
+      {
+        "path": "packages/storage/src/application-prompt.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-prompt.test.ts (11 tests) 5949ms"
+      },
+      {
+        "path": "packages/storage/src/application-fixed-where.test.ts",
+        "status": "passed",
+        "total": 37,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-fixed-where.test.ts (37 tests) 6414ms"
+      },
+      {
+        "path": "packages/storage/src/host-access.test.ts",
+        "status": "passed",
+        "total": 23,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-access.test.ts (23 tests) 5287ms"
+      },
+      {
+        "path": "packages/storage/src/application-return-routing.test.ts",
+        "status": "passed",
+        "total": 21,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-return-routing.test.ts (21 tests) 6381ms"
+      },
+      {
+        "path": "apps/server/src/start.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/start.test.ts (5 tests) 6379ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-workbook-owners.test.ts",
+        "status": "passed",
+        "total": 16,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-workbook-owners.test.ts (16 tests) 7160ms"
+      },
+      {
+        "path": "packages/storage/src/application-selection-exit.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-selection-exit.test.ts (18 tests) 6903ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-controls.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-controls.test.ts (5 tests) 6984ms"
+      },
+      {
+        "path": "packages/storage/src/application-rule-events.test.ts",
+        "status": "passed",
+        "total": 15,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-rule-events.test.ts (15 tests) 7098ms"
+      },
+      {
+        "path": "packages/storage/src/application-async-reconciliation-numbering.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-async-reconciliation-numbering.test.ts (12 tests) 6993ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-prompt.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-prompt.test.ts (10 tests) 6620ms"
+      },
+      {
+        "path": "packages/storage/src/data-boundaries.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/data-boundaries.test.ts (10 tests) 6365ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-pdf.test.ts",
+        "status": "passed",
+        "total": 27,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-pdf.test.ts (27 tests) 6860ms"
+      },
+      {
+        "path": "packages/storage/src/application-initial-listing.test.ts",
+        "status": "passed",
+        "total": 13,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-initial-listing.test.ts (13 tests) 5809ms"
+      },
+      {
+        "path": "packages/storage/src/application-input-prompt.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-input-prompt.test.ts (14 tests) 5695ms"
+      },
+      {
+        "path": "packages/storage/src/host-http-tls.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-http-tls.test.ts (12 tests) 5709ms"
+      },
+      {
+        "path": "apps/server/src/runtime-admission-race.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-admission-race.test.ts (4 tests) 6111ms"
+      },
+      {
+        "path": "packages/storage/src/application-multi-row.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-multi-row.test.ts (12 tests) 5633ms"
+      },
+      {
+        "path": "packages/storage/src/application-binary-launch-budget.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-binary-launch-budget.test.ts (7 tests) 5943ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-list-outcomes.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-list-outcomes.test.ts (14 tests) 6914ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-values-review-round2.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-values-review-round2.test.ts (12 tests) 5321ms"
+      },
+      {
+        "path": "packages/storage/src/sql-real-decimal.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-real-decimal.test.ts (14 tests) 5237ms"
+      },
+      {
+        "path": "packages/storage/src/sqlite-long-paths.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sqlite-long-paths.test.ts (7 tests) 5587ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-snapshot-budget.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-snapshot-budget.test.ts (11 tests) 5147ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-definitions.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-definitions.test.ts (19 tests) 6805ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-core-outcomes.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-core-outcomes.test.ts (8 tests) 6757ms"
+      },
+      {
+        "path": "packages/storage/src/subdb.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/subdb.test.ts (12 tests) 4984ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeAggregateRestore-real.test.tsx",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeAggregateRestore-real.test.tsx (3 tests) 5333ms"
+      },
+      {
+        "path": "packages/storage/src/application-native-binary-report.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-native-binary-report.test.ts (10 tests) 4930ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-group-keys.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-group-keys.test.ts (10 tests) 6219ms"
+      },
+      {
+        "path": "apps/server/src/runtime-presentation-endpoints.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-presentation-endpoints.test.ts (3 tests) 5215ms"
+      },
+      {
+        "path": "packages/storage/src/concurrency-recovery.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/concurrency-recovery.test.ts (7 tests) 5273ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-values-review-round1.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-values-review-round1.test.ts (6 tests) 4535ms"
+      },
+      {
+        "path": "packages/storage/src/application-rule-execution.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-rule-execution.test.ts (12 tests) 5598ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-null-keys.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-null-keys.test.ts (9 tests) 4734ms"
+      },
+      {
+        "path": "apps/server/src/input-chooser.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/input-chooser.test.ts (2 tests) 4909ms"
+      },
+      {
+        "path": "packages/storage/src/application-session.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-session.test.ts (7 tests) 4705ms"
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-input-dialog.test.ts (14 tests) 4530ms"
+      },
+      {
+        "path": "apps/server/src/runtime-identity-binding.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-identity-binding.test.ts (1 test) 4768ms"
+      },
+      {
+        "path": "packages/storage/src/application-control-budget.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-control-budget.test.ts (14 tests) 5346ms"
+      },
+      {
+        "path": "packages/storage/src/application-column-values.test.ts",
+        "status": "passed",
+        "total": 15,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-column-values.test.ts (15 tests) 4941ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-field-values.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-field-values.test.ts (12 tests) 4962ms"
+      },
+      {
+        "path": "apps/server/src/runtime-host-lock.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "| 2 skipped",
+        "consoleLine": "✓ apps/server/src/runtime-host-lock.test.ts (19 tests | 2 skipped) 3907ms"
+      },
+      {
+        "path": "apps/server/src/function-authorization.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/function-authorization.test.ts (5 tests) 4023ms"
+      },
+      {
+        "path": "packages/storage/src/application-native-binary-review.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-native-binary-review.test.ts (10 tests) 4257ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-fonts.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-native-fonts.test.ts (12 tests) 5407ms"
+      },
+      {
+        "path": "packages/storage/src/host-http-address.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-http-address.test.ts (4 tests) 4254ms"
+      },
+      {
+        "path": "packages/storage/src/application-timer-subdb.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-timer-subdb.test.ts (3 tests) 3819ms"
+      },
+      {
+        "path": "packages/storage/src/application-batch-acceptance.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-batch-acceptance.test.ts (5 tests) 4593ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-numbering.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-native-numbering.test.ts (8 tests) 5073ms"
+      },
+      {
+        "path": "apps/server/src/concurrency-recovery.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/concurrency-recovery.test.ts (3 tests) 4102ms"
+      },
+      {
+        "path": "packages/storage/src/application-apply-review2.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-apply-review2.test.ts (6 tests) 2703ms"
+      },
+      {
+        "path": "packages/storage/src/sql-console-outcomes.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-console-outcomes.test.ts (6 tests) 4138ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-graphics.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-graphics.test.ts (9 tests) 4431ms"
+      },
+      {
+        "path": "apps/server/src/header-detail-report.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/header-detail-report.test.ts (2 tests) 3950ms"
+      },
+      {
+        "path": "packages/storage/src/application-addition-integration.test.ts",
+        "status": "failed",
+        "total": 5,
+        "detail": "| 1 failed",
+        "consoleLine": "❯ packages/storage/src/application-addition-integration.test.ts (5 tests | 1 failed) 4096ms"
+      },
+      {
+        "path": "apps/server/src/sqlite-path-identity.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/sqlite-path-identity.test.ts (11 tests) 3965ms"
+      },
+      {
+        "path": "packages/storage/src/application-nested-transactions.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-nested-transactions.test.ts (7 tests) 4012ms"
+      },
+      {
+        "path": "packages/storage/src/application-check-list.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-check-list.test.ts (11 tests) 3422ms"
+      },
+      {
+        "path": "packages/storage/src/application-runtime-integration.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-runtime-integration.test.ts (4 tests) 4226ms"
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-boundaries.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-evaluator-boundaries.test.ts (7 tests) 3790ms"
+      },
+      {
+        "path": "packages/storage/src/application-record-execution.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-record-execution.test.ts (5 tests) 3875ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-native-record.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-native-record.test.ts (11 tests) 4726ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report-field-values-review.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-detail-report-field-values-review.test.ts (8 tests) 4003ms"
+      },
+      {
+        "path": "packages/storage/src/application-session-rates-review.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-session-rates-review.test.ts (5 tests) 3361ms"
+      },
+      {
+        "path": "packages/storage/src/r14-binary-controls.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/r14-binary-controls.test.ts (9 tests) 4084ms"
+      },
+      {
+        "path": "packages/storage/src/application-input-dialog-review.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-input-dialog-review.test.ts (8 tests) 3859ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-graphics-review.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-graphics-review.test.ts (5 tests) 3417ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-values-lifetime.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-values-lifetime.test.ts (4 tests) 3429ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-key.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-key.test.ts (10 tests) 3606ms"
+      },
+      {
+        "path": "packages/storage/src/application-buttons.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-buttons.test.ts (11 tests) 2809ms"
+      },
+      {
+        "path": "packages/storage/src/application-check-list-grouped.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-check-list-grouped.test.ts (2 tests) 2186ms"
+      },
+      {
+        "path": "packages/storage/src/application-check-list-callers.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-check-list-callers.test.ts (4 tests) 2143ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-identity.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-identity.test.ts (1 test) 1181ms"
+      },
+      {
+        "path": "packages/storage/src/application-aggregate-prompt-integration.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-aggregate-prompt-integration.test.ts (2 tests) 1939ms"
+      },
+      {
+        "path": "apps/web/src/HostFeedback.test.tsx",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/HostFeedback.test.tsx (14 tests) 884ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeBoundFetch-real.test.tsx",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeBoundFetch-real.test.tsx (3 tests) 842ms"
+      },
+      {
+        "path": "apps/web/src/ScriptLauncher-runtime-scope.test.tsx",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ScriptLauncher-runtime-scope.test.tsx (19 tests) 890ms"
+      },
+      {
+        "path": "apps/web/src/RecordImageInput.test.tsx",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RecordImageInput.test.tsx (11 tests) 791ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeRetirement-real.test.tsx",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeRetirement-real.test.tsx (5 tests) 704ms"
+      },
+      {
+        "path": "apps/web/src/ScopedRuntimeMenuHelp.test.tsx",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ScopedRuntimeMenuHelp.test.tsx (6 tests) 528ms"
+      },
+      {
+        "path": "packages/model/src/float32.test.ts",
+        "status": "passed",
+        "total": 48,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/float32.test.ts (48 tests) 566ms"
+      },
+      {
+        "path": "packages/model/src/timer.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/timer.test.ts (12 tests) 692ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeMenuHelp.test.tsx",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeMenuHelp.test.tsx (8 tests) 572ms"
+      },
+      {
+        "path": "apps/web/src/SqlCompatibilityContext.test.tsx",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/SqlCompatibilityContext.test.tsx (5 tests) 485ms"
+      },
+      {
+        "path": "apps/web/src/ScopedRecordImageInput.test.tsx",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ScopedRecordImageInput.test.tsx (9 tests) 396ms"
+      },
+      {
+        "path": "apps/web/src/runtime-fetch.test.ts",
+        "status": "passed",
+        "total": 58,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/runtime-fetch.test.ts (58 tests) 352ms"
+      },
+      {
+        "path": "apps/web/src/OrdinaryStartGuard-real.test.tsx",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/OrdinaryStartGuard-real.test.tsx (2 tests) 522ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeApplicationRunner.test.tsx",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeApplicationRunner.test.tsx (7 tests) 491ms"
+      },
+      {
+        "path": "packages/model/src/model-maintenance.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/model-maintenance.test.ts (3 tests) 339ms"
+      },
+      {
+        "path": "apps/web/src/ScriptEditor-selection.test.tsx",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ScriptEditor-selection.test.tsx (2 tests) 476ms"
+      },
+      {
+        "path": "packages/model/src/sql-predicate.test.ts",
+        "status": "passed",
+        "total": 354,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/sql-predicate.test.ts (354 tests) 400ms"
+      },
+      {
+        "path": "apps/web/src/o09-editor-launch.test.tsx",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/o09-editor-launch.test.tsx (2 tests) 449ms"
+      },
+      {
+        "path": "packages/model/src/o09-version-closure-map.test.ts",
+        "status": "passed",
+        "total": 13,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/o09-version-closure-map.test.ts (13 tests) 298ms"
+      },
+      {
+        "path": "apps/web/src/legacy-reader-guards.test.tsx",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/legacy-reader-guards.test.tsx (5 tests) 408ms"
+      },
+      {
+        "path": "packages/storage/src/sql-volatile-order.test.ts",
+        "status": "passed",
+        "total": 21,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-volatile-order.test.ts (21 tests) 3165ms"
+      },
+      {
+        "path": "apps/server/src/record-controls.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/record-controls.test.ts (2 tests) 3091ms"
+      },
+      {
+        "path": "packages/storage/src/application-rtf-evaluator-review.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-rtf-evaluator-review.test.ts (10 tests) 3174ms"
+      },
+      {
+        "path": "packages/storage/src/application-prompt-list.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-prompt-list.test.ts (4 tests) 3223ms"
+      },
+      {
+        "path": "packages/storage/src/connection-failure-review.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/connection-failure-review.test.ts (7 tests) 3217ms"
+      },
+      {
+        "path": "apps/server/src/app.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/app.test.ts (4 tests) 3209ms"
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "status": "failed",
+        "total": 7,
+        "detail": "| 1 failed",
+        "consoleLine": "❯ packages/storage/src/application-prompt-exchange.test.ts (7 tests | 1 failed) 2951ms"
+      },
+      {
+        "path": "packages/storage/src/application-integration-review.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-integration-review.test.ts (3 tests) 3184ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-image-recovery.test.ts",
+        "status": "passed",
+        "total": 82,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-image-recovery.test.ts (82 tests) 3430ms"
+      },
+      {
+        "path": "apps/server/src/owner-cli.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/owner-cli.test.ts (5 tests) 2993ms"
+      },
+      {
+        "path": "packages/storage/src/application-table-operator-write-review.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-table-operator-write-review.test.ts (9 tests) 3949ms"
+      },
+      {
+        "path": "packages/storage/src/application.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application.test.ts (7 tests) 3152ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-review.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-review.test.ts (7 tests) 3534ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-list.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-list.test.ts (3 tests) 2834ms"
+      },
+      {
+        "path": "packages/storage/src/number-provenance-verifier.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/number-provenance-verifier.test.ts (12 tests) 3183ms"
+      },
+      {
+        "path": "apps/server/src/filter-history-auth.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/filter-history-auth.test.ts (1 test) 3186ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-keys.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-keys.test.ts (18 tests) 3632ms"
+      },
+      {
+        "path": "apps/server/src/application-apply-integration.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/application-apply-integration.test.ts (3 tests) 3059ms"
+      },
+      {
+        "path": "packages/storage/src/data-budgets.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/data-budgets.test.ts (4 tests) 2548ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-policy-refusal.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-policy-refusal.test.ts (24 tests) 13767ms"
+      },
+      {
+        "path": "apps/server/src/record-images.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/record-images.test.ts (2 tests) 2886ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-values-review-round3.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-values-review-round3.test.ts (4 tests) 2694ms"
+      },
+      {
+        "path": "apps/server/src/runtime-route-policy.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-route-policy.test.ts (6 tests) 2902ms"
+      },
+      {
+        "path": "apps/server/src/runtime-execution-real.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-execution-real.test.ts (5 tests) 2476ms"
+      },
+      {
+        "path": "packages/storage/src/application-prompt-list-edge.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-prompt-list-edge.test.ts (4 tests) 2482ms"
+      },
+      {
+        "path": "apps/server/src/aggregate-review.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/aggregate-review.test.ts (2 tests) 2484ms"
+      },
+      {
+        "path": "packages/storage/src/application-header-detail-report-review.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-header-detail-report-review.test.ts (5 tests) 2404ms"
+      },
+      {
+        "path": "packages/storage/src/application-session-rates.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-session-rates.test.ts (4 tests) 2578ms"
+      },
+      {
+        "path": "packages/storage/src/application-reference-editor.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-reference-editor.test.ts (3 tests) 2795ms"
+      },
+      {
+        "path": "packages/storage/src/host-chooser.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-chooser.test.ts (5 tests) 2330ms"
+      },
+      {
+        "path": "packages/storage/src/application-field-options.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-field-options.test.ts (6 tests) 2696ms"
+      },
+      {
+        "path": "packages/storage/src/application-dormant-metadata.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-dormant-metadata.test.ts (6 tests) 2444ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-sql.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-sql.test.ts (6 tests) 3593ms"
+      },
+      {
+        "path": "packages/storage/src/sql-console-process.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-console-process.test.ts (6 tests) 2262ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-component-boundaries.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-component-boundaries.test.ts (3 tests) 2415ms"
+      },
+      {
+        "path": "packages/storage/src/sql-native-calendar.test.ts",
+        "status": "passed",
+        "total": 85,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-native-calendar.test.ts (85 tests) 2836ms"
+      },
+      {
+        "path": "packages/storage/src/dormant-attributes-boundary.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/dormant-attributes-boundary.test.ts (3 tests) 2938ms"
+      },
+      {
+        "path": "packages/storage/src/application-list-actions-extra.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-list-actions-extra.test.ts (4 tests) 2055ms"
+      },
+      {
+        "path": "apps/web/src/AppStartGuard-real.test.tsx",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/AppStartGuard-real.test.tsx (4 tests) 2755ms"
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-bindings.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-evaluator-bindings.test.ts (3 tests) 1845ms"
+      },
+      {
+        "path": "packages/storage/src/application-execution-authorization.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-execution-authorization.test.ts (2 tests) 1070ms"
+      },
+      {
+        "path": "packages/storage/src/application-evaluator-cleanup.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-evaluator-cleanup.test.ts (4 tests) 1742ms"
+      },
+      {
+        "path": "packages/storage/src/application-decimal.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-decimal.test.ts (12 tests) 31ms"
+      },
+      {
+        "path": "packages/storage/src/application-classifications.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-classifications.test.ts (1 test) 155ms"
+      },
+      {
+        "path": "packages/storage/src/application-design-conversion.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-design-conversion.test.ts (2 tests) 920ms"
+      },
+      {
+        "path": "packages/storage/src/application-filter-import.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-filter-import.test.ts (4 tests) 2550ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-modeler-outcomes.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-modeler-outcomes.test.ts (18 tests) 2554ms"
+      },
+      {
+        "path": "packages/storage/src/application-preview-reconciliation.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-preview-reconciliation.test.ts (4 tests) 2714ms"
+      },
+      {
+        "path": "packages/storage/src/application-grouped-lifetime.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-grouped-lifetime.test.ts (2 tests) 2441ms"
+      },
+      {
+        "path": "packages/storage/src/application-error-diagnostics.test.ts",
+        "status": "passed",
+        "total": 16,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-error-diagnostics.test.ts (16 tests) 9343ms"
+      },
+      {
+        "path": "apps/server/src/runtime-admission-http.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-admission-http.test.ts (1 test) 2230ms"
+      },
+      {
+        "path": "apps/server/src/aggregate.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/aggregate.test.ts (1 test) 2309ms"
+      },
+      {
+        "path": "packages/storage/src/application-option-rule.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-option-rule.test.ts (4 tests) 2412ms"
+      },
+      {
+        "path": "apps/server/src/shutdown-recovery.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/shutdown-recovery.test.ts (2 tests) 2379ms"
+      },
+      {
+        "path": "packages/storage/src/application-option-dialog.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-option-dialog.test.ts (4 tests) 2215ms"
+      },
+      {
+        "path": "packages/storage/src/application-script-editor.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-script-editor.test.ts (3 tests) 2447ms"
+      },
+      {
+        "path": "apps/server/src/legacy.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/legacy.test.ts (3 tests) 2153ms"
+      },
+      {
+        "path": "apps/server/src/project-assets-relations.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/project-assets-relations.test.ts (2 tests) 2221ms"
+      },
+      {
+        "path": "packages/storage/src/application-table-operator-write.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-table-operator-write.test.ts (1 test) 2359ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-fields.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-fields.test.ts (7 tests) 2053ms"
+      },
+      {
+        "path": "apps/server/src/application-apply.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/application-apply.test.ts (1 test) 2249ms"
+      },
+      {
+        "path": "packages/model/src/native-script-syntax.test.ts",
+        "status": "passed",
+        "total": 245,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/native-script-syntax.test.ts (245 tests) 2270ms"
+      },
+      {
+        "path": "packages/storage/src/application-user-identity.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-user-identity.test.ts (2 tests) 1760ms"
+      },
+      {
+        "path": "packages/storage/src/number-provenance-provider-probe.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/number-provenance-provider-probe.test.ts (5 tests) 1939ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-field-order.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-field-order.test.ts (3 tests) 1952ms"
+      },
+      {
+        "path": "apps/server/src/project-assets.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/project-assets.test.ts (2 tests) 1719ms"
+      },
+      {
+        "path": "apps/server/src/transport.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/transport.test.ts (3 tests) 1682ms"
+      },
+      {
+        "path": "packages/storage/src/application-preparation.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-preparation.test.ts (1 test) 1589ms"
+      },
+      {
+        "path": "packages/storage/src/application-preparation-versions.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-preparation-versions.test.ts (1 test) 1463ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-editor-outcomes.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-editor-outcomes.test.ts (12 tests) 1980ms"
+      },
+      {
+        "path": "packages/storage/src/application-o09-workspace-outcomes.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-o09-workspace-outcomes.test.ts (2 tests) 1285ms"
+      },
+      {
+        "path": "packages/storage/src/application-migration-table-sql.test.ts",
+        "status": "passed",
+        "total": 98,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-migration-table-sql.test.ts (98 tests) 799ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-conditions.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-conditions.test.ts (7 tests) 1165ms"
+      },
+      {
+        "path": "packages/storage/src/application-preparation-owners.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-preparation-owners.test.ts (1 test) 1047ms"
+      },
+      {
+        "path": "apps/server/src/legacy-data.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/legacy-data.test.ts (2 tests) 1561ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-reference.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-reference.test.ts (2 tests) 1860ms"
+      },
+      {
+        "path": "packages/storage/src/application-log-diagnostics.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-log-diagnostics.test.ts (12 tests) 4904ms"
+      },
+      {
+        "path": "apps/server/src/runtime-preparation.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-preparation.test.ts (1 test) 1562ms"
+      },
+      {
+        "path": "apps/web/src/AggregateEditor-race.test.tsx",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/AggregateEditor-race.test.tsx (3 tests) 1872ms"
+      },
+      {
+        "path": "packages/storage/src/application-rtf-control.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-rtf-control.test.ts (7 tests) 1649ms"
+      },
+      {
+        "path": "packages/storage/src/quickjs-exhaustion.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/quickjs-exhaustion.test.ts (2 tests) 1379ms"
+      },
+      {
+        "path": "apps/server/src/report-pdf.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/report-pdf.test.ts (1 test) 1611ms"
+      },
+      {
+        "path": "apps/server/src/dev-login.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/dev-login.test.ts (9 tests) 1464ms"
+      },
+      {
+        "path": "apps/server/src/user-identity.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/user-identity.test.ts (1 test) 1386ms"
+      },
+      {
+        "path": "apps/server/src/owner-auth-fixture.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/owner-auth-fixture.test.ts (2 tests) 1252ms"
+      },
+      {
+        "path": "packages/storage/src/application-long-transfer.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-long-transfer.test.ts (2 tests) 1286ms"
+      },
+      {
+        "path": "packages/storage/src/application-reference-migration.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-reference-migration.test.ts (2 tests) 1292ms"
+      },
+      {
+        "path": "apps/server/src/workspace-files.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/workspace-files.test.ts (1 test) 1321ms"
+      },
+      {
+        "path": "packages/storage/src/sqlite-path.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sqlite-path.test.ts (19 tests) 1469ms"
+      },
+      {
+        "path": "packages/storage/src/model-relations.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/model-relations.test.ts (9 tests) 1188ms"
+      },
+      {
+        "path": "packages/storage/src/application-subdb-real.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-subdb-real.test.ts (2 tests) 1249ms"
+      },
+      {
+        "path": "packages/storage/src/connection-sql-policy.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/connection-sql-policy.test.ts (17 tests) 1195ms"
+      },
+      {
+        "path": "packages/storage/src/application-native-definitions.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-native-definitions.test.ts (3 tests) 1037ms"
+      },
+      {
+        "path": "apps/server/src/subdb-auth.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/subdb-auth.test.ts (1 test) 1215ms"
+      },
+      {
+        "path": "packages/storage/src/host-feedback.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-feedback.test.ts (6 tests) 1035ms"
+      },
+      {
+        "path": "packages/legacy-import/src/native-reader-ui.test.ts",
+        "status": "passed",
+        "total": 25,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/native-reader-ui.test.ts (25 tests) 898ms"
+      },
+      {
+        "path": "packages/storage/src/project-backup-paths.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/project-backup-paths.test.ts (1 test) 954ms"
+      },
+      {
+        "path": "apps/web/src/DefinitionPreview.test.tsx",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/DefinitionPreview.test.tsx (8 tests) 1232ms"
+      },
+      {
+        "path": "apps/server/src/project-content.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/project-content.test.ts (1 test) 807ms"
+      },
+      {
+        "path": "apps/server/src/modeler-sqlite.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/modeler-sqlite.test.ts (1 test) 780ms"
+      },
+      {
+        "path": "packages/storage/src/storage.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/storage.test.ts (3 tests) 758ms"
+      },
+      {
+        "path": "packages/storage/src/sql-compatibility-context.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-compatibility-context.test.ts (2 tests) 828ms"
+      },
+      {
+        "path": "apps/server/src/sql-compatibility-context.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/sql-compatibility-context.test.ts (1 test) 730ms"
+      },
+      {
+        "path": "apps/web/src/DefinitionScan.test.tsx",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/DefinitionScan.test.tsx (7 tests) 705ms"
+      },
+      {
+        "path": "packages/storage/src/legacy-data.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/legacy-data.test.ts (7 tests) 680ms"
+      },
+      {
+        "path": "packages/storage/src/project-assets.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/project-assets.test.ts (4 tests) 686ms"
+      },
+      {
+        "path": "packages/storage/src/driver-tabs-verifier.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/driver-tabs-verifier.test.ts (5 tests) 643ms"
+      },
+      {
+        "path": "packages/storage/src/application-table-operator-import.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-table-operator-import.test.ts (1 test) 551ms"
+      },
+      {
+        "path": "apps/web/src/AggregateRowAdditions-runtime.test.tsx",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/AggregateRowAdditions-runtime.test.tsx (8 tests) 535ms"
+      },
+      {
+        "path": "packages/storage/src/editor-launch.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/editor-launch.test.ts (1 test) 578ms"
+      },
+      {
+        "path": "apps/web/src/FunctionPrompt.test.tsx",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/FunctionPrompt.test.tsx (11 tests) 733ms"
+      },
+      {
+        "path": "packages/legacy-import/src/native-reader-export.test.ts",
+        "status": "passed",
+        "total": 94,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/native-reader-export.test.ts (94 tests) 728ms"
+      },
+      {
+        "path": "packages/legacy-import/src/design-function-conversion.test.ts",
+        "status": "passed",
+        "total": 25,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/design-function-conversion.test.ts (25 tests) 703ms"
+      },
+      {
+        "path": "apps/web/src/AppRuntimeLifetime.test.tsx",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/AppRuntimeLifetime.test.tsx (6 tests) 626ms"
+      },
+      {
+        "path": "apps/web/src/HostChooser.test.tsx",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/HostChooser.test.tsx (5 tests) 653ms"
+      },
+      {
+        "path": "packages/legacy-import/src/project-export.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/project-export.test.ts (19 tests) 534ms"
+      },
+      {
+        "path": "apps/web/src/components-focus.test.tsx",
+        "status": "passed",
+        "total": 13,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/components-focus.test.tsx (13 tests) 662ms"
+      },
+      {
+        "path": "packages/legacy-import/src/native-definitions.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "| 1 skipped",
+        "consoleLine": "✓ packages/legacy-import/src/native-definitions.test.ts (24 tests | 1 skipped) 489ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-tables.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-tables.test.ts (3 tests) 424ms"
+      },
+      {
+        "path": "apps/web/src/FunctionPrompt-pagination.test.tsx",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/FunctionPrompt-pagination.test.tsx (1 test) 491ms"
+      },
+      {
+        "path": "packages/storage/src/application-migration-objects.test.ts",
+        "status": "passed",
+        "total": 79,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-migration-objects.test.ts (79 tests) 457ms"
+      },
+      {
+        "path": "apps/web/src/ScriptSyntaxCheck.test.tsx",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ScriptSyntaxCheck.test.tsx (4 tests) 348ms"
+      },
+      {
+        "path": "apps/web/src/PromptListFilter.test.tsx",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/PromptListFilter.test.tsx (10 tests) 404ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-domains.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-domains.test.ts (2 tests) 273ms"
+      },
+      {
+        "path": "apps/web/src/runtime-controls.test.tsx",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/runtime-controls.test.tsx (7 tests) 355ms"
+      },
+      {
+        "path": "packages/storage/src/menu.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/menu.test.ts (2 tests) 250ms"
+      },
+      {
+        "path": "apps/web/src/TimerConsole.test.tsx",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/TimerConsole.test.tsx (2 tests) 433ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-table-io.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-table-io.test.ts (6 tests) 263ms"
+      },
+      {
+        "path": "packages/storage/src/application-session-offset.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-session-offset.test.ts (1 test) 266ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-table-io.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-table-io.test.ts (2 tests) 246ms"
+      },
+      {
+        "path": "packages/legacy-import/src/definition-scan-nodes.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/definition-scan-nodes.test.ts (6 tests) 230ms"
+      },
+      {
+        "path": "apps/server/src/runtime-execution-projection.test.ts",
+        "status": "passed",
+        "total": 26,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-execution-projection.test.ts (26 tests) 335ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-procedure-links.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-procedure-links.test.ts (2 tests) 350ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-ddl.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-ddl.test.ts (2 tests) 298ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeOutputMenu.test.tsx",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeOutputMenu.test.tsx (2 tests) 244ms"
+      },
+      {
+        "path": "apps/web/src/RecordInput.test.tsx",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RecordInput.test.tsx (7 tests) 291ms"
+      },
+      {
+        "path": "apps/web/src/o09-runtime-controls.test.tsx",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/o09-runtime-controls.test.tsx (2 tests) 332ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-maintenance.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-maintenance.test.ts (2 tests) 155ms"
+      },
+      {
+        "path": "packages/model/src/sql-locale-profile.test.ts",
+        "status": "passed",
+        "total": 79,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/sql-locale-profile.test.ts (79 tests) 233ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-protocol.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-protocol.test.ts (8 tests) 246ms"
+      },
+      {
+        "path": "apps/server/src/legacy-credentials.test.ts",
+        "status": "passed",
+        "total": 54,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/legacy-credentials.test.ts (54 tests) 238ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-protocol.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-protocol.test.ts (2 tests) 207ms"
+      },
+      {
+        "path": "packages/legacy-import/src/header-detail-report.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/header-detail-report.test.ts (5 tests) 214ms"
+      },
+      {
+        "path": "packages/legacy-import/src/function-definitions.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/function-definitions.test.ts (14 tests) 244ms"
+      },
+      {
+        "path": "packages/legacy-import/src/model-relations.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/model-relations.test.ts (17 tests) 175ms"
+      },
+      {
+        "path": "packages/storage/src/sql-native-trig.test.ts",
+        "status": "passed",
+        "total": 79,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-native-trig.test.ts (79 tests) 188ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-subsystems.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-subsystems.test.ts (1 test) 174ms"
+      },
+      {
+        "path": "apps/web/src/RecordBinaryInput.test.tsx",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RecordBinaryInput.test.tsx (4 tests) 472ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-fields.test.ts",
+        "status": "passed",
+        "total": 17,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-fields.test.ts (17 tests) 192ms"
+      },
+      {
+        "path": "packages/model/src/sql-ddl.test.ts",
+        "status": "passed",
+        "total": 480,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/sql-ddl.test.ts (480 tests) 173ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-design-functions.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-design-functions.test.ts (9 tests) 165ms"
+      },
+      {
+        "path": "packages/model/src/barcode.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/barcode.test.ts (9 tests) 155ms"
+      },
+      {
+        "path": "packages/storage/src/application-modeler-procedure-links.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-modeler-procedure-links.test.ts (1 test) 145ms"
+      },
+      {
+        "path": "apps/web/src/editor-launch.test.tsx",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/editor-launch.test.tsx (3 tests) 155ms"
+      },
+      {
+        "path": "packages/model/src/design-runtime-conversion.test.ts",
+        "status": "passed",
+        "total": 21,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/design-runtime-conversion.test.ts (21 tests) 121ms"
+      },
+      {
+        "path": "packages/storage/src/sql-native-functions.test.ts",
+        "status": "passed",
+        "total": 95,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-native-functions.test.ts (95 tests) 107ms"
+      },
+      {
+        "path": "packages/storage/src/host-java-decoder.test.ts",
+        "status": "passed",
+        "total": 13,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-java-decoder.test.ts (13 tests) 146ms"
+      },
+      {
+        "path": "apps/web/src/RuntimeExecutionProvider.test.tsx",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/RuntimeExecutionProvider.test.tsx (4 tests) 95ms"
+      },
+      {
+        "path": "packages/model/src/definition-sql.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-sql.test.ts (9 tests) 135ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-classifications.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-classifications.test.ts (14 tests) 149ms"
+      },
+      {
+        "path": "packages/storage/src/application-session-date-formats.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-session-date-formats.test.ts (5 tests) 112ms"
+      },
+      {
+        "path": "packages/legacy-import/src/design-runtime-conversion.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/design-runtime-conversion.test.ts (8 tests) 120ms"
+      },
+      {
+        "path": "packages/storage/src/number-shadow-experiment.test.ts",
+        "status": "passed",
+        "total": 37,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/number-shadow-experiment.test.ts (37 tests) 115ms"
+      },
+      {
+        "path": "packages/model/src/definition-scan-regression.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-scan-regression.test.ts (4 tests) 76ms"
+      },
+      {
+        "path": "apps/web/src/ApplicationStudio-history.test.tsx",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ApplicationStudio-history.test.tsx (1 test) 177ms"
+      },
+      {
+        "path": "apps/web/src/activity.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/activity.test.ts (7 tests) 89ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-function-links.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-function-links.test.ts (3 tests) 111ms"
+      },
+      {
+        "path": "packages/storage/src/unit-temp.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/unit-temp.test.ts (1 test) 87ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-roles.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-roles.test.ts (6 tests) 103ms"
+      },
+      {
+        "path": "packages/model/src/definition-nodes-review.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-nodes-review.test.ts (24 tests) 103ms"
+      },
+      {
+        "path": "packages/storage/src/native-byte-codec.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/native-byte-codec.test.ts (2 tests) 127ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-webpage-io.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-webpage-io.test.ts (1 test) 97ms"
+      },
+      {
+        "path": "packages/legacy-import/src/project-export-review.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/project-export-review.test.ts (6 tests) 130ms"
+      },
+      {
+        "path": "packages/legacy-import/src/definition-scan-integration.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/definition-scan-integration.test.ts (3 tests) 91ms"
+      },
+      {
+        "path": "packages/legacy-import/src/import.test.ts",
+        "status": "passed",
+        "total": 19,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/import.test.ts (19 tests) 104ms"
+      },
+      {
+        "path": "packages/model/src/reference-editing.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/reference-editing.test.ts (6 tests) 87ms"
+      },
+      {
+        "path": "packages/model/src/modeler-webpage-io.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-webpage-io.test.ts (3 tests) 111ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-tables.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-tables.test.ts (5 tests) 94ms"
+      },
+      {
+        "path": "packages/legacy-import/src/definition-node-integration.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/definition-node-integration.test.ts (5 tests) 89ms"
+      },
+      {
+        "path": "packages/model/src/modeler-whole-scan.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-whole-scan.test.ts (7 tests) 108ms"
+      },
+      {
+        "path": "packages/model/src/modeler-ddl.test.ts",
+        "status": "passed",
+        "total": 47,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-ddl.test.ts (47 tests) 87ms"
+      },
+      {
+        "path": "apps/server/src/runtime-presentation.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-presentation.test.ts (8 tests) 70ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-tables-review.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-tables-review.test.ts (7 tests) 76ms"
+      },
+      {
+        "path": "packages/model/src/definition-diagnostics.test.ts",
+        "status": "passed",
+        "total": 24,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-diagnostics.test.ts (24 tests) 104ms"
+      },
+      {
+        "path": "packages/model/src/definition-scan-identities.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-scan-identities.test.ts (4 tests) 90ms"
+      },
+      {
+        "path": "packages/storage/src/connection-persistence.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/connection-persistence.test.ts (8 tests) 90ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-subsystems.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-subsystems.test.ts (2 tests) 78ms"
+      },
+      {
+        "path": "apps/web/src/ExecutionReturnContext.test.tsx",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ExecutionReturnContext.test.tsx (5 tests) 82ms"
+      },
+      {
+        "path": "packages/storage/src/host-mail-charset.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-mail-charset.test.ts (18 tests) 75ms"
+      },
+      {
+        "path": "packages/storage/src/capacity-output.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/capacity-output.test.ts (3 tests) 54ms"
+      },
+      {
+        "path": "packages/model/src/modeler-fields.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-fields.test.ts (9 tests) 103ms"
+      },
+      {
+        "path": "packages/storage/src/sqlite.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sqlite.test.ts (10 tests) 61ms"
+      },
+      {
+        "path": "apps/web/src/FunctionAttributeEditor.test.tsx",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/FunctionAttributeEditor.test.tsx (4 tests) 97ms"
+      },
+      {
+        "path": "packages/legacy-import/src/reference-editing.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/reference-editing.test.ts (8 tests) 80ms"
+      },
+      {
+        "path": "packages/model/src/o01-evidence.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/o01-evidence.test.ts (5 tests) 98ms"
+      },
+      {
+        "path": "packages/model/src/runtime-preparation-owners.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/runtime-preparation-owners.test.ts (3 tests) 74ms"
+      },
+      {
+        "path": "packages/legacy-import/src/modeler-io-integration.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/modeler-io-integration.test.ts (2 tests) 69ms"
+      },
+      {
+        "path": "packages/model/src/screen-layout.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/screen-layout.test.ts (11 tests) 71ms"
+      },
+      {
+        "path": "packages/legacy-import/src/menu-overlay.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/menu-overlay.test.ts (9 tests) 57ms"
+      },
+      {
+        "path": "packages/storage/src/capacity-workload.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/capacity-workload.test.ts (6 tests) 70ms"
+      },
+      {
+        "path": "apps/web/src/editor-bookmark-targets.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/editor-bookmark-targets.test.ts (10 tests) 62ms"
+      },
+      {
+        "path": "packages/legacy-import/src/field-order.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/field-order.test.ts (6 tests) 80ms"
+      },
+      {
+        "path": "packages/legacy-import/src/detail-row-add.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/detail-row-add.test.ts (3 tests) 60ms"
+      },
+      {
+        "path": "packages/legacy-import/src/definition-history.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/definition-history.test.ts (3 tests) 45ms"
+      },
+      {
+        "path": "packages/legacy-import/src/report-graphics.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/report-graphics.test.ts (8 tests) 54ms"
+      },
+      {
+        "path": "packages/legacy-import/src/aggregate-numbering-delete.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/aggregate-numbering-delete.test.ts (1 test) 59ms"
+      },
+      {
+        "path": "packages/storage/src/sql-native-hyperbolic.test.ts",
+        "status": "passed",
+        "total": 914,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-native-hyperbolic.test.ts (914 tests) 74ms"
+      },
+      {
+        "path": "packages/legacy-import/src/bytea-type-fields.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/bytea-type-fields.test.ts (3 tests) 63ms"
+      },
+      {
+        "path": "apps/web/src/ExecutionMessage.test.tsx",
+        "status": "passed",
+        "total": 30,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/ExecutionMessage.test.tsx (30 tests) 242ms"
+      },
+      {
+        "path": "packages/legacy-import/src/batch-grouping.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/batch-grouping.test.ts (1 test) 45ms"
+      },
+      {
+        "path": "packages/legacy-import/src/editor-system.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/editor-system.test.ts (1 test) 50ms"
+      },
+      {
+        "path": "packages/model/src/sql-compatibility-context.test.ts",
+        "status": "passed",
+        "total": 13,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/sql-compatibility-context.test.ts (13 tests) 49ms"
+      },
+      {
+        "path": "packages/legacy-import/src/timer-definition.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/timer-definition.test.ts (3 tests) 56ms"
+      },
+      {
+        "path": "packages/legacy-import/src/diagram-operations.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/diagram-operations.test.ts (2 tests) 43ms"
+      },
+      {
+        "path": "packages/legacy-import/src/table-attributes.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/table-attributes.test.ts (10 tests) 53ms"
+      },
+      {
+        "path": "apps/web/src/runtime-download.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/runtime-download.test.ts (3 tests) 44ms"
+      },
+      {
+        "path": "packages/model/src/definition-nodes.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-nodes.test.ts (4 tests) 55ms"
+      },
+      {
+        "path": "packages/legacy-import/src/key-projection.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/key-projection.test.ts (7 tests) 60ms"
+      },
+      {
+        "path": "packages/model/src/modeler-subsystems.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-subsystems.test.ts (6 tests) 50ms"
+      },
+      {
+        "path": "packages/model/src/detail-row-add.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/detail-row-add.test.ts (6 tests) 57ms"
+      },
+      {
+        "path": "packages/legacy-import/src/script-events.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/script-events.test.ts (2 tests) 48ms"
+      },
+      {
+        "path": "packages/model/src/definition-scan.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-scan.test.ts (6 tests) 42ms"
+      },
+      {
+        "path": "packages/model/src/definition-history.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-history.test.ts (4 tests) 36ms"
+      },
+      {
+        "path": "packages/model/src/timer-definition.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/timer-definition.test.ts (4 tests) 40ms"
+      },
+      {
+        "path": "packages/model/src/definition-node-options.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-node-options.test.ts (1 test) 42ms"
+      },
+      {
+        "path": "packages/model/src/function-definitions.test.ts",
+        "status": "passed",
+        "total": 14,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/function-definitions.test.ts (14 tests) 32ms"
+      },
+      {
+        "path": "packages/model/src/java-numeric-input.test.ts",
+        "status": "passed",
+        "total": 133,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/java-numeric-input.test.ts (133 tests) 41ms"
+      },
+      {
+        "path": "apps/web/src/script-editing.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/script-editing.test.ts (11 tests) 35ms"
+      },
+      {
+        "path": "packages/model/src/model-relations.test.ts",
+        "status": "passed",
+        "total": 42,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/model-relations.test.ts (42 tests) 36ms"
+      },
+      {
+        "path": "packages/model/src/header-detail-report.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/header-detail-report.test.ts (3 tests) 31ms"
+      },
+      {
+        "path": "packages/model/src/menu.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/menu.test.ts (7 tests) 30ms"
+      },
+      {
+        "path": "packages/model/src/input-prompt.test.ts",
+        "status": "passed",
+        "total": 28,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/input-prompt.test.ts (28 tests) 25ms"
+      },
+      {
+        "path": "packages/model/src/script-events.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/script-events.test.ts (8 tests) 26ms"
+      },
+      {
+        "path": "packages/model/src/script-bindings.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/script-bindings.test.ts (4 tests) 25ms"
+      },
+      {
+        "path": "packages/model/src/project-assets.test.ts",
+        "status": "passed",
+        "total": 10,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/project-assets.test.ts (10 tests) 27ms"
+      },
+      {
+        "path": "packages/model/src/report-definition.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/report-definition.test.ts (18 tests) 25ms"
+      },
+      {
+        "path": "packages/model/src/record-controls.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/record-controls.test.ts (9 tests) 23ms"
+      },
+      {
+        "path": "packages/model/src/definition-source.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-source.test.ts (3 tests) 25ms"
+      },
+      {
+        "path": "packages/model/src/modeler-domains.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-domains.test.ts (3 tests) 20ms"
+      },
+      {
+        "path": "packages/model/src/editor-launch.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/editor-launch.test.ts (2 tests) 21ms"
+      },
+      {
+        "path": "packages/model/src/edit-codes.test.ts",
+        "status": "passed",
+        "total": 52,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/edit-codes.test.ts (52 tests) 23ms"
+      },
+      {
+        "path": "packages/model/src/maintenance-summary.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/maintenance-summary.test.ts (6 tests) 21ms"
+      },
+      {
+        "path": "packages/model/src/editor-system.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/editor-system.test.ts (4 tests) 20ms"
+      },
+      {
+        "path": "packages/model/src/input-field.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/input-field.test.ts (3 tests) 14ms"
+      },
+      {
+        "path": "packages/model/src/list-actions.test.ts",
+        "status": "passed",
+        "total": 9,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/list-actions.test.ts (9 tests) 10ms"
+      },
+      {
+        "path": "apps/web/src/runtime-view.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/runtime-view.test.ts (3 tests) 18ms"
+      },
+      {
+        "path": "packages/model/src/modeler-field-order.test.ts",
+        "status": "passed",
+        "total": 12,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-field-order.test.ts (12 tests) 20ms"
+      },
+      {
+        "path": "packages/model/src/definition-search.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-search.test.ts (4 tests) 12ms"
+      },
+      {
+        "path": "packages/model/src/function-keys.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/function-keys.test.ts (4 tests) 9ms"
+      },
+      {
+        "path": "packages/model/src/definition-name-replace.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/definition-name-replace.test.ts (5 tests) 10ms"
+      },
+      {
+        "path": "packages/model/src/o09-font-inspection.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/o09-font-inspection.test.ts (5 tests) 64ms"
+      },
+      {
+        "path": "packages/legacy-import/src/batch-navigation.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/batch-navigation.test.ts (1 test) 37ms"
+      },
+      {
+        "path": "packages/model/src/o09-distribution-outcomes.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/o09-distribution-outcomes.test.ts (2 tests) 51ms"
+      },
+      {
+        "path": "packages/storage/src/modeler-sqlite.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/modeler-sqlite.test.ts (6 tests) 45ms"
+      },
+      {
+        "path": "packages/legacy-import/src/report-pdf.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/report-pdf.test.ts (2 tests) 48ms"
+      },
+      {
+        "path": "packages/legacy-import/src/header-read-count.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/header-read-count.test.ts (1 test) 36ms"
+      },
+      {
+        "path": "packages/legacy-import/src/project-assets.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/project-assets.test.ts (1 test) 39ms"
+      },
+      {
+        "path": "packages/legacy-import/src/diagram-width.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/diagram-width.test.ts (1 test) 33ms"
+      },
+      {
+        "path": "packages/legacy-import/src/initial-listing.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/initial-listing.test.ts (1 test) 33ms"
+      },
+      {
+        "path": "packages/legacy-import/src/system-content.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/system-content.test.ts (4 tests) 30ms"
+      },
+      {
+        "path": "apps/web/src/FieldChoices.test.tsx",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/FieldChoices.test.tsx (5 tests) 43ms"
+      },
+      {
+        "path": "packages/model/src/modeler-relationship-conditions.test.ts",
+        "status": "passed",
+        "total": 16,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-relationship-conditions.test.ts (16 tests) 27ms"
+      },
+      {
+        "path": "packages/model/src/sql-temporal.test.ts",
+        "status": "passed",
+        "total": 99,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/sql-temporal.test.ts (99 tests) 25ms"
+      },
+      {
+        "path": "packages/legacy-import/src/domains.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/domains.test.ts (1 test) 31ms"
+      },
+      {
+        "path": "packages/legacy-import/src/maintenance.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/legacy-import/src/maintenance.test.ts (1 test) 20ms"
+      },
+      {
+        "path": "packages/model/src/modeler-search.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-search.test.ts (4 tests) 15ms"
+      },
+      {
+        "path": "packages/model/src/modeler-key.test.ts",
+        "status": "passed",
+        "total": 15,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-key.test.ts (15 tests) 20ms"
+      },
+      {
+        "path": "packages/storage/src/runtime-login-policy.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/runtime-login-policy.test.ts (4 tests) 17ms"
+      },
+      {
+        "path": "apps/web/src/help-pdf.test.ts",
+        "status": "passed",
+        "total": 8,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/help-pdf.test.ts (8 tests) 21ms"
+      },
+      {
+        "path": "packages/storage/src/application-authorization-preparation.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-authorization-preparation.test.ts (4 tests) 16ms"
+      },
+      {
+        "path": "packages/model/src/native-data-types.test.ts",
+        "status": "passed",
+        "total": 33,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/native-data-types.test.ts (33 tests) 12ms"
+      },
+      {
+        "path": "packages/model/src/system-content.test.ts",
+        "status": "passed",
+        "total": 7,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/system-content.test.ts (7 tests) 17ms"
+      },
+      {
+        "path": "packages/storage/src/sql-native-inverse.test.ts",
+        "status": "passed",
+        "total": 35,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/sql-native-inverse.test.ts (35 tests) 14ms"
+      },
+      {
+        "path": "packages/model/src/reference-probe-options.test.ts",
+        "status": "passed",
+        "total": 21,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/reference-probe-options.test.ts (21 tests) 10ms"
+      },
+      {
+        "path": "packages/model/src/runtime-preparation.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/runtime-preparation.test.ts (3 tests) 11ms"
+      },
+      {
+        "path": "packages/model/src/runtime-authorization.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/runtime-authorization.test.ts (4 tests) 11ms"
+      },
+      {
+        "path": "apps/web/src/definition-scan-syntax.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/definition-scan-syntax.test.ts (4 tests) 10ms"
+      },
+      {
+        "path": "packages/model/src/edit-codes-review.test.ts",
+        "status": "passed",
+        "total": 31,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/edit-codes-review.test.ts (31 tests) 8ms"
+      },
+      {
+        "path": "packages/model/src/aggregate-operations.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/aggregate-operations.test.ts (4 tests) 6ms"
+      },
+      {
+        "path": "apps/web/src/editor-preferences.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/editor-preferences.test.ts (4 tests) 8ms"
+      },
+      {
+        "path": "packages/model/src/modeler-keys.test.ts",
+        "status": "passed",
+        "total": 5,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-keys.test.ts (5 tests) 10ms"
+      },
+      {
+        "path": "packages/model/src/modeler-name-replace.test.ts",
+        "status": "passed",
+        "total": 4,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/modeler-name-replace.test.ts (4 tests) 9ms"
+      },
+      {
+        "path": "apps/web/src/detail-call.test.ts",
+        "status": "passed",
+        "total": 11,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/detail-call.test.ts (11 tests) 7ms"
+      },
+      {
+        "path": "apps/web/src/script-syntax.test.ts",
+        "status": "passed",
+        "total": 6,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/script-syntax.test.ts (6 tests) 6ms"
+      },
+      {
+        "path": "packages/storage/src/application-single-selection.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-single-selection.test.ts (2 tests) 6ms"
+      },
+      {
+        "path": "apps/web/src/script-completion.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/script-completion.test.ts (1 test) 5ms"
+      },
+      {
+        "path": "packages/model/src/report-edit-value.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/report-edit-value.test.ts (1 test) 5ms"
+      },
+      {
+        "path": "apps/web/src/definition-bookmarks.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/definition-bookmarks.test.ts (3 tests) 4ms"
+      },
+      {
+        "path": "packages/storage/src/host-path.test.ts",
+        "status": "passed",
+        "total": 3,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/host-path.test.ts (3 tests) 5ms"
+      },
+      {
+        "path": "packages/model/src/filter-time.test.ts",
+        "status": "passed",
+        "total": 1,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/filter-time.test.ts (1 test) 7ms"
+      },
+      {
+        "path": "apps/server/src/runtime-chooser-secrets.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/server/src/runtime-chooser-secrets.test.ts (2 tests) 6ms"
+      },
+      {
+        "path": "apps/web/src/input-dialog-draft.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ apps/web/src/input-dialog-draft.test.ts (2 tests) 4ms"
+      },
+      {
+        "path": "packages/model/src/prompt-list.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/prompt-list.test.ts (2 tests) 4ms"
+      },
+      {
+        "path": "packages/model/src/filter-operands.test.ts",
+        "status": "passed",
+        "total": 2,
+        "detail": "",
+        "consoleLine": "✓ packages/model/src/filter-operands.test.ts (2 tests) 3ms"
+      },
+      {
+        "path": "packages/storage/src/application-report-resource-limits.test.ts",
+        "status": "passed",
+        "total": 18,
+        "detail": "",
+        "consoleLine": "✓ packages/storage/src/application-report-resource-limits.test.ts (18 tests) 165325ms"
+      }
+    ],
+    "limitation": "The default console reporter provides all574 file outcomes and the six failing case identities, but not a complete passed-case name inventory. Do not fabricate missing passed-case identities or treat the failed gate as integration evidence."
+  },
+  "localReproduction": {
+    "revision": "26ad1f09",
+    "path": ".scratch/rtf/round12-before.json",
+    "sha256": "3ea9afa1774836b1c8a12692858838342e4597124ec3568b9881ddb3f83b6955",
+    "passed": 123,
+    "failed": 6,
+    "pending": 0,
+    "files": 4,
+    "allCaseOutcomes": [
+      {
+        "path": "packages/storage/src/application-addition-integration.test.ts",
+        "name": "integrated ordinary additions share async BC waits, speculative SQL, accepted versions and the atomic SAVE",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-addition-integration.test.ts",
+        "name": "integrated common child additions share async BC waits, speculative SQL, accepted versions and the atomic SAVE",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-addition-integration.test.ts",
+        "name": "S08 paired XF310 header/detail/add-source guards preserve the candidate FixedWhere",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-addition-integration.test.ts",
+        "name": "ordinary CALL_TO_ADD explicit commit/session checkpoint survives normal cancel and parent discard",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-addition-integration.test.ts",
+        "name": "ordinary CALL_TO_ADD explicit commit/session checkpoint survives child exception and parent discard",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'CommittedAddition_RETURN / return: af…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-addition-integration.test.ts:240:43\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "source action inventory, slot resolution, CALL tokenizer and enabled OUTPUT delivery",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "direct/nested false OUTPUT returns the retained workbook, not a child/relist/reply, and preserves checks/message/return routing",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "direct/nested true OUTPUT returns the retained workbook, not a child/relist/reply, and preserves checks/message/return routing",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "OUTPUT cannot replay a parent offer while a child waits or before its refresh is listed",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "direct/nested false ADD is empty, CALL explicit, EXIT retains parent map; Number restrictions do not apply to XF100",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "direct/nested true ADD is empty, CALL explicit, EXIT retains parent map; Number restrictions do not apply to XF100",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 10 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 20 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 30 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 00 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 01 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 11 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 21 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 99 refreshes only 10/20/30 in the retained read VM",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "ADD XF000 exception returns99, retains the list and rolls back pending child writes",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL XF000 exception returns99, retains the list and rolls back pending child writes",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "ADD opens XF200 with empty values, cancellation retains offers, committed create relists and survives outer abort",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "LINKED Odd sends only typed offered mappings, dot aliases, no relist/message replacement on code20",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "LINKED DifferentIds sends only typed offered mappings, dot aliases, no relist/message replacement on code20",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "row return routing uses source map adoption differences",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "link return routing uses source map adoption differences",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "button return routing uses source map adoption differences",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-FIX-1106C-02 routed row re-read failure returns 99 and rolls back earlier parent writes and metadata",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '00'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '00'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '00'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '10'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '10'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '10'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '20'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '20'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '20'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '30'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '30'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'ADD' '30'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '00'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '00'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '00'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '10'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '10'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '10'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '20'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '20'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '20'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '30'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '30'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'CALL' '30'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '00'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '00'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '00'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '10'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '10'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '10'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '20'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '20'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '20'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '30'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '30'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'row' '30'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '00'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '00'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '00'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '10'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '10'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '10'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '20'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '20'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '20'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '30'/'MENU' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '30'/'ancestor' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: 'link' '30'/'self' executes refresh effects before routing, except LINKED",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: async routed refresh can suspend/replay before direct/nested false close without repeating effects",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-04: async routed refresh can suspend/replay before direct/nested true close without repeating effects",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'MENU' adoption (nested=false, async=false)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'self' adoption (nested=false, async=false)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'MENU' adoption (nested=false, async=true)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'self' adoption (nested=false, async=true)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'MENU' adoption (nested=true, async=false)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'self' adoption (nested=true, async=false)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'MENU' adoption (nested=true, async=true)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "RV-R08-05: row refresh keeps live shared values before 'self' adoption (nested=true, async=true)",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "row child exception leaves list/offers usable",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "link child exception leaves list/offers usable",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'OddChild / child: recoverable child' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-list-actions.test.ts:694:64\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "forged actions/offers/owner/step are rejected, exact retries never repeat child writes",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 00 retains unconfirmed offered checks unless it relists",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 01 retains unconfirmed offered checks unless it relists",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 10 retains unconfirmed offered checks unless it relists",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 20 retains unconfirmed offered checks unless it relists",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL code 30 retains unconfirmed offered checks unless it relists",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "CALL child cancellation keeps unconfirmed checks without populating the return map",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "LINKED 20 retains changed checks rather than restoring the last RETURN_ROWS set",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "LINKED exception retains changed checks rather than restoring the last RETURN_ROWS set",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "selectionButton rejects forged, duplicate and stale checked rows before accepting the child step",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "selectionLink rejects forged, duplicate and stale checked rows before accepting the child step",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "LINKED validates lengths, preserves read-null strings and omits explicit null, never shares parent parameters",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "XF100 filter exchanges a retained XF000 child",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "XF100 filter exchanges a retained XF200 child",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "XF100 filter exchanges a retained XF300 child",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "XF300 filter exchanges a retained XF000 child without changing tabs or relisting",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "XF300 filter exchanges a retained XF200 child without changing tabs or relisting",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "XF300 filter exchanges a retained XF300 child without changing tabs or relisting",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "native ordered prompt metadata survives import/edit/persistence and shares record to script error/normal/cancel exchange",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'Picker / return: record prompt explos…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-prompt-exchange.test.ts:206:40\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF110 filter prompts retain offers/checks/drafts on cancel, exception, nested reload and non99 exchange",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'FilterOwner_PICKER / exchange: recove…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-retained-prompt.test.ts:92:32\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "native filter owner mappings survive web edit/apply and execute retained prompt",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "native header owner mappings survive web edit/apply and execute retained prompt",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "native detail owner mappings survive web edit/apply and execute retained prompt",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF110 filter routes  on the caller map before code99 GET suppression",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF110 filter routes self on the caller map before code99 GET suppression",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF110 filter routes MENU on the caller map before code99 GET suppression",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF110 filter routes Ancestor on the caller map before code99 GET suppression",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF310 header prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'HeaderOwner_PICKER / exchange: recove…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-retained-prompt.test.ts:334:38\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF310 detail prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'DetailOwner_PICKER / exchange: recove…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-retained-prompt.test.ts:334:38\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "record prompt invokes retained XF110 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "record prompt invokes retained XF310 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "input prompt invokes retained XF110 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "input prompt invokes retained XF310 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "list prompt invokes retained XF110 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "list prompt invokes retained XF310 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "header prompt invokes retained XF110 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "header prompt invokes retained XF310 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "aggregate prompt invokes retained XF110 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "aggregate prompt invokes retained XF310 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "batch prompt invokes retained XF110 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "batch prompt invokes retained XF310 target and resumes without a second engine",
+        "occurrence": 1,
+        "status": "passed",
+        "diagnostics": []
+      }
+    ],
+    "completeFailureList": [
+      {
+        "path": "packages/storage/src/application-addition-integration.test.ts",
+        "name": "ordinary CALL_TO_ADD explicit commit/session checkpoint survives child exception and parent discard",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'CommittedAddition_RETURN / return: af…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-addition-integration.test.ts:240:43\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-list-actions.test.ts",
+        "name": "link child exception leaves list/offers usable",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'OddChild / child: recoverable child' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-list-actions.test.ts:694:64\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-prompt-exchange.test.ts",
+        "name": "native ordered prompt metadata survives import/edit/persistence and shares record to script error/normal/cancel exchange",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'Picker / return: record prompt explos…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-prompt-exchange.test.ts:206:40\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF110 filter prompts retain offers/checks/drafts on cancel, exception, nested reload and non99 exchange",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'FilterOwner_PICKER / exchange: recove…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-retained-prompt.test.ts:92:32\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF310 header prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'HeaderOwner_PICKER / exchange: recove…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-retained-prompt.test.ts:334:38\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      },
+      {
+        "path": "packages/storage/src/application-retained-prompt.test.ts",
+        "name": "XF310 detail prompt retains draft/field identity/oldValue and recovers cancel/error/protected GET",
+        "occurrence": 1,
+        "status": "failed",
+        "diagnostics": [
+          "AssertionError: expected 'DetailOwner_PICKER / exchange: recove…' to be '' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-retained-prompt.test.ts:334:38\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        ]
+      }
+    ]
+  },
+  "disposition": "Each of the six exact identities reproduces the coordinator failure: expected empty message, received the actual caught XF000 exception diagnostic. Native popup/error99 and caller-specific GET/addition suppression are separate. Retain error-level presentation and all original data/draft/offer/identity/checkpoint assertions; correct only obsolete empty-message expectations and add once-only/no-stale-alert assertions."
+}

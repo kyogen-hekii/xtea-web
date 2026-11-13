@@ -210,10 +210,22 @@ for (const alternate of [false, true])
             s = await f.reply(prior, answer);
             expect(await f.reply(prior, answer)).toEqual(s);
             if (stage === stop) {
-              expect(s.status, s.error).toBe('failed');
-              expect(s.error).toContain(
+              expect(s.logs.join('\n')).toContain(
                 `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
               );
+              if (outcome === 'decline') {
+                // The native report99 reaches this fixture's own empty-selection guard.
+                expect(s.status).toBe('failed');
+                expect(s.error).toContain('caller session result');
+              } else {
+                checklist(s, 'caller');
+                expect(f.raw()).toEqual(baseline);
+                const caller = s;
+                s = await f.reply(caller);
+                expect(await f.reply(caller)).toEqual(s);
+                expect(s.status, s.error).toBe('completed');
+                expect(s.result!.RETURN_CODE).toBe('99');
+              }
             }
           }
           if (stage === stop) break;
@@ -259,8 +271,15 @@ for (const alternate of [false, true])
         outcome === 'cancel'
           ? await f.store.cancelExecution(f.id, s.id, 'owner')
           : await f.reply(s);
-      expect(s.status).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-      if (outcome === 'failure') expect(await f.reply(prior)).toEqual(s);
+      if (outcome === 'cancel') expect(s.status).toBe('cancelled');
+      else {
+        expect(await f.reply(prior)).toEqual(s);
+        checklist(s, 'caller');
+        expect(f.raw()).toEqual(checkpoint);
+        s = await f.reply(s);
+        expect(s.status, s.error).toBe('completed');
+        expect(s.result!.RETURN_CODE).toBe('99');
+      }
       expect(f.raw()).toEqual(checkpoint);
       expect(f.attributes().checkL_AR__).toBeUndefined();
       expect(s.outputs ?? []).toEqual([]);

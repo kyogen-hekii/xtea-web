@@ -226,6 +226,47 @@ test('ready restores remembered input without scrolling, reveals errors, skips d
   expect(note.value).toBe('held draft');
 });
 
+function RequestScreen({ request, invalid = false }: { request?: string; invalid?: boolean }) {
+  return (
+    <RuntimeFocusProvider>
+      {request && (
+        <Modal key={request} title="Same input" focusResetKey={request} onClose={() => {}}>
+          <input aria-label="Code" />
+          <input aria-label="Amount" aria-invalid={invalid} />
+          <button>Cancel input</button>
+        </Modal>
+      )}
+    </RuntimeFocusProvider>
+  );
+}
+
+test('RV-RTF-1111A-05 new request remount cannot inherit the previous same-title Cancel focus', () => {
+  const view = render(<RequestScreen request="first" />);
+  expect(window.document.activeElement).toBe(view.getByLabelText('Code'));
+  view.getByRole('button', { name: 'Cancel input' }).focus();
+  view.rerender(<RequestScreen />);
+  view.rerender(<RequestScreen request="retry" />);
+  expect(window.document.activeElement).toBe(view.getByLabelText('Code'));
+  // A different new request still prioritizes its invalid control over first field.
+  view.rerender(<RequestScreen request="rejected" invalid />);
+  expect(window.document.activeElement).toBe(view.getByLabelText('Amount'));
+});
+
+test('RV-RTF-1111A-05 restoring the same request after a same-title child preserves its own field memory', () => {
+  const view = render(<RequestScreen request="parent" />);
+  view.getByLabelText('Amount').focus();
+  view.rerender(<RequestScreen request="child" />);
+  expect(window.document.activeElement).toBe(view.getByLabelText('Code'));
+  view.getByRole('button', { name: 'Cancel input' }).focus();
+  view.rerender(<RequestScreen />);
+  view.rerender(<RequestScreen request="parent" />);
+  expect(window.document.activeElement).toBe(view.getByLabelText('Amount'));
+  // Temporary removal/recovery of that same request is restoration, not a fresh request.
+  view.rerender(<RequestScreen />);
+  view.rerender(<RequestScreen request="parent" />);
+  expect(window.document.activeElement).toBe(view.getByLabelText('Amount'));
+});
+
 test('closing a modal returns focus to its connected enabled opener', () => {
   const opener = window.document.createElement('button');
   window.document.body.append(opener);

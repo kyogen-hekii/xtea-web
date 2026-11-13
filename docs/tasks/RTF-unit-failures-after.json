@@ -1,0 +1,148 @@
+{
+  "task": "Whole storage/server RTF caller reconciliation",
+  "base": "5748b0b2",
+  "kind": "worker self-check, NOT a gate/full-after verdict",
+  "before": {
+    "command": "npx --no-install vp test run packages/storage apps/server --maxWorkers=2 --reporter=json --outputFile=.scratch/rtf/whole-before.json",
+    "report": ".scratch/rtf/whole-before.json",
+    "completeFailureList": "docs/tasks/RTF-unit-failures-before.json",
+    "passed": 11437,
+    "failed": 119,
+    "pending": 3,
+    "total": 11559,
+    "files": 359,
+    "durationSeconds": 3718.316,
+    "pendingCases": [
+      {
+        "id": "apps/server/src/runtime-host-lock.test.ts::an unreadable old lock file is not replaced before owner attestation::1",
+        "file": "apps/server/src/runtime-host-lock.test.ts",
+        "name": "an unreadable old lock file is not replaced before owner attestation",
+        "status": "skipped"
+      },
+      {
+        "id": "apps/server/src/runtime-host-lock.test.ts::a held lock becomes unusable when its permissions become unsafe::1",
+        "file": "apps/server/src/runtime-host-lock.test.ts",
+        "name": "a held lock becomes unusable when its permissions become unsafe",
+        "status": "skipped"
+      },
+      {
+        "id": "apps/server/src/runtime-session-recovery.test.ts::an unlinked live POSIX host and damaged registry stay blocked until owner attestation::1",
+        "file": "apps/server/src/runtime-session-recovery.test.ts",
+        "name": "an unlinked live POSIX host and damaged registry stay blocked until owner attestation",
+        "status": "skipped"
+      }
+    ]
+  },
+  "after": {
+    "report": ".scratch/rtf/whole-affected-after1.json",
+    "scope": "ALL15 originally failing files, complete files; no selected-name omission",
+    "passed": 424,
+    "failed": 0,
+    "pending": 0,
+    "files": 15,
+    "originalFailureCases": 119,
+    "originalFailureCasesNowPassing": 119,
+    "unresolvedOriginalFailures": [],
+    "completeTestedFailureList": [],
+    "fullSuiteFreshAfter": false,
+    "notRerunOriginallyPassingCases": 10705,
+    "originalPendingCasesStillPending": 3
+  },
+  "additionalRegression": {
+    "report": ".scratch/rtf/whole-terminal-regressions.json",
+    "passed": 427,
+    "failed": 0,
+    "files": 6,
+    "scope": "RV06 caught maps, RV07 host-origin, RV08 native catches, malformed definitions, report transactions and report lifetime"
+  },
+  "freshUnitPassingCases": 851,
+  "dispositions": [
+    {
+      "pattern": "A",
+      "count": 71,
+      "decision": "completed99, diagnostics in logs, no output; keep DB/history/version/Session/checkpoint/asset assertions unchanged",
+      "source": "XF29096–161,315–354; XF390120–201,493–532; XF000471–497,615–627. Ordinary font/asset failures never read a foreign asset; they are not authenticated-function authorization denials."
+    },
+    {
+      "pattern": "B",
+      "count": 45,
+      "decision": "show caught report diagnostic on next native dialog, not just definition errors; returned99 still skips GET; no fabricated RETURN_MESSAGE/exception prefix",
+      "source": "XF290148–151 / XF390188–192 popup plus normal returned99; XFInputDialogField442–460, XF2003797–3833, XF1004696–4740, XF1104334–4371, XF3106541–6590 caller routing/GET"
+    },
+    {
+      "pattern": "C",
+      "count": 2,
+      "decision": "tag common output-cap producer as host-terminal; keep20/32MB unchanged and refuse before native owner can recover",
+      "source": "Web host resource safety contract / ADR0008 / RV07–08, not an ordinary native script exception"
+    },
+    {
+      "pattern": "D",
+      "count": 1,
+      "decision": "unchanged helper/query/budget; initial killed-helper one-shot5million-row sum exceeded2s under broad load. Triaged before one complete bounded file run,46/46 passed; no retry/budget/heap change",
+      "source": "application-operator-isolate.ts104–110 hard2s process deadline; no native Java caller disposition"
+    }
+  ],
+  "hashScope": "Final formatted code. Unit groups ran before format-only vp fmt; no semantic or assertion changes followed them. Static checks and browser ran on the final formatted code. These are not immutable gate reuse records.",
+  "sourceSha256": {
+    "packages/storage/src/application-execution.ts": "3a46d082834499b259efbf1d43719035779cd21c34168c796d85df1602bff01d",
+    "packages/storage/src/application-header-detail-references.test.ts": "7924b9f22a94cd185dba7ddf5d004d20c95552dcd917e11792bc1ff2936598c6",
+    "packages/storage/src/application-header-detail-report-events.test.ts": "20f038fb41e62b1f4d5c929dd11aa0bf544044bd9a5bd990fb7045b6244e6617",
+    "packages/storage/src/application-header-detail-report-field-values-review.test.ts": "653fe63518b70d0f1fd449ee4fb1565e83f7cc3899d5f05b75897ca6379ae8ef",
+    "packages/storage/src/application-header-detail-report-field-values.test.ts": "09e5550c0016dc2c15c7f3444a3bb0aabe50a0bbdbe64d6cc58d417d0add552e",
+    "packages/storage/src/application-header-detail-report-r24.test.ts": "2f30f000bd7de71ab845b6b5376d03738dbb99e6956e0e9ecb45ddbc43196a5c",
+    "packages/storage/src/application-o09-output-outcomes.test.ts": "fa3a41684543d5ed3582a5ab4e81750558ece1cb7567b929d7049027f4331e64",
+    "packages/storage/src/application-reference-report.test.ts": "18c43543b1e7544e607c75feb65ef11af3cda090138352d494c92923a2f40870",
+    "packages/storage/src/application-report-events.test.ts": "33feff95a4237ed5767a6463d23c7d4d278e56d05eb6edbbd0ca9d6a7edc0fa4",
+    "packages/storage/src/application-report-field-values.test.ts": "ed77272de551997f490d707ee14ffc37b0bbc28780d04a4f1864d4f7ebb58295",
+    "packages/storage/src/application-report-graphics.test.ts": "c69533f67c4f5f998b69c093428d3a8ef1f74418f3212f334b5769fafea018f2",
+    "packages/storage/src/application-report-pdf.test.ts": "352e87ee036ce44ab43be4f310f25a9590031a771a8614939b5afdafda024100",
+    "packages/storage/src/application-report-prompt.test.ts": "8daf9831d67128395e706cc4f28b98fe5b047cf8c97f7fd10a7ecc9be6cda586",
+    "packages/storage/src/project-assets-report.test.ts": "298521b4f4375cc9336fa701b10e1e769a520b6838b87c8a19828045363e435c"
+  },
+  "static": {
+    "tsc": {
+      "command": "npx --no-install tsc --noEmit",
+      "invocations": 1,
+      "exitCode": 0,
+      "log": ".scratch/rtf/whole-tsc.log"
+    },
+    "check": {
+      "command": "npx --no-install vp check",
+      "invocations": 1,
+      "exitCode": 0,
+      "errors": 0,
+      "existingWarnings": 6,
+      "log": ".scratch/rtf/whole-check.log"
+    },
+    "build": {
+      "command": "npm run build",
+      "exitCode": 0,
+      "log": ".scratch/rtf/whole-build.log",
+      "deployment": false
+    },
+    "browserSync": {
+      "command": "node tools/check-e2e-sync.mjs",
+      "exitCode": 0
+    }
+  },
+  "browser": {
+    "report": ".scratch/rtf/whole-browser.json",
+    "passed": 25,
+    "failed": 0,
+    "flaky": 0,
+    "skipped": 0,
+    "port": 55750,
+    "workerCap": 2,
+    "actualWorkers": 1,
+    "retries": 0,
+    "root": "fresh invocation-managed .scratch/e2e-runs root",
+    "command": "npx --no-install playwright test tests/e2e/prompt-exchange.spec.ts --grep 'retained prompt target|RV-R28-07' --workers=2 --retries=0 --reporter=list,json"
+  },
+  "focusedGateCommand": "npm run gate -- --focused --spec tests/e2e/prompt-exchange.spec.ts --grep \"retained prompt target|RV-R28-07\" --reason \"Native caught report99, visible diagnostics across every prompt caller, GET suppression, retained drafts/PDF checkpoints, and terminal output caps covered by units\"",
+  "limitations": [
+    "The whole storage/server BEFORE inventory is complete; fresh AFTER is851 cases, not all11559. No all-tip full-suite success claimed; coordinator full gate remains required.",
+    "Initial SQLite-helper deadline failure remains in before evidence; isolated file success is not a guarantee under full shared-machine load.",
+    "3 original pending tests unchanged; their names retained above.",
+    "No gate, independent review, deployment, push, recursive delegation, package install or production-budget/heap increase."
+  ]
+}

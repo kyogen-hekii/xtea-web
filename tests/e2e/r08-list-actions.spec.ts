@@ -399,7 +399,11 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
     .click();
   await link.getByLabel('リンク結果', { exact: true }).fill('fail');
   await link.getByRole('button', { name: '確定', exact: true }).click();
-  await expect(listing.getByRole('alert')).toContainText('linked failure');
+  // XF000.java:349–357,579–627 returns99; LINKED does not invent an alert.
+  await settled(page);
+  const linked99 = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+  expect(linked99.status).toBe('waiting');
+  expect(linked99.logs.join(' ')).toContain('linked failure');
   await expect(a).not.toBeChecked();
   await expect(b).toBeChecked();
   expect(reads).toBe(0);
@@ -412,15 +416,22 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
     await expect(b).not.toBeChecked();
   }
   expect(reads).toBe(3);
-  // A fatal CALL exception closes the source list rather than restoring a checkbox screen.
+  // XF000 exceptions return99 (XF000.java:349–357,579–627); XF100 keeps
+  // its checkbox screen and offers, just as for an ordinary CALL code99.
   await a.check();
   await listing.getByRole('button', { name: 'チェックを保持CALL', exact: true }).click();
   await call.getByLabel('結果コード', { exact: true }).fill('fail');
   await call.getByRole('button', { name: '確定', exact: true }).click();
+  await expect(listing).toBeVisible();
+  await expect(a).toBeChecked();
+  await expect(b).not.toBeChecked();
+  await settled(page);
+  const returned99 = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+  expect(returned99.status).toBe('waiting');
+  expect(returned99.logs.join(' ')).toContain('call failure');
+  expect(reads).toBe(3);
+  await listing.getByRole('button', { name: '設定終了', exact: true }).click();
   await expect(listing).toHaveCount(0);
-  const failed = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
-  expect(failed.status).toBe('failed');
-  expect(failed.error).toContain('call failure');
 });
 
 test('configured RETURN_ROWS and NULL retain authoritative source return semantics in the browser', async ({

@@ -206,7 +206,10 @@ for (const type of ['XF390'])
       let state = await f.start();
       state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
       expect(state.pending?.dialog.title).toBe('登録後の処理');
+      // Setup is caught inside XF390.execute (:147–153,188–201), so its
+      // native99 and separate diagnostic must not erase the committed insertion.
       expect(state.pending?.dialog.message).toContain('表ブロックは1〜10');
+      expect(state.pending?.dialog.message.split('表ブロックは1〜10')).toHaveLength(2);
       state = await f.reply(state, { choice: 0 });
       expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9' });
       expect(f.snapshot().rows.map((row) => row.LABEL)).toEqual(['saved']);

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { HostChooser, type HostChooserRequest } from './HostChooser';
 import './ExecutionInputDialog.css';
 import { Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { acceptsRuntimeKey } from './runtime-controls';
 import type { ScriptDialog, ScriptParameters } from '@xtea/model';
 
@@ -209,7 +210,7 @@ export function ExecutionInputDialog({
         style={{ height: dialog.messageHeight ?? 55 }}
         tabIndex={0}
       >
-        {dialog.message}
+        <ExecutionMessage dialog={dialog} fallback="inline" />
       </div>
       <button className="button primary" disabled={busy || !!choosing} type="submit">
         {busy ? '処理しています…' : '確定'}

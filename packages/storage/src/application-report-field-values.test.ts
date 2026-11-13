@@ -136,9 +136,11 @@ test('report numeric physical NULL fails explicitly, with no PDF or implicit DB 
     { ...f.input, definitionRevision: 2 },
     'owner',
   );
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('NULL');
-  expect(state.outputs).toBeUndefined();
+  // XF290:148–161 catches read failures and returns99 to XF000:471–497.
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('NULL');
+  expect(state.outputs ?? []).toEqual([]);
   expect(state.commits).toBe(0);
   expect(f.store.applicationList(f.id, 'NullValues_List', {}, 'owner').total).toBe(0);
 });
@@ -159,10 +161,11 @@ test.each([7, 8, 9])(
       { ...f.input, definitionRevision: 2 },
       'owner',
     );
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('NULL');
-    expect(state.error).toContain('P' + scale);
-    expect(state.outputs).toBeUndefined();
+    expect(state.status).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).toContain('NULL');
+    expect(state.logs.join('\n')).toContain('P' + scale);
+    expect(state.outputs ?? []).toEqual([]);
     expect(state.commits).toBe(0);
     expect(
       f.store.applicationList(f.id, 'HighScaleNull' + scale + '_List', {}, 'owner').total,
@@ -199,10 +202,11 @@ test('RV-S03-02: an active reference reads every declared field, including scrip
     { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
     'owner',
   );
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('NULL');
-  expect(state.error).toContain('UNUSED_REF');
-  expect(state.outputs).toBeUndefined();
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('NULL');
+  expect(state.logs.join('\n')).toContain('UNUSED_REF');
+  expect(state.outputs ?? []).toEqual([]);
   expect(state.commits).toBe(0);
   expect(store.applicationList(id, 'DeclaredReferenceNull_List', {}, 'owner').total).toBe(0);
 });

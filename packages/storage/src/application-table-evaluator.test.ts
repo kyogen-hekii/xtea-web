@@ -85,6 +85,45 @@ function setup(
   return { db, document, table, physical, state, rows, run };
 }
 
+test.each(['insert', 'update'] as const)(
+  'Evaluator %s keeps CHAR field validation separate from VARCHAR SQL overflow and CHECK',
+  (kind) => {
+    for (const type of ['CHAR', 'VARCHAR'] as const) {
+      const f = setup('LengthReturn', '', (_document, table) => {
+        table.fields[2]!.type = type;
+      });
+      try {
+        f.db
+          .prepare('INSERT INTO ' + f.physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)')
+          .run('A       ', 1, type === 'CHAR' ? 'before'.padEnd(60) : 'before');
+        const before = f.rows();
+        f.db.exec('BEGIN IMMEDIATE');
+        const actual = f.run(`
+          ${kind === 'update' ? "ev.addKeyValue('ID','A');ev.next();" : "ev.setValueOf('$TABLE_ID','B');ev.setValueOf('$TABLE_QUANTITY',1);"}
+          ev.setValueOf('$TABLE_LABEL','${'x'.repeat(61)}');trace=[];
+          const check=ev.${kind}(true), count=ev.${kind}();
+          session.setAttribute('Result',JSON.stringify({check,count,error:ev.getFieldOf('$TABLE_LABEL').getError(),trace:trace}));`);
+        // XFTableEvaluator.java:546–569,624–630,1616–1625;
+        // XFTableOperator.java:630–648 catches SQL length rejection as -1.
+        expect(actual).toEqual({
+          check: 0,
+          count: type === 'CHAR' ? 0 : -1,
+          error: type === 'CHAR' ? expect.stringContaining('桁') : '',
+          trace: Array(2)
+            .fill(kind === 'insert' ? ['BC/BR()', 'BC/AR()'] : ['BU/BR()', 'BU/AR()'])
+            .flat(),
+        });
+        expect(f.rows()).toEqual(before);
+        expect(f.db.prepare('SELECT * FROM xtea_app_history').all()).toEqual([]);
+        expect(f.db.prepare('SELECT * FROM xtea_app_versions').all()).toEqual([]);
+      } finally {
+        if (f.db.isTransaction) f.db.exec('ROLLBACK');
+        f.db.close();
+      }
+    }
+  },
+);
+
 test('Evaluator rechecks DB ownership before a write savepoint and again before persistence', () => {
   const f = setup('GuardedEvaluator');
   const evaluators = new TableEvaluators(f.db, f.document, 'F');
@@ -1546,11 +1585,11 @@ test('detail sequence rejects missing parents, secondary duplicates and overflow
       run(`const stale=instance.createTableEvaluator('DetailEdge');stale.addKeyValue('ID','B');stale.next();
       const fresh=instance.createTableEvaluator('DetailEdge');fresh.addKeyValue('ID','B');fresh.next();
       fresh.setValueOf('DetailEdge_LABEL','updated');fresh.update();
-      stale.setValueOf('DetailEdge_LABEL','stale');let conflict='';try {stale.update();}catch(e){conflict=e.message;}
+      stale.setValueOf('DetailEdge_LABEL','stale');const conflict=stale.update();
       const next=instance.createTableEvaluator('DetailEdge');next.setValueOf('DetailEdge_ID','B');
       next.setValueOf('DetailEdge_LABEL','next');const count=next.insert();
       session.setAttribute('Result',JSON.stringify([conflict,count,next.getValueOf('DetailEdge_ROW')]));`),
-    ).toEqual([expect.stringContaining('取得後にデータが変更'), 1, '2']);
+    ).toEqual([0, 1, '2']); // XFTableEvaluator.java:624–630: stale UPDATE returns0.
     expect(db.prepare('SELECT ID,ROW FROM ' + physical + ' ORDER BY ID,ROW').all()).toEqual([
       { ID: 'A       ', ROW: 2147483647 },
       { ID: 'B       ', ROW: 1 },
@@ -1727,14 +1766,14 @@ test('stale snapshots, duplicate keys and retained clear predicates cannot overw
       ev.addKeyValue('ID','A'); ev.next();
       const old=instance.createTableEvaluator('Conflict'); old.addKeyValue('ID','A'); old.next();
       ev.setValueOf('Conflict_QUANTITY',2); ev.update();
-      old.setValueOf('Conflict_QUANTITY',3); let error=''; try { old.update(); } catch(e) { error=e.message; }
+      old.setValueOf('Conflict_QUANTITY',3); const error=old.update();
       const duplicate=instance.createTableEvaluator('Conflict'); duplicate.setValueOf('Conflict_ID','A'); duplicate.setValueOf('Conflict_QUANTITY',1); duplicate.setValueOf('Conflict_LABEL','duplicate');
       const count=duplicate.insert(true); const message=duplicate.getFieldOf('Conflict_ID').getError();
       ev.clear(); ev.addKeyValue('ID','B'); const retained=ev.select();
       session.setAttribute('Result',JSON.stringify({error,count,message,retained}));
     `),
     ).toEqual({
-      error: '取得後にデータが変更されています。再取得してください。',
+      error: 0, // XFTableEvaluator.java:624–630: no exception for zero updated rows.
       count: 0,
       message: 'キーが重複しています。',
       retained: 0,

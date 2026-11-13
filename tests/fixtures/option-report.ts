@@ -89,6 +89,10 @@ export function optionReportFixture(alternate = false, mode: OptionReportMode = 
     ${answer('second', 'd', optionReportTitles[1], 'second')}
     d.setWidth(620);
     instance.callFunction('${child.id}');
+    // XF000.java:349–357,579–627 returns99. This synthetic owner-failure
+    // probe explicitly rejects that result instead of relying on a Web throw.
+    if(instance.returnMap.get('RETURN_CODE')==='99' && instance.parmMap.get('STOP')==='nested' && ['decline','failure'].indexOf(instance.parmMap.get('OUTCOME'))>=0)
+      throw Error('option '+(instance.parmMap.get('OUTCOME')==='decline'?'declined':'failure')+': nested');
     var nested=instance.returnMap.get('NESTED');
     if(field!==${f.table.id}_TITLE || field.value!=='Option report record' || instance.getVariant('optionLive')!==live)throw Error('report dialog state lost');
     if(d.getRowCount()!==4 || d.getOptionAt(1)!=='Same')throw Error('parent options lost');

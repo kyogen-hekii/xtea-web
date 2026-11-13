@@ -503,7 +503,9 @@ test.each([false, true])(
     });
     let state = await f.start();
     state = await f.reply(state, { action: 'headerButton', source: '2' });
-    expect(dialog(state).message).toContain('child failed');
+    // XF000.java:349–357,579–627 returns Map99 without inventing RETURN_MESSAGE.
+    expect(dialog(state).message).toContain('子の処理');
+    expect(state.logs.join(' ')).toContain('child failed');
     expect(state.commits).toBe(committed ? 1 : 0);
     state = await f.reply(state, { cancel: true });
     expect(state.status, state.error).toBe('completed');

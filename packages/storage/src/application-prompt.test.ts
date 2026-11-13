@@ -330,10 +330,9 @@ test.each(['cancel', 'code99', 'exception', 'mapping-error', 'no-values'] as con
       const row = { key: page.records[0]!.key, revision: page.records[0]!.revision };
       state = await reply(state, { selection: row });
       if (outcome === 'exception') {
-        if (state.pending?.dialog.kind !== 'selection') throw Error(state.error);
-        expect(state.pending.dialog.functionId).toBe(lookup.id);
-        expect(state.pending.dialog.message).toContain('prompt child exception');
-        state = await reply(state, { cancel: true });
+        // XF000:349–357,579–627 returns99; XF100:2141–2165 still routes
+        // RETURN_TO from the detail Map. The lookup is already closed.
+        expect(state.logs.join('\n')).toContain('prompt child exception');
       }
     } else state = await reply(state, { cancel: true });
     if (state.pending?.dialog.kind !== 'selection') throw Error(state.error);

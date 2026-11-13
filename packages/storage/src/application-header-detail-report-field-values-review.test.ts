@@ -90,9 +90,11 @@ for (const native of [false, true]) {
   test(`RV-S03-B2-01 ${native ? 'imported' : 'Web'} reference-sort display NULL throws without valueChanged, rolls back caller and publishes no PDF`, async () => {
     const f = setup('null', true, native);
     const state = await f.start();
-    expect(state.status, state.error).toBe('failed');
-    expect(state.error).toContain('NULL');
-    expect(state.outputs).toBeUndefined();
+    // XF390:188–201 catches the read exception, rolls back and returns99.
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).toContain('NULL');
+    expect(state.outputs ?? []).toEqual([]);
     expect(state.commits).toBe(0);
     expect(f.raw()).toEqual([]);
     expect(

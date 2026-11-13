@@ -1,0 +1,563 @@
+{
+  "base": "5748b0b2",
+  "command": "npx --no-install vp test run packages/storage apps/server --maxWorkers=2 --reporter=json --outputFile=.scratch/rtf/whole-before.json",
+  "passed": 11437,
+  "failed": 119,
+  "total": 11559,
+  "pending": 3,
+  "files": 359,
+  "durationSeconds": 3718.316,
+  "failures": [
+    {
+      "file": "packages/storage/src/application-header-detail-references.test.ts",
+      "failures": [
+        {
+          "name": "E08 XF390 web: persisted composite hidden dependency, alias/order/condition, BR repair, optional/null/missing PDF and failure preservation",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-references.test.ts:196:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "E08 XF390 modern: persisted composite hidden dependency, alias/order/condition, BR repair, optional/null/missing PDF and failure preservation",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-references.test.ts:196:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "E08 XF390 legacy: persisted composite hidden dependency, alias/order/condition, BR repair, optional/null/missing PDF and failure preservation",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-references.test.ts:196:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-header-detail-report-events.test.ts",
+      "failures": [
+        {
+          "name": "S02 XF390 H/BR exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 H/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 H/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 H/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 H/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 H/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 H/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 L/BR exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 L/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 L/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 L/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 L/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 L/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 L/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 N/BR exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 N/BR() exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 N/BR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 N/AR(zed) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 N/BR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 N/AR(alpha) exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 N/AR() exception rolls back caller and rule effects, never publishes partial PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:164:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF390 late terminal failure after all input/child replies rolls back buffered blocks and audit/versions",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-events.test.ts:181:24\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-header-detail-report-field-values-review.test.ts",
+      "failures": [
+        {
+          "name": "RV-S03-B2-01 Web reference-sort display NULL throws without valueChanged, rolls back caller and publishes no PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-field-values-review.test.ts:93:39\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "RV-S03-B2-01 imported reference-sort display NULL throws without valueChanged, rolls back caller and publishes no PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-field-values-review.test.ts:93:39\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-header-detail-report-field-values.test.ts",
+      "failures": [
+        {
+          "name": "XF390 Web cancellation and late failure discard rows/output; retry starts fresh field objects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-field-values.test.ts:134:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 imported cancellation and late failure discard rows/output; retry starts fresh field objects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-field-values.test.ts:134:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 header numeric physical NULL remains a failing read, with caller rollback and no output",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-field-values.test.ts:184:24\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-header-detail-report-r24.test.ts",
+      "failures": [
+        {
+          "name": "R24 commit-error: durable checkpoints, close returns and actual publication",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-r24.test.ts:276:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "R24 detail native cancel then error still aborts pending work and publishes no PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-header-detail-report-r24.test.ts:398:28\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-o09-output-outcomes.test.ts",
+      "failures": [
+        {
+          "name": "O09 PDF graphics Web publishes real output, refuses partial failure and rolls back a cancelled caller",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-o09-output-outcomes.test.ts:176:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "O09 PDF graphics imported publishes real output, refuses partial failure and rolls back a cancelled caller",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-o09-output-outcomes.test.ts:176:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-reference-report.test.ts",
+      "failures": [
+        {
+          "name": "E08 Web report failures preserve rows/audit/tokens, source metadata and active definition; correction retries",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-reference-report.test.ts:383:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "E08 imported report failures preserve rows/audit/tokens, source metadata and active definition; correction retries",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-reference-report.test.ts:383:27\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-report-events.test.ts",
+      "failures": [
+        {
+          "name": "S02 XF290 exception at BR stops later events and rolls back caller/rule effects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:123:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF290 exception at BR() stops later events and rolls back caller/rule effects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:123:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF290 exception at BR(zed) stops later events and rolls back caller/rule effects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:123:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF290 exception at AR(zed) stops later events and rolls back caller/rule effects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:123:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF290 exception at BR(alpha) stops later events and rolls back caller/rule effects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:123:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF290 exception at AR(alpha) stops later events and rolls back caller/rule effects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:123:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF290 exception at AR() stops later events and rolls back caller/rule effects",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:123:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "S02 XF290 terminal exception after all input/child waits rolls back and delivers no PDF",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-events.test.ts:154:23\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-report-field-values.test.ts",
+      "failures": [
+        {
+          "name": "report numeric physical NULL fails explicitly, with no PDF or implicit DB change",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-field-values.test.ts:139:24\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "RV-S03-01: Decimal=7 physical NULL fails without an output/checkpoint",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-field-values.test.ts:162:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "RV-S03-01: Decimal=8 physical NULL fails without an output/checkpoint",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-field-values.test.ts:162:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "RV-S03-01: Decimal=9 physical NULL fails without an output/checkpoint",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-field-values.test.ts:162:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "RV-S03-02: an active reference reads every declared field, including script/phrase-unused numeric NULL, and rolls back on failure",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-field-values.test.ts:202:24\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-report-graphics.test.ts",
+      "failures": [
+        {
+          "name": "bad barcode fails without output or caller-row commit",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-graphics.test.ts:135:37\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "out of page fails without output or caller-row commit",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-graphics.test.ts:135:37\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "bad coordinates fails without output or caller-row commit",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-graphics.test.ts:135:37\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-report-pdf.test.ts",
+      "failures": [
+        {
+          "name": "failure at rule never commits caller effects or delivers an output",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-pdf.test.ts:151:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "failure at font never commits caller effects or delivers an output",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-pdf.test.ts:151:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "failure at format never commits caller effects or delivers an output",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-pdf.test.ts:151:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "failure at graphics never commits caller effects or delivers an output",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-pdf.test.ts:151:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-report-prompt.test.ts",
+      "failures": [
+        {
+          "name": "XF290 retained prompt target real XF290 XF110 BatchField caller preserves the edit stage across failure/cancel/99/10/00/reload",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"df0003b5-1514-49d2-91f7-4b…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:92:54\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 XF110 cell caller preserves the edit stage across failure/cancel/99/10/00/reload",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"bb92f43a-3888-451f-be24-62…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:92:54\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target RV-R28-05: explode separates report rendering from GET and successful parent completion",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"dbaab221-b917-4f1e-bcb7-4a…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:490:52\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target RV-R28-06: shared rollback discards pending99, retains no PDFs, then XF200 cancel returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"51dd029a-e15f-4784-8d30-8d…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target RV-R28-06: shared rollback discards pending99, retains no PDFs, then XF200 save returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"6e4df6cc-b107-47de-bf8a-48…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target RV-R28-06: shared rollback discards pending99, retains committed PDFs, then XF200 cancel returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"b03934fe-9eaf-439c-8327-7b…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target RV-R28-06: shared rollback discards pending99, retains committed PDFs, then XF200 save returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"a0eb618d-1a28-4086-9ab2-42…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target RV-R28-05: a normal99 report still attempts rendering, and a render exception returns to the same parent without bytes",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"ebfef2b8-4ad6-42ec-b25d-7f…' to contain '候補の呼出を終了しました'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:596:43\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 Web target from record: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"016619b4-39eb-4930-a4d8-15…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 Web target from list: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"de5442d7-67c5-47e1-bc0b-0d…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 Web target from batch: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"c1293b70-7329-428e-aee1-6a…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 Web target from headerFilter: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"8f4d672a-ae78-47bb-bed6-d1…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 Web target from header: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"d99fe8e9-7248-4bec-829f-32…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 Web target from detail: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"c27e046b-a6d8-41b7-99ba-80…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 Web target from input: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"f01c65e2-094c-414d-aecf-05…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 imported/Web-edited target from record: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"55ed5185-a48c-4d71-93a2-cb…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 imported/Web-edited target from list: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"85d35ade-5689-4d4a-876a-bf…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 imported/Web-edited target from batch: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"6d758b9d-1675-4984-a475-f5…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 imported/Web-edited target from headerFilter: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"dcce23d3-ed50-4e88-93a1-2d…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 imported/Web-edited target from header: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"eeef0229-b360-47ba-8778-b1…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 imported/Web-edited target from detail: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"a1e6d100-c9ae-4369-8e42-b2…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF290 retained prompt target real XF290 imported/Web-edited target from input: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"c5ac8e74-9c06-4a9e-b5e4-b3…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 XF110 BatchField caller preserves the edit stage across failure/cancel/99/10/00/reload",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"df8048f7-7626-4ca4-86d7-47…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:92:54\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 XF110 cell caller preserves the edit stage across failure/cancel/99/10/00/reload",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"f096bbbe-bf94-48d6-b61b-83…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:92:54\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target XF390 detail rule → InputDialog → nested list keeps header/detail objects and pre-render filename private through reload/error/cancel/99",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"803a3cd9-2a07-43ed-96eb-dd…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:395:49\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target RV-R28-05: explode separates report rendering from GET and successful parent completion",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"61122a8b-c399-4886-aaf9-ea…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:490:52\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target RV-R28-06: shared rollback discards pending99, retains no PDFs, then XF200 cancel returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"6327cbba-a8d6-4629-a52d-6c…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target RV-R28-06: shared rollback discards pending99, retains no PDFs, then XF200 save returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"64e97876-9a50-49f3-974d-bd…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target RV-R28-06: shared rollback discards pending99, retains committed PDFs, then XF200 cancel returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"a1a3e306-660d-478f-9e77-d5…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target RV-R28-06: shared rollback discards pending99, retains committed PDFs, then XF200 save returns to successful XF000",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"4f6197e4-fd0e-4e08-a222-17…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:554:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target RV-R28-05: a normal99 report still attempts rendering, and a render exception returns to the same parent without bytes",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"5a0ac7fc-f07c-4e60-b921-7f…' to contain '候補の呼出を終了しました'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:596:43\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 Web target from record: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"fbf4141d-837c-429c-9630-8c…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 Web target from list: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"063819f3-6db0-4033-aa12-20…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 Web target from batch: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"b2fe75f9-8d30-42b4-8108-f4…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 Web target from headerFilter: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"c9b5d05e-7af0-4d8c-96d8-15…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 Web target from header: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"0b24bc4b-68a7-48ee-b29d-ba…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 Web target from detail: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"81e30ad0-15fd-4cf7-bbae-4b…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 Web target from input: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"f9d73104-939d-4ea1-b9fa-65…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 imported/Web-edited target from record: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"3e80f362-6b0f-4201-8f30-f9…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 imported/Web-edited target from list: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"1a2f1c28-317e-481b-8dbc-67…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 imported/Web-edited target from batch: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"85eff927-57de-4eaa-9e9e-b9…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 imported/Web-edited target from headerFilter: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"24baaf94-bb83-49fb-a07c-d8…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 imported/Web-edited target from header: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"9a487616-09e1-4099-a7eb-78…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 imported/Web-edited target from detail: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"5bca0bc3-25ec-420d-9392-6c…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "XF390 retained prompt target real XF390 imported/Web-edited target from input: error, native cancel01, 99, 00, nested/reload and protected state",
+          "diagnostic": "AssertionError: expected '{\"stepId\":\"40d8b7e6-4456-4d3a-a4e2-00…' to contain 'recoverable report prompt'\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-report-prompt.test.ts:610:47\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/application-timer-retention.test.ts",
+      "failures": [
+        {
+          "name": "R02 C4.4/C5.7: timer report outputs remain downloadable at close and stop visibly at the 20-artifact cap",
+          "diagnostic": "AssertionError: expected 'waiting' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-timer-retention.test.ts:296:25\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "R02 C4.4/C5.7: report byte limit is enforced even below the output-count limit",
+          "diagnostic": "AssertionError: expected 'waiting' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-timer-retention.test.ts:325:25\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/project-assets-report.test.ts",
+      "failures": [
+        {
+          "name": "I07 XF390 web foreign font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 web unsafe font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 web legacy font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 web encoding safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 web font type safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 modern foreign font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 modern unsafe font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 modern legacy font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 modern encoding safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 modern font type safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 legacy foreign font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 legacy unsafe font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 legacy legacy font safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 legacy encoding safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        },
+        {
+          "name": "I07 XF390 legacy font type safely handles image acquisition and refuses non-image failure without foreign asset access",
+          "diagnostic": "AssertionError: expected 'completed' to be 'failed' // Object.is equality\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/project-assets-report.test.ts:234:30\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20"
+        }
+      ]
+    },
+    {
+      "file": "packages/storage/src/sqlite-helper.test.ts",
+      "failures": [
+        {
+          "name": "an externally killed helper during a read falls back to the one-shot process for that call",
+          "diagnostic": "Error: TableOperator SQL: SQLite実行時間の上限を超えました。\n    at runBoundedOperatorRead (C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/application-operator-isolate.ts:110:13)\n    at C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/worktrees/xtea-web/rtf-1111a/packages/storage/src/sqlite-helper.test.ts:177:12\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:302:11\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:26\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2326:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2323:10)\n    at file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2305:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///C:/Users/minnie/Documents/obsidian/jobsidilife/09_Captures/hirokaji/workspace/xtea-web/node_modules/@vitest/runner/dist/chunk-artifact.js:2272:10)"
+        }
+      ]
+    }
+  ]
+}

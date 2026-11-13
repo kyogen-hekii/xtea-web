@@ -235,9 +235,14 @@ for (const failure of [false, true])
     expect(state.status, state.error).toBe('waiting');
     if (state.pending!.dialog.kind !== 'aggregate') throw Error('aggregate expected');
     expect(state.pending!.dialog.input!.header.TITLE).toBe('unsaved');
-    expect(state.pending!.dialog.message).toBe(
-      failure ? f.child.id + ' / return: after commit' : '',
-    );
+    // XF000:349–357,579–627 returns99 AND presents its native exception popup;
+    // XF310:2368–2375 declines GET/addition, without synthesizing RETURN_MESSAGE.
+    // Preserve that separate diagnostic as an error alert on the retained owner.
+    if (failure) {
+      expect(state.pending!.dialog.message).toContain('after commit');
+      expect(state.logs.join('\n')).toContain('after commit');
+    } else expect(state.pending!.dialog.message).toBe('');
+    expect(state.pending!.dialog.messageSeverity).toBe(failure ? 'error' : undefined);
     state = await store.replyExecution(
       id,
       state.id,

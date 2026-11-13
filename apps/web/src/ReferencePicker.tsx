@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AppPage, AppRecord, ExecuteQuery } from '@xtea/model';
 import { Loading, Modal, Notice } from './components';
+import { ExecutionMessage } from './ExecutionMessage';
 import { errorMessage } from './api';
 import { RuntimeHelp } from './runtime-controls';
 
@@ -11,6 +12,8 @@ export function ReferencePicker({
   onClose,
   busy,
   error,
+  message,
+  messageSeverity,
 }: {
   title: string;
   loadPage: (query: ExecuteQuery) => Promise<AppPage>;
@@ -18,6 +21,8 @@ export function ReferencePicker({
   onClose: () => void;
   busy: boolean;
   error: string;
+  message?: string;
+  messageSeverity?: 'error';
 }) {
   const [data, setData] = useState<AppPage>();
   const [search, setSearch] = useState('');
@@ -41,6 +46,7 @@ export function ReferencePicker({
   return (
     <Modal title={title} onClose={onClose} busy={busy}>
       <RuntimeHelp />
+      <ExecutionMessage dialog={{ message: message ?? '', messageSeverity }} />
       <input
         aria-label="参照先を検索"
         placeholder="検索…"

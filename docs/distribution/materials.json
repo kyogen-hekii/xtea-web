@@ -5658,6 +5658,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ExecutionMessage.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Shared React error-level diagnostic presentation for native caught exceptions; no Java body copied. Original Driver popup semantics retained through Notice."
+    },
     "apps/web/src/ExecutionOption.tsx": {
       "classification": "ported",
       "originals": [

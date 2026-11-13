@@ -70,6 +70,7 @@ test('RV-S03-02: a declared active-reference numeric NULL fails without a PDF or
   page,
 }) => {
   const f = reportFieldValuesFixture('DeclaredNullBrowser');
+  f.root.scripts[0]!.text += "instance.returnMap.put('AFTER_REPORT',true);";
   f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
     "insert.setValueOf('UNUSED_REF',8);",
     '',
@@ -98,9 +99,14 @@ test('RV-S03-02: a declared active-reference numeric NULL fails without a PDF or
   );
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const state = await (await response).json();
-  expect(state.status).toBe('failed');
+  // XF290:148–161,315–354 rolls back pending caller/reference rows and
+  // returns99; XF000:471–497 resumes normally with that current Map.
+  expect(state.status).toBe('completed');
+  expect(state.result.RETURN_CODE).toBe('99');
+  expect(state.result.AFTER_REPORT).toBe(true);
+  expect(state.logs.join('\n')).toContain('UNUSED_REF');
   expect(state.commits).toBe(0);
-  expect(state.outputs).toBeUndefined();
+  expect(state.outputs ?? []).toEqual([]);
   await expect(page.getByRole('alert')).toContainText('UNUSED_REF');
   await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
   const rows = await readRecords(page, base + '/execute/DeclaredNullBrowser_List/records', {

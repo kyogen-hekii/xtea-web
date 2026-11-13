@@ -196,7 +196,7 @@ for (const route of ['Web', 'imported'] as const) {
       expect(after).toEqual(original.afterCallerRollback);
     }
   });
-  test.fails(`O09-1111A-01a ${route} VARCHAR failure returns the captured native count and field error`, () => {
+  test(`O09-1111A-01a ${route} VARCHAR failure returns the captured native count and field error`, () => {
     const { original, actual } = evaluatorOutcome(route, 'failure');
     expect(actual).toEqual({
       count: original.count,
@@ -205,7 +205,7 @@ for (const route of ['Web', 'imported'] as const) {
       fieldError: original.fieldError,
     });
   });
-  test.fails(`O09-1111A-01b ${route} stale counter returns the captured native count without throwing`, () => {
+  test(`O09-1111A-01b ${route} stale counter returns the captured native count without throwing`, () => {
     const { original, actual } = evaluatorOutcome(route, 'conflict');
     expect(actual).toEqual({
       count: original.count,
@@ -232,7 +232,7 @@ for (const route of ['Web', 'imported'] as const) {
   for (const original of reference.binary.xf000Transactions.filter((item) =>
     ['cancel', 'exception', 'commit-then-exception'].includes(item.case),
   ))
-    test.fails(`O09-1111A-02 ${route} XF000 ${original.case} returns the native map and resumes its caller`, async () => {
+    test(`O09-1111A-02 ${route} XF000 ${original.case} returns the native map and resumes its caller`, async () => {
       const { done, rows } = await transactionCase(route, original);
       expect(done.status, done.error).toBe('completed');
       expect(done.result?.RETURN_CODE).toBe(original.returnMap.RETURN_CODE);
