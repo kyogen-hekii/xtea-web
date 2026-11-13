@@ -6,7 +6,7 @@ import {
   groupedReportPromptFixture,
   detailReportPromptFixture,
 } from '../fixtures/report-prompt';
-import { inspectPdf } from '../fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../fixtures/pdf-inspection';
 import {
   inputPromptFixture,
   numericPromptFixture,
@@ -402,7 +402,7 @@ for (const type of ['XF290', 'XF390'] as const) {
         const bytes = readFileSync((await (await downloadEvent).path())!);
         const pdf = await inspectPdf(bytes);
         expect(pdf.text).toContain('Actual report bytes');
-        if (type === 'XF390') expect(pdf.text).toContain('Independent report detail');
+        if (type === 'XF390') expect(spacedPdfText(pdf)).toContain('Independent report detail');
         const foreign = await browser.newContext();
         try {
           expect((await foreign.request.get(new URL(href, page.url()).href)).status()).toBe(404);
@@ -485,7 +485,7 @@ test('RV-R28-07: XF390 detail cancel01/99 finish private PDFs, nested selection/
   await links.first().click(); // the cancelled detail report itself completed PDF generation
   const pdf = await inspectPdf(readFileSync((await (await download).path())!));
   expect(pdf.text).toContain('Actual report bytes');
-  expect(pdf.text).toContain('Independent report detail');
+  expect(spacedPdfText(pdf)).toContain('Independent report detail');
 });
 
 for (const caller of ['filter', 'header', 'detail'] as const) {

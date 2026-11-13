@@ -6,7 +6,19 @@ import { randomUUID } from 'node:crypto';
 import { excelOutputFixture } from '../../../tests/fixtures/excel-output';
 import { readXlsx, readXlsxEntries, readXlsxStrings } from '../../../tests/fixtures/read-xlsx';
 import { nativeExcelOutputFixture } from '../../../tests/fixtures/native-excel-output';
-import { excelOutputSchema, type AggregateWrite, type ProjectAsset } from '@xtea/model';
+import {
+  excelOutputSchema,
+  newField,
+  type AggregateWrite,
+  type ApplicationDefinition,
+  type ProjectAsset,
+} from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { inspectO09Xlsx } from '../../../tests/fixtures/o09-output-inspection';
 import { ProjectStore } from './index';
 import { excelWorkbook } from './excel-workbook';
 import { applicationExcelOutput } from './application-excel-output';
@@ -18,13 +30,16 @@ afterEach(async () => {
     rmSync(entry.path, { recursive: true, force: true });
   }
 });
+type OutputFixture = Omit<ReturnType<typeof excelOutputFixture>, 'definition'> & {
+  definition: ApplicationDefinition;
+};
 async function setup(
   type: string,
   prefix = 'Catalog',
-  configure?: (model: ReturnType<typeof excelOutputFixture>) => void,
+  configure?: (model: OutputFixture) => void,
   assets: ProjectAsset[] = [],
 ) {
-  const m = excelOutputFixture(prefix, type),
+  const m: OutputFixture = excelOutputFixture(prefix, type),
     path = mkdtempSync(join(tmpdir(), 'xtea-excel-'));
   configure?.(m);
   const store = new ProjectStore(path);
@@ -490,6 +505,77 @@ test('XF110 selected marks and edit-stage unsaved cells export without UPDATE or
   expect(m.state().commits).toBe(0);
   await m.reply({ cancel: true });
 });
+
+test.each([false, true])(
+  'RV-FIX-1113a-1111A-02 XF110 NULL DATE columns are strings but BatchFields retain blank pending D18 imported=%s',
+  async (imported) => {
+    const m = await setup('XF110', 'DateWriterContext', (model) => {
+      model.detail.fields.push({ ...newField('BATCH_DAY', 'Batch date'), type: 'DATE', size: 10 });
+      model.target.attributes.BatchTable = model.detail.id;
+      model.target.batchFields = [
+        {
+          source: model.detail.id + '.BATCH_DAY',
+          caption: 'Batch date',
+          options: '',
+          visible: true,
+        },
+      ];
+      if (imported) {
+        const { bundle, sources } = importLegacyFiles({
+          name: 'Date writer context',
+          files: [
+            {
+              name: 'date-writers.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(model.document)).toString('base64'),
+            },
+          ],
+        });
+        model.definition = applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+        );
+        model.document = model.definition.documents[0]!;
+      }
+    });
+    const main = m.state().pending!.dialog;
+    if (main.kind !== 'batch' || !main.page) throw Error('batch main expected');
+    expect(inspectO09Xlsx(m.output().bytes).cells.F2).toMatchObject({
+      type: 'string',
+      value: '',
+      format: '@',
+    });
+    await m.reply({
+      action: 'batchSelect',
+      selectionDelta: {
+        select: true,
+        rows: main.page.records.map((row) => ({ key: row.key, revision: row.revision })),
+      },
+    });
+    await m.reply({ action: 'batchButton', source: '1' });
+    const edit = m.state().pending!.dialog;
+    if (edit.kind !== 'batch' || edit.stage !== 'edit' || !edit.batch)
+      throw Error('batch edit expected');
+    const before = structuredClone(m.state());
+    const draft = { batchValues: { [m.detail.id + '.BATCH_DAY']: null } };
+    const output = m.output(draft),
+      sheet = inspectO09Xlsx(output.bytes);
+    // These are two different native writer paths in the SAME retained workbook.
+    // Column external NULL is string-empty; field internal NULL stays at the
+    // existing Web blank, not the original's clock-date bug (D18 unresolved).
+    expect(sheet.cells.C1).toMatchObject({ type: 'blank', value: '', format: '@' });
+    expect(sheet.cells.E4).toMatchObject({ type: 'string', value: '', format: '@' });
+    expect(sheet.cells.E5?.value).toBe('2026-10-01');
+    expect(m.output(draft).bytes).toEqual(output.bytes);
+    expect(m.state()).toEqual(before);
+    expect(m.state().commits).toBe(0);
+    await m.reply({ cancel: true });
+    expect(
+      m.store.applicationRecord(m.id, m.form.id, { ID: '002' }, 'owner').values[
+        m.header.id + '.DAY'
+      ],
+    ).toBeNull();
+  },
+);
 
 test.each([false, true])(
   'native imported OUTPUT preserves current order and per-column widths (repeated DataSource: %s)',

@@ -29,6 +29,17 @@ On missing optional references, native raw RowNumber column maps contain **empty
 
 Ordinary controls exclude only raw missing-reference encoding from their match scope and separately assert all nonmissing aliases. Twelve explicit expected-native `test.fails` statuses cover main miss/multi across both owners/routes and detail miss/multi across XF110 routes. Main/detail alarms are separate so a main failure cannot hide an unexecuted detail assertion. Matrix: **16 scopes =10 ordinary matching scopes +6 explicit encoding-difference scopes**, each covering both original versions and both Web routes. Inverted passing statuses remain differences, never parity passes.
 
+## FIX-1113a disposition (2026-11-13)
+
+**08 is representation-only, outside comparison**, matching the coordinator's
+1111A-14 disposition. No product values are changed or coerced. The six raw
+main/detail encoding scopes are removed from behavioral comparison and recorded
+under matrix `nonComparisons`; four two-route non-comparison checks retain full
+script-visible main/detail trace, primary/virtual values and DB invariance. Ten
+ordinary owner/case comparisons still assert nonmissing aliases and public
+behavior. This is not a NULL waiver or a newly claimed raw representation match.
+Original JSON/results/provenance remain untouched. See [FIX-1113a](../tasks/FIX-1113a.md).
+
 ## Setup triage / continuation
 
 Compilation caught the existing void reflection helper and an unqualified CompiledScript type; switched to real typed row/column getters and qualified the script-map type. Missing native main/sublist referElementList initialization initially prevented alias resolution; initialized actual DOM reference metadata before constructors, without overriding resolution. Added original NEXT metadata to admit the equivalent Web action. The first Web query call used the wrong ProjectStore signature; corrected it before any finding classification. These fixture errors are not compatibility findings. Earlier unpublished attempts remain scratch-only; this published capture and snapshot are unmodified.

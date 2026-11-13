@@ -57,9 +57,16 @@ test.each(cases)('%s vector decodes independently', async (type, value, format) 
   expect(barcodeSvg(data)).toContain('viewBox="0 0 ');
   expect(encodeBarcode(value, type)).toEqual(data);
 });
-test('PDF417 Japanese UTF-8 ECI, caret not interpreted as instructions, capacity', async () => {
-  for (const text of ['日本語の帳票 令和 元年 ▲', 'literal ^ECI000026 ^065', 'é€😀'])
-    expect(await decode(encodeBarcode(text, 'PDF417'), 'PDF417')).toBe(text);
+test('O09-1113A-05 PDF417 uses iText CP437 bytes, drops unmappable text, and never parses caret instructions', async () => {
+  for (const [text, expected] of [
+    ['日本語 café', ' caf\u0082'],
+    ['literal ^ECI000026 ^065', 'literal ^ECI000026 ^065'],
+    ['é€😀', '\u0082'],
+    ['A中B😀C', 'ABC'],
+    ['Çüé', '\u0080\u0081\u0082'],
+  ])
+    expect(await decode(encodeBarcode(text!, 'PDF417'), 'PDF417')).toBe(expected);
+  expect(encodeBarcode('日本語', 'PDF417').rectangles.length).toBeGreaterThan(0);
   expect(() => encodeBarcode('x'.repeat(4097), 'PDF417')).toThrow('4096');
   expect(() => encodeBarcode('x'.repeat(4000), 'PDF417')).toThrow(BarcodeError);
   expect(() => encodeBarcode('\ud800', 'PDF417')).toThrow('Unicode');

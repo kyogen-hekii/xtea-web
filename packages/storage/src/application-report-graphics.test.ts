@@ -113,7 +113,8 @@ test('default ProjectStore composes I08 formatting, active-connection labels, pr
   ];
   expect(Number(placements[0]![1])).toBeCloseTo(Number(anchor[1]) + 38.016 + 4);
   expect(Number(placements[0]![2])).toBe(Number(anchor[2]) - 3);
-  expect(Number(placements[1]![1])).toBeCloseTo(Number(placements[0]![1]) + 40 - 2);
+  // The first image's +4 X offset does not advance the following chunk.
+  expect(Number(placements[1]![1])).toBeCloseTo(Number(anchor[1]) + 38.016 + 40 - 2);
   expect(Number(placements[1]![2])).toBe(Number(anchor[2]) + 5);
   const rgbImage = images.find(
     ([, obj]) =>

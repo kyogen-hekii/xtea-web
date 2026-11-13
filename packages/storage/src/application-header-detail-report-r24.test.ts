@@ -12,7 +12,7 @@ import {
 import { ProjectStore } from './index';
 import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail-report';
 import { legacyHeaderDetailXml } from '../../../tests/fixtures/header-detail-report-legacy';
-import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
 
 function setup(
@@ -224,7 +224,7 @@ test('R24 exact header/detail phases, initialized missing references, independen
     'Row 3 / Blank key found',
     'SECOND COPY',
   ])
-    expect(pdf.text).toContain(text);
+    expect(spacedPdfText(pdf)).toContain(text);
   expect(pdf.text).toContain('HEADER changed');
   expect(pdf.operators.join('\n')).toContain('1 0 0 rg');
   expect(pdf.text.indexOf('Row 3')).toBeLessThan(pdf.text.indexOf('Row 2'));

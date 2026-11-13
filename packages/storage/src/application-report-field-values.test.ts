@@ -13,7 +13,7 @@ import {
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { reportFieldValuesFixture } from '../../../tests/fixtures/report-field-values';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
-import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -68,7 +68,7 @@ for (const missing of [false, true])
     expect(output.text.includes('Reference party')).toBe(!missing);
     expect(output.text).toContain('ZIP=123-4000 DIAL=03-123');
     // Report default editing is one decimal place, independently of component scale.
-    expect(output.text).toContain('H7=1.2 H8=1.2 H9=1.2');
+    expect(spacedPdfText(output)).toContain('H7=1.2 H8=1.2 H9=1.2');
     for (const scale of [7, 8, 9])
       expect(f.formatted[f.table.id + '.P' + scale]).toBe((1.25).toFixed(scale));
     const row = f.store.applicationList(f.id, f.root.id.replace('_Run', '_List'), {}, 'owner')
@@ -85,7 +85,7 @@ for (const missing of [false, true])
       const stored = db
         .prepare('SELECT UNUSED FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
         .get();
-      expect(stored?.UNUSED).toBeNull(); // Do not mask a failing read by coercing stored NULL to 0.
+      expect(stored?.UNUSED).toBeNull(); // Component zero must never rewrite SQL NULL.
     } finally {
       db.close();
     }
@@ -122,54 +122,67 @@ test('report cancellation rolls back before close; retry has fresh objects and n
   expect(retry.status, retry.error).toBe('completed');
 });
 
-test('report numeric physical NULL fails explicitly, with no PDF or implicit DB change', async () => {
+test('O09-1113A-01 report numeric physical NULL exposes component zero and delivers PDF without rewriting DB NULL', async () => {
   const f = setup('NullValues');
   f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
     "row.setValueOf('COUNT','9007199254740993');",
     '',
   );
+  const values = f.report.scripts.find((s) => s.id === 'values')!;
+  values.text = values.text.replace('h.n.value!==9007199254740992', 'h.n.value!==0');
   f.store.saveApplication(f.id, 1, f.definition);
   f.store.applyApplication(f.id, 2, f.document.id);
-  const state = await f.store.startExecution(
+  let state = await f.store.startExecution(
     f.id,
     f.root.id,
     { ...f.input, definitionRevision: 2 },
     'owner',
   );
-  // XF290:148–161 catches read failures and returns99 to XF000:471–497.
-  expect(state.status).toBe('completed');
-  expect(state.result?.RETURN_CODE).toBe('99');
-  expect(state.logs.join('\n')).toContain('NULL');
-  expect(state.outputs ?? []).toEqual([]);
-  expect(state.commits).toBe(0);
-  expect(f.store.applicationList(f.id, 'NullValues_List', {}, 'owner').total).toBe(0);
+  while (state.status === 'waiting') state = await f.reply(state);
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('00');
+  expect(state.outputs).toHaveLength(1);
+  expect(state.commits).toBe(1);
+  const rows = f.store.applicationList(f.id, 'NullValues_List', {}, 'owner').records;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.values[f.table.id + '.COUNT']).toBeNull();
 });
 
 test.each([7, 8, 9])(
-  'RV-S03-01: Decimal=%i physical NULL fails without an output/checkpoint',
+  'RV-S03-01 / O09-1113A-01: Decimal=%i physical NULL exposes zero and preserves SQL NULL',
   async (scale) => {
     const f = setup('HighScaleNull' + scale);
     f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
       `row.setValueOf('P${scale}','${(1.25).toFixed(scale)}');`,
       '',
     );
+    const values = f.report.scripts.find((s) => s.id === 'values')!;
+    const source = f.table.id + '_P' + scale;
+    values.text = values.text.replace(
+      `${source}.value!==1.25 || ${source}.oldValue!==1.25`,
+      `${source}.value!==0 || ${source}.oldValue!==0`,
+    );
     f.store.saveApplication(f.id, 1, f.definition);
     f.store.applyApplication(f.id, 2, f.document.id);
-    const state = await f.store.startExecution(
+    let state = await f.store.startExecution(
       f.id,
       f.root.id,
       { ...f.input, definitionRevision: 2 },
       'owner',
     );
-    expect(state.status).toBe('completed');
-    expect(state.result?.RETURN_CODE).toBe('99');
-    expect(state.logs.join('\n')).toContain('NULL');
-    expect(state.logs.join('\n')).toContain('P' + scale);
-    expect(state.outputs ?? []).toEqual([]);
-    expect(state.commits).toBe(0);
-    expect(
-      f.store.applicationList(f.id, 'HighScaleNull' + scale + '_List', {}, 'owner').total,
-    ).toBe(0);
+    while (state.status === 'waiting') state = await f.reply(state);
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('00');
+    expect(state.outputs).toHaveLength(1);
+    expect(state.commits).toBe(1);
+    const rows = f.store.applicationList(
+      f.id,
+      'HighScaleNull' + scale + '_List',
+      {},
+      'owner',
+    ).records;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.values[f.table.id + '.P' + scale]).toBeNull();
   },
 );
 
@@ -188,7 +201,7 @@ test('RV-S03-02: active declared Fields are preserved without activating an unre
   expect(table.fields.some((field) => field.id === 'UNUSED')).toBe(false);
 });
 
-test('RV-S03-02: an active reference reads every declared field, including script/phrase-unused numeric NULL, and rolls back on failure', async () => {
+test('RV-S03-02 / O09-1113A-01: active references read unused numeric NULL through the native component and complete', async () => {
   const f = reportFixture('DeclaredReferenceNull');
   f.lookup.fields.push({ ...newField('UNUSED_REF', 'Declared unused number'), type: 'INTEGER' });
   f.table.references[0]!.displayFields.push('UNUSED_REF');
@@ -203,12 +216,10 @@ test('RV-S03-02: an active reference reads every declared field, including scrip
     'owner',
   );
   expect(state.status).toBe('completed');
-  expect(state.result?.RETURN_CODE).toBe('99');
-  expect(state.logs.join('\n')).toContain('NULL');
-  expect(state.logs.join('\n')).toContain('UNUSED_REF');
-  expect(state.outputs ?? []).toEqual([]);
-  expect(state.commits).toBe(0);
-  expect(store.applicationList(id, 'DeclaredReferenceNull_List', {}, 'owner').total).toBe(0);
+  expect(state.result?.RETURN_CODE).toBe('00');
+  expect(state.outputs).toHaveLength(1);
+  expect(state.commits).toBe(1);
+  expect(store.applicationList(id, 'DeclaredReferenceNull_List', {}, 'owner').total).toBe(1);
 });
 
 test('imported XF290 uses the same typed/current-old/lifetime contract as Web definitions', async () => {
@@ -279,7 +290,7 @@ test('XF290 result-set conversion distinguishes setters, virtuals, NULL, empty a
     expect(reportReadValue(field, '123.9')).toBe('123');
     expect(reportReadValue(field, '')).toBe('');
     expect(reportReadValue(field, '9007199254740993')).toBe('9007199254740993');
-    expect(() => reportReadValue(field, null)).toThrow('NULL');
+    expect(reportReadValue(field, null)).toBe('');
     expect(() => reportReadValue(field, 'bad')).toThrow('整数形式');
     expect(() => reportReadValue(field, '9223372036854775808')).toThrow('整数範囲');
   }
@@ -287,7 +298,7 @@ test('XF290 result-set conversion distinguishes setters, virtuals, NULL, empty a
     const field = { ...newField('VALUE', type), type };
     expect(reportReadValue(field, '999999999999999999.99')).toBe('999999999999999999.99');
     expect(reportReadValue(field, '')).toBe('');
-    expect(() => reportReadValue(field, null)).toThrow('NULL');
+    expect(reportReadValue(field, null)).toBe('');
     expect(() => reportReadValue(field, '1,234')).toThrow('小数形式');
   }
   for (const type of ['CHAR', 'VARCHAR', 'TEXT', 'TIME', 'TIMESTAMP']) {

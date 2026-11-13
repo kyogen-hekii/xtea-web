@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail-report';
-import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
 
 function setup(change: (f: ReturnType<typeof headerDetailReportFixture>) => void) {
@@ -78,8 +78,8 @@ for (const access of ['getter', 'direct'] as const)
     const pdf = await inspectPdf(
       f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner').bytes,
     );
-    expect(pdf.text).toContain('Row 1: Detail label / P');
-    expect(pdf.text).toContain('Row 2: Detail label / P');
+    expect(spacedPdfText(pdf)).toContain('Row 1: Detail label / P');
+    expect(spacedPdfText(pdf)).toContain('Row 2: Detail label / P');
     expect(pdf.text).toContain('Reference party');
     const operators = pdf.operators.join('\n');
     expect(operators).toContain('1 0 0 rg'); // first row's local LABEL snapshot

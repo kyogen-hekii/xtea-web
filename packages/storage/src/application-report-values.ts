@@ -6,7 +6,8 @@ const asciiTrim = (value: string) =>
 
 /** XF290_Field.setValueOfResultSet:1174–1216. This is a read boundary, not
  * XFUtility's formatted setter. Keep exact DB decimals separate from getters.
- * Native numeric SQL NULL fails at operator.getValueOf(...).toString(). */
+ * XFTableOperator:1088–1092 projects SQL NULL to empty text before this call;
+ * the numeric component's existing getter/formatter supplies zero. */
 export function reportReadValue(field: ModelField, value: string | null): string | null {
   if (field.virtual) return value;
   // XF290/XF390 header intentionally omits BYTEA from SELECT.
@@ -15,8 +16,7 @@ export function reportReadValue(field: ModelField, value: string | null): string
   // text component. Its public setter also has no assignment branch for them.
   if (['CLOB', 'BINARY', 'VARBINARY', 'BLOB'].includes(field.type)) return '';
   if (['INTEGER', 'SMALLINT', 'BIGINT'].includes(field.type)) {
-    if (value === null) throw new Error('PDFの数値読取値がNULLです: ' + field.id);
-    if (value === '') return '';
+    if (value === null || value === '') return '';
     const integer = value.split('.')[0]!;
     if (!/^[-+]?\d+$/.test(integer))
       throw new Error('PDFの整数形式を確認してください: ' + field.id);
@@ -26,7 +26,7 @@ export function reportReadValue(field: ModelField, value: string | null): string
     return exact.toString();
   }
   if (['DECIMAL', 'NUMERIC', 'REAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION'].includes(field.type)) {
-    if (value === null) throw new Error('PDFの数値読取値がNULLです: ' + field.id);
+    if (value === null) return '';
     if (value !== '' && !/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(asciiTrim(value)))
       throw new Error('PDFの小数形式を確認してください: ' + field.id);
     return value;

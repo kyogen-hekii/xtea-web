@@ -172,25 +172,36 @@ test('XF390 detail TIMESTAMP physical read trims but never uses the header slash
   expect(state.status, state.error).toBe('completed');
 });
 
-test('XF390 header numeric physical NULL remains a failing read, with caller rollback and no output', async () => {
+test('O09-1113A-01 XF390 header numeric physical NULL uses the shared zero component and preserves stored NULL', async () => {
   const f = setup();
   f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace("row.setValueOf('COUNT',12);", '');
+  const header = f.table.scripts.find((s) => s.id === 'header')!;
+  header.text = header.text.replace(
+    'header.value!==12 || header.oldValue!==12',
+    'header.value!==0 || header.oldValue!==0',
+  );
   f.store.saveApplication(f.id, 1, f.definition);
   f.store.applyApplication(f.id, 2, f.document.id);
-  const state = await f.store.startExecution(
+  const state = await f.finish(
+    await f.store.startExecution(
+      f.id,
+      f.root.id,
+      { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+      'owner',
+    ),
+  );
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('00');
+  expect(state.outputs).toHaveLength(1);
+  expect(state.commits).toBe(1);
+  const rows = f.store.applicationList(
     f.id,
-    f.root.id,
-    { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+    f.root.id.replace('_Run', '_List'),
+    {},
     'owner',
-  );
-  expect(state.status).toBe('completed');
-  expect(state.result?.RETURN_CODE).toBe('99');
-  expect(state.logs.join('\n')).toContain('NULL');
-  expect(state.outputs ?? []).toEqual([]);
-  expect(state.commits).toBe(0);
-  expect(f.store.applicationList(f.id, f.root.id.replace('_Run', '_List'), {}, 'owner').total).toBe(
-    0,
-  );
+  ).records;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.values[f.table.id + '.COUNT']).toBeNull();
 });
 
 test('XF390 invalid reference numeric physical data fails after retained waits without coercing or repairing stored data; retry rereads a fresh scope', async () => {
@@ -244,7 +255,7 @@ test('XF390 physical scalar conversion: NULL/empty stays raw, exact numerics val
     } else
       expect(reportDetailReadValue(field, '999999999999999999.99')).toBe('999999999999999999.99');
     expect(reportDetailReadValue({ ...field, virtual: true }, null)).toBeNull();
-    expect(() => reportReadValue(field, null)).toThrow('NULL'); // header/XF290 unchanged
+    expect(reportReadValue(field, null)).toBe(''); // native header numeric component, unlike detail sentinel
   }
   for (const type of literals.filter((type) => type !== 'CLOB')) {
     const field = { ...newField('V', type), type };

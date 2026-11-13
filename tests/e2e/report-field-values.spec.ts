@@ -1,7 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { readFileSync } from 'node:fs';
 import { reportFieldValuesFixture } from '../fixtures/report-field-values';
-import { inspectPdf } from '../fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../fixtures/pdf-inspection';
 import { reportComponentBoundariesFixture } from '../fixtures/report-component-boundaries';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
@@ -66,7 +66,7 @@ test('RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survi
   expect(targets.records[0].values[f.lookup.id + '.CODE']).toBe('765-4000');
 });
 
-test('RV-S03-02: a declared active-reference numeric NULL fails without a PDF or caller writes', async ({
+test('RV-S03-02 / O09-1113A-01: declared active-reference numeric NULL completes with PDF and unchanged SQL NULL', async ({
   page,
 }) => {
   const f = reportFieldValuesFixture('DeclaredNullBrowser');
@@ -98,21 +98,38 @@ test('RV-S03-02: a declared active-reference numeric NULL fails without a PDF or
     res.url().endsWith('/execute/' + f.root.id + '/start'),
   );
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
-  const state = await (await response).json();
-  // XF290:148–161,315–354 rolls back pending caller/reference rows and
-  // returns99; XF000:471–497 resumes normally with that current Map.
+  expect((await (await response).json()).status).toBe('waiting');
+  for (const [dialog, choice] of [
+    ['Report value wait', 'Continue report'],
+    ['Report child wait', 'Return to report'],
+  ]) {
+    const modal = page.getByRole('dialog', { name: dialog, exact: true });
+    await expect(modal).toBeVisible();
+    await modal.getByRole('button', { name: choice, exact: true }).click();
+    await settled(page);
+  }
+  const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(link).toBeVisible();
+  const href = (await link.getAttribute('href'))!;
+  const state = await (await page.request.get(href.split('/outputs/')[0]!)).json();
   expect(state.status).toBe('completed');
-  expect(state.result.RETURN_CODE).toBe('99');
+  expect(state.result.RETURN_CODE).toBe('00');
   expect(state.result.AFTER_REPORT).toBe(true);
-  expect(state.logs.join('\n')).toContain('UNUSED_REF');
-  expect(state.commits).toBe(0);
-  expect(state.outputs ?? []).toEqual([]);
-  await expect(page.getByRole('alert')).toContainText('UNUSED_REF');
-  await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
+  expect(state.commits).toBe(1);
+  expect(state.outputs).toHaveLength(1);
+  const download = page.waitForEvent('download');
+  await link.click();
+  const pdf = await inspectPdf(readFileSync((await (await download).path())!));
+  expect(pdf.text).toContain('Values survived wait and child');
   const rows = await readRecords(page, base + '/execute/DeclaredNullBrowser_List/records', {
     settle: true,
   });
-  expect(rows.records).toEqual([]);
+  expect(rows.records).toHaveLength(1);
+  const lookupEdit = f.document.functions.find(
+    (fn) => fn.table === f.lookup.id && fn.type === 'XF200',
+  )!;
+  const targets = await readRecords(page, base + '/execute/' + lookupEdit.id + '/records');
+  expect(targets.records[0].values[f.lookup.id + '.UNUSED_REF']).toBeNull();
 });
 
 for (const missing of [false, true])
@@ -169,7 +186,7 @@ for (const missing of [false, true])
     expect(pdf.text).toContain('Values survived wait and child / 1,234 /');
     expect(pdf.text.includes('Reference party')).toBe(!missing);
     expect(pdf.text).toContain('ZIP=123-4000 DIAL=03-123');
-    expect(pdf.text).toContain('H7=1.2 H8=1.2 H9=1.2');
+    expect(spacedPdfText(pdf)).toContain('H7=1.2 H8=1.2 H9=1.2');
     const rows = await readRecords(page, base + '/execute/' + prefix + '_List/records', {
       settle: true,
     });

@@ -34,6 +34,13 @@ On merged acceptance232fdbb6/output741ccbf7:08 PDF page membership and09 E2 nume
 
 [W12 core/fields/dynamic APIs](driver-api-core-1113a-reference.md) and [scalar/calendar/date APIs](driver-session-scalars-1113a-reference.md) add42+180 raw pointers, including explicit context/non-comparison observations.165 new assertion scopes (including52 historical links) are83 ordinary matches/82 inverted differences; passing inverted statuses never mean native parity. Actual full API prefix, retained complex-object strict identity, candidate release delta, clear predicate meaning and six scalar signatures are measured. Distribution public formatDate exists while pin lacks it; actual distribution calls and shared formatter outcomes are kept distinct. New findings11–21 require coordinator disposition. Native lookup text backing is a declared corrupt-reader adapter, not native DDL/write admission. Physical numeric-column96 and numeric classification197 residuals stay open in the task; W12 is not silently marked complete.
 
+**FIX-1113a disposition:** 1113A-01/03/04/05/06 are ordinary comparisons after
+shared NULL/PDF layout/image/CP437/XF110 XLSX fixes; 02/07 stay pending D18 with
+expected-failure alarms unchanged. 08 is outside behavioral comparison (no
+product change or normalization): its six raw encoding scopes move to
+`nonComparisons`, retaining ten ordinary script/event/data scopes and diagnostic
+raw observations. Captures/provenance are unchanged. See [task/evidence](../tasks/FIX-1113a.md).
+
 ## Run
 
 ```powershell

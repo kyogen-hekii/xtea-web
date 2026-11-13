@@ -6,14 +6,112 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { newField, reportDefinition, type ProjectAsset } from '@xtea/model';
 import { renderReportPdf, type ReportCellInput } from './application-report-pdf';
-import { terminalHostError } from './errors';
+import { isTerminalHostError, terminalHostError } from './errors';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
-import { reportRule } from '../../../tests/fixtures/report-pdf';
+import { reportFixture, reportRule } from '../../../tests/fixtures/report-pdf';
 import { reportTransactionFixture } from '../../../tests/fixtures/report-transactions';
 
 const longText = 'x'.repeat(200001);
+
+for (const phase of ['header', 'paragraph', 'cell'] as const)
+  test(`FIX/RTF merge ${phase}: absolute drawing batches drain and preserve trusted terminal identity`, async () => {
+    const f = reportFixture('ComposedDrawing');
+    const base = reportDefinition(f.document, f.report);
+    const chain = {
+      ...base.phrases[0]!,
+      block: phase === 'header' ? 'HEADER' : 'PARAGRAPH',
+      tokens: ['ordinary', 'terminal', 'after'].map((label) => ({
+        kind: 'Image' as const,
+        args: [label],
+        raw: '',
+      })),
+    };
+    const safe = { ...chain, tokens: [{ kind: 'Text' as const, args: ['safe'], raw: '' }] };
+    const refusal = terminalHostError(new Error('trusted absolute drawing refusal'));
+    const events: string[] = [];
+    await expect(
+      renderReportPdf({
+        document: f.document,
+        fn: f.report,
+        definition: { ...base, phrases: phase === 'cell' ? [] : [chain] },
+        assets: [],
+        text: (token) => ({ text: token.args[0]! }),
+        tables:
+          phase === 'cell'
+            ? [
+                {
+                  widths: [100],
+                  headings: [{ phrase: safe, text: (token) => ({ text: token.args[0]! }) }],
+                  rows: [[{ phrase: chain, text: (token) => ({ text: token.args[0]! }) }]],
+                },
+              ]
+            : [],
+        graphics: async ({ token }) => ({
+          positioning: 'absolute',
+          width: 1000,
+          height: 1000,
+          draw() {
+            const label = token.args[0]!;
+            events.push(label);
+            if (label === 'ordinary') throw new Error('ordinary absolute drawing failure');
+            if (label === 'terminal') throw refusal;
+          },
+        }),
+      }),
+    ).rejects.toBe(refusal);
+    expect(events).toEqual(['ordinary', 'terminal', 'after']);
+  });
+
+for (const kind of ['XF290', 'XF390'] as const)
+  test(`FIX/RTF merge ${kind}: independent whitespace and ordinary glyph failure do not hide a later actual text cap`, async () => {
+    const f = reportFixture('ComposedToken');
+    f.report.type = kind;
+    f.report.phrases = [
+      {
+        id: 'mixed',
+        attributes: {
+          Block: 'PARAGRAPH',
+          FontID: 'BODY',
+          FontSize: '12',
+          Value: '&Text( )&Text(ABCDEF)&Text(漢)&Text(' + longText + ')&Image(after)',
+        },
+      },
+    ];
+    const events: string[] = [];
+    let failure: unknown;
+    try {
+      await renderReportPdf({
+        document: f.document,
+        fn: f.report,
+        definition: reportDefinition(f.document, f.report),
+        assets: [],
+        text: (token) => {
+          if (token.args[0] === '漢') events.push('glyph');
+          if (token.args[0] === longText) events.push('cap');
+          return { text: token.args[0]! };
+        },
+        graphics: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          events.push('after');
+          return {
+            positioning: 'absolute',
+            width: 0,
+            height: 0,
+            draw() {
+              events.push('unexpected draw');
+            },
+          };
+        },
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(isTerminalHostError(failure)).toBe(true);
+    expect(String(failure)).toContain('文字数上限');
+    expect(events).toEqual(['glyph', 'cap', 'after']);
+  });
 
 for (const shape of ['caption-total', 'heading-total', 'sync-row', 'delayed-images'] as const)
   test(`RV11 direct ${shape}: all started parts settle and terminal identity wins`, async () => {

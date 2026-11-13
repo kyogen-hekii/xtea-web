@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, degrees, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { isTerminalHostError, terminalHostError } from './errors';
+import { PhraseChunkSequence, wrapReportAtoms } from './application-report-layout';
 import {
   editorSystemOf,
   resolvePrintFont,
@@ -15,6 +16,8 @@ import {
 
 export type ReportText = { text: string; color?: string };
 export type ReportGraphic = {
+  /** Absolute page drawing, not a Phrase chunk: no width, leading or text boundary. */
+  positioning?: 'absolute';
   width: number;
   height: number;
   /** Physical image height above the baseline, including signed Y offset. */
@@ -23,11 +26,12 @@ export type ReportGraphic = {
   lineHeight?: number;
   /** Below-baseline extent for header/table metrics, not added to paragraph line height. */
   descent?: number;
-  /** PDF bottom-left coordinates; a native image chunk's (x;y) offsets are relative to this baseline. */
+  /** Inline: PDF baseline; absolute: page origin (0,0), before paragraph admission. */
   draw: (page: PDFPage, x: number, y: number) => void;
 };
 /** R16 extension: prepare/validate all graphics before layout or runtime commit.
- * Line/Rect use absolute PDF coordinates and should return zero width/height. */
+ * Line/Rect use absolute PDF coordinates and never enter flow. Other absolute
+ * elements declare positioning='absolute'; width/height then do not affect layout. */
 export type ReportGraphicRenderer = (input: {
   /** Cooperative adapter interruption; late results are never published. */
   signal?: AbortSignal;
@@ -76,11 +80,18 @@ export type RenderReportInput = {
   tables?: ReportTableInput[];
   footer?: Omit<ReportCellInput, 'phrase'>;
 };
-type Atom = { text?: string; graphic?: ReportGraphic; width: number; color?: string };
+type Atom = {
+  text?: string;
+  graphic?: ReportGraphic;
+  width: number;
+  color?: string;
+  chunk: object;
+};
 type Prepared = {
   phrase: ReportPhrase;
   font: PDFFont;
   lines: Atom[][];
+  drawings: ReportGraphic[];
   /** Base leading is not enlarged by an image on a different line. */
   leading: number;
   lineHeights: number[];
@@ -182,25 +193,6 @@ function color(value = '') {
       )
     : rgb(0, 0, 0);
 }
-function wrap(atoms: Atom[], width: number): Atom[][] {
-  const lines: Atom[][] = [[]];
-  let used = 0;
-  for (const atom of atoms) {
-    if (atom.text === '\n') {
-      lines.push([]);
-      used = 0;
-      continue;
-    }
-    if (atom.width > width) throw new Error('PDF句に印字幅を超える文字・画像があります。');
-    if (used + atom.width > width && lines.at(-1)!.length) {
-      lines.push([]);
-      used = 0;
-    }
-    lines.at(-1)!.push(atom);
-    used += atom.width;
-  }
-  return lines;
-}
 /** Genuine PDF renderer, intentionally independent of SQL/HTTP and application IDs.
  * XF290:392–545 (page/margins/header/body/footer), XF290_Phrase:1368–1402 (indents/spacing). */
 export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Array> {
@@ -240,6 +232,8 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     input.signal?.throwIfAborted();
     const glyphs = new Set(font.getCharacterSet());
     const atoms: Atom[] = [];
+    const drawings: ReportGraphic[] = [];
+    const chunks = new PhraseChunkSequence();
     const tokenFailures: unknown[] = [];
     let fallback: Prepared | undefined;
     for (const [tokenIndex, token] of phrase.tokens.entries()) {
@@ -270,7 +264,15 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
           if (graphic) {
             if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
               throw new Error('PDF描画サイズが不正です。');
-            atoms.push({ graphic, width: graphic.width });
+            // Absolute drawings are outside Phrase.add (XF290:469–480 /
+            // XF390:728–739). Width zero alone does not identify an absolute
+            // drawing: even zero-width inline images remain chunk barriers.
+            if (graphic.positioning === 'absolute' || ['Line', 'Rect'].includes(token.kind))
+              drawings.push(graphic);
+            else {
+              chunks.barrier();
+              atoms.push({ graphic, width: graphic.width, chunk: {} });
+            }
             continue;
           }
           // Omit the unavailable chunk before wrapping: zero-width placeholder
@@ -306,13 +308,33 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         totalText += value.text.length;
         if (totalText > 200000)
           throw terminalHostError(new Error('PDFの文字数上限を超えています。'));
-        for (const char of value.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')) {
+        // The resolver excludes unknown DataSource keywords with an empty result;
+        // known blank fields are padded to one space (XF290:563–565).
+        if (token.kind === 'DataSource' && value.text === '') continue;
+        const text = value.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+        const explicitColor = value.color != null || token.kind === 'DataSource';
+        const resolvedColor = color(value.color);
+        const chunk = chunks.add({
+          content: text,
+          font: {
+            baseFont: font,
+            family: -1,
+            size: phrase.fontSize,
+            style: ['NORMAL', 'BOLD', 'ITALIC', 'BOLDITALIC', 'UNDERLINE'].indexOf(phrase.style),
+            // Font.compareTo distinguishes inherited null from explicit black.
+            color: explicitColor
+              ? [resolvedColor.red, resolvedColor.green, resolvedColor.blue].join(',')
+              : null,
+          },
+        });
+        for (const char of text) {
           if (char !== '\n' && !glyphs.has(char.codePointAt(0)!))
             throw new Error('PDFフォントに文字がありません: ' + char + ' (' + phrase.fontId + ')');
           atoms.push({
             text: char,
             width: char === '\n' ? 0 : font.widthOfTextAtSize(char, phrase.fontSize),
             color: value.color,
+            chunk,
           });
         }
       } catch (error) {
@@ -320,7 +342,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
       }
     }
     throwReportFailures(tokenFailures);
-    if (fallback) return fallback;
+    if (fallback) return { ...fallback, drawings: [...drawings, ...fallback.drawings] };
     const ascent = Math.max(
       phrase.fontSize,
       ...atoms.map((a) => a.graphic?.ascent ?? a.graphic?.height ?? 0),
@@ -328,7 +350,11 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     const descent = Math.max(phrase.fontSize * 0.5, ...atoms.map((a) => a.graphic?.descent ?? 0));
     const flowing = flowingParagraph && phrase.block !== 'HEADER';
     const leading = flowing ? paragraphLeading : ascent + descent;
-    const lines = wrap(atoms, width);
+    const lines = wrapReportAtoms(atoms, width, {
+      text: ' ',
+      width: font.widthOfTextAtSize(' ', phrase.fontSize),
+      chunk: {},
+    });
     // XF290:583,625 / XF390:1094,1137 create image chunks with changeLeading.
     // iText PdfLine:200–204 enlarges ONLY that line to scaledHeight + offsetY
     // + borderWidthTop. The native default border is -1, not a physical descent.
@@ -342,7 +368,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
           )
         : leading,
     );
-    return { phrase, font, lines, leading, lineHeights, ascent };
+    return { phrase, font, lines, drawings, leading, lineHeights, ascent };
   };
   let prepared: Prepared[] = [];
   const tables: {
@@ -460,7 +486,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         }
         let text = '',
           advance = 0;
-        while (i < line.length && !line[i]!.graphic && line[i]!.color === atom.color) {
+        while (i < line.length && !line[i]!.graphic && line[i]!.chunk === atom.chunk) {
           text += line[i]!.text;
           advance += line[i]!.width;
           i++;
@@ -504,6 +530,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     for (const row of rows) {
       for (const [column, p] of row.cells.entries()) {
         const width = bodyWidth / (headerCount > 1 ? 2 : 1);
+        p.drawings.forEach((drawing) => drawPart(() => drawing.draw(page, 0, 0)));
         p.lines.forEach((line, index) =>
           drawLine(page, p, line, left + column * width + 2, y - index * p.leading, width - 4),
         );
@@ -536,9 +563,14 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     pendingPage = false;
   };
   const drawParagraph = (p: Prepared) => {
+    // A deferred native newPage has logically happened already. Absolute
+    // geometry is drawn before paragraph admission; drain each drawing so an
+    // ordinary refusal cannot hide a later trusted terminal cause.
+    if (pendingPage) advancePage();
+    p.drawings.forEach((drawing) => drawPart(() => drawing.draw(page, 0, 0)));
     // Paragraph entry checks an EMPTY current line (PdfDocument:509–519).
     // Unlike a populated line's flush, that may break before adding any content.
-    if (pendingPage || y - 2 * p.leading <= limit) advancePage();
+    if (y - 2 * p.leading <= limit) advancePage();
     for (const [index, line] of p.lines.entries()) {
       if (pendingPage) advancePage();
       const height = p.lineHeights[index]!;
@@ -591,6 +623,8 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
             borderColor: rgb(0, 0, 0),
             ...(shade ? { color: rgb(0.9, 0.9, 0.9) } : {}),
           });
+          if (offsets[i] === 0)
+            p.drawings.forEach((drawing) => drawPart(() => drawing.draw(page, 0, 0)));
           p.lines
             .slice(offsets[i], offsets[i]! + counts[i]!)
             .forEach((line, n) =>

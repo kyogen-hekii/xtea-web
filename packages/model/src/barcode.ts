@@ -38,6 +38,26 @@ export function eanCheckDigit(payload: string): string {
   return String((10 - (sum % 10)) % 10);
 }
 
+/** iText 2.1.7 PdfEncodings.Cp437Conversion:608–677. Its String path
+ * retains ASCII bytes and drops unmappable UTF-16 characters, without ECI.
+ * This explicit table is independent of Windows/Mac locale or default charset. */
+const cp437High =
+  'ÇüéâäàåçêëèïîìÄÅ' +
+  'ÉæÆôöòûùÿÖÜ¢£¥₧ƒ' +
+  'áíóúñÑªº¿⌐¬½¼¡«»' +
+  '░▒▓│┤╡╢╖╕╣║╗╝╜╛┐' +
+  '└┴┬├─┼╞╟╚╔╩╦╠═╬╧' +
+  '╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀' +
+  'αßΓπΣσµτΦΘΩδ∞φε∩' +
+  '≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0';
+function pdf417Bytes(value: string): string {
+  return Array.from(value, (char) => {
+    if (char.charCodeAt(0) < 128) return char;
+    const index = cp437High.indexOf(char);
+    return index < 0 ? '' : String.fromCharCode(index + 128);
+  }).join('');
+}
+
 /** XF290 default NW7; validation follows the actual symbology, not the help's broad “letters”. */
 export function encodeBarcode(value: string, type: string = 'NW7'): BarcodeRenderData {
   if (!barcodeTypes.some((item) => item === type))
@@ -76,28 +96,27 @@ export function encodeBarcode(value: string, type: string = 'NW7'): BarcodeRende
         'NW7 requires A/B/C/D start and stop, and digits or -$:/.+ inside.',
       );
   }
-  // ASCII matches the original text path. For non-ASCII PDF417 use explicit UTF-8 ECI;
-  // never let the browser/server default character encoding choose the payload.
-  const unicode = kind === 'PDF417' && nonAscii;
+  // XFUtility PDF417 -> iText BarcodePDF417.setText(String):1028–1034
+  // explicitly uses CP437. Keep input metadata/data unchanged; convert only here.
   if (
-    unicode &&
+    kind === 'PDF417' &&
     Array.from(value).some((char) => char.length === 1 && /[\ud800-\udfff]/.test(char))
   )
     throw new BarcodeError('value', 'Invalid Unicode barcode text.');
-  const text = unicode
-    ? '^ECI000026' +
-      Array.from(
-        new TextEncoder().encode(value),
-        (byte) => '^' + String(byte).padStart(3, '0'),
-      ).join('')
-    : value;
+  const bytes = kind === 'PDF417' ? pdf417Bytes(value) : value;
+  // iText also emits a padded, text-empty symbol if conversion drops everything
+  // (assemble/paintCode). BWIPP's text path forbids empty input; a raw text latch
+  // is an equivalent no-data codeword, not a replacement payload character.
+  const emptyPdf417 = kind === 'PDF417' && bytes === '';
+  const text = emptyPdf417 ? '^900' : bytes;
   try {
     const options = {
       bcid: encoders[kind],
       text,
       binarytext: true,
-      parse: unicode,
-      parsefnc: unicode,
+      parse: false,
+      parsefnc: false,
+      raw: emptyPdf417,
       // iText does not enable optional Code39/Codabar checksums.
       includecheck: false,
     };

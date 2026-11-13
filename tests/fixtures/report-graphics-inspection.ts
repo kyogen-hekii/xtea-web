@@ -18,6 +18,7 @@ prepareZXingModule({
 export async function inspectReportGraphics(bytes: Uint8Array) {
   const result = await inspectPdf(bytes);
   const decoded: string[] = [];
+  const decodedBytes: string[] = [];
   const rectangles: { x: number; y: number; width: number; height: number }[] = [];
   for (const stream of result.operators) {
     const shapes: string[] = [];
@@ -69,6 +70,7 @@ export async function inspectReportGraphics(bytes: Uint8Array) {
       },
     );
     decoded.push(...codes.map((code) => code.text));
+    decodedBytes.push(...codes.map((code) => Buffer.from(code.bytes).toString('hex')));
   }
   // Decode actual emitted glyph IDs through each resource's ToUnicode bfchar map.
   let unicodeText = '';
@@ -101,5 +103,5 @@ export async function inspectReportGraphics(bytes: Uint8Array) {
       }
     }
   }
-  return { ...result, decoded, rectangles, unicodeText };
+  return { ...result, decoded, decodedBytes, rectangles, unicodeText };
 }

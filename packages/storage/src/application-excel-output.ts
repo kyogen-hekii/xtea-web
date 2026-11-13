@@ -109,7 +109,12 @@ export function applicationExcelOutput(
       },
     ]);
   }
-  function cell(item: ScreenField, tableId: string, row: AppRecord): ExcelCell {
+  function cell(
+    item: ScreenField,
+    tableId: string,
+    row: AppRecord,
+    writer: 'field' | 'column',
+  ): ExcelCell {
     const cacheKey = tableId + '\0' + item.source + '\0' + item.options;
     let meta = metadata.get(cacheKey);
     if (!meta) {
@@ -141,6 +146,12 @@ export function applicationExcelOutput(
     // Project only here: never replace the retained draft or stored SQL NULL.
     const value = stored === null && numeric ? '0' : stored;
     const color = row.fieldStates?.[item.source]?.color;
+    // XF110_SubList:6432–6438,2584–2596 writes the DATE external value as text even
+    // when empty in the COLUMN writer. BatchFields instead use internal DATE
+    // conversion (:2491–2492), including its D18 clock-date case; preserve their
+    // existing behavior, like the separately pending XF200 export-clock case.
+    if (writer === 'column' && value === null && field.type === 'DATE' && fn!.type === 'XF110')
+      return { value: '', color };
     if (value === null || value === '') return { value, color };
     if (field.type === 'DATE')
       return { value: formatDate(String(value), document.attributes.DateFormat ?? ''), color };
@@ -243,7 +254,7 @@ export function applicationExcelOutput(
         heading: true,
       };
       line[1] = { value: null, heading: true };
-      line[2] = cell(item, table, row);
+      line[2] = cell(item, table, row, 'field');
       line[2].align = alignment(layout.alignment);
       if (line[2].image) {
         line[2].value = row.values[item.source] ?? null;
@@ -308,7 +319,7 @@ export function applicationExcelOutput(
         { value: i + 1, format: '0' },
         ...(selected ? [{ value: marks.has(key(row.key)) ? 'v' : '' }] : []),
         ...columns.map(({ item }, i) => ({
-          ...cell(item, table, displayed),
+          ...cell(item, table, displayed, 'column'),
           align: alignment(layouts[i]!.alignment),
         })),
       ]);

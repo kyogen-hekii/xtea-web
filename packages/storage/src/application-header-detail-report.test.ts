@@ -18,7 +18,7 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { subDbPath } from './subdb';
 import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail-report';
-import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
 import {
   applicationFromLegacy,
@@ -87,9 +87,9 @@ test('I04 XF390 resolves header and detail references from the bound read-only s
     );
     expect(state.status, state.error).toBe('completed');
     const pdf = await inspectPdf(f.output(state).bytes);
-    expect(pdf.text).toContain('Uncommitted record / Snapshot party / computed');
+    expect(spacedPdfText(pdf)).toContain('Uncommitted record / Snapshot party / computed');
     expect(pdf.text).toContain('Item 3');
-    expect((pdf.text.match(/Snapshot party/g) ?? []).length).toBeGreaterThan(1);
+    expect((spacedPdfText(pdf).match(/Snapshot party/g) ?? []).length).toBeGreaterThan(1);
     expect(db.prepare('SELECT COUNT(*) AS n FROM ' + localLookup).get()!.n).toBe(0);
     expect(readFileSync(snapshot)).toEqual(before);
     expect(() =>
@@ -183,7 +183,7 @@ for (const alternate of [false, true]) {
     const inspected = await inspectPdf(f.output(state).bytes);
     expect(inspected.pdf.getPageCount()).toBeGreaterThan(3);
     expect(inspected.sizes.every((s) => s.width === 297 && s.height === 420)).toBe(true);
-    expect(inspected.text).toContain('Uncommitted record / Reference party / computed');
+    expect(spacedPdfText(inspected)).toContain('Uncommitted record / Reference party / computed');
     expect(inspected.text).toContain('Ordered items');
     expect(inspected.text).toContain('Independent notes');
     expect(inspected.text).toContain('Selected note');
@@ -555,7 +555,7 @@ test('XF390 detail scripts can read qualified header/reference values; header pa
   const state = await f.start();
   expect(state.status, state.error).toBe('completed');
   const pdf = await inspectPdf(f.output(state).bytes);
-  expect(pdf.text).toContain('Uncommitted record / Reference party / computed');
+  expect(spacedPdfText(pdf)).toContain('Uncommitted record / Reference party / computed');
   expect(pdf.text).toContain('Changed by detail');
 });
 test('XF390 executes ten independent table blocks in canonical order without merging totals', async () => {

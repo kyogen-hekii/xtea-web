@@ -253,7 +253,7 @@ for (const item of reference.binary.excelOutputs)
         }
     },
   );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-06 XF110 NULL DATE exports native string cell type imported=%s',
   async (imported) => {
     const item = reference.binary.excelOutputs.find((p) => p.case === 'XF110-selected')!,

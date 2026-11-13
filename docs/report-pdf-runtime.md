@@ -76,7 +76,7 @@ Exports from `@xtea/storage`:
 
 - `renderReportPdf(input: RenderReportInput): Promise<Uint8Array>` — pure rendering boundary, no SQL/HTTP/application-specific selection.
 - `resolveReportFont(pdf, document, fontId, style, assets): Promise<PDFFont>` — shared project PrintFont resolver.
-- `ReportGraphicRenderer` receives `{pdf, token, phrase, assets, document, fn, values}` and asynchronously prepares a `ReportGraphic {width,height,draw(page,x,y)}`. It runs before successful runtime commit; an unavailable image returns `undefined` with a `warning(message)` diagnostic. Such chunks are removed before wrapping. XF390 detail cells instead retain their external filename as text in native default Helvetica/12pt/normal/black, independently of the configured cell font (XF390.java:898–908,981–991, `new Cell(filename)`). Ordinary configured-font errors remain explicit failures. Runtime diagnostics identify the originating report definition's ID/name plus numeric phrase/chunk or table/row/column positions, never image reference values (host directories, URL credentials, query and fragment are not published). PDF output metadata retains `reportFunction: {id,name}` from that actual report, not its caller. Both runners group each download, its function label and its warnings together; exact download-link names/URLs are unchanged. Warnings also remain in the run messages, so two child reports with the same structural position remain distinguishable. Drawing uses PDF bottom-left coordinates. Chunk `(x,y)` is the current text baseline; native Image/DataSourceImage offsets apply from there. Absolute Line/Rect should return zero dimensions and draw in absolute page coordinates. Headers are prepared once and drawn on each page. R16 owns header barcode restrictions, image folder/data-source resolution, codec/asset validation and geometry/barcode output.
+- `ReportGraphicRenderer` receives `{pdf, token, phrase, assets, document, fn, values}` and asynchronously prepares a `ReportGraphic {positioning?:'absolute',width,height,draw(page,x,y)}`. It runs before successful runtime commit; an unavailable image returns `undefined` with a `warning(message)` diagnostic. Such chunks are removed before wrapping. XF390 detail cells instead retain their external filename as text in native default Helvetica/12pt/normal/black, independently of the configured cell font (XF390.java:898–908,981–991, `new Cell(filename)`). Ordinary configured-font errors remain explicit failures. Runtime diagnostics identify the originating report definition's ID/name plus numeric phrase/chunk or table/row/column positions, never image reference values (host directories, URL credentials, query and fragment are not published). PDF output metadata retains `reportFunction: {id,name}` from that actual report, not its caller. Both runners group each download, its function label and its warnings together; exact download-link names/URLs are unchanged. Warnings also remain in the run messages, so two child reports with the same structural position remain distinguishable. Drawing uses PDF bottom-left coordinates. Chunk `(x,y)` is the current text baseline; native Image/DataSourceImage offsets apply from there. Line/Rect are non-flow page drawings, not chunks; other absolute elements use `positioning:'absolute'`. Their dimensions are excluded from layout and their callbacks receive `(0,0)` page origin before paragraph admission. Headers are prepared once and drawn on each page. R16 owns header barcode restrictions, image folder/data-source resolution, codec/asset validation and geometry/barcode output.
 - `reportDefinition`, `reportTokens`, `reportReadTable` from `@xtea/model` provide validated page/phrase/token/reference plans.
 
 `values` is a read-only snapshot of qualified source names and final rule values, for DataSourceImage/Barcode without an independent database read. Keep asset resolution project-relative through existing `resolveAsset`, never host filesystem paths. R32's Excel output is independent; this candidate's ExecutionState.outputs currently permits PDF only, so a shared output union/generalization is a coordinator merge point.
@@ -125,10 +125,57 @@ counts alone, are read by `application-output-1111a.test.ts` on authored/importe
 routes; extra source-derived cases cover fonts and header/footer presence. This is
 not pixel-identical typography or XF390 original-runtime certification.
 
+## FIX-1113a read and inline-width corrections
+
+`XFTableOperator.java:1079–1098` projects SQL NULL to empty text before
+`XF290_Field.setValueOfResultSet:1174–1216`; numeric report components then
+supply their existing typed/formatted zero. The shared header/reference reader
+no longer invents a numeric-NULL exception. DB values and XF390 detail numeric
+sentinels remain unchanged. The large-decimal component bug is separately pending
+D18 (O09-1113A-02), not emulated here.
+
+Absolute drawings are separate from flow chunks (RV-FIX-1113a-1111A-01).
+XF290.java:469–480 / XF390.java:728–739 draw Line/Rect outside `Phrase.add`;
+iText Phrase.java:386–395 therefore joins the neighboring same-font text.
+`ReportGraphic.positioning='absolute'` provides that same non-flow contract for
+other adapters. Width/height do not contribute to wrapping or leading, and the
+absolute callback receives page coordinates `(0,0)`, not a text baseline. Drawings
+run on the current page before paragraph admission (after any logically deferred
+native new-page transition), not once per wrapped line. Width zero alone never
+implies absolute positioning: inline image chunks still delimit text runs.
+
+Image X offsets affect drawing only. iText 2.1.7 `PdfChunk.width:532–534` and
+`PdfDocument.writeLineToContent:1584–1595` advance by scaled image width, not
+width plus offset. Mixed positive/negative offsets now match delivered native
+image CTMs without altering native vertical leading or OUT-1111a baselines.
+
+RV-FIX-1113a-1111A-03 adds explicit **Phrase chunk assembly before glyph
+flattening**. `Phrase.addChunk:380–409` requires a previous Chunk, absent attributes
+on BOTH chunks (equal/empty maps still prohibit merging), matching effective Font
+(or null incoming Font), and nonblank contents after Java's ASCII/control trim.
+Font comparison includes base-font, family, size, style and color; inherited null
+color differs from explicit DataSource black. A successful append retains the
+previous Font. The assembler caches the trim classification without rewriting
+content, assigns mandatory chunk identities and preserves empty/whitespace token
+boundaries through wrapping, trailing-space trimming and painting. Absolute
+geometry never enters this sequence; inline images/barcodes remain barriers.
+
+Real-PDF cases cover both owners/routes: independent leading/middle spaces versus
+single-token spaces, repeated spaces, empty tokens, NBSP, inherited/explicit Font
+colors (including equal color values), image attributes and exact lines/baselines/
+page membership. Font-family/size/style/null/asymmetry and attribute-map clauses
+have source-predicate tests. Current Driver phrases have one configured face/size/
+style; text tokens do not expose arbitrary chunk-attribute or hyphenation APIs,
+and this correction does not claim to add them.
+
+Line-breaking references in the same pinned iText archive above:
+`DefaultSplitCharacter.java:79–94`, `PdfChunk.java:299–489,579–611,814–834`,
+`PdfLine.java:155–197`, `PdfDocument.java:442–456`. No iText runtime is added.
+
 ## Deliberate safety differences / remaining compatibility evidence
 
 - Image acquisition follows source-backed warn-and-omit (XF290.java:580–632; XFUtility.java:1693–1728): missing/foreign/unsafe references and unavailable/undecodable bytes omit only that chunk, preserving normal transaction/return behavior. The safe project snapshot boundary still forbids host/network reads, even though native permits them. Filename fallback applies only to XF390 detail cells; failed header/body/footer image chunks are omitted. Per-image codec/size/pixel refusals are also named warnings; aggregate report budgets, cancellation and layout bounds remain fatal safety limits. Empty/unreadable migrated bytes are handled without pretending that failed database access is an image error. Existing malformed-definition/font/barcode refusals remain explicit failures before report-close commit; native's wider keyword-error catch is not newly emulated by this image fix. Nonunique processing records remain explicit failures rather than selecting an arbitrary native row. Supplied-key/missing-row now closes 01 and commits the shared transaction without a PDF (S09 resumption); missing/invalid keys still fail. Report failures roll back unpublished shared effects, not already committed ones. Native cancelWithMessage remains 01/no PDF, while browser cancellation rolls back the pending frame.
-- Character-based wrapping and synthetic bold/italic for embedded custom fonts preserve content/style meaning, not iText pixel-identical layout or every complex-script shaping case. Standard Helvetica/Times/Courier variants use their real standard faces. CJK project font assets are required; proprietary OS/font-name discovery is intentionally not attempted.
+- FIX-1113a replaces character-only wrapping with iText 2.1.7 chunk split/truncate semantics: whitespace/hyphen/CJK split ranges, consumed break spaces, and whole-chunk deferral before forced long-word truncation on an empty line. Shared XF290/XF390 paragraphs use this layout; OUT-1111a admission/leading/image flush remains unchanged. Captured Latin per-line/per-page and Japanese page membership are compared on both authoring routes. Synthetic bold/italic for embedded custom fonts still preserves style meaning, not every complex-script shaping case or pixel-identical typography. Standard Helvetica/Times/Courier variants use their real standard faces. CJK project font assets are required; proprietary OS/font-name discovery is intentionally not attempted.
 - Full original-runtime/Windows-Mac output comparison, bundled sample compatibility and independent review remain unverified. SubDB limitations remain explicit. ActiveWhere/RangeKey are retained as inert metadata under D3(a), not an XF290-specific workaround; the help's older multi-row range behavior is not claimed implemented.
 
 Fixture font: `tests/fixtures/fonts/noto-sans-jp-three-glyphs.ttf` is Google's Noto Sans JP text subset for 日本語, fetched from Google Fonts v57; SIL OFL license is adjacent. It is test content, not a production fallback font.

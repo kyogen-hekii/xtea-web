@@ -44,6 +44,13 @@ reproduce native null-file exceptions, temp-file paths, or local-file browsing.
   keep their exact values. Numeric SQL NULL projects to Excel zero with the field's
   numeric format (`XF100.java:5367–5383,1847–1848,1877–1887`; FIX-1112a /
   O09-1111A-12), without replacing retained/DB NULL or nonnumeric blank cells.
+  FIX-1113a / O09-1113A-06 projects XF110 **column** NULL DATE to an empty
+  **string** cell, not a blank cell (`XF110_SubList.java:6432–6438,2584–2596`); source and Web
+  captured selected-row workbooks compare type/value/@ format on both routes.
+  DB/draft NULL and pending D18 XF200 export-clock behavior (-07) are untouched.
+  XF110 BatchFields use a different internal-DATE conversion writer
+  (`XF110_SubList.java:2491–2492`); their NULL clock-date case is also parked for
+  D18, and the Web's existing blank-cell behavior is preserved (review RV02).
   Nonfinite results fail explicitly; NO_EDIT/HH_MM remain text.
 - PNG/JPEG/GIF/BMP pictures come only from the owning project's asset table, using
   `resolveAsset` path/case/Unicode rules and `ImageFileFolder`; pictures/media are

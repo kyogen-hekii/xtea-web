@@ -21,6 +21,15 @@ Logical readback validates ZIP CRC, actual cell type/value/format and ordered fi
 
 Ordinary native assertions independently cover selected set/order, Japanese/newline text, non-NULL DATE en01 value, ID strings, decimal1234.50 and numeric NULL0, nonselected/SECRET row preservation and Web offer/replay effects. Two differences remain explicit test.fails/matrix entries; no fix/waiver or full R32 completion claim.
 
+## FIX-1113a disposition (2026-11-13)
+
+Captured XLSX/JSON/provenance are unchanged. **06 is now an ordinary comparison**
+on authored/imported XF110 definitions: NULL DATE exports empty string type/value
+and @ format, without mutating the retained offer, rows or replay bytes. The
+projection is restricted to XF110. **07 remains unchanged pending D18** (expected
+failure and original/Web clock observations retained); its shared reader hash is
+refreshed only. See [FIX-1113a](../tasks/FIX-1113a.md).
+
 ## Setup triage / remaining scope
 
 Initial fixture put list-only OrderBy on XF200, producing its original order-before-where SQL and a missing-row modal; removed that fixture-only attribute before successful capture. Initial Web wrapper incorrectly supplied a nonexistent second callFunction argument and observed ADD blanks; corrected to actual parmMap.put→single-argument callFunction and added ordinary retained-key controls. An unrelated public record API is not a waiting-frame observer; switched to owned read-only physical rows. None of those setup failures is a compatibility finding.

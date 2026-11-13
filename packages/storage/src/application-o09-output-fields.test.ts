@@ -116,12 +116,15 @@ async function observe(imported: boolean, item: OutputFieldCase) {
     images: p.pages.flatMap(outputImagePositions),
   });
   expect(projection(pinned)).toEqual(projection(native));
+  const graphics =
+    item.case === 'pdf417-unicode' ? await inspectReportGraphics(delivered.bytes) : undefined;
   const barcode =
     item.case === 'pdf417-unicode'
       ? {
           native: await nativeOutputBarcodePayload(native),
           pinned: await nativeOutputBarcodePayload(pinned),
-          web: (await inspectReportGraphics(delivered.bytes)).decoded,
+          web: graphics!.decoded,
+          webHex: graphics!.decodedBytes,
         }
       : undefined;
   const directory =
@@ -193,7 +196,7 @@ test.each([false, true])(
     expect(fieldCase('null-fields').formatted.AMOUNT.display).toBe('0.0');
   },
 );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-01 NULL numeric fields deliver the native PDF imported=%s',
   async (imported) => {
     const r = await observe(imported, fieldCase('null-fields'));
@@ -208,14 +211,14 @@ test.fails.each([false, true])(
     expect(value(r.observed.web.pages)).toBe(value(r.observed.native.pages));
   },
 );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-03 Latin word wrapping and page membership match native imported=%s',
   async (imported) => {
     const r = await observe(imported, fieldCase('long-wrap'));
     expect(r.observed.web.lines).toEqual(r.observed.native.lines);
   },
 );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-04 mixed image absolute placement matches native imported=%s',
   async (imported) => {
     const r = await observe(imported, fieldCase('image-placement'));
@@ -225,11 +228,12 @@ test.fails.each([false, true])(
         expect(Math.abs(r.observed.web.images[i]![key] - p[key])).toBeLessThanOrEqual(0.01);
   },
 );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-05 non-ASCII PDF417 decoded payload matches native imported=%s',
   async (imported) => {
     const r = await observe(imported, fieldCase('pdf417-unicode'));
     expect(r.observed.barcode!.web).toEqual(r.observed.barcode!.native.map((p) => p.text));
+    expect(r.observed.barcode!.webHex).toEqual(r.observed.barcode!.native.map((p) => p.hex));
   },
 );
 test.each([false, true])(

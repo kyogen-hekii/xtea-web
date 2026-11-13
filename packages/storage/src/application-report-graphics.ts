@@ -42,16 +42,18 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
   const args = token.args;
   // XF290:470 draws Line/Rect only in PARAGRAPH. Header chunks get null cb
   // (505/523), so geometry and Barcode are excluded, but images remain valid.
-  if (phrase.block === 'HEADER' && ['Line', 'Rect', 'Barcode'].includes(token.kind)) return empty;
+  if (phrase.block === 'HEADER' && ['Line', 'Rect', 'Barcode'].includes(token.kind))
+    return undefined;
   if (['DataSourceImage', 'Barcode'].includes(token.kind)) {
     const table = document.tables.find((table) => table.id === fn.table)!;
     // Function290 help: unknown/non-primary/non-reference sources ignore the keyword.
-    if (!sourceField(document, table, args[0] ?? '')) return empty;
+    if (!sourceField(document, table, args[0] ?? '')) return undefined;
   }
   if (token.kind === 'Line' || token.kind === 'Rect') {
     const [x1, y1, x2, y2] = args.slice(0, 4).map(Number) as [number, number, number, number];
     return {
       ...empty,
+      positioning: 'absolute',
       draw(page) {
         bounds(page, Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         if (token.kind === 'Line')
@@ -199,7 +201,8 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
   const width = image.width * scale,
     height = image.height * scale;
   return {
-    width: Math.max(0, width + dx),
+    // PdfChunk.width is scaled image width; X offset is draw-only.
+    width,
     height: Math.max(0, height + dy) + Math.max(0, -dy),
     ascent: Math.max(0, height + dy),
     // XFUtility:1693–1728 leaves Image's Rectangle border width UNDEFINED=-1.

@@ -9,7 +9,7 @@ import {
   importLegacyFiles,
 } from '@xtea/legacy-import';
 import { headerDetailReportEventsFixture } from '../fixtures/header-detail-report-events';
-import { inspectPdf } from '../fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../fixtures/pdf-inspection';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -171,7 +171,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
         'L2 / Reference party / ' + f.detailAlpha,
         'N1 / Reference party / ' + f.detailAlpha,
       ])
-        expect(pdf.text).toContain(text);
+        expect(spacedPdfText(pdf)).toContain(text);
       expect(raw().tables.map((rows) => rows.length)).toEqual([1, 3, 3, 2]);
       expect(raw().history.length - before.history.length).toBe(9);
       expect(raw().tables[2]![0]!.TEXT).toBe('Item 1');

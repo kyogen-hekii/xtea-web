@@ -17,7 +17,7 @@ import {
   headerReportPhases,
   type HeaderReportReference,
 } from '../../../tests/fixtures/header-detail-report-events';
-import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 
 function setup(
   reference: HeaderReportReference = 'found',
@@ -137,7 +137,7 @@ for (const native of [false, true])
         'L2 / Reference party / ' + f.detailAlpha,
         'N1 / Reference party / ' + f.detailAlpha,
       ])
-        expect(pdf.text).toContain(line);
+        expect(spacedPdfText(pdf)).toContain(line);
       expect(f.raw().tables.map((rows) => rows.length)).toEqual([1, 3, 3, 2]);
       expect(f.raw().history.length - before.history.length).toBe(9);
       // Event-only mutations affect actual PDF values, not the stored input rows.

@@ -22,6 +22,18 @@ Nine original cases per version, eighteen byte-preserved PDFs, generated two-pix
 
 Each is an explicit expected-native test.fails alarm on both routes and a catalog `expectedFailure`/difference entry. Ordinary setup/data/terminal controls are separate; passing alarms remain differences. No policy decision, fix or ledger promotion is made here.
 
+## FIX-1113a disposition (2026-11-13)
+
+The capture bytes/inputs/provenance above are unchanged. Findings **01/03/04/05**
+now use ordinary native assertions on both routes: numeric-NULL completion and
+unchanged rows, exact per-page line arrays, mixed-image CTMs, and independently
+decoded barcode bytes/Plain text. Original iText 2.1.7 explicitly uses CP437
+(`BarcodePDF417:1028–1034`, `PdfEncodings.Cp437Conversion:608–677`), not a host
+charset; native `日本語 café` payload is `2063616682`. **02 remains an expected
+failure pending D18**, with only its shared reader hash refreshed. See
+[FIX-1113a](../tasks/FIX-1113a.md) for implementation/evidence; no ledger promotion
+or full XF390/native-resource certification is implied.
+
 ## Matching projections and honest limits
 
 - `/pdfOutputs/3`: actual repeated 日本語 field wraps onto **four pages**, exact per-page text membership agrees for the three supplied glyphs. Not all Japanese fonts/metrics/glyphs.

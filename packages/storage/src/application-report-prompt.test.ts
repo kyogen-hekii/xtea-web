@@ -19,7 +19,7 @@ import {
   groupedReportPromptFixture,
   detailReportPromptFixture,
 } from '../../../tests/fixtures/report-prompt';
-import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 import { ProjectStore } from './index';
 
 describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) => {
@@ -431,7 +431,7 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
           f.store.executionOutput(f.id, state.id, out.id, 'owner').bytes,
         );
         expect(pdf.text).toContain('Actual report bytes');
-        expect(pdf.text).toContain('Independent report detail');
+        expect(spacedPdfText(pdf)).toContain('Independent report detail');
       }
     });
 
@@ -471,7 +471,7 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
               f.store.executionOutput(f.id, state.id, out.id, 'owner').bytes,
             );
             expect(pdf.text).toContain('Actual report bytes');
-            expect(pdf.text).toContain('Independent report detail');
+            expect(spacedPdfText(pdf)).toContain('Independent report detail');
             expect(() => f.store.executionOutput(f.id, state.id, out.id, 'foreign')).toThrow();
           }
         });
@@ -715,7 +715,7 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
         const file = f.store.executionOutput(f.id, state.id, output.id, 'owner');
         const pdf = await inspectPdf(file.bytes);
         expect(pdf.text).toContain('Actual report bytes');
-        if (type === 'XF390') expect(pdf.text).toContain('Independent report detail');
+        if (type === 'XF390') expect(spacedPdfText(pdf)).toContain('Independent report detail');
         expect(() => f.store.executionOutput(f.id, state.id, output.id, 'foreign')).toThrow();
         const other = f.store.create({ name: 'other' }).id;
         expect(() => f.store.executionOutput(other, state.id, output.id, 'owner')).toThrow();
