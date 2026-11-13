@@ -1,4 +1,7 @@
 import { expect, test } from 'vitest';
+import reference from '../../../docs/inventory/driver-sql-connections-1113a-reference.json';
+import { provenanceErrors } from '../../../tools/o09-comparison';
+import { nativeConnectionCase, sqlRows } from '../../../tests/fixtures/o09-sql-connections';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -222,6 +225,7 @@ for (const mode of ['header', 'detail', 'both'] as const)
   );
 
 test('nested XF300 snapshot reads survive the parent wait; cancellation rolls back only main work', async () => {
+  expect(provenanceErrors('.', reference)).toEqual([]);
   const f = setup('both');
   const state = await f.store.startExecution(
     f.id,
@@ -232,12 +236,33 @@ test('nested XF300 snapshot reads survive the parent wait; cancellation rolls ba
   expect(state.status, state.error).toBe('waiting');
   if (state.pending?.dialog.kind !== 'header') throw Error(JSON.stringify(state));
   expect(state.pending.dialog.header.values[f.header.id + '.TITLE']).toBe('Snapshot header');
+  const native = nativeConnectionCase('header-read-rollback');
+  expect(state.pending.dialog.header.values[f.header.id + '.TITLE']).toBe(
+    native.heldRead![0]!.TITLE,
+  );
+  const entries = Reflect.get(f.store, 'executions') as Map<string, { execution: object }>,
+    owned = Reflect.get(entries.get(state.id)!.execution, 'db') as DatabaseSync;
+  expect(
+    sqlRows(
+      owned
+        .prepare(
+          'SELECT ID,TITLE FROM ' +
+            quote(physicalTable(owned, f.document.id, f.lookup.id)) +
+            ' ORDER BY ID',
+        )
+        .all(),
+      ['ID', 'TITLE'],
+    ),
+  ).toEqual(native.inside);
   expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
   await f.store.cancelExecution(f.id, state.id, 'owner');
   const db = new DatabaseSync(f.mainPath);
   try {
     const table = quote(physicalTable(db, f.document.id, f.lookup.id));
     expect(db.prepare('SELECT TITLE FROM ' + table + ' WHERE ID=99').get()).toBeUndefined();
+    expect(
+      sqlRows(db.prepare('SELECT ID,TITLE FROM ' + table + ' ORDER BY ID').all(), ['ID', 'TITLE']),
+    ).toEqual(native.afterRollback);
   } finally {
     db.close();
   }

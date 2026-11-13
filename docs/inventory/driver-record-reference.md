@@ -80,3 +80,11 @@ JSON全体の`comparedBehaviorEqual`はfalse。以前の[動的候補APIの版�
 - 99を返すだけの子でもcallFunctionの次の文は実行する。原版が最終的にどの経路で終了するかは本プローブの対象外。
 
 Webも同じ実行環境を中断/再開する。既存の失敗伝播契約として子の99を記録し、その後の確定/正常終了は許可しない。この最終終了の規則は本比較で原版互換が証明されたものではない。入力ダイアログのGUI、原版スクリプトから実際の子画面を開く全操作、画面型別の全引数は未比較。
+
+## 2026-11-13 W14 retained readers / W14b fresh prompt reference
+
+W14 (`4c6c0385`) actually consumes all nine cumulative `xf200RuleCalls` arrays and compares all four complete maps, exact guarded arguments, current/old/strictly retained field and pending7/committed8/rollback rows on both Web definition routes. The historical VALUE-only reader and complete original child/GUI/event execution remain distinct; see [W14 boundaries](driver-interactive-1113a-reference.md).
+
+W14b adds a genuine same-input `xf200Prompts` reader (`application-o09-prompt-call.test.ts`, `tests/fixtures/o09-prompt-call.ts`), both saved/applied authored/imported routes. All nine original arrays/both versions are actually read, alongside a [fresh known-command capture](driver-prompt-call-1113a-reference.md) under producer `4b4c4ce9`. Fresh evidence does not repair historical unknown invocations. A real Web XF000 child reports its actual function/parameters, then returns the exact injected native input (00/string,01/string,00/explicit map NULL,00/self RETURN_TO). Actual public parent prompt uses the same send/get mapping and source key, preserving current/old values as captured. This is not a physical database NULL substitute.
+
+An explicit CHECK getter-observation wrapper uses a **Web-only virtual MEASURE trigger**, so setup BU cannot masquerade as the post-prompt observation. The script reads actual current/old getters and strict held-field identity; public offered value before/after CHECK and the complete physical row before/after parent cancellation are guarded. CHECK is not claimed to be an automatic original prompt event, and its broader preview semantics are not native-certified. The native probe injects child execution/fields and intercepts `returnTo`; its callback target is **not** compared to real window closure/routing. Actual Web self-return retains the owner, but complete original dispatch/admission/returnTo lifecycle stays unverified. No original bytes or historical unknown provenance changed, no product fix or capability promotion. Exact selected evidence is in `docs/tasks/O09.md`.

@@ -38,7 +38,7 @@ const inspect = (value: Matrix) => inspectMatrix(root, value, ledger, m1);
 test('O09 denominator, original cases, versions, reader selectors, M1 definitions and gaps remain explicit', () => {
   expect(inspect(matrix)).toEqual([]);
   expect(matrix.rows.map((row) => row.id)).toEqual(ledger.items.map((item) => item.id));
-  expect(matrix.captures).toHaveLength(31);
+  expect(matrix.captures).toHaveLength(34);
   expect(
     matrix.rows
       .filter((row) => !row.captures.length)
@@ -67,6 +67,8 @@ test('O09 denominator, original cases, versions, reader selectors, M1 definition
     '1111a2-number-overlap-diff',
     '1111a-evaluator-conflict-diff',
     '1113a-system-conflict',
+    '1113a-w13-publication-winner',
+    '1113a-w13-writer-conflict',
   ]);
 });
 
@@ -354,6 +356,9 @@ test('O09 unavailable historical objects and legacy unknown commands remain expl
         'docs/inventory/driver-record-call-1113a-reference.json',
         'docs/inventory/driver-api-core-1113a-reference.json',
         'docs/inventory/driver-session-scalars-1113a-reference.json',
+        'docs/inventory/driver-sql-connections-1113a-reference.json',
+        'docs/inventory/driver-interactive-1113a-reference.json',
+        'docs/inventory/driver-prompt-call-1113a-reference.json',
         'docs/inventory/report-boundary-1111a-reference.json',
       ].includes(capture.file)
     )
@@ -677,7 +682,7 @@ test('O09 async producer preflight refuses an invalid reader inventory without l
     scope: { integrationEligible: false },
   });
   expect('unitResult' in report).toBe(false);
-});
+}, 90_000); // Real checkout-wide immutable snapshots include captured assets; bounded host I/O, not a guest-script budget.
 
 test('O09 new capture producer records actual argv and refuses to attribute uncommitted probe bytes to HEAD', () => {
   const source = readFileSync('tools/verify-driver-reference.ts', 'utf8');
@@ -733,8 +738,10 @@ test.each(['E18', 'O02', 'O09'])(
     for (const outcome of ['normal', 'failure', 'cancel', 'conflict'] as const)
       expect(audit.outcomes[outcome]).toMatchObject({ state: 'exercised', side: 'web-only' });
     expect(matrix.rows.find((row) => row.id === id)?.outcomes).toEqual(
-      // Native batch/S14 caller outcomes, not the Web-only publisher lifecycle audit.
-      id === 'O09' ? ['cancel', 'conflict', 'failure', 'normal'] : [],
+      // Native batch/S14/SQL data projections, not promotion of the separate Web publication mechanisms.
+      id === 'O09' || id === 'O02'
+        ? ['cancel', 'conflict', 'failure', 'normal']
+        : ['conflict', 'failure', 'normal'], // No native DialogSQL cancel operation; bundled Statement.cancel is unsupported.
     );
   },
 );

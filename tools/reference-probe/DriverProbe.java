@@ -2035,6 +2035,15 @@ public final class DriverProbe {
       });
       Map<String, Object> output = map("database", "fresh temporary Derby", "scope", "original methods; GUI constructor bypassed",
         "version", DialogAbout.class.getField("VERSION").get(null));
+      if(args.length>1&&args[1].equals("--prompt-calls")) {
+        output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;
+      }
+      if(args.length>1&&args[1].equals("--interactive")) {
+        InteractiveProbe.run(session,(Unsafe)unsafeField.get(null),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;
+      }
+      if(args.length>1&&args[1].equals("--sql-connections")) {
+        SQLConnectionsProbe.sqlConnections(session,(Unsafe)unsafeField.get(null),auto,manual,instance,output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;
+      }
       if(args.length>1&&args[1].equals("--session-scalars")) {
         if(args.length!=3)throw new IllegalArgumentException("Committed scalar input required");sessionScalars(session,auto,manual,args[2],output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;
       }

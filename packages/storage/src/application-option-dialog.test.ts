@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutionReply, ExecutionState } from '@xtea/model';
 import { optionDialogFixture } from '../../../tests/fixtures/option-dialog';
+import interactiveReference from '../../../docs/inventory/driver-interactive-1113a-reference.json';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -69,11 +70,16 @@ test.each([
     const f = setup(prefix, undefined, distinct);
     let state = await f.start();
     expect(option(state)).toMatchObject({ options: ['Same', 'Same', 'Tail'], width: 62 });
+    expect(option(state).options).toEqual(
+      interactiveReference.binary.optionRequests[0]!.presented.options,
+    );
     expect(f.rows()).toEqual([]);
     expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
     expect(f.store.activeApplication(f.id, 'owner').execution).toEqual(state);
     state = await f.reply(state, { choice: 1 });
-    expect(option(state).options).toHaveLength(4);
+    expect(option(state).options).toEqual(
+      interactiveReference.binary.optionRequests[1]!.presented.options,
+    );
     expect(option(state).width).toBe(62); // automatic width freezes at the first request
     state = await f.reply(state, { choice: 3 });
     expect(option(state).width).toBe(620);
@@ -82,7 +88,14 @@ test.each([
     expect(() => f.reply(state, { choice: 0 })).toThrow('選択肢');
     state = await f.reply(state, { cancel: true });
     expect(state.status, state.error).toBe('completed');
-    expect(state.result).toMatchObject({ FIRST: 1, SECOND: 3, THIRD: -1, EMPTY: -1, COUNT: 4 });
+    const native = interactiveReference.binary.optionRequests;
+    expect(state.result).toMatchObject({
+      FIRST: native[0]!.reply,
+      SECOND: native[1]!.reply,
+      THIRD: native[2]!.reply,
+      EMPTY: native[3]!.reply,
+      COUNT: native[2]!.countAfter,
+    });
     expect(state.commits).toBe(1);
     expect(f.rows()).toHaveLength(1);
     expect(f.store.activeApplication(f.id, 'owner').session.attributes.OptionRuns).toBe('1');

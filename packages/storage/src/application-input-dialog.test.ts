@@ -9,6 +9,8 @@ import {
   inputDialogDecimalFallbackFixture,
 } from '../../../tests/fixtures/input-dialog';
 import { recordRuleCallFixture } from '../../../tests/fixtures/record-rule-call';
+import { nativeInputValues } from '../../../tests/fixtures/o09-interactive';
+import interactiveReference from '../../../docs/inventory/driver-interactive-1113a-reference.json';
 import { ProjectStore } from './index';
 
 function setup(prefix = 'InputAPI', script?: string) {
@@ -97,7 +99,24 @@ test.each(['InputAPI', 'Unrelated_Ids_29'])(
       size: 4,
       comment: 'Four characters',
     });
+    // Native decimal setValue(1.375) reached an inline modal: this initial
+    // formatted value is Web-only, not a native post-dialog/default claim.
     expect(fields[3]!.value).toBe('1.38');
+    expect(
+      fields.map((field) => ({
+        type: field.type,
+        area: field.area,
+        size: field.size,
+        decimal: field.decimal ?? 0,
+      })),
+    ).toEqual(
+      interactiveReference.binary.inputFlows[0]!.initial.map((field) => ({
+        type: field.type,
+        area: field.area,
+        size: field.size,
+        decimal: field.decimal,
+      })),
+    );
     expect(fields[12]).toMatchObject({ area: 0, size: 10, value: '' });
     expect(fields[8]!.type).toBe('PASSWORD');
     state = await f.reply(state, {
@@ -126,6 +145,10 @@ test.each(['InputAPI', 'Unrelated_Ids_29'])(
         emptyList: null,
       },
     });
+    // Per-getter observations after the same typed inputs; excludes the
+    // ignored ZEROFILL setter and empty-list exception (separate native alarms).
+    expect(state.result!.FIRST).toMatchObject(nativeInputValues('afterAccept'));
+    expect(state.result!.VALUES).toMatchObject(nativeInputValues('afterCancel'));
     expect(state.commits).toBe(1);
   },
 );

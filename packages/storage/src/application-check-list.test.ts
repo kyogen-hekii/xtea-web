@@ -3,19 +3,46 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { executionReplySchema, type ExecutionState, type ExecutionReply } from '@xtea/model';
+import {
+  executionReplySchema,
+  type ExecutionState,
+  type ExecutionReply,
+  type ApplicationDefinition,
+} from '@xtea/model';
 import { CheckList } from './application-check-list';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { ProjectStore } from './index';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import manifest from '../../../docs/inventory/o09-comparisons.json';
 
-function setup(prefix: string, text: string, child?: string) {
+function setup(prefix: string, text: string, child?: string, imported = false) {
   const f = executionFixture(prefix);
   f.root.scripts[0]!.text = text.replaceAll('$TABLE', f.table.id).replaceAll('$CHILD', f.child.id);
   if (child) f.child.scripts[0]!.text = child;
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-checklist-')));
   const id = store.create({ name: prefix }).id;
-  store.saveApplication(id, 0, f.definition);
-  store.applyApplication(id, 1, f.document.id);
+  let definition: ApplicationDefinition = f.definition;
+  if (imported) {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'Imported native CheckList inputs',
+      files: [
+        {
+          name: 'checks.xeaf',
+          base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+        },
+      ],
+    });
+    definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+    );
+  }
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, definition.documents[0]!.id);
   const start = (parameters: Record<string, unknown> = {}, client = 'owner') =>
     store.startExecution(
       id,
@@ -34,6 +61,43 @@ function setup(prefix: string, text: string, child?: string) {
 }
 const insert =
   "var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();";
+
+test('W14 every retained CheckList capture is consumed with version-specific counts visible', () => {
+  const reference = JSON.parse(
+    readFileSync('docs/inventory/driver-checklist-reference.json', 'utf8'),
+  );
+  const files = [
+    'docs/inventory/driver-button-reference.json',
+    'docs/inventory/driver-checklist-reference.json',
+    'docs/inventory/driver-column-value-reference.json',
+    'docs/inventory/driver-header-execution-reference.json',
+    'docs/inventory/driver-header-reference.json',
+    'docs/inventory/driver-multi-row-reference.json',
+    'docs/inventory/driver-return-routing-reference.json',
+    'docs/inventory/driver-selection-exit-reference.json',
+  ];
+  expect(
+    manifest.captures
+      .filter((cap) => cap.roots.some((root) => root.endsWith('/checkLists')))
+      .map((cap) => cap.file),
+  ).toEqual(files);
+  for (const file of files) {
+    const value = JSON.parse(readFileSync(file, 'utf8'));
+    for (const side of ['binary', 'pinned'])
+      expect(value[side].checkLists).toEqual(reference[side].checkLists);
+  }
+  expect(
+    reference.binary.checkLists.map((item: { rowsBefore: number; rowsAfter: number }) => [
+      item.rowsBefore,
+      item.rowsAfter,
+    ]),
+  ).not.toEqual(
+    reference.pinned.checkLists.map((item: { rowsBefore: number; rowsAfter: number }) => [
+      item.rowsBefore,
+      item.rowsAfter,
+    ]),
+  );
+});
 
 test.each(['Checklist', 'Unrelated'])(
   'CheckList APIs match distributed Driver behavior across seven cases (%s)',
@@ -71,6 +135,8 @@ test.each(['Checklist', 'Unrelated'])(
     }
     instance.commit();instance.returnMap.put('results',results);
   `,
+      undefined,
+      prefix === 'Unrelated', // Alternate test case exercises the imported route.
     );
     let state = await f.start();
     for (const item of expected) {

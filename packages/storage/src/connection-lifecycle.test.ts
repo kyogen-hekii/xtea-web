@@ -4,6 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
+import reference from '../../../docs/inventory/driver-sql-connections-1113a-reference.json';
+import { provenanceErrors } from '../../../tools/o09-comparison';
+import {
+  nativeConnectionCase,
+  sqlConnectionReference,
+} from '../../../tests/fixtures/o09-sql-connections';
 import type { ExecutionState } from '@xtea/model';
 import { concurrencyRecoveryFixture } from '../../../tests/fixtures/concurrency-recovery';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
@@ -94,6 +100,7 @@ for (const retirement of ['cancel/end', 'revoke', 'timeout', 'shutdown'] as cons
   test(`I05 C1/C2: ${retirement} releases the shared main connection and snapshot, preserving only real checkpoints`, async () => {
     const { root, store } = storeFixture();
     const c = controller(store);
+    expect(provenanceErrors('.', reference)).toEqual([]);
     bindSnapshot(store, c.id, root);
     if (retirement === 'timeout') vi.useFakeTimers();
     try {
@@ -103,6 +110,9 @@ for (const retirement of ['cancel/end', 'revoke', 'timeout', 'shutdown'] as cons
       const first = ensureSubDb(db, join(root, c.id), c.f.document.id, 'SNAPSHOT');
       const reused = ensureSubDb(db, join(root, c.id), c.f.document.id, 'SNAPSHOT');
       expect(reused.schema).toBe(first.schema);
+      expect(reused.schema === first.schema).toBe(
+        sqlConnectionReference.binary.connectionFacts.sameSubHandle,
+      );
       expect(db.prepare('PRAGMA database_list').all()).toHaveLength(2);
       expect(db.prepare('SELECT * FROM ' + reused.table('item')).all()).toEqual([{ id: 1 }]);
       expect(() => db.exec('INSERT INTO ' + reused.table('item') + ' VALUES (2)')).toThrow(
@@ -110,6 +120,9 @@ for (const retirement of ['cancel/end', 'revoke', 'timeout', 'shutdown'] as cons
       );
       const before = c.observe();
       expect(before.rows.map((row) => row.ID)).toEqual(['committed']);
+      expect(before.rows.map((row) => String(row.ID))).toEqual(
+        nativeConnectionCase('checkpoint-rollback').afterRollback!.map((row) => row.ID),
+      );
       const sessions = Reflect.get(store, 'sessions') as Map<string, RuntimeSession>;
       const published = structuredClone(sessions.get(owner + ':' + c.id));
       expect(published?.attributes).toEqual({ checkpoint: 'kept' });

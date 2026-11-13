@@ -19,6 +19,9 @@ export function referenceProbeOptions(options: string[], lab: string) {
     | '--record-call'
     | '--api-core'
     | '--session-scalars'
+    | '--sql-connections'
+    | '--interactive'
+    | '--prompt-calls'
     | undefined;
   let explicitJava = false;
   for (const option of options) {
@@ -37,7 +40,10 @@ export function referenceProbeOptions(options: string[], lab: string) {
       option === '--system-variants' ||
       option === '--record-call' ||
       option === '--api-core' ||
-      option === '--session-scalars'
+      option === '--session-scalars' ||
+      option === '--sql-connections' ||
+      option === '--interactive' ||
+      option === '--prompt-calls'
     ) {
       if (profile) throw new Error('Specify exactly one reference profile.');
       profile = option;

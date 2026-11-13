@@ -4,6 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { o09SqlPublication } from '../../../tests/fixtures/o09-sql-publication';
+import reference from '../../../docs/inventory/driver-sql-connections-1113a-reference.json';
+import { provenanceErrors } from '../../../tools/o09-comparison';
+import {
+  nativeSqlCase,
+  nativeConsoleRows,
+  sqlRows,
+} from '../../../tests/fixtures/o09-sql-connections';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
@@ -16,6 +23,7 @@ afterEach(async () => {
   }
 });
 async function setup(imported: boolean) {
+  expect(provenanceErrors('.', reference)).toEqual([]);
   const model = o09SqlPublication(imported),
     path = mkdtempSync(join(tmpdir(), 'xtea-o09-publish-')),
     store = new ProjectStore(path),
@@ -59,6 +67,14 @@ test.each([false, true])('O09 E18 normal authored/imported %s', async (imported)
     `SELECT COALESCE(NULLIF(LABEL,'never'),'fallback') AS TEXT FROM ${f.table} WHERE ID IN (SELECT ID FROM ${f.table} WHERE ABS(ID)=1)`,
   );
   expect(reply.rows).toEqual([['one']]);
+  expect(reply.rows).toEqual(nativeConsoleRows(nativeSqlCase('predicate-default').console.message));
+  expect(
+    sqlRows(f.db.prepare('SELECT ID,LABEL,V FROM ' + f.table + ' ORDER BY ID').all(), [
+      'ID',
+      'LABEL',
+      'V',
+    ]),
+  ).toEqual(nativeSqlCase('predicate-default').rowsAfter);
   expect(f.db.prepare('SELECT ID,V FROM ' + f.table + ' ORDER BY ID').all()).toEqual([
     { ID: 1, V: '1970-01-07' },
     { ID: 2, V: '1970-01-07' },
@@ -71,6 +87,13 @@ test.each([false, true])('O09 E18 failure authored/imported %s', async (imported
     f.sql(`INSERT INTO ${f.table}(ID,LABEL) VALUES(3,'provisional'),(1,'collision')`, true),
   ).rejects.toMatchObject({ outcome: 'rolled-back' });
   expect(f.snapshot()).toEqual(before);
+  expect(
+    sqlRows(f.db.prepare('SELECT ID,LABEL,V FROM ' + f.table + ' ORDER BY ID').all(), [
+      'ID',
+      'LABEL',
+      'V',
+    ]),
+  ).toEqual(nativeSqlCase('statement-failure').rowsAfter);
 });
 test.each([false, true])('O09 E18 cancel authored/imported %s', async (imported) => {
   const f = await setup(imported),
@@ -116,6 +139,13 @@ test.each([false, true])('O09 E18 conflict authored/imported %s', async (importe
     ['winner'],
     ['two'],
   ]);
+  expect(
+    sqlRows(f.db.prepare('SELECT ID,LABEL,V FROM ' + f.table + ' ORDER BY ID').all(), [
+      'ID',
+      'LABEL',
+      'V',
+    ]),
+  ).toEqual(nativeSqlCase('writer-conflict').rowsAfter);
 });
 test.each([false, true])('O09 O02 normal authored/imported %s', async (imported) => {
   const f = await setup(imported);
@@ -127,6 +157,9 @@ test.each([false, true])('O09 O02 normal authored/imported %s', async (imported)
     confirmDestructive: true,
   });
   await f.sql(`INSERT INTO ${f.table}(ID,LABEL) VALUES(3,'new-default')`, true);
+  expect(
+    sqlRows(f.db.prepare('SELECT ID,V FROM ' + f.table + ' ORDER BY ID').all(), ['ID', 'V']),
+  ).toEqual(sqlRows(nativeSqlCase('default-change').rowsAfter, ['ID', 'V']));
   expect(f.db.prepare('SELECT ID,V FROM ' + f.table + ' ORDER BY ID').all()).toEqual([
     { ID: 1, V: '1970-01-07' },
     { ID: 2, V: '1970-01-07' },
@@ -139,6 +172,13 @@ test.each([false, true])('O09 O02 failure authored/imported %s', async (imported
   const before = f.snapshot();
   expect(() => f.store.applyApplication(f.id, 2, f.document.id)).toThrow();
   expect(f.snapshot()).toEqual(before);
+  expect(
+    sqlRows(f.db.prepare('SELECT ID,LABEL,V FROM ' + f.table + ' ORDER BY ID').all(), [
+      'ID',
+      'LABEL',
+      'V',
+    ]),
+  ).toEqual(nativeSqlCase('default-failure').rowsAfterStatement);
   expect(
     f.store
       .application(f.id)
@@ -155,6 +195,9 @@ test.each([false, true])('O09 O02 cancel authored/imported %s', async (imported)
   expect(plan.blockingIssues).toEqual([]);
   expect(f.snapshot()).toEqual(before); // Withhold apply after preview; no in-flight synchronous cancellation claim.
   await f.sql(`INSERT INTO ${f.table}(ID,LABEL) VALUES(3,'old-default')`, true);
+  expect(
+    sqlRows(f.db.prepare('SELECT ID,V FROM ' + f.table + ' ORDER BY ID').all(), ['ID', 'V']),
+  ).toEqual(sqlRows(nativeSqlCase('default-withheld').rowsAfter, ['ID', 'V']));
   expect(f.db.prepare('SELECT V FROM ' + f.table + ' WHERE ID=3').get()).toEqual({
     V: '1970-01-07',
   });
@@ -167,6 +210,9 @@ test.each([false, true])('O09 O02 conflict authored/imported %s', async (importe
   expect(() => f.store.applyApplication(f.id, 1, f.document.id)).toThrow();
   expect(f.snapshot()).toEqual(before);
   await f.sql(`INSERT INTO ${f.table}(ID,LABEL) VALUES(3,'winner-default')`, true);
+  expect(
+    sqlRows(f.db.prepare('SELECT ID,V FROM ' + f.table + ' ORDER BY ID').all(), ['ID', 'V']),
+  ).toEqual(sqlRows(nativeSqlCase('default-change').rowsAfter, ['ID', 'V']));
   expect(f.db.prepare('SELECT V FROM ' + f.table + ' WHERE ID=3').get()).toEqual({
     V: '1970-01-09',
   });

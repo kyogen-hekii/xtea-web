@@ -369,6 +369,9 @@ test('KEYS echoes parameters; physical NULL columns clear mapped text and select
       'utf8',
     ),
   );
+  // Payload sanity only: this fixture's KEYS/physical-NULL inputs differ from
+  // the injected reply-map probe. Actual same-input field/oldValue comparison
+  // is application-o09-prompt-call.test.ts; do not count this block as parity.
   expect(original.binary.xf200Prompts).toEqual(original.pinned.xf200Prompts);
   expect(
     original.binary.xf200Prompts.map((item: { case: string; value: string; oldValue: string }) => [

@@ -1,4 +1,7 @@
 import { test, expect } from 'vitest';
+import reference from '../../../docs/inventory/driver-sql-connections-1113a-reference.json';
+import { provenanceErrors } from '../../../tools/o09-comparison';
+import { nativeConnectionCase, sqlRows } from '../../../tests/fixtures/o09-sql-connections';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -777,6 +780,7 @@ test('a remote alias chain protects main delete without reading local shadows', 
 });
 
 test('actual imported definitions and business data preserve their local copy while reading the bound sub-DB', () => {
+  expect(provenanceErrors('.', reference)).toEqual([]);
   const root = mkdtempSync(join(tmpdir(), 'i04-real-import-'));
   const store = new ProjectStore(join(root, 'projects'));
   const xml = `<System Name="ImportExample"><Table ID="CATALOG" Name="Catalog"><Field ID="ID" Name="ID" Type="INTEGER" Size="8" Nullable="F"/><Field ID="NOTE" Name="Note" Type="VARCHAR" Size="40" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="CatalogList" Type="XF100" Name="Browse" PrimaryTable="CATALOG"><Column DataSource="CATALOG.ID"/><Column DataSource="CATALOG.NOTE"/></Function></System>`;
@@ -827,9 +831,21 @@ test('actual imported definitions and business data preserve their local copy wh
   expect(store.applicationList(id, 'CatalogList', {}).records[0]!.values['CATALOG.NOTE']).toBe(
     'snapshot catalog',
   );
+  const native = nativeConnectionCase('imported-local-copy'),
+    values = store.applicationList(id, 'CatalogList', {}).records[0]!.values;
+  expect([{ ID: String(values['CATALOG.ID']), NOTE: values['CATALOG.NOTE'] }]).toEqual(
+    native.remote,
+  );
   const db = new DatabaseSync(join(store.root, id, 'data.sqlite3'));
   try {
     expect(db.prepare('SELECT NOTE FROM "legacy_CATALOG"').get()!.NOTE).toBe('imported shadow');
+    expect(
+      sqlRows(db.prepare('SELECT ID,NOTE,UPDCOUNTER FROM "legacy_CATALOG" ORDER BY ID').all(), [
+        'ID',
+        'NOTE',
+        'UPDCOUNTER',
+      ]),
+    ).toEqual(native.localCopy);
     expect(() => physicalTable(db, document.id, table.id)).toThrow(/READ/);
   } finally {
     db.close();
