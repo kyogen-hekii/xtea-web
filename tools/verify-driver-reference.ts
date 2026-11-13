@@ -11,7 +11,7 @@ import { referenceProbeOptions } from './reference-probe-options';
 const [labArg, sourceArg, outputArg, ...options] = process.argv.slice(2);
 if (!labArg || !sourceArg || !outputArg)
   throw new Error(
-    'Usage: tsx tools/verify-driver-reference.ts <XTeaLab> <Driver source root> <output.json> [--outcomes|--core|--owners|--outputs|--groups|--fonts|--batch|--record|--output-fields|--workbook-owners|--read-events|--system-variants] [--java-home=<absolute JDK>]',
+    'Usage: tsx tools/verify-driver-reference.ts <XTeaLab> <Driver source root> <output.json> [--outcomes|--core|--owners|--outputs|--groups|--fonts|--batch|--record|--output-fields|--workbook-owners|--read-events|--system-variants|--record-call|--api-core|--session-scalars] [--java-home=<absolute JDK>]',
   );
 const lab = resolve(labArg),
   source = resolve(sourceArg),
@@ -68,7 +68,11 @@ const repository = resolve(dirname(harness), '..', '..');
 const inputAssets =
   profile === '--fonts' || profile === '--output-fields'
     ? ['tests/fixtures/fonts/noto-sans-jp-three-glyphs.ttf', 'tests/fixtures/fonts/OFL.txt']
-    : [];
+    : profile === '--api-core'
+      ? ['tests/fixtures/o09-api-core-input.xml']
+      : profile === '--session-scalars'
+        ? ['tests/fixtures/o09-session-scalars-input.xml']
+        : [];
 const inputAssetHashes = Object.fromEntries(
   inputAssets.map((file) => [file, hash(join(repository, file))]),
 );
@@ -114,7 +118,7 @@ function probe(classes: string[], name: string) {
     'xeadDriver.DriverProbe',
     result,
     ...(profile ? [profile] : []),
-    ...(['--fonts', '--output-fields'].includes(profile ?? '')
+    ...(['--fonts', '--output-fields', '--api-core', '--session-scalars'].includes(profile ?? '')
       ? [join(repository, inputAssets[0]!)]
       : []),
   ]);
@@ -208,55 +212,67 @@ writeFileSync(
         },
         injected: {
           children:
-            profile === '--system-variants'
-              ? 'No child dispatch. Actual XF000 caller/Session independent variants and retained native Evaluator stale-save. Ordinary pending business rows stage the core selector post-operation state; earlier events/API counts are not this S14 projection.'
-              : profile === '--read-events'
-                ? 'No child execution. Actual XF100/XF110 main listing and selected XF110 sublist fetch/reference methods. Entry activation, used reference and empty filters initialized explicitly; no copied event loop, SQL or selection answer.'
-                : profile === '--workbook-owners'
-                  ? 'No child execution. Actual XF110 sublist selected-row fetch/columns/workbook or XF200 generated key SELECT/fields/workbook. Selected main-list IDs and initial record key are explicit injections.'
-                  : profile === '--output-fields'
-                    ? 'No child execution. Actual field constructor/JDBC hydration/formatter and original PDF generation. Resource modal/Session-font-initialization limits are explicit, not native GUI comparisons.'
-                    : profile === '--record'
-                      ? 'No child execution; actual full-field XF200 generated primary/reference SQL and read/check/update loop, not modal/full execute.'
-                      : profile === '--batch'
-                        ? 'Actual XF000 child execute/close through injected Session dispatch from original batch successor loop. Main Session menu/GUI dispatch is not claimed.'
-                        : profile === '--fonts'
-                          ? 'No child execution. Actual XF290 PDF generation with explicit test font/style inputs; no field fetch/events/transaction-close claim.'
-                          : profile === '--groups'
-                            ? 'No child execution. Actual fresh Derby hydration, XF110 detail column, RowNumber sorting and group-key break methods only; batch table is an unexecuted nonnull marker.'
-                            : profile === '--outputs'
-                              ? 'No child execution. Actual XF290 private PDF generator/keyword and XF100 full workbook writer called directly. Per-case renderer/column injection boundaries are explicit; artifact bytes are not normalized.'
-                              : profile === '--owners'
-                                ? 'No child execution. Owner methods and XF200 phase/action methods called directly; numbering uses separate actual Session/JDBC owners, with an explicitly controlled after-SELECT scheduling barrier for one case.'
-                                : profile === '--core'
-                                  ? 'No child execution in --core. XF000 methods execute authored scripts directly; evaluator caller is an XFScriptable proxy. PromptSession and the other default-profile adapters are not executed.'
-                                  : 'PromptSession.executeFunction supplies fixed child maps and selected DB effects; method-specific scope is retained in each result.',
+            profile === '--session-scalars'
+              ? 'No child dispatch. Original Session getters through actual Nashorn session binding; actual XFUtility formatter. Input metadata, storage DDL, seeds and corruptions are immutable; no copied getter logic.'
+              : profile === '--api-core'
+                ? 'Actual original core selector operations/rules from committed input XML, plus field controls, dynamic script/variant API and clear. Native cancel uses real empty-message cancel method at the caller boundary instead of presenting the Web waiting form. No GUI admission or whole-child-flow equivalence.'
+                : profile === '--record-call'
+                  ? 'Actual XF200 numbered CALL method and conditional same-owner fetch; actual XF000 child changes row and commits/returns through injected Session dispatch. Menu/GUI admission is not executed.'
+                  : profile === '--system-variants'
+                    ? 'No child dispatch. Actual XF000 caller/Session independent variants and retained native Evaluator stale-save. Ordinary pending business rows stage the core selector post-operation state; earlier events/API counts are not this S14 projection.'
+                    : profile === '--read-events'
+                      ? 'No child execution. Actual XF100/XF110 main listing and selected XF110 sublist fetch/reference methods. Entry activation, used reference and empty filters initialized explicitly; no copied event loop, SQL or selection answer.'
+                      : profile === '--workbook-owners'
+                        ? 'No child execution. Actual XF110 sublist selected-row fetch/columns/workbook or XF200 generated key SELECT/fields/workbook. Selected main-list IDs and initial record key are explicit injections.'
+                        : profile === '--output-fields'
+                          ? 'No child execution. Actual field constructor/JDBC hydration/formatter and original PDF generation. Resource modal/Session-font-initialization limits are explicit, not native GUI comparisons.'
+                          : profile === '--record'
+                            ? 'No child execution; actual full-field XF200 generated primary/reference SQL and read/check/update loop, not modal/full execute.'
+                            : profile === '--batch'
+                              ? 'Actual XF000 child execute/close through injected Session dispatch from original batch successor loop. Main Session menu/GUI dispatch is not claimed.'
+                              : profile === '--fonts'
+                                ? 'No child execution. Actual XF290 PDF generation with explicit test font/style inputs; no field fetch/events/transaction-close claim.'
+                                : profile === '--groups'
+                                  ? 'No child execution. Actual fresh Derby hydration, XF110 detail column, RowNumber sorting and group-key break methods only; batch table is an unexecuted nonnull marker.'
+                                  : profile === '--outputs'
+                                    ? 'No child execution. Actual XF290 private PDF generator/keyword and XF100 full workbook writer called directly. Per-case renderer/column injection boundaries are explicit; artifact bytes are not normalized.'
+                                    : profile === '--owners'
+                                      ? 'No child execution. Owner methods and XF200 phase/action methods called directly; numbering uses separate actual Session/JDBC owners, with an explicitly controlled after-SELECT scheduling barrier for one case.'
+                                      : profile === '--core'
+                                        ? 'No child execution in --core. XF000 methods execute authored scripts directly; evaluator caller is an XFScriptable proxy. PromptSession and the other default-profile adapters are not executed.'
+                                        : 'PromptSession.executeFunction supplies fixed child maps and selected DB effects; method-specific scope is retained in each result.',
           database:
             'Fresh temporary Derby; authored tables and rows; no original application DB opened. Two real JDBC connections provide caller transactions and independent writes; explicit caller rollback is separately recorded.',
           display:
-            profile === '--system-variants'
-              ? 'Headless true. Original Session getters/setter, auto-commit JDBC and actual XF000 execute/close/commit/rollback/cancel/failure plus retained Evaluator counter execute. Constructors/login/log/error-dialog presentation injected in XF000 only; Session inline modal paths retain actual HeadlessException boundaries, not fabricated post-dialog defaults.'
-              : profile === '--read-events'
-                ? 'Headless true. Real primary/reference SQL, column constructors/JDBC hydration, native script selection/evaluation/Hold and row objects execute. Constructors/login/activation/listing call, cursor/messages and header/editor presentation initialized/injected. No GUI filter predicate, close, AS or mutations.'
-                : profile === '--workbook-owners'
-                  ? 'Headless true. Native field/column constructors, hydration, external formats and workbook methods execute. Swing/login/initial mode/key/selected-list ID set, temp allocation and header/editor presentation injected. No main-list filter parser, GUI OUTPUT launch or full execute/close equivalence.'
-                  : profile === '--output-fields'
-                    ? 'Headless true; original XF290 fields/formatting and PDF output run, without display overrides. Explicit BODY/JP loaded font-map inputs, temp/image folder and constructors/login bypassed. Inline image failure modal remains HeadlessException/partial output; registered missing-font load is an explicit initialization-boundary observation, not fabricated fallback completion.'
-                    : profile === '--record'
-                      ? 'Headless true; XF200 constructors/login/initial parameter selection and UI title/visibility/message routing injected. Real fields, SQL generators, references, key checks, scripts and update/close execute. No primary/reference SQL or key-validation answer override.'
-                      : profile === '--batch'
-                        ? 'Headless true; original batch selected-row fetch, validation, CHECK/write loop, table SQL, AU/AC scripts and real XF000 children execute. Constructors/login/main-list selection/visibility/presentation injected. Outer modal exception routing removes only UI; inline HeadlessException is retained explicitly, not treated as original exception wording.'
-                        : profile === '--fonts'
-                          ? 'Headless true. Constructors/login bypassed; actual XF290 phrase/font/style/PDF methods execute. BODY resolves to Helvetica/Cp1252; JP to explicitly passed existing test-only Noto subset/Identity-H. Input font and OFL are byte-hashed before/after. No font install or desktop.'
-                          : profile === '--groups'
-                            ? 'Headless true; constructors/login/column metadata bypassed; actual native hydration/sort/key-boundary methods execute. Unexpected hydration errors throw instead of entering a window.'
-                            : profile === '--outputs'
-                              ? 'Headless true. Unsafe bypasses Swing constructors/login; PDF external display strings, Helvetica resolution and isolated retained temp-file allocation injected. Real XF290_Phrase, PDF keyword/graphics/image/barcode generation run. XF100 real Derby hydration/column formatters/cell objects and workbook writer run; header labels/bounds and column metadata fields injected. No browseFile or external program permitted.'
-                              : profile === '--owners'
-                                ? 'Headless true. Native owner close/checkpoint/cancel(empty) methods execute, with visibility/message routing/function-log publication replaced. XF200 phase methods use actual script selectors/evaluation; SQL/key validation and absent field components are explicit injections; XF300 detail listing/AR-AS methods use empty column/filter components and an injected presentation clear. Error-close is an explicit rollback then terminal call, not native modal exception presentation. Numbering missing-ID attempts a modal message, caught by the original method in headless mode.'
-                                : profile === '--core'
-                                  ? 'Headless true. Swing constructors/login/native windows bypassed. CoreFunction visibility and exception-modal handlers injected; handler rollback/error-close sequence retained, not a direct observation of native modal exception handlers. CoreSession replaces function-close log publication; exact publication text is retained in subprocess stdout, and only XFUtility two-space line-end clock suffixes are normalized to <clock> in comparison projections.'
-                                  : 'Swing constructors/login/native windows bypassed; real components with recording or no-op display adapters. Per-case scope describes further injection.',
+            profile === '--session-scalars'
+              ? 'Headless true. Constructor/login bypassed; real Session metadata/settings/connections/empty offDateList initialized. Explicit text storage for NUMERIC/DATE lookup values admits corrupt-reader cases, not native DDL/write-admission parity. Distribution public Session.formatDate is called when reflected; absent pinned member remains non-comparison; valid formats also use actual XFUtility. Inline modal boundaries never prove post-dialog return.'
+              : profile === '--api-core'
+                ? 'Headless true. Real Operator/Evaluator/field/session and dynamic methods execute; input XML defines generic tables/scripts/seeds/cases. Same var session=instance.getSession binding bridge. CoreFunction constructor/login/log/exception presentation injected; dynamic empty cancellation only removes message presentation, does not invent unwinding.'
+                : profile === '--record-call'
+                  ? 'Headless true. XF200 real field constructors, generated primary/reference SQL, selector/bindings and conditional CALL reread execute; same owner/engine/bindings/field identity retained. Initial EDIT fetch+entry-BU initialized explicitly, never an extra BU injected after CALL. Constructor/login/menu dispatch/title/cursor/messages are explicit boundaries.'
+                  : profile === '--system-variants'
+                    ? 'Headless true. Original Session getters/setter, auto-commit JDBC and actual XF000 execute/close/commit/rollback/cancel/failure plus retained Evaluator counter execute. Constructors/login/log/error-dialog presentation injected in XF000 only; Session inline modal paths retain actual HeadlessException boundaries, not fabricated post-dialog defaults.'
+                    : profile === '--read-events'
+                      ? 'Headless true. Real primary/reference SQL, column constructors/JDBC hydration, native script selection/evaluation/Hold and row objects execute. Constructors/login/activation/listing call, cursor/messages and header/editor presentation initialized/injected. No GUI filter predicate, close, AS or mutations.'
+                      : profile === '--workbook-owners'
+                        ? 'Headless true. Native field/column constructors, hydration, external formats and workbook methods execute. Swing/login/initial mode/key/selected-list ID set, temp allocation and header/editor presentation injected. No main-list filter parser, GUI OUTPUT launch or full execute/close equivalence.'
+                        : profile === '--output-fields'
+                          ? 'Headless true; original XF290 fields/formatting and PDF output run, without display overrides. Explicit BODY/JP loaded font-map inputs, temp/image folder and constructors/login bypassed. Inline image failure modal remains HeadlessException/partial output; registered missing-font load is an explicit initialization-boundary observation, not fabricated fallback completion.'
+                          : profile === '--record'
+                            ? 'Headless true; XF200 constructors/login/initial parameter selection and UI title/visibility/message routing injected. Real fields, SQL generators, references, key checks, scripts and update/close execute. No primary/reference SQL or key-validation answer override.'
+                            : profile === '--batch'
+                              ? 'Headless true; original batch selected-row fetch, validation, CHECK/write loop, table SQL, AU/AC scripts and real XF000 children execute. Constructors/login/main-list selection/visibility/presentation injected. Outer modal exception routing removes only UI; inline HeadlessException is retained explicitly, not treated as original exception wording.'
+                              : profile === '--fonts'
+                                ? 'Headless true. Constructors/login bypassed; actual XF290 phrase/font/style/PDF methods execute. BODY resolves to Helvetica/Cp1252; JP to explicitly passed existing test-only Noto subset/Identity-H. Input font and OFL are byte-hashed before/after. No font install or desktop.'
+                                : profile === '--groups'
+                                  ? 'Headless true; constructors/login/column metadata bypassed; actual native hydration/sort/key-boundary methods execute. Unexpected hydration errors throw instead of entering a window.'
+                                  : profile === '--outputs'
+                                    ? 'Headless true. Unsafe bypasses Swing constructors/login; PDF external display strings, Helvetica resolution and isolated retained temp-file allocation injected. Real XF290_Phrase, PDF keyword/graphics/image/barcode generation run. XF100 real Derby hydration/column formatters/cell objects and workbook writer run; header labels/bounds and column metadata fields injected. No browseFile or external program permitted.'
+                                    : profile === '--owners'
+                                      ? 'Headless true. Native owner close/checkpoint/cancel(empty) methods execute, with visibility/message routing/function-log publication replaced. XF200 phase methods use actual script selectors/evaluation; SQL/key validation and absent field components are explicit injections; XF300 detail listing/AR-AS methods use empty column/filter components and an injected presentation clear. Error-close is an explicit rollback then terminal call, not native modal exception presentation. Numbering missing-ID attempts a modal message, caught by the original method in headless mode.'
+                                      : profile === '--core'
+                                        ? 'Headless true. Swing constructors/login/native windows bypassed. CoreFunction visibility and exception-modal handlers injected; handler rollback/error-close sequence retained, not a direct observation of native modal exception handlers. CoreSession replaces function-close log publication; exact publication text is retained in subprocess stdout, and only XFUtility two-space line-end clock suffixes are normalized to <clock> in comparison projections.'
+                                        : 'Swing constructors/login/native windows bypassed; real components with recording or no-op display adapters. Per-case scope describes further injection.',
         },
         exactCommand: JSON.stringify([
           process.execPath,

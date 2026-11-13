@@ -16,6 +16,9 @@ export function referenceProbeOptions(options: string[], lab: string) {
     | '--workbook-owners'
     | '--read-events'
     | '--system-variants'
+    | '--record-call'
+    | '--api-core'
+    | '--session-scalars'
     | undefined;
   let explicitJava = false;
   for (const option of options) {
@@ -31,7 +34,10 @@ export function referenceProbeOptions(options: string[], lab: string) {
       option === '--output-fields' ||
       option === '--workbook-owners' ||
       option === '--read-events' ||
-      option === '--system-variants'
+      option === '--system-variants' ||
+      option === '--record-call' ||
+      option === '--api-core' ||
+      option === '--session-scalars'
     ) {
       if (profile) throw new Error('Specify exactly one reference profile.');
       profile = option;

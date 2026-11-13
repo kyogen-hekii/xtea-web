@@ -231,18 +231,45 @@ export function provenanceErrors(
   const declaredInputs = new Map(Object.entries(inputHashes ?? {}));
   const prior = hashes?.priorU17Evidence as { path?: string; sha256?: string } | undefined;
   if (prior?.path) declaredInputs.set(prior.path, prior.sha256);
+  const assets = p.inputAssetHashes;
+  if (assets !== undefined) {
+    if (!assets || typeof assets !== 'object' || Array.isArray(assets))
+      errors.push('invalid captured input asset hashes');
+    else
+      for (const [path, digest] of Object.entries(assets)) {
+        if (!path.trim() || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) {
+          errors.push('missing or malformed captured input asset hash: ' + path);
+          continue;
+        }
+        if (declaredInputs.has(path) && declaredInputs.get(path) !== digest)
+          errors.push('conflicting captured input hash: ' + path);
+        else declaredInputs.set(path, digest);
+      }
+  }
   const snapshots = new Map<string, { snapshot: string; sha256: string }>();
-  if (p.inputSnapshots && !Array.isArray(p.inputSnapshots))
+  if (p.inputSnapshots !== undefined && !Array.isArray(p.inputSnapshots))
     errors.push('invalid captured input snapshots');
   else
-    for (const input of (p.inputSnapshots ?? []) as {
-      path: string;
-      snapshot: string;
-      sha256: string;
-    }[]) {
-      if (declaredInputs.get(input.path) !== input.sha256 || snapshots.has(input.path))
-        errors.push('captured input snapshot/hash differs: ' + input.path);
-      snapshots.set(input.path, input);
+    for (const candidate of (p.inputSnapshots ?? []) as unknown[]) {
+      const input = candidate as { path?: unknown; snapshot?: unknown; sha256?: unknown } | null;
+      if (
+        !input ||
+        typeof input !== 'object' ||
+        Array.isArray(input) ||
+        typeof input.path !== 'string' ||
+        !input.path.trim() ||
+        typeof input.snapshot !== 'string' ||
+        !input.snapshot.trim() ||
+        typeof input.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(input.sha256)
+      ) {
+        errors.push('invalid captured input snapshot');
+        continue;
+      }
+      const snapshot = { path: input.path, snapshot: input.snapshot, sha256: input.sha256 };
+      if (declaredInputs.get(snapshot.path) !== snapshot.sha256 || snapshots.has(snapshot.path))
+        errors.push('captured input snapshot/hash differs: ' + snapshot.path);
+      snapshots.set(snapshot.path, snapshot);
     }
   for (const [path, digest] of declaredInputs) {
     const source =
@@ -250,7 +277,7 @@ export function provenanceErrors(
     try {
       const resolved = resolve(root, source);
       if (
-        !inside(source, [snapshotDirectory, probeDirectory, inventoryDirectory]) ||
+        !inside(source, [resolve(root, 'tests/fixtures'), probeDirectory, inventoryDirectory]) ||
         sha256(readFileSync(resolved)) !== digest
       )
         errors.push('stale captured input: ' + path);

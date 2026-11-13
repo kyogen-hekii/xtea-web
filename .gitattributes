@@ -3,3 +3,5 @@
 docs/distribution/licenses/** -text
 # Original output evidence must retain exact PDF/ZIP/PNG bytes, including xref spaces.
 tests/fixtures/o09-native-outputs/** binary
+# Captured XML inputs are immutable byte evidence, not current producer definitions.
+tests/fixtures/reference-probe/*.xml -text

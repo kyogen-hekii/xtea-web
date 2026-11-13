@@ -4,6 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { o09CoreOutcomes } from '../../../tests/fixtures/o09-core-outcomes';
+import systemVariantReference from '../../../docs/inventory/driver-system-variants-1113a-reference.json';
+import {
+  systemVariantOutcome,
+  variantRows,
+  s14BusinessRows,
+} from '../../../tests/fixtures/o09-system-variants';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -101,6 +107,21 @@ function setup(route: 'Web' | 'imported') {
   return { model, store, id, snapshot, start };
 }
 
+function compareNativeVariant(
+  after: ReturnType<ReturnType<typeof setup>['snapshot']>,
+  scenario: string,
+) {
+  const native = systemVariantReference.binary.systemVariantOutcomes.find(
+    (c) => c.case === scenario,
+  );
+  if (!native) throw Error('Missing native S14 outcome ' + scenario);
+  expect(
+    variantRows(after.variants.filter((row) => String(row.IDVARIANT).trimEnd() === 'MARK')),
+  ).toEqual(variantRows(native.controlDurable));
+  if (scenario !== 'conflict')
+    expect(s14BusinessRows(after.items)).toEqual(s14BusinessRows(native.callerDurable));
+}
+
 function autonomousVariant(
   after: ReturnType<ReturnType<typeof setup>['snapshot']>,
   before: typeof after,
@@ -160,6 +181,7 @@ test.each(['Web', 'imported'] as const)(
     expect(after.session).toMatchObject({ BC: '1', AC: '1', BU: '1', AU: '1' });
     expect(after.history.length).toBe(before.history.length + 4);
     expect(after.reservations).toHaveLength(1);
+    compareNativeVariant(after, 'normal');
   },
 );
 
@@ -172,6 +194,7 @@ test.each(['Web', 'imported'] as const)(
     expect(done.status).toBe('failed');
     expect(done.error).toContain('O09 late failure after successful definition operations');
     const after = f.snapshot();
+    compareNativeVariant(after, 'failure');
     expect({
       ...autonomousVariant(after, before),
       numbers: before.numbers,
@@ -214,6 +237,7 @@ test.each(['Web', 'imported'] as const)(
     const done = await f.store.cancelExecution(f.id, pending.id, 'owner');
     expect(done.status).toBe('cancelled');
     const after = f.snapshot();
+    compareNativeVariant(after, 'cancel');
     expect({
       ...autonomousVariant(after, before),
       numbers: before.numbers,
@@ -294,5 +318,10 @@ test.each(['Web', 'imported'] as const)(
       ),
     ).toThrow('別の画面');
     expect(f.snapshot()).toEqual(winner);
+    compareNativeVariant(winner, 'conflict');
+    expect(String(held.values[f.model.variants + '.TXVALUE']).trimEnd()).toBe(
+      systemVariantOutcome('conflict').heldValue,
+    );
+    expect(systemVariantOutcome('conflict').staleCount).toBe(0);
   },
 );

@@ -1,6 +1,7 @@
 import { newDocument, newFunction, type ModelDocument } from '@xtea/model';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
 import reference from '../../docs/inventory/driver-record-1111a-reference.json';
+import callReference from '../../docs/inventory/driver-record-call-1113a-reference.json';
 export type NativeRecord = (typeof reference.binary.recordLoops)[number];
 export function o09NativeRecord(imported: boolean, original: NativeRecord) {
   const { bundle, sources } = importLegacyFiles({
@@ -58,6 +59,26 @@ export function o09NativeRecord(imported: boolean, original: NativeRecord) {
     },
   ];
   document.functions.push(seed);
+  if (original.case === 'reread') {
+    const child = newFunction('RECORD_CHANGE', table, 'XF000');
+    child.table = '';
+    child.fields = [];
+    child.scripts = [
+      {
+        id: 'execute',
+        name: 'Captured retained CALL child',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: callReference.binary.recordCalls.find((c) => c.case === 'call20')!.childScript,
+      },
+    ];
+    form.buttons = [
+      { caption: 'Check/update', action: 'EDIT', number: '2', position: 0 },
+      { caption: 'Reload by CALL', action: 'CALL(RECORD_CHANGE)', number: '3', position: 1 },
+    ];
+    document.functions.push(child);
+  }
   return {
     definition: { formatVersion: 2 as const, documents: [document], mappings: [] },
     document,

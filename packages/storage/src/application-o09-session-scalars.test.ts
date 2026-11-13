@@ -1,0 +1,210 @@
+import { afterEach, expect, test } from 'vitest';
+import { randomUUID, createHash } from 'node:crypto';
+import { provenanceErrors } from '../../../tools/o09-comparison';
+import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import reference from '../../../docs/inventory/driver-session-scalars-1113a-reference.json';
+import {
+  o09SessionScalar,
+  scalarDifference,
+  type ScalarCase,
+} from '../../../tests/fixtures/o09-session-scalars';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as q } from './application-store';
+const stores: ProjectStore[] = [];
+afterEach(async () => {
+  for (const store of stores.splice(0)) {
+    await store.closeExecutions();
+    rmSync(store.root, { recursive: true, force: true });
+  }
+});
+test('W12 scalar snapshot/input, Float bits and original version outcomes are immutable', () => {
+  expect(provenanceErrors('.', reference)).toEqual([]);
+  expect(reference.originalFilesUnchanged).toBe(true);
+  expect(reference.binary.publicSessionFormatDate).toBe(true);
+  expect(reference.pinned.publicSessionFormatDate).toBe(false);
+  expect(
+    createHash('sha256').update(readFileSync(reference.o09Provenance.probe.snapshot)).digest('hex'),
+  ).toBe(reference.probeSha256);
+  expect(reference.binary.scalarApiCases).toHaveLength(86);
+  for (const item of reference.binary.scalarApiCases) {
+    expect(item.rowsAfter).toEqual(item.rowsBefore);
+    expect(item.clockDayAfter).toBe(item.clockDayBefore);
+    const pinned = reference.pinned.scalarApiCases.find((c) => c.case === item.case)!;
+    if (item.kind === 'format-api') expect(pinned.available).toBe(false);
+    else {
+      const { publicFormat: _binary, ...binaryCommon } = item,
+        { publicFormat: _pinned, ...pinnedCommon } = pinned;
+      expect(binaryCommon).toEqual(pinnedCommon);
+    }
+    if (item.publicFormat?.available)
+      expect({ returned: item.publicFormat.returned, value: item.publicFormat.value }).toEqual({
+        returned: item.returned,
+        value: item.value,
+      });
+    if (item.valueClass === 'java.lang.Float') {
+      const b = new ArrayBuffer(4),
+        v = new DataView(b);
+      v.setFloat32(0, Number(item.value));
+      expect(v.getInt32(0)).toBe(item.floatBits);
+    }
+  }
+});
+const localDay = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+async function scalar(imported: boolean, item: ScalarCase) {
+  const model = o09SessionScalar(imported, item),
+    store = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-scalars-')));
+  stores.push(store);
+  const id = store.create({ name: 'Scalar API observations' }).id;
+  store.saveApplication(id, 0, model.definition);
+  store.applyApplication(id, 1, model.document.id);
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  const tableName = (logical: string) => q(physicalTable(db, model.document.id, logical));
+  const snapshot = () =>
+    Object.fromEntries(
+      model.document.tables.map((t) => [
+        t.id,
+        db
+          .prepare(
+            'SELECT * FROM ' +
+              tableName(t.id) +
+              ' ORDER BY ' +
+              t.keys
+                .find((k) => k.type === 'PK')!
+                .fields.map(q)
+                .join(','),
+          )
+          .all()
+          .map((row) =>
+            Object.fromEntries(
+              Object.entries(row).map(([key, value]) => [
+                key,
+                value === null ? null : String(value),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  let before;
+  try {
+    for (const seed of model.seeds)
+      for (const row of seed.rows) {
+        const keys = Object.keys(row);
+        db.prepare(
+          'INSERT INTO ' +
+            tableName(seed.table) +
+            '(' +
+            keys.map(q).join(',') +
+            ') VALUES(' +
+            keys.map(() => '?').join(',') +
+            ')',
+        ).run(...keys.map((key) => row[key]!));
+      }
+    for (const change of model.changes) {
+      let sql = change;
+      for (const table of model.document.tables)
+        sql = sql.replace(new RegExp('\\b' + table.id + '\\b', 'g'), tableName(table.id));
+      db.exec(sql);
+    }
+    // Owned fixture staging: canonical CHAR padding only, including raw SQL corruptions.
+    // NUMERIC/DATE text is never parsed, rounded, normalized or replaced with defaults.
+    for (const table of model.document.tables) {
+      const chars = table.fields.filter((f) => f.type === 'CHAR');
+      if (!chars.length) continue;
+      for (const row of db.prepare('SELECT rowid AS __row, * FROM ' + tableName(table.id)).all())
+        for (const field of chars)
+          if (typeof row[field.id] === 'string')
+            db.prepare(
+              'UPDATE ' + tableName(table.id) + ' SET ' + q(field.id) + '=? WHERE rowid=?',
+            ).run(String(row[field.id]).padEnd(field.size), row.__row as number);
+    }
+    before = snapshot();
+    expect(before).toEqual(item.rowsBefore);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const clockDayBefore = localDay();
+  let state;
+  try {
+    state = await store.startExecution(
+      id,
+      model.root.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    expect(['completed', 'failed', 'cancelled']).toContain(state.status);
+    expect(snapshot()).toEqual(before);
+  } finally {
+    db.close();
+  }
+  const result = {
+    clockDayBefore,
+    clockDayAfter: localDay(),
+    returned: state.status === 'completed',
+    value: state.result?.VALUE ?? null,
+    error: state.error ?? null,
+  };
+  mkdirSync('.scratch/o09-native/web-session-scalars', { recursive: true });
+  writeFileSync(
+    '.scratch/o09-native/web-session-scalars/' + item.case + '-' + imported + '.json',
+    JSON.stringify(result, null, 2),
+  );
+  expect(result.error ?? '').not.toMatch(/is not a function|redeclaration|Unknown function/i);
+  return result;
+}
+for (const item of reference.binary.scalarApiCases) {
+  test.each([false, true])(
+    `W12 scalar data/read control ${item.case} imported=%s`,
+    async (imported) => {
+      const actual = await scalar(imported, item);
+      if (['format-date-input-57', 'format-date-input-61'].includes(item.case)) {
+        expect(item.value).toBe(item.clockDayBefore.replaceAll('-', '/'));
+        expect(actual.clockDayAfter).toBe(actual.clockDayBefore);
+      }
+      if (!item.available) {
+        expect(item.available).toBe(false);
+        expect(actual.returned).toBe(false);
+      }
+      if (item.rootError === 'java.awt.HeadlessException') {
+        expect(item.returned).toBe(false);
+        expect(actual.returned).toBe(false);
+      }
+    },
+  );
+  if (!item.available || item.rootError === 'java.awt.HeadlessException') continue;
+  const difference = scalarDifference[item.case];
+  if (difference)
+    test.fails.each([false, true])(
+      `${difference} native scalar outcome ${item.case} imported=%s`,
+      async (imported) => {
+        const actual = await scalar(imported, item);
+        let expectedValue = item.value;
+        if (['format-date-input-57', 'format-date-input-61'].includes(item.case)) {
+          expect(item.value).toBe(item.clockDayBefore.replaceAll('-', '/'));
+          expect(actual.clockDayAfter).toBe(actual.clockDayBefore);
+          expectedValue = actual.clockDayBefore.replaceAll('-', '/');
+        }
+        expect({ returned: actual.returned, value: actual.value }).toEqual({
+          returned: item.returned,
+          value: expectedValue,
+        });
+      },
+    );
+  else
+    test.each([false, true])(
+      `W12 scalar native match ${item.case} imported=%s`,
+      async (imported) => {
+        const actual = await scalar(imported, item);
+        expect({ returned: actual.returned, value: actual.value }).toEqual({
+          returned: item.returned,
+          value: item.value,
+        });
+      },
+    );
+}

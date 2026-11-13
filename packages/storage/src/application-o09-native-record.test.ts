@@ -76,6 +76,17 @@ async function exercise(imported: boolean, original: NativeRecord) {
     final = fields();
     expect(snapshot()).toEqual(before);
     await reply({ cancel: true });
+  } else if (original.case === 'reread') {
+    const executionId = state.id;
+    await reply({ action: 'recordButton', source: 'definition-1' });
+    expect(state.id).toBe(executionId);
+    // Old capture explicitly performs fetch plus entry-BU. True CALL alone is
+    // separately captured/tested with no second entry-BU; an explicit public
+    // CHECK supplies this old synthetic wrapper's additional validation phase.
+    await reply({ action: 'check' });
+    expect(state.id).toBe(executionId);
+    final = fields();
+    await reply({ cancel: true });
   } else if (original.case === 'update') {
     final = { ...initial, 'RECORD_ROWS.LABEL': 'saved' };
     await reply({ values: { 'RECORD_ROWS.LABEL': 'saved' } });
@@ -104,7 +115,7 @@ async function exercise(imported: boolean, original: NativeRecord) {
   );
   return { state, initial, fields: final, rows };
 }
-for (const original of reference.binary.recordLoops.filter((c) => c.case !== 'reread'))
+for (const original of reference.binary.recordLoops)
   test.each([false, true])(
     `O09 native record ${original.case} authored/imported %s`,
     async (imported) => {
@@ -141,7 +152,7 @@ test.each([false, true])(
     expect(observed.rows).toEqual(native.durable);
   },
 );
-test('O09 native record same-owner reread is captured but not substituted with a new Web frame', () => {
+test('W11 old reread wrapper retains its explicit fetch-plus-entry-BU boundary, not CALL-only events', () => {
   for (const side of ['binary', 'pinned'] as const) {
     const native = reference[side].recordLoops.find((c) => c.case === 'reread')!;
     expect(native.initialFields['RECORD_ROWS.LABEL']).toBe('initial');
