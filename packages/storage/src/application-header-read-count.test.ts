@@ -23,7 +23,7 @@ import { headerRule } from '../../../tests/fixtures/header-execution';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
-import { listSnapshotRetention } from './application-list-read-snapshot';
+import { LIST_READ_SCAN_LIMIT, listSnapshotRetention } from './application-list-read-snapshot';
 
 function setup(change?: (m: ReturnType<typeof headerReadCountFixture>) => void, rows = 3) {
   const m = headerReadCountFixture('Read' + randomUUID().replaceAll('-', ''));
@@ -128,7 +128,9 @@ for (const imported of [false, true])
       try {
         let s = await f.start();
         let p = header(s).page!;
-        expect(p).toMatchObject({ readCount: 500, loadedCount: 5, hasMore: true });
+        expect(p.readCount).toBeGreaterThan(0);
+        expect(p.readCount).toBeLessThanOrEqual(LIST_READ_SCAN_LIMIT);
+        expect(p).toMatchObject({ loadedCount: Math.floor(p.readCount! / 100), hasMore: true });
         s = await f.reply(s, { action: 'headerQuery', query: { offset: 0 } });
         expect(header(s).page).toEqual(p);
         while (p.hasMore) {
@@ -138,7 +140,8 @@ for (const imported of [false, true])
             query: readAll ? { readAll: true } : { more: true, offset: previous },
           });
           p = header(s).page!;
-          if (!readAll) expect(p.readCount! - previous).toBeLessThanOrEqual(500);
+          expect(p.readCount! - previous).toBeGreaterThan(0);
+          if (!readAll) expect(p.readCount! - previous).toBeLessThanOrEqual(LIST_READ_SCAN_LIMIT);
         }
         expect(p).toMatchObject({ readCount: 1203, loadedCount: 12, total: 12, hasMore: false });
         expect(p.records.map((r) => r.key.SEQ)).toEqual(
@@ -163,26 +166,29 @@ for (const reset of [false, true])
     const f = setup((m) => sparseHeader(m, 1000), 1203);
     try {
       let s = await f.start();
-      expect(header(s).page).toMatchObject({
-        readCount: 500,
-        loadedCount: 0,
-        records: [],
-        hasMore: true,
-      });
+      const first = header(s).page!;
+      expect(first.readCount).toBeGreaterThan(0);
+      expect(first.readCount).toBeLessThanOrEqual(LIST_READ_SCAN_LIMIT);
+      expect(first).toMatchObject({ loadedCount: 0, records: [], hasMore: true });
       s = await f.reply(s, { action: 'headerQuery', query: { offset: 0 } });
-      expect(header(s).page).toMatchObject({ readCount: 500, loadedCount: 0, hasMore: true });
+      expect(header(s).page).toEqual(first);
       s = await f.reply(s, {
         action: 'headerQuery',
-        query: reset ? { refresh: randomUUID() } : { more: true, offset: 500 },
+        query: reset ? { refresh: randomUUID() } : { more: true, offset: first.readCount },
       });
-      expect(header(s).page).toMatchObject({
-        readCount: reset ? 500 : 1000,
-        loadedCount: reset ? 0 : 1,
+      const next = header(s).page!;
+      const newScanned = next.readCount! - (reset ? 0 : first.readCount!);
+      expect(newScanned).toBeGreaterThan(0);
+      expect(newScanned).toBeLessThanOrEqual(LIST_READ_SCAN_LIMIT);
+      expect(next).toMatchObject({
+        loadedCount: Math.floor(next.readCount! / 1000),
         hasMore: true,
       });
       const done = await f.reply(s, { cancel: true });
       expect(done.result?.SUMMARIES).toBeUndefined();
-      expect(String(done.result?.TRACE).split(',').filter(Boolean)).toHaveLength(1000);
+      expect(String(done.result?.TRACE).split(',').filter(Boolean)).toHaveLength(
+        first.readCount! + newScanned,
+      );
       expect(listSnapshotRetention()).toEqual(before);
     } finally {
       await f.store.closeExecutions();

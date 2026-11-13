@@ -119,7 +119,12 @@ import { ruleReferencePhases } from '@xtea/model';
 import { FieldValidationError, StorageError } from './errors';
 import { closeDatabase, transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
-import { LIST_READ_SCAN_LIMIT, ListReadSnapshot } from './application-list-read-snapshot';
+import {
+  LIST_READ_SCAN_LIMIT,
+  LIST_READ_SCAN_BUDGET_MS,
+  ListReadSnapshot,
+} from './application-list-read-snapshot';
+import { listReadScanClock } from './application-list-scan-clock';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { compileReferencePredicate } from './application-reference-predicate';
@@ -1342,6 +1347,7 @@ function* listRecordSteps(
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
   function* snapshotRows() {
     if (!source) return;
+    const scanStarted = listReadScanClock.now();
     // Do not reapply mutable WHERE/order expressions. Membership and position
     // were fixed by the initial SELECT; only the row's current values are live.
     const row = db.prepare(
@@ -1355,9 +1361,16 @@ function* listRecordSteps(
     row.setReadBigInts(true);
     // Check before advancing: rejected rows and missing keys consume scan slots
     // too, and no speculative next() may steal a key from the following window.
-    const scanLimit =
-      query.readAll === true || query.readAll === 'true' ? Infinity : LIST_READ_SCAN_LIMIT;
-    while (source.position < source.keys.length && source.position - startPosition < scanLimit) {
+    const readAll = query.readAll === true || query.readAll === 'true';
+    while (
+      source.position < source.keys.length &&
+      (readAll ||
+        (source.position - startPosition < LIST_READ_SCAN_LIMIT &&
+          // Always make progress. Time includes the complete BR/AR work yielded
+          // below, but must never interrupt a row or consume the following key.
+          (source.position === startPosition ||
+            listReadScanClock.now() - scanStarted < LIST_READ_SCAN_BUDGET_MS)))
+    ) {
       const key = source.keys[source.position++]!;
       const found = row.get(...key);
       if (found) yield found;

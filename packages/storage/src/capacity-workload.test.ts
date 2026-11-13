@@ -108,16 +108,16 @@ test('HTTP first-page samples generate a refresh identity inside each measured a
     expect(check).toContain(assertion);
 });
 
-test('sparse capacity expectation uses the production scan bound, and explicit read-all has no D6 target', () => {
+test('standalone sparse samples call the behavior-tested validator and record both scan bounds; read-all has no D6 target', () => {
   const source = readFileSync('tools/measure-capacity.ts', 'utf8');
   const sparse = source.slice(
     source.indexOf("await measure(project.kind, 'LIST-sparse-first-page'"),
     source.indexOf("await measure(project.kind, 'LIST-read-all'"),
   );
-  expect(sparse).toContain('Math.min(rows, 50 * sparseEvery, LIST_READ_SCAN_LIMIT)');
-  expect(sparse).toContain('Math.floor(scanned / sparseEvery)');
-  expect(sparse).toContain('page.readCount !== scanned');
+  expect(source).toContain("import { assertSparseCapacityPage } from './capacity-sparse-page'");
+  expect(sparse).toContain('assertSparseCapacityPage(page, rows, sparseEvery, listRules, ms)');
   expect(sparse).toContain('scanLimit: LIST_READ_SCAN_LIMIT');
+  expect(sparse).toContain('scanBudgetMs: LIST_READ_SCAN_BUDGET_MS');
   expect(source).toContain("await measure(project.kind, 'LIST-read-all', null");
 });
 

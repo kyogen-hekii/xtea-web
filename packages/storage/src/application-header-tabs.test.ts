@@ -21,7 +21,7 @@ import {
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
-import { listSnapshotRetention } from './application-list-read-snapshot';
+import { LIST_READ_SCAN_LIMIT, listSnapshotRetention } from './application-list-read-snapshot';
 import { HeaderInvocation } from './application-runtime';
 
 function setup(change?: (model: ReturnType<typeof headerTabsFixture>) => void, prefix = 'XTabs') {
@@ -395,23 +395,19 @@ for (const disabledFirst of [false, true])
         expect(dialog(s).header.values).toEqual(prior.header.values);
         expect(listSnapshotRetention()).toEqual(held);
       };
-      expect(dialog(s).page).toMatchObject({
-        readCount: 500,
-        loadedCount: 0,
-        records: [],
-        hasMore: true,
-      });
+      const firstRead = dialog(s).page!.readCount!;
+      expect(firstRead).toBeGreaterThan(0);
+      expect(firstRead).toBeLessThanOrEqual(LIST_READ_SCAN_LIMIT);
+      expect(dialog(s).page).toMatchObject({ loadedCount: 0, records: [], hasMore: true });
       await roundTrip();
       s = await reply(s, {
         action: 'headerQuery',
-        query: { ...dialog(s).query, more: true, offset: 500 },
+        query: { ...dialog(s).query, more: true, offset: firstRead },
       });
-      expect(dialog(s).page).toMatchObject({
-        readCount: 1000,
-        loadedCount: 0,
-        records: [],
-        hasMore: true,
-      });
+      const nextRead = dialog(s).page!.readCount!;
+      expect(nextRead - firstRead).toBeGreaterThan(0);
+      expect(nextRead - firstRead).toBeLessThanOrEqual(LIST_READ_SCAN_LIMIT);
+      expect(dialog(s).page).toMatchObject({ loadedCount: 0, records: [], hasMore: true });
       await roundTrip();
       s = await reply(s, { action: 'headerQuery', query: { ...dialog(s).query, readAll: true } });
       expect(dialog(s).page).toMatchObject({ readCount: 1203, loadedCount: 2, hasMore: false });

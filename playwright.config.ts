@@ -28,7 +28,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: 'node dist/server/index.mjs',
+    command: 'node tests/e2e/support/list-scan-server.mjs',
     url: `http://127.0.0.1:${port}/api/health`,
     reuseExistingServer: false,
     env: { XTEA_PORT: port, XTEA_DATA_DIR: e2eDataRoot() },

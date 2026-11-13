@@ -7787,6 +7787,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-list-scan-clock.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored host clock seam for D14's approved time-bounded list-read specification difference; no verbatim Java. Conservative original-compatibility mapping."
+    },
     "packages/storage/src/application-list-read-snapshot.ts": {
       "classification": "ported",
       "originals": ["XeadDriver/LICENSE"],

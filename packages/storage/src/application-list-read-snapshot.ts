@@ -2,10 +2,13 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 
-/** D14(a): one ordinary default-all read consumes at most this many frozen
- * source slots (including missing/rejected rows). Explicit read-all is unbounded.
- * A scan window is not a result cap: the next request resumes the same snapshot. */
+/** D14(a): one ordinary default-all read stops at this many frozen source slots
+ * (including missing/rejected rows) or the scan time budget, between complete rows.
+ * Explicit read-all bypasses both. Neither is a result cap: resume the same snapshot. */
 export const LIST_READ_SCAN_LIMIT = 500;
+// Leave 800 ms of D6(b)'s provisional 2 s target for first-page work outside the
+// scan. A row is atomic, so the last row may overrun; rule budgets still apply.
+export const LIST_READ_SCAN_BUDGET_MS = 1200;
 export const LIST_SNAPSHOT_MAX_KEYS = 200_000;
 export const LIST_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024;
 export const LIST_SNAPSHOT_PROCESS_MAX_BYTES = 128 * 1024 * 1024;

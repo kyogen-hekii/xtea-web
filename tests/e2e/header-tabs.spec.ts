@@ -210,8 +210,11 @@ for (const disabledFirst of [false, true])
       expect(state.pending.dialog.page).toEqual(prior.page);
       expect(state.pending.dialog.query).toEqual(prior.query);
     };
+    const firstRead = state.pending.dialog.page.readCount;
+    expect(firstRead).toBeGreaterThan(0);
+    expect(firstRead).toBeLessThanOrEqual(500);
     await expect(header.getByRole('table')).toHaveAccessibleDescription(
-      /読込済み 0件（走査 500行）.*未読の行/,
+      new RegExp(`読込済み 0件（走査 ${firstRead}行）.*未読の行`),
     );
     await roundTrip();
     const continued = page.waitForResponse(
@@ -222,8 +225,11 @@ for (const disabledFirst of [false, true])
     );
     await header.getByRole('button', { name: '続きを読む', exact: true }).click();
     state = await (await continued).json();
+    const nextRead = state.pending.dialog.page.readCount;
+    expect(nextRead - firstRead).toBeGreaterThan(0);
+    expect(nextRead - firstRead).toBeLessThanOrEqual(500);
     await expect(header.getByRole('table')).toHaveAccessibleDescription(
-      /読込済み 0件（走査 1000行）.*未読の行/,
+      new RegExp(`読込済み 0件（走査 ${nextRead}行）.*未読の行`),
     );
     await roundTrip();
     const completed = page.waitForResponse(

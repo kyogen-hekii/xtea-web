@@ -3,6 +3,10 @@ import { OwnerCommandError, runOwnerCommand } from './owner-cli';
 import { OwnerCredentialError } from './owner-credentials';
 import { SQLitePathError } from '@xtea/storage';
 
+// A host injection seam, not an HTTP/guest setting. The normal CLI leaves the
+// production monotonic clock intact; test bootstrap can control the built scan.
+export { listReadScanClock } from '../../../packages/storage/src/application-list-scan-clock';
+
 const args = process.argv.slice(2);
 const ownerMode = args[0] === 'owner';
 try {

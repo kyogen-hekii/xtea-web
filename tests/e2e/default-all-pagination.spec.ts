@@ -110,6 +110,7 @@ test('imported default-all filters fill accepted-row pages, next/back retain the
   await dialog.getByRole('button', { name: '前へ', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: 'row 1', exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '全件を読む', exact: true }).click();
+  await settled(page);
   await expect(dialog.getByText(/読込済み 231件（走査 346行）/)).toBeVisible();
   await expect(dialog.getByRole('table')).toHaveAccessibleDescription(
     /読込済み 231件（走査 346行）.*出力は読込済みの行が対象.*読取完了/,

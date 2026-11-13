@@ -11,6 +11,7 @@ for (const all of [false, true])
       "instance.returnMap.put('TRACE',String(instance.returnMap.get('TRACE')||'')+ITEMS_ID.value+',');if(Number(ITEMS_ID.value)===75){var op=instance.createTableOperator('DELETE','ITEMS');op.addKeyValue('ID',1);op.execute();}",
     );
     await dialog.getByRole('button', { name: all ? '全件を読む' : '次へ', exact: true }).click();
+    await settled(page);
     if (!all) {
       await expect(dialog.getByRole('cell', { name: 'row 51', exact: true })).toBeVisible();
       await dialog.getByRole('button', { name: '次へ', exact: true }).click();
@@ -42,6 +43,7 @@ for (const all of [false, true])
       /読込済み 50件（走査 51行）.*未読の行.*キーが見つからなかった1件/,
     );
     await dialog.getByRole('button', { name: all ? '全件を読む' : '次へ', exact: true }).click();
+    await settled(page);
     if (!all) {
       await expect(dialog.getByRole('cell', { name: 'row 52', exact: true })).toBeVisible();
       await dialog.getByRole('button', { name: '次へ', exact: true }).click();

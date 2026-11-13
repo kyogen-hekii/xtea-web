@@ -36,6 +36,7 @@ export default defineConfig({
     root: fileURLToPath(new URL('.', import.meta.url)),
     include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
     globalSetup: ['./tools/unit-temp-setup.mjs'],
+    setupFiles: ['./tests/fixtures/list-scan-clock.ts'],
     // SQLite-backed storage tests exceed the 5s default on an 8-thread machine running the full suite.
     // The same load can push a guest script step past its 750ms production budget.
     testTimeout: 30_000,

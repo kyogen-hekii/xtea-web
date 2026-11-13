@@ -22,8 +22,12 @@ import {
   type CapacityListRules,
 } from './capacity-workload';
 import { SCRIPT_STEP_BUDGET_MS } from '../packages/storage/src/script-budget';
-import { LIST_READ_SCAN_LIMIT } from '../packages/storage/src/application-list-read-snapshot';
+import {
+  LIST_READ_SCAN_LIMIT,
+  LIST_READ_SCAN_BUDGET_MS,
+} from '../packages/storage/src/application-list-read-snapshot';
 import { reserveCapacityOutput } from './capacity-output';
+import { assertSparseCapacityPage } from './capacity-sparse-page';
 
 // Standalone diagnostic, deliberately not imported/invoked by gate or normal suites.
 // No data-root/project/origin arguments: every invocation owns newly generated scratch data.
@@ -333,37 +337,7 @@ try {
       );
       const ms = performance.now() - started;
       const matched = Math.floor(rows / sparseEvery);
-      const scanned =
-        listRules === 'none'
-          ? Math.min(50, matched)
-          : Math.min(rows, 50 * sparseEvery, LIST_READ_SCAN_LIMIT);
-      const accepted = listRules === 'none' ? scanned : Math.floor(scanned / sparseEvery);
-      const hasMore = listRules === 'none' ? matched > accepted : scanned < rows;
-      const expectedKeys = Array.from({ length: accepted }, (_, i) =>
-        String((i + 1) * sparseEvery),
-      );
-      if (
-        page.total !== (hasMore && listRules === 'filtered' ? rows : matched) ||
-        page.loadedCount !== accepted ||
-        page.readCount !== scanned ||
-        page.hasMore !== hasMore ||
-        JSON.stringify(page.records.map((row) => row.key.ID)) !== JSON.stringify(expectedKeys) ||
-        (listRules === 'filtered' &&
-          page.records.some(
-            (row) =>
-              row.values['ITEMS.READ_SCORE'] !== row.key.ID ||
-              row.fieldStates?.['ITEMS.TITLE']?.color !== 'blue',
-          ))
-      )
-        throw Error(
-          'Sparse page correctness mismatch: ' +
-            JSON.stringify({
-              total: page.total,
-              loaded: page.loadedCount,
-              read: page.readCount,
-              keys: page.records.map((row) => row.key.ID),
-            }),
-        );
+      assertSparseCapacityPage(page, rows, sparseEvery, listRules, ms);
       return {
         ms,
         detail: {
@@ -376,6 +350,7 @@ try {
           accepted: page.loadedCount,
           scannedQueryRows: page.readCount,
           scanLimit: LIST_READ_SCAN_LIMIT,
+          scanBudgetMs: LIST_READ_SCAN_BUDGET_MS,
           hasMore: page.hasMore,
         },
       };

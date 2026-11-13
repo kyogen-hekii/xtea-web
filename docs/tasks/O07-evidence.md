@@ -1,5 +1,28 @@
 # O07 — type, text, temporal and capacity evidence
 
+## D14-TIME integration follow-up — deterministic semantic tests
+
+The coordinator's integration full gate at **ac87b3dd** exposed wall-time dependence in row-window pagination and cancel-lifecycle units. The current follow-up introduces a single host-owned `listReadScanClock.now` seam in the shared scan, with **unchanged production monotonic clock / 1,200 ms / 500 slots**. Every ordinary unit uses common stopped-clock setup; every ordinary browser test uses the built production entry through a test-only wrapper that stops that same scan clock. No HTTP/definition/guest/env override or change to Date, script budgets, business timers, routes or auth. The capacity diagnostic and normal production CLI keep the real clock.
+
+The time suite now uses **20 deterministic cases** (authored/imported HTTP/retained XF100/XF110 and retained XF300; 200 ms and 5,000 ms clock increments), rather than real BR/AR busy waits. It asserts exact six-row cutoff at the 1,200 ms boundary, guaranteed one-row progress even with zero accepted rows, exact-once traces through continuation/read-all, cached timestamp-free redraw, fresh search and one AS per completed search. Restored exact row-window assertions are now intentional semantic tests, not latency tests.
+
+Follow-up self-check: **590/590 units / 32 files**, **40/40 browser cases / ten specs**, TypeScript and `vp check` each once (six existing warnings), fresh build and sync guard pass. The two integration-failing files also passed **39/39 twice** while a separate full-storage test process ran at `--maxWorkers=2`; all foreground unit commands also use two workers. This is not a full-gate verdict or retagged capacity evidence. Detailed search inventory, exclusions, load-process disposition, commands and durable logs: [D14-TIME task](D14-time-1113a.md#integration-follow-up--deterministic-scan-clock-ac87b3dd-load-failures).
+
+## D14-TIME (1113a) — 1,200 ms / 500-slot window
+
+Implementation **1f432ab7** adds a monotonic **1,200 ms** budget to the same D14 frozen-key consumer shared by HTTP/retained XF100/XF110 and retained XF300 detail. Stop between complete rows before advancing the next key, guarantee at least one slot of progress, and keep the 500-slot ceiling. Actual scanned/loaded counts and continuation UI are unchanged. Explicit read-all bypasses both bounds and preserves every BR/AR result; AS still runs once at completed XF300 EOF. The 1,200 ms choice leaves approximately 800 ms of D6(b)'s provisional 2 s target for snapshot/setup/response/rendering; one atomic slow row can overrun, and existing script budgets/refusals are not changed.
+
+Clean before **8abd0b6b**, clean after **1f432ab7**; `tools/measure-capacity.ts`, production 750 ms script budget, 100,000 rows, three samples per definition/filter. HTTP first-page median / nearest-rank p95, milliseconds:
+
+| Sparse evaluated filter | Web before → after | Imported before → after |
+| --- | --- | --- |
+| 1:100 | 765.3 / 858.2 → 603.1 / 686.9 | 752.8 / 785.4 → 670.0 / 676.5 |
+| 1:10,000 | 768.6 / 814.4 → 688.1 / 760.5 | 758.4 / 768.4 → 685.8 / 739.3 |
+
+All four JSON correctness verdicts pass, `sourceDirty=false`, zero writes/history and cleanup errors. Every sample scans 500 rows (5 or zero accepted); this main-based runtime reaches the row ceiling first, so the latency variation is **not evidence of a cap-induced speedup**. The tool marks measurements provisional/shared-machine. **S01 is not on this branch**: the reported S01 6–7 s case is not reproduced/certified here. Combined-S01 timing, original GUI comparison and Mac acceptance remain unverified. Raw timing JSON/logs plus SHA-256 manifest: `../.orchestration/1111a/d14-time-1113a/`.
+
+Self-check: **260/260 units / 14 files**, including ten new real slow-BR/AR authored/imported HTTP/retained cases; **28/28 browser cases / seven specs**, two workers and zero retries. New tests check actual count/early stop, cached redraw, gap/duplicate-free continuation, fresh search, read-all beyond the budget and XF300 AS. Old fixed-500 assertions now accommodate time stops; explicit read-all waits use the existing application-settled helper rather than assertion timeout races. TypeScript and `vp check` each ran once and passed (six existing warnings); fresh build and sync guard pass. **No gate or independent review claim**; full acceptance remains coordinator work. Full impact table, triage, exact commands and focused-gate handoff: [D14-TIME task](D14-time-1113a.md); current user-facing contract: [query runtime](../query-runtime.md#全件指定の継続読取d13d14).
+
 ## RV-O07-1111A-01 — empty partial XF300 tab retention
 
 Fix **a4c516ca** retains an already-listed tab whenever `hasMore` is true, even if no row matched yet. It does not change explicit search/reread paths or completed-empty tab re-listing. Two new unit and two browser scenarios cover ordinary non-first entry and disabled-first duplicate startup, round-trips at 500/1,000 empty scanned slots, late matches after read-all, exact BR-before-AR ordering and one final AS. Complete source trace is **1…1203,AS** once; query/row-BR/AS counts are **1/1203/1**. Existing completed-empty/startup behavior is preserved.

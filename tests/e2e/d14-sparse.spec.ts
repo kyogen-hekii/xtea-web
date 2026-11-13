@@ -84,19 +84,36 @@ for (const type of ['XF100', 'XF110', 'XF300'])
       await page.getByRole('button', { name: '見出しを開く', exact: true }).click();
     }
     const dialog = page.getByRole('dialog', { name: fn.name, exact: true });
-    await expect(dialog.getByRole('cell', { name: 'row 100', exact: true })).toBeVisible();
-    await expect(dialog.getByRole('cell', { name: 'row 500', exact: true })).toBeVisible();
-    await expect(dialog.getByRole('cell', { name: 'row 600', exact: true })).toHaveCount(0);
-    await expect(dialog.getByRole('table')).toHaveAccessibleDescription(
-      /読込済み 5件（走査 500行）.*未読の行/,
-    );
+    const checkPartial = async (previous = 0) => {
+      await settled(page);
+      const notice = dialog.getByText(/読込済み \d+件（走査 \d+行）/);
+      await expect(notice).toBeVisible();
+      const text = await notice.innerText();
+      const match = text.match(/読込済み (\d+)件（走査 (\d+)行）/)!;
+      const loaded = Number(match[1]),
+        scanned = Number(match[2]);
+      // The shared built-server bootstrap stops only the scan clock, so row
+      // windows are exact even under load. Time boundaries have fake-clock units.
+      expect(scanned - previous).toBe(500);
+      expect(loaded).toBe(Math.floor(scanned / 100));
+      await expect(dialog.getByRole('table')).toHaveAccessibleDescription(
+        new RegExp(`読込済み ${loaded}件（走査 ${scanned}行）.*未読の行`),
+      );
+      for (let n = 100; n <= scanned; n += 100)
+        await expect(dialog.getByRole('cell', { name: 'row ' + n, exact: true })).toBeVisible();
+      await expect(
+        dialog.getByRole('cell', { name: 'row ' + (loaded + 1) * 100, exact: true }),
+      ).toHaveCount(0);
+      return scanned;
+    };
+    // The notice and offered rows must agree with the deterministic row window.
+    const firstRead = await checkPartial();
     if (type === 'XF300') await expect(dialog.getByText(/集計値は未完了/)).toBeVisible();
     await dialog.getByRole('button', { name: /続.*読む/ }).click();
-    await expect(dialog.getByRole('cell', { name: 'row 1000', exact: true })).toBeVisible();
-    await expect(dialog.getByRole('table')).toHaveAccessibleDescription(
-      /読込済み 10件（走査 1000行）.*未読の行/,
-    );
+    await checkPartial(firstRead);
     await dialog.getByRole('button', { name: '全件を読む', exact: true }).click();
+    // A shorter timed window leaves more work for the explicitly unbounded read.
+    await settled(page);
     await expect(dialog.getByRole('cell', { name: 'row 1200', exact: true })).toBeVisible();
     await expect(dialog.getByRole('table')).toHaveAccessibleDescription(
       /読込済み 12件（走査 1203行）.*完了/,
