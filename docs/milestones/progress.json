@@ -210,7 +210,8 @@
             "docs/inventory/driver-header-execution-reference.md",
             "packages/storage/src/application-header-execution.test.ts",
             "tests/e2e/header-execution.spec.ts",
-            "examples/header-execution.json"
+            "examples/header-execution.json",
+            "docs/review/reports/RTF-5fe43745.md"
           ],
           "commits": [
             "34a4921",
@@ -226,7 +227,8 @@
             "fe57c83",
             "e93dd07",
             "53d37be",
-            "e839366"
+            "e839366",
+            "b492352f"
           ],
           "notes": [
             "2026-09-21 XF300行拡張: 行子呼出の実行順(子10/20/30で見出し+現在タブのみ再読取、RETURN_TO転記なし)を原版比較+Web試験で追加。全イベントの原版行列は残る。",
@@ -238,7 +240,8 @@
             "元Session.commitと一時Derbyで子確定後に親rollbackしても両者の書込が残ることを確認。原版は99でもcallFunctionの次の文へ進む。Webの99後の確定拒否という最終終了契約は、この比較で互換を証明したものではない。",
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
-            "2026-09-20 XF300仕上げ: closeFunctionの99非commitをWebへ反映。子例外時は共有commit済みと未確定を分けて回復する試験を追加。全型の原版取引契約は残る。"
+            "2026-09-20 XF300仕上げ: closeFunctionの99非commitをWebへ反映。子例外時は共有commit済みと未確定を分けて回復する試験を追加。全型の原版取引契約は残る。",
+            "2026-11-13: XF000 caught exception/cancel return and caller continuation match the original captures (O09-1111A-01a/01b/02/04/05/06) in b492352f; units and browser passed apart from load timeouts that pass alone (gate b492352f035a plus a coordinator browser run)."
           ]
         },
         {
@@ -347,16 +350,19 @@
             "docs/adr/0004-independent-number-reservations.md",
             "docs/inventory/driver-db-reference.json",
             "packages/storage/src/application-numbering.test.ts",
-            "tests/e2e/numbering.spec.ts"
+            "tests/e2e/numbering.spec.ts",
+            "docs/review/reports/RTF-5fe43745.md"
           ],
           "commits": [
             "432fa3b",
-            "8f2df51"
+            "8f2df51",
+            "b492352f"
           ],
           "notes": [
             "getNextNumber/setNextNumber/AUTO_NUMBER、定義からの制御表解決、UI編集/新規/複写、独立SQLite記録と復旧を実装。番号だけの子検索を未確定更新と誤判定しない。",
             "配布版の通常/境界/AUTO結果と照合。Webは実プロセス終了・再起動・3プロセス同時要求・反映失敗・取消・確定後の後続失敗を試験。",
-            "負数チェック文字で原版は空文字、Webは入力エラー。この異常系の差と原版の不正設定/全型への適用の比較は残すため、条件全体をverifiedにしない。全6画面の取引はG01.3/G01.4、完全な移送復元はG07で継続。"
+            "負数チェック文字で原版は空文字、Webは入力エラー。この異常系の差と原版の不正設定/全型への適用の比較は残すため、条件全体をverifiedにしない。全6画面の取引はG01.3/G01.4、完全な移送復元はG07で継続。",
+            "2026-11-13: the negative check-character abnormal return (S16) matches the original in b492352f; units and browser passed apart from load timeouts that pass alone (gate b492352f035a plus a coordinator browser run)."
           ]
         },
         {
@@ -633,7 +639,8 @@
             "docs/inventory/driver-header-execution-reference.md",
             "packages/storage/src/application-header-execution.test.ts",
             "tests/e2e/header-execution.spec.ts",
-            "examples/header-execution.json"
+            "examples/header-execution.json",
+            "docs/review/reports/RTF-5fe43745.md"
           ],
           "commits": [
             "97ba68a",
@@ -652,7 +659,8 @@
             "b17535d",
             "e93dd07",
             "53d37be",
-            "e839366"
+            "e839366",
+            "b492352f"
           ],
           "notes": [
             "2026-09-22 R17-tabs: 20タブの抑制/子戻り別再一覧・最新returnMapの置換/削除保持を377d676で独立2回確認。原版55入口ケースはexecute/一覧SQL/GUI本体比較ではない。全予約引数とInitialReadCount/U17は残る。",
@@ -664,7 +672,8 @@
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
             "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
-            "2026-09-20 XF300仕上げ: タブ/ボタン指定の消費とINITIAL_MESSAGE、HEADER/CALL/ADDのMapと終了コードを実装。全型・全予約引数は未了。"
+            "2026-09-20 XF300仕上げ: タブ/ボタン指定の消費とINITIAL_MESSAGE、HEADER/CALL/ADDのMapと終了コードを実装。全型・全予約引数は未了。",
+            "2026-11-13: native XF000 Map 99 returns to callers and terminal refusals integrated in b492352f; units and browser passed apart from load timeouts that pass alone (gate b492352f035a plus a coordinator browser run). R30's audit waits on S01."
           ]
         },
         {
@@ -836,17 +845,20 @@
             "docs/review/reports/O09-ed9e3c76.md",
             "docs/inventory/driver-groups-1111a-reference.md",
             "docs/inventory/driver-batch-1111a-reference.md",
-            "docs/review/reports/FIX-2675c995.md"
+            "docs/review/reports/FIX-2675c995.md",
+            "docs/review/reports/RTF-5fe43745.md"
           ],
           "commits": [
             "e9300c96",
             "2a33d3ef",
-            "104d7198"
+            "104d7198",
+            "b492352f"
           ],
           "notes": [
             "2026-11-12: NULL keys, exact high-precision decimals, zero/multiple groups and successor rollback are asserted end to end in e9300c96 (docs/review/reports/ACC-e3e3aa81.md); numeric NULL grouping follows the original capture O09-1111A-10, and >15-digit numeric keys are refused (O09-1111A-11, D16(a)). Open: the original grouping captures are registered with O09 (task/o09-1111a), not yet integrated.",
             "2026-11-13: original XF110 grouping and batch captures (D17) are integrated with their comparisons (full gate 44639701dbd6 PASS). Open differences with expected-native alarms: O09-1111A-02 (caller continues after child 99; RTF) and O09-1111A-13 (batch CHECK commits the caller's pending insert; FIX-1112a).",
-            "2026-11-13: O09-1111A-13 fixed in 104d7198 (XF110 CHECK checkpoints the caller's pending work as the original does, every error-counting site enumerated); full gate 104d7198d3ae PASS. Open: O09-1111A-02 (caller continues after child 99), fixed on the RTF branch, not yet integrated."
+            "2026-11-13: O09-1111A-13 fixed in 104d7198 (XF110 CHECK checkpoints the caller's pending work as the original does, every error-counting site enumerated); full gate 104d7198d3ae PASS. Open: O09-1111A-02 (caller continues after child 99), fixed on the RTF branch, not yet integrated.",
+            "2026-11-13: O09-1111A-02 (caller continues after child 99; batch completes with 20) fixed in b492352f; both G03.2 alarms (02, 13) are now ordinary assertions; units and browser passed apart from load timeouts that pass alone (gate b492352f035a plus a coordinator browser run)."
           ]
         },
         {

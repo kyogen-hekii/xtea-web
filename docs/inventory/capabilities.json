@@ -1993,7 +1993,7 @@
       "status": "implemented",
       "workPackage": "P08",
       "acceptance": "データと句を用紙へ組み版してPDFを生成する",
-      "remaining": "原版配布版のレイアウト・フォント・異常系出力とWindows/Mac動作・回復の比較は未検証。安全性差・描画差はdocs/report-pdf-runtime.mdに明示。",
+      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: 帳票のエラー（定義の読込エラー、フォントや不正な図形を拒否するWebの方針を含む）は、共有の未確定作業を戻してMap 99で呼出元へ返し、PDFは出さない（XF290.java:145–161）。PDFの資源上限は終端の拒否。原版配布版のレイアウト・フォント・異常系出力とWindows/Mac動作・回復の比較は未検証。安全性差・描画差はdocs/report-pdf-runtime.mdに明示。",
       "sources": ["driver/help/Function290.HTML"],
       "implementationEvidence": [
         "packages/model/src/report-definition.ts",
@@ -2001,7 +2001,8 @@
         "packages/storage/src/application-report-text.ts",
         "packages/storage/src/application-report-adapters.ts",
         "packages/storage/src/application-execution.ts",
-        "docs/review/reports/R15-74a2fe08.md"
+        "docs/review/reports/R15-74a2fe08.md",
+        "docs/review/reports/RTF-5fe43745.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2235,7 +2236,7 @@
       "status": "implemented",
       "workPackage": "P08",
       "acceptance": "複数明細ブロック・集計・改ページを出力する",
-      "remaining": "原版DriverとのPDFレイアウト・全境界・失敗系およびWindows/Mac比較は未検証。旧形式・網羅的な出力イベント互換性は別項目R24で追跡。",
+      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: XF390も同じ。定義の読込エラーはexecute内で捕まえMap 99を返す（XF390.java:120–201）。原版DriverとのPDFレイアウト・全境界・失敗系およびWindows/Mac比較は未検証。旧形式・網羅的な出力イベント互換性は別項目R24で追跡。",
       "sources": ["driver/help/Function390.HTML"],
       "implementationEvidence": [
         "packages/model/src/header-detail-report.ts",
@@ -2243,7 +2244,8 @@
         "packages/storage/src/application-runtime.ts",
         "packages/storage/src/application-report-pdf.ts",
         "docs/header-detail-report-runtime.md",
-        "docs/review/reports/R23-937004ef.md"
+        "docs/review/reports/R23-937004ef.md",
+        "docs/review/reports/RTF-5fe43745.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2436,7 +2438,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "Remaining: R21 native ADD_SELECTED source evidence is missing: after M1 (X1, docs/milestones/m1-decisions.md). XF390 legacy/modern retained invocation, block scopes, routing, checkpoints and restoration criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R29-9c057a65.md.",
+      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: 子のXF000が取消・例外で終わると、原版どおり呼出元へMap 99を返して呼出元は続く。共有の未確定作業は戻し、確定済みの部分は残る（XF000.java:571–627、Session.java:2980–3005）。捕まえた子の例外の診断は、呼出元が続く場合も警告として表示する。Remaining: R21 native ADD_SELECTED source evidence is missing: after M1 (X1, docs/milestones/m1-decisions.md). XF390 legacy/modern retained invocation, block scopes, routing, checkpoints and restoration criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R29-9c057a65.md.",
       "sources": ["driver/help/Instance.HTML", "driver/help/Function000.HTML"],
       "implementationEvidence": [
         "docs/review/reports/R29-21e3c2c7.md",
@@ -2480,7 +2482,8 @@
         "docs/header-execution-runtime.md",
         "docs/inventory/driver-header-execution-reference.md",
         "docs/review/reports/R29-03e3ec9b.md",
-        "tests/fixtures/aggregate-call-lifetime.ts"
+        "tests/fixtures/aggregate-call-lifetime.ts",
+        "docs/review/reports/RTF-5fe43745.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2517,7 +2520,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
-      "remaining": "Remaining: R21 native ADD_SELECTED: after M1 (X1, docs/milestones/m1-decisions.md). R02 timer/console is implemented (docs/review/reports/R02-4d4ecdc7.md), including the repeated-execution RETURN_MESSAGE contract. XF290 and XF390 legacy/modern Map, reserved-key, continuation and output contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-2fd46883.md.",
+      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: 認可の拒否・不正なMap・VMの破損・PDFの資源上限は、共通の呼出境界で終端の拒否として保持し、どの呼出元のcatchでも通常のMapに変わらない。R30の4結果の監査はS01の統合待ち。Remaining: R21 native ADD_SELECTED: after M1 (X1, docs/milestones/m1-decisions.md). R02 timer/console is implemented (docs/review/reports/R02-4d4ecdc7.md), including the repeated-execution RETURN_MESSAGE contract. XF290 and XF390 legacy/modern Map, reserved-key, continuation and output contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-2fd46883.md.",
       "sources": ["driver/help/Instance.HTML"],
       "implementationEvidence": [
         "docs/review/reports/R30-20f76174.md",
@@ -2568,7 +2571,8 @@
         "docs/inventory/driver-argument-contract-reference.json",
         "tests/fixtures/delete-arguments.ts",
         "tests/fixtures/map-iteration-epoch.ts",
-        "tests/fixtures/return-map-identity.ts"
+        "tests/fixtures/return-map-identity.ts",
+        "docs/review/reports/RTF-5fe43745.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3318,7 +3322,7 @@
       "status": "implemented",
       "workPackage": "P04",
       "acceptance": "桁・接頭辞・周期を守り重複せず採番する",
-      "remaining": "原版の異常系・不正定義・全型イベント/取引との比較、外部DB・Mac実機比較。未実装機能型の起動完成は関連項目で追跡。周期/再設定の意図的再使用、信頼確認付きlost-journal移行の新系統開始（番号再使用可能）と通常の競合重複を区別する。",
+      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: チェック文字が負数の場合、原版どおり採番の予約を戻して空を返す（G01.2）。原版の異常系・不正定義・全型イベント/取引との比較、外部DB・Mac実機比較。未実装機能型の起動完成は関連項目で追跡。周期/再設定の意図的再使用、信頼確認付きlost-journal移行の新系統開始（番号再使用可能）と通常の競合重複を区別する。",
       "sources": ["driver/help/Session.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-numbering.ts",
@@ -3328,7 +3332,8 @@
         "tools/migrate-numbering.ts",
         "docs/numbering-runtime.md",
         "docs/adr/0004-independent-number-reservations.md",
-        "docs/review/reports/S16-fbb29f30.md"
+        "docs/review/reports/S16-fbb29f30.md",
+        "docs/review/reports/RTF-5fe43745.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -4282,7 +4287,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
-      "remaining": "1113（docs/review/reports/O09-5594c308.md）: M1監査の残り作業のうちW07（XF290の項目書式・資産・PDF417とXF110/XF200のExcel出力）、W01（6領域の版差の対応表）、W02（XF100/XF110の行・参照・Holdの流れ）を原版で採取して比較。見つけた差O09-1113A-01〜08は原版の結果を期待する試験として記録（02と07はD18待ち）。1111a（docs/review/reports/FIX-2675c995.md）: 採取で見つかった差のうち12（Excelの空の数値セル）と13（XF110 CHECKの確定）を解消し、14（内部表現だけの差）は比較の対象外として記録。1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
+      "remaining": "1111a（docs/review/reports/RTF-5fe43745.md）: RTFで原版との差O09-1111A-01a/01b/02/04/05/06と負数チェック文字を解消し、該当する原版の結果を期待する試験は通常の検証に変わった。1113（docs/review/reports/O09-5594c308.md）: M1監査の残り作業のうちW07（XF290の項目書式・資産・PDF417とXF110/XF200のExcel出力）、W01（6領域の版差の対応表）、W02（XF100/XF110の行・参照・Holdの流れ）を原版で採取して比較。見つけた差O09-1113A-01〜08は原版の結果を期待する試験として記録（02と07はD18待ち）。1111a（docs/review/reports/FIX-2675c995.md）: 採取で見つかった差のうち12（Excelの空の数値セル）と13（XF110 CHECKの確定）を解消し、14（内部表現だけの差）は比較の対象外として記録。1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4301,7 +4306,8 @@
         "docs/review/reports/O09-3e4eb96c.md",
         "docs/review/reports/O09-ed9e3c76.md",
         "docs/review/reports/FIX-2675c995.md",
-        "docs/review/reports/O09-5594c308.md"
+        "docs/review/reports/O09-5594c308.md",
+        "docs/review/reports/RTF-5fe43745.md"
       ],
       "verification": {
         "status": "partial-tests",
