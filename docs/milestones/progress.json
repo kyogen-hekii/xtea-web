@@ -1385,7 +1385,8 @@
             "tests/e2e/header-execution.spec.ts",
             "examples/header-execution.json",
             "docs/review/reports/O09-c9d9d3eb.md",
-            "docs/review/reports/O09-74b5703b.md"
+            "docs/review/reports/O09-74b5703b.md",
+            "docs/review/reports/O09-58ddfe00.md"
           ],
           "commits": [
             "549dade",
@@ -1402,7 +1403,8 @@
             "53d37be",
             "e839366",
             "0a291a81",
-            "9def6531"
+            "9def6531",
+            "86f1bd02"
           ],
           "notes": [
             "原本コピー58表744件の全値照合と初回読取を再実行。単票/一覧88成功・6未対応、見出し明細41成功・5データなし・2業務ルール拒否。原本不変。更新/取消/出力と45個のXF000の実行は本試験外であり合格ではない。",
@@ -1415,7 +1417,8 @@
             "53d37be: コピー47件中46件open/cancel、既知JavaImporter依存1件blocked、DB変更0。稼働原本58表744件・版2・正規化ハッシュ不変。",
             "e839366: 共有RuleSteps変更後もコピー47件中46件open/cancel・1停止・DB変更0、稼働原本58表744件・正規化ハッシュ不変を再確認。",
             "2026-11-13: audit slices W10–W12 captured and compared in 0a291a81; full gate 546ba98a0552 PASS. Open: O09-1113A-09..21 (FIX-1113b; 14 D19; 21 partly D18), W12 remainder, and slices W02 later owners, W03, W06, W13–W20.",
-            "2026-11-13: audit slices W13, W14 and W14b captured and compared in 9def6531; gate 67abf3f92842 units passed; coordinator browser run passed apart from one load race that passes alone. Open: O09-1113A-22, -24 (fix), -23 (D18), GUI-only W14 parts, W12 remainder, W02 later owners, W03, W06, W15–W20."
+            "2026-11-13: audit slices W13, W14 and W14b captured and compared in 9def6531; gate 67abf3f92842 units passed; coordinator browser run passed apart from one load race that passes alone. Open: O09-1113A-22, -24 (fix), -23 (D18), GUI-only W14 parts, W12 remainder, W02 later owners, W03, W06, W15–W20.",
+            "2026-11-13: audit slices W03, W06 and the W02 record-DELETE owner slice captured and compared in 86f1bd02; integration full gate 86f1bd029551 passed tooling, check, build and preflight; 9 unit failures in two untouched load-sensitive files pass alone; the coordinator browser run passed 1,567 + 5. Open: O09-1113B-25..28 (fix), O09-1113A-22, -24 (fix), -23 (D18), XF300 header/tab reentry, GUI-only W14 parts, W12 remainder, W15–W20."
           ]
         },
         {
