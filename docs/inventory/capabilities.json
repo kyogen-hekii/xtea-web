@@ -4282,7 +4282,7 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
-      "remaining": "1111a（docs/review/reports/FIX-2675c995.md）: 採取で見つかった差のうち12（Excelの空の数値セル）と13（XF110 CHECKの確定）を解消し、14（内部表現だけの差）は比較の対象外として記録。1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
+      "remaining": "1113（docs/review/reports/O09-5594c308.md）: M1監査の残り作業のうちW07（XF290の項目書式・資産・PDF417とXF110/XF200のExcel出力）、W01（6領域の版差の対応表）、W02（XF100/XF110の行・参照・Holdの流れ）を原版で採取して比較。見つけた差O09-1113A-01〜08は原版の結果を期待する試験として記録（02と07はD18待ち）。1111a（docs/review/reports/FIX-2675c995.md）: 採取で見つかった差のうち12（Excelの空の数値セル）と13（XF110 CHECKの確定）を解消し、14（内部表現だけの差）は比較の対象外として記録。1111a（docs/review/reports/O09-ed9e3c76.md）: D17で導入したJDK（採取専用）で原版Driverを実行し、中核・所有者の終了・採番の同時実行・PDF/画像/XLSX・XF110のグループと一括更新・XF200の項目と書込・PDFのフォントを採取して比較。原版との差の再現はすべて原版の結果を期待する試験（test.fails、所見ID付き）にし、Webが直ると知らせる。統合済みの所有者の4結果の監査は75項目中74（R30はS01待ち）。見つけた差はOUT-1111a・M1受入で解消。1106c（docs/review/reports/O09-3e4eb96c.md）: 1106bで残した75項目のうち69項目について、専用の定義で正常・失敗・取消・競合の結果を確かめる監査を終えた。原版の比較結果がない取消・競合はWeb側だけの確認と明記し、当てはまらない結果は理由を記録。監査の記録は、実在し重複しない肯定の試験だけを指せるよう検査する（tools/o09-definition-audit.ts）。監査で原典との差を3件見つけた（S14・R05・R16、各項目のremaining）。残る6項目（open）: S14とR05（修正の統合後に再監査）、R30（S01の統合待ち）、E18（S30の残り）、O02（統合待ち）、O09自身の採取側。1106b: 対応表（docs/inventory/o09-comparisons.json）と照合の道具（tools/o09-comparison.ts）、出自の検査。原版での新たな採取は、この環境にJavaの実行環境がなく保留。原版での実行比較はM1後（X3）。旧版Modelerでの確認は未検証（X2）。",
       "sources": ["driver/help/Index.html"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
@@ -4300,7 +4300,8 @@
         "tools/o09-definition-audit.ts",
         "docs/review/reports/O09-3e4eb96c.md",
         "docs/review/reports/O09-ed9e3c76.md",
-        "docs/review/reports/FIX-2675c995.md"
+        "docs/review/reports/FIX-2675c995.md",
+        "docs/review/reports/O09-5594c308.md"
       ],
       "verification": {
         "status": "partial-tests",

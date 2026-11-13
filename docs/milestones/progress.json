@@ -89,7 +89,9 @@
             "docs/inventory/driver-header-execution-reference.md",
             "packages/storage/src/application-header-execution.test.ts",
             "tests/e2e/header-execution.spec.ts",
-            "examples/header-execution.json"
+            "examples/header-execution.json",
+            "docs/review/reports/O09-5594c308.md",
+            "docs/inventory/o09-version-closure-map.md"
           ],
           "commits": [
             "34a4921",
@@ -115,7 +117,8 @@
             "b17535d",
             "e93dd07",
             "53d37be",
-            "e839366"
+            "e839366",
+            "8780a06c"
           ],
           "notes": [
             "2026-09-21 XF300行拡張: processRow/RETURN_ROWSの20ケース(実DetailColumn経由の型比較を含む)を配布1.3.36/固定1.3.34で比較し一致。Java 8桁選択差(1e23等)はU16へ記録。",
@@ -133,7 +136,8 @@
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
             "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
-            "2026-09-20 XF300仕上げ: XF300の制御・操作・Map変更72ケースを原版2版で比較し、版・ハッシュを保存。原版全体の既知差と今回の配列一致を区別する。"
+            "2026-09-20 XF300仕上げ: XF300の制御・操作・Map変更72ケースを原版2版で比較し、版・ハッシュを保存。原版全体の既知差と今回の配列一致を区別する。",
+            "2026-11-13: W01 six-domain version-difference closure map integrated in 8780a06c; full gate 8780a06c582c: units passed; browser stopped at a load timeout in an unrelated spec, which passes alone; no product or browser code changed. Remaining parts per the audit refresh."
           ]
         },
         {
@@ -152,7 +156,9 @@
             "docs/inventory/driver-header-execution-reference.md",
             "packages/storage/src/application-header-execution.test.ts",
             "tests/e2e/header-execution.spec.ts",
-            "examples/header-execution.json"
+            "examples/header-execution.json",
+            "docs/review/reports/O09-5594c308.md",
+            "docs/inventory/driver-read-events-1113a-reference.json"
           ],
           "commits": [
             "34a4921",
@@ -161,7 +167,8 @@
             "3e81214",
             "e93dd07",
             "53d37be",
-            "e839366"
+            "e839366",
+            "8780a06c"
           ],
           "notes": [
             "2026-09-21 XF300行拡張: 行返信00のcloseFunction commit、行子99の取消、RETURN_ROWSのコード10保持とRETURN_TO経路を原版比較+Web試験で確認。全型の原版取引契約は残る。",
@@ -169,7 +176,8 @@
             "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。",
             "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
             "登録のBC→キー検査→書込→AC→共有commit→後続機能→終了を原版6ケースで追加確認。全型のイベント表と実画面は未完了。",
-            "2026-09-20 XF300仕上げ: 見出し/明細RuleStepsの非同期継続・項目保持をWeb試験へ追加。全イベントの原版行列は残る。"
+            "2026-09-20 XF300仕上げ: 見出し/明細RuleStepsの非同期継続・項目保持をWeb試験へ追加。全イベントの原版行列は残る。",
+            "2026-11-13: W02 first owner slice (original XF100/XF110 row, reference and Hold loops) integrated in 8780a06c; full gate 8780a06c582c: units passed; browser stopped at a load timeout in an unrelated spec, which passes alone; no product or browser code changed. Later owner slices remain."
           ]
         },
         {
@@ -1169,14 +1177,18 @@
             "docs/review/reports/R16-c96dce32.md",
             "docs/review/reports/I08-6a673334.md",
             "tests/e2e/report-graphics.spec.ts",
-            "tests/e2e/edit-codes.spec.ts"
+            "tests/e2e/edit-codes.spec.ts",
+            "docs/review/reports/O09-5594c308.md",
+            "docs/inventory/driver-output-fields-1113a-reference.json"
           ],
           "commits": [
             "d78dea1",
-            "e52ebdc"
+            "e52ebdc",
+            "8780a06c"
           ],
           "notes": [
-            "実PDF構造・画像・6種バーコードの独立decodeと既定adapter接続を検査。原版実測・旧非ASCII PDF417比較は未検証。"
+            "実PDF構造・画像・6種バーコードの独立decodeと既定adapter接続を検査。原版実測・旧非ASCII PDF417比較は未検証。",
+            "2026-11-13: W07a original XF290 field/resource/PDF417 captures integrated in 8780a06c; full gate 8780a06c582c: units passed; browser stopped at a load timeout in an unrelated spec, which passes alone; no product or browser code changed. Open: O09-1113A-01, -03, -04, -05 (FIX-1113a) and -02 (D18)."
           ]
         },
         {
@@ -1206,18 +1218,22 @@
             "docs/milestones/m1-criteria-audit.md",
             "docs/review/reports/OUT-3183a13a.md",
             "docs/review/reports/O09-ed9e3c76.md",
-            "docs/review/reports/FIX-2675c995.md"
+            "docs/review/reports/FIX-2675c995.md",
+            "docs/review/reports/O09-5594c308.md",
+            "docs/inventory/driver-workbook-owners-1113a-reference.json"
           ],
           "commits": [
             "c13d0fed",
             "2a33d3ef",
-            "104d7198"
+            "104d7198",
+            "8780a06c"
           ],
           "notes": [
             "実ファイル検査基盤は統合済みだが原版との比較完了ではない。実装gateや独立レビューを原版比較へ換算しない。",
             "2026-11-12: two differences found by running the original Driver (D17) are fixed in c13d0fed (docs/review/reports/OUT-3183a13a.md): PDF page count 7 vs 6 (pagination and image baselines, with captured boundary PDFs) and the numeric Excel cell for a large decimal. Remaining original PDF/XLSX comparison stays with O09.",
             "2026-11-13: original PDF font/style and XLSX captures are integrated (full gate 44639701dbd6 PASS). Open: O09-1111A-12 (a SQL NULL numeric cell is numeric 0.0 in the original, blank in the Web; FIX-1112a).",
-            "2026-11-13: O09-1111A-12 fixed in 104d7198 (a SQL NULL numeric value is a numeric 0/0.0 Excel cell with its format, as captured); full gate 104d7198d3ae PASS."
+            "2026-11-13: O09-1111A-12 fixed in 104d7198 (a SQL NULL numeric value is a numeric 0/0.0 Excel cell with its format, as captured); full gate 104d7198d3ae PASS.",
+            "2026-11-13: W07b original XF110/XF200 workbook captures integrated in 8780a06c; full gate 8780a06c582c: units passed; browser stopped at a load timeout in an unrelated spec, which passes alone; no product or browser code changed. Open: O09-1113A-06 (FIX-1113a) and -07 (D18)."
           ]
         }
       ]
