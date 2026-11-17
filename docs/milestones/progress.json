@@ -1352,14 +1352,17 @@
             "docs/milestones/m1-criteria-audit.md",
             "docs/review/reports/O01-2aad5956.md",
             "docs/review/reports/E02-b1caba34.md",
-            "tests/e2e/o01-model-journeys.spec.ts"
+            "tests/e2e/o01-model-journeys.spec.ts",
+            "docs/review/reports/S30-c50cebc1.md"
           ],
           "commits": [
             "6448dcfb",
-            "145cc3ca"
+            "145cc3ca",
+            "af75735e"
           ],
           "notes": [
-            "2026-11-13: both G08.1 journeys pass on the integrated build (full gate 44639701dbd6 PASS): A, a Web-authored three-table model converted with E02, and B, the eight-table native model, each through model design → screens → numbered entry → search → child → XF110 → XF310 → PDF → XLSX → backup/restore. Stays in_progress until the remaining S30 and S01 runtime adapters named by the audit are integrated."
+            "2026-11-13: both G08.1 journeys pass on the integrated build (full gate 44639701dbd6 PASS): A, a Web-authored three-table model converted with E02, and B, the eight-table native model, each through model design → screens → numbered entry → search → child → XF110 → XF310 → PDF → XLSX → backup/restore. Stays in_progress until the remaining S30 and S01 runtime adapters named by the audit are integrated.",
+            "2026-11-13: S30's runtime adapters integrated in af75735e (S30 implemented for M1); full gate af75735eae4f PASS (units 18,086, browser 1,573). G08.1 still waits on S01."
           ]
         },
         {

@@ -3735,10 +3735,10 @@
       "id": "S30",
       "area": "スクリプト・共通API",
       "title": "FixedWhereとSQL方言",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P04",
       "acceptance": "定義の固定条件を型付きで評価し失敗を明示する",
-      "remaining": "1106c（docs/review/reports/S30-1ccd1610.md）: O02の共通Derby関数目録を述語へつなぐ一つの橋（main接続と両方の子プロセスに登録、目録にない関数は名前を示して拒否）、副問い合わせ内の結合（宣言表・派生表、カンマとJOINの優先順位、派生表は外側を参照しない、別名の重複検査）、集計とGROUP BY/HAVING、UNION/INTERSECT/EXCEPT、型付きVALUES、ORDER BY/OFFSET/FETCH、ANY/SOME/ALL、REALの丸めと定数畳み込みの区別、文字と数値の暗黙変換（DerbyのCAST可否に従う）とCLOBの系譜を実装。CHAR()の省略幅は桁数+1（小数部があれば+2、CastNode:224–266）でDEFAULTにも適用。1106b（docs/review/reports/S30-cdb524c0.md）の述語変換・副問い合わせ・適用前検査に続く。残る工学課題（open）: O02の続きの取り込み（述語でのバイナリ連結・LENGTHとO02の新しい関数）、他の関数群、より広いLOB・XML・書式の形。接続の利用者・スキーマ・ロールと地域依存の日時文字列は、D15(b)（2026-11-11決定、docs/milestones/m1-decisions.md）によるプロジェクトのSQL互換contextの実装が残り（open）、それまでは拒否し、同名の通常列は受け付ける。D16(a)（docs/adr/0008-engine-internals-and-rare-features.md）により、エンジン内部の動き・エラーの細部・ほとんど使われない機能は仕様差として拒否し、残件から外す。外部DBの方言はM1後（D2）。原版との全条件比較は未検証。",
+      "remaining": "1111a（docs/review/reports/S30-c50cebc1.md）: M1の範囲を実装済み。述語の関数はすべてO02の共通目録を通る（統計の集計、LOCATE/TRIM/SUBSTRINGの可否、IDENTITY_VAL_LOCALは型付きNULL、CURRENT ISOLATIONは原版のCS）。D15(b)の接続の利用者・スキーマ・ロールとen_US/ja_JPの地域依存の形はDEFAULTと同じ仕組みで述語でも使い、古いSQLは実行ごとに一度確かめて拒否する。D16(a)により、計算したバイナリ値と、バイナリの並べ替え・集約は拒否する（IS NULL・COUNT・=・<>・IN・NOT INと単純な選択は使える）。ワイルドカードは全検査まで列と型を保ち、曖昧なORDERの名前は拒否する。読取の結果は業務トランザクションにならない独立のスナップショットで、大きすぎる値はSQLiteの中で転送前に拒否する。E18の4つの結果（正常・失敗・取消・競合）を専用の定義で確認。外部DBの方言はM1後（D2）。原版との全条件比較は未検証。1106c（docs/review/reports/S30-1ccd1610.md）: O02の共通Derby関数目録を述語へつなぐ一つの橋（main接続と両方の子プロセスに登録、目録にない関数は名前を示して拒否）、副問い合わせ内の結合（宣言表・派生表、カンマとJOINの優先順位、派生表は外側を参照しない、別名の重複検査）、集計とGROUP BY/HAVING、UNION/INTERSECT/EXCEPT、型付きVALUES、ORDER BY/OFFSET/FETCH、ANY/SOME/ALL、REALの丸めと定数畳み込みの区別、文字と数値の暗黙変換（DerbyのCAST可否に従う）とCLOBの系譜を実装。CHAR()の省略幅は桁数+1（小数部があれば+2、CastNode:224–266）でDEFAULTにも適用。1106b（docs/review/reports/S30-cdb524c0.md）の述語変換・副問い合わせ・適用前検査に続く。残る工学課題（open）: O02の続きの取り込み（述語でのバイナリ連結・LENGTHとO02の新しい関数）、他の関数群、より広いLOB・XML・書式の形。接続の利用者・スキーマ・ロールと地域依存の日時文字列は、D15(b)（2026-11-11決定、docs/milestones/m1-decisions.md）によるプロジェクトのSQL互換contextの実装が残り（open）、それまでは拒否し、同名の通常列は受け付ける。D16(a)（docs/adr/0008-engine-internals-and-rare-features.md）により、エンジン内部の動き・エラーの細部・ほとんど使われない機能は仕様差として拒否し、残件から外す。外部DBの方言はM1後（D2）。原版との全条件比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML",
@@ -3754,7 +3754,8 @@
         "docs/review/reports/S30-cdb524c0.md",
         "packages/storage/src/sql-query-aggregates.ts",
         "packages/model/src/float32.ts",
-        "docs/review/reports/S30-1ccd1610.md"
+        "docs/review/reports/S30-1ccd1610.md",
+        "docs/review/reports/S30-c50cebc1.md"
       ],
       "verification": {
         "status": "partial-tests",
