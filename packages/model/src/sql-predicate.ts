@@ -14,7 +14,9 @@ import {
   readSqlValueTokens,
   sqlDefaultClob,
   sqlDefaultLongCharacter,
-  sqlDefaultBlob,
+  sqlComputedBinaryRefusal,
+  sqlDefaultBinaryDescriptor,
+  sqlBinaryPredicateRefusal,
   sqlDefaultNondeterministic,
   validateSqlDefaultCacheSafety,
   validateSqlVolatileEvaluation,
@@ -22,6 +24,82 @@ import {
   validateSqlDefaultArguments,
   type SqlDefault,
 } from './sql-ddl';
+
+/** Canonical saved/imported SQL names and internal descriptor aliases share
+ * one family. Do not infer comparison legality from an unnormalized spelling. */
+function createSqlTypeHelpers() {
+  function sqlTypeFamily(type: string): string {
+    const name = type.trim().replace(/\s+/g, ' ').toUpperCase();
+    if (name === 'CHAR FOR BIT DATA') return 'BINARY';
+    if (name === 'VARCHAR FOR BIT DATA') return 'VARBINARY';
+    if (name === 'LONG VARCHAR FOR BIT DATA') return 'LONGVARBINARY';
+    if (name === 'LONG VARCHAR') return 'LONGVARCHAR';
+    return name;
+  }
+  /** Transport classification is deliberately separate from comparability. */
+  function sqlTypeBinary(type: string): boolean {
+    return ['BINARY', 'VARBINARY', 'LONGVARBINARY', 'BLOB', 'BYTEA'].includes(sqlTypeFamily(type));
+  }
+
+  /** D16(a) category 1: declared fixed width does not guarantee padded storage.
+   * Only equality/null/count/raw selection can consume every byte family. */
+  function sqlBinaryPlanRefusal(type: string, operation: string): string | undefined {
+    if (
+      sqlTypeBinary(type) &&
+      ![
+        '=',
+        '<>',
+        '!=',
+        'IN',
+        'NOT IN',
+        'IS NULL',
+        'IS NOT NULL',
+        'COUNT',
+        'COUNT ALL',
+        'COUNT(*)',
+        'SELECT',
+        'UNION ALL',
+      ].includes(operation.toUpperCase())
+    )
+      return (
+        operation +
+        ': binary（固定/可変 FOR BIT DATA・LONG・BLOB）の順序・代表byte選択/重複削減はD16(a)区分1として拒否します。宣言幅や保存carrier幅を安全性の根拠にしません。定義は編集可能です。'
+      );
+    return undefined;
+  }
+
+  /** Derby TypeId:1169–1187 / DataTypeDescriptor:1336–1344. Shared by
+   * parse-time checks and resolved runtime descriptors; NULL does not make a
+   * non-comparable declared family comparable. IS NULL and COUNT ALL need none. */
+  const sqlPredicateComparable = (type: string): boolean =>
+    !['BLOB', 'CLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'XML'].includes(sqlTypeFamily(type));
+  return { sqlTypeFamily, sqlTypeBinary, sqlBinaryPlanRefusal, sqlPredicateComparable };
+}
+export const { sqlTypeFamily, sqlTypeBinary, sqlBinaryPlanRefusal, sqlPredicateComparable } =
+  createSqlTypeHelpers();
+/** Same closed family/comparability graph in packaged SQL readers. */
+export function sqlTypeFunctionSource(): string {
+  return (
+    'const {sqlTypeFamily,sqlTypeBinary,sqlBinaryPlanRefusal,sqlPredicateComparable}=(' +
+    createSqlTypeHelpers.toString() +
+    ')();'
+  );
+}
+
+/** Grammar aggregates plus AggregateNode:74–103's built-in modern catalog. */
+export const sqlAggregateNames = [
+  'COUNT',
+  'SUM',
+  'AVG',
+  'MIN',
+  'MAX',
+  'VAR_POP',
+  'VAR_SAMP',
+  'STDDEV_POP',
+  'STDDEV_SAMP',
+] as const;
+const statisticalAggregate = (name: string) =>
+  name.startsWith('VAR_') || name.startsWith('STDDEV_');
 
 export type SqlPosition = { start: number; end: number };
 export class SqlParseError extends Error {
@@ -53,7 +131,7 @@ export type SqlExpression = SqlPosition &
     | { kind: 'subquery'; query: SqlSelect }
     | {
         kind: 'aggregate';
-        name: 'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX';
+        name: (typeof sqlAggregateNames)[number];
         distinct: boolean;
         operand: SqlExpression | null;
         type: string;
@@ -70,10 +148,17 @@ export type SqlFrom = {
   derivedColumns?: string[];
   groupedFrom?: { first: SqlFrom; joins: SqlJoin[] };
 };
-export type SqlJoin = SqlFrom & { type: string; on: SqlPredicate | null };
+export type SqlJoin = SqlFrom & {
+  type: string;
+  on: SqlPredicate | null;
+  /** Logical USING order (NATURAL uses the left output's common-column order). */
+  joinColumns?: string[];
+};
 export type SqlSelect = SqlPosition &
   SqlFrom & {
     distinct?: boolean;
+    /** Sole wildcard projection, expanded until all shared checks finish. */
+    wildcard?: boolean;
     value: SqlExpression;
     where: SqlPredicate | null;
     joins?: SqlJoin[];
@@ -142,10 +227,9 @@ const reserved = new Set(
     ' ',
   ),
 );
-const binary = (field: { type: string }) =>
-  ['BINARY', 'VARBINARY', 'CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(field.type);
+const binary = (field: { type: string }) => sqlTypeBinary(field.type);
 const textual = (field: { type: string }) =>
-  ['CHAR', 'VARCHAR', 'TEXT', 'LONGVARCHAR', 'LONG VARCHAR', 'CLOB'].includes(field.type);
+  ['CHAR', 'VARCHAR', 'TEXT', 'LONGVARCHAR', 'CLOB'].includes(sqlTypeFamily(field.type));
 
 /** The fixed-WHERE lexical profile intentionally differs from DDL: double quotes are values,
  * comments/multiple statements/exponents are unsupported. Offsets are original UTF-16 units. */
@@ -416,7 +500,7 @@ class PredicateParser {
       kind: 'field',
       table: binding!.table.id,
       field: fields[0]!.id,
-      type: fields[0]!.type,
+      type: sqlTypeFamily(fields[0]!.type),
       ...(binding!.id ? { binding: binding!.id } : {}),
       ...(binding!.derived
         ? {
@@ -511,13 +595,59 @@ class PredicateParser {
   /** Broad expression family only. Exact numeric precision/promotion belongs
    * to the shared native binder, not these provisional parser descriptors. */
   private projectionType(value: SqlExpression): string {
-    if (value.kind === 'subquery') return this.projectionType(value.query.value);
+    if (value.kind === 'subquery') return this.queryProjectionType(value.query);
     if (value.kind === 'field' && value.query)
-      return this.projectionType(
-        value.query.outputs?.[value.queryIndex ?? 0]?.value ?? value.query.value,
-      );
+      return this.queryProjectionType(value.query, value.queryIndex ?? 0);
+    if (value.kind === 'literal' && value.valueType === 'null') return 'NULL';
     if ('type' in value) return value.type;
     return value.kind === 'literal' && value.valueType === 'boolean' ? 'BOOLEAN' : 'VARCHAR';
+  }
+  private queryProjectionType(query: SqlSelect, index = 0): string {
+    if (query.wrapped) return this.queryProjectionType(query.wrapped, index);
+    const types = query.set
+      ? [
+          this.queryProjectionType(query.set.left, index),
+          this.queryProjectionType(query.set.right, index),
+        ]
+      : query.values
+        ? query.values.map((value) => this.projectionType(value))
+        : [this.projectionType(query.outputs?.[index]?.value ?? query.value)];
+    // Every branch participates; never let a NULL-first provisional VARCHAR
+    // hide a later binary input from the shared computed/operand guard.
+    return types.find(sqlTypeBinary) ?? types.find((type) => type !== 'NULL') ?? 'VARCHAR';
+  }
+  /** ResultColumn/ColumnReference.isEquivalent: positions do not change a
+   * selected expression, but separate relation bindings/parameters do. */
+  private orderEquivalent(left: unknown, right: unknown): boolean {
+    if (left === right) return true;
+    if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+    const a = left as Record<string, unknown>,
+      b = right as Record<string, unknown>;
+    if (Array.isArray(left) !== Array.isArray(right)) return false;
+    if (a.kind === 'field' || b.kind === 'field')
+      return (
+        a.kind === b.kind && a.binding === b.binding && a.table === b.table && a.field === b.field
+      );
+    if (
+      ['parameter', 'subquery'].includes(String(a.kind)) ||
+      ['parameter', 'subquery'].includes(String(b.kind))
+    )
+      return false;
+    if (
+      (a.kind === 'computed' && sqlDefaultNondeterministic(a.expression as SqlDefault)) ||
+      (b.kind === 'computed' && sqlDefaultNondeterministic(b.expression as SqlDefault))
+    )
+      return false;
+    const keys = (value: Record<string, unknown>) =>
+      Object.keys(value)
+        .filter((key) => !['start', 'end'].includes(key))
+        .sort();
+    const ak = keys(a),
+      bk = keys(b);
+    return (
+      ak.length === bk.length &&
+      ak.every((key, index) => key === bk[index] && this.orderEquivalent(a[key], b[key]))
+    );
   }
   private paging(query: SqlSelect): void {
     if (this.take('ORDER')) {
@@ -527,12 +657,27 @@ class PredicateParser {
         const at = this.at;
         this.refuseRegister(at);
         const outputs = query.outputs ?? [{ name: query.output ?? '', value: query.value }];
-        const namedIndex =
+        const matches =
           this.tokens[at]?.kind === 'word' && this.tokens[at + 1]?.value !== '.'
-            ? outputs.findIndex(
-                (output) => output.name.toUpperCase() === this.tokens[at]!.value.toUpperCase(),
-              )
-            : -1;
+            ? outputs
+                .map((output, index) => ({ output, index }))
+                .filter(
+                  ({ output }) =>
+                    output.name.toUpperCase() === this.tokens[at]!.value.toUpperCase(),
+                )
+            : [];
+        if (
+          matches.length > 1 &&
+          matches.some(
+            ({ output }) => !this.orderEquivalent(output.value, matches[0]!.output.value),
+          )
+        )
+          this.fail(
+            'ORDER BYの項目名が曖昧です: ' + this.tokens[at]!.value,
+            'reference',
+            this.tokens[at],
+          );
+        const namedIndex = matches[0]?.index ?? -1;
         const named = namedIndex >= 0;
         const value = named ? (this.at++, outputs[namedIndex]!.value) : this.expression();
         const ordinal =
@@ -637,6 +782,7 @@ class PredicateParser {
         b &&
         a !== b &&
         !(numeric({ type: a }) && numeric({ type: b })) &&
+        !(binary({ type: a }) && binary({ type: b })) &&
         !(textual({ type: a }) && textual({ type: b }))
       )
         this.fail('集合演算の投影型が互換ではありません。', 'syntax', right.value);
@@ -764,9 +910,9 @@ class PredicateParser {
           )
             this.fail('派生表の列名の個数・重複を確認してください。', 'reference');
           const id = this.nextBinding++;
-          const fields = outputs.map((output, index) => ({
-            ...newField(columns[index]!, columns[index]!),
-            type: this.projectionType(output.value),
+          const fields = columns.map((column, index) => ({
+            ...newField(column, column),
+            type: this.queryProjectionType(derived, index),
             size: 31,
             scale: 0,
           }));
@@ -793,7 +939,7 @@ class PredicateParser {
         const groupStart = this.bindings.length;
         const first = source(),
           at = this.at,
-          joins = parseJoins(groupStart);
+          joins = parseJoins(groupStart, first);
         this.need(')');
         if (
           this.tokens
@@ -835,7 +981,72 @@ class PredicateParser {
     };
     const merged = new Map<string, Map<number, number>>();
     this.mergedColumns.set(queryId, merged);
-    const parseJoins = (groupStart: number): SqlJoin[] => {
+    type WildcardColumn = { name: string; value: Extract<SqlExpression, { kind: 'field' }> };
+    const relationOutputs = (
+      first: SqlFrom,
+      joins: SqlJoin[] = [],
+      qualifier?: string,
+    ): WildcardColumn[] => {
+      const sourceOutputs = (source: SqlFrom): WildcardColumn[] => {
+        if (source.groupedFrom)
+          return relationOutputs(source.groupedFrom.first, source.groupedFrom.joins, qualifier);
+        const binding = this.bindings.find((binding) => binding.id === source.binding);
+        if (!binding) this.fail('wildcardのFROM bindingを特定できません。', 'unsupported');
+        if (
+          qualifier &&
+          !binding.aliases.some((alias) => alias.toUpperCase() === qualifier.toUpperCase())
+        )
+          return [];
+        return binding.table.fields.flatMap((field, index) =>
+          field.virtual
+            ? []
+            : [
+                {
+                  name: field.id,
+                  value: {
+                    kind: 'field' as const,
+                    table: binding.table.id,
+                    field: field.id,
+                    type: sqlTypeFamily(field.type),
+                    binding: binding.id,
+                    ...(binding.derived ? { query: binding.derived, queryIndex: index } : {}),
+                    start,
+                    end: this.end(),
+                  },
+                },
+              ],
+        );
+      };
+      let columns = sourceOutputs(first);
+      for (const join of joins) {
+        const right = sourceOutputs(join);
+        if (!join.joinColumns) {
+          columns.push(...right);
+          continue;
+        }
+        const keys = new Set(join.joinColumns.map((name) => name.toUpperCase()));
+        // JoinNode.getAllResultColumns: unqualified keys precede both sides'
+        // remaining columns. Qualified stars exclude these shared join keys.
+        const keySource = join.type === 'RIGHT' ? right : columns;
+        const common = qualifier
+          ? []
+          : join.joinColumns.map((name) => {
+              const matches = keySource.filter(
+                (column) => column.name.toUpperCase() === name.toUpperCase(),
+              );
+              if (matches.length !== 1)
+                this.fail('wildcardのJOIN項目を特定できません: ' + name, 'reference');
+              return matches[0]!;
+            });
+        columns = [
+          ...common,
+          ...columns.filter((column) => !keys.has(column.name.toUpperCase())),
+          ...right.filter((column) => !keys.has(column.name.toUpperCase())),
+        ];
+      }
+      return columns;
+    };
+    const parseJoins = (groupStart: number, groupFirst: SqlFrom): SqlJoin[] => {
       const joins: SqlJoin[] = [];
       while (true) {
         let type = '';
@@ -853,6 +1064,7 @@ class PredicateParser {
         const relation = source(),
           rightBinding = this.bindings.at(-1)!;
         let on: SqlPredicate | null = null;
+        let joinColumns: string[] | undefined;
         const using = this.take('USING');
         if (natural && type === 'CROSS')
           this.fail('NATURAL CROSS JOINは原本の構文ではありません。');
@@ -870,17 +1082,19 @@ class PredicateParser {
               columns.push(token.value);
             } while (this.take(','));
             this.need(')');
-          } else
-            for (const field of rightBinding.table.fields)
-              if (
-                !field.virtual &&
-                leftBindings.some((left) =>
-                  left.table.fields.some(
-                    (item) => !item.virtual && item.id.toUpperCase() === field.id.toUpperCase(),
-                  ),
-                )
-              )
-                columns.push(field.id);
+          } else {
+            const rightNames = new Set(
+              relationOutputs(relation).map((column) => column.name.toUpperCase()),
+            );
+            columns.push(
+              ...relationOutputs(groupFirst, joins)
+                .filter((column) => rightNames.has(column.name.toUpperCase()))
+                .map((column) => column.name),
+            );
+          }
+          if (new Set(columns.map((name) => name.toUpperCase())).size !== columns.length)
+            this.fail('USING/NATURALの項目名が重複しています。', 'reference');
+          joinColumns = columns;
           const operands: SqlPredicate[] = columns.map((name) => {
             const key = name.toUpperCase();
             const candidates = leftBindings.filter((left) =>
@@ -958,18 +1172,18 @@ class PredicateParser {
             else this.onScopes.delete(queryId);
           }
         }
-        joins.push({ ...relation, type, on });
+        joins.push({ ...relation, type, on, ...(joinColumns ? { joinColumns } : {}) });
       }
       return joins;
     };
     const first = source(),
-      joins = parseJoins(scopeStart);
+      joins = parseJoins(scopeStart, first);
     // G:8980–9135: FROM is a comma list of tableReference operands; each
     // tableReference owns its JOIN chain. A, B RIGHT JOIN C is A × (B RIGHT C).
     while (this.take(',')) {
       const groupStart = this.bindings.length;
       const relation = source(),
-        groupJoins = parseJoins(groupStart);
+        groupJoins = parseJoins(groupStart, relation);
       joins.push({
         ...(groupJoins.length
           ? {
@@ -986,13 +1200,51 @@ class PredicateParser {
     const afterFrom = this.at;
     this.at = projection;
     const outputs: { name: string; value: SqlExpression }[] = [];
+    let projectionCount = 0,
+      hasWildcard = false;
     do {
-      const value = this.projection(
-        existence && this.take('*')
-          ? { kind: 'literal', value: '1', start, end: this.end() }
-          : this.expression(),
-        existence,
-      );
+      projectionCount++;
+      const token = this.tokens[this.at]!;
+      const qualified =
+        token.kind === 'word' &&
+        this.tokens[this.at + 1]?.value === '.' &&
+        this.tokens[this.at + 2]?.value === '*';
+      if (this.is('*') || qualified) {
+        if (!existence && !multiple)
+          this.fail(
+            '値副問合せのwildcardには1列の明示投影を指定してください。',
+            'unsupported',
+            token,
+          );
+        this.at += qualified ? 3 : 1;
+        hasWildcard = true;
+        const local = this.bindings.slice(scopeStart),
+          bindings = qualified
+            ? local.filter((binding) =>
+                binding.aliases.some((alias) => alias.toUpperCase() === token.value.toUpperCase()),
+              )
+            : local;
+        if (!bindings.length)
+          this.fail('wildcardのテーブル・別名を特定できません。', 'reference', token);
+        // JoinNode.getAllResultColumns orders shared keys before both sides'
+        // other columns and omits shared keys from qualified stars. The retained
+        // derived unqualified merged-star profile still requires its adapter.
+        if (!qualified && !existence && merged.size)
+          this.fail(
+            'USING/NATURALの派生wildcard列順には専用adapterが必要です。',
+            'unsupported',
+            token,
+          );
+        outputs.push(
+          ...relationOutputs(first, joins, qualified ? token.value : undefined).map((column) => ({
+            name: column.name,
+            value: { ...column.value, start: token.start, end: this.end() },
+          })),
+        );
+        if (!outputs.length) this.fail('wildcardの物理項目を特定できません。', 'reference', token);
+        continue;
+      }
+      const value = this.projection(this.expression(), existence);
       let name = value.kind === 'field' ? value.field : String(outputs.length + 1);
       if (this.take('AS')) {
         const token = this.tokens[this.at++];
@@ -1017,6 +1269,7 @@ class PredicateParser {
     const query: SqlSelect = {
       ...first,
       distinct,
+      ...(hasWildcard && projectionCount === 1 ? { wildcard: true } : {}),
       value,
       where,
       joins,
@@ -1048,7 +1301,7 @@ class PredicateParser {
         if (
           this.tokens[at]?.kind !== 'word' ||
           (this.tokens[at + 1]?.value === '(' &&
-            !['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'].includes(
+            !(sqlAggregateNames as readonly string[]).includes(
               this.tokens[at]!.value.toUpperCase(),
             )) ||
           (this.tokens[at + 1]?.value === '.' && this.tokens[at + 3]?.value === '(') ||
@@ -1094,6 +1347,7 @@ class PredicateParser {
               target: field.type,
               size: definition.size,
               scale: definition.scale,
+              ...(field.kind === 'field' && field.query ? { provisional: true as const } : {}),
               sql: '',
             } as SqlDefault,
             end: this.at,
@@ -1149,12 +1403,7 @@ class PredicateParser {
               : resultType === 'boolean'
                 ? 'BOOLEAN'
                 : resultType === 'binary'
-                  ? sqlDefaultBlob(parsed.node)
-                    ? 'BLOB'
-                    : parsed.node.kind === 'cast' &&
-                        parsed.node.target === 'LONG VARCHAR FOR BIT DATA'
-                      ? 'LONGVARBINARY'
-                      : 'VARBINARY'
+                  ? sqlTypeFamily(sqlDefaultBinaryDescriptor(parsed.node).target)
                   : resultType,
         start: this.tokens[start]!.start,
         end: this.end(),
@@ -1194,16 +1443,31 @@ class PredicateParser {
         : operand?.kind === 'literal' && operand.valueType === 'number'
           ? 'INTEGER'
           : '';
-    if (operand && ['SUM', 'AVG'].includes(name) && !numeric({ type }))
-      this.fail('SUM/AVGには型付き数値式を指定してください。', 'syntax', token);
-    if (operand && ['BLOB', 'CLOB', 'TEXT', 'LONGVARCHAR', 'LONG VARCHAR'].includes(type))
+    if (statisticalAggregate(name) && distinct)
+      this.fail(
+        'AggregateNode:395–397: この標準集約のDISTINCTは原本で許可されません。',
+        'unsupported',
+        token,
+      );
+    if (
+      operand &&
+      (['SUM', 'AVG'].includes(name) || statisticalAggregate(name)) &&
+      !numeric({ type })
+    )
+      this.fail('数値集約には型付き数値式を指定してください。', 'syntax', token);
+    if (
+      operand &&
+      !sqlTypeBinary(type) &&
+      (name !== 'COUNT' || distinct) &&
+      !sqlPredicateComparable(type)
+    )
       this.fail('この型の集約比較は原本で許可されません。', 'unsupported', token);
     return {
       kind: 'aggregate',
       name,
       distinct,
       operand,
-      type: name === 'COUNT' ? 'INTEGER' : type,
+      type: name === 'COUNT' ? 'INTEGER' : statisticalAggregate(name) ? 'DOUBLE' : type,
       start: token.start,
       end: this.end(),
     };
@@ -1213,7 +1477,7 @@ class PredicateParser {
     const token = this.tokens[this.at];
     if (
       token?.kind === 'word' &&
-      ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'].includes(token.value.toUpperCase()) &&
+      (sqlAggregateNames as readonly string[]).includes(token.value.toUpperCase()) &&
       this.tokens[this.at + 1]?.value === '('
     ) {
       const result = this.aggregate();
@@ -1352,9 +1616,8 @@ class PredicateParser {
   }
   private compatible(left: SqlExpression & { type: string }, right: SqlExpression): void {
     if (
-      ['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(left.type) ||
-      ('type' in right &&
-        ['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(right.type))
+      (!sqlTypeBinary(left.type) && !sqlPredicateComparable(left.type)) ||
+      ('type' in right && !sqlTypeBinary(right.type) && !sqlPredicateComparable(right.type))
     )
       this.fail(
         'DataTypeDescriptor:1336–1344: long binary/LOBは比較できません。',
@@ -1455,6 +1718,134 @@ class PredicateParser {
   finish() {
     if (this.at !== this.tokens.length) this.fail('未対応または余分なSQL構文です。', 'unsupported');
   }
+}
+/** Query comparisons share scalar native legality; storage rechecks inferred widths. */
+function validateQueryComparability(root: SqlPredicate | SqlExpression): void {
+  const seen = new WeakSet<object>();
+  const queryBinary = (query: SqlSelect, index = 0): string | undefined => {
+    if (query.wrapped) return queryBinary(query.wrapped, index);
+    const families = query.set
+      ? [queryBinary(query.set.left, index), queryBinary(query.set.right, index)]
+      : query.values
+        ? query.values.map(binaryFamily)
+        : [binaryFamily(query.outputs?.[index]?.value ?? query.value)];
+    return families.find((family): family is string => !!family);
+  };
+  const binaryFamily = (expression: SqlExpression): string | undefined => {
+    if (expression.kind === 'field')
+      return expression.query
+        ? queryBinary(expression.query, expression.queryIndex ?? 0)
+        : sqlTypeBinary(expression.type)
+          ? sqlTypeFamily(expression.type)
+          : undefined;
+    if (expression.kind === 'subquery') return queryBinary(expression.query);
+    if (
+      expression.kind === 'aggregate' &&
+      expression.operand &&
+      ['MIN', 'MAX'].includes(expression.name)
+    )
+      return binaryFamily(expression.operand);
+    if (expression.kind === 'computed') {
+      const resolve = (node: SqlDefault): SqlDefault => {
+        if (node.kind === 'input') {
+          const family = binaryFamily(expression.inputs[node.slot]!);
+          return family ? { ...node, target: family } : node;
+        }
+        return 'args' in node
+          ? {
+              ...node,
+              args: node.args.map(resolve),
+              ...(node.kind === 'case' && node.selector
+                ? { selector: resolve(node.selector) }
+                : {}),
+              ...(node.kind === 'predicate' && node.betweenLeft
+                ? { betweenLeft: resolve(node.betweenLeft) }
+                : {}),
+            }
+          : node;
+      };
+      const resolved = resolve(expression.expression);
+      const refusal = sqlComputedBinaryRefusal(resolved) ?? sqlBinaryPredicateRefusal(resolved);
+      if (refusal) throw new SqlParseError(refusal, expression, 'unsupported');
+      if (resolved.kind === 'atom' && resolved.valueKind === 'binary') return 'VARBINARY';
+      if (resolved.kind === 'input' && sqlTypeBinary(resolved.target))
+        return sqlTypeFamily(resolved.target);
+    }
+    return undefined;
+  };
+  const check = (
+    expression: SqlExpression,
+    operation = 'query reduction/order',
+    known?: string,
+  ) => {
+    const type =
+      known ?? binaryFamily(expression) ?? ('type' in expression ? expression.type : undefined);
+    if (type) {
+      const refusal = sqlBinaryPlanRefusal(type, operation);
+      if (refusal) throw new SqlParseError(refusal, expression, 'unsupported');
+      if (!sqlTypeBinary(type) && !sqlPredicateComparable(type))
+        throw new SqlParseError(
+          'TypeId:1169–1187: long/LOBの比較は原本で許可されません。',
+          expression,
+          'unsupported',
+        );
+    }
+  };
+  const outputs = (query: SqlSelect) =>
+    query.outputs?.map((output) => output.value) ?? [query.value];
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    const node = value as Record<string, unknown>;
+    if (node.kind === 'computed') binaryFamily(value as SqlExpression);
+    if (node.kind === 'comparison') {
+      check(node.left as SqlExpression, String(node.operator));
+      check(node.right as SqlExpression, String(node.operator));
+    }
+    if (node.kind === 'quantified') {
+      check(node.left as SqlExpression, String(node.operator));
+      check(
+        (node.query as SqlSelect).value,
+        String(node.operator),
+        queryBinary(node.query as SqlSelect),
+      );
+    }
+    if (node.kind === 'between') {
+      check(node.left as SqlExpression, 'BETWEEN');
+      (node.values as SqlExpression[]).forEach((item) => check(item, 'BETWEEN'));
+    }
+    if (
+      node.kind === 'aggregate' &&
+      node.operand &&
+      (node.distinct || node.name === 'MIN' || node.name === 'MAX')
+    )
+      check(node.operand as SqlExpression, String(node.name) + (node.distinct ? ' DISTINCT' : ''));
+    if ('where' in node && 'value' in node && 'table' in node) {
+      const query = value as SqlSelect;
+      if (query.distinct)
+        outputs(query).forEach((value, index) =>
+          check(value, 'SELECT DISTINCT', queryBinary(query, index)),
+        );
+      query.group?.forEach((value) => check(value, 'GROUP BY'));
+      query.order?.forEach((order) =>
+        check(
+          order.ordinal ? outputs(query)[order.column ?? 0]! : order.value,
+          'ORDER BY',
+          order.ordinal ? queryBinary(query, order.column ?? 0) : undefined,
+        ),
+      );
+      if (query.set && (query.set.operator !== 'UNION' || !query.set.all)) {
+        outputs(query.set.left).forEach((value, index) =>
+          check(value, query.set!.operator, queryBinary(query.set!.left, index)),
+        );
+        outputs(query.set.right).forEach((value, index) =>
+          check(value, query.set!.operator, queryBinary(query.set!.right, index)),
+        );
+      }
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(root);
 }
 /** The same pure D16 check runs in editing/publication and every SQL reader,
  * before folding, session lookup, connection registration or child dispatch.
@@ -1582,6 +1973,60 @@ function validatePredicateCacheSafety(root: SqlPredicate | SqlExpression): void 
     );
   }
 }
+/** Compact only EXISTS' own plain wildcard after every shared validation.
+ * Set arms, DISTINCT and other reductions must retain their actual row shape. */
+function compactExistsWildcards(root: SqlPredicate | SqlExpression): void {
+  const seen = new WeakSet<object>();
+  const compact = (query: SqlSelect): boolean => {
+    if (
+      query.distinct ||
+      query.set ||
+      query.group?.length ||
+      query.having ||
+      query.order?.length ||
+      query.offset ||
+      query.fetch ||
+      query.jdbcLimit
+    )
+      return false;
+    if (query.wrapped) {
+      if (!compact(query.wrapped)) return false;
+      query.value = query.wrapped.value;
+      query.outputs = query.wrapped.outputs;
+      query.output = query.wrapped.output;
+      return true;
+    }
+    // Keep relation/derived output metadata too; only a plain physical FROM
+    // (with ordinary joins) needs the projection-elision optimization.
+    if (
+      query.derived ||
+      query.groupedFrom ||
+      query.joins?.some((join) => join.derived || join.groupedFrom)
+    )
+      return false;
+    if (!query.wildcard) return false;
+    const value: SqlExpression = {
+      kind: 'literal',
+      value: '1',
+      valueType: 'number',
+      start: query.value.start,
+      end: query.value.end,
+    };
+    query.value = value;
+    query.output = '1';
+    query.outputs = [{ name: '1', value }];
+    delete query.wildcard;
+    return true;
+  };
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    const node = value as Record<string, unknown>;
+    if (node.kind === 'exists') compact(node.query as SqlSelect);
+    Object.values(node).forEach(visit);
+  };
+  visit(root);
+}
 /** Shared finite editor/runtime grammar. Empty predicates mean no restriction.
  * Subqueries bind only explicitly supplied definition tables (or the root table). */
 export function parseSqlPredicate(text: string, scope: SqlParseScope): SqlPredicate | null {
@@ -1589,7 +2034,9 @@ export function parseSqlPredicate(text: string, scope: SqlParseScope): SqlPredic
   if (!text.trim()) return null;
   const result = parser.disjunction();
   parser.finish();
+  validateQueryComparability(result);
   validatePredicateCacheSafety(result);
+  compactExistsWildcards(result);
   return result;
 }
 /** Value-expression grammar; arithmetic/functions remain explicitly unsupported. */
@@ -1597,6 +2044,8 @@ export function parseSqlExpression(text: string, scope: SqlParseScope): SqlExpre
   const parser = new PredicateParser(text, scope);
   const result = parser.expression();
   parser.finish();
+  validateQueryComparability(result);
   validatePredicateCacheSafety(result);
+  compactExistsWildcards(result);
   return result;
 }

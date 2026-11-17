@@ -35,6 +35,27 @@ const matrix = matrixJson as unknown as Matrix;
 const m1 = [...new Set(progress.groups.flatMap((group) => group.capabilities))];
 const inspect = (value: Matrix) => inspectMatrix(root, value, ledger, m1);
 
+test.each(['normal', 'failure', 'cancel', 'conflict'] as const)(
+  'S30 merge preserves both E18 %s audits without changing native captures',
+  (outcome) => {
+    const audit = matrix.definitionAudits.find((entry) => entry.id === 'E18')!;
+    expect(audit.outcomes[outcome]).toMatchObject({ state: 'exercised', side: 'web-only' });
+    const entry = audit.outcomes[outcome];
+    if (typeof entry === 'string' || entry.state !== 'exercised')
+      throw new Error('Missing E18 audit');
+    expect(entry.selectors).toEqual(
+      expect.arrayContaining(['publication-e18-' + outcome, 's30-e18-' + outcome]),
+    );
+    const selector = matrix.definitionSelectors['s30-e18-' + outcome]!;
+    expect(selector).toMatchObject({
+      file: 'packages/storage/src/application-s30-predicate-outcomes.test.ts',
+      definition: 'tests/fixtures/s30-predicate-audit.ts',
+      count: 2,
+    });
+    expect(definitionSelectorErrors(root, selector)).toEqual([]);
+  },
+);
+
 test('O09 denominator, original cases, versions, reader selectors, M1 definitions and gaps remain explicit', () => {
   expect(inspect(matrix)).toEqual([]);
   expect(matrix.rows.map((row) => row.id)).toEqual(ledger.items.map((item) => item.id));

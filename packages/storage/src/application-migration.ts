@@ -20,12 +20,15 @@ import {
   sqlTimestampDate,
   sqlExtractTemporal,
   sqlDefaultCastType,
-  sqlDefaultBlob,
+  sqlDefaultBinaryDescriptor as defaultBinaryType,
+  sqlIdentityDeclaration,
+  sqlDefaultTrimArguments,
   sqlDefaultNondeterministic,
   sqlDefaultCoalesceReceiver as coalesceReceiver,
   validateSqlDefaultCacheSafety,
   validateSqlDefaultArguments,
   validateSqlImplicitNumericCast,
+  validateSqlLocateOffsetType,
   type SqlDefault,
   type SqlNativeContext,
   type ModelDocument,
@@ -38,6 +41,7 @@ import { sqlitePath } from './sqlite-path';
 import {
   bindSqlNativeFunctions,
   sqlNativeNumberCast,
+  sqlNativeConnectionState,
   sqlNativeCastConstant,
   sqlNativeCompare,
   sqlNativeCompareBinary,
@@ -50,6 +54,7 @@ import {
   sqlNativeInt,
   sqlNativeSelectedString,
   validateSqlDefaultDependencies,
+  sqlDependencyCollector,
   type SqlDefaultDependency,
   sqlNativeBinaryCast,
   sqlNativeBinaryConcat,
@@ -430,7 +435,9 @@ function defaultStringType(node: SqlDefault): DefaultStringType {
   if (node.kind === 'atom' && node.valueKind === 'string')
     return descriptor(decodeDefault(node.sql)!.length, 'CHAR');
   if (node.kind === 'register')
-    return descriptor(node.sql === 'CURRENT_ROLE' ? 258 : 128, 'VARCHAR');
+    return node.connection === 'CURRENT ISOLATION'
+      ? descriptor(2, 'CHAR')
+      : descriptor(node.sql === 'CURRENT_ROLE' ? 258 : 128, 'VARCHAR');
   if (node.kind === 'builtin' && ['TRIM', 'SUBSTR'].includes(node.name)) {
     const source = defaultStringType(node.args[0]!);
     const length =
@@ -486,47 +493,6 @@ function defaultConcatFamily(node: Extract<SqlDefault, { kind: 'concat' }>): str
 /** Binary result lineage for COALESCE's post-selection setWidth. Hex
  * literals are VARBIT (G:12002–12021), not fixed BIT. Conditions and NULLIF's
  * comparison operand never contribute to the result descriptor. */
-function defaultBinaryType(node: SqlDefault): { width: number; varying: boolean; target: string } {
-  if (node.kind === 'cast' || node.kind === 'input') {
-    const target =
-      node.target === 'BLOB'
-        ? 'BLOB'
-        : ['LONGVARBINARY', 'LONG VARCHAR FOR BIT DATA'].includes(node.target)
-          ? 'LONG VARCHAR FOR BIT DATA'
-          : ['CHAR FOR BIT DATA', 'BINARY'].includes(node.target)
-            ? 'CHAR FOR BIT DATA'
-            : 'VARCHAR FOR BIT DATA';
-    return { width: node.size, varying: target !== 'CHAR FOR BIT DATA', target };
-  }
-  if (node.kind === 'atom' && node.valueKind === 'binary')
-    return { width: (node.sql.length - 3) / 2, varying: true, target: 'VARCHAR FOR BIT DATA' };
-  const types = resultArguments(node)
-    .filter((arg) => validateSqlDefaultArguments(arg) === 'binary')
-    .map(defaultBinaryType);
-  const width =
-    node.kind === 'concat'
-      ? types.reduce((sum, type) => sum + type.width, 0)
-      : Math.max(0, ...types.map((type) => type.width));
-  const varying = types.some((type) => type.varying) || (node.kind === 'concat' && width > 254);
-  const target = sqlDefaultBlob(node)
-    ? 'BLOB'
-    : types.some((type) => type.target === 'LONG VARCHAR FOR BIT DATA') ||
-        (node.kind === 'concat' && varying && width > 4000)
-      ? 'LONG VARCHAR FOR BIT DATA'
-      : varying
-        ? 'VARCHAR FOR BIT DATA'
-        : 'CHAR FOR BIT DATA';
-  return {
-    width:
-      target === 'BLOB'
-        ? Math.min(width, 2147483647)
-        : target === 'LONG VARCHAR FOR BIT DATA'
-          ? 32700
-          : width,
-    varying,
-    target,
-  };
-}
 function nativeBinaryValue(sql: string): Uint8Array | null {
   if (sql === 'NULL') return null;
   const bytes = /^X'([0-9a-f]*)'$/i.exec(sql);
@@ -542,6 +508,8 @@ function implicitNumberType(character: SqlDefault, numeric: DefaultNumberType): 
     : numeric;
 }
 function defaultNumberType(node: SqlDefault): DefaultNumberType {
+  if (node.kind === 'register' && node.connection === 'IDENTITY_VAL_LOCAL')
+    return { family: 'decimal', precision: 31, scale: 0 };
   if (node.kind === 'calendar') return { family: 'bigint', bits: 64, precision: 19, scale: 0 };
   if (node.kind === 'sysfun')
     return node.name === 'SIGN'
@@ -670,6 +638,8 @@ function sysfunParameterType(node: Extract<SqlDefault, { kind: 'sysfun' }>): Def
     : { family: 'double', precision: 15, scale: 0 };
 }
 function nativeNumber(node: SqlDefault): NativeNumber | null {
+  if (node.kind === 'register' && node.connection === 'IDENTITY_VAL_LOCAL')
+    return castDefaultNumber(sqlNativeConnectionState(node.connection), defaultNumberType(node));
   if (node.kind === 'sysfun') {
     const args = node.args.map((arg) => {
       const value = nativeNumber(arg);
@@ -825,12 +795,26 @@ export function fixedNumericBinding(node: SqlDefault) {
         : undefined,
   };
 }
+/** Closed, non-executable dependency metadata; source text is always quoted. */
+export function guardSqlDefaultDependencies(
+  value: string,
+  dependencies: readonly SqlDefaultDependency[],
+): string {
+  if (!dependencies.length) return value;
+  const metadata = literal(JSON.stringify(dependencies));
+  // Pins are transported in SQL, but validated once at the common execution
+  // boundary before SQLite can skip a scan or evaluate any argument.
+  return dependencies.some((dependency) => dependency.bindingContext !== undefined)
+    ? '(xtea_sql_execution_context(' + metadata + ',' + value + '))'
+    : '(xtea_sql_default_context(' + metadata + ',' + value + '))';
+}
 /** Generic row-expression bridge to the DEFAULT binder and native catalog.
  * Only the compiler supplies input SQL; authored SQL never enters this seam. */
 export function lowerSqlNativeExpression(
   node: SqlDefault,
   input: (slot: number, target: string) => string,
   nativeContext?: SqlNativeContext,
+  guardDependencies = true,
 ) {
   validateDefaultCacheSafety(node);
   const attach = (value: SqlDefault): SqlDefault => ({
@@ -855,8 +839,13 @@ export function lowerSqlNativeExpression(
           long: defaultStringType(bound).family === 'LONG VARCHAR',
         }
       : undefined;
+  // Reuse DEFAULT's closed dependency guard for predicate replay too. Context
+  // withdrawal must not leave an old compiled Calendar/identity profile live.
+  const dependencies = defaultDependencies(bound);
+  const value = type === 'number' ? numericOperand(bound) : expressionOperand(bound);
   return {
-    sql: type === 'number' ? numericOperand(bound) : expressionOperand(bound),
+    sql: guardDependencies ? guardSqlDefaultDependencies(value, dependencies) : value,
+    dependencies,
     type,
     descriptor,
     string,
@@ -1103,6 +1092,18 @@ function defaultCondition(node: SqlDefault): boolean | null {
     return sqlNativeLike(values[0]!, values[1]!, node.args.length === 3 ? values[2]! : undefined);
   }
   if (node.operator === 'IN') {
+    if (node.args.some((arg) => validateSqlDefaultArguments(arg) === 'binary')) {
+      const values = node.args.slice(1).map((arg) => nativeBinaryValue(evaluateNativeDefault(arg)));
+      const left = nativeBinaryValue(evaluateNativeDefault(a));
+      if (left === null) return null;
+      let unknown = false;
+      for (const value of values) {
+        const comparison = sqlNativeCompareBinary(left, value);
+        if (comparison === 0) return true;
+        if (comparison === null) unknown = true;
+      }
+      return unknown ? null : false;
+    }
     // InListOperatorNode.preprocess:128–145 rewrites a singleton to '='.
     if (node.args.length === 2) return defaultCondition({ ...node, operator: '=' });
     const value = (arg: SqlDefault) =>
@@ -1141,7 +1142,13 @@ function defaultCondition(node: SqlDefault): boolean | null {
   const type = validateSqlDefaultArguments(a);
   const numeric = type === 'number';
   const kind = numeric ? defaultComparisonKind(node.args) : type;
-  const comparison = sqlNativeCompare(kind, left, right)!;
+  const comparison =
+    type === 'binary'
+      ? sqlNativeCompareBinary(
+          nativeBinaryValue(evaluateNativeDefault(a)),
+          nativeBinaryValue(evaluateNativeDefault(node.args[1]!)),
+        )!
+      : sqlNativeCompare(kind, left, right)!;
   return node.operator === '='
     ? comparison === 0
     : node.operator === '<>'
@@ -1199,6 +1206,7 @@ function scalarOperand(
  * Static type descriptors stay separate from the value's BigDecimal scale. */
 function numericOperand(node: SqlDefault): string {
   if (node.kind === 'input') return node.sql;
+  if (node.kind === 'register') return evaluateNativeDefault(node);
   if (!currentDefault(node)) return literal(nativeNumber(node)?.text ?? null);
   const type = defaultNumberType(node);
   const cast = (arg: SqlDefault, force = false) => {
@@ -1460,6 +1468,17 @@ function evaluateDefaultExpression(
         '))'
       );
     if (node.operator === 'IN') {
+      if (argTypes.includes('binary'))
+        return (
+          '(xtea_sql_binary_key(' +
+          expressionOperand(node.args[0]!) +
+          ') IN (' +
+          node.args
+            .slice(1)
+            .map((arg) => 'xtea_sql_binary_key(' + expressionOperand(arg) + ')')
+            .join(',') +
+          '))'
+        );
       if (node.args.length === 2) return expressionOperand({ ...node, operator: '=' });
       const sql = (arg: SqlDefault) =>
         validateSqlDefaultArguments(arg) === 'number'
@@ -1513,9 +1532,15 @@ function evaluateDefaultExpression(
               ? stringOperand(arg)
               : expressionOperand(arg),
       );
-      return (
-        '(xtea_sql_compare(' + literal(kind) + ',' + args.join(',') + ') ' + node.operator + ' 0)'
-      );
+      return kind === 'binary'
+        ? '(xtea_sql_binary_compare(' + args.join(',') + ') ' + node.operator + ' 0)'
+        : '(xtea_sql_compare(' +
+            literal(kind) +
+            ',' +
+            args.join(',') +
+            ') ' +
+            node.operator +
+            ' 0)';
     }
     const args = node.args.map((arg, i) =>
       argTypes[i] === 'string' && !node.operator.startsWith('IS ')
@@ -1855,21 +1880,20 @@ function needsNativeCalendar(node: SqlDefault): boolean {
  * first). Record only conversions that need its locale fallback; never fold
  * runtime CASE/arithmetic/EXTRACT expressions merely to discover dependencies. */
 function defaultDependencies(node: SqlDefault, field?: ModelField): SqlDefaultDependency[] {
-  const found = new Map<string, SqlDefaultDependency>();
-  const add = (dependency: SqlDefaultDependency) =>
-    found.set(JSON.stringify(dependency), dependency);
-  const temporal = (
+  const collector = sqlDependencyCollector();
+  const { add, temporal } = collector;
+  const stringInput = (
     type: 'DATE' | 'TIME' | 'TIMESTAMP',
-    source: 'parse' | 'constructor' | 'constant-cast' | 'literal',
-    value: string,
+    source: 'parse' | 'constructor' | 'constant-cast',
+    arg: SqlDefault,
+    expression: string,
   ) => {
-    const dependency: SqlDefaultDependency = { kind: 'temporal', type, source, value };
-    try {
-      validateSqlDefaultDependencies([dependency], null);
-    } catch {
-      add(dependency);
-    }
+    if (validateSqlDefaultArguments(arg) !== 'string') return;
+    if (arg.kind === 'atom' && arg.valueKind === 'string')
+      temporal(type, source, decodeDefault(arg.sql)!);
+    else add({ kind: 'context-input', operation: type + ':' + source, value: expression });
   };
+  const seen = new WeakSet<SqlDefault>();
   if (
     field &&
     node.kind === 'atom' &&
@@ -1877,39 +1901,59 @@ function defaultDependencies(node: SqlDefault, field?: ModelField): SqlDefaultDe
     ['DATE', 'TIME', 'TIMESTAMP'].includes(field.type)
   )
     temporal(field.type as 'DATE' | 'TIME' | 'TIMESTAMP', 'parse', decodeDefault(node.sql)!);
-  const visit = (value: SqlDefault): void => {
-    if (value.kind === 'register') add({ kind: 'register', name: value.sql });
-    if (value.kind === 'builtin' && ['UPPER', 'LOWER'].includes(value.name)) add({ kind: 'case' });
-    if (value.sqlContext?.formatProfile && needsNativeCalendar(value)) add({ kind: 'calendar' });
+  const visit = (value: SqlDefault, origin = value.sql): void => {
+    if (seen.has(value)) return;
+    seen.add(value);
+    // Synthesized casts can have no authored SQL of their own. Keep their
+    // parent source rather than losing provenance at the bind boundary.
+    const source = value.sql || origin;
+    // Immutable Driver connection values do not depend on owner-configured D15 identity.
+    if (value.kind === 'register' && !value.connection) add({ kind: 'register', name: value.sql });
+    if (value.kind === 'builtin' && ['UPPER', 'LOWER'].includes(value.name))
+      add({ kind: 'case', value: source });
+    if (value.sqlContext?.formatProfile && needsNativeCalendar(value))
+      add({ kind: 'calendar', value: source });
     if (value.kind === 'atom' && value.valueKind === 'temporal')
       temporal(value.type, 'literal', decodeDefault(value.sql)!);
-    if (
-      value.kind === 'temporal' &&
-      foldedDefaultConstant(value) &&
-      value.args[0]?.kind === 'atom' &&
-      value.args[0].valueKind === 'string'
-    )
-      temporal(
-        value.type,
-        constantStringCastTarget(value) ? 'constant-cast' : 'constructor',
-        decodeDefault(value.args[0].sql)!,
-      );
-    if (
-      value.kind === 'cast' &&
-      ['DATE', 'TIME', 'TIMESTAMP'].includes(value.target) &&
-      foldedDefaultConstant(value) &&
-      value.args[0]?.kind === 'atom' &&
-      value.args[0].valueKind === 'string'
-    )
-      temporal(
+    if (value.kind === 'temporal') {
+      if (value.args.length === 1)
+        stringInput(
+          value.type,
+          constantStringCastTarget(value) ? 'constant-cast' : 'constructor',
+          value.args[0]!,
+          source,
+        );
+      else if (value.type === 'TIMESTAMP') {
+        stringInput('DATE', 'parse', value.args[0]!, source);
+        stringInput('TIME', 'parse', value.args[1]!, source);
+      }
+    }
+    if (value.kind === 'cast' && ['DATE', 'TIME', 'TIMESTAMP'].includes(value.target))
+      stringInput(
         value.target as 'DATE' | 'TIME' | 'TIMESTAMP',
-        'constant-cast',
-        decodeDefault(value.args[0].sql)!,
+        constantStringCastTarget(value) ? 'constant-cast' : 'parse',
+        value.args[0]!,
+        source,
       );
-    if ('args' in value) value.args.forEach(visit);
+    if (value.kind === 'extract' && validateSqlDefaultArguments(value.args[0]!) === 'string') {
+      const arg = value.args[0]!;
+      let independent = false;
+      if (arg.kind === 'atom' && arg.valueKind === 'string')
+        try {
+          sqlExtractTemporal(value.field, decodeDefault(arg.sql));
+          independent = true;
+        } catch {
+          /* Locale fallback remains with the shared adapter. */
+        }
+      if (!independent)
+        add({ kind: 'context-input', operation: 'extract:' + value.field, value: source });
+    }
+    if ('args' in value) value.args.forEach((arg) => visit(arg, source));
+    if (value.kind === 'case' && value.selector) visit(value.selector, source);
+    if (value.kind === 'predicate' && value.betweenLeft) visit(value.betweenLeft, source);
   };
   visit(node);
-  return [...found.values()];
+  return collector.values();
 }
 function requireNativeCalendarContext(node: SqlDefault): SqlNativeContext {
   const context = node.nativeContext,
@@ -1951,6 +1995,20 @@ function validateDefaultCapabilities(node: SqlDefault, root = true): void {
       );
   }
   if ('args' in node) node.args.forEach((arg) => validateDefaultCapabilities(arg, false));
+  if (node.kind === 'builtin' && node.name === 'LOCATE' && node.args[2]) {
+    const offset = node.args[2];
+    // TernaryOperatorNode:730–740 requires JDBC Types.INTEGER, not merely
+    // any numeric value whose getInt happens to succeed. Recheck here after
+    // derived/query input descriptors have been resolved by the shared binder.
+    if (validateSqlDefaultArguments(offset) !== 'null') {
+      const type = defaultNumberType(offset);
+      validateSqlLocateOffsetType(
+        type.family === 'integer' && type.bits === 32 ? 'INTEGER' : type.family,
+      );
+    }
+  }
+  // Recheck resolved descriptors too: VARCHAR concatenation may have become
+  // LONG at bind time even without an explicit LONG cast in authored text.
   const longArgs =
     'args' in node &&
     node.args.some(
@@ -1971,12 +2029,6 @@ function validateDefaultCapabilities(node: SqlDefault, root = true): void {
       'CharTypeCompiler/DataTypeDescriptor: LONG VARCHARのこの変換/比較は原本で許可されません。',
       422,
     );
-  if (
-    node.kind === 'scalar' &&
-    node.name === 'COALESCE' &&
-    validateSqlDefaultArguments(node) === 'binary'
-  )
-    defaultBinaryType(node);
   if (node.kind === 'sysfun') {
     // StaticMethodCallNode:813–847 binds the implicit parameter CAST. Only
     // genuinely folded constants raise conversion errors in a dead arm.
@@ -2083,6 +2135,8 @@ function bindDefaultCaseResults(node: SqlDefault, runtime = false): SqlDefault {
     args: node.args.map((arg) => bindDefaultCaseResults(arg, mustRun)),
     ...(mustRun && !foldedDefaultConstant(node) ? { runtimeDefault: true as const } : {}),
   };
+  if (bound.kind === 'builtin' && bound.name === 'TRIM')
+    return { ...bound, args: sqlDefaultTrimArguments(bound) };
   if (bound.kind === 'builtin' && ['UPPER', 'LOWER'].includes(bound.name)) {
     const source = validateSqlDefaultArguments(bound.args[0]!);
     if (source !== 'string' && source !== 'null')
@@ -2170,6 +2224,8 @@ function evaluateNativeDefault(node: SqlDefault): string {
     return node.sql;
   }
   if (node.kind === 'current') return node.name;
+  if (node.kind === 'register' && node.connection)
+    return '(xtea_sql_connection(' + literal(node.connection) + '))';
   if (node.kind === 'register') {
     if (!node.sqlContext)
       throw new StorageError(
@@ -2354,10 +2410,7 @@ export function defaultSQL(
     const node = bindSqlCompatibilityContext(parseSqlDefault(native), context);
     const dependencies = defaultDependencies(bindDefaultCaseResults(node), field);
     validateSqlDefaultDependencies(dependencies, context);
-    const guarded = (value: string): string =>
-      dependencies.length
-        ? '(xtea_sql_default_context(' + literal(JSON.stringify(dependencies)) + ',' + value + '))'
-        : value;
+    const guarded = (value: string): string => guardSqlDefaultDependencies(value, dependencies);
     if (
       context?.formatProfile &&
       node.kind === 'atom' &&
@@ -2631,6 +2684,16 @@ function entries(
       // apply transfer-file identifier or scale ceilings to application fields.
       const problem = applicationTypeProblem(field);
       if (problem) change.errors.push(field.id + ': ' + problem);
+      const identity = [
+        field.type,
+        ...(document.domains?.entries
+          .filter((domain) => domain.id === field.domainId)
+          .map((domain) => domain.sqlExpression) ?? []),
+      ].some(sqlIdentityDeclaration);
+      if (identity)
+        change.errors.push(
+          field.id + ': IDENTITY生成列の宣言は未対応です。通常列へ暗黙変換しません。',
+        );
     }
     if (direct && renameSource && !consumedRename && direct.physical !== renameSource.physical) {
       change.differences.push('改名先の旧割当を退避・置換: ' + table.id);

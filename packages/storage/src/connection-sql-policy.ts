@@ -2,6 +2,7 @@ import { constants, type DatabaseSync } from 'node:sqlite';
 import type { ModelDocument } from '@xtea/model';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { StorageError } from './errors';
+import { sqlExecutionValidationActive } from './sql-execution-dependencies';
 
 type Authorizer = Exclude<Parameters<DatabaseSync['setAuthorizer']>[0], null>;
 export type CredentialRule = { schema: string; table: string; column: string };
@@ -60,7 +61,18 @@ function install(db: DatabaseSync, state: Policies) {
   db.setAuthorizer(
     state.credential.length || state.scopes.length
       ? (code, a, b, schema, trigger) => {
-          // The only exception is one fixed host-prepared ATTACH below. Guest
+          // Only synchronous host metadata reads acquire this allowance.
+          // Read snapshots never gain transaction-control authority.
+          if (
+            sqlExecutionValidationActive(db) &&
+            code === constants.SQLITE_READ &&
+            schema === 'main' &&
+            ((['sqlite_master', 'sqlite_schema'].includes(lower(a)) && lower(b) === 'name') ||
+              (lower(a) === 'xtea_sql_context_versions' &&
+                ['context', 'revision'].includes(lower(b))))
+          )
+            return constants.SQLITE_OK;
+          // The only attachment exception is one fixed host-prepared ATTACH below. Guest
           // SQL cannot acquire this allowance, nor may it bypass column rules.
           const managedAttach =
             state.managedAttach &&

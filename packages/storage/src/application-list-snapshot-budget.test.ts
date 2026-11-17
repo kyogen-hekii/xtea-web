@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +36,158 @@ afterEach(() => {
   for (const s of snapshots.splice(0)) s.clear();
   for (const db of databases.splice(0)) db.close();
   expect(listSnapshotRetention()).toEqual({ bytes: 0, keys: 0 });
+});
+
+function observedGuard(db: DatabaseSync) {
+  const seen: Record<string, unknown>[] = [],
+    prepare = db.prepare.bind(db);
+  const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+    const statement = prepare(sql);
+    if (sql.includes('AS MATERIALIZED')) {
+      const iterate = statement.iterate.bind(statement);
+      Object.defineProperty(statement, 'iterate', {
+        configurable: true,
+        value: function* (...params: SQLInputValue[]) {
+          for (const row of iterate(...params)) {
+            seen.push(row);
+            yield row;
+          }
+        },
+      });
+    }
+    return statement;
+  });
+  return { seen, restore: () => spy.mockRestore() };
+}
+test.each(['blob', 'text'] as const)(
+  'RV15 a 64 MiB %s never crosses the SQLite-to-Node payload boundary',
+  (kind) => {
+    const db = database(),
+      s = snapshot();
+    db.exec(
+      `CREATE TABLE Huge(PAYLOAD ${kind === 'blob' ? 'BLOB' : 'TEXT'});INSERT INTO Huge VALUES(${kind === 'blob' ? 'zeroblob(67108864)' : 'CAST(zeroblob(67108864) AS TEXT)'})`,
+    );
+    const source = db.prepare('SELECT PAYLOAD FROM Huge'),
+      transport = observedGuard(db);
+    try {
+      expect(() => s.captureRows(db, source, [])).toThrow(/読取行.*保持上限/);
+      expect(transport.seen).toHaveLength(1);
+      expect(transport.seen[0]!.PAYLOAD).toBeNull();
+      expect(s.state).toBeUndefined();
+      expect(listSnapshotRetention()).toEqual({ bytes: 0, keys: 0 });
+      db.exec('BEGIN;ROLLBACK');
+    } finally {
+      transport.restore();
+    }
+  },
+);
+test('RV15 each next row uses the remaining owner budget before copying its bytes', () => {
+  const db = database(),
+    s = snapshot();
+  db.exec(
+    `CREATE TABLE Huge(PAYLOAD BLOB);INSERT INTO Huge VALUES(zeroblob(${LIST_SNAPSHOT_MAX_BYTES - 1024 - 128})),(zeroblob(2048))`,
+  );
+  const source = db.prepare('SELECT PAYLOAD FROM Huge ORDER BY rowid'),
+    transport = observedGuard(db);
+  try {
+    expect(() => s.captureRows(db, source, [])).toThrow(/保持上限/);
+    expect(transport.seen).toHaveLength(2);
+    expect((transport.seen[0]!.PAYLOAD as Uint8Array).byteLength).toBe(
+      LIST_SNAPSHOT_MAX_BYTES - 1152,
+    );
+    expect(transport.seen[1]!.PAYLOAD).toBeNull();
+    expect(s.state).toBeUndefined();
+    expect(listSnapshotRetention()).toEqual({ bytes: 0, keys: 0 });
+  } finally {
+    transport.restore();
+  }
+});
+test('RV15 a small remaining process budget nulls an otherwise admissible payload before Node', () => {
+  const db = database();
+  composite(db, LIST_SNAPSHOT_MAX_BYTES);
+  const owners = Array.from({ length: 3 }, snapshot);
+  for (const owner of owners) capture(owner, db, ['A', 'B']);
+  const last = snapshot();
+  db.exec(
+    `CREATE TABLE Almost(ID BLOB);INSERT INTO Almost VALUES(zeroblob(${LIST_SNAPSHOT_MAX_BYTES - 1024 - 128}))`,
+  );
+  last.capture(db, 'Almost', '', [], 'rowid', ['ID']);
+  expect(listSnapshotRetention().bytes).toBe(LIST_SNAPSHOT_PROCESS_MAX_BYTES - 1024);
+  const rows = snapshot(),
+    source = db.prepare('SELECT zeroblob(2048) AS PAYLOAD'),
+    transport = observedGuard(db);
+  try {
+    expect(() => rows.captureRows(db, source, [])).toThrow(/他の一覧を閉じ/);
+    expect(transport.seen).toHaveLength(1);
+    expect(transport.seen[0]!.PAYLOAD).toBeNull();
+    expect(rows.state).toBeUndefined();
+    expect(listSnapshotRetention().bytes).toBe(LIST_SNAPSHOT_PROCESS_MAX_BYTES - 1024);
+    db.exec('BEGIN;ROLLBACK');
+  } finally {
+    transport.restore();
+  }
+});
+test('RV15 source expressions, source order/LIMIT and positional values are evaluated once with native types', () => {
+  const db = database(),
+    s = snapshot();
+  db.exec('CREATE TABLE Ordered(ID INTEGER);INSERT INTO Ordered VALUES(1),(2),(3)');
+  let calls = 0;
+  db.function('sample_row', () => ++calls);
+  const statement = db.prepare(
+    'SELECT ID,sample_row() AS V FROM Ordered ORDER BY ID DESC LIMIT ? OFFSET ?',
+  );
+  expect(s.captureRows(db, statement, [2, 0])).toEqual(['ID', 'V']);
+  expect(calls).toBe(3);
+  expect(s.state!.keys.map((row) => row[0])).toEqual([3n, 2n]);
+  expect(s.state!.keys.map((row) => row[1])).toEqual([3, 2]);
+});
+
+test('RV14 detached full rows preserve exact native values and share the key retention accounting', () => {
+  const db = database(),
+    s = snapshot();
+  db.exec('CREATE TABLE Rows(ID INTEGER,B BLOB,S TEXT,N TEXT)');
+  const id = 9007199254740993n,
+    bytes = Uint8Array.from([0, 255, 128]),
+    text = '\u0000日本😀';
+  db.prepare('INSERT INTO Rows VALUES(?,?,?,NULL)').run(id, bytes, text);
+  const statement = db.prepare('SELECT * FROM Rows');
+  statement.setReadBigInts(true);
+  expect(s.captureRows(db, statement, [])).toEqual(['ID', 'B', 'S', 'N']);
+  expect(s.state!.keys).toEqual([[id, bytes, text, null]]);
+  expect(listSnapshotRetention()).toEqual({
+    keys: 1,
+    bytes: 96 + 4 * 32 + 8 + bytes.byteLength + 2 * Buffer.byteLength(text) + 8,
+  });
+  s.clear();
+  expect(listSnapshotRetention()).toEqual({ bytes: 0, keys: 0 });
+  expect(() => s.captureRows(db, db.prepare('SELECT 1 AS ID,2 AS id'), [])).toThrow('列名が重複');
+  expect(s.state).toBeUndefined();
+});
+test('RV14 full-row overflow refuses without a partial result or leaked retention', () => {
+  const db = database(),
+    s = snapshot();
+  db.exec(
+    `CREATE TABLE Rows(B BLOB);INSERT INTO Rows VALUES(zeroblob(${LIST_SNAPSHOT_MAX_BYTES / 2})),(zeroblob(${LIST_SNAPSHOT_MAX_BYTES / 2}))`,
+  );
+  expect(() => s.captureRows(db, db.prepare('SELECT * FROM Rows'), [])).toThrow(/読取行.*保持上限/);
+  expect(s.state).toBeUndefined();
+  expect(listSnapshotRetention()).toEqual({ bytes: 0, keys: 0 });
+});
+test('RV14 keys and detached rows consume one shared process ceiling, not independent pools', () => {
+  const db = database();
+  composite(db, LIST_SNAPSHOT_MAX_BYTES);
+  const owners = Array.from(
+    { length: LIST_SNAPSHOT_PROCESS_MAX_BYTES / LIST_SNAPSHOT_MAX_BYTES },
+    snapshot,
+  );
+  for (const owner of owners) capture(owner, db, ['A', 'B']);
+  const rows = snapshot();
+  expect(() => rows.captureRows(db, db.prepare('SELECT 1 AS ID'), [])).toThrow(/他の一覧を閉じ/);
+  expect(rows.state).toBeUndefined();
+  expect(listSnapshotRetention().bytes).toBe(LIST_SNAPSHOT_PROCESS_MAX_BYTES);
+  owners[0]!.clear();
+  expect(rows.captureRows(db, db.prepare('SELECT 1 AS ID'), [])).toEqual(['ID']);
+  expect(rows.state!.keys).toEqual([[1n]]);
 });
 
 test('RV-06 100,000-row D6 and inclusive 200,000-key boundary fit; key 200,001 refuses without partial state', () => {

@@ -2,6 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
+import {
+  computedBinaryExpressions,
+  computedBinaryFixture,
+} from '../../../tests/fixtures/sql-computed-binary';
 import { incompatibleBlobCases } from '../../../tests/fixtures/sql-r11-cases';
 import {
   multipleVolatilePredicates,
@@ -14,6 +18,240 @@ import { inspectMigration, executeMigration } from './application-migration';
 import { applicationTypeProblem } from './application-physical-values';
 import { transaction, openDatabase } from './sqlite';
 import { sqlNativeSysfun, type SqlNativeSysfun } from './sql-native-functions';
+
+function assertComputedBinaryRefusal(
+  expression: string,
+  type: string,
+  source: 'authored' | 'sql' | 'native',
+) {
+  const f = fixture('NULL', type);
+  try {
+    f.apply();
+    const physical = String(
+      f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+    );
+    f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+    const snapshot = () => ({
+      schema: f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all(),
+      bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+      rows: f.db.prepare('SELECT rowid,* FROM "' + physical + '"').all(),
+    });
+    const before = snapshot();
+    definitionSource(f, expression, type, source);
+    const draft = structuredClone(f.document);
+    expect(
+      f
+        .inspect()
+        .flatMap((change) => change.errors)
+        .join(),
+    ).toMatch(/D16\(a\).*区分3.*位置/s);
+    expect(() => f.apply()).toThrow('D16(a)区分3');
+    expect(f.document).toEqual(draft);
+    expect(snapshot()).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+}
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each(computedBinaryExpressions)(
+    `RV04/05 ${source} computed binary DEFAULT refuses atomically: %s`,
+    (expression) => {
+      assertComputedBinaryRefusal(
+        'DATE(LENGTH(' + expression.replace(/\bB\b/g, "X'01'").replace(/\bID\b/g, '1') + '))',
+        'DATE',
+        source,
+      );
+    },
+  );
+
+for (const source of ['authored', 'sql', 'native'] as const) {
+  test.each([
+    "X'01'<X'0120'",
+    "X'01'<=X'0120'",
+    "X'01'>X'0100'",
+    "X'01'>=X'0100'",
+    "X'01' BETWEEN X'01' AND X'0120'",
+    "X'01' NOT BETWEEN X'01' AND X'0120'",
+  ])(`RV07 ${source} binary DEFAULT operand refuses before mutation: %s`, (condition) => {
+    const f = fixture('NULL', 'DATE');
+    try {
+      f.apply();
+      const before = f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all();
+      const expression = 'DATE(CASE WHEN ' + condition + ' THEN 2 ELSE 3 END)';
+      definitionSource(f, expression, 'DATE', source);
+      const draft = structuredClone(f.document);
+      expect(
+        f
+          .inspect()
+          .flatMap((change) => change.errors)
+          .join(),
+      ).toMatch(/D16\(a\).*区分1.*位置/s);
+      expect(() => f.apply()).toThrow('D16(a)');
+      expect(f.db.prepare('SELECT * FROM sqlite_master ORDER BY type,name').all()).toEqual(before);
+      expect(f.document).toEqual(draft);
+    } finally {
+      f.db.close();
+    }
+  });
+  test.each([
+    "X'01'=X'0120'",
+    "X'01'<>X'0100'",
+    "X'01' IN(X'0120',NULL)",
+    "X'0100' NOT IN(X'01',X'0120')",
+    "X'01' IS NOT NULL",
+    "X'ff'=X'ff20'",
+  ])(`RV07 ${source} binary DEFAULT keeps pad equality/IN and NULL checks: %s`, (condition) => {
+    const expression = 'DATE(CASE WHEN ' + condition + ' THEN 2 ELSE 3 END)',
+      f = fixture(expression, 'DATE');
+    try {
+      definitionSource(f, expression, 'DATE', source);
+      expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+      f.apply();
+      const physical = String(
+        f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+      );
+      f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('one')");
+      expect(f.db.prepare('SELECT V FROM "' + physical + '"').get()!.V).toBe('1970-01-02');
+    } finally {
+      f.db.close();
+    }
+  });
+  test.each(['01', '0120', '0100'])(
+    `RV07 ${source} BINARY(2) preserves raw DEFAULT/migration bytes or explicit SQLTools column refusal: %s`,
+    (hex) => {
+      const expression = "X'" + hex + "'",
+        f = fixture(expression, 'BINARY');
+      try {
+        if (source === 'sql') {
+          const before = structuredClone(f.document);
+          expect(() => definitionSource(f, expression, 'CHAR(2) FOR BIT DATA', source)).toThrow(
+            /FOR.*位置/s,
+          );
+          expect(f.document).toEqual(before);
+          return;
+        }
+        definitionSource(f, expression, 'BINARY', source);
+        f.document.tables[0]!.fields[1]!.size = 2;
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('one')");
+        expect(f.db.prepare('SELECT hex(V) AS V FROM "' + physical + '"').get()!.V).toBe(hex);
+        f.document.tables[0]!.attributes.UpdateCounter = 'NEXT_COUNTER';
+        f.apply();
+        expect(f.db.prepare('SELECT hex(V) AS V FROM "' + physical + '"').get()!.V).toBe(hex);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+}
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each([
+    ['DATE(IDENTITY_VAL_LOCAL())', null],
+    ['DATE(LENGTH(CURRENT ISOLATION))', '1970-01-02'],
+    ['DATE(COALESCE(IDENTITY_VAL_LOCAL(),7))', '1970-01-07'],
+  ])(
+    `S30 continuation ${source} connection state uses INSERT-time catalog: %s`,
+    (expression, expected) => {
+      const f = fixture(expression!, 'DATE');
+      try {
+        definitionSource(f, expression!, 'DATE', source);
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('connection')");
+        expect(f.db.prepare('SELECT V FROM "' + physical + '"').get()!.V).toBe(expected);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each([
+    ["DATE(TRIM(DATE('2028-02-29')))", '2028-02-29'],
+    ["DATE(CASE WHEN RTRIM(TRUE)='true' THEN 2 ELSE 1 END)", '1970-01-02'],
+    ["DATE(LOCATE('f',TRIM(FALSE)))", '1970-01-01'],
+    [
+      "DATE(CASE WHEN CURRENT_DATE IS NOT NULL AND TRIM(TRUE)='true' THEN 2 ELSE 1 END)",
+      '1970-01-02',
+    ],
+  ])(
+    `S30 1111a ${source} TRIM implicit VARCHAR uses the shared CAST: %s`,
+    (expression, expected) => {
+      const f = fixture(expression, 'DATE');
+      try {
+        definitionSource(f, expression, 'DATE', source);
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('trim')");
+        expect(f.db.prepare('SELECT V FROM "' + physical + '"').get()!.V).toBe(expected);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+for (const source of ['authored', 'sql', 'native'] as const)
+  test.each(['SMALLINT', 'BIGINT', 'DECIMAL(4,0)', 'REAL', 'DOUBLE'])(
+    `S30 1111a ${source} LOCATE offset %s refuses atomically, including NULL/cold/dynamic arms`,
+    (type) => {
+      const f = fixture('NULL', 'DATE');
+      try {
+        f.apply();
+        const physical = String(
+          f.db.prepare('SELECT physical FROM xtea_table_bindings').get()!.physical,
+        );
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('kept')");
+        const snapshot = () => ({
+          schema: f.db.prepare('SELECT * FROM sqlite_schema ORDER BY type,name').all(),
+          bindings: f.db.prepare('SELECT * FROM xtea_table_bindings').all(),
+          rows: f.db.prepare('SELECT * FROM "' + physical + '" ORDER BY ID').all(),
+        });
+        const before = snapshot();
+        const offset = 'CAST(1 AS ' + type + ')';
+        for (const expression of [
+          "DATE(LOCATE('a','abc'," + offset + '))',
+          "DATE(LOCATE('a',CAST(NULL AS VARCHAR(5))," + offset + '))',
+          "DATE(CASE WHEN TRUE THEN 1 ELSE LOCATE('a','abc'," + offset + ') END)',
+          "DATE(LOCATE('a',CASE WHEN CURRENT_DATE IS NOT NULL THEN 'abc' ELSE 'xyz' END," +
+            offset +
+            '))',
+        ]) {
+          definitionSource(f, expression, 'DATE', source);
+          const metadata = structuredClone(f.document);
+          expect(
+            f
+              .inspect()
+              .flatMap((change) => change.errors)
+              .join(),
+          ).toContain('LOCATEのoffsetはINTEGER');
+          expect(() => f.apply()).toThrow('LOCATEのoffsetはINTEGER');
+          expect(snapshot()).toEqual(before);
+          expect(f.document).toEqual(metadata);
+        }
+        definitionSource(f, "DATE(LOCATE('b','abc',INTEGER(1)))", 'DATE', source);
+        expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
+        f.apply();
+        f.db.exec('INSERT INTO "' + physical + "\"(ID) VALUES('valid')");
+        expect(f.db.prepare('SELECT ID,V FROM "' + physical + '" ORDER BY ID').all()).toEqual([
+          { ID: 'kept', V: null },
+          { ID: 'valid', V: '1970-01-02' },
+        ]);
+      } finally {
+        f.db.close();
+      }
+    },
+  );
 
 for (const source of ['authored', 'sql', 'native'] as const)
   test(`RV04 ${source} static LONG concatenation enforces 32700/32701 atomically`, () => {
@@ -63,8 +301,12 @@ for (const source of ['authored', 'sql', 'native'] as const)
   test.each(singleVolatilePredicates)(
     `RV06 ${source} one-call/stable DEFAULT remains executable: %s`,
     (predicate) => {
-      const expression = volatileDefault(predicate),
-        f = fixture(expression, 'DATE');
+      const expression = volatileDefault(predicate);
+      if (computedBinaryFixture(expression)) {
+        assertComputedBinaryRefusal(expression, 'DATE', source);
+        return;
+      }
+      const f = fixture(expression, 'DATE');
       try {
         definitionSource(f, expression, 'DATE', source);
         expect(f.inspect().flatMap((change) => change.errors)).toEqual([]);
@@ -661,6 +903,10 @@ for (const source of ['authored', 'sql', 'native'] as const)
           pathKind === 'static'
             ? original
             : 'DATE(CASE WHEN YEAR(CURRENT_DATE)=2028 THEN ' + original + ' ELSE DATE(2) END)';
+        if (computedBinaryFixture(expression)) {
+          assertComputedBinaryRefusal(expression, 'DATE', source);
+          return;
+        }
         const root = mkdtempSync(join(tmpdir(), 'xtea-default-cache-refusal-'));
         const path = join(root, 'data.sqlite3');
         const f = fixture('DATE(2)', 'DATE', undefined, path);
@@ -850,7 +1096,9 @@ for (const source of ['authored', 'sql', 'native'] as const)
           clock();
           const rng = controlledRandom(db);
           const pending = snapshot();
-          const reason = caller + ': simple CASE selector';
+          const reason = computedBinaryFixture(expression)
+            ? 'D16(a)区分3'
+            : caller + ': simple CASE selector';
           expect(
             f
               .inspect()
@@ -2168,6 +2416,10 @@ for (const imported of ['authored', 'sql', 'native'] as const)
   ] as const)(
     `1106a ${imported} %s: apply/add/copy/reopen/omitted INSERT share temporal values`,
     (expression, type, expected) => {
+      if (computedBinaryFixture(expression)) {
+        assertComputedBinaryRefusal(expression, type, imported);
+        return;
+      }
       const root = mkdtempSync(join(tmpdir(), 'xtea-default-temporal-'));
       const path = join(root, 'data.sqlite3');
       const f = fixture(expression, type, undefined, path);
@@ -2789,6 +3041,10 @@ for (const imported of ['authored', 'sql', 'native'] as const)
   ] as const)(
     `1106a ${imported} shared clock composition %s stays dynamic through copy and reopen`,
     (expression, type, before, after) => {
+      if (computedBinaryFixture(expression)) {
+        assertComputedBinaryRefusal(expression, type, imported);
+        return;
+      }
       const root = mkdtempSync(join(tmpdir(), 'xtea-default-clock-'));
       const path = join(root, 'data.sqlite3');
       const f = fixture(expression, type, undefined, path);
@@ -2979,7 +3235,6 @@ for (const imported of ['authored', 'sql', 'native'] as const)
       "DATE(CASE WHEN TRUE THEN 2 ELSE LENGTH(NULLIF(CAST(X'ff' AS CHAR(2) FOR BIT DATA),'ff')) END)",
       '結果の型',
     ],
-    ["DATE(CASE WHEN X'ff'=X'ff20' THEN 2 ELSE 3 END)", 'binary比較'],
     [
       "DATE(LENGTH(COALESCE(CAST(X'ff' AS CHAR(1) FOR BIT DATA),CAST(TRUE AS CHAR(3) FOR BIT DATA))))",
       'CASTの引数の型',
@@ -3115,6 +3370,10 @@ for (const imported of ['authored', 'sql', 'native'] as const)
   ])(
     `RV03–06 ${imported} atomic refusal keeps original metadata and all seeded state: %s`,
     (expression, reason) => {
+      if (computedBinaryFixture(expression) && reason !== '精度') {
+        assertComputedBinaryRefusal(expression, 'DATE', imported);
+        return;
+      }
       const f = fixture('NULL', 'DATE');
       try {
         f.apply();
@@ -3757,6 +4016,10 @@ for (const source of ['authored', 'sql', 'native'] as const)
                   ? 'SUBSTR(' + receiver + ',0)'
                   : "LOCATE('x'," + receiver + ',0)') +
                 " IS NULL THEN CURRENT_DATE ELSE DATE('2001-01-01') END)");
+      if (computedBinaryFixture(expression)) {
+        assertComputedBinaryRefusal(expression, 'DATE', source);
+        return;
+      }
       const root = mkdtempSync(join(tmpdir(), 'xtea-default-runtime-range-'));
       const path = join(root, 'data.sqlite3');
       const f = fixture(expression, 'DATE', undefined, path);

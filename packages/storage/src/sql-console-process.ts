@@ -176,6 +176,11 @@ function consoleChildProgram(
   });
 }
 
+/** Inspectable closed program boundary, shared by execution and serialization guard. */
+export function consoleProcessSource(): string {
+  return `const __name=(fn,name)=>Object.defineProperty(fn,'name',{value:name,configurable:true}); ${sqlitePathSource()} (${consoleChildProgram.toString()})(require,${consoleStatement.toString()},${sqlTokens.toString()},sqlitePath);`;
+}
+
 export function runConsoleProcess(
   job: ConsoleJob,
   options: ConsoleJobOptions = {},
@@ -183,7 +188,7 @@ export function runConsoleProcess(
   const budgetMs = options.budgetMs ?? CONSOLE_SQL_BUDGET_MS;
   if (!Number.isInteger(budgetMs) || budgetMs < 50 || budgetMs > CONSOLE_SQL_BUDGET_MS)
     throw new Error('Invalid console execution budget.');
-  const source = `const __name=(fn,name)=>Object.defineProperty(fn,'name',{value:name,configurable:true}); ${sqlitePathSource()} (${consoleChildProgram.toString()})(require,${consoleStatement.toString()},${sqlTokens.toString()},sqlitePath);`;
+  const source = consoleProcessSource();
   // This fixed program needs only OS temporary/system paths and locale. In
   // particular, never pass service secrets or Node startup/preload options.
   const env: NodeJS.ProcessEnv = {};

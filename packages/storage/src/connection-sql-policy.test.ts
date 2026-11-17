@@ -71,6 +71,8 @@ test('C3.11 resolved-column guard blocks direct, aliases, expression, CTE, joins
       'SELECT TXPASSWORD FROM p_users',
       'SELECT u.TXPASSWORD AS NOTE FROM p_users AS u',
       'SELECT hex(TXPASSWORD) FROM p_users',
+      'SELECT json_group_array(hex(TXPASSWORD)) OVER (PARTITION BY 0) FROM p_users',
+      'SELECT IDUSER FROM p_users ORDER BY json_group_array(hex(TXPASSWORD)) OVER (PARTITION BY 0)',
       'WITH x AS (SELECT TXPASSWORD AS harmless FROM p_users) SELECT harmless FROM x',
       'SELECT o.ID,u.TXPASSWORD FROM p_orders o JOIN p_users u ON 1=1',
       'SELECT * FROM masked',

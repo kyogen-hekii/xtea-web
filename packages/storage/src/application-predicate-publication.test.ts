@@ -1,5 +1,18 @@
 import { expect, test } from 'vitest';
+import {
+  computedBinaryExpressions,
+  computedBinaryFixture,
+} from '../../../tests/fixtures/sql-computed-binary';
+import {
+  binaryOperandRefusals,
+  binaryResolvedComputedRefusals,
+  binaryWildcardRefusals,
+} from '../../../tests/fixtures/sql-binary-boundary';
 import { incompatibleBlobCases } from '../../../tests/fixtures/sql-r11-cases';
+import {
+  wildcardOrderRefusals,
+  wildcardOrderControls,
+} from '../../../tests/fixtures/sql-wildcard-order';
 import {
   multipleVolatilePredicates,
   volatileDefault,
@@ -23,14 +36,22 @@ import { openDatabase } from './sqlite';
 import type { SqlCompatibilityContext } from '@xtea/model';
 import { quoteIdentifier as quote } from './application-store';
 
-function setup(native: boolean, empty = true) {
+function setup(native: boolean, empty = true, longBinary: boolean | string = false) {
   const root = mkdtempSync(join(tmpdir(), 's30-publication-'));
   const store = new ProjectStore(root),
     id = store.create({ name: 'SQL publication' }).id;
   let definition = headerDetailFixture('PredicateScopes');
   const source = definition.documents[0]!;
+  if (longBinary)
+    source.tables.forEach((table) =>
+      table.fields.push({
+        ...newField('L', 'Long bytes'),
+        type: typeof longBinary === 'string' ? longBinary : 'LONG VARCHAR FOR BIT DATA',
+        size: 8,
+      }),
+    );
   source.tables[1]!.references[0]!.enforce = false;
-  if (native) {
+  if (native || longBinary) {
     source.groups = [{ id: 'scope', name: 'Scope' }];
     source.tables.forEach((table) => {
       table.group = 'scope';
@@ -42,6 +63,8 @@ function setup(native: boolean, empty = true) {
         detail.buttons = [];
       });
     });
+  }
+  if (native) {
     const { bundle, sources } = importLegacyFiles({
       name: 'NativeScopes',
       files: [
@@ -144,6 +167,411 @@ const scopes: [string, (doc: ModelDocument, sql: string) => void][] = [
     },
   ],
 ];
+test.each(
+  [false, true].flatMap((native) => ['BINARY', 'BLOB'].map((family) => ({ native, family }))),
+)(
+  'RV12/13 $family join order/ambiguity retains editable atomic scopes imported=$native',
+  ({ native, family }) => {
+    const f = setup(native, false, family);
+    try {
+      let revision = 1;
+      const from = f.document.tables[0]!.id;
+      const relations: Record<string, string> = {
+        F: `(SELECT L AS B,1 AS ID,2 AS K,TITLE AS A FROM ${from})`,
+        G: `(SELECT 2 AS K,1 AS ID,TITLE AS Z FROM ${from})`,
+        H: `(SELECT 2 AS K,TITLE AS W FROM ${from})`,
+      };
+      const adapt = (sql: string) =>
+        sql.replace(
+          /(\b(?:FROM|JOIN)\s+|,\s*)([FGH])(?:\s+([a-z]))?\b(?!\.)/g,
+          (_match, prefix, name, alias) => prefix + relations[name] + ' ' + (alias ?? name),
+        );
+      for (const { sql: text, reason } of wildcardOrderRefusals) {
+        const sql = adapt(text);
+        for (const [, mutate] of scopes) mutate(f.document, sql);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition),
+          issues = saved.issues.filter((issue) => issue.code === 'sql-predicate'),
+          message = reason === 'binary' ? /D16\(a\).*区分1.*位置/s : /ORDER BY.*曖昧.*位置/s;
+        expect(issues.length, text).toBeGreaterThanOrEqual(6);
+        expect(
+          issues.every((issue) => message.test(issue.message)),
+          JSON.stringify(issues),
+        ).toBe(true);
+        const before = f.snapshot();
+        expect(
+          f.store.planApplication(f.id, f.document.id).blockingIssues.length,
+        ).toBeGreaterThanOrEqual(6);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          reason === 'binary' ? 'D16(a)' : '曖昧',
+        );
+        expect(f.snapshot()).toEqual(before);
+        const state = new ProjectStore(f.root).application(f.id);
+        expect(state.definition).toEqual(saved.definition);
+        expect(state.activeRevision).toBe(1);
+        expect(exportLegacyDocumentXml(state.definition.documents[0]!)).toContain(family);
+      }
+      for (const text of wildcardOrderControls) {
+        for (const [, mutate] of scopes) mutate(f.document, adapt(text));
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        expect(
+          saved.issues.filter((issue) => issue.code === 'sql-predicate'),
+          text,
+        ).toEqual([]);
+        expect(new ProjectStore(f.root).application(f.id).activeRevision).toBe(1);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each(
+  [false, true].flatMap((native) => ['BINARY', 'BLOB'].map((family) => ({ native, family }))),
+)(
+  'RV10 $family wildcard refusal keeps every publication scope editable and atomic imported=$native',
+  ({ native, family }) => {
+    const f = setup(native, false, family);
+    try {
+      let revision = 1;
+      for (const { sql: text, reason } of binaryWildcardRefusals) {
+        const sql = text
+          .replace(/\bID=(1|2)\b/g, (_match, n) => "CODE='" + (n === '1' ? 'A' : 'B') + "'")
+          .replace(/\bF\b/g, f.document.tables[0]!.id)
+          .replace(/\bB\b/g, 'L')
+          .replace(/\bID\b/g, 'CODE')
+          .replace('ORDER BY 2', 'ORDER BY L');
+        for (const [, mutate] of scopes) mutate(f.document, sql);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition),
+          issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        const message =
+          reason === 'binary'
+            ? /D16\(a\).*区分1.*位置/s
+            : /複数列の集合演算にはtuple型adapter.*位置/s;
+        expect(issues.length, text).toBeGreaterThanOrEqual(6);
+        expect(
+          issues.every((issue) => message.test(issue.message)),
+          JSON.stringify(issues),
+        ).toBe(true);
+        const before = f.snapshot();
+        expect(
+          f.store.planApplication(f.id, f.document.id).blockingIssues.length,
+        ).toBeGreaterThanOrEqual(6);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          reason === 'binary' ? 'D16(a)' : 'tuple型adapter',
+        );
+        expect(f.snapshot()).toEqual(before);
+        const state = new ProjectStore(f.root).application(f.id);
+        expect(state.activeRevision).toBe(1);
+        expect(state.definition).toEqual(saved.definition);
+        expect(exportLegacyDocumentXml(state.definition.documents[0]!)).toContain(family);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each(
+  [false, true].flatMap((native) =>
+    ['BINARY', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA', 'BLOB'].map((family) => ({
+      native,
+      family,
+    })),
+  ),
+)(
+  'RV07/08 $family imported=$native positioned binary refusals retain all six publication scopes',
+  ({ native, family }) => {
+    const f = setup(native, false, family);
+    try {
+      let revision = 1;
+      for (const [text, category] of [
+        ...binaryOperandRefusals.map((text) => [text, 1] as const),
+        ...binaryResolvedComputedRefusals.map((text) => [text, 3] as const),
+      ]) {
+        let sql = text
+          .replace(/\bF\b/g, f.document.tables[0]!.id)
+          .replace(/\bB\b/g, 'L')
+          .replace(/\bID\b/g, 'CODE');
+        if (sql.startsWith('CODE=(SELECT')) sql = 'EXISTS' + sql.slice(5);
+        sql = sql.replace('CODE=0 AND', '1=0 AND');
+        for (const [, mutate] of scopes) mutate(f.document, sql);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition),
+          issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues.length, text).toBeGreaterThanOrEqual(6);
+        expect(
+          issues.every((issue) =>
+            new RegExp('D16\\(a\\).*区分' + category + '.*位置', 's').test(issue.message),
+          ),
+          JSON.stringify(issues),
+        ).toBe(true);
+        const before = f.snapshot();
+        expect(
+          f.store.planApplication(f.id, f.document.id).blockingIssues.length,
+        ).toBeGreaterThanOrEqual(6);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow('D16(a)');
+        expect(f.snapshot()).toEqual(before);
+        const state = new ProjectStore(f.root).application(f.id);
+        expect(state.definition).toEqual(saved.definition);
+        expect(state.activeRevision).toBe(1);
+        expect(exportLegacyDocumentXml(state.definition.documents[0]!)).toContain(family);
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV04/05 all computed-binary forms remain editable atomic drafts: imported %s',
+  (native) => {
+    const f = setup(native, false, 'CHAR FOR BIT DATA');
+    try {
+      let revision = 1;
+      for (const expression of computedBinaryExpressions) {
+        const sql = expression.replace(/\bB\b/g, 'L').replace(/\bID\b/g, '1') + ' IS NULL';
+        for (const [, mutate] of scopes) mutate(f.document, sql);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues.length).toBeGreaterThanOrEqual(6);
+        expect(issues.every((issue) => /D16\(a\).*区分3.*位置/s.test(issue.message))).toBe(true);
+        const before = f.snapshot();
+        expect(
+          f.store.planApplication(f.id, f.document.id).blockingIssues.length,
+        ).toBeGreaterThanOrEqual(6);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
+          'D16(a)区分3',
+        );
+        expect(f.snapshot()).toEqual(before);
+        const state = new ProjectStore(f.root).application(f.id);
+        expect(state.definition).toEqual(saved.definition);
+        expect(state.activeRevision).toBe(1);
+        expect(exportLegacyDocumentXml(state.definition.documents[0]!)).toContain(
+          'CHAR FOR BIT DATA',
+        );
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each(
+  [false, true].flatMap((native) => [
+    {
+      native,
+      territory: 'en_US' as const,
+      profile: 'java8-en-US-long-utc-v1' as const,
+      date: 'February 29, 2028',
+    },
+    {
+      native,
+      territory: 'ja_JP' as const,
+      profile: 'java8-ja-JP-long-utc-v1' as const,
+      date: '2028/02/29',
+    },
+  ]),
+)(
+  'S30 case 6 six-scope publication/replay context is explicit: %j',
+  ({ native, territory, profile, date }) => {
+    const f = setup(native, false);
+    try {
+      f.store.saveSqlCompatibilityContext(f.id, 0, {
+        version: 1,
+        connectionUser: 'SQL_OWNER',
+        currentSchema: 'BUSINESS',
+        sqlAuthorization: true,
+        currentRole: null,
+        territory,
+        formatProfile: profile,
+      });
+      const sql =
+        "USER='SQL_OWNER' AND CURRENT SCHEMA='BUSINESS' AND CURRENT_ROLE IS NULL AND UPPER(VARCHAR('ß'))='SS' AND DATE('" +
+        date +
+        "')=DATE('2028-02-29')";
+      for (const [, mutate] of scopes) mutate(f.document, sql);
+      f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+      const saved = f.store.saveApplication(f.id, 1, f.definition);
+      expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+      const plan = f.store.planApplication(f.id, f.document.id);
+      expect(plan.blockingIssues).toEqual([]);
+      f.store.applyApplication(f.id, 2, f.document.id, {
+        planToken: plan.planToken,
+        confirmDestructive: true,
+      });
+      expect(f.store.application(f.id).activeRevision).toBe(2);
+      const before = f.snapshot();
+      f.store.saveSqlCompatibilityContext(f.id, 1, null);
+      const blocked = f.store.planApplication(f.id, f.document.id);
+      expect(
+        blocked.blockingIssues.filter((issue) => issue.code === 'sql-predicate').length,
+      ).toBeGreaterThanOrEqual(6);
+      expect(() => f.store.applyApplication(f.id, 2, f.document.id)).toThrow('D15');
+      const after = f.snapshot();
+      expect(after.schema).toEqual(before.schema);
+      expect(after.backups).toEqual(before.backups);
+      for (const [name, rows] of Object.entries(before.rows))
+        if (name !== 'xtea_sql_context_versions') expect(after.rows[name]).toEqual(rows);
+      expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV02 every variable-bit refusal remains editable and atomic on authored/imported %s',
+  (native) => {
+    const f = setup(native, false, 'VARCHAR FOR BIT DATA');
+    try {
+      const table = f.document.tables[0]!.id;
+      const forms = [
+        `EXISTS(SELECT DISTINCT L FROM ${table})`,
+        `EXISTS(SELECT COUNT(DISTINCT L) FROM ${table})`,
+        `EXISTS(SELECT L FROM ${table} GROUP BY L)`,
+        `EXISTS(SELECT MIN(L) FROM ${table})`,
+        `EXISTS(SELECT MAX(L) FROM ${table})`,
+        `EXISTS(SELECT L FROM ${table} ORDER BY L FETCH FIRST ROW ONLY)`,
+        `EXISTS(SELECT d.L FROM (SELECT DISTINCT L FROM ${table}) d)`,
+        ...['UNION', 'INTERSECT', 'EXCEPT', 'INTERSECT ALL', 'EXCEPT ALL'].map(
+          (op) => `EXISTS(SELECT L FROM ${table} ${op} SELECT L FROM ${table})`,
+        ),
+      ];
+      let revision = 1;
+      for (const sql of forms) {
+        for (const [, mutate] of scopes) mutate(f.document, sql);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues.length).toBeGreaterThanOrEqual(6);
+        expect(issues.every((issue) => /D16\(a\).*区分1.*位置/s.test(issue.message))).toBe(true);
+        const before = f.snapshot();
+        expect(
+          f.store.planApplication(f.id, f.document.id).blockingIssues.length,
+        ).toBeGreaterThanOrEqual(6);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(/D16\(a\)/);
+        expect(f.snapshot()).toEqual(before);
+        const reopened = new ProjectStore(f.root).application(f.id);
+        expect(reopened.definition).toEqual(saved.definition);
+        expect(reopened.activeRevision).toBe(1);
+        const xml = exportLegacyDocumentXml(reopened.definition.documents[0]!);
+        expect(xml).toContain('VARCHAR FOR BIT DATA');
+        expect(xml).toContain('FixedWhere');
+      }
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV-S30-1111A-01 authored/imported %s long-binary refusal remains editable and atomic',
+  (native) => {
+    const f = setup(native, false, true);
+    try {
+      for (const [, mutate] of scopes) mutate(f.document, 'L<L');
+      f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+      const saved = f.store.saveApplication(f.id, 1, f.definition);
+      expect(
+        saved.issues.filter((issue) => issue.code === 'sql-predicate').length,
+      ).toBeGreaterThanOrEqual(6);
+      expect(
+        saved.issues
+          .filter((issue) => issue.code === 'sql-predicate')
+          .every((issue) => issue.message.includes('原本') || issue.message.includes('LOB')),
+      ).toBe(true);
+      const before = f.snapshot();
+      const plan = f.store.planApplication(f.id, f.document.id);
+      expect(plan.blockingIssues.length).toBeGreaterThanOrEqual(6);
+      expect(() => f.store.applyApplication(f.id, 2, f.document.id)).toThrow();
+      expect(f.snapshot()).toEqual(before);
+      const reopened = new ProjectStore(f.root).application(f.id);
+      expect(reopened.definition).toEqual(saved.definition);
+      expect(reopened.activeRevision).toBe(1);
+      expect(exportLegacyDocumentXml(reopened.definition.documents[0]!)).toContain(
+        'LONG VARCHAR FOR BIT DATA',
+      );
+      expect(exportLegacyDocumentXml(reopened.definition.documents[0]!)).toContain('L&lt;L');
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'S30 continuation %s native connection values publish in all six predicate scopes',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      const before = f.snapshot();
+      for (const [, mutate] of scopes)
+        mutate(f.document, "IDENTITY_VAL_LOCAL() IS NULL AND CURRENT ISOLATION='CS'");
+      f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+      const saved = f.store.saveApplication(f.id, 1, f.definition);
+      expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+      const plan = f.store.planApplication(f.id, f.document.id);
+      expect(plan.blockingIssues).toEqual([]);
+      f.store.applyApplication(f.id, 2, f.document.id, {
+        planToken: plan.planToken,
+        confirmDestructive: true,
+      });
+      expect(f.store.application(f.id).activeRevision).toBe(2);
+      const after = f.snapshot();
+      expect(after.schema).toEqual(before.schema);
+      for (const [name, rows] of Object.entries(before.rows))
+        if (!name.startsWith('xtea_')) expect(after.rows[name]).toEqual(rows);
+      expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+    } finally {
+      f.close();
+    }
+  },
+);
+test.each([false, true])(
+  'S30 1111a %s LOCATE and LOB legality preserve all six editable publication scopes',
+  (native) => {
+    const f = setup(native, false);
+    try {
+      let revision = 1;
+      for (const expression of [
+        "LOCATE('x','x',CAST(1 AS REAL))=1",
+        "CASE WHEN TRUE THEN 1 ELSE LOCATE('x','x',CAST(NULL AS BIGINT)) END=1",
+        'CAST(NULL AS CLOB(4))=CAST(NULL AS CLOB(4))',
+        'CAST(NULL AS BLOB(4))=CAST(NULL AS BLOB(4))',
+      ]) {
+        for (const [, mutate] of scopes) mutate(f.document, expression);
+        f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+        const saved = f.store.saveApplication(f.id, revision++, f.definition);
+        const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
+        expect(issues).toHaveLength(scopes.length);
+        expect(
+          issues.every(
+            (issue) => /LOCATE|LOB/.test(issue.message) && issue.message.includes('位置'),
+          ),
+        ).toBe(true);
+        const before = f.snapshot();
+        const state = f.store.application(f.id);
+        const plan = f.store.planApplication(f.id, f.document.id);
+        expect(plan.planToken).toBe('');
+        expect(plan.changes).toEqual([]);
+        expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow();
+        expect(f.snapshot()).toEqual(before);
+        expect(f.store.application(f.id)).toEqual(state);
+        expect(new ProjectStore(f.root).application(f.id).definition).toEqual(saved.definition);
+        expect(state.activeRevision).toBe(1);
+      }
+      for (const [, mutate] of scopes) mutate(f.document, "LOCATE('b','abc',INTEGER(1))=2");
+      f.document.functions[5]!.addRowList!.mapping = [{ from: 'LABEL', to: 'LABEL' }];
+      const saved = f.store.saveApplication(f.id, revision, f.definition);
+      expect(saved.issues.filter((issue) => issue.code === 'sql-predicate')).toEqual([]);
+      expect(f.store.planApplication(f.id, f.document.id).blockingIssues).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
 test.each([false, true])(
   'RV06 %s multiple volatile calls preserve editable draft and all six active publication scopes',
   (native) => {
@@ -158,7 +586,12 @@ test.each([false, true])(
         const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
         expect(issues).toHaveLength(scopes.length);
         expect(
-          issues.every((issue) => /複数volatile呼出し.*D16\(a\).*位置/s.test(issue.message)),
+          issues.every((issue) =>
+            (computedBinaryFixture(text)
+              ? /D16\(a\).*区分3.*位置/s
+              : /複数volatile呼出し.*D16\(a\).*位置/s
+            ).test(issue.message),
+          ),
         ).toBe(true);
         const state = structuredClone(f.store.application(f.id)),
           before = f.snapshot();
@@ -166,7 +599,7 @@ test.each([false, true])(
         expect(plan.planToken).toBe('');
         expect(plan.changes).toEqual([]);
         expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
-          '複数volatile呼出し',
+          computedBinaryFixture(text) ? 'D16(a)区分3' : '複数volatile呼出し',
         );
         expect(f.snapshot()).toEqual(before);
         expect(f.store.application(f.id)).toEqual(state);
@@ -219,7 +652,7 @@ test.each([false, true])(
         const saved = f.store.saveApplication(f.id, revision++, f.definition);
         const issues = saved.issues.filter((issue) => issue.code === 'sql-predicate');
         expect(issues).toHaveLength(scopes.length);
-        expect(issues.every((issue) => issue.message.includes('BLOB(java.sql.Blob)'))).toBe(true);
+        expect(issues.every((issue) => /D16\(a\).*区分3.*位置/s.test(issue.message))).toBe(true);
         const state = structuredClone(f.store.application(f.id)),
           before = f.snapshot();
         const plan = f.store.planApplication(f.id, f.document.id);
@@ -229,7 +662,7 @@ test.each([false, true])(
         expect(plan.planToken).toBe('');
         expect(plan.changes).toEqual([]);
         expect(() => f.store.applyApplication(f.id, revision, f.document.id)).toThrow(
-          'BLOB(java.sql.Blob)',
+          'D16(a)区分3',
         );
         expect(f.snapshot()).toEqual(before);
         expect(f.store.application(f.id)).toEqual(state);

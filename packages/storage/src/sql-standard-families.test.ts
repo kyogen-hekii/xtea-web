@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { computedBinaryFixture } from '../../../tests/fixtures/sql-computed-binary';
 import {
   newDocument,
   newField,
@@ -44,6 +45,13 @@ function fixture() {
     ids: string[],
     nativeContext: SqlNativeContext | undefined = context,
   ) {
+    if (computedBinaryFixture(where)) {
+      const counts = helper.counts();
+      expect(() => compile(where, nativeContext)).toThrow(/D16\(a\).*区分3.*位置/s);
+      expect(helper.counts()).toEqual(counts);
+      expect(db.prepare('SELECT * FROM F ORDER BY ID').all()).toEqual(snapshot);
+      return;
+    }
     const compiled = compile(where, nativeContext);
     const sql = 'SELECT ID FROM F r WHERE ' + compiled.sql + ' ORDER BY ID';
     const expected = ids.map((ID) => ({ ID }));

@@ -5295,6 +5295,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "D15 explicit SQL connection context schema and source-derived register value semantics; no Java implementation copied."
     },
+    "packages/storage/src/sql-execution-dependencies.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Connection-local execution preflight for the closed D15 compiled dependency ABI; SQL metadata token/bind reader and snapshot ownership, independently authored for node:sqlite. No original Java implementation copied."
+    },
     "packages/storage/src/sql-compatibility-context.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],

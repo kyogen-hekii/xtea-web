@@ -1,10 +1,15 @@
-import { createJavaNumericInput, javaDoubleString, inputNumericText, unpadChar } from '@xtea/model';
+import {
+  createJavaNumericInput,
+  javaDoubleString,
+  createInputNumericText,
+  unpadChar,
+} from '@xtea/model';
 
 /** Guest objects keep raw NULL/exact decimals separate from the script-facing value. */
 export const fieldEnvironment = `
   const __unpadChar=(${unpadChar.toString()});
   const __javaNumeric=(${createJavaNumericInput.toString()})(${javaDoubleString.toString()});
-  const __reportNumericText=(value,decimal,floating) => (${inputNumericText.toString()})(value,decimal,floating,__javaNumeric);
+  const __reportNumericText=(${createInputNumericText.toString()})(__javaNumeric);
   const __base64Alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let __byteIdentity=0;
   // Child VMs have independent counters. A host nonce keeps newly allocated LOB

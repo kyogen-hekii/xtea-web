@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { computedBinaryFixture } from '../../../tests/fixtures/sql-computed-binary';
 import { newDocument, newField, newTable } from '@xtea/model';
 import {
   multipleVolatilePredicates,
@@ -64,7 +65,11 @@ test.each(multipleVolatilePredicates)(
       for (const mode of ['main', 'persistent', 'one-shot']) {
         const counts = helper.counts();
         for (const candidate of [text, 'NOT (' + text + ')', 'NOT NOT (' + text + ')'])
-          expect(() => f.read(candidate, mode)).toThrow(/複数volatile呼出し.*D16\(a\).*位置/s);
+          expect(() => f.read(candidate, mode)).toThrow(
+            computedBinaryFixture(text)
+              ? /D16\(a\).*区分3.*位置/s
+              : /複数volatile呼出し.*D16\(a\).*位置/s,
+          );
         expect(helper.counts()).toEqual(counts);
         expect(f.probes()).toBe(0);
       }
@@ -80,6 +85,17 @@ test.each(singleVolatilePredicates)(
   (text) => {
     const f = fixture();
     try {
+      if (computedBinaryFixture(text)) {
+        for (const mode of ['main', 'persistent', 'one-shot']) {
+          const counts = helper.counts();
+          expect(() => f.read(text, mode)).toThrow(/D16\(a\).*区分3.*位置/s);
+          expect(helper.counts()).toEqual(counts);
+        }
+        expect(f.probes()).toBe(0);
+        expect(f.snapshot()).toEqual(f.before);
+        expect(f.document).toEqual(f.metadata);
+        return;
+      }
       for (const mode of ['main', 'persistent', 'one-shot'])
         expect(f.read(text, mode)).toEqual([{ ID: '1' }, { ID: '2' }]);
       // Separate statements do not share a counter, even after all three readers.

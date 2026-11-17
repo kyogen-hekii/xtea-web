@@ -987,7 +987,12 @@ test('shared Derby row arithmetic and LENGTH return source-defined count/order/e
         ["X'ff' || X'80' IS NULL", []],
         ["{fn CONCAT(BIN,X'00')} IS NULL", [2, 3, 4]],
       ] as [string, number[]][])
-        expect(values(text), text).toEqual(expected.filter((row) => ids.includes(Number(row[0]))));
+        if (text.includes('||') || text.includes('CONCAT') || text.includes('LENGTH('))
+          expect(() => values(text), text).toThrow(/D16\(a\).*区分3.*位置/s);
+        else
+          expect(values(text), text).toEqual(
+            expected.filter((row) => ids.includes(Number(row[0]))),
+          );
       // Other binary carriers stay byte-exact, including high/odd/empty values.
       for (const bytes of [[255], [255, 0, 128], []]) {
         db.prepare('UPDATE records SET BIN=? WHERE ID=1').run(new Uint8Array(bytes));

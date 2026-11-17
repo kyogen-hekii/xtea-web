@@ -1,8 +1,8 @@
-import { inputNumericText, createInputFieldAdapters, isLongTransfer } from '@xtea/model';
+import { createInputNumericText, createInputFieldAdapters, isLongTransfer } from '@xtea/model';
 
 /** Runs only inside QuickJS. request() suspends the existing VM instead of replaying scripts. */
 export const scriptDialogEnvironment = `
-const inputNumericText = (value,decimal,floating=false) => (${inputNumericText.toString()})(value,decimal,floating,__javaNumeric);
+const inputNumericText = (${createInputNumericText.toString()})(__javaNumeric);
 const isLongTransfer = ${isLongTransfer.toString()};
 // TSX/esbuild keepNames may emit this helper inside serialized nested functions.
 const __name=(value)=>value;

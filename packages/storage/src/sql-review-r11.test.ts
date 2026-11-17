@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import { orderedBinaryFixture } from '../../../tests/fixtures/sql-binary-boundary';
+import { computedBinaryFixture } from '../../../tests/fixtures/sql-computed-binary';
 import { newDocument, newField, newTable, type SqlNativeContext } from '@xtea/model';
 import { incompatibleBlobCases } from '../../../tests/fixtures/sql-r11-cases';
 import { openDatabase } from './sqlite';
@@ -36,6 +38,14 @@ function fixture(strings?: [string | null, string | null]) {
     return compileFixedWhere(db, table, where, 'r', { nativeContext }, document);
   }
   function replay(where: string, ids: string[], error = '') {
+    if (computedBinaryFixture(where)) {
+      refuse(where, 'D16(a)区分3');
+      return;
+    }
+    if (orderedBinaryFixture(where)) {
+      refuse(where, 'D16(a)区分1');
+      return;
+    }
     const compiled = compile(where, context);
     const sql = 'SELECT ID FROM F r WHERE ' + compiled.sql + ' ORDER BY ID';
     const expected = ids.map((ID) => ({ ID }));
@@ -66,7 +76,7 @@ function fixture(strings?: [string | null, string | null]) {
   }
   function refuse(where: string, reason: string) {
     const counts = helper.counts();
-    expect(() => compile(where)).toThrow(reason);
+    expect(() => compile(where)).toThrow(computedBinaryFixture(where) ? 'D16(a)区分3' : reason);
     expect(helper.counts()).toEqual(counts);
     expect(db.prepare('SELECT * FROM F ORDER BY ID').all()).toEqual(rows);
   }
@@ -140,7 +150,7 @@ test.each(incompatibleBlobCases)(
     }
   },
 );
-test('RV03 same-family BLOB and bit CASE remain supported', () => {
+test('RV04/05 same-family BLOB and bit CASE now refuse computed binary', () => {
   const f = fixture();
   try {
     f.replay(

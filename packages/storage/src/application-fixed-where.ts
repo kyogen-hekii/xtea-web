@@ -1,7 +1,14 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { readSqlContext } from './sql-compatibility-context';
+import { sqlDependencyCollector } from './sql-native-functions';
 import {
   parseSqlPredicate,
+  sqlPredicateComparable,
+  sqlTypeFamily,
+  sqlTypeBinary,
+  sqlBinaryPlanRefusal,
+  SqlParseError,
+  type SqlPosition,
   parseSqlTemporal,
   parseSqlDefault,
   sqlTokenSpans,
@@ -26,13 +33,13 @@ import {
   lowerSqlNativeExpression,
   fixedNumericConstant,
   fixedNumericBinding,
+  guardSqlDefaultDependencies,
 } from './application-migration';
 import { registerDerbyQueryAggregates } from './sql-query-aggregates';
 import type { DerbyNumericType } from './application-decimal';
 /** Executable single-relation readers must use this same explicit FROM alias. */
 export const FIXED_WHERE_ALIAS = 'xtea_base';
-const binary = (field: { type: string }) =>
-  ['BINARY', 'VARBINARY', 'CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA'].includes(field.type);
+const binary = (field: { type: string }) => sqlTypeBinary(field.type);
 const numeric = (field: ModelField) =>
   ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(field.type);
 function fail(message: string): never {
@@ -57,13 +64,15 @@ export function compileFixedWhere(
   document?: ModelDocument,
 ) {
   const params: SQLInputValue[] = [];
+  const sqlContext = readSqlContext(db).context;
+  const dependencies = sqlDependencyCollector(sqlContext, true);
   let tree: SqlPredicate | null;
   try {
     tree = parseSqlPredicate(text, {
       table,
       tables: document?.tables,
       parameters: options?.parameters !== undefined,
-      sqlContext: readSqlContext(db).context,
+      sqlContext,
     });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
@@ -122,7 +131,9 @@ export function compileFixedWhere(
         expressionDescriptors(node),
         () => 'NULL',
         options?.nativeContext,
+        false,
       );
+      bound.dependencies.forEach(dependencies.add);
       const result = bound.descriptor
         ? numericField(bound.descriptor)
         : {
@@ -172,16 +183,17 @@ export function compileFixedWhere(
       node.table === table.id ? table : document?.tables.find((item) => item.id === node.table);
     if (!owner) fail('定義内のテーブルを特定できません: ' + node.table);
     if (document) assertRuntimeReadFields(db, document, owner, [node.field]);
-    return owner.fields.find((field) => field.id === node.field)!;
+    const field = owner.fields.find((field) => field.id === node.field)!;
+    return { ...field, type: sqlTypeFamily(field.type) };
   }
   function queryField(query: SqlSelect, fallback?: ModelField, index = 0): ModelField | undefined {
     if (query.wrapped) return queryField(query.wrapped, fallback, index);
-    if (query.outputs) return fieldOf(query.outputs[index]!.value) ?? fallback;
     if (query.set) {
-      const left = queryField(query.set.left),
-        right = queryField(query.set.right);
+      const left = queryField(query.set.left, undefined, index),
+        right = queryField(query.set.right, undefined, index);
       return left ? common(left, right) : (right ?? fallback);
     }
+    if (query.outputs) return fieldOf(query.outputs[index]!.value) ?? fallback;
     return (
       (query.values ?? [query.value])
         .map(fieldOf)
@@ -229,8 +241,12 @@ export function compileFixedWhere(
       sql: (qualifier ? qualifier + '.' : '') + quote(node.query ? node.field : field.id),
     };
   }
+  function checkBinaryPlan(field: ModelField, position: SqlPosition, operation: string) {
+    const refusal = sqlBinaryPlanRefusal(field.type, operation);
+    if (refusal) throw new SqlParseError(refusal, position, 'unsupported');
+  }
   function key(field: ModelField, sql: string) {
-    if (['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type))
+    if (!binary(field) && !sqlPredicateComparable(field.type))
       fail('DataTypeDescriptor:1336–1344: long binary/LOBは比較できません。');
     // Equality-only canonical key for GROUP/SET/IN/uniqueness. SQLBinary
     // ordering compares the original common prefix before ignoring a suffix;
@@ -245,7 +261,9 @@ export function compileFixedWhere(
       : orderedExpression(field, sql);
   }
   function comparison(field: ModelField, left: string, right: string, operator: string) {
-    if (['BLOB', 'LONGVARBINARY', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type))
+    const refusal = sqlBinaryPlanRefusal(field.type, operator);
+    if (refusal) throw new SqlParseError(refusal, { start: 0, end: 1 }, 'unsupported');
+    if (!binary(field) && !sqlPredicateComparable(field.type))
       fail('DataTypeDescriptor:1336–1344: long/LOBは比較できません。');
     if (binary(field))
       return '(xtea_sql_binary_compare(' + left + ', ' + right + ') ' + operator + ' 0)';
@@ -256,9 +274,12 @@ export function compileFixedWhere(
       : '(' + key(field, left) + ' ' + operator + ' ' + key(field, right) + ')';
   }
   function common(left: ModelField, right?: ModelField) {
+    if (left.type !== sqlTypeFamily(left.type)) left = { ...left, type: sqlTypeFamily(left.type) };
     if (!right) return left;
-    if (binary(left) && binary(right))
-      return { ...left, type: 'VARBINARY', size: Math.max(left.size, right.size) };
+    if (right.type !== sqlTypeFamily(right.type))
+      right = { ...right, type: sqlTypeFamily(right.type) };
+    // Retained byte operations never promote/pad a carrier to a common width.
+    if (binary(left) && binary(right)) return left;
     if (numeric(left) && numeric(right))
       return numericField(
         fixedNumericBinding({
@@ -289,9 +310,11 @@ export function compileFixedWhere(
         type:
           left.type === 'CLOB' || right.type === 'CLOB'
             ? 'CLOB'
-            : left.type === 'CHAR' && right.type === 'CHAR'
-              ? 'CHAR'
-              : 'VARCHAR',
+            : left.type === 'LONGVARCHAR' || right.type === 'LONGVARCHAR'
+              ? 'LONGVARCHAR'
+              : left.type === 'CHAR' && right.type === 'CHAR'
+                ? 'CHAR'
+                : 'VARCHAR',
         size: Math.max(left.size, right.size),
       };
       stringCapacities.set(
@@ -319,6 +342,15 @@ export function compileFixedWhere(
   }
   function aggregateBinding(node: Extract<SqlExpression, { kind: 'aggregate' }>) {
     const source = node.operand ? fieldOf(node.operand) : undefined;
+    if (
+      source &&
+      !binary(source) &&
+      (node.name !== 'COUNT' || node.distinct) &&
+      !sqlPredicateComparable(source.type)
+    )
+      fail('TypeId:1169–1187: この型の集約比較は原本で許可されません。');
+    if (source && (node.distinct || node.name === 'MIN' || node.name === 'MAX'))
+      checkBinaryPlan(source, node.operand ?? node, node.name + (node.distinct ? ' DISTINCT' : ''));
     if (node.name === 'COUNT')
       return {
         field: numericField({ family: 'integer', precision: 10, scale: 0, bits: 32 }),
@@ -331,9 +363,11 @@ export function compileFixedWhere(
                 : source.type === 'REAL'
                   ? 'real'
                   : 'decimal'
-              : source?.type === 'TIMESTAMP'
-                ? 'TIMESTAMP'
-                : 'string',
+              : source && sqlTypeBinary(source.type)
+                ? sqlTypeFamily(source.type)
+                : source?.type === 'TIMESTAMP'
+                  ? 'TIMESTAMP'
+                  : 'string',
           distinct: node.distinct,
         },
       };
@@ -348,7 +382,10 @@ export function compileFixedWhere(
           sql: '',
         }).descriptor
       : undefined;
-    let result = number;
+    const statistical = node.name.startsWith('VAR_') || node.name.startsWith('STDDEV_');
+    if ((statistical || ['SUM', 'AVG'].includes(node.name)) && !number)
+      fail('数値集約には型付き数値式を指定してください。');
+    let result = statistical ? { family: 'double' as const, precision: 15, scale: 0 } : number;
     if (number?.family === 'decimal' && ['SUM', 'AVG'].includes(node.name)) {
       const scale = node.name === 'AVG' ? Math.max(number.scale, 4) : number.scale;
       result = {
@@ -363,7 +400,10 @@ export function compileFixedWhere(
       };
     }
     return {
-      field: result && ['SUM', 'AVG'].includes(node.name) ? numericField(result) : source,
+      field:
+        result && (statistical || ['SUM', 'AVG'].includes(node.name))
+          ? numericField(result)
+          : source,
       source,
       descriptor: {
         kind:
@@ -388,7 +428,9 @@ export function compileFixedWhere(
       expressionDescriptors(node),
       (slot, target) => "xtea_sql_input('" + target + "',xtea_input_" + slot + '())',
       options?.nativeContext,
+      false,
     );
+    lowered.dependencies.forEach(dependencies.add);
     // Parameterize only compiler-produced literals, never rewrite authored SQL.
     // This preserves repeated placeholder order in CASE/BETWEEN and leaves SQL
     // identifiers (including quoted field names) structurally intact.
@@ -531,7 +573,9 @@ export function compileFixedWhere(
     };
     expressions.forEach(visit);
   }
-  function ordering(field: ModelField, sql: string): string {
+  function ordering(field: ModelField, sql: string | (() => string)): string {
+    if (!sqlPredicateComparable(field.type))
+      fail('TypeId:1169–1187: long/LOBのORDER BYは原本で許可されません。');
     const kind = numeric(field)
       ? field.type === 'DOUBLE'
         ? 'double'
@@ -542,7 +586,7 @@ export function compileFixedWhere(
         ? 'string'
         : field.type;
     params.push(kind, stringCapacities.get(field) ?? field.size);
-    return 'xtea_query_order(?,?,' + sql + ')';
+    return 'xtea_query_order(?,?,' + (typeof sql === 'function' ? sql() : sql) + ')';
   }
   function select(
     query: SqlSelect,
@@ -660,6 +704,33 @@ export function compileFixedWhere(
         return '?';
       });
     };
+    const orders = query.order ?? [];
+    const orderFields = orders.map((item) =>
+      item.ordinal
+        ? (queryField(query, undefined, item.column ?? 0) ?? descriptor)
+        : (fieldOf(item.value) ?? descriptor),
+    );
+    orderFields.forEach((field, index) => checkBinaryPlan(field, orders[index]!.value, 'ORDER BY'));
+    if (query.distinct)
+      (query.outputs ?? [{ value: query.value }]).forEach((output, index) =>
+        checkBinaryPlan(
+          queryField(query, undefined, index) ?? descriptor,
+          output.value,
+          'SELECT DISTINCT',
+        ),
+      );
+    query.group?.forEach((value) =>
+      checkBinaryPlan(fieldOf(value) ?? descriptor, value, 'GROUP BY'),
+    );
+    if (query.set && (query.set.operator !== 'UNION' || !query.set.all))
+      for (const arm of [query.set.left, query.set.right])
+        (arm.outputs ?? [{ value: arm.value }]).forEach((output, index) =>
+          checkBinaryPlan(
+            queryField(arm, undefined, index) ?? descriptor,
+            output.value,
+            query.set!.operator,
+          ),
+        );
     selectDepth++;
     let sql: string;
     if (query.wrapped)
@@ -811,23 +882,9 @@ export function compileFixedWhere(
               );
             }
             const orderField = fieldOf(item.value)!;
-            // Compile arguments in placeholder order: kind/width precede the value.
-            const kind = numeric(orderField)
-              ? orderField.type === 'DOUBLE'
-                ? 'double'
-                : orderField.type === 'REAL'
-                  ? 'real'
-                  : 'decimal'
-              : ['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(
-                    orderField.type,
-                  )
-                ? 'string'
-                : orderField.type;
-            params.push(kind, stringCapacities.get(orderField) ?? orderField.size);
+            // Reserve ordering metadata before emitting the value's parameters.
             return (
-              'xtea_query_order(?,?,' +
-              value(item.value, orderField).sql +
-              ')' +
+              ordering(orderField, () => value(item.value, orderField).sql) +
               (item.descending ? ' DESC' : ' ASC') +
               ' NULLS ' +
               item.nulls
@@ -897,15 +954,21 @@ export function compileFixedWhere(
     return { value: resolveSessionValue(db, 'SESSION_ATTRIBUTE:' + node.name), dynamic: true };
   }
   function bound(field: ModelField, node: SqlExpression, ordered = true) {
+    if (node.kind === 'parameter' && binary(field)) {
+      const input = parameter(node);
+      if (input instanceof Uint8Array) {
+        params.push(input);
+        return ordered ? key(field, '?') : '?';
+      }
+    }
     let { value } = literal(node);
     if (value !== null && ['DATE', 'TIME', 'TIMESTAMP'].includes(field.type)) {
       try {
-        value = parseSqlTemporal(
-          field.type as SqlTemporalFamily,
-          value,
-          undefined,
-          readSqlContext(db).context?.formatProfile,
-        );
+        const type = field.type as SqlTemporalFamily;
+        // Preserve the source/kind before normalizing it into an ISO bind.
+        // This is the same profile-invariance probe used by DEFAULT lowering.
+        dependencies.temporal(type, 'parse', value);
+        value = parseSqlTemporal(type, value, undefined, sqlContext?.formatProfile);
       } catch (error) {
         fail(error instanceof Error ? error.message : String(error));
       }
@@ -1021,7 +1084,8 @@ export function compileFixedWhere(
     return '(' + (node.not ? 'NOT (' + result + ')' : result) + ')';
   }
   try {
-    return { sql: predicate(tree), params };
+    const sql = predicate(tree);
+    return { sql: guardSqlDefaultDependencies(sql, dependencies.values()), params };
   } catch (error) {
     if (error instanceof StorageError) throw error;
     fail(error instanceof Error ? error.message : String(error));

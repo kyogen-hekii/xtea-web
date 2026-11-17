@@ -1,25 +1,9 @@
 import { numberKey } from './application-sql';
 import { javaDoubleString } from '@xtea/model';
-import { registerDerbyPredicateFunctions } from './application-derby-compare';
+import { predicateFunctionSource } from './application-derby-compare';
 import { sqlNativeFunctionSource } from './sql-native-functions';
-import { registerDerbyQueryAggregates } from './sql-query-aggregates';
-import {
-  parseExactDecimal,
-  formatExactDecimal,
-  exactDecimalOperation,
-  exactDecimalIs,
-  exactDecimalScalarExtreme,
-  exactDecimalCanonical,
-  exactDecimalRound,
-  exactDecimalKey,
-  registerExactDecimalFunctions,
-  exactRangeEvaluate,
-  registerExactRangeFunctions,
-  divideExactDecimalAtScale,
-  evaluateDerbyNumeric,
-  normalizeDerbyDecimal,
-  registerDerbyNumericFunctions,
-} from './application-decimal';
+import { queryAggregateFunctionSource } from './sql-query-aggregates';
+import { decimalFunctionSource } from './application-decimal';
 
 // Function definitions shared by both child programs. The one-shot body below
 // is retained unchanged as the fallback; only the persistent path closes each DB.
@@ -27,30 +11,13 @@ const definitions = `
 // tsx/esbuild may emit this name-preserving helper inside function.toString().
 const __name = (fn, name) => Object.defineProperty(fn, 'name', { value: name, configurable: true });
 const { DatabaseSync, constants } = require('node:sqlite');
-${numberKey.toString()}
-${javaDoubleString.toString()}
+const numberKey=(${numberKey.toString()});
+const javaDoubleString=(${javaDoubleString.toString()});
+${decimalFunctionSource()}
 ${sqlNativeFunctionSource()}
-${registerDerbyPredicateFunctions.toString()}
-const MAX_DIGITS = 2048;
-const MAX_SCALE = 256;
-${parseExactDecimal.toString()}
-${formatExactDecimal.toString()}
-${divideExactDecimalAtScale.toString()}
-${normalizeDerbyDecimal.toString()}
-${evaluateDerbyNumeric.toString()}
-${registerDerbyNumericFunctions.toString()}
-${exactDecimalOperation.toString()}
-${exactDecimalIs.toString()}
-${exactDecimalScalarExtreme.toString()}
-${exactDecimalCanonical.toString()}
-${exactDecimalRound.toString()}
-${exactDecimalKey.toString()}
-${exactRangeEvaluate.toString()}
-${registerExactDecimalFunctions.toString()}
-${registerExactRangeFunctions.toString()}
-const queryAggregateConnections = new WeakSet();
-${registerDerbyQueryAggregates.toString()}
-const bindQueryAggregates = db => registerDerbyQueryAggregates(db, { compare:sqlNativeCompare,cast:sqlNativeNumberCast,text:sqlNativeText,exact:exactDecimalOperation,divide:divideExactDecimalAtScale,normalize:normalizeDerbyDecimal,numeric:evaluateDerbyNumeric,double:javaDoubleString,key:exactDecimalKey,timestamp:sqlTimestampComparisonKey });
+${predicateFunctionSource()}
+${queryAggregateFunctionSource()}
+const bindQueryAggregates = db => registerDerbyQueryAggregates(db, { binary:sqlTypeBinary,comparable:sqlPredicateComparable,planRefusal:sqlBinaryPlanRefusal,compare:sqlNativeCompare,cast:sqlNativeNumberCast,text:sqlNativeText,exact:exactDecimalOperation,divide:divideExactDecimalAtScale,normalize:normalizeDerbyDecimal,numeric:evaluateDerbyNumeric,double:javaDoubleString,key:exactDecimalKey,timestamp:sqlTimestampComparisonKey });
 `;
 
 export const operatorReadSource =
@@ -69,7 +36,7 @@ function operatorRead(input, ready = () => {}) {
       value === null ? null : numberKey(String(value), Number(scale)));
     db.function('xtea_upper', { deterministic: true }, (value) =>
       value === null ? null : String(value).toUpperCase());
-    bindSqlNativeFunctions(db);
+    bindSqlNativeFunctions(db, true);
     bindQueryAggregates(db);
     registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey);
     registerDerbyNumericFunctions(db, undefined, javaDoubleString);
@@ -134,7 +101,7 @@ try {
     value === null ? null : numberKey(String(value), Number(scale)));
   db.function('xtea_upper', { deterministic: true }, (value) =>
     value === null ? null : String(value).toUpperCase());
-  bindSqlNativeFunctions(db);
+  bindSqlNativeFunctions(db, true);
   bindQueryAggregates(db);
   registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey);
   registerDerbyNumericFunctions(db, undefined, javaDoubleString);

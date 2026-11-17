@@ -8,6 +8,7 @@ import {
 
 /** Shared parse-only SQL entry points; predicate/value profile is separate from DDL quoting. */
 export * from './sql-predicate';
+import { sqlTypeFamily, sqlTypeBinary, sqlBinaryPlanRefusal } from './sql-predicate';
 
 /** Parse-only SQL lexical adapter. No connection, evaluation, or schema mutation. */
 export function sqlTokens(sql: string): string[] {
@@ -161,7 +162,7 @@ export type SqlDefault = {
       args: SqlDefault[];
     }
   | { kind: 'current'; name: string }
-  | { kind: 'register' }
+  | { kind: 'register'; connection?: 'IDENTITY_VAL_LOCAL' | 'CURRENT ISOLATION' }
   /** Typed row input; only the predicate reader supplies these, never DEFAULT text. */
   | {
       kind: 'input';
@@ -170,6 +171,8 @@ export type SqlDefault = {
       size: number;
       scale: number;
       nondeterministic?: true;
+      /** Parser-only derived projection placeholder; the native binder resolves it. */
+      provisional?: true;
     }
   | { kind: 'temporal'; type: SqlTemporalType; args: SqlDefault[] }
   | {
@@ -280,6 +283,8 @@ export function validateSqlRegeneratedOperand(
  * eliminateNots reach. Harmless over-refusal is intentional, not open emulation.
  * Volatility comes from the catalog, including constant seeds/annotated inputs. */
 export function validateSqlDefaultCacheSafety(node: SqlDefault): void {
+  const computedBinary = sqlComputedBinaryRefusal(node) ?? sqlBinaryPredicateRefusal(node);
+  if (computedBinary) throw new Error(computedBinary);
   let construct: string | undefined;
   let operands: SqlDefault[] = [];
   if (node.kind === 'scalar') {
@@ -324,11 +329,9 @@ export function validateSqlDefaultCacheSafety(node: SqlDefault): void {
 export const sqlDefaultCastType = (target: string): SqlDefaultType =>
   ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE'].includes(target)
     ? 'number'
-    : ['CHAR', 'VARCHAR', 'CLOB', 'LONG VARCHAR'].includes(target)
+    : ['CHAR', 'VARCHAR', 'CLOB', 'LONGVARCHAR'].includes(sqlTypeFamily(target))
       ? 'string'
-      : ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA', 'BLOB'].includes(
-            target,
-          )
+      : sqlTypeBinary(target)
         ? 'binary'
         : target === 'BOOLEAN'
           ? 'boolean'
@@ -346,11 +349,84 @@ export function sqlDefaultBlob(node: SqlDefault): boolean {
     return node.name === 'NULLIF' ? sqlDefaultBlob(node.args[0]!) : node.args.some(sqlDefaultBlob);
   return false;
 }
+/** Structural result provenance, not value evaluation or a width heuristic.
+ * Only columns/parameters and binary literals are admitted binary sources. */
+function binaryResult(node: SqlDefault): boolean {
+  if (node.kind === 'atom') return node.valueKind === 'binary';
+  if (node.kind === 'input' || node.kind === 'cast') return sqlTypeBinary(node.target);
+  if (node.kind === 'concat' || node.kind === 'scalar') return node.args.some(binaryResult);
+  if (node.kind === 'case')
+    return node.args.some(
+      (arg, i) => (i % 2 === 1 || i === node.args.length - 1) && binaryResult(arg),
+    );
+  return false;
+}
+export function sqlComputedBinaryRefusal(node: SqlDefault): string | undefined {
+  if (node.kind !== 'atom' && node.kind !== 'input' && binaryResult(node))
+    return 'D16(a)区分3: computed binary（BLOB/bit）の連結・CAST/変換・CASE/COALESCE/VALUE/NULLIFは共有policyで拒否します。column/binary literal/NULL/parameter以外のbyte生成と内部carrier/幅の推測は行いません。定義は編集可能です。';
+  const children = 'args' in node ? [...node.args] : [];
+  if (node.kind === 'case' && node.selector) children.push(node.selector);
+  if (node.kind === 'predicate' && node.betweenLeft) children.push(node.betweenLeft);
+  for (const child of children) {
+    const refusal = sqlComputedBinaryRefusal(child);
+    if (refusal) return refusal;
+  }
+  return undefined;
+}
+/** Same operand boundary for DEFAULT and resolved predicate input graphs. */
+export function sqlBinaryPredicateRefusal(node: SqlDefault): string | undefined {
+  if (node.kind === 'builtin' && node.args.some(binaryResult))
+    return (
+      'D16(a)区分3: binary operandのscalar ' +
+      node.name +
+      'は最終allow-list（NULL/equality/IN/COUNT ALL/plain selection）外として拒否します。定義は編集可能です。'
+    );
+  if (node.kind === 'predicate' && node.args.some(binaryResult)) {
+    const refusal = sqlBinaryPlanRefusal('BINARY', node.between ?? node.operator);
+    if (refusal) return refusal;
+  }
+  const children = 'args' in node ? [...node.args] : [];
+  if (node.kind === 'case' && node.selector) children.push(node.selector);
+  if (node.kind === 'predicate' && node.betweenLeft) children.push(node.betweenLeft);
+  for (const child of children) {
+    const refusal = sqlBinaryPredicateRefusal(child);
+    if (refusal) return refusal;
+  }
+  return undefined;
+}
+/** Same plain-source descriptor in parser and resolved binder. Computed
+ * binary carriers are refused instead of predicting width promotion or CASE. */
+export function sqlDefaultBinaryDescriptor(node: SqlDefault): {
+  width: number;
+  varying: boolean;
+  target: string;
+} {
+  const refusal = sqlComputedBinaryRefusal(node);
+  if (refusal) throw new Error(refusal);
+  if (node.kind === 'input') {
+    const family = sqlTypeFamily(node.target);
+    const target =
+      family === 'BLOB'
+        ? 'BLOB'
+        : family === 'LONGVARBINARY'
+          ? 'LONG VARCHAR FOR BIT DATA'
+          : family === 'BINARY'
+            ? 'CHAR FOR BIT DATA'
+            : 'VARCHAR FOR BIT DATA';
+    return { width: node.size, varying: target !== 'CHAR FOR BIT DATA', target };
+  }
+  if (node.kind === 'atom' && node.valueKind === 'binary')
+    return { width: (node.sql.length - 3) / 2, varying: true, target: 'VARCHAR FOR BIT DATA' };
+  throw new Error(
+    sqlComputedBinaryRefusal(node) ?? 'binary descriptorにはplain column/literalが必要です。',
+  );
+}
+
 /** LONG VARCHAR shares character transport, not CHAR's numeric/temporal or
  * comparison eligibility (CharTypeCompiler:50–57; DataTypeDescriptor:1336). */
 export function sqlDefaultLongCharacter(node: SqlDefault): boolean {
   if (node.kind === 'cast' || node.kind === 'input')
-    return ['LONG VARCHAR', 'LONGVARCHAR'].includes(node.target);
+    return sqlTypeFamily(node.target) === 'LONGVARCHAR';
   if (node.kind === 'concat')
     return !sqlDefaultClob(node) && node.args.some(sqlDefaultLongCharacter);
   if (node.kind === 'case')
@@ -392,6 +468,14 @@ export function validateSqlImplicitNumericCast(character: SqlDefault, floating: 
       'DEFAULT: CharTypeCompiler:54–65: 文字からREAL/DOUBLEへの暗黙変換は原本で許可されません。DOUBLE(文字)を明示してください。',
     );
 }
+/** TernaryOperatorNode:730–740. One source legality rule, called on known
+ * model types and again after resolving provisional derived inputs. */
+export function validateSqlLocateOffsetType(type: string): void {
+  if (type !== 'INTEGER')
+    throw new Error(
+      'TernaryOperatorNode:730–740: LOCATEのoffsetはINTEGER引数だけです。SMALLINT/BIGINT/DECIMAL/REAL/DOUBLEは明示的にINTEGERへCASTしてください。',
+    );
+}
 const defaultCommonType = (types: SqlDefaultType[]): SqlDefaultType => {
   const typed = types.filter((type) => type !== 'null');
   if (!typed.length) throw new Error('DEFAULT: CASE/COALESCEの結果には型付きの値が必要です。');
@@ -425,26 +509,18 @@ function defaultFloatingNumber(node: SqlDefault): boolean {
  * Numeric unary TIMESTAMP is retained as the explicitly reviewed RV04
  * compatibility path; other slots follow the original binding restrictions. */
 export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
+  const computedBinary = sqlComputedBinaryRefusal(node) ?? sqlBinaryPredicateRefusal(node);
+  if (computedBinary) throw new Error(computedBinary);
   if (node.kind === 'atom') return node.valueKind === 'temporal' ? node.type : node.valueKind;
   if (node.kind === 'input') {
-    if (['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(node.target))
+    if (['CHAR', 'VARCHAR', 'TEXT', 'CLOB', 'LONGVARCHAR'].includes(sqlTypeFamily(node.target)))
       return 'string';
-    if (
-      [
-        'BINARY',
-        'VARBINARY',
-        'LONGVARBINARY',
-        'BLOB',
-        'BYTEA',
-        'CHAR FOR BIT DATA',
-        'VARCHAR FOR BIT DATA',
-      ].includes(node.target)
-    )
-      return 'binary';
+    if (sqlTypeBinary(node.target)) return 'binary';
     if (node.target === 'REAL') return 'number';
     return sqlDefaultCastType(node.target);
   }
-  if (node.kind === 'register') return 'string';
+  if (node.kind === 'register')
+    return node.connection === 'IDENTITY_VAL_LOCAL' ? 'number' : 'string';
   if (node.kind === 'current') {
     if (node.name === 'CURRENT_DATE') return 'DATE';
     if (node.name === 'CURRENT_TIME') return 'TIME';
@@ -496,6 +572,11 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
   if (node.kind === 'builtin') {
     const types = node.args.map(validateSqlDefaultArguments);
     if (node.name === 'LENGTH') return 'number';
+    const offset = node.name === 'LOCATE' ? node.args[2] : undefined;
+    if (offset?.kind === 'cast' || (offset?.kind === 'input' && !offset.provisional))
+      validateSqlLocateOffsetType(offset.target);
+    if (offset?.kind === 'atom' && offset.valueKind === 'number' && /[.e]/i.test(offset.sql))
+      validateSqlLocateOffsetType('DECIMAL/DOUBLE');
     if (['UPPER', 'LOWER'].includes(node.name) && types[0] !== 'string' && types[0] !== 'null') {
       // SimpleStringOperatorNode:79–110 binds an ordinary implicit VARCHAR
       // CAST; use the same CAST legality, not an invented numeric formatter.
@@ -510,8 +591,12 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
       return 'string';
     }
     const stringSlots = node.name === 'LOCATE' || node.name === 'TRIM' ? 2 : 1;
+    const argumentTypes =
+      node.name === 'TRIM' ? sqlDefaultTrimArguments(node).map(validateSqlDefaultArguments) : types;
     if (
-      types.some((type, i) => type !== 'null' && type !== (i < stringSlots ? 'string' : 'number'))
+      argumentTypes.some(
+        (type, i) => type !== 'null' && type !== (i < stringSlots ? 'string' : 'number'),
+      )
     )
       throw new Error('DEFAULT: scalar関数の引数の型が不正です。');
     return node.name === 'LOCATE' ? 'number' : 'string';
@@ -588,8 +673,12 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
       !node.operator.startsWith('IS ')
     )
       throw new Error('DEFAULT: DataTypeDescriptor:1336–1344: CLOBの比較は原本で許可されません。');
-    else if (types.includes('binary') && !node.operator.startsWith('IS '))
-      throw new Error('DEFAULT: binary比較にはnative比較adapterが必要です。');
+    else if (
+      types.includes('binary') &&
+      !node.operator.startsWith('IS ') &&
+      types.some((type) => type !== 'binary' && type !== 'null')
+    )
+      throw new Error('DEFAULT: binary比較にはbinaryまたはNULL operandが必要です。');
     else if (
       !node.operator.startsWith('IS ') &&
       new Set(types.filter((type) => type !== 'null')).size > 1
@@ -689,6 +778,42 @@ export function validateSqlDefaultArguments(node: SqlDefault): SqlDefaultType {
     }
   return node.type;
 }
+/** TernaryOperatorNode:590–625,750–766: TRIM implicitly casts non-string
+ * builtins to VARCHAR. Use the existing CAST legality/execution, not String().
+ * TypeCompiler/Date/Time/Timestamp/Boolean widths are 10/8/29/5 respectively. */
+export function sqlDefaultTrimArguments(
+  node: Extract<SqlDefault, { kind: 'builtin' }>,
+): SqlDefault[] {
+  return node.args.map((arg): SqlDefault => {
+    const type = validateSqlDefaultArguments(arg);
+    if (type === 'string' || type === 'null') return arg;
+    const size =
+      type === 'DATE'
+        ? 10
+        : type === 'TIME'
+          ? 8
+          : type === 'TIMESTAMP'
+            ? 29
+            : type === 'boolean'
+              ? 5
+              : 1;
+    return {
+      kind: 'cast',
+      target: 'VARCHAR',
+      size,
+      scale: 0,
+      args: [arg],
+      ...((arg.sqlContext ?? node.sqlContext)
+        ? { sqlContext: arg.sqlContext ?? node.sqlContext }
+        : {}),
+      ...(arg.nativeContext || node.nativeContext
+        ? { nativeContext: arg.nativeContext ?? node.nativeContext }
+        : {}),
+      sql: 'CAST(' + arg.sql + ' AS VARCHAR(' + size + '))',
+    };
+  });
+}
+
 /** The bundled Derby DEFAULT productions, not a general SQL expression grammar.
  * This one reader is shared by CREATE TABLE and standalone native defaults. */
 type SqlValueTokens = string[] & {
@@ -1032,7 +1157,6 @@ function readDefault(
     [
       'LENGTH',
       'SUBSTR',
-      'SUBSTRING',
       'LOCATE',
       'TRIM',
       'LTRIM',
@@ -1184,6 +1308,18 @@ function readDefault(
     identifier(value) &&
     (tokens[at] === '(' || tokens[at] === '.')
   ) {
+    if (upper(value) === 'IDENTITY_VAL_LOCAL') {
+      need('(');
+      need(')');
+      return {
+        node: { kind: 'register', connection: 'IDENTITY_VAL_LOCAL', sql: 'IDENTITY_VAL_LOCAL()' },
+        end: at,
+      };
+    }
+    if (upper(value) === 'SUBSTRING')
+      fail(
+        'Derby 10.12 sqlgrammar.jj:6189–6196: SUBSTRINGはJDBC {fn SUBSTRING(...)}の形だけです。裸の名前を組込みとして代用しません。',
+      );
     if (upper(value) === 'GETCURRENTCONNECTION')
       fail('DEFAULT_RESTRICTIONのINTERNAL_SQL_ILLEGALで禁止される関数です。');
     if (['UPPER', 'LOWER', 'UCASE', 'LCASE'].includes(upper(value)!))
@@ -1464,7 +1600,14 @@ function readDefault(
       fail(
         'Derby escapedValueFunction (sqlgrammar.jj:6176–6250) はこのJDBC関数形式を許可しません。',
       );
-    const operand = readDefault(tokens, at + 1, depth + 1, true);
+    // G:6189–6196: SUBSTRING is an escaped-only alias, not a bare builtin.
+    // Keep input-slot offsets unchanged and never mutate the caller's tokens.
+    const rewritten: SqlValueTokens =
+      escaped === 'SUBSTRING'
+        ? Object.assign([...tokens], { resolveInput: tokens.resolveInput })
+        : tokens;
+    if (escaped === 'SUBSTRING') rewritten[at + 1] = 'SUBSTR';
+    const operand = readDefault(rewritten, at + 1, depth + 1, true);
     at = operand.end;
     need('}');
     return { node: operand.node, end: at };
@@ -1484,6 +1627,13 @@ function readDefault(
   }
   if (upper(value) === 'CURRENT') {
     const part = upper(tokens[at++]);
+    if (part === 'ISOLATION') {
+      if (!argument) fail('CURRENT ISOLATIONは原本のDEFAULT rootでは許可されません。');
+      return {
+        node: { kind: 'register', connection: 'CURRENT ISOLATION', sql: 'CURRENT ISOLATION' },
+        end: at,
+      };
+    }
     if (!part || !['DATE', 'TIME', 'TIMESTAMP', 'SCHEMA', 'SQLID'].includes(part))
       fail('未対応のCURRENT registerです。');
     return {
@@ -1780,9 +1930,43 @@ export function parseSqlDefault(text: string): SqlDefault {
   // The newline prevents a line comment from swallowing the guard. Keeping the
   // closing guard also makes a fragment's trailing semicolon an internal error.
   const tokens = sqlTokens('(' + text + '\n)');
-  const parsed = readDefault(tokens, 0);
+  const parsed = (() => {
+    try {
+      return readDefault(tokens, 0);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes('binary') &&
+        !error.message.includes('位置')
+      )
+        throw new Error(error.message + '（位置 1）');
+      throw error;
+    }
+  })();
   if (parsed.end !== tokens.length) throw new Error('DEFAULT: 既定値以外の構文です。');
+  // Check every arm/intermediate, including binary hidden by an outer LENGTH
+  // or VARCHAR cast. This does not broaden the original DEFAULT root grammar.
+  const inspect = (node: SqlDefault): void => {
+    const refusal = sqlComputedBinaryRefusal(node) ?? sqlBinaryPredicateRefusal(node);
+    if (refusal)
+      throw new Error(refusal + '（位置 ' + (Math.max(0, text.indexOf(node.sql)) + 1) + '）');
+    if ('args' in node) node.args.forEach(inspect);
+  };
+  inspect(parsed.node);
   return parsed.node;
+}
+/** A type expression must not smuggle a Derby identity declaration into a
+ * normal managed column. Tokenize so comments/literal words are not declarations. */
+export function sqlIdentityDeclaration(text: string): boolean {
+  try {
+    return /\bGENERATED (?:ALWAYS|BY DEFAULT) AS IDENTITY\b/.test(
+      sqlTokens(text)
+        .map((token) => (/^[A-Z_]+$/i.test(token) ? token.toUpperCase() : '#'))
+        .join(' '),
+    );
+  } catch {
+    return false; // Existing type/DDL validation owns malformed SQL expressions.
+  }
 }
 export type ParsedCreateTable = { table: ModelTable; notices: string[] };
 /** Deliberately finite CREATE TABLE grammar; unknown clauses never disappear. */
@@ -1939,7 +2123,11 @@ export function parseCreateTable(sql: string): ParsedCreateTable {
           const parsed = readDefault(tokens, at);
           at = parsed.end;
           field.attributes.Default = parsed.node.sql;
-        } else fail('未対応の列制約です: ' + tokens[at]);
+        } else if (take('GENERATED'))
+          fail(
+            'GENERATED列/IDENTITY列の作成は未対応です。identity宣言を無視して通常列へ変換しません。',
+          );
+        else fail('未対応の列制約です: ' + tokens[at]);
       }
       table.fields.push(field);
     }

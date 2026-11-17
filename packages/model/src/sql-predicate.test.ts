@@ -1,4 +1,11 @@
 import { expect, test } from 'vitest';
+import { computedBinaryFixture } from '../../../tests/fixtures/sql-computed-binary';
+import { binaryWildcardRefusals } from '../../../tests/fixtures/sql-binary-boundary';
+import {
+  wildcardOrderFields,
+  wildcardOrderRefusals,
+  wildcardOrderControls,
+} from '../../../tests/fixtures/sql-wildcard-order';
 import {
   multipleVolatilePredicates,
   singleVolatilePredicates,
@@ -8,7 +15,145 @@ import {
   regenerationPayloads,
 } from '../../../tests/fixtures/sql-regeneration';
 import { newField, newTable } from './application';
-import { parseCreateTable, parseSqlExpression, parseSqlPredicate, SqlParseError } from './sql-ddl';
+import {
+  parseCreateTable,
+  parseSqlExpression,
+  parseSqlPredicate,
+  SqlParseError,
+  sqlTypeFamily,
+  sqlTypeBinary,
+  sqlPredicateComparable,
+} from './sql-ddl';
+
+const orderTables = Object.entries(wildcardOrderFields).map(([id, fields]) => {
+  const table = newTable(id, id);
+  table.fields = fields.map(([name, type]) => ({ ...newField(name, name), type }));
+  return table;
+});
+const orderScope = { table: orderTables[0]!, tables: orderTables };
+test.each(wildcardOrderRefusals)(
+  'RV12/13 parser $reason refuses before ordinal/name binding can hide it: $sql',
+  ({ sql, reason }) => {
+    expect(() => parseSqlPredicate(sql, orderScope)).toThrow(SqlParseError);
+    expect(() => parseSqlPredicate(sql, orderScope)).toThrow(
+      reason === 'binary' ? /D16\(a\).*区分1.*位置/s : /ORDER BY.*曖昧.*位置/s,
+    );
+  },
+);
+test('RV12/13 USING/NATURAL keys precede each side remainder; qualified stars exclude shared keys', () => {
+  const minimalTables = orderTables.map((table) => ({
+    ...table,
+    fields: table.fields.filter((field) =>
+      table.id === 'F' ? ['B', 'ID'].includes(field.id) : field.id === 'ID',
+    ),
+  }));
+  for (const item of [wildcardOrderRefusals[0]!, wildcardOrderRefusals[11]!])
+    expect(() =>
+      parseSqlPredicate(item.sql, { table: minimalTables[0]!, tables: minimalTables }),
+    ).toThrow(item.reason === 'binary' ? /D16\(a\).*区分1.*位置/s : /ORDER BY.*曖昧.*位置/s);
+  for (const [sql, names, source] of [
+    ['EXISTS(SELECT * FROM F JOIN G USING(ID) ORDER BY 1)', ['ID', 'B', 'K', 'A', 'K', 'Z'], 'F'],
+    [
+      'EXISTS(SELECT * FROM F RIGHT JOIN G USING(ID) ORDER BY 1)',
+      ['ID', 'B', 'K', 'A', 'K', 'Z'],
+      'G',
+    ],
+    ['EXISTS(SELECT * FROM F JOIN G USING(K,ID) ORDER BY 1)', ['K', 'ID', 'B', 'A', 'Z'], 'F'],
+    ['EXISTS(SELECT * FROM F NATURAL JOIN G ORDER BY 1)', ['ID', 'K', 'B', 'A', 'Z'], 'F'],
+    [
+      'EXISTS(SELECT * FROM F JOIN G USING(ID,K) JOIN H USING(K) ORDER BY 1)',
+      ['K', 'ID', 'B', 'A', 'Z', 'W'],
+      'F',
+    ],
+    [
+      'EXISTS(SELECT * FROM F f,G g JOIN H h USING(K) ORDER BY 2)',
+      ['B', 'ID', 'K', 'A', 'K', 'ID', 'Z', 'W'],
+      'F',
+    ],
+    ['EXISTS(SELECT F.* FROM F JOIN G USING(ID,K) ORDER BY 2)', ['B', 'A'], 'F'],
+  ] as const) {
+    const parsed = parseSqlPredicate(sql, orderScope);
+    if (parsed?.kind !== 'exists') throw Error('expected EXISTS');
+    expect(
+      parsed.query.outputs!.map((output) => output.name),
+      sql,
+    ).toEqual(names);
+    expect(parsed.query.outputs![0]!.value).toMatchObject({ kind: 'field', table: source });
+  }
+  expect(() =>
+    parseSqlPredicate('EXISTS(SELECT * FROM F JOIN G USING(ID,ID) ORDER BY 1)', orderScope),
+  ).toThrow(/重複.*位置/);
+});
+test('RV12/13 qualified ORDER and truly equivalent repeated outputs keep their meaning', () => {
+  for (const sql of wildcardOrderControls)
+    expect(() => parseSqlPredicate(sql, orderScope), sql).not.toThrow();
+});
+
+const wildcardTable = newTable('F', 'Wildcard fields');
+wildcardTable.fields = [
+  { ...newField('ID', 'ID'), type: 'INTEGER' },
+  { ...newField('B', 'B'), type: 'BINARY' },
+  { ...newField('VIRTUAL', 'Virtual'), virtual: true },
+];
+test.each(binaryWildcardRefusals)(
+  'RV10 wildcard $reason stays positioned before EXISTS compaction: $sql',
+  ({ sql, reason }) => {
+    const parse = () => parseSqlPredicate(sql, { table: wildcardTable, tables: [wildcardTable] });
+    expect(parse).toThrow(SqlParseError);
+    expect(parse).toThrow(
+      reason === 'binary' ? /D16\(a\).*区分1.*位置/s : /複数列の集合演算にはtuple型adapter.*位置/s,
+    );
+  },
+);
+test('RV10 only plain EXISTS compacts; DISTINCT/group/order/paging preserve wildcard fields and count', () => {
+  const table = {
+    ...wildcardTable,
+    fields: wildcardTable.fields.map((field) =>
+      field.id === 'B' ? { ...field, type: 'VARCHAR' } : field,
+    ),
+  };
+  for (const suffix of [
+    '',
+    ' GROUP BY ID,B',
+    ' ORDER BY ID',
+    ' OFFSET 1 ROW',
+    ' FETCH FIRST ROW ONLY',
+  ]) {
+    for (const distinct of [false, true]) {
+      const result = parseSqlPredicate(
+        'EXISTS(SELECT ' + (distinct ? 'DISTINCT ' : '') + '* FROM F' + suffix + ')',
+        { table, tables: [table] },
+      );
+      if (result?.kind !== 'exists') throw Error('expected EXISTS');
+      const outputs = result.query.outputs!;
+      if (!distinct && !suffix)
+        expect(outputs).toEqual([
+          { name: '1', value: expect.objectContaining({ kind: 'literal', value: '1' }) },
+        ]);
+      else expect(outputs.map((output) => output.name)).toEqual(['ID', 'B']);
+    }
+  }
+  expect(() =>
+    parseSqlPredicate('EXISTS(SELECT * FROM (SELECT * FROM F a JOIN F b USING(ID)) d)', {
+      table,
+      tables: [table],
+    }),
+  ).toThrow(/派生wildcard列順.*位置/s);
+  const wrapped = parseSqlPredicate('EXISTS((SELECT f.* FROM F f))', { table, tables: [table] });
+  expect(wrapped).toMatchObject({
+    kind: 'exists',
+    query: { outputs: [{ name: '1' }], wrapped: { outputs: [{ name: '1' }] } },
+  });
+  for (const sql of [
+    'EXISTS(SELECT * FROM F UNION SELECT * FROM F)',
+    'EXISTS(SELECT * FROM F UNION ALL SELECT * FROM F)',
+    'ID IN(SELECT * FROM F)',
+  ])
+    expect(() => parseSqlPredicate(sql, { table, tables: [table] })).toThrow(/tuple|1列/);
+  expect(() =>
+    parseSqlPredicate('EXISTS(SELECT missing.* FROM F)', { table, tables: [table] }),
+  ).toThrow(/wildcard.*位置/);
+});
 
 const table = newTable('記録', 'records');
 table.fields = [
@@ -19,6 +164,88 @@ table.fields = [
   { ...newField('VIRTUAL', 'virtual'), virtual: true },
 ];
 const scope = { table };
+test.each([
+  ['CHAR FOR BIT DATA', 'BINARY', true],
+  ['VARCHAR FOR BIT DATA', 'VARBINARY', true],
+  ['LONG VARCHAR FOR BIT DATA', 'LONGVARBINARY', false],
+  [' long   varchar for bit data ', 'LONGVARBINARY', false],
+  ['LONG VARCHAR', 'LONGVARCHAR', false],
+] as const)('RV-S30-1111A-01 %s normalizes family before legality', (name, family, comparable) => {
+  expect(sqlTypeFamily(name)).toBe(family);
+  expect(sqlPredicateComparable(name)).toBe(comparable);
+  expect(sqlPredicateComparable(family)).toBe(comparable);
+  expect(sqlTypeBinary(name)).toBe(family !== 'LONGVARCHAR');
+});
+test.each([
+  'CLOB',
+  'BLOB',
+  'LONGVARCHAR',
+  'LONG VARCHAR',
+  'LONGVARBINARY',
+  'LONG VARCHAR FOR BIT DATA',
+])('S30 final %s comparison/null/count policy is explicit', (type) => {
+  const table = newTable('LOB_ROWS', 'LOB rows');
+  table.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER' },
+    { ...newField('V', 'V'), type },
+  ];
+  const scope = { table, tables: [table] };
+  for (const sql of [
+    'V=V',
+    'V<>V',
+    'V=NULL',
+    'NULLIF(V,V) IS NULL',
+    'V IN(V)',
+    'V BETWEEN V AND V',
+    'V=ALL(SELECT V FROM LOB_ROWS)',
+    'ID=(SELECT COUNT(DISTINCT V) FROM LOB_ROWS)',
+    'V=(SELECT MIN(V) FROM LOB_ROWS)',
+    'V=(SELECT MAX(V) FROM LOB_ROWS)',
+    'EXISTS(SELECT V FROM LOB_ROWS ORDER BY V)',
+    'EXISTS(SELECT V FROM LOB_ROWS GROUP BY V)',
+    'EXISTS(SELECT DISTINCT V FROM LOB_ROWS)',
+    'EXISTS(SELECT V FROM LOB_ROWS UNION SELECT V FROM LOB_ROWS)',
+    'EXISTS(SELECT V FROM LOB_ROWS INTERSECT SELECT V FROM LOB_ROWS)',
+    'EXISTS(SELECT V FROM LOB_ROWS EXCEPT SELECT V FROM LOB_ROWS)',
+    'ID=(SELECT COUNT(DISTINCT d.V) FROM (SELECT V FROM LOB_ROWS) d)',
+    'ID=(SELECT COUNT(DISTINCT CASE WHEN TRUE THEN V ELSE V END) FROM LOB_ROWS)',
+    'ID=(SELECT MIN(COALESCE(V,V)) FROM LOB_ROWS)',
+  ]) {
+    for (const text of [sql, 'NOT (' + sql + ')'])
+      if (
+        ['BLOB', 'LONGVARBINARY', 'LONG VARCHAR FOR BIT DATA'].includes(type) &&
+        ['V=V', 'V<>V', 'V=NULL', 'V IN(V)', 'V=ALL(SELECT V FROM LOB_ROWS)'].includes(sql)
+      )
+        expect(() => parseSqlPredicate(text, scope), text).not.toThrow();
+      else expect(() => parseSqlPredicate(text, scope), text).toThrow(/原本|LOB/);
+  }
+  for (const text of [
+    'V IS NULL',
+    'V IS NOT NULL',
+    'ID=(SELECT COUNT(V) FROM LOB_ROWS)',
+    'ID=(SELECT COUNT(ALL V) FROM LOB_ROWS)',
+    'ID=(SELECT COUNT(ALL d.V) FROM (SELECT V FROM LOB_ROWS) d)',
+  ])
+    expect(parseSqlPredicate(text, scope), text).toBeTruthy();
+});
+test.each(['VAR_POP', 'VAR_SAMP', 'STDDEV_POP', 'STDDEV_SAMP'])(
+  'S30 1111a %s is a typed DOUBLE modern aggregate, never an uncatalogued scalar',
+  (name) => {
+    const context = { table, tables: [table] };
+    expect(parseSqlPredicate(`ID=(SELECT ${name}(AMOUNT) FROM 記録)`, context)).toMatchObject({
+      kind: 'comparison',
+      right: { kind: 'subquery', query: { value: { kind: 'aggregate', name, type: 'DOUBLE' } } },
+    });
+    expect(parseSqlPredicate(`ID=(SELECT ABS(${name}(ID)) FROM 記録)`, context)).toBeTruthy();
+    for (const text of [
+      `ID=(SELECT ${name}(DISTINCT ID) FROM 記録)`,
+      `ID=(SELECT ${name}(TEXT) FROM 記録)`,
+      `ID=(SELECT ${name}(SUM(ID)) FROM 記録)`,
+      `${name}(ID)=1`,
+    ])
+      expect(() => parseSqlPredicate(text, context), text).toThrow();
+  },
+);
 test.each([
   "{t '1.02'}=TIME('01:02:00')",
   "TIME '1.02'=TIME('01:02:00')",
@@ -32,7 +259,11 @@ test.each(multipleVolatilePredicates)(
   (text) => {
     const before = structuredClone(table);
     for (const value of [text, 'NOT (' + text + ')', 'NOT NOT (' + text + ')']) {
-      expect(() => parseSqlPredicate(value, scope)).toThrow(/複数volatile呼出し.*D16\(a\).*位置/s);
+      expect(() => parseSqlPredicate(value, scope)).toThrow(
+        computedBinaryFixture(text)
+          ? /D16\(a\).*区分3.*位置/s
+          : /複数volatile呼出し.*D16\(a\).*位置/s,
+      );
     }
     expect(table).toEqual(before);
   },
@@ -40,6 +271,10 @@ test.each(multipleVolatilePredicates)(
 test.each(singleVolatilePredicates)(
   'RV06 single-call predicates/independent parses remain accepted: %s',
   (text) => {
+    if (computedBinaryFixture(text)) {
+      expect(() => parseSqlPredicate(text, scope)).toThrow(/D16\(a\).*区分3.*位置/s);
+      return;
+    }
     expect(parseSqlPredicate(text, scope)).not.toBeNull();
     expect(parseSqlPredicate(text, scope)).not.toBeNull();
   },

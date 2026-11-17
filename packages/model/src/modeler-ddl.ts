@@ -12,6 +12,7 @@ import { relationshipConstraintEligibility } from './modeler-relationship-condit
 import { sqliteRuntimeAffinity } from './sqlite-affinity';
 import { isNativeBasicType } from './native-data-types';
 import { z } from 'zod';
+import { sqlIdentityDeclaration } from './sql-ddl';
 
 export type SqliteDesignTable = {
   name: string;
@@ -309,6 +310,8 @@ function renderModelerDdl(
     error(input.id, '未対応のステートメント区切りです（空欄 / ; / / / GO）');
   if (!safeFragment(settings.additionalParameters))
     error(input.id, '追加パラメータに未対応または安全でないSQLがあります');
+  if (sqlIdentityDeclaration(settings.additionalParameters))
+    error(input.id, 'IDENTITY生成列の宣言は未対応です。追加パラメータでも通常列へ暗黙変換しません');
   if (settings.additionalParameters)
     report('warning', input.id, '追加パラメータはDB固有のSQL断片です。対象DBで確認してください');
   const terminator = sqlite
@@ -378,6 +381,13 @@ function renderModelerDdl(
       const domain = domains[0]!;
       if (domain.type !== field.type || domain.size !== field.size || domain.scale !== field.scale)
         error(`${table.id}.${field.id}`, '共有データタイプと物理型・桁・小数が不一致です');
+      if (sqlIdentityDeclaration(domain.sqlExpression)) {
+        error(
+          `${table.id}.${field.id}`,
+          'IDENTITY生成列の宣言は未対応です。通常列へ暗黙変換しません',
+        );
+        return '';
+      }
       if (!sqlite) {
         if (!safeType(domain.sqlExpression))
           error(`${table.id}.${field.id}`, 'データタイプのSQL表現が空または未対応です');

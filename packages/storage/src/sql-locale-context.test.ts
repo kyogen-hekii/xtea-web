@@ -52,6 +52,18 @@ const formats = [
   },
 ] as const;
 type DefinitionRoute = 'authored' | 'sql' | 'native';
+for (const sample of formats)
+  for (const source of ['authored', 'sql', 'native'] as const)
+    test(`S30 context-preserving TRIM cast ${sample.profile} ${source} DEFAULT rechecks calendar availability`, () => {
+      reviewDefaultReset(
+        source,
+        "DATE(LENGTH(TRIM(TIMESTAMP('2028-02-29 13:02:03'))))",
+        'DATE',
+        '1970-01-21',
+        true,
+        sample.profile,
+      );
+    });
 const bindingsDDL =
   'CREATE TABLE xtea_table_bindings(document TEXT NOT NULL,table_id TEXT NOT NULL,physical TEXT NOT NULL UNIQUE,definition TEXT NOT NULL,PRIMARY KEY(document,table_id)) STRICT';
 function reviewDefaultReset(

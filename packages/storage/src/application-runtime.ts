@@ -123,6 +123,7 @@ import {
   LIST_READ_SCAN_LIMIT,
   LIST_READ_SCAN_BUDGET_MS,
   ListReadSnapshot,
+  listReadRows,
 } from './application-list-read-snapshot';
 import { listReadScanClock } from './application-list-scan-clock';
 import { selectEvaluated } from './application-evaluated-query';
@@ -1379,7 +1380,7 @@ function* listRecordSteps(
   }
   const sourceRows = source
     ? snapshotRows()
-    : statement.iterate(
+    : listReadRows(db, statement, [
         ...params,
         pagedRead
           ? -1
@@ -1387,10 +1388,10 @@ function* listRecordSteps(
             ? 1000
             : limit,
         (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)) ||
-          (['XF100', 'XF110'].includes(fn.type) && !block)
+        (['XF100', 'XF110'].includes(fn.type) && !block)
           ? 0
           : (query.offset ?? 0),
-      );
+      ]);
   let readCount = 0;
   let lastReadRecord: AppRecord | undefined;
   // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
