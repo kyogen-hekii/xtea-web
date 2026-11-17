@@ -1,0 +1,1739 @@
+{
+  "format": "xtea-o09-operational-counterparts-v1",
+  "kind": "static-source-backed-counterpart-reconciliation-not-native-capture-or-independent-review",
+  "frozen": {
+    "revision": "d77d3768",
+    "sha256": "b4cbc779a9ed3cad5ba392a756f465a65bf838f784e4c9027d2e95fa7a36fea2",
+    "items": 11,
+    "outcomes": 44
+  },
+  "scope": "W18 all assigned operational slots including I05/R31/E22; native baseline projections separately registered. Pending exact original paths stay engineering. No ledger promotion.",
+  "rows": [
+    {
+      "item": "I05",
+      "outcome": "normal",
+      "selectorKeys": [
+        "connection-lifetime"
+      ],
+      "selectors": [
+        {
+          "key": "connection-lifetime",
+          "file": "packages/storage/src/connection-lifecycle.test.ts",
+          "name": "I05 C1/C2: ${retirement} releases the shared main connection and snapshot, preserving only real checkpoints",
+          "pattern": "^I05 C1/C2: (cancel/end|revoke|timeout|shutdown) releases the shared main connection and snapshot, preserving only real checkpoints$",
+          "count": 4,
+          "definition": "tests/fixtures/concurrency-recovery.ts",
+          "assertion": "expect(c.observe()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Real definition shares main/snapshot handles, reuses attachment and preserves only committed checkpoint during retirement.",
+      "classification": "partial-native-and-stronger-web",
+      "nativeEvidence": [
+        "1113a-w13-routing",
+        "1113a-w13-readonly-write",
+        "1113a-w13-checkpoint",
+        "1113a-w13-fresh-rebind-data",
+        "1113a-w13-retirement-prefix"
+      ],
+      "frozenSources": [
+        "Session.java:619–702"
+      ],
+      "sources": [
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "Session.java:619–702,3289–3328"
+      ],
+      "boundary": "Original live JDBC handles/data and commit-failure notification prefix are captured. Web snapshot epochs, attachment replacement/retirement, ownership and rebind tokens are new mechanisms; injected native commit failure does not certify original post-dialog recovery.",
+      "next": "W13 for unmeasured original recovery paths; Web connection-lifecycle suite remains its own contract.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "I05",
+      "outcome": "failure",
+      "selectorKeys": [
+        "connection-failure"
+      ],
+      "selectors": [
+        {
+          "key": "connection-failure",
+          "file": "packages/storage/src/connection-lifecycle.test.ts",
+          "name": "I05 C5: a failed synchronous form commit cannot publish its Session effects",
+          "pattern": "^I05 C5: a failed synchronous form commit cannot publish its Session effects$",
+          "count": 1,
+          "definition": "tests/fixtures/concurrency-recovery.ts",
+          "assertion": "expect(store.activeApplication(c.id, owner).session).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Injected actual COMMIT failure closes connection and cannot publish false session/business effects.",
+      "classification": "partial-native-and-stronger-web",
+      "nativeEvidence": [
+        "1113a-w13-routing",
+        "1113a-w13-readonly-write",
+        "1113a-w13-checkpoint",
+        "1113a-w13-fresh-rebind-data",
+        "1113a-w13-retirement-prefix"
+      ],
+      "frozenSources": [
+        "Session.java:619–702"
+      ],
+      "sources": [
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "Session.java:619–702,3289–3328"
+      ],
+      "boundary": "Original live JDBC handles/data and commit-failure notification prefix are captured. Web snapshot epochs, attachment replacement/retirement, ownership and rebind tokens are new mechanisms; injected native commit failure does not certify original post-dialog recovery.",
+      "next": "W13 for unmeasured original recovery paths; Web connection-lifecycle suite remains its own contract.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "I05",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "connection-lifetime"
+      ],
+      "selectors": [
+        {
+          "key": "connection-lifetime",
+          "file": "packages/storage/src/connection-lifecycle.test.ts",
+          "name": "I05 C1/C2: ${retirement} releases the shared main connection and snapshot, preserving only real checkpoints",
+          "pattern": "^I05 C1/C2: (cancel/end|revoke|timeout|shutdown) releases the shared main connection and snapshot, preserving only real checkpoints$",
+          "count": 4,
+          "definition": "tests/fixtures/concurrency-recovery.ts",
+          "assertion": "expect(c.observe()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Explicit cancel/session end, revoke, timeout and shutdown release owned handles and retain real checkpoints.",
+      "classification": "partial-native-and-stronger-web",
+      "nativeEvidence": [
+        "1113a-w13-routing",
+        "1113a-w13-readonly-write",
+        "1113a-w13-checkpoint",
+        "1113a-w13-fresh-rebind-data",
+        "1113a-w13-retirement-prefix"
+      ],
+      "frozenSources": [
+        "Session.java:619–702"
+      ],
+      "sources": [
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "Session.java:619–702,3289–3328"
+      ],
+      "boundary": "Original live JDBC handles/data and commit-failure notification prefix are captured. Web snapshot epochs, attachment replacement/retirement, ownership and rebind tokens are new mechanisms; injected native commit failure does not certify original post-dialog recovery.",
+      "next": "W13 for unmeasured original recovery paths; Web connection-lifecycle suite remains its own contract.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "I05",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "connection-conflict"
+      ],
+      "selectors": [
+        {
+          "key": "connection-conflict",
+          "file": "packages/storage/src/connection-lifecycle.test.ts",
+          "name": "I05 C9: a separate control-plane store cannot silently reuse a stale attachment; refresh retires it",
+          "pattern": "^I05 C9: a separate control-plane store cannot silently reuse a stale attachment; refresh retires it$",
+          "count": 1,
+          "definition": "tests/fixtures/detail-row-add.ts",
+          "assertion": "expect(old.db.isOpen).toBe(false)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "A competing store rebind makes old snapshot unusable; refresh retires it and reads new source.",
+      "classification": "partial-native-and-stronger-web",
+      "nativeEvidence": [
+        "1113a-w13-routing",
+        "1113a-w13-readonly-write",
+        "1113a-w13-checkpoint",
+        "1113a-w13-fresh-rebind-data",
+        "1113a-w13-retirement-prefix"
+      ],
+      "frozenSources": [
+        "Session.java:619–702"
+      ],
+      "sources": [
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "Session.java:619–702,3289–3328"
+      ],
+      "boundary": "Original live JDBC handles/data and commit-failure notification prefix are captured. Web snapshot epochs, attachment replacement/retirement, ownership and rebind tokens are new mechanisms; injected native commit failure does not certify original post-dialog recovery.",
+      "next": "W13 for unmeasured original recovery paths; Web connection-lifecycle suite remains its own contract.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "R31",
+      "outcome": "normal",
+      "selectorKeys": [
+        "keyboard-defined-controls",
+        "header-original-controls"
+      ],
+      "selectors": [
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        },
+        {
+          "key": "header-original-controls",
+          "file": "packages/storage/src/application-header-execution.test.ts",
+          "name": "tab consumption and numbered slots match the 45 original control cases",
+          "pattern": "^tab consumption and numbered slots match the 45 original control cases$",
+          "count": 1,
+          "definition": "tests/fixtures/header-execution.ts",
+          "assertion": "expect(first.tabs.map((tab) => tab.enabled)).toEqual(expected.tabs)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Both definition routes feed the real key compiler/DOM handler; tabs/slots also match 45 original inputs.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-header-tabs-reference.md"
+      ],
+      "frozenSources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772"
+      ],
+      "sources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772",
+        "docs/tasks/O09.md"
+      ],
+      "boundary": "Actual Web compiler/jsdom dispatch and retained server offers are exercised; old native control/tab captures replace business listing/catches and cannot certify original key activation, disabled-control routing or full retained caller effects. DOM busy/modal/replayed reply ownership has no literal Swing reply token.",
+      "next": "W14/W18 exact enabled/disabled original control-action body and corresponding Web action, preserving actual original business bodies; GUI key/focus separately unverified, not X4 for all engineering.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "R31",
+      "outcome": "failure",
+      "selectorKeys": [
+        "keyboard-defined-controls",
+        "header-retained-controls"
+      ],
+      "selectors": [
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        },
+        {
+          "key": "header-retained-controls",
+          "file": "packages/storage/src/application-header-execution.test.ts",
+          "name": "retains tab/search, rejects forged and stale replies, and shares the parent transaction: %s",
+          "pattern": "^retains tab/search, rejects forged and stale replies, and shares the parent transaction: (HeaderTest|UnrelatedIds)$",
+          "count": 2,
+          "definition": "tests/fixtures/header-execution.ts",
+          "assertion": "expect(state.commits).toBe(1)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Disabled controls, modifiers/IME/repeat and forged server actions refuse while valid operations remain usable.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-header-tabs-reference.md"
+      ],
+      "frozenSources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772"
+      ],
+      "sources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772",
+        "docs/tasks/O09.md"
+      ],
+      "boundary": "Actual Web compiler/jsdom dispatch and retained server offers are exercised; old native control/tab captures replace business listing/catches and cannot certify original key activation, disabled-control routing or full retained caller effects. DOM busy/modal/replayed reply ownership has no literal Swing reply token.",
+      "next": "W14/W18 exact enabled/disabled original control-action body and corresponding Web action, preserving actual original business bodies; GUI key/focus separately unverified, not X4 for all engineering.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "R31",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "keyboard-defined-controls",
+        "header-retained-controls"
+      ],
+      "selectors": [
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        },
+        {
+          "key": "header-retained-controls",
+          "file": "packages/storage/src/application-header-execution.test.ts",
+          "name": "retains tab/search, rejects forged and stale replies, and shares the parent transaction: %s",
+          "pattern": "^retains tab/search, rejects forged and stale replies, and shares the parent transaction: (HeaderTest|UnrelatedIds)$",
+          "count": 2,
+          "definition": "tests/fixtures/header-execution.ts",
+          "assertion": "expect(state.commits).toBe(1)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "F12 activates the enabled close control; actual XF300 cancellation preserves child commits and replays safely.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-header-tabs-reference.md"
+      ],
+      "frozenSources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772"
+      ],
+      "sources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772",
+        "docs/tasks/O09.md"
+      ],
+      "boundary": "Actual Web compiler/jsdom dispatch and retained server offers are exercised; old native control/tab captures replace business listing/catches and cannot certify original key activation, disabled-control routing or full retained caller effects. DOM busy/modal/replayed reply ownership has no literal Swing reply token.",
+      "next": "W14/W18 exact enabled/disabled original control-action body and corresponding Web action, preserving actual original business bodies; GUI key/focus separately unverified, not X4 for all engineering.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "R31",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "keyboard-defined-controls",
+        "header-retained-controls"
+      ],
+      "selectors": [
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        },
+        {
+          "key": "header-retained-controls",
+          "file": "packages/storage/src/application-header-execution.test.ts",
+          "name": "retains tab/search, rejects forged and stale replies, and shares the parent transaction: %s",
+          "pattern": "^retains tab/search, rejects forged and stale replies, and shares the parent transaction: (HeaderTest|UnrelatedIds)$",
+          "count": 2,
+          "definition": "tests/fixtures/header-execution.ts",
+          "assertion": "expect(state.commits).toBe(1)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Busy/background dialogs cannot consume keys; previous server steps cannot replace newer offers.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-header-tabs-reference.md"
+      ],
+      "frozenSources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772"
+      ],
+      "sources": [
+        "XFUtility.java:2680–2717",
+        "XF200.java:1568–1772",
+        "docs/tasks/O09.md"
+      ],
+      "boundary": "Actual Web compiler/jsdom dispatch and retained server offers are exercised; old native control/tab captures replace business listing/catches and cannot certify original key activation, disabled-control routing or full retained caller effects. DOM busy/modal/replayed reply ownership has no literal Swing reply token.",
+      "next": "W14/W18 exact enabled/disabled original control-action body and corresponding Web action, preserving actual original business bodies; GUI key/focus separately unverified, not X4 for all engineering.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "E22",
+      "outcome": "normal",
+      "selectorKeys": [
+        "editor-launch-panels"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Real panel saves settings and opens the confirmed design while preserving project definitions.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Editor.java:2867–2910"
+      ],
+      "sources": [
+        "Editor.java:2867–2910",
+        "docs/tasks/E22.md"
+      ],
+      "boundary": "W15 save/checker/load prefixes do not execute original settings-panel apply/cancel/validation or related-design launcher. Web project navigation/revision safety is different from native Java process launch, but font/settings values and discard semantics still need original panel counterpart.",
+      "next": "W15/W18 actual settings panel methods/validation and same semantic settings. No blanket modern-UI exemption.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "E22",
+      "outcome": "failure",
+      "selectorKeys": [
+        "editor-launch-panels"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Invalid font size displays an error without replacing saved settings.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Editor.java:2867–2910"
+      ],
+      "sources": [
+        "Editor.java:2867–2910",
+        "docs/tasks/E22.md"
+      ],
+      "boundary": "W15 save/checker/load prefixes do not execute original settings-panel apply/cancel/validation or related-design launcher. Web project navigation/revision safety is different from native Java process launch, but font/settings values and discard semantics still need original panel counterpart.",
+      "next": "W15/W18 actual settings panel methods/validation and same semantic settings. No blanket modern-UI exemption.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "E22",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "editor-launch-panels"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Unmount/reopen of an unsaved local draft reloads the accepted settings, not discarded input.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Editor.java:2867–2910"
+      ],
+      "sources": [
+        "Editor.java:2867–2910",
+        "docs/tasks/E22.md"
+      ],
+      "boundary": "W15 save/checker/load prefixes do not execute original settings-panel apply/cancel/validation or related-design launcher. Web project navigation/revision safety is different from native Java process launch, but font/settings values and discard semantics still need original panel counterpart.",
+      "next": "W15/W18 actual settings panel methods/validation and same semantic settings. No blanket modern-UI exemption.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "E22",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "editor-launch-panels"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "After the related target disappears from current definitions, the old mapping cannot open a stale design.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Editor.java:2867–2910"
+      ],
+      "sources": [
+        "Editor.java:2867–2910",
+        "docs/tasks/E22.md"
+      ],
+      "boundary": "W15 save/checker/load prefixes do not execute original settings-panel apply/cancel/validation or related-design launcher. Web project navigation/revision safety is different from native Java process launch, but font/settings values and discard semantics still need original panel counterpart.",
+      "next": "W15/W18 actual settings panel methods/validation and same semantic settings. No blanket modern-UI exemption.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O02",
+      "outcome": "normal",
+      "selectorKeys": [
+        "publication-o02-normal"
+      ],
+      "selectors": [
+        {
+          "key": "publication-o02-normal",
+          "file": "packages/storage/src/application-o09-sql-publication.test.ts",
+          "name": "O09 O02 normal authored/imported %s",
+          "pattern": "^O09 O02 normal authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-sql-publication.ts",
+          "assertion": "expect(f.db.prepare('SELECT ID,V FROM ' + f.table + ' ORDER BY ID').all()).toEqual(["
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Actual save/plan/apply changes DATE(7) to DATE(9); old data stays1970-01-07 and a new omitted INSERT gets1970-01-09 through the shared native DEFAULT bridge.",
+      "classification": "native-sql-baseline-and-new-publication-contract",
+      "nativeEvidence": [
+        "1113a-w13-default-change",
+        "1113a-w13-default-refusal",
+        "1113a-w13-withheld-default",
+        "1113a-w13-publication-winner"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/tasks/O02.md:1005–1010"
+      ],
+      "sources": [
+        "docs/tasks/O02.md",
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Actual Derby DEFAULT values/change/refusal/checkpoint data baseline exists. Web validated migration preview, withholding synchronous publication, draft/active revisions and stale-winner tokens are new Web contracts, not native Editor/Modeler generated migration or identical arbitrary SQL dialect.",
+      "next": "Retain exact W13 common-data projections; owning O02/S30 tests evidence new publication safety, not native token equality.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O02",
+      "outcome": "failure",
+      "selectorKeys": [
+        "publication-o02-failure"
+      ],
+      "selectors": [
+        {
+          "key": "publication-o02-failure",
+          "file": "packages/storage/src/application-o09-sql-publication.test.ts",
+          "name": "O09 O02 failure authored/imported %s",
+          "pattern": "^O09 O02 failure authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-sql-publication.ts",
+          "assertion": "expect(f.snapshot()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Unsupported DEFAULT grammar stays editable as a saved draft; apply visibly refuses and preserves complete schema/data/application state.",
+      "classification": "native-sql-baseline-and-new-publication-contract",
+      "nativeEvidence": [
+        "1113a-w13-default-change",
+        "1113a-w13-default-refusal",
+        "1113a-w13-withheld-default",
+        "1113a-w13-publication-winner"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/tasks/O02.md:1005–1010"
+      ],
+      "sources": [
+        "docs/tasks/O02.md",
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Actual Derby DEFAULT values/change/refusal/checkpoint data baseline exists. Web validated migration preview, withholding synchronous publication, draft/active revisions and stale-winner tokens are new Web contracts, not native Editor/Modeler generated migration or identical arbitrary SQL dialect.",
+      "next": "Retain exact W13 common-data projections; owning O02/S30 tests evidence new publication safety, not native token equality.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O02",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "publication-o02-cancel"
+      ],
+      "selectors": [
+        {
+          "key": "publication-o02-cancel",
+          "file": "packages/storage/src/application-o09-sql-publication.test.ts",
+          "name": "O09 O02 cancel authored/imported %s",
+          "pattern": "^O09 O02 cancel authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-sql-publication.ts",
+          "assertion": "expect(f.snapshot()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "After a real preview, confirmation/publication is withheld; active schema/default remains unchanged and a subsequent INSERT still gets the old default. No in-flight synchronous migration cancellation is claimed.",
+      "classification": "native-sql-baseline-and-new-publication-contract",
+      "nativeEvidence": [
+        "1113a-w13-default-change",
+        "1113a-w13-default-refusal",
+        "1113a-w13-withheld-default",
+        "1113a-w13-publication-winner"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/tasks/O02.md:1005–1010"
+      ],
+      "sources": [
+        "docs/tasks/O02.md",
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Actual Derby DEFAULT values/change/refusal/checkpoint data baseline exists. Web validated migration preview, withholding synchronous publication, draft/active revisions and stale-winner tokens are new Web contracts, not native Editor/Modeler generated migration or identical arbitrary SQL dialect.",
+      "next": "Retain exact W13 common-data projections; owning O02/S30 tests evidence new publication safety, not native token equality.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O02",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "publication-o02-conflict"
+      ],
+      "selectors": [
+        {
+          "key": "publication-o02-conflict",
+          "file": "packages/storage/src/application-o09-sql-publication.test.ts",
+          "name": "O09 O02 conflict authored/imported %s",
+          "pattern": "^O09 O02 conflict authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-sql-publication.ts",
+          "assertion": "expect(f.snapshot()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "After revision2 wins publication, stale revision1 apply refuses without changing schema/data/definition; new INSERT retains the winner default.",
+      "classification": "native-sql-baseline-and-new-publication-contract",
+      "nativeEvidence": [
+        "1113a-w13-default-change",
+        "1113a-w13-default-refusal",
+        "1113a-w13-withheld-default",
+        "1113a-w13-publication-winner"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/tasks/O02.md:1005–1010"
+      ],
+      "sources": [
+        "docs/tasks/O02.md",
+        "docs/inventory/driver-sql-connections-1113a-reference.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Actual Derby DEFAULT values/change/refusal/checkpoint data baseline exists. Web validated migration preview, withholding synchronous publication, draft/active revisions and stale-winner tokens are new Web contracts, not native Editor/Modeler generated migration or identical arbitrary SQL dialect.",
+      "next": "Retain exact W13 common-data projections; owning O02/S30 tests evidence new publication safety, not native token equality.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O03",
+      "outcome": "normal",
+      "selectorKeys": [
+        "backup-normal"
+      ],
+      "selectors": [
+        {
+          "key": "backup-normal",
+          "file": "packages/storage/src/project-backup.test.ts",
+          "name": "complete ${mode} snapshot/restoration to another root preserves history, sparse rowids, typed values, audit, assets and independent reserved numbers after restart",
+          "pattern": "^complete (DELETE|WAL) snapshot/restoration to another root preserves history, sparse rowids, typed values, audit, assets and independent reserved numbers after restart$",
+          "count": 2,
+          "definition": "tests/fixtures/numbering.ts",
+          "assertion": "expect(bundle.files).toEqual(oneShot.files)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "DELETE/WAL archives restore complete typed data, definitions/history/assets and independent numbering after restart.",
+      "classification": "definition-backup-baseline-and-new-whole-project-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/definitionBackups/0–5",
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:39,48,60",
+        "docs/tasks/O03.md:5–12"
+      ],
+      "sources": [
+        "docs/tasks/O03-evidence.md",
+        "Index.html:26–27,60,70",
+        "Editor.java:28184–28272",
+        "packages/storage/src/project-backup.ts"
+      ],
+      "boundary": "Actual installed Editor definition-only one-shot BackupFolder approval/decline/failed destination, saved-DOM and parser-prefix are captured. Web whole business DB/assets/history/number sidecar/hash manifest/private preview/new-UUID staged restore/target collision are stronger/new contracts. Original Index39/48 is not whole-DB recovery; notification acknowledgment is not real GUI dismissal.",
+      "next": "Whole-project NFCK stays Web contract; native definition-save/parser projection only. No complete activation, same-owner load/edit, power-loss or Mac claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O03",
+      "outcome": "failure",
+      "selectorKeys": [
+        "backup-failure"
+      ],
+      "selectors": [
+        {
+          "key": "backup-failure",
+          "file": "packages/storage/src/project-backup.test.ts",
+          "name": "malformed manifests, traversal, duplicates, missing assets/files, invalid metadata, inactive revisions, SQLite and versions fail closed after private staging",
+          "pattern": "^malformed manifests, traversal, duplicates, missing assets/files, invalid metadata, inactive revisions, SQLite and versions fail closed after private staging$",
+          "count": 1,
+          "definition": "packages/storage/src/project-backup.test.ts",
+          "assertion": "expect(store.list().projects.map((p) => p.id)).toEqual([id])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Malformed archives/SQLite/metadata fail staging without changing existing projects/data.",
+      "classification": "definition-backup-baseline-and-new-whole-project-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/definitionBackups/0–5",
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:39,48,60",
+        "docs/tasks/O03.md:5–12"
+      ],
+      "sources": [
+        "docs/tasks/O03-evidence.md",
+        "Index.html:26–27,60,70",
+        "Editor.java:28184–28272",
+        "packages/storage/src/project-backup.ts"
+      ],
+      "boundary": "Actual installed Editor definition-only one-shot BackupFolder approval/decline/failed destination, saved-DOM and parser-prefix are captured. Web whole business DB/assets/history/number sidecar/hash manifest/private preview/new-UUID staged restore/target collision are stronger/new contracts. Original Index39/48 is not whole-DB recovery; notification acknowledgment is not real GUI dismissal.",
+      "next": "Whole-project NFCK stays Web contract; native definition-save/parser projection only. No complete activation, same-owner load/edit, power-loss or Mac claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O03",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "backup-publication"
+      ],
+      "selectors": [
+        {
+          "key": "backup-publication",
+          "file": "packages/storage/src/project-backup.test.ts",
+          "name": "staged migration failure, publication failure, explicit cancel, expiry and restart-orphan cleanup leave current projects untouched",
+          "pattern": "^staged migration failure, publication failure, explicit cancel, expiry and restart-orphan cleanup leave current projects untouched$",
+          "count": 1,
+          "definition": "packages/storage/src/project-backup.test.ts",
+          "assertion": "expect(store.list()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Actual staged cancellation/expiry/restart cleanup preserve current projects.",
+      "classification": "definition-backup-baseline-and-new-whole-project-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/definitionBackups/0–5",
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:39,48,60",
+        "docs/tasks/O03.md:5–12"
+      ],
+      "sources": [
+        "docs/tasks/O03-evidence.md",
+        "Index.html:26–27,60,70",
+        "Editor.java:28184–28272",
+        "packages/storage/src/project-backup.ts"
+      ],
+      "boundary": "Actual installed Editor definition-only one-shot BackupFolder approval/decline/failed destination, saved-DOM and parser-prefix are captured. Web whole business DB/assets/history/number sidecar/hash manifest/private preview/new-UUID staged restore/target collision are stronger/new contracts. Original Index39/48 is not whole-DB recovery; notification acknowledgment is not real GUI dismissal.",
+      "next": "Whole-project NFCK stays Web contract; native definition-save/parser projection only. No complete activation, same-owner load/edit, power-loss or Mac claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O03",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "backup-publication"
+      ],
+      "selectors": [
+        {
+          "key": "backup-publication",
+          "file": "packages/storage/src/project-backup.test.ts",
+          "name": "staged migration failure, publication failure, explicit cancel, expiry and restart-orphan cleanup leave current projects untouched",
+          "pattern": "^staged migration failure, publication failure, explicit cancel, expiry and restart-orphan cleanup leave current projects untouched$",
+          "count": 1,
+          "definition": "packages/storage/src/project-backup.test.ts",
+          "assertion": "expect(store.list()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "A target created after preview cannot be overwritten; current projects and target bytes survive.",
+      "classification": "definition-backup-baseline-and-new-whole-project-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/definitionBackups/0–5",
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:39,48,60",
+        "docs/tasks/O03.md:5–12"
+      ],
+      "sources": [
+        "docs/tasks/O03-evidence.md",
+        "Index.html:26–27,60,70",
+        "Editor.java:28184–28272",
+        "packages/storage/src/project-backup.ts"
+      ],
+      "boundary": "Actual installed Editor definition-only one-shot BackupFolder approval/decline/failed destination, saved-DOM and parser-prefix are captured. Web whole business DB/assets/history/number sidecar/hash manifest/private preview/new-UUID staged restore/target collision are stronger/new contracts. Original Index39/48 is not whole-DB recovery; notification acknowledgment is not real GUI dismissal.",
+      "next": "Whole-project NFCK stays Web contract; native definition-save/parser projection only. No complete activation, same-owner load/edit, power-loss or Mac claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O05",
+      "outcome": "normal",
+      "selectorKeys": [
+        "concurrent-normal-cancel"
+      ],
+      "selectors": [
+        {
+          "key": "concurrent-normal-cancel",
+          "file": "packages/storage/src/concurrency-recovery.test.ts",
+          "name": "interrupted owner keeps commits, rolls back pending writes, rejects foreign/stale replies and restarts explicitly expired",
+          "pattern": "^interrupted owner keeps commits, rolls back pending writes, rejects foreign/stale replies and restarts explicitly expired$",
+          "count": 1,
+          "definition": "tests/fixtures/concurrency-recovery.ts",
+          "assertion": "expect(state.commits).toBe(1)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Owned execution commits a checkpoint, retains pending input and replays without repeating effects.",
+      "classification": "disk-durability-baseline-and-new-recovery-protocol",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/crashRecovery/0–2",
+        "docs/inventory/driver-system-variants-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md:5–12"
+      ],
+      "sources": [
+        "Session.java:3289–3328",
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md"
+      ],
+      "boundary": "Actual original Session.commit/rollback disk Derby JVM prefix/pending/abrupt halt/reopen/fresh-write baseline is captured, plus native owner/counter subsets. Not the entire original XF000 GUI process workload or arbitrary power-loss. Web session expiration, replay/request identities, journals and definition revisions are new safety mechanisms; native counter/data effects remain comparable.",
+      "next": "Use exact selected Web process-death key consumer for common durability only; preserve pending native full upstream-owner/counter projections, not a blanket stronger-Web waiver.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O05",
+      "outcome": "failure",
+      "selectorKeys": [
+        "concurrent-crash"
+      ],
+      "selectors": [
+        {
+          "key": "concurrent-crash",
+          "file": "packages/storage/src/concurrency-recovery.test.ts",
+          "name": "abrupt process death preserves committed data and SQLite rolls back the interrupted owner on restart",
+          "pattern": "^abrupt process death preserves committed data and SQLite rolls back the interrupted owner on restart$",
+          "count": 1,
+          "definition": "tests/fixtures/concurrency-recovery.ts",
+          "assertion": "expect(state.status, state.error).toBe('waiting')"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Actual process death preserves committed data, rolls back its tail and permits a fresh post-restart write.",
+      "classification": "disk-durability-baseline-and-new-recovery-protocol",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/crashRecovery/0–2",
+        "docs/inventory/driver-system-variants-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md:5–12"
+      ],
+      "sources": [
+        "Session.java:3289–3328",
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md"
+      ],
+      "boundary": "Actual original Session.commit/rollback disk Derby JVM prefix/pending/abrupt halt/reopen/fresh-write baseline is captured, plus native owner/counter subsets. Not the entire original XF000 GUI process workload or arbitrary power-loss. Web session expiration, replay/request identities, journals and definition revisions are new safety mechanisms; native counter/data effects remain comparable.",
+      "next": "Use exact selected Web process-death key consumer for common durability only; preserve pending native full upstream-owner/counter projections, not a blanket stronger-Web waiver.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O05",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "concurrent-normal-cancel"
+      ],
+      "selectors": [
+        {
+          "key": "concurrent-normal-cancel",
+          "file": "packages/storage/src/concurrency-recovery.test.ts",
+          "name": "interrupted owner keeps commits, rolls back pending writes, rejects foreign/stale replies and restarts explicitly expired",
+          "pattern": "^interrupted owner keeps commits, rolls back pending writes, rejects foreign/stale replies and restarts explicitly expired$",
+          "count": 1,
+          "definition": "tests/fixtures/concurrency-recovery.ts",
+          "assertion": "expect(state.commits).toBe(1)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Closing the owner cancels its wait; restart retains only committed rows and rejects stale replay.",
+      "classification": "disk-durability-baseline-and-new-recovery-protocol",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/crashRecovery/0–2",
+        "docs/inventory/driver-system-variants-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md:5–12"
+      ],
+      "sources": [
+        "Session.java:3289–3328",
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md"
+      ],
+      "boundary": "Actual original Session.commit/rollback disk Derby JVM prefix/pending/abrupt halt/reopen/fresh-write baseline is captured, plus native owner/counter subsets. Not the entire original XF000 GUI process workload or arbitrary power-loss. Web session expiration, replay/request identities, journals and definition revisions are new safety mechanisms; native counter/data effects remain comparable.",
+      "next": "Use exact selected Web process-death key consumer for common durability only; preserve pending native full upstream-owner/counter projections, not a blanket stronger-Web waiver.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O05",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "concurrent-stale"
+      ],
+      "selectors": [
+        {
+          "key": "concurrent-stale",
+          "file": "packages/storage/src/concurrency-recovery.test.ts",
+          "name": "two disconnected editors reject stale update/delete and stale definitions without losing the winning write",
+          "pattern": "^two disconnected editors reject stale update/delete and stale definitions without losing the winning write$",
+          "count": 1,
+          "definition": "tests/fixtures/concurrency-recovery.ts",
+          "assertion": "expect(store.applicationRecord(id, f.form.id"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Independently loaded editors cannot overwrite/delete the winning row or use an outdated active definition.",
+      "classification": "disk-durability-baseline-and-new-recovery-protocol",
+      "nativeEvidence": [
+        "docs/inventory/driver-operational-outcomes-1113b-reference.json:/binary/crashRecovery/0–2",
+        "docs/inventory/driver-system-variants-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md:5–12"
+      ],
+      "sources": [
+        "Session.java:3289–3328",
+        "XF200.java:936–972,4066–4089,4330–4383",
+        "docs/tasks/O05.md"
+      ],
+      "boundary": "Actual original Session.commit/rollback disk Derby JVM prefix/pending/abrupt halt/reopen/fresh-write baseline is captured, plus native owner/counter subsets. Not the entire original XF000 GUI process workload or arbitrary power-loss. Web session expiration, replay/request identities, journals and definition revisions are new safety mechanisms; native counter/data effects remain comparable.",
+      "next": "Use exact selected Web process-death key consumer for common durability only; preserve pending native full upstream-owner/counter projections, not a blanket stronger-Web waiver.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O07",
+      "outcome": "normal",
+      "selectorKeys": [
+        "capacity-binary",
+        "capacity-release"
+      ],
+      "selectors": [
+        {
+          "key": "capacity-binary",
+          "file": "packages/storage/src/application-binary-launch-budget.test.ts",
+          "name": "${parentType} OPEN has zero byte-array materialization until an explicit read (${size} file bytes)",
+          "pattern": "^XF(000|200) OPEN has zero byte-array materialization until an explicit read \\((0|562500) file bytes\\)$",
+          "count": 4,
+          "definition": "packages/storage/src/application-binary-launch-budget.test.ts",
+          "assertion": "expect(state.status, state.error).toBe('waiting')"
+        },
+        {
+          "key": "capacity-release",
+          "file": "packages/storage/src/application-list-lifecycle.test.ts",
+          "name": "D13 HTTP ${path} releases snapshots, VM and SQLite before immediate project-folder removal",
+          "pattern": "^D13 HTTP (exhaustion|read-all|session-end|identity-replacement|apply|record-write|expiry|shutdown) releases snapshots, VM and SQLite before immediate project-folder removal$",
+          "count": 8,
+          "definition": "packages/storage/src/application-list-lifecycle.test.ts",
+          "assertion": "expect(listSnapshotRetention().keys).toBe(123)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Four parent/type/binary-size cases defer materialization to explicit reads; eight list endings release real owners.",
+      "classification": "pending-native-exact-workload-with-decided-web-policies",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "docs/tasks/O07.md:1–19",
+        "docs/milestones/m1-decisions.md:191–204"
+      ],
+      "sources": [
+        "docs/milestones/m1-decisions.md:D6,D13,D14",
+        "XF300.java:1579–1733",
+        "docs/tasks/O07.md"
+      ],
+      "boundary": "D6 provisional100k-row target, D13 bounded first50/continue/all and D14 bounded scanned work are decided policies, not equality with original all-row behavior. Exact physical binary0/562500-byte OPEN/materialization, list ending/cancel/disposal failure/publication workload has not been executed on native here. Zero-materialization counters and OS owner-folder deletion are Web resource contracts; business values/order/effects cannot be waived.",
+      "next": "W18 actual original physical binary/list workload; do not use injected column/spy captures as physical JDBC or lifecycle proof. D14 is decided, not a current decision hold.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O07",
+      "outcome": "failure",
+      "selectorKeys": [
+        "capacity-dispose-failure"
+      ],
+      "selectors": [
+        {
+          "key": "capacity-dispose-failure",
+          "file": "packages/storage/src/application-list-lifecycle.test.ts",
+          "name": "completed-reader disposal failure still closes SQLite and remains visible to shutdown",
+          "pattern": "^completed-reader disposal failure still closes SQLite and remains visible to shutdown$",
+          "count": 1,
+          "definition": "packages/storage/src/application-list-lifecycle.test.ts",
+          "assertion": "expect(reader.db.isOpen).toBe(false)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Disposal failure still closes SQLite/releases accounting and remains visible to shutdown.",
+      "classification": "pending-native-exact-workload-with-decided-web-policies",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "docs/tasks/O07.md:1–19",
+        "docs/milestones/m1-decisions.md:191–204"
+      ],
+      "sources": [
+        "docs/milestones/m1-decisions.md:D6,D13,D14",
+        "XF300.java:1579–1733",
+        "docs/tasks/O07.md"
+      ],
+      "boundary": "D6 provisional100k-row target, D13 bounded first50/continue/all and D14 bounded scanned work are decided policies, not equality with original all-row behavior. Exact physical binary0/562500-byte OPEN/materialization, list ending/cancel/disposal failure/publication workload has not been executed on native here. Zero-materialization counters and OS owner-folder deletion are Web resource contracts; business values/order/effects cannot be waived.",
+      "next": "W18 actual original physical binary/list workload; do not use injected column/spy captures as physical JDBC or lifecycle proof. D14 is decided, not a current decision hold.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O07",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "capacity-cancel"
+      ],
+      "selectors": [
+        {
+          "key": "capacity-cancel",
+          "file": "packages/storage/src/application-list-lifecycle.test.ts",
+          "name": "D13 native ${path} unwinds the live VM and releases captured keys/SQLite before folder removal",
+          "pattern": "^D13 native cancel unwinds the live VM and releases captured keys/SQLite before folder removal$",
+          "count": 1,
+          "definition": "packages/storage/src/application-list-lifecycle.test.ts",
+          "assertion": "expect(listSnapshotRetention().keys).toBe(123)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Real native list cancellation unwinds the VM and keys/SQLite before immediate Windows folder removal.",
+      "classification": "pending-native-exact-workload-with-decided-web-policies",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "docs/tasks/O07.md:1–19",
+        "docs/milestones/m1-decisions.md:191–204"
+      ],
+      "sources": [
+        "docs/milestones/m1-decisions.md:D6,D13,D14",
+        "XF300.java:1579–1733",
+        "docs/tasks/O07.md"
+      ],
+      "boundary": "D6 provisional100k-row target, D13 bounded first50/continue/all and D14 bounded scanned work are decided policies, not equality with original all-row behavior. Exact physical binary0/562500-byte OPEN/materialization, list ending/cancel/disposal failure/publication workload has not been executed on native here. Zero-materialization counters and OS owner-folder deletion are Web resource contracts; business values/order/effects cannot be waived.",
+      "next": "W18 actual original physical binary/list workload; do not use injected column/spy captures as physical JDBC or lifecycle proof. D14 is decided, not a current decision hold.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O07",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "capacity-publication"
+      ],
+      "selectors": [
+        {
+          "key": "capacity-publication",
+          "file": "packages/storage/src/application-list-lifecycle.test.ts",
+          "name": "mixed HTTP/native root ${outcome} respects other-authentication read ownership and commit invalidation",
+          "pattern": "^mixed HTTP/native root commit respects other-authentication read ownership and commit invalidation$",
+          "count": 1,
+          "definition": "packages/storage/src/application-list-lifecycle.test.ts",
+          "assertion": "expect(other.db.isOpen).toBe(false)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "A committed writer invalidates another authentication's read; stale continuation refuses and winning data remains.",
+      "classification": "pending-native-exact-workload-with-decided-web-policies",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "docs/tasks/O07.md:1–19",
+        "docs/milestones/m1-decisions.md:191–204"
+      ],
+      "sources": [
+        "docs/milestones/m1-decisions.md:D6,D13,D14",
+        "XF300.java:1579–1733",
+        "docs/tasks/O07.md"
+      ],
+      "boundary": "D6 provisional100k-row target, D13 bounded first50/continue/all and D14 bounded scanned work are decided policies, not equality with original all-row behavior. Exact physical binary0/562500-byte OPEN/materialization, list ending/cancel/disposal failure/publication workload has not been executed on native here. Zero-materialization counters and OS owner-folder deletion are Web resource contracts; business values/order/effects cannot be waived.",
+      "next": "W18 actual original physical binary/list workload; do not use injected column/spy captures as physical JDBC or lifecycle proof. D14 is decided, not a current decision hold.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O09",
+      "outcome": "normal",
+      "selectorKeys": [
+        "producer-normal"
+      ],
+      "selectors": [
+        {
+          "key": "producer-normal",
+          "file": "packages/storage/src/application-o09-producer.test.ts",
+          "name": "O09 producer normal authored/imported %s",
+          "pattern": "^O09 producer normal authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-producer.ts",
+          "assertion": "expect(f.read().observation?.rows).toEqual(expected)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Actual saved/applied Web/imported definition commits a prefix and rolls back its tail; shared CLI publisher records the captured-native row projection and immutable input hashes atomically. No fake unit verdict is supplied.",
+      "classification": "native-business-baseline-and-new-comparison-publication-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-core-1111a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/tasks/O09.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "tools/o09-producer-lifecycle.ts:1–147",
+        "tools/o09-comparison.ts:700–880"
+      ],
+      "sources": [
+        "tools/o09-producer-lifecycle.ts",
+        "tools/o09-reader-process.ts",
+        "docs/gate.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Native transactions/business outcomes are separate captured inputs; original Driver does not publish the Web compatibility JSON false sentinel, immutable snapshot/manifest, exclusive lock, atomic stale/cancel/failure report or reap Node/Vitest/SQLite helper trees. Web producer and owned-process failure contracts are independently exercised, never a native report format or native cancellation/revision pass.",
+      "next": "Retain real producer/runner/manifest NFCK tests and failures as Web lifecycle evidence. Full product acceptance and independent review remain coordinator-owned.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O09",
+      "outcome": "failure",
+      "selectorKeys": [
+        "producer-failure"
+      ],
+      "selectors": [
+        {
+          "key": "producer-failure",
+          "file": "packages/storage/src/application-o09-producer.test.ts",
+          "name": "O09 producer failure authored/imported %s",
+          "pattern": "^O09 producer failure authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-producer.ts",
+          "assertion": "expect(f.read()).toMatchObject({status:'failed',passed:false})"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Actual definition failure rolls back business rows; publisher replaces any prior pass with a running false sentinel then a failed false report and releases its output ownership.",
+      "classification": "native-business-baseline-and-new-comparison-publication-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-core-1111a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/tasks/O09.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "tools/o09-producer-lifecycle.ts:1–147",
+        "tools/o09-comparison.ts:700–880"
+      ],
+      "sources": [
+        "tools/o09-producer-lifecycle.ts",
+        "tools/o09-reader-process.ts",
+        "docs/gate.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Native transactions/business outcomes are separate captured inputs; original Driver does not publish the Web compatibility JSON false sentinel, immutable snapshot/manifest, exclusive lock, atomic stale/cancel/failure report or reap Node/Vitest/SQLite helper trees. Web producer and owned-process failure contracts are independently exercised, never a native report format or native cancellation/revision pass.",
+      "next": "Retain real producer/runner/manifest NFCK tests and failures as Web lifecycle evidence. Full product acceptance and independent review remain coordinator-owned.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O09",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "producer-cancel"
+      ],
+      "selectors": [
+        {
+          "key": "producer-cancel",
+          "file": "packages/storage/src/application-o09-producer.test.ts",
+          "name": "O09 producer cancel authored/imported %s",
+          "pattern": "^O09 producer cancel authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-producer.ts",
+          "assertion": "expect(report).toMatchObject({status:'cancelled',passed:false})"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Actual definition waits, is explicitly cancelled and drained; even a late passing work result cannot publish pass. Fixed fixture child tests also observe real wait, abort/reap and SQLite lock release. Not a claim about arbitrary third-party subprocess descendants.",
+      "classification": "native-business-baseline-and-new-comparison-publication-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-core-1111a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/tasks/O09.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "tools/o09-producer-lifecycle.ts:1–147",
+        "tools/o09-comparison.ts:700–880"
+      ],
+      "sources": [
+        "tools/o09-producer-lifecycle.ts",
+        "tools/o09-reader-process.ts",
+        "docs/gate.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Native transactions/business outcomes are separate captured inputs; original Driver does not publish the Web compatibility JSON false sentinel, immutable snapshot/manifest, exclusive lock, atomic stale/cancel/failure report or reap Node/Vitest/SQLite helper trees. Web producer and owned-process failure contracts are independently exercised, never a native report format or native cancellation/revision pass.",
+      "next": "Retain real producer/runner/manifest NFCK tests and failures as Web lifecycle evidence. Full product acceptance and independent review remain coordinator-owned.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O09",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "producer-conflict"
+      ],
+      "selectors": [
+        {
+          "key": "producer-conflict",
+          "file": "packages/storage/src/application-o09-producer.test.ts",
+          "name": "O09 producer conflict authored/imported %s",
+          "pattern": "^O09 producer conflict authored/imported (false|true)$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-producer.ts",
+          "assertion": "expect(report).toMatchObject({status:'stale',passed:false,changedInputs:['definition']})"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "After actual successful definition work, a real saved draft changes the tracked definition input; publisher emits stale/false and records the changed key while preserving the committed prefix.",
+      "classification": "native-business-baseline-and-new-comparison-publication-contract",
+      "nativeEvidence": [
+        "docs/inventory/driver-core-1111a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/tasks/O09.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "tools/o09-producer-lifecycle.ts:1–147",
+        "tools/o09-comparison.ts:700–880"
+      ],
+      "sources": [
+        "tools/o09-producer-lifecycle.ts",
+        "tools/o09-reader-process.ts",
+        "docs/gate.md",
+        "docs/milestones/m1-criteria-audit.md"
+      ],
+      "boundary": "Native transactions/business outcomes are separate captured inputs; original Driver does not publish the Web compatibility JSON false sentinel, immutable snapshot/manifest, exclusive lock, atomic stale/cancel/failure report or reap Node/Vitest/SQLite helper trees. Web producer and owned-process failure contracts are independently exercised, never a native report format or native cancellation/revision pass.",
+      "next": "Retain real producer/runner/manifest NFCK tests and failures as Web lifecycle evidence. Full product acceptance and independent review remain coordinator-owned.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O10",
+      "outcome": "normal",
+      "selectorKeys": [
+        "distribution-verifier"
+      ],
+      "selectors": [
+        {
+          "key": "distribution-verifier",
+          "file": "packages/model/src/o09-distribution-outcomes.test.ts",
+          "name": "O09 distribution %s verifies definition payloads, refuses missing attribution and detects stale artifacts",
+          "pattern": "^O09 distribution (Web|imported) verifies definition payloads, refuses missing attribution and detects stale artifacts$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-modeler-outcomes.ts",
+          "assertion": "expect(verifyFiles(f.files, f.manifest)).toBe(true)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Actual verifier accepts complete attributed/hash-matched authored/native definition payload envelopes.",
+      "classification": "new-web-artifact-verifier-contract",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md:3–10",
+        "docs/milestones/m1-decisions.md:115–123"
+      ],
+      "sources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md",
+        "docs/milestones/m1-decisions.md:D9"
+      ],
+      "boundary": "The real hash/attribution/exclusion verifier is a new Web build/distribution mechanism, not original Index runtime behavior. It is synchronous/read-only and cannot cancel a suspended transaction. D9 defers final distribution/license judgment only, not manifest validation or development checks.",
+      "next": "Retain normal/refusal/stale-byte verifier tests; final licensing/distribution D9 after M1, no deployment or legal approval claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O10",
+      "outcome": "failure",
+      "selectorKeys": [
+        "distribution-verifier"
+      ],
+      "selectors": [
+        {
+          "key": "distribution-verifier",
+          "file": "packages/model/src/o09-distribution-outcomes.test.ts",
+          "name": "O09 distribution %s verifies definition payloads, refuses missing attribution and detects stale artifacts",
+          "pattern": "^O09 distribution (Web|imported) verifies definition payloads, refuses missing attribution and detects stale artifacts$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-modeler-outcomes.ts",
+          "assertion": "expect(verifyFiles(f.files, f.manifest)).toBe(true)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Missing notice/file, unclassified files, stale manifest, missing contributors and excluded classifications refuse; a fresh valid envelope still succeeds.",
+      "classification": "new-web-artifact-verifier-contract",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md:3–10",
+        "docs/milestones/m1-decisions.md:115–123"
+      ],
+      "sources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md",
+        "docs/milestones/m1-decisions.md:D9"
+      ],
+      "boundary": "The real hash/attribution/exclusion verifier is a new Web build/distribution mechanism, not original Index runtime behavior. It is synchronous/read-only and cannot cancel a suspended transaction. D9 defers final distribution/license judgment only, not manifest validation or development checks.",
+      "next": "Retain normal/refusal/stale-byte verifier tests; final licensing/distribution D9 after M1, no deployment or legal approval claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O10",
+      "outcome": "cancel",
+      "selectorKeys": [],
+      "selectors": [],
+      "frozenState": "not-applicable",
+      "frozenReason": "The synchronous read-only artifact verifier has no suspended approval/cancel operation and does not publish files. Dropping verification results is not a new staging/deployment action.",
+      "classification": "source-not-applicable",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md:3–10",
+        "docs/milestones/m1-decisions.md:115–123"
+      ],
+      "sources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md",
+        "docs/milestones/m1-decisions.md:D9"
+      ],
+      "boundary": "The real hash/attribution/exclusion verifier is a new Web build/distribution mechanism, not original Index runtime behavior. It is synchronous/read-only and cannot cancel a suspended transaction. D9 defers final distribution/license judgment only, not manifest validation or development checks.",
+      "next": "Retain normal/refusal/stale-byte verifier tests; final licensing/distribution D9 after M1, no deployment or legal approval claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O10",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "distribution-verifier"
+      ],
+      "selectors": [
+        {
+          "key": "distribution-verifier",
+          "file": "packages/model/src/o09-distribution-outcomes.test.ts",
+          "name": "O09 distribution %s verifies definition payloads, refuses missing attribution and detects stale artifacts",
+          "pattern": "^O09 distribution (Web|imported) verifies definition payloads, refuses missing attribution and detects stale artifacts$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-modeler-outcomes.ts",
+          "assertion": "expect(verifyFiles(f.files, f.manifest)).toBe(true)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Payload bytes changed after manifest capture cannot inherit its stale hash approval; source definitions remain unchanged.",
+      "classification": "new-web-artifact-verifier-contract",
+      "nativeEvidence": [],
+      "frozenSources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md:3–10",
+        "docs/milestones/m1-decisions.md:115–123"
+      ],
+      "sources": [
+        "tools/distribution.mjs:516–529",
+        "docs/tasks/O10.md",
+        "docs/milestones/m1-decisions.md:D9"
+      ],
+      "boundary": "The real hash/attribution/exclusion verifier is a new Web build/distribution mechanism, not original Index runtime behavior. It is synchronous/read-only and cannot cancel a suspended transaction. D9 defers final distribution/license judgment only, not manifest validation or development checks.",
+      "next": "Retain normal/refusal/stale-byte verifier tests; final licensing/distribution D9 after M1, no deployment or legal approval claim.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O01",
+      "outcome": "normal",
+      "selectorKeys": [
+        "list-normal",
+        "pdf-graphics-outcomes"
+      ],
+      "selectors": [
+        {
+          "key": "list-normal",
+          "file": "packages/storage/src/application-o09-list-outcomes.test.ts",
+          "name": "O09 list %s normal blocks return authoritative single and multiple rows",
+          "pattern": "^O09 list (Web|imported) normal blocks return authoritative single and multiple rows$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-list-outcomes.ts",
+          "assertion": "expect(page.records).toHaveLength(3)"
+        },
+        {
+          "key": "pdf-graphics-outcomes",
+          "file": "packages/storage/src/application-o09-output-outcomes.test.ts",
+          "name": "O09 PDF graphics %s publishes real output, refuses partial failure and rolls back a cancelled caller",
+          "pattern": "^O09 PDF graphics (Web|imported) publishes real output, refuses partial failure and rolls back a cancelled caller$",
+          "count": 2,
+          "definition": "tests/fixtures/report-graphics.ts",
+          "assertion": "expect(inspected.decoded.sort()).toEqual(reportBarcodeCases.map(([, value]) => value).sort())"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Both routes run authoritative lists and real independently decoded PDFs through the same binary/API.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-output-fields-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/inventory/driver-record-delete-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/adr/0003-platform-and-application-definitions.md:1–30"
+      ],
+      "sources": [
+        "docs/adr/0003-platform-and-application-definitions.md",
+        "docs/milestones/m1-criteria-audit.md",
+        "docs/tasks/O01.md"
+      ],
+      "boundary": "Bounded native report/owner/DELETE slices exist, with their actual data/continuation differences. They are not full same-exported synthetic two-app normal/failure/cancel/conflict journeys. X3 only holds the missing unmodified original application copy, not these available dedicated definitions.",
+      "next": "W08/W18 exact two dedicated synthetic app paths on original; preserve25–28 fix ownership and actual export/input identities.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O01",
+      "outcome": "failure",
+      "selectorKeys": [
+        "pdf-graphics-outcomes"
+      ],
+      "selectors": [
+        {
+          "key": "pdf-graphics-outcomes",
+          "file": "packages/storage/src/application-o09-output-outcomes.test.ts",
+          "name": "O09 PDF graphics %s publishes real output, refuses partial failure and rolls back a cancelled caller",
+          "pattern": "^O09 PDF graphics (Web|imported) publishes real output, refuses partial failure and rolls back a cancelled caller$",
+          "count": 2,
+          "definition": "tests/fixtures/report-graphics.ts",
+          "assertion": "expect(inspected.decoded.sort()).toEqual(reportBarcodeCases.map(([, value]) => value).sort())"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Both routes reject malformed-barcode report output and roll back caller rows. A missing image instead warns and omits its chunk while producing a normal committed PDF, as in XF290.java:580–632.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-output-fields-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/inventory/driver-record-delete-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/adr/0003-platform-and-application-definitions.md:1–30"
+      ],
+      "sources": [
+        "docs/adr/0003-platform-and-application-definitions.md",
+        "docs/milestones/m1-criteria-audit.md",
+        "docs/tasks/O01.md"
+      ],
+      "boundary": "Bounded native report/owner/DELETE slices exist, with their actual data/continuation differences. They are not full same-exported synthetic two-app normal/failure/cancel/conflict journeys. X3 only holds the missing unmodified original application copy, not these available dedicated definitions.",
+      "next": "W08/W18 exact two dedicated synthetic app paths on original; preserve25–28 fix ownership and actual export/input identities.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O01",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "list-cancel"
+      ],
+      "selectors": [
+        {
+          "key": "list-cancel",
+          "file": "packages/storage/src/application-o09-list-outcomes.test.ts",
+          "name": "O09 list %s cancel after a real read discards all provisional SQL state",
+          "pattern": "^O09 list (Web|imported) cancel after a real read discards all provisional SQL state$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-list-outcomes.ts",
+          "assertion": "expect(f.snapshot()).toEqual(before)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Real cancellation after authored/imported list reads restores the SQL baseline.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-output-fields-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/inventory/driver-record-delete-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/adr/0003-platform-and-application-definitions.md:1–30"
+      ],
+      "sources": [
+        "docs/adr/0003-platform-and-application-definitions.md",
+        "docs/milestones/m1-criteria-audit.md",
+        "docs/tasks/O01.md"
+      ],
+      "boundary": "Bounded native report/owner/DELETE slices exist, with their actual data/continuation differences. They are not full same-exported synthetic two-app normal/failure/cancel/conflict journeys. X3 only holds the missing unmodified original application copy, not these available dedicated definitions.",
+      "next": "W08/W18 exact two dedicated synthetic app paths on original; preserve25–28 fix ownership and actual export/input identities.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O01",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "list-conflict",
+        "editor-E11"
+      ],
+      "selectors": [
+        {
+          "key": "list-conflict",
+          "file": "packages/storage/src/application-o09-list-outcomes.test.ts",
+          "name": "O09 list %s conflicting cached offers cannot overwrite a later read-rule write",
+          "pattern": "^O09 list (Web|imported) conflicting cached offers cannot overwrite a later read-rule write$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-list-outcomes.ts",
+          "assertion": "expect(f.snapshot()).toEqual(before)"
+        },
+        {
+          "key": "editor-E11",
+          "file": "packages/storage/src/application-o09-editor-outcomes.test.ts",
+          "name": "O09 editor %s %s edits, failed validation, history cancellation and stale saves share canonical definitions",
+          "pattern": "^O09 editor (Web|imported) E11 edits, failed validation, history cancellation and stale saves share canonical definitions$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(store.application(id)).toEqual(winner)"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Both routes preserve later writes against stale offers and reject stale eight-function definition saves.",
+      "classification": "pending-native-exact-scenario",
+      "nativeEvidence": [
+        "docs/inventory/driver-output-fields-1113a-reference.md",
+        "docs/inventory/driver-owner-outcomes-1113b-reference.md",
+        "docs/inventory/driver-record-delete-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "Index.html:43–45",
+        "docs/adr/0003-platform-and-application-definitions.md:1–30"
+      ],
+      "sources": [
+        "docs/adr/0003-platform-and-application-definitions.md",
+        "docs/milestones/m1-criteria-audit.md",
+        "docs/tasks/O01.md"
+      ],
+      "boundary": "Bounded native report/owner/DELETE slices exist, with their actual data/continuation differences. They are not full same-exported synthetic two-app normal/failure/cancel/conflict journeys. X3 only holds the missing unmodified original application copy, not these available dedicated definitions.",
+      "next": "W08/W18 exact two dedicated synthetic app paths on original; preserve25–28 fix ownership and actual export/input identities.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O08",
+      "outcome": "normal",
+      "selectorKeys": [
+        "editor-launch-panels",
+        "keyboard-defined-controls"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        },
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Real labeled inputs/buttons/dialogs accept valid edits and keyboard actions on both routes.",
+      "classification": "pending-native-semantic-control-with-new-accessibility-contract",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "docs/milestones/m1-decisions.md:228",
+        "docs/tasks/O08.md:1–15"
+      ],
+      "sources": [
+        "docs/tasks/O08.md",
+        "Editor.java:2867–2910",
+        "XFUtility.java:2680–2717",
+        "docs/milestones/m1-decisions.md:X4"
+      ],
+      "boundary": "Labels/alerts/jsdom key ownership/settings draft and stale related-target safety are real Web tests. Actual native semantic settings/enabled-key counterpart remains pending as E22/R31; modern DOM/ARIA is not native appearance. X4 defers attended assistive-technology output only, not all controls or unit engineering.",
+      "next": "W14/W15/W18 original semantic control/settings bodies. Separately retain X4 attended AT and Mac after-M1 limits.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O08",
+      "outcome": "failure",
+      "selectorKeys": [
+        "editor-launch-panels",
+        "keyboard-defined-controls"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        },
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Real alert exposes invalid settings without replacing them; disabled/IME/repeat/modifier controls refuse activation.",
+      "classification": "pending-native-semantic-control-with-new-accessibility-contract",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "docs/milestones/m1-decisions.md:228",
+        "docs/tasks/O08.md:1–15"
+      ],
+      "sources": [
+        "docs/tasks/O08.md",
+        "Editor.java:2867–2910",
+        "XFUtility.java:2680–2717",
+        "docs/milestones/m1-decisions.md:X4"
+      ],
+      "boundary": "Labels/alerts/jsdom key ownership/settings draft and stale related-target safety are real Web tests. Actual native semantic settings/enabled-key counterpart remains pending as E22/R31; modern DOM/ARIA is not native appearance. X4 defers attended assistive-technology output only, not all controls or unit engineering.",
+      "next": "W14/W15/W18 original semantic control/settings bodies. Separately retain X4 attended AT and Mac after-M1 limits.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O08",
+      "outcome": "cancel",
+      "selectorKeys": [
+        "editor-launch-panels",
+        "keyboard-defined-controls"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        },
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Closing unsaved settings discards their draft; defined close key activates the enabled control.",
+      "classification": "pending-native-semantic-control-with-new-accessibility-contract",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "docs/milestones/m1-decisions.md:228",
+        "docs/tasks/O08.md:1–15"
+      ],
+      "sources": [
+        "docs/tasks/O08.md",
+        "Editor.java:2867–2910",
+        "XFUtility.java:2680–2717",
+        "docs/milestones/m1-decisions.md:X4"
+      ],
+      "boundary": "Labels/alerts/jsdom key ownership/settings draft and stale related-target safety are real Web tests. Actual native semantic settings/enabled-key counterpart remains pending as E22/R31; modern DOM/ARIA is not native appearance. X4 defers attended assistive-technology output only, not all controls or unit engineering.",
+      "next": "W14/W15/W18 original semantic control/settings bodies. Separately retain X4 attended AT and Mac after-M1 limits.",
+      "originalCompatibilityPassed": false
+    },
+    {
+      "item": "O08",
+      "outcome": "conflict",
+      "selectorKeys": [
+        "editor-launch-panels",
+        "keyboard-defined-controls"
+      ],
+      "selectors": [
+        {
+          "key": "editor-launch-panels",
+          "file": "apps/web/src/o09-editor-launch.test.tsx",
+          "name": "O09 E22 %s settings save, invalid input, abandoned draft and stale related target use real panels",
+          "pattern": "^O09 E22 (Web|imported) settings save, invalid input, abandoned draft and stale related target use real panels$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(opened.mock.calls).toEqual([[f.design]])"
+        },
+        {
+          "key": "keyboard-defined-controls",
+          "file": "apps/web/src/o09-runtime-controls.test.tsx",
+          "name": "O09 R31 %s dispatches defined function keys through enabled controls and respects busy and modal ownership",
+          "pattern": "^O09 R31 (Web|imported) dispatches defined function keys through enabled controls and respects busy and modal ownership$",
+          "count": 2,
+          "definition": "tests/fixtures/o09-editor-outcomes.ts",
+          "assertion": "expect(actions).toEqual(['edit', 'close', 'edit'])"
+        }
+      ],
+      "frozenState": "exercised",
+      "frozenReason": "Missing related targets stay disabled; busy/background controls cannot consume another dialog's keys.",
+      "classification": "pending-native-semantic-control-with-new-accessibility-contract",
+      "nativeEvidence": [
+        "docs/inventory/editor-outcomes-1113b-reference.md"
+      ],
+      "frozenSources": [
+        "docs/milestones/m1-decisions.md:228",
+        "docs/tasks/O08.md:1–15"
+      ],
+      "sources": [
+        "docs/tasks/O08.md",
+        "Editor.java:2867–2910",
+        "XFUtility.java:2680–2717",
+        "docs/milestones/m1-decisions.md:X4"
+      ],
+      "boundary": "Labels/alerts/jsdom key ownership/settings draft and stale related-target safety are real Web tests. Actual native semantic settings/enabled-key counterpart remains pending as E22/R31; modern DOM/ARIA is not native appearance. X4 defers attended assistive-technology output only, not all controls or unit engineering.",
+      "next": "W14/W15/W18 original semantic control/settings bodies. Separately retain X4 attended AT and Mac after-M1 limits.",
+      "originalCompatibilityPassed": false
+    }
+  ]
+}

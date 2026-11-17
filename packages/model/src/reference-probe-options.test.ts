@@ -30,6 +30,13 @@ test('reference default preserves the tabs caller and never resolves Java throug
   expect(referenceProbeOptions(['--owner-outcomes'], lab).profile).toBe('--owner-outcomes');
   expect(referenceProbeOptions(['--batch-dispatch'], lab).profile).toBe('--batch-dispatch');
   expect(referenceProbeOptions(['--record-delete'], lab).profile).toBe('--record-delete');
+  expect(referenceProbeOptions(['--editor-outcomes'], lab).profile).toBe('--editor-outcomes');
+  expect(referenceProbeOptions(['--external-outcomes'], lab).profile).toBe('--external-outcomes');
+  expect(referenceProbeOptions(['--timer-outcomes'], lab).profile).toBe('--timer-outcomes');
+  expect(referenceProbeOptions(['--batch-date-export'], lab).profile).toBe('--batch-date-export');
+  expect(referenceProbeOptions(['--operational-outcomes'], lab).profile).toBe(
+    '--operational-outcomes',
+  );
 });
 
 test('reference core accepts an explicit absolute JDK with spaces without mutating environment', () => {
@@ -84,6 +91,11 @@ test.each([
   ['--owner-outcomes', '--prompt-calls'],
   ['--batch-dispatch', '--owner-outcomes'],
   ['--record-delete', '--batch-dispatch'],
+  ['--editor-outcomes', '--record-delete'],
+  ['--external-outcomes', '--editor-outcomes'],
+  ['--timer-outcomes', '--external-outcomes'],
+  ['--operational-outcomes', '--timer-outcomes'],
+  ['--batch-date-export', '--operational-outcomes'],
   ['--java-home=relative'],
   ['--java-home='],
   ['--java-home=' + resolve('jdk8'), '--java-home=' + resolve('other')],

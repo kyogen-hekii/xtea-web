@@ -13,6 +13,7 @@ import {
   type HostPresentation,
 } from './host-access';
 import { startHostHttp } from '../../../tests/fixtures/host-http-fixture';
+import nativeExternal from '../../../docs/inventory/driver-external-outcomes-1113b-reference.json';
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
@@ -68,7 +69,9 @@ test('GET default deny/null/journal; exact project origin grant; XML query and H
   f.grant();
   expect(f.get('/xml?zn=1234567')).toContain('<ZIP_result>');
   expect(f.server.read()[0]!.url).toBe('/xml?zn=1234567');
-  expect(f.get('/status')).toBe('local response');
+  expect(f.get('/status')).toBe(
+    nativeExternal.binary.externalHttp.find((c) => c.case === 'GET/status')!.returned,
+  );
   expect(f.policy.history('project')).toContainEqual(
     expect.objectContaining({
       actor: 'runtime:alice',
@@ -261,6 +264,12 @@ test('form order, duplicates, spaces and header transport boundary; no ambient c
     body: 'a=one+two&a=%2B%26%3D',
     headers: { 'x-test': 'ok', 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
   });
+  const native = JSON.parse(
+    nativeExternal.binary.externalHttp.find((c) => c.case === 'POST/echo')!.returned!,
+  );
+  expect(value.body).toBe(native.body);
+  expect(value.parameters).toEqual(native.parameters);
+  expect(value.headers['x-test']).toBe(native.headers['x-test']);
   expect(value.headers.cookie).toBeUndefined();
   expect(value.headers.authorization).toBeUndefined();
   f.get('/');

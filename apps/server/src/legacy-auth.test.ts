@@ -13,6 +13,7 @@ import { ProjectUsers } from './project-users';
 import { createApp } from './app';
 import * as credentials from './owner-credentials';
 import { legacyCredentialWork } from './legacy-credentials';
+import nativeExternal from '../../../docs/inventory/driver-external-outcomes-1113b-reference.json';
 
 const rm = runtimeRootRemover();
 const origin = 'http://localhost';
@@ -99,6 +100,9 @@ test.each([false, true])(
       const upgraded = h.users.authentication(h.id, 'alice')!;
       expect(upgraded.legacySource).toBe(JSON.stringify([h.f.document.id, h.f.users.id]));
       expect(upgraded.user.menuGrant).toBe('MAIN');
+      const native = nativeExternal.binary.legacyIdentity.find((c) => c.case === 'finite-expiry')!;
+      expect(upgraded.user.menuGrant).toBe(native.attributes!.Menus);
+      expect(h.users.authentication(h.id, 'alice')!.legacySource).toContain(h.f.users.id); // D1 upgrade is Web-only, not a Native token comparison.
       expect(
         await credentials.verifyStrongCredential('password', upgraded.salt, upgraded.verifier),
       ).toBe(true);

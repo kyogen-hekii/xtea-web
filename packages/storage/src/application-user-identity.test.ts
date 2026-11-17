@@ -6,6 +6,7 @@ import { expect, test } from 'vitest';
 import { runtimePreloadFixture } from '../../../tests/fixtures/runtime-preload';
 import { ProjectStore, type RuntimeUser } from './index';
 import type { RuntimeSession } from './application-session';
+import nativeExternal from '../../../docs/inventory/driver-external-outcomes-1113b-reference.json';
 
 const script = (text: string) => ({
   id: 'identity',
@@ -67,6 +68,13 @@ test('trusted principal attributes reach login, retained and nested scripts with
       EmailAddress: '',
     });
     const active = store.activeApplication(id, 'client');
+    const native = nativeExternal.binary.userAttributes[0]!;
+    expect(active.session.attributes).toMatchObject({
+      LoginID: native.ID,
+      LoginName: native.Name,
+      LoginEmployee: native.EmployeeNo,
+      LoginEmail: native.EmailAddress,
+    });
     expect(active.session.attributes).toMatchObject({
       LoginID: 'alice',
       LoginName: 'Alice',
@@ -95,11 +103,12 @@ test('trusted principal attributes reach login, retained and nested scripts with
       ROOT_EMAIL: 'alice@example.invalid',
     });
     const separate = store.activeApplication(other, 'client');
+    const nativeBob = nativeExternal.binary.userAttributes[1]!;
     expect(separate.session.attributes).toMatchObject({
-      LoginID: 'bob',
-      LoginName: 'Bob',
-      LoginEmployee: '',
-      LoginEmail: '',
+      LoginID: nativeBob.ID,
+      LoginName: nativeBob.Name,
+      LoginEmployee: nativeBob.EmployeeNo,
+      LoginEmail: nativeBob.EmailAddress,
     });
     expect(separate.session.id).not.toBe(active.session.id);
 
@@ -127,6 +136,11 @@ test('trusted principal attributes reach login, retained and nested scripts with
       'client',
     );
     expect(updatedRun.status).toBe('completed');
+    expect(updatedRun.result).toMatchObject({
+      ROOT_ID: nativeExternal.binary.userAttributes[2]!.ID,
+      ROOT_EMAIL: nativeExternal.binary.userAttributes[2]!.EmailAddress,
+      CHILD_NAME: nativeExternal.binary.userAttributes[2]!.Name,
+    });
     expect(updatedRun.result).toMatchObject({
       ROOT_ID: 'alice',
       ROOT_EMAIL: 'new@example.invalid',

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ProjectStore } from './index';
 import { concurrencyRecoveryFixture } from '../../../tests/fixtures/concurrency-recovery';
+import nativeOperations from '../../../docs/inventory/driver-operational-outcomes-1113b-reference.json';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
 
 function setup(prefix: string) {
@@ -48,6 +49,9 @@ test('interrupted owner keeps commits, rolls back pending writes, rejects foreig
   expect(
     restarted.applicationList(id, f.child.id, {}, 'tab-one').records.map((r) => r.key.ID),
   ).toEqual(['committed']);
+  expect(
+    restarted.applicationList(id, f.child.id, {}, 'tab-one').records.map((r) => r.key.ID),
+  ).toEqual(nativeOperations.binary.crashRecovery[0]!.recoveredRows.map((r) => r.ID));
   expect(() =>
     restarted.replyExecution(
       id,
@@ -84,6 +88,11 @@ test('abrupt process death preserves committed data and SQLite rolls back the in
     expect(
       restarted.applicationList(id, f.child.id, {}, 'crashed-tab').records.map((r) => r.key.ID),
     ).toEqual(['committed']);
+    // Common committed-prefix durability only: Native child uses disk Derby/Session.commit;
+    // Web request/session/journal/replay retirement and OS kill are different mechanisms.
+    expect(
+      restarted.applicationList(id, f.child.id, {}, 'crashed-tab').records.map((r) => r.key.ID),
+    ).toEqual(nativeOperations.binary.crashRecovery[1]!.recoveredRows.map((r) => r.ID));
     restarted.writeApplicationRecord(
       id,
       f.form.id,

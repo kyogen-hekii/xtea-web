@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "id": "native-import",
+      "option": "REPEAT(00:00,23:59,60)",
+      "message": "native message",
+      "ticks": 1,
+      "script": "var x=instance.createTableOperator('Insert','IMPORT_ROWS');x.setValueOf('N',11);x.execute();instance.commit();instance.setStatusMessage('native fired');"
+    },
+    {
+      "id": "authored",
+      "option": "LIST(12:01,12:03)",
+      "message": "web message",
+      "ticks": 1,
+      "script": "var x=instance.createTableOperator('Insert','WEB_NOTES');x.setValueOf('KEY','A');x.setValueOf('TEXT','web row');x.execute();instance.commit();instance.setStatusMessage('web fired');"
+    },
+    {
+      "id": "later-failure",
+      "option": "REPEAT(00:00,23:59,60)",
+      "message": "Scheduled work",
+      "ticks": 2,
+      "script": "var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);var op=instance.createTableOperator('Insert','TIMER_ROWS');op.setValueOf('ID',n);op.setValueOf('COUNT',n);op.execute();if(n===1)instance.commit();else throw Error('later tick exception');"
+    },
+    {
+      "id": "first-cancel",
+      "option": "REPEAT(00:00,23:59,60)",
+      "message": "Scheduled work",
+      "ticks": 1,
+      "script": "var op=instance.createTableOperator('Insert','TIMER_ROWS');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();var p=instance.parmMap, original=p.put;p.put=function(key,value){if(key==='AFTER')instance.commit();return original.call(this,key,value);};instance.cancelWithMessage('bad');instance.parmMap.put('AFTER',1);"
+    },
+    {
+      "id": "basic-cancel-control",
+      "option": "REPEAT(00:00,23:59,60)",
+      "message": "Scheduled work",
+      "ticks": 1,
+      "script": "var op=instance.createTableOperator('Insert','TIMER_ROWS');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();instance.cancelWithMessage('bad');instance.parmMap.put('AFTER',1);"
+    },
+    {
+      "id": "serial-due",
+      "option": "REPEAT(00:00,23:59,60)",
+      "message": "Scheduled work",
+      "ticks": 2,
+      "script": "var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);instance.returnMap.put('N',n);"
+    },
+    {
+      "id": "console-exit",
+      "option": "CONSOLE",
+      "message": "Console",
+      "ticks": 0,
+      "script": "instance.returnMap.put('UNEXPECTED','ran');"
+    },
+    {
+      "id": "now",
+      "option": "NOW",
+      "message": "Now",
+      "ticks": 1,
+      "script": "instance.returnMap.put('RAN','yes');instance.commit();instance.setStatusMessage('now fired');"
+    }
+  ]
+}

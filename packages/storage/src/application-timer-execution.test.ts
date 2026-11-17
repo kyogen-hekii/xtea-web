@@ -11,6 +11,8 @@ import {
   type ScriptParameters,
 } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { nativeTimerCase } from '../../../tests/fixtures/o09-timer-outcomes';
+import timerReference from '../../../docs/inventory/driver-timer-outcomes-1113b-reference.json';
 import { exhaustQuickJSHeap } from '../../../tests/fixtures/quickjs-exhaustion';
 import { importedFunctionDefinitionFixture } from '../../../tests/fixtures/function-definition-editor';
 import { ProjectStore } from './index';
@@ -578,7 +580,12 @@ test('R02 C4.11: concurrent and replayed due replies execute one serial tick', a
       target: schedule.target,
     }),
   ).toThrow('終了');
-  expect((await f.reply(stopped, 1)).result?.N).toBe(1);
+  const done = await f.reply(stopped, 1);
+  expect(done.result?.N).toBe(1);
+  // Only one executed guest body: Native's two distinct ticks are NOT duplicate Web RPCs.
+  expect(done.result).toMatchObject(
+    nativeTimerCase('serial-due', timerReference).ticks[0]!.state.returnMap,
+  );
 });
 
 test('R02 C4.9/C4.13: a live heartbeat permits a long target to run; no heartbeat later expires it', async () => {
@@ -1133,6 +1140,11 @@ test('R02 C4.2: first-tick cancel aborts before AFTER and rolls back its pending
   expect(failed.error).toContain('bad');
   expect(failed.logs.join('\n')).toContain('bad');
   expect(failed.commits).toBe(0); // The AFTER Map.put hook would commit if reached.
+  const native = nativeTimerCase('first-cancel', timerReference);
+  expect(native.ticks[0]!.state.errorMessage).toBe('bad');
+  expect(failed.error).toContain(native.ticks[0]!.state.errorMessage);
+  expect(f.rows()).toEqual(native.durable.rows);
+  // Native reaches AFTER and rearms: difference32, not a complete cancel/continuation match.
   expect(f.rows()).toEqual([]);
   expect(failed.console!.schedule).toMatchObject({ armed: false, target: undefined });
   expect(failed.pending).toBeUndefined();
@@ -1183,6 +1195,10 @@ test('R02 C4.3: a later thrown tick stops repeat, records the error and retains 
   const failed = await f.tick(one);
   expect(failed.status).toBe('failed');
   expect(failed.error).toContain('later tick exception');
+  const native = nativeTimerCase('later-failure', timerReference);
+  expect(f.rows()).toEqual(native.durable.rows.map(({ ID }) => ({ ID })));
+  expect(native.ticks.map((t) => t.rearmRequested)).toEqual([true, false]);
+  expect(failed.console!.schedule!.armed).toBe(native.ticks[1]!.rearmRequested);
   expect(failed.console!.lines.join('\n')).toContain('later tick exception');
   expect(failed.logs.join('\n')).toContain('later tick exception');
   expect(failed.console!.schedule).toMatchObject({ armed: false, target: undefined });

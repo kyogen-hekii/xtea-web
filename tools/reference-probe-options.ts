@@ -25,6 +25,11 @@ export function referenceProbeOptions(options: string[], lab: string) {
     | '--owner-outcomes'
     | '--batch-dispatch'
     | '--record-delete'
+    | '--editor-outcomes'
+    | '--external-outcomes'
+    | '--timer-outcomes'
+    | '--operational-outcomes'
+    | '--batch-date-export'
     | undefined;
   let explicitJava = false;
   for (const option of options) {
@@ -49,7 +54,12 @@ export function referenceProbeOptions(options: string[], lab: string) {
       option === '--prompt-calls' ||
       option === '--owner-outcomes' ||
       option === '--batch-dispatch' ||
-      option === '--record-delete'
+      option === '--record-delete' ||
+      option === '--editor-outcomes' ||
+      option === '--external-outcomes' ||
+      option === '--timer-outcomes' ||
+      option === '--operational-outcomes' ||
+      option === '--batch-date-export'
     ) {
       if (profile) throw new Error('Specify exactly one reference profile.');
       profile = option;

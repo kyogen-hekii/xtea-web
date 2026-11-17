@@ -19,6 +19,7 @@ import {
 import { workspaceFilesFixture, workspaceBytes } from '../../../tests/fixtures/workspace-files';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
+import nativeExternal from '../../../docs/inventory/driver-external-outcomes-1113b-reference.json';
 
 const root = () => mkdtempSync(join(tmpdir(), 'xtea-workspace-'));
 function setup(imported = false) {
@@ -180,6 +181,12 @@ for (const imported of [false, true])
     expect(state.pending?.dialog.kind, state.error).toBe('workspaceFile');
     const first = state.pending!,
       input = { stepId: first.stepId, cancel: false, values: { path: 'in/payload' } };
+    const native = nativeExternal.binary.fileChoices[1]!;
+    if (first.dialog.kind !== 'workspaceFile') throw Error('Chooser missing');
+    expect(first.dialog.initial.split('/').at(-1)).toBe(native.offer.filenameText); // UI filename, not JFileChooser's validated selection.
+    expect(first.dialog.extensions).toEqual(
+      native.offer.filters.filter((name) => ['txt', 'bin'].includes(name)),
+    );
     expect(() => f.store.replyExecution(f.id, state.id, input, 'foreign')).toThrow();
     state = await f.store.replyExecution(f.id, state.id, input, 'owner');
     expect(state.pending?.stepId).not.toBe(first.stepId);
@@ -210,6 +217,10 @@ for (const imported of [false, true])
       ROOT: 'xtea://project',
       EXISTS: true,
     });
+    expect(String(state.result?.FIRST).split('/').at(-1)).toBe(
+      native.returned.replaceAll('\\', '/').split('/').at(-1),
+    );
+    expect(state.result?.NESTED).toBe(nativeExternal.binary.fileChoices[2]!.returned);
     const db = openDatabase(f.path);
     try {
       expect(

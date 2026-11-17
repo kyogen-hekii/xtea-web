@@ -1,0 +1,33 @@
+# W19: original XF000 timer/console outcome bodies (1113B)
+
+Capture: `driver-timer-outcomes-1113b-reference.json`; producer revision `91b4aed0`; profile `--timer-outcomes`. Actual distribution Driver1.3.36 and pinned source1.3.34 run on coordinator-installed **Temurin8u512-b09**, not original Oracle Java. Exact command/runtime/JAR/source/input hashes and immutable compiler/input snapshots are in the envelope. Reader: `packages/storage/src/application-o09-timer-outcomes.test.ts`, fixture `tests/fixtures/o09-timer-outcomes.ts`.
+
+## Actual original execution and named seams
+
+- Original `XF000.execute` → console setup → attached original anonymous Start/Stop/Exit listener bodies (**classes5/6/4**, respectively; class3 is the RunNow checkbox listener), original `runNow`, `TimerTaskScript.run`, `runScript`, Nashorn, TableOperator/JDBC/commit/rollback, exception handlers and `closeFunction`. No copied business, scheduling, stop or error reducer.
+- Unsafe supplies constructor-initialized components/state and root pane; visibility is a synchronous research actor around the real modal entry; cursor is presentation-only. No actual desktop, focus, IME, modal dismissal or window admission claim. The notification-only JDK acknowledgment agent records every original cancellation/error stack; it is not real GUI dismissal.
+- **Due transport seam:** original Start really validates/parses the option and creates a real future Timer/Task; its computed deadline is recorded. The research actor cancels that owned future transport, then drives a fresh **original** task body on one owned immediate `java.util.Timer` worker. Original per-tick rearm is observed before transport cleanup; original Stop/Exit then operate on the same owner. This is not evidence of waiting until the native wall-clock target. Native current local clock and Web deterministic2028 server clock are not compared for exact target equality.
+- Two distinct task bodies retain the same owner/variant map. `peakActive=1` is a **research single-worker transport control by construction**, not evidence of real overlapping native scheduler callbacks. Native has no HTTP due-generation/replay token API; do not equate two distinct native ticks with duplicate Web replies. Existing Web conflict selector reads only the first actually executed body result N1; native second distinct body N2 is independently retained.
+- Complete terminal business rows are observed after original Exit/rollback. A second JDBC connection must not read an actor's uncommitted row mid-tick (would self-block); tick snapshots use the actual owning connection only. Independent durable read follows cleanup.
+- Exact selected scripts are captured and executed unchanged on both real saved/applied authored/imported Web routes. Existing selector scripts differ only whitespace/table-role substitution. Native `KEY` is a Derby-reserved identifier: its declared native `PhysicalID=ROW_KEY` is applied by original TableOperator, then mapped back to logical KEY in the reader; not a business-rule rewrite. Native metadata XML itself is consumed to create both Web definition routes.
+
+## Finite W19 N/F/C/K dispositions
+
+| Slot / frozen selector | Evidence and boundary |
+| --- | --- |
+| N `timer-import` | Actual imported N11 and unrelated authored KEY=A/TEXT=web row scripts, live status lines, original rearm, actual Stop/Exit and complete durable rows. Both existing selector and new two-route counterpart read captured values. NOW executes once and disables Start; CONSOLE Exit before Start returns01, separate ordinary controls. Wall-clock firing/desktop remains outside this bounded comparison. |
+| F `timer-failure` | Two actual original task bodies: first commits ID1; second inserts then throws, original handler rolls back tail/returns99/closes, no rearm. Real Web preserves the exact prefix and disarms with visible error. Native terminal map versus Web failed root is prior finding25, not full-map parity. |
+| C `timer-cancel` | Actual cancel entered (`errorMessage=bad`, notification stack), then native AFTER1 is reached and original repeat is rearmed; final original Stop/Exit returns99 and rolls back pending row. Real Web aborts before AFTER, disarms and has no committed row. Full durable rows match; continuation/rearm **differs32**. Hook-free cancel control independently proves this is not only the test's Map.put observer hook. |
+| K `timer-conflict` | Existing real overlapping/replayed Web due replies execute one body and retire after Stop. Original public scheduler/task has no Web generation/reply/request-id protocol: **stronger Web non-comparison**, source `XF000.startTimer/TimerTaskScript/stopTimer`. First body N1 agrees, two distinct original bodies give N2; not a native duplicate-request pass. |
+
+## New difference
+
+**O09-1113B-32:** original timer `cancelWithMessage('bad')` flags an error but continues to AFTER and requests repeat rearm; Web throws/unwinds and disarms. Four desired-native inverted statuses (selected hook case and independent hook-free control × both routes), with independent ordinary visible-failure/data controls. Original root99 versus failed Web map is prior25, not a new finding. This is continuation/scheduling semantics, **not** ADR0009 lost/invented business value or JVM resource failure; no proposed D18/D19 waiver. Coordinator owns disposition/fix.
+
+## Qualification triage and remaining work
+
+Unregistered scratch runs are not compatibility evidence: reserved KEY DDL fixed using declared physical alias; an independent mid-tick JDBC read self-blocked on pending native writes and was removed; initial anonymous listener ordinal omitted the original RunNow listener and invoked Exit instead of Start. Source inspection corrected bindings and a fail-closed Start-task/actor guard qualifies final execution. The initial incomplete snapshots are not repaired/promoted. NOW Web API takes ordinary console reply values `{}`, not scheduled-arm fields; scheduled modes retain their typed arm inputs.
+
+Final verification: **326 passing statuses/15 complete suites**, zero failed/skipped, including **four inverted statuses** (differences). `.scratch/o09-native/w19-units-final.json`, `w19-summary.json`:14 scopes12match/2diff;20 raw pointers12match/4diff/4unread; zero fresh provenance errors. Catalog40captures/4,337pointers, global compatibility false. Final tsc and full vp check pass (six upstream warnings); no product change/gate/review claim.
+
+Real original wall-clock waiting/firing and GUI/window/focus procedures remain unverified, not certified by immediate transport. Broader after-M1 service scheduling is not promoted. No product code, deployment, gate, independent review, capabilities/progress promotion or disposition change.

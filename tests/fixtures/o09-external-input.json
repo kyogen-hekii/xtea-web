@@ -1,0 +1,8 @@
+{
+  "nodeExecutable": "C:\\Users\\minnie\\AppData\\Local\\mise\\installs\\node\\24.19.0\\node.exe",
+  "nodeVersion": "v24.19.0",
+  "nodeSha256": "3602f2bb1a10f2cbab4c36886218a33c1ab3db87290e73b033c46c77147d0237",
+  "program": "C:\\users\\minnie\\documents\\obsidian\\jobsidilife\\09_captures\\hirokaji\\worktrees\\xtea-web\\o09-1111a\\tests\\fixtures\\host-program.mjs",
+  "httpFixture": "C:\\users\\minnie\\documents\\obsidian\\jobsidilife\\09_captures\\hirokaji\\worktrees\\xtea-web\\o09-1111a\\tests\\fixtures\\host-http.mjs",
+  "scope": "Owned harmless Node process and offline loopback fixture only; exact installed runtime bytes hashed, not an installation or PATH change"
+}

@@ -27,6 +27,7 @@ import {
 } from './host-access';
 import { mailMessage } from './host-mail';
 import { putWorkspaceFile, workspaceURI } from './workspace-files';
+import nativeExternal from '../../../docs/inventory/driver-external-outcomes-1113b-reference.json';
 const realpathSync = fsRealpath.native;
 const roots: string[] = [],
   children: ChildProcess[] = [];
@@ -113,7 +114,8 @@ test('program tokens are not shell syntax, stdout line normalization and nonzero
       'owner',
     );
     expect(f.call('executeProgram', `${executable}\t${program} exit ; echo hello`)).toBe(
-      'first\nexit|;|echo|hello',
+      nativeExternal.binary.externalPrograms.find((c) => c.arguments === 'exit ; echo hello')!
+        .returned,
     );
     expect(f.policy.history('project')[0]).toMatchObject({
       allowed: 1,

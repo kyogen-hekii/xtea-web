@@ -12,6 +12,8 @@ import {
 } from '@xtea/model';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { nativeTimerCase, nativeTimerData } from '../../../tests/fixtures/o09-timer-outcomes';
+import timerReference from '../../../docs/inventory/driver-timer-outcomes-1113b-reference.json';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -1099,6 +1101,10 @@ test('R02 C6.1: native imported and unrelated Web-authored timers run through th
       .all();
     expect(nativeRows).toEqual([{ N: 11 }]);
     expect(webRows).toEqual([{ KEY: 'A', TEXT: 'web row' }]);
+    expect(nativeRows).toEqual(
+      nativeTimerData(nativeTimerCase('native-import', timerReference)).nativeRows,
+    );
+    expect(webRows).toEqual(nativeTimerData(nativeTimerCase('authored', timerReference)).webRows);
   } finally {
     db.close();
   }

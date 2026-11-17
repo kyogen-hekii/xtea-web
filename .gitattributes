@@ -5,3 +5,5 @@ docs/distribution/licenses/** -text
 tests/fixtures/o09-native-outputs/** binary
 # Captured XML inputs are immutable byte evidence, not current producer definitions.
 tests/fixtures/reference-probe/*.xml -text
+# Frozen audit source/input snapshots must survive squash/GC and retain exact hashes.
+tests/fixtures/o09-audit-snapshots/** binary

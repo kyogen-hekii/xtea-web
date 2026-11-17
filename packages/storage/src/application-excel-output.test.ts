@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { excelOutputFixture } from '../../../tests/fixtures/excel-output';
 import { readXlsx, readXlsxEntries, readXlsxStrings } from '../../../tests/fixtures/read-xlsx';
 import { nativeExcelOutputFixture } from '../../../tests/fixtures/native-excel-output';
+import batchDateReference from '../../../docs/inventory/driver-batch-date-export-1118-reference.json';
 import {
   excelOutputSchema,
   newField,
@@ -561,9 +562,26 @@ test.each([false, true])(
       sheet = inspectO09Xlsx(output.bytes);
     // These are two different native writer paths in the SAME retained workbook.
     // Column external NULL is string-empty; field internal NULL stays at the
-    // existing Web blank, not the original's clock-date bug (D18 unresolved).
+    // correct Web blank, not the original's clock-date bug (Finding33; ADR0009 proposed).
     expect(sheet.cells.C1).toMatchObject({ type: 'blank', value: '', format: '@' });
+    const nativeCase = batchDateReference.binary.batchDateExports[0]!;
+    const nativeAsset = batchDateReference.o09Provenance.artifacts.find(
+      (a) => a.sha256 === nativeCase.artifact.sha256,
+    )!;
+    const nativeCells = inspectO09Xlsx(readFileSync(nativeAsset.file)).cells;
+    expect(nativeCase.getters.internal).toBeNull();
+    expect(nativeCase.beforeBatch[0]!.BATCH_DAY).toBeNull();
+    expect(nativeCells.C1!.value).not.toBe(sheet.cells.C1!.value);
     expect(sheet.cells.E4).toMatchObject({ type: 'string', value: '', format: '@' });
+    expect({
+      type: sheet.cells.E4!.type,
+      value: sheet.cells.E4!.value,
+      format: sheet.cells.E4!.format,
+    }).toEqual({
+      type: nativeCells.D4!.type,
+      value: nativeCells.D4!.value,
+      format: nativeCells.D4!.format,
+    });
     expect(sheet.cells.E5?.value).toBe('2026-10-01');
     expect(m.output(draft).bytes).toEqual(output.bytes);
     expect(m.state()).toEqual(before);
