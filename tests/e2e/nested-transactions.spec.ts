@@ -214,13 +214,12 @@ test('XF310 nested DELETE child checkpoint survives late error, browser reload, 
   expect(deleted.tables[0]).toEqual([]);
   expect(deleted.tables[2]).toEqual(checkpoint.tables[2]);
   expect(deleted.history.length).toBe(checkpoint.history.length + 1);
-  expect((await attributes()).pending).toBeUndefined();
+  expect((await attributes()).pending).toBe('discard');
   await reloadSettled(page);
   await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent).toHaveCount(0);
   expect(observe()).toEqual(deleted);
-  expect(await attributes()).toMatchObject({ parent: 'kept', child: 'kept' });
-  expect((await attributes()).pending).toBeUndefined();
+  expect(await attributes()).toMatchObject({ parent: 'kept', child: 'kept', pending: 'discard' });
   expect(errors).toEqual([]);
 });
 

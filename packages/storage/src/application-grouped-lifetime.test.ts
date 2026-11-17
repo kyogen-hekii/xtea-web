@@ -72,7 +72,7 @@ for (const commit of [false, true])
       String(db.prepare('SELECT NRCURRENT FROM ' + table(f.numbers.id)).get()!.NRCURRENT),
     ).toBe('102');
     const attributes = store.activeApplication(id, 'owner').session.attributes;
-    expect(attributes.Durable).toBe(commit ? 'yes' : undefined);
-    expect(attributes.Transient).toBeUndefined();
+    expect(attributes.Durable).toBe('yes');
+    expect(attributes.Transient).toBe(commit ? 'no' : undefined);
     db.close();
   });

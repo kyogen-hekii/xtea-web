@@ -375,7 +375,7 @@ test.each(routedCallCases)(
     expect(state.result?.RETURN_TO).toBe(route === 'MENU' ? 'MENU' : undefined);
     expect(state.result?.CHILD_ONLY).toBeUndefined();
     expect(store.activeApplication(id, 'owner').session.attributes.CallReads).toBe(
-      reread && route !== 'self' ? '2' : '1', // Self EXIT rolls session back to the child commit.
+      reread ? '2' : '1', // Session read counters survive self EXIT's SQL rollback.
     );
   },
 );

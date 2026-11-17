@@ -236,7 +236,7 @@ export const evaluatorEnvironment = `
       const event={insert:'C',update:'U',delete:'D'}[kind];
       const token=this.request('begin',!!checkOnly,kind);
       try {
-        for (const field of Object.values(this.cells)) field.setError(false);
+        for (const field of Object.values(this.cells)) field.clearErrorState();
         this.references('B'+event);
         if (kind==='update') for (const field of this.table.fields) {
           const cell=this.cells[this.table.id+'_'+field.id];

@@ -38,7 +38,9 @@ Each has separate ordinary setup/current-result controls and desired-native `tes
 | O09-1113A-23 | ZEROFILL size4 `setValue('12')` leaves component empty; `getValue()` returns `0000`, including later accepted/Close boundaries | Preserves `0012` |
 | O09-1113A-24 | Empty LISTBOX `getValue()` throws an ordinary array-index exception at each observed boundary | Returns `null`; other field getters and request/clear controls complete |
 
-These are not Native matches. D16 does not silently waive returned values/NULL/outcome differences, and D12 Integer/Double provenance does not authorize different fractional/string argument results. No product fix or decision is self-authorized. The decimal setter's inline modal is **not a fourth measured post-dialog difference**.
+The Web-result column above records the research checkpoint, not a rewritten capture. FIX-1113b subsequently repairs22 and24 against these original outcomes on both authoring routes: public Option indexes use native int coercion and empty/unselected LISTBOX getters raise a visible error. A selected candidate with a real null value remains null; empty UI presentation/cancellation is not itself an error.23 now has ordinary Web0012 assertions plus independent native0000 checks as a deliberate D18(a) difference under [ADR 0009](../adr/0009-original-defects-and-resource-limits.md), not a native match. No native capture/probe/input changed.
+
+At the research checkpoint these were not Native matches. D16 does not silently waive returned values/NULL/outcome differences, and D12 Integer/Double provenance does not authorize different fractional/string argument results. No product fix or decision is self-authorized. The decimal setter's inline modal is **not a fourth measured post-dialog difference**.
 
 ## Existing interactive readers extended
 

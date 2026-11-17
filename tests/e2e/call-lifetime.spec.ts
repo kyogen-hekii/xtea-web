@@ -260,7 +260,7 @@ test('R29 ordinary XF000 caller cancellation after recovered report close preser
   const active = await (await page.request.get(t.base + '/execute')).json();
   expect(active.session.attributes.callerBefore).toBe('pending');
   expect(active.session.attributes.reportTail).toBe('pending');
-  expect(active.session.attributes.callerTail).toBeUndefined();
+  expect(active.session.attributes.callerTail).toBe('discard');
   await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
 });
 
@@ -1211,7 +1211,7 @@ for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header
     expect(raw()).toEqual(checkpoint);
     await expect(editor).toHaveCount(0);
     const session = await (await page.request.get(base + '/execute')).json();
-    expect(session.session.attributes.LifetimeTail).toBeUndefined();
+    expect(session.session.attributes.LifetimeTail).toBe('pending');
     expect(errors).toEqual([]);
   });
 

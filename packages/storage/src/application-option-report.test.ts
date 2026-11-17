@@ -143,7 +143,7 @@ for (const alternate of [false, true])
           expect(s.outputs ?? []).toEqual([]);
           expect(f.raw()).toEqual(baseline);
           for (const key of ['optionReport', 'optionChild', 'optionTail'])
-            expect(f.attributes()[key]).toBeUndefined();
+            expect(f.attributes()[key]).toBe('pending');
           return;
         }
         // Native report close is the shared checkpoint, not dialog selection.
@@ -162,7 +162,7 @@ for (const alternate of [false, true])
         expect(checkpoint.history.length - baseline.history.length).toBe(codes.length);
         expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length);
         expect(f.attributes().optionTail).toBe('pending');
-        expect(f.attributes().optionReport).toBe(mode === 'rollback' ? undefined : 'pending');
+        expect(f.attributes().optionReport).toBe('pending');
         expect(s.commits).toBe(1);
         if (!direct) {
           expect(option(s).title).toBe('Caller after report');
@@ -223,7 +223,17 @@ for (const alternate of [false, true])
         if (outcome === 'cancel') expect(f.raw()).toEqual(baseline);
         else callerCommit(f, baseline);
         for (const key of ['optionParent', 'optionReport', 'optionChild', 'optionTail'])
-          expect(f.attributes()[key]).toBeUndefined();
+          expect(f.attributes()[key]).toBe(
+            key === 'optionChild'
+              ? optionReportStages.indexOf(stop) >= 2
+                ? 'pending'
+                : undefined
+              : key === 'optionTail'
+                ? stop === 'third'
+                  ? 'pending'
+                  : undefined
+                : 'pending',
+          );
       });
 
 for (const alternate of [false, true])
@@ -274,6 +284,6 @@ for (const alternate of [false, true])
       if (outcome === 'cancel') expect(f.raw()).toEqual(checkpoint);
       else callerCommit(f, checkpoint);
       expect(s.commits).toBe(outcome === 'cancel' ? 1 : 2);
-      expect(f.attributes().optionTail).toBeUndefined();
+      expect(f.attributes().optionTail).toBe('pending');
       expect(s.outputs ?? []).toEqual([]);
     });

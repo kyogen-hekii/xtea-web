@@ -160,10 +160,12 @@ for (const item of reference.binary.systemVariantBoundaries.filter(
     },
   );
 const short = reference.binary.systemVariantBoundaries.find((c) => c.case === 'insert-short')!;
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-09 short variant insertion has native no-insert data effect imported=%s',
   async (imported) => {
     const observed = await boundary(imported, short);
+    expect(observed.state.status).toBe('failed');
+    expect(observed.state.error).toContain('10文字');
     expect(variantRows(observed.after)).toEqual(variantRows(short.after));
   },
 );
@@ -177,7 +179,7 @@ for (const api of ['string', 'integer', 'float'] as const) {
       await boundary(imported, missing, api);
     },
   );
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113A-10 missing physical variant table returns native ${api} fallback imported=%s`,
     async (imported) => {
       const observed = await boundary(imported, missing, api);

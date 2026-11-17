@@ -87,7 +87,7 @@ for (const kind of transactionReportKinds) {
     f: ReturnType<typeof setup>,
     state: ExecutionState,
     before: unknown,
-    sessionBefore: unknown,
+    sessionBefore: Record<string, unknown>,
     invocation: 'instance' | 'session',
     outcome: string,
   ) {
@@ -110,7 +110,10 @@ for (const kind of transactionReportKinds) {
     expect(state.commits).toBe(0);
     expect(state.outputs ?? []).toEqual([]);
     expect(f.raw()).toEqual(before);
-    expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(sessionBefore);
+    expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+      ...sessionBefore,
+      reportMap: 'pending',
+    });
   }
 
   if (kind !== 'XF290')
@@ -184,9 +187,10 @@ for (const kind of transactionReportKinds) {
             expect(state.commits).toBe(0);
             expect(state.outputs ?? []).toEqual([]);
             expect(f.raw()).toEqual(before);
-            expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(
-              sessionBefore,
-            );
+            expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+              ...sessionBefore,
+              reportMap: 'pending',
+            });
             return;
           }
           expect(state.pending?.dialog.title, state.error).toBe('Parent after report Maps');
@@ -242,9 +246,10 @@ for (const kind of transactionReportKinds) {
           expect(state.commits).toBe(outcome === 'string99' ? 0 : 1);
           if (outcome === 'string99') {
             expect(kept).toEqual(before);
-            expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(
-              sessionBefore,
-            );
+            expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+              ...sessionBefore,
+              reportMap: 'pending',
+            });
           } else {
             expect(kept.tables[1]).toMatchObject([{ CODE: 'REPORT' }]);
             expect(kept.history.length).toBe(before.history.length + 1);
@@ -420,7 +425,10 @@ for (const kind of transactionReportKinds) {
         expect(state.commits).toBe(0);
         expect(state.outputs ?? []).toEqual([]);
         expect(f.raw()).toEqual(before);
-        expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(sessionBefore);
+        expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+          ...sessionBefore,
+          reportMap: 'pending',
+        });
         expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
       });
 
@@ -484,7 +492,10 @@ for (const kind of transactionReportKinds) {
       expect(done.outputs).toHaveLength(1);
       expect(done.outputs![0]!.id).toBe(done.result!.OUTPUT_ID);
       expect(f.raw()).toEqual(before);
-      expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(sessionBefore);
+      expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+        ...sessionBefore,
+        reportMap: 'discard',
+      });
     });
 
   for (const invocation of ['instance', 'session'] as const)
@@ -513,6 +524,8 @@ for (const kind of transactionReportKinds) {
       expect(state.commits).toBe(1);
       expect(f.raw().tables[1]).toMatchObject([{ CODE: 'AFTER' }]);
       expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+        parentPending: 'discard',
+        childPending: 'discard',
         afterFailure: 'kept',
       });
     });
@@ -576,18 +589,13 @@ for (const kind of transactionReportKinds) {
           expect(after.versions.slice(0, kept.versions.length)).toEqual(kept.versions);
           expect(after.history.length).toBe(kept.history.length + 1);
           expect(after.versions.length).toBe(kept.versions.length + 1);
-          expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(
-            checkpoint === 'leaf'
-              ? {
-                  checkpoint: 'leaf',
-                  parentPending: 'discard',
-                  childPending: 'discard',
-                  afterFailure: 'kept',
-                }
-              : checkpoint === 'parent'
-                ? { checkpoint: 'parent', afterFailure: 'kept' }
-                : { afterFailure: 'kept' },
-          );
+          expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+            ...(checkpoint === 'none' ? {} : { checkpoint }),
+            parentPending: 'discard',
+            childPending: 'discard',
+            leafPending: 'discard',
+            afterFailure: 'kept',
+          });
           expect(state.outputs).toHaveLength(checkpoint === 'leaf' ? 2 : 1);
           for (const output of state.outputs!)
             expect(
@@ -642,6 +650,9 @@ for (const kind of transactionReportKinds) {
           expect(after.versions.length).toBe(kept.versions.length + 1);
           expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
             ...sessionKept,
+            parentPending: 'discard',
+            childPending: 'discard',
+            leafPending: 'discard',
             afterFailure: 'kept',
           });
           return;
@@ -660,7 +671,17 @@ for (const kind of transactionReportKinds) {
         expect(state.commits).toBe(1);
         expect(state.outputs ?? []).toEqual([]);
         expect(f.raw()).toEqual(kept);
-        expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(sessionKept);
+        expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(
+          outcome === 'priorTerminal'
+            ? sessionKept
+            : {
+                ...sessionKept,
+                parentPending: 'discard',
+                childPending: 'discard',
+                leafPending: 'discard',
+                afterFailure: 'kept',
+              },
+        );
       });
 
   for (const invocation of ['instance', 'session'] as const)

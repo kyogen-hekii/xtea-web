@@ -176,7 +176,7 @@ for (const type of ['XF110', 'XF310'] as const)
             await store.cancelExecution(id, s.id, 'owner');
             expect(snapshot()).toEqual(baseline);
             expect(store.activeApplication(id, 'owner').session.attributes.OptionOwnerEffect).toBe(
-              checkpoint ? 'pending' : undefined,
+              'pending',
             );
             expect(() => reply(pending, { choice: 1 })).toThrow();
             return;
@@ -217,7 +217,7 @@ for (const type of ['XF110', 'XF310'] as const)
         } else {
           expect(snapshot()).toEqual(baseline);
           expect(store.activeApplication(id, 'owner').session.attributes.OptionOwnerEffect).toBe(
-            checkpoint ? 'pending' : undefined,
+            checkpoint || type === 'XF110' ? 'pending' : undefined,
           );
           if (outcome === 'check')
             expect(s.pending?.dialog.kind, JSON.stringify(s)).toBe(

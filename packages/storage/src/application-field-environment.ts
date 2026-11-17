@@ -662,11 +662,14 @@ export const fieldEnvironment = `
       if (!value || (this.kind!=='evaluator' && current.includes(value))) return current;
       return current ? current+' '+value : value;
     }
+    clearErrorState() { this.invalid=false; this.message=''; this.warning=''; }
     setError(value) {
       if (['column','static-header'].includes(this.kind)) return;
       if (typeof value==='boolean') {
         this.invalid=value;
-        if (!value) { this.message=''; this.warning=''; }
+        // W12 actual Nashorn overload retains the Evaluator notice. Host
+        // operation initialization uses clearErrorState, not the script overload.
+        if (!value) { this.message=''; if(this.kind!=='evaluator')this.warning=''; }
       } else if (String(value)) {
         // XF110_SubListDetailColumn's String overload does not set the error flag.
         // The Web save validator still rejects a nonempty error message (toJSON).
@@ -698,13 +701,22 @@ export const fieldEnvironment = `
       const color=String(value);
       this.color=['black','red','blue','green','orange','magenta'].includes(color)?color:'black';
     }
-    getValueList() { return ['evaluator','column','static-header'].includes(this.kind) ? [] : this.valueList; }
+    getValueList() { return ['evaluator','column','static-header'].includes(this.kind) ? [] : this.candidateReplacement ? null : this.valueList; }
     setValueList(value) {
       if (['evaluator','column','static-header'].includes(this.kind)) return;
-      if (value===null) { this.valueList=null; return; }
+      // Distribution XF200 swaps its text component; the 1.3.34 pin does not.
+      // W01 version map + W12 fieldControls select the distribution contract.
+      const replacement=this.kind==='screen' && !this.report && __functionType==='XF200' &&
+        ['STRING','INTEGER','FLOAT'].includes(this.getBasicType()) &&
+        !this.getTypeOptionList().some(option=>/^(?:BOOLEAN|VALUES|KUBUN|PROMPT_LIST|FYEAR|YMONTH|MSEQ|IMAGE|BINARY)(?:\\(|$)/.test(option));
+      if (value===null) {
+        if(replacement) { const error=new Error('候補のNULL指定はできません。');error.name='NullPointerException';throw error; }
+        this.valueList=null; return;
+      }
       if (!Array.isArray(value) || value.length>1000 || value.some(item=>typeof item!=='string'))
         throw new Error('動的候補は1000件以内の文字列配列で指定してください。');
       this.valueList=Array.from(value);
+      if(replacement) { this.previous=null;this.previousOrigin='initialize';this.candidateReplacement=true; }
     }
     initializeCurrent() {
       this.load(this.getNullValue(),false);
@@ -806,7 +818,8 @@ export const fieldEnvironment = `
         ...(['screen','detail110'].includes(this.kind)?{visible:this.isVisible()}:{}),
         // Script getWarning() has a batch resource prefix even when empty; UI state is raw.
         warning:['column','static-header'].includes(this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
-        valueList:this.getValueList()};
+        // Candidate getter null is not permission to remove actual UI choices.
+        valueList:this.candidateReplacement?this.valueList:this.getValueList()};
     }
   }
 `;

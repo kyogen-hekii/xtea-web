@@ -266,20 +266,20 @@ test.each(['unchanged', 'dirty', 'commit-then-dirty', 'rollback'] as const)(
     expect(first.pending?.dialog.kind, first.error).toBe('timerConsole');
     expect(f.store.activeApplication(f.id, 'owner').session.attributes.ParentDraft).toBeUndefined();
     const tick = await f.tick(await f.arm(first));
-    if (mode === 'unchanged' || mode === 'rollback') {
+    if (mode === 'unchanged') {
       expect(tick.status, tick.error).toBe('waiting');
       const done = await f.reply(await f.stop(tick), 1);
-      expect(done.result?.PARENT_SESSION).toBe(mode === 'rollback' ? null : 'parent');
+      expect(done.result?.PARENT_SESSION).toBe('parent');
       expect(f.store.activeApplication(f.id, 'owner').session.attributes.ParentDraft).toBe(
-        mode === 'rollback' ? undefined : 'parent',
+        'parent',
       );
     } else {
       expect(tick.status).toBe('failed');
       expect(tick.error).toContain('未確定');
       const attributes = f.store.activeApplication(f.id, 'owner').session.attributes;
-      expect(attributes.Tail).toBeUndefined();
-      expect(attributes.ParentDraft).toBe(mode === 'dirty' ? undefined : 'parent');
-      expect(attributes.ChildCommitted).toBe(mode === 'dirty' ? undefined : 'yes');
+      expect(attributes.Tail).toBe(mode === 'rollback' ? undefined : 'not committed');
+      expect(attributes.ParentDraft).toBe('parent');
+      expect(attributes.ChildCommitted).toBe(mode === 'commit-then-dirty' ? 'yes' : undefined);
     }
   },
 );

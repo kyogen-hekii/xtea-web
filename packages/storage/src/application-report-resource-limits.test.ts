@@ -124,7 +124,10 @@ for (const kind of ['XF290', 'XF390-modern', 'XF390-legacy'] as const)
           expect(state.result).toBeUndefined();
           expect(state.outputs ?? []).toEqual([]);
           expect(store.executionState(id, state.id, 'owner')).toEqual(state);
-          expect(store.activeApplication(id, 'owner').session.attributes).toEqual({ keep: 'true' });
+          expect(store.activeApplication(id, 'owner').session.attributes).toEqual({
+            keep: 'true',
+            pending: 'true',
+          });
           const after = snapshot();
           expect(after.notes).toEqual([{ code: 'KEEP' }]);
           expect(after.history.slice(0, before.history.length)).toEqual(before.history);

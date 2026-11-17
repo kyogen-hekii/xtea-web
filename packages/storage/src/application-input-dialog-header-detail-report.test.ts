@@ -105,6 +105,26 @@ function harness(design: InputHeaderDetailDesign = 'Web', preview = false) {
   return { ...f, store, id, start, reply, accepted, snapshot };
 }
 type Harness = ReturnType<typeof harness>;
+function headerMemory(
+  h: Harness,
+  index: number,
+  { complete = false, preview = false, prompt = false, tail = false } = {},
+) {
+  const memory: Record<string, string> = preview ? {} : { Input3901: 'parent' };
+  for (let i = 0; i <= index; i++) {
+    const stage = h.stages[i]!;
+    const match = /^(Header|Block([12])) row ([12]) /.exec(stage)!;
+    const effect =
+      (match[1] === 'Header' ? 5000 : Number(match[2]) * 1000) +
+      Number(match[3]) * 100 +
+      (i % 5) * 2;
+    memory['Input390' + effect] = stage;
+    if (i < index || complete) memory['Input390' + (effect + 1)] = 'after ' + stage;
+  }
+  if (prompt) memory.ReportInput100 = 'prompt';
+  if (tail) memory.Input3902 = 'tail';
+  return memory;
+}
 function wait(h: Harness, s: ExecutionState, index: number) {
   expect(s.status, s.error).toBe('waiting');
   expect(s.pending!.dialog).toMatchObject({
@@ -244,11 +264,14 @@ for (const index of [0, 5, 15]) {
         expect(s.logs.join('\n')).toContain(
           'Input390 ' + (failure === 'decline' ? 'declined' : 'rejected'),
         );
-        expect(h.snapshot()).toEqual(before);
+        expect(h.snapshot()).toEqual(before); // Retained caller wait is not yet published.
         s = await h.store.cancelExecution(h.id, s.id, 'owner');
         expect(s.status).toBe('cancelled');
       }
-      expect(h.snapshot()).toEqual(before);
+      expect(h.snapshot()).toEqual({
+        ...before,
+        session: headerMemory(h, index, { tail: failure !== 'abort' }),
+      });
       expect(s.outputs ?? []).toEqual([]);
     });
   for (const operation of ['commit', 'rollback', 'normal99', 'explode'] as const)
@@ -281,7 +304,10 @@ for (const index of [0, 5, 15]) {
       expect(h.snapshot()).toEqual(checkpoint);
       s = await h.store.cancelExecution(h.id, s.id, 'owner');
       expect(s.status).toBe('cancelled');
-      expect(h.snapshot()).toEqual(checkpoint);
+      expect(h.snapshot()).toEqual({
+        ...checkpoint,
+        session: headerMemory(h, index, { prompt: true, tail: true }),
+      });
       expect(s.outputs ?? []).toEqual([]);
     });
 }
@@ -334,7 +360,14 @@ for (const operation of ['commit', 'rollback', 'normal99'] as const)
     expect(s.status, s.error).toBe('completed');
     expect(s.commits).toBe(1);
     expect(s.outputs ?? []).toEqual([]);
-    expect(h.snapshot()).toEqual(before);
+    expect(h.snapshot()).toEqual({
+      ...before,
+      session: headerMemory(h, h.stages.length - 1, {
+        complete: true,
+        preview: true,
+        prompt: true,
+      }),
+    });
   });
 
 test('S23 XF390 child-close checkpoint remains durable after caller cancellation; retained private report output is discarded', async () => {
@@ -350,6 +383,9 @@ test('S23 XF390 child-close checkpoint remains durable after caller cancellation
   expect(s.commits).toBe(1);
   s = await h.store.cancelExecution(h.id, s.id, 'owner');
   expect(s.status).toBe('cancelled');
-  expect(h.snapshot()).toEqual(checkpoint);
+  expect(h.snapshot()).toEqual({
+    ...checkpoint,
+    session: { ...checkpoint.session, Input3902: 'tail' },
+  });
   expect(s.outputs ?? []).toEqual([]);
 });

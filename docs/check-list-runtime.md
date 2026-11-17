@@ -33,11 +33,11 @@ setWidth は既定 300px の要求幅として DTO に保存し、ブラウザ�
 
 R09–R11 XF110 と R20 XF310 の保持実行は統合済み。`Execution.batch/aggregate` の非同期 `RuleExecution` は同じ RuleControl に接続する。XF110 の BU/AU、バッチ表 BC/AC、生成レコードの子機能、XF310 の見出し BU/AU と明細 AU からチェックリスト待機・回答・復元できる。従来の XF110 待機→PREV→NEXT の提示行・選択・draft 保持も維持する。同期 records GET / aggregate API に人の入力待ちを追加したわけではない。
 
-S08 の接続単位 `TableEvaluators` が原子更新の SAVEPOINT を保持し、Evaluator の BC/AC → 子 XF000 → 入れ子 Evaluator → チェックリストの待機も同じ共通制御を使う。子 VM の明示 commit/rollback は原子更新内では拒否する。CHECK / insert(true)、失敗、全体中止、親の明示 rollback は行・履歴・版・未公開 Session 属性を戻す。通常の共有取引境界は S09 の契約に従う。AUTO_NUMBER の独立確定済み予約は失敗後も保持する（S16 の既存契約）。チェックリスト自身の session 状態は業務 rollback と分離する。
+S08 の接続単位 `TableEvaluators` が原子更新の SAVEPOINT を保持し、Evaluator の BC/AC → 子 XF000 → 入れ子 Evaluator → チェックリストの待機も同じ共通制御を使う。子 VM の明示 commit/rollback は原子更新内では拒否する。CHECK / insert(true)、失敗、全体中止、親の明示 rollback は行・履歴・版を戻す。共有Session属性は実行済みスクリプトのメモリ効果として残す（FIX-1113b）。待機中の未公開属性・独立HTTP初期化の境界は別に維持する。通常の共有取引境界は S09 の契約に従う。AUTO_NUMBER の独立確定済み予約は失敗後も保持する（S16 の既存契約）。チェックリスト自身の session 状態は業務 rollback と分離する。
 
 `application-check-list-retained.test.ts` と `application-check-list-grouped.test.ts` は普通/共通子、前後の待機、候補、選択順、CHECK、取消、例外、共有確定/取消、restore/replay、履歴/版の不変性と一回だけの保存を試験する。専用 E2E は両保持 owner と入れ子の各待機で再読込し、未送信選択と編集 draft を維持する。
 
-R22 のネイティブ XF310 見出し DELETE owner も統合済み。削除確認後のキュー済み明細 BD/AD、見出し BD/AD と共通子のチェックリストは同じ保持 VM / RuleControl を使う。`application-check-list-delete.test.ts` は2つのキー構成で普通/共通子の CHECK・確認取消・選択順・restore/replay・一度だけの保存、全7待機地点の取消/全体中止/例外、明示 commit/rollback の境界を試験する。業務行・履歴・版トークンと Session 属性は未確定変更だけを戻し、明示 commit 済みの明細削除/副作用は後続 AD 失敗や親 rollback でも保持する。専用 E2E は両定義で各待機を再読込し、選択と削除 draft を維持して保存/取消/例外/commit/rollback を試験する。見出し DELETE は全表示行の自動 cascade ではなく削除キューを使う（R22 の source 契約）。
+R22 のネイティブ XF310 見出し DELETE owner も統合済み。削除確認後のキュー済み明細 BD/AD、見出し BD/AD と共通子のチェックリストは同じ保持 VM / RuleControl を使う。`application-check-list-delete.test.ts` は2つのキー構成で普通/共通子の CHECK・確認取消・選択順・restore/replay・一度だけの保存、全7待機地点の取消/全体中止/例外、明示 commit/rollback の境界を試験する。業務行・履歴・版トークンは未確定変更だけを戻す。共有Session属性は戻さず、明示 commit 済みの明細削除/副作用は後続 AD 失敗や親 rollback でも保持する。専用 E2E は両定義で各待機を再読込し、選択と削除 draft を維持して保存/取消/例外/commit/rollback を試験する。見出し DELETE は全表示行の自動 cascade ではなく削除キューを使う（R22 の source 契約）。
 
 XF290（R15/R16）も統合済み。`readReportRecord` の BR/空、AR/BR()、AR/BR(party)、AR/AR(party)、AR/AR() と共通子のチェックリスト待機を同じ RuleControl で継続する。`application-check-list-report.test.ts` は直接/共通呼出、Web単一キー/インポート後編集した複合キーの2定義で、提示行・表示順・選択/取消・VM項目/variant保持・restore/replay・不正回答拒否・各待機地点の例外/全体中止、CHECK、共有commit/rollbackと正常report closeの確定を試験する。ブラウザーは各待機で未送信Alpha/Betaの選択を再読込し、行・履歴・版・Session属性の境界を観測する。チェックリスト自身の結果は業務rollback/CHECKでも巻き戻さない。
 

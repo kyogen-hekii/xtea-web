@@ -186,6 +186,7 @@ for (const code of ['SQLITE_BUSY', 'SQLITE_IOERR'] as const)
         expect(c.observe()).toEqual(before);
         expect(store.activeApplication(c.id, 'owner').session.attributes).toEqual({
           checkpoint: 'kept',
+          pending: 'discard',
         });
         // A fresh request is usable; the failed pending write is not replayed.
         store.writeApplicationRecord(

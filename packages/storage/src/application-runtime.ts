@@ -107,6 +107,7 @@ import {
   boundRuntimePreparation,
   runtimeApplication,
   runtimeSession,
+  restoreRuntimeSession,
   sessionApi,
   UnresolvedUserAttribute,
 } from './application-session';
@@ -4875,7 +4876,7 @@ export class AggregateFrame {
       this.accepted = structuredClone(this.snapshot);
       this.membership = aggregateMembership(db, functionId, this.snapshot.header.values);
     } catch (error) {
-      Object.assign(session, checkpoint);
+      restoreRuntimeSession(session, checkpoint);
       if (!retained) this.close();
       throw error;
     }
@@ -5207,9 +5208,9 @@ export class AggregateFrame {
         try {
           this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
         } finally {
-          // Field serialization can invoke guest accessors too. Restore host
-          // session effects after it, without rewinding script-owned state.
-          Object.assign(session, checkpoint);
+          // Serialization can invoke guest accessors too. Session attributes,
+          // like other script-owned state, survive SQL preview rollback.
+          restoreRuntimeSession(session, checkpoint);
           endPreview();
         }
       }
@@ -5249,7 +5250,7 @@ export class AggregateFrame {
         try {
           this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
         } finally {
-          Object.assign(session, checkpoint);
+          restoreRuntimeSession(session, checkpoint);
           endPreview();
         }
       }
@@ -5549,7 +5550,7 @@ export class AggregateFrame {
       failed = true;
       throw error;
     } finally {
-      if (checkOnly || failed) Object.assign(session, checkpoint);
+      if (checkOnly || failed) restoreRuntimeSession(session, checkpoint);
       endPreview?.();
     }
   }

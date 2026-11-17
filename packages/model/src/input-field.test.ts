@@ -45,6 +45,16 @@ test('empty/zero/date/candidate values and all text types use one shared convers
   expect(() => validateInputFieldValue(list, '0')).toThrow('型');
 });
 
+test('empty/unselected LISTBOX getter refuses while a selected null candidate remains null', () => {
+  const empty = { ...field('LISTBOX'), value: null, itemIndex: -1 };
+  expect(() => inputFieldGetValue(empty)).toThrow('候補');
+  expect(validateInputFieldValue(empty, null)).toBeNull(); // Opening/cancelling an empty UI is still valid.
+  const selected = { ...empty, itemIndex: 0, items: [{ label: 'A null value', value: null }] };
+  expect(inputFieldGetValue(selected)).toBeNull();
+  expect(() => inputFieldGetValue({ ...selected, itemIndex: -1 })).toThrow('候補');
+  expect(() => inputFieldGetValue({ ...selected, itemIndex: 1 })).toThrow('候補');
+});
+
 test('integer and source Float semantics are explicit, with no lossy integer getValue substitution', () => {
   expect(inputFieldSetValue(field('NUMERIC'), '9007199254740993.9')).toBe('9007199254740993');
   expect(() => inputFieldGetValue({ ...field('NUMERIC'), value: '9007199254740993' })).toThrow(

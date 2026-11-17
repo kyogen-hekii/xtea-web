@@ -73,11 +73,10 @@ for (const item of reference.binary.optionIndexCalls) {
       try {
         const done = await f.start();
         expect(done.status, done.error).toBe('completed');
-        expect(done.result).toMatchObject({ VALUE: '', COUNT: 3 });
+        expect(done.result).toMatchObject({ VALUE: item.result.value, COUNT: 3 });
         expect(f.rows()).toEqual([]);
         expect(item.result.returned).toBe(true);
-        if (['-1', '3', '99'].includes(item.argument))
-          expect(done.result!.VALUE).toBe(item.result.value);
+        expect(done.result!.VALUE).toBe(item.result.value);
       } finally {
         await f.store.closeExecutions();
       }
@@ -87,7 +86,7 @@ for (const item of reference.binary.optionIndexCalls) {
 for (const item of reference.binary.optionIndexCalls.filter((c) =>
   ['0.5', "'length'"].includes(c.argument),
 ))
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113A-22 option getter native coercion ${item.argument} imported=%s`,
     async (imported) => {
       const f = setup(o09Option(imported, item.argument));
@@ -205,15 +204,15 @@ for (const phase of ['initial', 'afterAccept', 'afterCancel'] as const) {
         native = nativeInputGetters(phase),
         actual = observed[phase];
       expect(actual).toHaveLength(13);
-      expect(actual.filter((f) => !['padded', 'emptyList'].includes(f.parmID))).toEqual(
-        native.filter((f) => !['padded', 'emptyList'].includes(f.parmID)),
+      expect(actual.filter((f) => f.parmID !== 'padded')).toEqual(
+        native.filter((f) => f.parmID !== 'padded'),
       );
       expect(actual.find((f) => f.parmID === 'padded')!.getter).toEqual({
         returned: true,
         value: '0012',
       });
       expect(actual.find((f) => f.parmID === 'emptyList')!.getter).toEqual({
-        returned: true,
+        returned: false,
         value: null,
       });
       expect(observed.result).toMatchObject({
@@ -242,17 +241,28 @@ for (const phase of ['initial', 'afterAccept', 'afterCancel'] as const) {
         );
     },
   );
-  for (const [id, field] of [
-    ['23', 'padded'],
-    ['24', 'emptyList'],
-  ] as const)
-    test.fails.each([false, true])(
-      `O09-1113A-${id} Input native getter ${field} ${phase} imported=%s`,
+  test.each([false, true])(
+    `O09-1113A-24 Input native getter emptyList ${phase} imported=%s`,
+    async (imported) => {
+      const observed = await inputObservation(imported);
+      expect(observed[phase].find((f) => f.parmID === 'emptyList')!.getter).toEqual(
+        nativeInputGetters(phase).find((f) => f.parmID === 'emptyList')!.getter,
+      );
+    },
+  );
+  for (const [id, field] of [['23', 'padded']] as const)
+    test.each([false, true])(
+      `O09-1113A-${id} Input ADR0009 Web getter ${field} ${phase} imported=%s`,
       async (imported) => {
         const observed = await inputObservation(imported);
-        expect(observed[phase].find((f) => f.parmID === field)!.getter).toEqual(
-          nativeInputGetters(phase).find((f) => f.parmID === field)!.getter,
-        );
+        expect(nativeInputGetters(phase).find((f) => f.parmID === field)!.getter).toEqual({
+          returned: true,
+          value: '0000',
+        });
+        expect(observed[phase].find((f) => f.parmID === field)!.getter).toEqual({
+          returned: true,
+          value: '0012',
+        });
       },
     );
 }

@@ -29,7 +29,11 @@ RV07 corrects the Web malformed-float consumer: its captured `calls.float` now s
 
 Missing-physical is different: metadata still names the correct table, but the fixture temporarily renames that physical table away. Real Operator swallows its SQL exception, `next()` is false, and actual getters deliver empty/0/0 without a modal. Each engine's fixture restores the temporarily renamed table after execution so complete preserved rows can be inspected; restoration is setup/cleanup, not an API effect.
 
-### New differences
+### FIX-1113b disposition (after capture)
+
+09 now refuses absent short IDs visibly before independent insertion; existing short IDs remain updateable.10's configured-metadata/missing-physical-table getters now return the captured empty/0/0 defaults without catching unrelated policy or terminal failures. Both routes use ordinary assertions. Original captures/probes/artifacts and the unmeasured metadata/modal continuations are unchanged. [Task/evidence](../tasks/FIX-1113b.md).
+
+### New differences at capture time (historical)
 
 - **O09-1113A-09:** native short-ID NEW creates **no row**, Web safely inserts it. Existing S14 documentation acknowledges this safety extension; it is still an explicit native data-effect difference, not a silently granted D16 waiver. Alarm compares actual rows only, not unmeasured native post-modal continuation.
 - **O09-1113A-10:** with valid metadata but absent physical VariantsTable, native String/Integer/Float return actual empty/0/0, whereas Web fails explicitly. Existing documentation describes safer diagnostics; compatibility disposition/fix remains coordinator-owned. These measured returns must not be confused with the unmeasured malformed-value post-modal returns.

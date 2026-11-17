@@ -150,9 +150,9 @@ for (const mode of ['preview', 'save', 'lateFailure', 'childFailure', 'cancel'] 
     if (mode === 'cancel') {
       await h.store.cancelExecution(h.id, waiting.id, 'owner');
       expect(h.snapshot()).toEqual(before);
-      expect(
-        h.store.activeApplication(h.id, 'owner').session.attributes.AtomicChild,
-      ).toBeUndefined();
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.AtomicChild).toBe(
+        'pending',
+      );
       return;
     }
     const { state: done, count } = await h.options(waiting, before);
@@ -161,9 +161,9 @@ for (const mode of ['preview', 'save', 'lateFailure', 'childFailure', 'cancel'] 
       // A caught failed child cannot turn the shared invocation into a success.
       expect(done.status).toBe('failed');
       expect(h.snapshot()).toEqual(before);
-      expect(
-        h.store.activeApplication(h.id, 'owner').session.attributes.AtomicChild,
-      ).toBeUndefined();
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.AtomicChild).toBe(
+        'pending',
+      );
       return;
     }
     expect(done.status, done.error).toBe('completed');
@@ -182,9 +182,9 @@ for (const mode of ['preview', 'save', 'lateFailure', 'childFailure', 'cancel'] 
       if (mode === 'lateFailure') expect(done.result?.ERROR).toBe('late evaluator failure');
       expect(done.commits).toBe(0);
       expect(h.snapshot()).toEqual(before);
-      expect(
-        h.store.activeApplication(h.id, 'owner').session.attributes.AtomicChild,
-      ).toBeUndefined();
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.AtomicChild).toBe(
+        'pending',
+      );
     }
   });
 
@@ -365,7 +365,7 @@ for (const failure of ['quota', 'interrupt', 'memory', 'stack'] as const)
     expect(failed.status, failed.error ?? failed.pending?.dialog.message).toBe('failed');
     expect(failed.error).toContain(exhaustionError[failure]);
     expect(h.snapshot()).toEqual(before);
-    expect(h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted).toBeUndefined();
+    expect(h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted).toBe('discard');
     const saved = await save(await start(), 'accepted');
     expect(saved.status, saved.error).toBe('completed');
     expect(saved.commits).toBe(1);
@@ -407,9 +407,9 @@ for (const failure of ['quota', 'interrupt', 'memory', 'stack'] as const)
     expect(failed.error).not.toContain('復帰順序');
     expect(failed.error).not.toContain('no such savepoint');
     expect(h.snapshot()).toEqual(before);
-    expect(
-      h.store.activeApplication(h.id, 'owner').session.attributes.ChildExhausted,
-    ).toBeUndefined();
+    expect(h.store.activeApplication(h.id, 'owner').session.attributes.ChildExhausted).toBe(
+      'discard',
+    );
     const done = await h.start(f.root.id, { FAIL: false });
     expect(done.status, done.error).toBe('completed');
     expect(done.commits).toBe(1);
@@ -513,18 +513,18 @@ for (const failure of ['memory', 'stack'] as const)
           mode === 'replace' ? 'handled resource failure' : exhaustionError[failure],
         );
         expect(h.snapshot()).toEqual(before);
-        expect(
-          h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted,
-        ).toBeUndefined();
+        expect(h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted).toBe(
+          mode === 'replace' ? undefined : 'pending', // A retained wait is not yet published.
+        );
         // A caught/replaced ordinary exception can retry the SAME retained frame;
         // escaped engine failures retire it. Neither may retain nested side writes.
         const recovered = await save(mode === 'replace' ? outcome : await start(), 'accepted');
         expect(recovered.status, recovered.error).toBe('completed');
         expect(h.snapshot().tables[3]).toMatchObject([{ ID: 1, VALUE: 3 }]);
         expect(h.snapshot().history.length - before.history.length).toBe(2);
-        expect(
-          h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted,
-        ).toBeUndefined();
+        expect(h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted).toBe(
+          'pending',
+        );
       }
     });
 
@@ -570,9 +570,9 @@ for (const failure of ['memory', 'stack'] as const)
           mode === 'replace' ? 'handled resource failure' : exhaustionError[failure],
         );
         expect(h.snapshot()).toEqual(before);
-        expect(
-          h.store.activeApplication(h.id, 'owner').session.attributes.ChildExhausted,
-        ).toBeUndefined();
+        expect(h.store.activeApplication(h.id, 'owner').session.attributes.ChildExhausted).toBe(
+          'pending',
+        );
         const recovered = await h.start(f.root.id, { FAIL: false });
         expect(recovered.status, recovered.error).toBe('completed');
         expect(h.snapshot().tables[0]).toMatchObject([

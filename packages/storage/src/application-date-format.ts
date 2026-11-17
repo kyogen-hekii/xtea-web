@@ -2,7 +2,12 @@ import { formatCivilDateParts } from '@xtea/model';
 
 // Legacy session boundary: civil date arithmetic is UTC; current clock is server-local.
 // Capture the local clock once here. Shared editing itself never reads the host timezone.
-export function formatCivilDate(date: Date, format: unknown, localClock?: Date): string {
+export function formatCivilDate(
+  date: Date,
+  format: unknown,
+  localClock?: Date,
+  range: 'storage' | 'projection' = 'storage',
+): string {
   return formatCivilDateParts(
     {
       year: date.getUTCFullYear(),
@@ -15,5 +20,6 @@ export function formatCivilDate(date: Date, format: unknown, localClock?: Date):
     },
     format,
     localClock !== undefined,
+    range,
   );
 }

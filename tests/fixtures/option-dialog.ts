@@ -21,7 +21,8 @@ export function optionDialogFixture(prefix = 'Options', distinct = false) {
     var d=session.getOptionDialog();
     if(d.getRowCount()!==0 || d.getOptionAt(0)!=='') throw Error('not fresh');
     d.addOption('Same'); d.addOption('Same'); d.addOption('Tail');
-    for(var invalid of [-1,3,99,0.5,'length']) if(d.getOptionAt(invalid)!=='') throw Error('invalid index');
+    for(var invalid of [-1,3,99]) if(d.getOptionAt(invalid)!=='') throw Error('invalid index');
+    for(var coerced of [0.5,'length']) if(d.getOptionAt(coerced)!=='Same') throw Error('native index coercion');
     if(d.getRowCount()!==3 || d.getOptionAt(0)!=='Same' || d.getOptionAt(1)!=='Same' || d.getOptionAt(2)!=='Tail') throw Error('order');
     instance.returnMap.put('FIRST',d.request('Ordered options'));
     d.addOption('長い選択肢'.repeat(30));

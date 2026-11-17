@@ -280,7 +280,7 @@ for (const stage of ['input', 'child', 'continuation'] as const)
       expect(t.raw()).toEqual(checkpoint);
       expect(t.attributes().callerTail).toBeUndefined();
       expect(t.attributes().reportTail).toBeUndefined();
-      expect(t.attributes().callerBefore).toBe(durable ? 'pending' : undefined);
+      expect(t.attributes().callerBefore).toBe('pending');
     });
 
 for (const [kind, parentEnding] of transactionReportKinds.flatMap((kind) =>
@@ -311,7 +311,7 @@ for (const [kind, parentEnding] of transactionReportKinds.flatMap((kind) =>
     if (parentEnding === '99' || parentEnding === 'error') {
       expect(done.commits).toBe(1);
       expect(t.raw()).toEqual(checkpoint);
-      expect(t.attributes().reportTail).toBeUndefined();
+      expect(t.attributes().reportTail).toBe('pending');
     } else {
       expect(done.commits).toBe(2); // Native ordinary close, including cancelWithMessage/01.
       expect(t.raw().tables[1]!.map((r) => r.CODE)).toEqual([
@@ -409,7 +409,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const) {
       expect(done.outputs ?? []).toEqual([]);
       expect(done.commits).toBe(1);
       expect(t.raw()).toEqual(checkpoint);
-      expect(t.attributes().reportTail).toBeUndefined();
+      expect(t.attributes().reportTail).toBe('pending');
       expect(t.attributes().callerTail).toBeUndefined();
     });
 
@@ -453,7 +453,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const) {
     expect(done.status, done.error).toBe('completed');
     expect(done.result?.BLOCKS).toBe(t.f.report.details.length);
     expect(t.raw()).toEqual(checkpoint);
-    expect(t.attributes().reportTail).toBeUndefined();
+    expect(t.attributes().reportTail).toBe('pending');
     const pdf = await inspectPdf(
       t.store.executionOutput(t.id, done.id, done.outputs![0]!.id, 'owner').bytes,
     );

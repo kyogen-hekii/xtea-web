@@ -480,12 +480,13 @@ test('save rules retain live evaluator/field objects through AU and roll back af
         'AR()',
         `must(!Save_Row_LABEL.isEnabled(),'enabled retained');
         must(Save_Row_LABEL.getWarning()==='check','warning retained');
-        must(Save_Row_LABEL.getValueList()[1]==='fail','candidates retained');`,
+        must(Save_Row_LABEL.getValueList()===null,'native candidate getter');
+        must(Save_Row_LABEL.toJSON().valueList[1]==='fail','UI candidates retained');`,
       ),
       script(
         'AU',
         '',
-        `must(Save_Row_LABEL.oldValue==='before','AU baseline');
+        `must(Save_Row_LABEL.oldValue==='','AU replacement component baseline');
         must(Save_Row_LABEL.getWarning()==='check','AU warning');
         var lookup=instance.getVariant('lookup'); lookup.setValueOf('${owner.id}_LABEL','side effect');
         must(lookup.update()===1,'evaluator update');
@@ -623,7 +624,7 @@ test('source palette, replacement/clear and read-only column API matrix apply to
           script(
             'AR',
             '',
-            `${f.row.id}_LABEL.setError(false); ${f.row.id}_LABEL.setValueList(null); ${f.row.id}_LABEL.setColor('invalid');`,
+            `${f.row.id}_LABEL.setError(false);var clearError='';try{${f.row.id}_LABEL.setValueList(null);}catch(e){clearError=e.name;}instance.returnMap.put('CLEAR_ERROR',clearError);${f.row.id}_LABEL.setColor('invalid');`,
           ),
         ];
         rules.evaluate(f.row, f.form, { LABEL: 'before' }, 'AR', '', undefined, scope);
@@ -631,9 +632,10 @@ test('source palette, replacement/clear and read-only column API matrix apply to
           color: 'black',
           error: '',
           warning: '',
-          valueList: null,
-          oldValue: 'before',
+          valueList: ['replacement'],
+          oldValue: null,
         });
+        expect(rules.returnMap().CLEAR_ERROR).toBe('NullPointerException');
       } finally {
         rules.close();
       }
@@ -743,6 +745,8 @@ test('screen and evaluator field controls preserve the original differences and 
       field.setWarning('first warning'); field.setWarning('second warning'); field.setWarning('first warning');
     }
     configure(Controls_Row_LABEL);
+    var screen=Controls_Row_LABEL;
+    instance.returnMap.put('SCREEN_CONTROLS',JSON.stringify({value:screen.value,oldValue:screen.oldValue,changed:screen.isValueChanged(),editable:screen.isEditable(),enabled:screen.isEnabled(),color:screen.getColor(),valueList:screen.getValueList(),error:screen.getError(),warning:screen.getWarning()}));
     var evaluator=instance.createTableEvaluator('Controls_Row');
     var field=evaluator.getFieldOf('Controls_Row_LABEL'); field.value='after'; configure(field);
     var result={value:field.value,oldValue:field.oldValue,changed:field.isValueChanged(),editable:field.isEditable(),enabled:field.isEnabled(),color:field.getColor(),valueList:field.getValueList(),error:field.getError(),warning:field.getWarning()};
@@ -762,8 +766,22 @@ test('screen and evaluator field controls preserve the original differences and 
       undefined,
       false,
     );
-    const { changed: _changed, ...expected } = reference.pinned.fieldControls.field;
-    expect(rules.states(scope).Controls_Row_LABEL).toMatchObject(expected);
+    const {
+      changed: _changed,
+      oldValue: _old,
+      valueList: _list,
+      ...expected
+    } = reference.binary.fieldControls.field;
+    expect(JSON.parse(String(rules.returnMap().SCREEN_CONTROLS))).toEqual(
+      reference.binary.fieldControls.field,
+    );
+    expect(rules.states(scope).Controls_Row_LABEL).toMatchObject({
+      ...expected,
+      oldValue: null,
+      valueList: ['after', 'other'],
+    });
+    expect(reference.pinned.fieldControls.field.oldValue).toBe('before');
+    expect(reference.pinned.fieldControls.field.valueList).toEqual(['after', 'other']);
     expect(JSON.parse(values.TRACE!)).toEqual(reference.binary.evaluatorFieldControls.field);
     expect(reference.binary.evaluatorFieldControls).toEqual(
       reference.pinned.evaluatorFieldControls,
@@ -772,7 +790,8 @@ test('screen and evaluator field controls preserve the original differences and 
       script(
         'AR',
         '',
-        `Controls_Row_LABEL.setError(false); Controls_Row_LABEL.setValueList(null);
+        `Controls_Row_LABEL.setError(false);var clearError='';try{Controls_Row_LABEL.setValueList(null);}catch(e){clearError=e.name;}
+      instance.returnMap.put('SCREEN_CLEARED',JSON.stringify({error:Controls_Row_LABEL.getError(),warning:Controls_Row_LABEL.getWarning(),valueList:Controls_Row_LABEL.getValueList(),clearListError:clearError}));
       field.setError(false); field.setValueList(null);
       Controls_Row_TRACE.value=JSON.stringify({error:field.getError(),warning:field.getWarning(),valueList:field.getValueList()});`,
       ),
@@ -782,10 +801,18 @@ test('screen and evaluator field controls preserve the original differences and 
       error: '',
       warning: '',
       invalid: false,
-      valueList: null,
-      oldValue: 'before',
+      valueList: ['after', 'other'],
+      oldValue: null,
     });
-    expect(JSON.parse(cleared.TRACE!)).toEqual(reference.binary.evaluatorFieldControls.cleared);
+    expect(JSON.parse(String(rules.returnMap().SCREEN_CLEARED))).toEqual(
+      reference.binary.fieldControls.cleared,
+    );
+    // Historical direct-Java Boolean clear is context, not the W12 guest binding.
+    expect(reference.binary.evaluatorFieldControls.cleared.warning).toBe('');
+    expect(JSON.parse(cleared.TRACE!)).toEqual({
+      ...reference.binary.evaluatorFieldControls.cleared,
+      warning: reference.binary.evaluatorFieldControls.field.warning,
+    });
   } finally {
     rules.close();
     f.db.close();

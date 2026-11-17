@@ -30,14 +30,15 @@ export function inputDialogFixture(prefix = 'Input') {
     var locked=input.addField('Locked','ALPHA',0,'locked'); locked.setValue('fixed'); locked.setEditable(false);
     assert(!locked.isEditable() && code.isEditable(),'editable');
     var empty=input.addField('Empty list','LISTBOX',1,'emptyList');
-    assert(empty.getValue()===null && empty.getItem()===null,'empty candidate');
+    var emptyRefused=false;try{empty.getValue();}catch(error){emptyRefused=true;}
+    assert(emptyRefused && empty.getItem()===null,'empty candidate getter refuses');
     var fallback=input.addField('Fallback','ALPHA',99); fallback.setValue(null);
     assert(input.getFieldList().get(1)===code && input.getFieldList().size()===13,'field identities');
     assert(input.getValueOfFieldByParmID('missing')===null && input.getValueOfFieldByParmID('padded')==='0012','parm lookup');
     input.setMessage('A message below both input areas.'); input.setMessageHeight(90); input.setWidth(920);
     instance.setVariant('ONCE','retained');
     var request=input.request('Typed input');
-    function values(){return {code:code.getValue(),padded:zero.getValue(),amount:number.getValue(),date:date.getValue(),candidate:list.getValue(),candidateLabel:list.getItem(),flag:check.getValue(),note:note.getValue(),password:password.getValue(),hidden:hidden.getValue(),locked:locked.getValue(),emptyList:empty.getValue(),center:center.getValue()};}
+    function values(){var emptyRefused=false;try{empty.getValue();}catch(error){emptyRefused=true;}assert(emptyRefused,'empty getter must throw');return {code:code.getValue(),padded:zero.getValue(),amount:number.getValue(),date:date.getValue(),candidate:list.getValue(),candidateLabel:list.getItem(),flag:check.getValue(),note:note.getValue(),password:password.getValue(),hidden:hidden.getValue(),locked:locked.getValue(),emptyListError:emptyRefused,center:center.getValue()};}
     var first=values();
     if(request===0) {
       assert(instance.getVariant('ONCE')==='retained','VM lifetime');

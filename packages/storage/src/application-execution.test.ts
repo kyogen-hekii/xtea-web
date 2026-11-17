@@ -407,14 +407,14 @@ test('selection close returns 00 and commits; later input cancellation keeps onl
   expect(store.applicationList(id, model.document.functions.at(-1)!.id, {}, 'owner').total).toBe(0);
 });
 
-test('cancellation releases the project and rolls back pending DB and session changes', async () => {
+test('cancellation releases the project, rolls back pending DB changes and retains Session memory', async () => {
   const { store, id, rows, start } = fixture();
   const pending = await start();
   expect(pending.status, pending.error).toBe('waiting');
   const done = await store.cancelExecution(id, pending.id, 'owner');
   expect(done.status).toBe('cancelled');
   expect(rows()).toEqual([]);
-  expect(store.activeApplication(id, 'owner').session.attributes.Runs).toBeUndefined();
+  expect(store.activeApplication(id, 'owner').session.attributes.Runs).toBe('1');
   expect(await store.cancelExecution(id, pending.id, 'owner')).toEqual(done);
 });
 

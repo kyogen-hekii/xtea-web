@@ -169,7 +169,7 @@ test('RV-R02-E-02: a clean CHECK preview refuses a timer child, retains its draf
   expect(refused.commits).toBe(1);
   expect(f.snapshot()).toEqual(checkpoint);
   expect(execution.session.attributes).toMatchObject({ Checkpoint: 'kept', ParentDraft: 'kept' });
-  expect(execution.session.attributes.PreviewOnly).toBeUndefined();
+  expect(execution.session.attributes.PreviewOnly).toBe('discard');
   expect(execution.previewDepth).toBe(0);
   const checked = await f.reply(refused, {
     action: 'check',
@@ -191,7 +191,7 @@ test('RV-R02-E-02: a clean CHECK preview refuses a timer child, retains its draf
     Checkpoint: 'kept',
     ParentDraft: 'kept',
   });
-  expect(f.store.activeApplication(f.id, 'owner').session.attributes.PreviewOnly).toBeUndefined();
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes.PreviewOnly).toBe('discard');
 });
 
 test('RV-R02-E-02: an ordinary child failure is not reclassified as a recoverable preview refusal even with the same message', async () => {

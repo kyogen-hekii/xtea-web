@@ -273,7 +273,7 @@ export class RuleExecution {
         if (this.terminalHostFailure && !cleanup) throw this.terminalHostFailure;
         if (!cleanup) this.countApi();
         try {
-          return vm.newString(JSON.stringify(run(input)));
+          return vm.newString(JSON.stringify(run(input) ?? null));
         } catch (error) {
           this.rememberHostFailure(error);
           throw error;
@@ -371,7 +371,18 @@ export class RuleExecution {
           }
           return this.syncControl(input);
         }
-        if (input.action === 'cancel') throw new Error(String(input.args[0]));
+        if (input.action === 'cancel') {
+          // Direct retained owner controls have no dialog to acknowledge for an
+          // empty message. Match native continuation, not an empty host Error.
+          if (
+            String(input.args[0]) === '' &&
+            ['XF100', 'XF200'].includes(
+              this.document.functions.find((fn) => fn.id === this.functionId)?.type ?? '',
+            )
+          )
+            return null;
+          throw new Error(String(input.args[0]));
+        }
         throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
       });
     this.serialize(`
@@ -760,7 +771,7 @@ export class RuleExecution {
     // XF110_SubList:1251–1258,6608–6614 resets choices/editability before BU,
     // then snapshots physical values. Keep object references and custom properties.
     this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
-      cell.setEditable(true); cell.setValueList(null);
+      cell.setEditable(true); cell.valueList=null;
     }`).dispose();
   }
 
@@ -1619,7 +1630,7 @@ export class RuleExecution {
   clearErrors(scope: RecordValues, except: string[] = []) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(
-      `for (const [binding,field] of Object.entries(__scopes[${this.id(scope)}] ?? {})) if (!${JSON.stringify(except.map((source) => source.replace('.', '_')))}.includes(binding)) field.setError(false)`,
+      `for (const [binding,field] of Object.entries(__scopes[${this.id(scope)}] ?? {})) if (!${JSON.stringify(except.map((source) => source.replace('.', '_')))}.includes(binding)) field.clearErrorState()`,
     ).dispose();
   }
 

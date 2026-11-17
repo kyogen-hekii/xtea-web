@@ -11,7 +11,11 @@ class OptionDialog {
   constructor() { this.options=[]; this.width=0; }
   clear() { this.options=[]; }
   addOption(text) { this.options.push(String(text)); }
-  getOptionAt(index) { return Number.isInteger(index) && index>=0 && index<this.options.length ? this.options[index] : ''; }
+  getOptionAt(index) {
+    // Nashorn's Java int argument conversion is ToInt32, not RPC reply validation.
+    const nativeIndex=Number(index)>>0;
+    return nativeIndex>=0 && nativeIndex<this.options.length ? this.options[nativeIndex] : '';
+  }
   getRowCount() { return this.options.length; }
   setWidth(width) { this.width=Number(width); }
   request(title) {

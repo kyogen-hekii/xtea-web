@@ -103,6 +103,16 @@ export function createInputFieldAdapters(
       if (!Number.isFinite(value)) throw new Error('入力数値のFloat範囲を確認してください。');
       return value;
     }
+    if (field.type === 'LISTBOX') {
+      // XFInputDialogField:352–353 indexes the actual candidate list. Empty or
+      // unselected is an error, distinct from a selected candidate whose value is null.
+      const selected = field.itemIndex ?? itemIndex(field, field.value);
+      if (selected < 0 || selected >= field.items.length)
+        throw new RangeError('選択されていない候補の値は取得できません: ' + field.caption);
+      // Keep the current transfer for downstream JSON/prompt validation. Replacing
+      // an invalid transfer with a valid candidate would hide a policy violation.
+      return field.value;
+    }
     if (field.type === 'ZEROFILL') return String(field.value ?? '').padStart(field.size, '0');
     if (field.type === 'DATE') return field.value || null;
     // XFInputDialogField.getValue has no PASSWORD branch.

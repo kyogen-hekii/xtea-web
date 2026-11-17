@@ -178,40 +178,44 @@ test('duplicate IDs never select arbitrary rows for read or write', () => {
   }
 });
 
-test('set independently commits counter/history/version, inserts short and quoted IDs and refuses invalid configuration', () => {
+test('set independently commits counter/history/version, rejects new short IDs, inserts long and quoted IDs and refuses invalid configuration', () => {
   const { db, table, model, api } = setup('Custom');
   try {
     const call = (id: string, value: string) => api.setSystemVariant!(id, value);
     db.exec('BEGIN IMMEDIATE');
-    call('short', "O'Brien");
-    expect(api.getSystemVariantString!('short')).toBe("O'Brien");
+    expect(() => call('short', "O'Brien")).toThrow('10文字');
+    expect(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(0);
+    call('longer_name', "O'Brien");
+    expect(api.getSystemVariantString!('longer_name')).toBe("O'Brien");
     expect(
       db.prepare(`SELECT rtrim(TXNAME) name,rtrim(TXTYPE) type,UPDCOUNTER FROM ${table}`).get(),
-    ).toMatchObject({ name: 'short', type: 'STRING', UPDCOUNTER: 0 });
-    call('short', 'changed');
-    expect(api.getSystemVariantString!('short')).toBe('changed');
+    ).toMatchObject({ name: 'longer_nam', type: 'STRING', UPDCOUNTER: 0 });
+    call('longer_name', 'changed');
+    expect(api.getSystemVariantString!('longer_name')).toBe('changed');
     expect(db.prepare(`SELECT UPDCOUNTER FROM ${table}`).get()!.UPDCOUNTER).toBe(1);
-    call('short', '');
-    expect(api.getSystemVariantString!('short')).toBe('');
+    call('longer_name', '');
+    expect(api.getSystemVariantString!('longer_name')).toBe('');
     expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(3);
     expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(1);
     endTransaction(db, false);
-    expect(api.getSystemVariantString!('short')).toBe('');
+    expect(api.getSystemVariantString!('longer_name')).toBe('');
     expect(db.prepare(`SELECT UPDCOUNTER FROM ${table}`).get()!.UPDCOUNTER).toBe(2);
     expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(3);
     db.exec('BEGIN IMMEDIATE');
-    call("quoted'id", '<OTHER>');
-    expect(api.getSystemVariantString!("quoted'id")).toBe('<OTHER>');
+    call("quoted'identifier", '<OTHER>');
+    expect(api.getSystemVariantString!("quoted'identifier")).toBe('<OTHER>');
     expect(() => call('missing', 'x\0')).toThrow();
     expect(api.getSystemVariantString!('missing')).toBe('');
     db.exec('COMMIT');
-    const previous = api.getSystemVariantString!("quoted'id");
+    const previous = api.getSystemVariantString!("quoted'identifier");
     db.exec(
       "CREATE TRIGGER variant_history_fail BEFORE INSERT ON xtea_app_history BEGIN SELECT RAISE(ABORT, 'history failure'); END",
     );
     db.exec('BEGIN IMMEDIATE');
-    expect(() => call("quoted'id", 'should rollback')).toThrow('history failure');
-    expect(api.getSystemVariantString!("quoted'id")).toBe(previous);
+    expect(() => call("quoted'identifier", 'should rollback')).toThrow('history failure');
+    expect(api.getSystemVariantString!("quoted'identifier")).toBe(previous);
     db.exec('ROLLBACK');
     db.exec('DROP TRIGGER variant_history_fail');
     const bad = { ...model.document, attributes: {} };
@@ -225,7 +229,7 @@ test('set independently commits counter/history/version, inserts short and quote
 
 test('RV01 variant inserts and updates keep Unicode CHAR version keys independent from bare K across restart', () => {
   const { db, model, api, store, project } = setup('UnicodeVersions');
-  const codes = ['K', 'K\u3000', 'K\u00a0', 'K\u00a0\u3000'];
+  const codes = ['K', 'K\u3000', 'K\u00a0', 'K\u00a0\u3000'].map((code) => 'VARIANT_ID' + code);
   const editor = model.document.functions[0]!.id;
   const read = (code: string) => store.applicationRecord(project, editor, { IDVARIANT: code });
   const versions = () =>
@@ -441,12 +445,12 @@ test('XF000 autonomous variants survive guest cancellation, script exception and
         .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY at,id')
         .all(),
     });
-    const change = `session.setSystemVariant('EXIST', 'changed'); session.setSystemVariant('NEW', "O'Brien");`;
+    const change = `session.setSystemVariant('EXIST', 'changed'); session.setSystemVariant('NEW_VARIANT', "O'Brien");`;
     let result = await run(change, 2);
     expect(result.status, result.error).toBe('completed');
     expect(saved().rows).toMatchObject([
       { id: 'EXIST', value: 'changed', counter: 1 },
-      { id: 'NEW', value: "O'Brien", counter: 0 },
+      { id: 'NEW_VARIANT', value: "O'Brien", counter: 0 },
     ]);
     expect(saved().history).toHaveLength(2);
     result = await run(change + `instance.cancelWithMessage('cancelled');`, 3);
@@ -464,7 +468,7 @@ test('XF000 autonomous variants survive guest cancellation, script exception and
     const committed = saved();
     expect(committed.rows).toMatchObject([
       { id: 'EXIST', value: 'changed', counter: 4 },
-      { id: 'NEW', value: "O'Brien", counter: 3 },
+      { id: 'NEW_VARIANT', value: "O'Brien", counter: 3 },
     ]);
     expect(committed.versions).toHaveLength(2);
     expect(committed.history).toHaveLength(8);
@@ -512,7 +516,7 @@ test('interactive RuleExecution autonomous writes do not dirty the owner and sur
           phase: '',
           event: 'execute',
           attributes: {},
-          text: `session.setSystemVariant('SHORT','text');`,
+          text: `session.setSystemVariant('LONGER_NAME','text');`,
         },
       ],
       'execute',
@@ -559,9 +563,9 @@ test('imported VariantsTable metadata follows the same guest reads and transacti
       event: 'execute',
       attributes: {},
       text: `
-    session.setSystemVariant('PATH', '<CURRENT>/archive');
-    if(session.getSystemVariantString('PATH')!=='xtea://project/archive') throw new Error('read after write');
-    session.setSystemVariant('PATH', '7');
+    session.setSystemVariant('PATH_SETTING', '<CURRENT>/archive');
+    if(session.getSystemVariantString('PATH_SETTING')!=='xtea://project/archive') throw new Error('read after write');
+    session.setSystemVariant('PATH_SETTING', '7');
     instance.commit();
   `,
     },
@@ -579,12 +583,12 @@ test('imported VariantsTable metadata follows the same guest reads and transacti
     expect(response.status, response.error).toBe('completed');
     bindSession(db, newRuntimeSession(db, doc, app.revision + 1), doc);
     const api = sessionApi(db, doc);
-    expect(api.getSystemVariantString!('PATH')).toBe('7');
+    expect(api.getSystemVariantString!('PATH_SETTING')).toBe('7');
     expect(api.getSystemVariantInteger!('missing')).toBe(0);
     const physical = quote(physicalTable(db, doc.id, 'ForeignControl'));
     expect(
       db.prepare(`SELECT rtrim(TXNAME) name,rtrim(TXTYPE) type,UPDCOUNTER FROM ${physical}`).get(),
-    ).toMatchObject({ name: 'PATH', type: 'STRING', UPDCOUNTER: 1 });
+    ).toMatchObject({ name: 'PATH_SETTI', type: 'STRING', UPDCOUNTER: 1 });
     expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(2);
   } finally {
     db.close();

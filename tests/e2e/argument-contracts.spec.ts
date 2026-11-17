@@ -264,7 +264,7 @@ for (const kind of transactionReportKinds) {
           );
           expect(
             (await (await page.request.get(base + '/execute')).json()).session.attributes,
-          ).toEqual(committed ? { ...sessionBefore, reportMap: 'pending' } : sessionBefore);
+          ).toEqual({ ...sessionBefore, reportMap: 'pending' });
           await reloadSettled(page);
           await settled(page);
           expect(rows()).toEqual(before);
@@ -358,6 +358,8 @@ for (const kind of transactionReportKinds) {
       expect(notes[0].values[f.lookup.id + '.CODE']).toBe('AFTER');
       expect((await (await page.request.get(base + '/execute')).json()).session.attributes).toEqual(
         {
+          parentPending: 'discard',
+          childPending: 'discard',
           afterFailure: 'kept',
         },
       );
@@ -519,18 +521,13 @@ for (const invocation of ['instance', 'session'] as const)
         expect(after.versions.length).toBe(kept.versions.length + 1);
         expect(
           (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
-        ).toEqual(
-          checkpoint === 'leaf'
-            ? {
-                checkpoint: 'leaf',
-                parentPending: 'discard',
-                childPending: 'discard',
-                afterFailure: 'kept',
-              }
-            : checkpoint === 'parent'
-              ? { checkpoint: 'parent', afterFailure: 'kept' }
-              : { afterFailure: 'kept' },
-        );
+        ).toEqual({
+          ...(checkpoint === 'none' ? {} : { checkpoint }),
+          parentPending: 'discard',
+          childPending: 'discard',
+          leafPending: 'discard',
+          afterFailure: 'kept',
+        });
         expect(state.outputs).toHaveLength(checkpoint === 'leaf' ? 2 : 1);
         for (const output of state.outputs!) {
           const pdf = await page.request.get(
@@ -583,7 +580,13 @@ for (const invocation of ['instance', 'session'] as const)
         expect(after.versions.length).toBe(kept.versions.length + 1);
         expect(
           (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
-        ).toEqual({ ...sessionKept, afterFailure: 'kept' });
+        ).toEqual({
+          ...sessionKept,
+          parentPending: 'discard',
+          childPending: 'discard',
+          leafPending: 'discard',
+          afterFailure: 'kept',
+        });
         const url = await page
           .getByRole('link', { name: 'PDFをダウンロード', exact: true })
           .getAttribute('href');
@@ -609,7 +612,17 @@ for (const invocation of ['instance', 'session'] as const)
       expect(f.observe()).toEqual(kept);
       expect(
         (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
-      ).toEqual(sessionKept);
+      ).toEqual(
+        outcome === 'priorTerminal'
+          ? sessionKept
+          : {
+              ...sessionKept,
+              parentPending: 'discard',
+              childPending: 'discard',
+              leafPending: 'discard',
+              afterFailure: 'kept',
+            },
+      );
       await reloadSettled(page);
       expect(f.observe()).toEqual(kept);
     });
@@ -805,7 +818,13 @@ for (const invocation of ['instance', 'session'] as const)
       }
       expect(
         (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
-      ).toEqual(terminalSuccess ? { ...sessionBefore, DELETE_PENDING: 'pending' } : sessionBefore);
+      ).toEqual(
+        outcome === 'invalidMap99'
+          ? { ...sessionBefore, DELETE_PENDING: 'discard' }
+          : terminalSuccess || outcome.startsWith('late') || outcome.startsWith('snapshot')
+            ? { ...sessionBefore, DELETE_PENDING: 'pending' }
+            : sessionBefore,
+      );
       await reloadSettled(page);
       expect((await readRecords(page, rowsUrl, { settle: true })).records).toEqual(after.records);
     });
@@ -1248,7 +1267,7 @@ for (const type of ['XF100', 'XF300'] as const)
     const after = await readRecords(page, durableUrl, { settle: true });
     expect(after.records).toEqual(before.records);
     expect((await (await page.request.get(f.base + '/execute')).json()).session.attributes).toEqual(
-      beforeSession,
+      { ...beforeSession, 'parent-pending': 'discard', 'read-pending': 'discard' },
     );
   });
 
@@ -1513,7 +1532,7 @@ for (const code of ['zero', '99', 'missing', 'null'] as const)
       expect(afterSession['parent-pending']).toBe('pending');
     } else {
       expect(after.records).toEqual(before.records);
-      expect(afterSession).toEqual(beforeSession);
+      expect(afterSession).toEqual({ ...beforeSession, 'parent-pending': 'pending' });
     }
     expect(
       await (
@@ -1634,7 +1653,7 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
         .attributes;
       if (contract.finalCode === '99') {
         expect(after.records).toEqual(before.records);
-        expect(afterSession).toEqual(beforeSession);
+        expect(afterSession).toEqual({ ...beforeSession, 'parent-pending': 'pending' });
       } else {
         expect(after.records[0].values[f.headerEdit.table + '.TITLE']).toBe('parent pending');
         expect(after.records[0].revision).not.toBe(before.records[0].revision);

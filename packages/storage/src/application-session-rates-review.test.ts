@@ -62,8 +62,8 @@ function fixture() {
   return { db, model, table, call, guest, both, bothFail };
 }
 
-test('tax control dates reject embedded junk without changing shared date inputs (direct + guest)', () => {
-  const { db, table, both, bothFail } = fixture();
+test('tax control parse failures return zero without changing shared date inputs (direct + guest)', () => {
+  const { db, table, both } = fixture();
   try {
     for (const [start, expected] of [
       ['20280401', 8],
@@ -72,14 +72,12 @@ test('tax control dates reject embedded junk without changing shared date inputs
       db.prepare(`UPDATE ${table('tax')} SET DTSTART=? WHERE ENTRY=1`).run(start);
       both('getTaxAmount', ['2028/04/01', 100, 'A'], expected);
     }
-    for (const malformed of ['2028X04X01', '2028/04/01', '2028-04-01junk', '2028-02-30']) {
+    for (const malformed of ['2028X04X01', '2028/04/01', '2028-04-01junk']) {
       db.prepare(`UPDATE ${table('tax')} SET DTSTART=? WHERE ENTRY=1`).run(malformed);
-      bothFail(
-        'getTaxAmount',
-        ['2028-04-01', 100, 'A'],
-        malformed === '2028-02-30' ? '存在しない' : '開始日形式',
-      );
+      both('getTaxAmount', ['2028-04-01', 100, 'A'], 0);
     }
+    db.prepare(`UPDATE ${table('tax')} SET DTSTART=? WHERE ENTRY=1`).run('2028-02-30');
+    both('getTaxAmount', ['2028-04-01', 100, 'A'], 8);
   } finally {
     db.close();
   }
@@ -90,7 +88,7 @@ test('both tax overloads preserve Java float/int rounding and saturation; absent
   try {
     const configuredTax = model.document.attributes.TaxTable!;
     model.document.attributes.TaxTable = '';
-    bothFail('getTaxAmount', ['2028-04-01', 100, 'A'], 'TaxTable');
+    both('getTaxAmount', ['2028-04-01', 100, 'A'], 0);
     model.document.attributes.TaxTable = configuredTax;
     for (const [date, amount, category, expected] of [
       ['2028-04-01', 999, 'A', 79],
@@ -116,9 +114,9 @@ test('both tax overloads preserve Java float/int rounding and saturation; absent
     both('getTaxAmount', ['2028-04-01', 1000000000], 2147483647);
     both('getTaxAmount', ['2028-04-01', -1000000000], -2147483648);
     bothFail('getTaxAmount', ['2028-04-01', 2147483648], '32ビット');
-    bothFail('getTaxAmount', ['2028-02-30', 100], '存在しない');
+    both('getTaxAmount', ['2028-02-30', 100], 0);
     db.exec(`UPDATE ${table('tax')} SET VLTAXRATE='broken'`);
-    bothFail('getTaxAmount', ['2028-04-01', 100], '数値');
+    both('getTaxAmount', ['2028-04-01', 100], 0);
     db.exec(`UPDATE ${table('tax')} SET VLTAXRATE='0.08'`);
     db.exec(
       `INSERT INTO ${table('tax')} (ENTRY,DTSTART,KBKAZEI,VLTAXRATE) VALUES (3,'2028-04-01','A','0.1')`,
@@ -147,8 +145,8 @@ test('annual/monthly middle, buy, sell, fiscal date, local currency and both fal
       both(method, args, expected);
     db.exec(`UPDATE ${table('monthly')} SET VLRATEM='0.123456789'`);
     both('getMonthlyExchangeRate', ['EUR', 2028, 1, 'other'], Math.fround(0.123456789));
-    bothFail('getAnnualExchangeRate', ['USD', 2028, 'TTB'], '見つかりません');
-    bothFail('getMonthlyExchangeRate', ['USD', 2028, 1, 'TTB'], '見つかりません');
+    both('getAnnualExchangeRate', ['USD', 2028, 'TTB'], 0);
+    both('getMonthlyExchangeRate', ['USD', 2028, 1, 'TTB'], 0);
     bothFail('getMonthlyExchangeRate', ['EUR', 'bad', 'TTB'], '日付');
   } finally {
     db.close();
@@ -160,13 +158,17 @@ test('malformed, nonfinite, duplicate and missing rate tables fail identically t
   try {
     const annual = model.document.attributes.ExchangeRateAnnualTable;
     model.document.attributes.ExchangeRateAnnualTable = '';
-    bothFail('getAnnualExchangeRate', ['EUR', 2028, 'TTB'], 'ExchangeRateAnnualTable');
+    both('getAnnualExchangeRate', ['EUR', 2028, 'TTB'], 0);
     model.document.attributes.ExchangeRateAnnualTable = annual!;
     const monthly = model.document.attributes.ExchangeRateMonthlyTable;
     model.document.attributes.ExchangeRateMonthlyTable = '';
-    bothFail('getMonthlyExchangeRate', ['EUR', 2028, 1, 'TTB'], 'ExchangeRateMonthlyTable');
+    both('getMonthlyExchangeRate', ['EUR', 2028, 1, 'TTB'], 0);
     model.document.attributes.ExchangeRateMonthlyTable = monthly!;
-    for (const invalid of ['bogus', '1e39', '-1e39']) {
+    db.prepare(`UPDATE ${table('annual')} SET VLRATEB=?`).run('bogus');
+    db.prepare(`UPDATE ${table('monthly')} SET VLRATEB=?`).run('bogus');
+    both('getAnnualExchangeRate', ['EUR', 2028, 'TTB'], 1.125);
+    both('getMonthlyExchangeRate', ['EUR', 2028, 1, 'TTB'], 0);
+    for (const invalid of ['1e39', '-1e39']) {
       db.prepare(`UPDATE ${table('annual')} SET VLRATEB=?`).run(invalid);
       bothFail('getAnnualExchangeRate', ['EUR', 2028, 'TTB'], '数値');
       db.prepare(`UPDATE ${table('monthly')} SET VLRATEB=?`).run(invalid);
@@ -185,7 +187,7 @@ test('malformed, nonfinite, duplicate and missing rate tables fail identically t
     );
     bothFail('getMonthlyExchangeRate', ['EUR', 2028, 1, 'TTB'], '重複');
     db.exec(`DELETE FROM ${table('monthly')} WHERE ENTRY=2`);
-    bothFail('getMonthlyExchangeRate', ['EUR', 2028, 13, 'TTB'], '月度');
+    both('getMonthlyExchangeRate', ['EUR', 2028, 13, 'TTB'], 1.5);
   } finally {
     db.close();
   }
@@ -215,7 +217,7 @@ test('classification empty/null inputs and descriptions, duplicates and configur
     model.document.attributes.UserVariantsTable = '';
     bothFail('getUserVariantDescription', ['STATUS', 'A'], 'UserVariantsTable');
     model.document.attributes.UserVariantsTable = model.tax.id;
-    bothFail('getUserVariantDescription', ['STATUS', 'A'], 'UserVariantsTable');
+    both('getUserVariantDescription', ['STATUS', 'A'], '');
     model.document.attributes.UserVariantsTable = original!;
     both('getUserVariantDescription', ['STATUS', 'A'], 'Description');
   } finally {

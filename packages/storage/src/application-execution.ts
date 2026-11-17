@@ -59,7 +59,12 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { missingReferenceValue } from './application-record-values';
 import { validateHeaderKeyDialogValue } from './application-header-key-input';
-import { bindSession, sessionApi, type RuntimeSession } from './application-session';
+import {
+  bindSession,
+  sessionApi,
+  restoreRuntimeSession,
+  type RuntimeSession,
+} from './application-session';
 import {
   FieldValidationError,
   StorageError,
@@ -359,7 +364,7 @@ export class ScriptExecution {
     if (rollback) {
       for (const id of this.outputs.keys()) if (!boundary.outputs.has(id)) this.outputs.delete(id);
       if (!this.transactionFailure) recoverNumbering(this.db);
-      Object.assign(this.session, structuredClone(boundary.session));
+      restoreRuntimeSession(this.session, boundary.session);
       this.dirty = boundary.dirty;
     }
   }
@@ -2183,7 +2188,7 @@ export class ScriptExecution {
       throw terminalHostError(new Error('処理のAPI呼出回数が上限を超えました。'));
   }
   private resetSession() {
-    Object.assign(this.session, structuredClone(this.checkpoint));
+    restoreRuntimeSession(this.session, this.checkpoint);
   }
   /** Native closeFunction dereferences its final code before committing shared writes.
    * Explicit script commits remain independent of a transient return map. */
@@ -4072,9 +4077,9 @@ export class ScriptExecution {
         throw new Error(
           String(result.returnMap.RETURN_MESSAGE ?? '呼び出した処理が失敗しました。'),
         );
-      // Session attributes are in-memory state, not JDBC writes: a successful
-      // read-only XF000 may publish them on ordinary close. Failed runs still
-      // restore the latest committed checkpoint in the catch path below.
+      // Session attributes are in-memory state, not JDBC writes. Ordinary
+      // close and failure both preserve them; the SQL checkpoint still governs
+      // rows, audit, versions and output publication.
       if (this.dirty && result.returnMap.RETURN_CODE !== '99')
         throw new Error(
           '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',

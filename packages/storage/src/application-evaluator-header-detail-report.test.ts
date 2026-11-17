@@ -97,7 +97,7 @@ for (const location of ['header', 'detail'] as const) {
   for (const legacy of [false, true])
     for (const kind of ['insert', 'update', 'delete'] as const)
       for (const stage of ['checkOnly', 'after', 'uncaughtAfter'] as const)
-        test(`RV-S08-1020-02 XF390 ${location} ${legacy ? 'legacy' : 'multiple'}: missing identifier in ${kind}/${stage} rolls back rows, history, versions and Session`, async () => {
+        test(`RV-S08-1020-02 XF390 ${location} ${legacy ? 'legacy' : 'multiple'}: missing identifier in ${kind}/${stage} rolls back rows, history, versions but retains Session memory`, async () => {
           const f = harness(legacy, (f) => {
             const checkOnly = stage === 'checkOnly';
             const event = (checkOnly ? 'B' : 'A') + { insert: 'C', update: 'U', delete: 'D' }[kind];
@@ -144,10 +144,12 @@ for (const location of ['header', 'detail'] as const) {
             expect(done.outputs).toHaveLength(1);
           }
           expect(f.snapshot()).toEqual(before);
-          for (const key of ['MissingLookupAttempt', 'MissingBranch'])
-            expect(
-              f.store.activeApplication(f.id, 'owner').session.attributes[key],
-            ).toBeUndefined();
+          expect(
+            f.store.activeApplication(f.id, 'owner').session.attributes.MissingLookupAttempt,
+          ).toBe('pending');
+          expect(
+            f.store.activeApplication(f.id, 'owner').session.attributes.MissingBranch,
+          ).toBeUndefined();
           const fresh = await f.start('direct', 'save', false);
           expect(fresh.status, fresh.error).toBe('completed');
           expect(f.snapshot().tables[2]).toHaveLength(kind === 'insert' ? 3 : 4);
@@ -238,7 +240,7 @@ for (const location of ['header', 'detail'] as const) {
           );
           for (const key of ['ReportEvaluatorChild', 'ReportEvaluatorAttempt'])
             expect(f.store.activeApplication(f.id, 'owner').session.attributes[key]).toBe(
-              saved ? 'pending' : undefined,
+              'pending',
             );
           if (caller === 'direct' && !saved) expect(after).toEqual(before);
           expect(after.tables[0]![0]!.TITLE).toBe(
@@ -283,9 +285,11 @@ for (const location of ['header', 'detail'] as const) {
           expect(failed.outputs).toBeUndefined();
           expect(f.snapshot()).toEqual(before);
           for (const key of ['ReportEvaluatorChild', 'ReportEvaluatorAttempt'])
-            expect(
-              f.store.activeApplication(f.id, 'owner').session.attributes[key],
-            ).toBeUndefined();
+            expect(f.store.activeApplication(f.id, 'owner').session.attributes[key]).toBe(
+              key === 'ReportEvaluatorChild' && ['quota', 'interrupt'].includes(mode)
+                ? undefined
+                : 'pending',
+            );
           const fresh = await f.start(caller, 'save', false);
           expect(fresh.status, fresh.error).toBe('completed');
           expect(fresh.commits).toBe(1);
@@ -312,7 +316,7 @@ for (const location of ['header', 'detail'] as const) {
           expect(f.snapshot()).toEqual(before);
           expect(
             f.store.activeApplication(f.id, 'owner').session.attributes.ReportEvaluatorChild,
-          ).toBeUndefined();
+          ).toBe('pending');
         } else {
           expect(done.status).toBe('failed');
           expect(done.error).toContain('after report evaluator checkpoint');

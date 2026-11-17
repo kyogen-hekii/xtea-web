@@ -613,13 +613,9 @@ for (const alternate of [false, true])
       }
       const attributes = (await (await page.request.get(base + '/execute')).json()).session
         .attributes;
-      expect(attributes.OptionDelete).toBe(
-        mode === 'checkpoint' ||
-          (outcome === 'finish' && mode !== 'rollback' && mode !== 'atomicCheck')
-          ? 'pending'
-          : undefined,
-      );
-      expect(attributes.OptionDeleteLater).toBeUndefined();
+      // Session memory survives CHECK/failure/cancel independently of SQL rows.
+      expect(attributes.OptionDelete).toBe('pending');
+      expect(attributes.OptionDeleteLater).toBe(mode === 'checkpoint' ? 'discard' : undefined);
       expect(errors).toEqual([]);
     });
 
@@ -821,7 +817,7 @@ for (const alternate of [false, true])
           expect(done.commits).toBe(1);
           expect(done.outputs ?? []).toEqual([]);
           expect(observe()).toEqual(baseline);
-          expect((await attributes()).optionReport).toBeUndefined();
+          expect((await attributes()).optionReport).toBe('pending');
         } else {
           const checkpoint = observe();
           const codes =
@@ -862,9 +858,7 @@ for (const alternate of [false, true])
             COUNT: 4,
           });
           expect(done.outputs).toHaveLength(1);
-          expect((await attributes()).optionReport).toBe(
-            mode === 'rollback' ? undefined : 'pending',
-          );
+          expect((await attributes()).optionReport).toBe('pending');
         }
       } else {
         if (!direct && outcome !== 'cancel') {
@@ -1102,8 +1096,8 @@ for (const alternate of [false, true])
           expect(done.commits).toBe(1);
           expect(done.outputs ?? []).toEqual([]);
           expect(observe()).toEqual(baseline);
-          expect((await attributes()).optionH).toBeUndefined();
-          expect((await attributes()).optionL).toBeUndefined();
+          expect((await attributes()).optionH).toBe('pending');
+          expect((await attributes()).optionL).toBe('pending');
         } else {
           const checkpoint = observe();
           const codes =
@@ -1156,7 +1150,7 @@ for (const alternate of [false, true])
             N_FRESH: 1,
           });
           expect(done.outputs).toHaveLength(1);
-          expect((await attributes()).optionH).toBe(mode === 'rollback' ? undefined : 'pending');
+          expect((await attributes()).optionH).toBe('pending');
         }
       } else {
         if (!direct && outcome !== 'cancel') {
@@ -1183,7 +1177,9 @@ for (const alternate of [false, true])
         expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
         expect(done.outputs ?? []).toEqual([]);
         expect(observe()).toEqual(committed);
-        expect((await attributes()).optionLTail).toBeUndefined();
+        expect((await attributes()).optionLTail).toBe(
+          ['L:third', 'N:fresh'].includes(stop ?? '') ? 'pending' : undefined,
+        );
       }
       expect(errors).toEqual([]);
     });

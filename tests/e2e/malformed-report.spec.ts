@@ -118,7 +118,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const)
           await expect(after).not.toContainText(f.diagnostic);
           await after.getByRole('button', { name: 'Continue', exact: true }).click();
         } else {
-          expect(await attributes()).toEqual({ keep: 'kept', after: 'kept' });
+          expect(await attributes()).toEqual({ keep: 'kept', before: 'discard', after: 'kept' });
           await dialog
             .getByRole('button', {
               name: caller === 'checklist' ? '選択を確定' : 'Continue',
@@ -157,7 +157,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const)
       expect(after.versions.slice(0, before.versions.length)).toEqual(before.versions);
       expect(after.history.length).toBe(before.history.length + 2);
       expect(after.versions.length).toBe(before.versions.length + 2);
-      expect(await attributes()).toEqual({ keep: 'kept', after: 'kept' });
+      expect(await attributes()).toEqual({ keep: 'kept', before: 'discard', after: 'kept' });
       await expect(page.getByRole('log')).toContainText(f.diagnostic);
       await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(
         0,

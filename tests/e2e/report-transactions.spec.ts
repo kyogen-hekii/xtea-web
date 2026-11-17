@@ -14,7 +14,7 @@ import { reloadSettled, settled } from './support/settle';
 
 for (const kind of transactionReportKinds)
   for (const mode of ['child-retry', 'missing-01', 'handled-99'] as const)
-    test(`${kind} ${mode}: browser restore/cancel retains only shared committed business, audit, revisions and Session`, async ({
+    test(`${kind} ${mode}: browser restore/cancel retains committed SQL and executed Session memory`, async ({
       page,
       browser,
     }) => {
@@ -51,6 +51,9 @@ for (const kind of transactionReportKinds)
           ),
         ];
       } else if (mode === 'handled-99') {
+        // Session.java:4289–4298: actual live getters must retain executed effects,
+        // independently of the separate HTTP view's published checkpoint.
+        const assertLiveMemory = `if(session.getAttribute('parent')!=='pending' || session.getAttribute('beforeReport')!=='retained' || session.getAttribute('reportOnly')!=='discard' || session.getAttribute('report')!=='kept')throw Error('live Session memory lost across handled99');`;
         f.root.scripts[0]!.text = `${f.pending}instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${f.parent.id}');${f.note('LATER')}session.setAttribute('pending','discard');${f.wait('Parent after report')}`;
         f.parent.scripts.push(
           reportRule(
@@ -60,7 +63,7 @@ for (const kind of transactionReportKinds)
             `if(${f.prefix}Parent_PROJECT_TITLE.value==='handled'){
         ${f.note('PARENT_BEFORE')}session.setAttribute('beforeReport','retained');${f.call}
         if(instance.returnMap.get('RETURN_CODE')!=='99')throw Error('expected report 99');
-        instance.returnMap.put('RETURN_CODE','00');session.setAttribute('report','kept');${f.wait('Handled report 99')}
+        instance.returnMap.put('RETURN_CODE','00');session.setAttribute('report','kept');${assertLiveMemory}${f.wait('Handled report 99')}${assertLiveMemory}
       }`,
           ),
         );
@@ -201,8 +204,12 @@ for (const kind of transactionReportKinds)
         const handled = page.getByRole('dialog', { name: 'Handled report 99', exact: true });
         await expect(handled).toBeVisible();
         expect(observe()).toEqual(before);
-        expect((await attributes()).parent).toBeUndefined();
+        // No commit has occurred. GET /execute is a published-state observer,
+        // not the live Session above (index.ts:1582–1597). Reload must not publish it.
+        expect(await attributes()).toEqual({});
         await reloadSettled(page);
+        expect(await attributes()).toEqual({});
+        expect(observe()).toEqual(before);
         await handled.getByRole('button', { name: 'Continue', exact: true }).click();
       }
       const parent = page.getByRole('dialog', { name: 'Parent after report', exact: true });
@@ -221,8 +228,8 @@ for (const kind of transactionReportKinds)
       expect(checkpoint.versions.length).toBe(
         before.versions.length + (mode === 'child-retry' ? 3 : 2),
       );
-      expect((await attributes()).pending).toBeUndefined();
-      expect((await attributes()).reportOnly).toBeUndefined();
+      expect((await attributes()).pending).toBe(mode === 'child-retry' ? 'discard' : undefined);
+      expect((await attributes()).reportOnly).toBe(mode === 'handled-99' ? 'discard' : undefined);
       if (mode === 'handled-99') {
         expect(checkpoint.tables[2]![0]!.TITLE).toBe('handled');
         expect(await attributes()).toMatchObject({ beforeReport: 'retained' });
@@ -244,8 +251,14 @@ for (const kind of transactionReportKinds)
       await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
       await expect(parent).toHaveCount(0);
       expect(observe()).toEqual(checkpoint);
-      expect(await attributes()).toMatchObject({ parent: 'pending', report: 'kept' });
-      expect((await attributes()).pending).toBeUndefined();
+      // JDBC rollback/cancel never rewinds the executed Session attributeMap
+      // (Session.java:3297–3328,4289–4298), including the formerly unpublished parent.
+      expect(await attributes()).toEqual({
+        parent: 'pending',
+        report: 'kept',
+        pending: 'discard',
+        ...(mode === 'handled-99' ? { beforeReport: 'retained', reportOnly: 'discard' } : {}),
+      });
       expect(errors).toEqual([]);
     });
 
@@ -368,7 +381,13 @@ for (const kind of transactionReportKinds)
         expect(after.versions.slice(0, kept.versions.length)).toEqual(kept.versions);
         expect(after.history.length).toBe(kept.history.length + 1);
         expect(after.versions.length).toBe(kept.versions.length + 1);
-        expect(await attributes()).toEqual({ keep: 'kept', after: 'kept' });
+        // Native exception→99 rolls back SQL only; both pending markers ran.
+        expect(await attributes()).toEqual({
+          keep: 'kept',
+          rootPending: 'discard',
+          reportPending: 'discard',
+          after: 'kept',
+        });
       } else {
         expect(state.status, state.error).toBe('failed');
         expect(state.error).toContain('RETURN_CODE must be a non-null scalar');
@@ -376,7 +395,12 @@ for (const kind of transactionReportKinds)
         expect(state.pending).toBeUndefined();
         expect(state.commits).toBe(1);
         expect(observe()).toEqual(kept);
-        expect(await attributes()).toEqual({ keep: 'kept' });
+        // Trusted refusal suppresses AFTER/commit/output, not already-run memory effects.
+        expect(await attributes()).toEqual({
+          keep: 'kept',
+          rootPending: 'discard',
+          reportPending: 'discard',
+        });
       }
       expect(state.outputs ?? []).toEqual([]);
       await expect(owner).toHaveCount(0);

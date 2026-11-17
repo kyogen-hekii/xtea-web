@@ -93,10 +93,18 @@ test.each([
 ])('invalid/zero date %s is diagnosed, never silently today', (value) => {
   expect(() => formatEditDate(value, 'jp10', context)).toThrow(EditCodeError);
 });
+test('extended civil years are explicit output projections, never admitted stored dates', () => {
+  const value = { year: 10000, month: 1, day: 1 };
+  expect(() => formatCivilDateParts(value, 'jp10')).toThrow(EditCodeError);
+  expect(formatCivilDateParts(value, 'jp10', false, 'projection')).toBe('10000/01/01');
+  expect(formatCivilDateParts(value, 'jp50', false, 'projection')).toBe('令和7982年01月01日');
+});
+
 test('date invalid codes, era range, invalid context, bad instant and field-null contract', () => {
   for (const code of ['JP10', 'jp12', null, undefined, 'yyyy-MM-dd'])
     expect(() => formatEditDate('', code, context)).toThrow('表示形式');
-  expect(() => formatEditDate('1868-09-07', 'jp50', context)).toThrow('元号');
+  expect(formatEditDate('1868-09-07', 'jp50', context)).toBe('明治01年09月07日');
+  expect(() => formatEditDate('1867-12-31', 'jp50', context)).toThrow('元号');
   expect(() => formatEditDate(null, '', { ...context, offsetMinutes: 841 })).toThrow('オフセット');
   expect(() => formatEditDate(new Date(NaN), '', context)).toThrow('日付');
   expect(() => formatCivilDateParts({ year: 2028, month: 2, day: 29, second: 60 }, '')).toThrow();

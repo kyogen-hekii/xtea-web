@@ -709,10 +709,12 @@ for (const outcome of [
       }
       const current = store.applicationRecord(id, controlForm.id, { IDNUMBER: 'PLAIN' }, 'owner');
       expect(current.values[numbers.numbers.id + '.NRCURRENT']).toBe('8');
-      expect(store.activeApplication(id, 'owner').session.attributes.prefix).toBe(
-        normal ? 'kept' : undefined,
+      expect(store.activeApplication(id, 'owner').session.attributes.prefix).toBe('kept');
+      expect(store.activeApplication(id, 'owner').session.attributes.tail).toBe(
+        ['exception', 'batch-exception', 'batch-refusal'].includes(outcome)
+          ? undefined
+          : 'discarded',
       );
-      expect(store.activeApplication(id, 'owner').session.attributes.tail).toBeUndefined();
       const journal = openDatabase(join(store.root, id, 'data.sqlite3.numbers'));
       try {
         expect(journal.prepare('SELECT * FROM events').all()).toHaveLength(1);

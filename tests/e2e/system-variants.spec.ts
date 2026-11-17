@@ -16,9 +16,9 @@ test('Web-created control metadata drives guest updates and persists across brow
       phase: '',
       attributes: {},
       text: `
-    session.setSystemVariant('NEW', "O'Brien");
-    session.setSystemVariant('NEW', "<CURRENT>/reports");
-    session.setAttribute('Saved',session.getSystemVariantString('NEW'));
+    session.setSystemVariant('NEW_SETTING', "O'Brien");
+    session.setSystemVariant('NEW_SETTING', "<CURRENT>/reports");
+    session.setAttribute('Saved',session.getSystemVariantString('NEW_SETTING'));
     instance.commit();
     instance.returnMap.put('RETURN_MESSAGE','Settings saved');
   `,

@@ -181,13 +181,17 @@ for (const kind of transactionReportKinds) {
         expect(done.outputs ?? []).toEqual([]);
         expect(done.commits).toBe(checkpoint === 'none' ? 1 : 2);
         expect(f.raw()).toEqual(kept);
-        expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual(
-          checkpoint === 'parent'
-            ? { keep: 'true', after: 'true' }
+        expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+          rootPending: 'true',
+          reportPending: 'true',
+          childPending: 'true',
+          after: 'true',
+          ...(checkpoint === 'parent'
+            ? { keep: 'true' }
             : checkpoint === 'report'
-              ? { rootPending: 'true', reportKeep: 'true', after: 'true' }
-              : { after: 'true' },
-        );
+              ? { reportKeep: 'true' }
+              : {}),
+        });
       });
 
   test(`RV06 ${kind}: caller rollback after caught report99 preserves only the prior checkpoint`, async () => {
@@ -203,7 +207,13 @@ for (const kind of transactionReportKinds) {
     expect(done.result).not.toHaveProperty('CAUGHT');
     expect(done.commits).toBe(1);
     expect(f.raw()).toEqual(kept);
-    expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({ keep: 'true' });
+    expect(f.store.activeApplication(f.id, 'owner').session.attributes).toEqual({
+      keep: 'true',
+      rootPending: 'true',
+      reportPending: 'true',
+      childPending: 'true',
+      after: 'true',
+    });
   });
 
   test(`RV06 ${kind}: direct caught report error retains native99 with separate error presentation and no PDF`, async () => {
@@ -373,7 +383,11 @@ for (const kind of transactionReportKinds)
           expect(after.versions.slice(0, before.versions.length)).toEqual(before.versions);
           expect(after.history.length).toBe(before.history.length + 1);
           expect(after.versions.length).toBe(before.versions.length + 1);
-          expect(published).toEqual({ keep: 'kept' });
+          expect(published).toEqual({
+            keep: 'kept',
+            rootPending: 'discard',
+            reportPending: 'discard',
+          });
           expect(done.outputs ?? []).toEqual([]);
         });
 

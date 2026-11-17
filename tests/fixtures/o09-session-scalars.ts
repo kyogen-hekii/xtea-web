@@ -83,6 +83,19 @@ export function o09SessionScalar(imported: boolean, item: ScalarCase) {
     changes: entry.children.filter((n) => n.name === 'Change').map((n) => n.attributes.SQL!),
   };
 }
+// Keep finding IDs on fixed assertions as well as unresolved/recorded outcomes.
+export const scalarRecordedDifferences = new Set([
+  'annual-duplicate',
+  'monthly-duplicate',
+  'tax-duplicate',
+  'code-duplicate',
+  'tax-int-overflow',
+  // The uncategorized two-row tie has the same unordered selection boundary
+  // as -17, not a portable tax coercion rule (see FIX-1113b).
+  'tax-ambiguous',
+]);
+// ADR 0009 / D18(a): preserve empty dates rather than inventing today's date.
+export const scalarD18Differences = new Set(['format-date-input-57', 'format-date-input-61']);
 export const scalarDifference: Record<string, string> = {
   'monthly-previous-year': 'O09-1113A-16',
   'annual-missing': 'O09-1113A-16',

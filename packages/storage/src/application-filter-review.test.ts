@@ -183,7 +183,7 @@ for (const operation of ['commit', 'rollback'] as const)
         expect.soft(failed.error).toContain('取引');
         expect.soft(failed.commits).toBe(1);
         expect.soft(raw()).toEqual(checkpoint);
-        expect.soft(session()).toEqual(published);
+        expect.soft(session()).toEqual({ ...published, pending: 'discard' });
 
         // A fresh legitimate execution can still checkpoint, reflect/select and
         // publish session state after the rejected getter released its scope.

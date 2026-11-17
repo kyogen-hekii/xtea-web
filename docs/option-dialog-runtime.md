@@ -4,7 +4,7 @@
 
 Read-only reference: `../.orchestration/sources/XeadDriver/src/xeadDriver/` (Driver public 1.3.34, `6c077773`, pinned in `docs/inventory/sources.json`). Distribution documentation is 1.3.36; `Session.HTML:241–246` is indexed in `manual-coverage.json` / `details.json`. This implementation is source-backed, not a new distribution GUI comparison or independent review.
 
-- `XFOptionDialog.java:83–110`: append string options in order, including duplicates; invalid indices return `""`; row count; explicit width.
+- `XFOptionDialog.java:83–110`: append string options in order, including duplicates; invalid indices after the Java-int argument conversion return `""`; row count; explicit width. FIX-1113b/W14: public guest0.5 and nonnumeric string indexes coerce to0, rather than being rejected as nonintegers. This does not relax authenticated RPC reply validation.
 - `XFOptionDialog.java:112–142`: each request resets the result to -1, builds a new single-selection list initially selecting index 0, retains all options, and freezes automatic width on the first request until `setWidth(0)` resets it.
 - `XFOptionDialog.java:156–173`: Enter or a mouse click returns the selected numeric index; window close retains -1. Empty-list Enter also returns -1.
 - `Session.java:1366–1369`: every `getOptionDialog()` returns a new object, unlike InputDialog's reusable lifecycle.

@@ -758,7 +758,8 @@ for (const type of ['XF100', 'XF110'] as const)
       }
     });
 
-// XFUtility:4975–4983 clears the component for [] while its getter retains [].
+// Distribution XF200 replaces the text component: UI choices clear for [],
+// but its public candidate getter is null (W01/W12; FIX-1113b).
 test('S04-RV-02/04: retained XF200 clears empty candidates and offers flag-only errors through rejection/correction', async () => {
   const f = recordExecutionFixture('EmptyAndFlag');
   f.table.scripts = [
@@ -768,7 +769,7 @@ test('S04-RV-02/04: retained XF200 clears empty candidates and offers flag-only 
       event: 'BU',
       phase: 'AR()',
       attributes: {},
-      text: `${f.table.id}_STATE.setValueList([]);${f.table.id}_TITLE.setError(${f.table.id}_TITLE.value==='flag');if(${f.table.id}_STATE.getValueList().length!==0) throw Error('getter');`,
+      text: `${f.table.id}_STATE.setValueList([]);${f.table.id}_TITLE.setError(${f.table.id}_TITLE.value==='flag');if(${f.table.id}_STATE.getValueList()!==null) throw Error('getter');`,
     },
   ];
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-empty-record-')));

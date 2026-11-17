@@ -58,8 +58,8 @@ test('rate and tax category comparisons distinguish VARCHAR spaces and CHAR padd
     db.exec(
       `UPDATE ${table('annual')} SET KBCURRENCY='EUR '; UPDATE ${table('monthly')} SET KBCURRENCY='EUR '; UPDATE ${table('tax')} SET KBKAZEI='A ' WHERE ENTRY=1`,
     );
-    expect(() => call('getAnnualExchangeRate', 'EUR', 2028, 'TTB')).toThrow('見つかりません');
-    expect(() => call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toThrow('見つかりません');
+    expect(call('getAnnualExchangeRate', 'EUR', 2028, 'TTB')).toBe(0);
+    expect(call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toBe(0);
     expect(call('getAnnualExchangeRate', 'EUR ', 2028, 'TTB')).toBe(1.5);
     expect(call('getMonthlyExchangeRate', 'EUR ', 2028, 1, 'TTB')).toBe(1.75);
     expect(call('getTaxAmount', '2028-04-01', 999, 'A')).toBe(0);
@@ -68,7 +68,7 @@ test('rate and tax category comparisons distinguish VARCHAR spaces and CHAR padd
     expect(call('getAnnualExchangeRate', 'EUR', 2028, 'TTB')).toBe(1.5);
     expect(call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toBe(1.75);
     expect(call('getTaxAmount', '2028-04-01', 999, 'A')).toBe(79);
-    expect(() => call('getAnnualExchangeRate', 'EUR\t', 2028, 'TTB')).toThrow('見つかりません');
+    expect(call('getAnnualExchangeRate', 'EUR\t', 2028, 'TTB')).toBe(0);
   } finally {
     db.close();
   }
@@ -87,15 +87,13 @@ test('annual and monthly overloads use configured tables, float rates, fiscal se
       expect(call('getMonthlyExchangeRate', 'EUR', '2028/03/26', 'TTS')).toBe(3.125);
       expect(call('getMonthlyExchangeRate', 'EUR', '20280326', 'other')).toBe(1.125);
       expect(call('getMonthlyExchangeRate', 'EUR', 2028, 2, 'TTB')).toBe(1.5);
-      expect(() => call('getMonthlyExchangeRate', 'EUR', '2028-03-25', 'TTB')).toThrow(
-        '見つかりません',
-      );
-      expect(() => call('getAnnualExchangeRate', 'USD', 2028, 'TTB')).toThrow('見つかりません');
-      expect(() => call('getMonthlyExchangeRate', 'EUR', 2028, 0, 'TTB')).toThrow('月度');
-      expect(() => call('getMonthlyExchangeRate', 'USD', 2028, 3, 'TTB')).toThrow('見つかりません');
-      expect(() => call('getAnnualExchangeRate', 'EUR', '2028', 'TTB')).toThrow('年度');
+      expect(call('getMonthlyExchangeRate', 'EUR', '2028-03-25', 'TTB')).toBe(0);
+      expect(call('getAnnualExchangeRate', 'USD', 2028, 'TTB')).toBe(0);
+      expect(call('getMonthlyExchangeRate', 'EUR', 2028, 0, 'TTB')).toBe(1.5);
+      expect(call('getMonthlyExchangeRate', 'USD', 2028, 3, 'TTB')).toBe(0);
+      expect(call('getAnnualExchangeRate', 'EUR', '2028', 'TTB')).toBe(1.5);
       expect(() => call('getMonthlyExchangeRate', 'EUR', 'bad', 'TTB')).toThrow('日付');
-      expect(() => call('getAnnualExchangeRate', '', 2028, 'TTB')).toThrow('通貨');
+      expect(call('getAnnualExchangeRate', '', 2028, 'TTB')).toBe(0);
       month.run(2, 'EUR', 2028, 2, '0.123456789', '0', '2');
       expect(call('getMonthlyExchangeRate', 'EUR', 2028, 2, 'middle')).toBe(
         Math.fround(0.123456789),
@@ -113,9 +111,7 @@ test('misconfigured, malformed and duplicate rate tables never silently return i
       ...model.document,
       attributes: { ...model.document.attributes, ExchangeRateAnnualTable: '' },
     };
-    expect(() => sessionApi(db, bad).getAnnualExchangeRate!('EUR', 2028, 'TTB')).toThrow(
-      'ExchangeRateAnnualTable',
-    );
+    expect(sessionApi(db, bad).getAnnualExchangeRate!('EUR', 2028, 'TTB')).toBe(0);
     const wrong = {
       ...model.document,
       attributes: {
@@ -123,24 +119,19 @@ test('misconfigured, malformed and duplicate rate tables never silently return i
         ExchangeRateMonthlyTable: model.tax.id,
       },
     };
-    expect(() => sessionApi(db, wrong).getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB')).toThrow(
-      'ExchangeRateMonthlyTable',
-    );
-    expect(() =>
+    expect(sessionApi(db, wrong).getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB')).toBe(1.5);
+    expect(
       sessionApi(db, {
         ...model.document,
-        attributes: {
-          ...model.document.attributes,
-          ExchangeRateMonthlyTable: '',
-        },
+        attributes: { ...model.document.attributes, ExchangeRateMonthlyTable: '' },
       }).getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB'),
-    ).toThrow('ExchangeRateMonthlyTable');
+    ).toBe(0);
     db.exec(`UPDATE ${table('monthly')} SET VLRATEB='oops'`);
-    expect(() => call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toThrow('数値');
+    expect(call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toBe(0);
     db.exec(`UPDATE ${table('monthly')} SET VLRATEB='0'`);
     expect(call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toBe(1.5);
     db.exec(`UPDATE ${table('annual')} SET VLRATEB='invalid'`);
-    expect(() => call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toThrow('数値');
+    expect(call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toBe(1.125);
     db.exec(`UPDATE ${table('annual')} SET VLRATEB='1.5'`);
     year.run(2, 'EUR', 2029, '1', '1', '1');
     db.exec(`UPDATE ${table('annual')} SET DTNEND=2028 WHERE DTNEND=2029`);
@@ -163,7 +154,7 @@ test('tax dates and category, classification live values and guest bridge cover 
     expect(call('getTaxAmount', null, 100)).toBe(0);
     expect(call('getTaxAmount', '', 100)).toBe(0);
     expect(() => call('getTaxAmount', '2028-04-01', 100)).toThrow('課税区分');
-    expect(() => call('getTaxAmount', '2028-02-30', 100)).toThrow('存在しない');
+    expect(call('getTaxAmount', '2028-02-30', 100)).toBe(0);
     expect(() => call('getTaxAmount', '2028X04X01', 100)).toThrow('形式');
     expect(() => call('getTaxAmount', '2028-04-01', 2147483648, 'A')).toThrow('32ビット');
     expect(call('getTaxAmount', '2028-04-01', 100, 'B')).toBe(4);
@@ -173,13 +164,13 @@ test('tax dates and category, classification live values and guest bridge cover 
     expect(() => call('getTaxAmount', '2028-04-01', 100, 'A')).toThrow('複数');
     db.exec(`DELETE FROM ${table('tax')} WHERE ENTRY=3`);
     db.exec(`UPDATE ${table('tax')} SET VLTAXRATE='broken' WHERE ENTRY=1`);
-    expect(() => call('getTaxAmount', '2028-04-01', 100, 'A')).toThrow('数値');
+    expect(call('getTaxAmount', '2028-04-01', 100, 'A')).toBe(0);
     db.exec(`UPDATE ${table('tax')} SET VLTAXRATE='-0.1' WHERE ENTRY=1`);
     expect(call('getTaxAmount', '2028-04-01', 1, 'A')).toBe(-1);
     expect(call('getTaxAmount', '2028-04-01', -1, 'A')).toBe(1);
     db.exec(`UPDATE ${table('tax')} SET VLTAXRATE='0.08' WHERE ENTRY=1`);
     db.exec(`UPDATE ${table('tax')} SET DTSTART='2028-99-01' WHERE ENTRY=2`);
-    expect(() => call('getTaxAmount', '2028-04-01', 100)).toThrow('存在しない');
+    expect(call('getTaxAmount', '2028-04-01', 100)).toBe(8);
     db.exec(`UPDATE ${table('tax')} SET DTSTART='2028-04-01' WHERE ENTRY=2`);
     expect(call('getUserVariantDescription', 'STATUS', 'A')).toBe('Alpha');
     expect(call('getUserVariantDescription', 'STATUS', 'X')).toBe('');
@@ -202,15 +193,12 @@ test('tax dates and category, classification live values and guest bridge cover 
     expect(() => userVariantChoices(db, { ...model.document, attributes: {} }, 'EMPTY')).toThrow(
       'UserVariantsTable',
     );
-    expect(() =>
+    expect(
       sessionApi(db, {
         ...model.document,
-        attributes: {
-          ...model.document.attributes,
-          UserVariantsTable: model.tax.id,
-        },
+        attributes: { ...model.document.attributes, UserVariantsTable: model.tax.id },
       }).getUserVariantDescription!('STATUS', 'A'),
-    ).toThrow('UserVariantsTable');
+    ).toBe('');
     db.exec(`UPDATE ${table('codes')} SET TXUSERKUBUN='New'`);
     db.exec(
       `INSERT INTO ${table('codes')} (ENTRY,IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (2,'STATUS','A','duplicate',2)`,
@@ -240,7 +228,8 @@ test('tax dates and category, classification live values and guest bridge cover 
     expect(call('getAttribute', 'Tax')).toBe('-79');
     expect(call('getAttribute', 'Code')).toBe('New');
     model.document.scripts[0]!.text = `session.getMonthlyExchangeRate('EUR', 2028, 13, 'TTB');`;
-    expect(() => evaluateLoginScript(db, model.document)).toThrow('月度');
+    expect(() => evaluateLoginScript(db, model.document)).not.toThrow();
+    expect(call('getMonthlyExchangeRate', 'EUR', 2028, 13, 'TTB')).toBe(1.5);
   } finally {
     db.close();
   }

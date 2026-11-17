@@ -135,10 +135,8 @@ function controlKeySnapshots(pathPadding = '') {
           expect(api.getAnnualExchangeRate!('EUR', 2028, 'TTB')).toBe(2.5);
           expect(api.getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB')).toBe(3.5);
         } else {
-          expect(() => api.getAnnualExchangeRate!('EUR', 2028, 'TTB')).toThrow('見つかりません');
-          expect(() => api.getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB')).toThrow(
-            '見つかりません',
-          );
+          expect(api.getAnnualExchangeRate!('EUR', 2028, 'TTB')).toBe(0);
+          expect(api.getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB')).toBe(0);
         }
         expect(api.getTaxAmount!('2028-04-01', 100, 'A '), type).toBe(10);
         expect(api.getTaxAmount!('2028-04-01', 100, 'A'), type).toBe(type === 'CHAR' ? 10 : 0);

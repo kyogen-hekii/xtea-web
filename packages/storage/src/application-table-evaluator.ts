@@ -33,7 +33,7 @@ import {
   validateNativeUniqueKeys as validateUniqueKeys,
   wire,
 } from './application-record-values';
-import { runtimeSession, type RuntimeSession } from './application-session';
+import { runtimeSession, restoreRuntimeSession, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
 import { fieldChoices, validateFieldChoices } from './application-field-options';
 import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
@@ -179,7 +179,7 @@ export class TableEvaluators {
     try {
       if (abort || op.checkOnly) {
         this.db.exec('ROLLBACK TO ' + op.savepoint);
-        Object.assign(runtimeSession(this.db), op.session);
+        restoreRuntimeSession(runtimeSession(this.db), op.session);
       }
       this.db.exec('RELEASE ' + op.savepoint);
       released = true;

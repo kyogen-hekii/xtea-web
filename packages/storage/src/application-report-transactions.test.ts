@@ -104,7 +104,14 @@ function setupReport(
       })),
     };
   };
-  return { ...f, store, id, start, reply, raw, session, input };
+  const liveSession = (state: ExecutionState) => {
+    const owned = (Reflect.get(store, 'executions') as Map<string, { execution: object }>).get(
+      state.id,
+    )!;
+    return (Reflect.get(owned.execution, 'session') as { attributes: Record<string, unknown> })
+      .attributes;
+  };
+  return { ...f, store, id, start, reply, raw, session, input, liveSession };
 }
 
 for (const kind of transactionReportKinds) {
@@ -168,7 +175,7 @@ for (const kind of transactionReportKinds) {
       expect(() => f.store.executionOutput(f.id, parent.id, 'unknown', 'owner')).toThrow();
       await f.store.cancelExecution(f.id, parent.id, 'owner');
       expect(f.raw()).toEqual(checkpoint);
-      expect(f.session().later).toBeUndefined();
+      expect(f.session().later).toBe('discard');
       expect(f.session('intruder').report).toBeUndefined();
       const second = await f.start(f.prefix + '_OtherOwner', 'intruder');
       expect(second.status, second.error).toBe('completed');
@@ -234,8 +241,79 @@ for (const kind of transactionReportKinds) {
     expect(after.history.length).toBe(before.history.length + 2);
     expect(after.versions.length).toBe(before.versions.length + 2);
     expect(f.session()).toMatchObject({ checkpoint: 'kept', after: 'kept' });
-    expect(f.session().parent).toBeUndefined();
-    expect(f.session().pending).toBeUndefined();
+    expect(f.session().parent).toBe('pending');
+    expect(f.session().pending).toBe('discard');
+  });
+
+  test(`RV-FIX-1113b-browser-01 ${kind} handled99 without prior commit retains live memory across restore/cancel without early publication`, async () => {
+    const f = setup((f) => {
+      const assertLive = `if(session.getAttribute('parent')!=='pending' || session.getAttribute('beforeReport')!=='retained' || session.getAttribute('reportOnly')!=='discard' || session.getAttribute('report')!=='kept')throw Error('live Session memory lost across handled99');`;
+      f.root.scripts[0]!.text = `${f.pending}instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${f.parent.id}');${f.note('LATER')}session.setAttribute('pending','discard');${f.wait('Parent after report')}`;
+      f.parent.scripts.push(
+        reportRule(
+          'handle99',
+          'BU',
+          'AR()',
+          `if(${f.prefix}Parent_PROJECT_TITLE.value==='handled'){${f.note('PARENT_BEFORE')}session.setAttribute('beforeReport','retained');${f.call}if(instance.returnMap.get('RETURN_CODE')!=='99')throw Error('expected report99');instance.returnMap.put('RETURN_CODE','00');session.setAttribute('report','kept');${assertLive}${f.wait('Handled report 99')}${assertLive}}`,
+        ),
+      );
+      const scripts = [
+        reportRule(
+          'normal99',
+          'AR',
+          'AR()',
+          `${f.note('REPORT_ONLY')}session.setAttribute('reportOnly','discard');instance.returnMap.put('RETURN_CODE','99');`,
+        ),
+      ];
+      if (f.detailTable) {
+        f.detailTable.scripts = scripts;
+        f.table.scripts = [];
+      } else f.table.scripts = scripts;
+    });
+    try {
+      const before = f.raw(),
+        initial = await f.start();
+      expect(initial.pending?.dialog.kind, initial.error).toBe('aggregate');
+      const handled = await f.reply(initial, {
+        action: 'save',
+        aggregate: f.input(initial, 'handled'),
+      });
+      expect(handled.pending?.dialog.title, handled.error).toBe('Handled report 99');
+      expect(handled.commits).toBe(0);
+      const live = {
+        parent: 'pending',
+        beforeReport: 'retained',
+        reportOnly: 'discard',
+        report: 'kept',
+      };
+      // Session.java:4289–4298 memory survives99; index.ts exposes only published checkpoints.
+      expect(f.liveSession(handled)).toEqual(live);
+      expect(f.session()).toEqual({});
+      expect(f.raw()).toEqual(before);
+      expect(f.store.executionState(f.id, handled.id, 'owner')).toEqual(handled);
+      const parent = await f.reply(handled, { choice: 0 });
+      expect(await f.reply(handled, { choice: 0 })).toEqual(parent);
+      expect(parent.pending?.dialog.title, parent.error).toBe('Parent after report');
+      expect(parent.commits).toBe(1);
+      const checkpoint = f.raw();
+      expect(checkpoint.tables[1]).toMatchObject([{ CODE: 'PARENT' }, { CODE: 'PARENT_BEFORE' }]);
+      expect(checkpoint.history.length).toBe(before.history.length + 4);
+      expect(checkpoint.versions.length).toBe(before.versions.length + 2);
+      expect(f.session()).toEqual(live);
+      expect(f.liveSession(parent)).toEqual({ ...live, pending: 'discard' });
+      expect(f.store.executionState(f.id, parent.id, 'owner')).toEqual(parent);
+      const done = await f.reply(parent, { cancel: true });
+      // The option cancel returns -1; XF000's uncommitted LATER tail still
+      // fails visibly under the existing explicit-commit contract.
+      expect(done.status, done.error).toBe('failed');
+      expect(done.error).toContain('未確定の変更を取り消しました');
+      expect(done.commits).toBe(1);
+      expect(f.raw()).toEqual(checkpoint);
+      expect(f.session()).toEqual({ ...live, pending: 'discard' });
+      expect(done.outputs ?? []).toEqual([]);
+    } finally {
+      await f.store.closeExecutions();
+    }
   });
 
   for (const caller of ['XF200', 'XF310'] as const)
@@ -314,7 +392,7 @@ for (const kind of transactionReportKinds) {
           beforeReport: 'retained',
           handled99: 'yes',
         });
-        expect(f.session().reportOnly).toBeUndefined();
+        expect(f.session().reportOnly).toBe('discard');
         expect(await f.reply(handled, { choice: 0 })).toEqual(done);
         expect(f.raw()).toEqual(after);
       });
@@ -387,7 +465,7 @@ for (const kind of transactionReportKinds) {
         expect(after.history.length).toBe(checkpoint.history.length + 2);
       }
       expect(after.versions).not.toEqual(checkpoint.versions);
-      expect(f.session().pending).toBeUndefined();
+      expect(f.session().pending).toBe(mode === 'commitError' ? 'discard' : undefined);
     });
 
   for (const save of [false, true])
@@ -443,7 +521,7 @@ for (const kind of transactionReportKinds) {
       }
       expect(done.status).toBe('cancelled');
       expect(f.raw()).toEqual(checkpoint);
-      expect(f.session().pending).toBeUndefined();
+      expect(f.session().pending).toBe('discard');
       expect(done.outputs ?? []).toEqual([]);
     });
 
@@ -493,7 +571,8 @@ for (const kind of transactionReportKinds) {
       } else {
         await f.store.cancelExecution(f.id, checked.id, 'owner');
         expect(f.raw()).toEqual(before);
-        expect(f.session().parent).toBeUndefined();
+        expect(f.session().parent).toBe('pending');
+        expect(f.session().report).toBe('discard');
       }
     });
 
@@ -516,8 +595,8 @@ for (const kind of transactionReportKinds) {
     expect(done.status).toBe('cancelled');
     expect(done.commits).toBe(0);
     expect(f.raw()).toEqual(before);
-    expect(f.session().parent).toBeUndefined();
-    expect(f.session().report).toBeUndefined();
+    expect(f.session().parent).toBe('pending');
+    expect(f.session().report).toBe('discard');
   });
 
   test(`${kind} report error rolls back business/session but never returns or double-audits an independently reserved number`, async () => {
@@ -568,8 +647,8 @@ for (const kind of transactionReportKinds) {
     expect(after.tables.at(-1)![0]!.NRCURRENT).toBe(9);
     expect(after.history.length).toBe(before.history.length + 1);
     expect(after.versions.at(-1)).not.toEqual(before.versions.at(-1));
-    expect(f.session().number).toBeUndefined();
-    expect(f.session().parent).toBeUndefined();
+    expect(f.session().number).toBe('P0008');
+    expect(f.session().parent).toBe('pending');
     expect(await f.reply(waiting, { choice: 0 })).toEqual(resumed);
     expect(f.raw()).toEqual(after);
     expect(journal()).toEqual(reserved);
@@ -627,7 +706,7 @@ for (const kind of transactionReportKinds) {
           expect(f.session().second).toBe('pending');
         } else {
           expect(after).toEqual(checkpoint);
-          expect(f.session().second).toBeUndefined();
+          expect(f.session().second).toBe('pending');
         }
         expect(result.outputs ?? []).toHaveLength(fails ? 0 : 1);
         if (!fails)
@@ -672,7 +751,7 @@ for (const kind of transactionReportKinds) {
           expect(after.tables[1]!.map((row) => row.CODE)).toEqual(codes);
           expect(after.history.length).toBe(before.history.length + codes.length);
           expect(after.versions.length).toBe(before.versions.length + codes.length);
-          expect(f.session().report).toBe(committed ? 'pending' : undefined);
+          expect(f.session().report).toBe('pending');
           const hasOutput =
             mode === 'close' || mode === '01' || mode === 'rollback' || (mode === '99' && direct);
           expect(result.outputs ?? []).toHaveLength(hasOutput ? 1 : 0);
@@ -743,9 +822,17 @@ for (const kind of transactionReportKinds) {
           expect(checkpoint.history.length).toBe(before.history.length + codes.length);
           expect(checkpoint.versions.length).toBe(before.versions.length + codes.length);
           expect(f.session().post).toBeUndefined();
-          expect(f.session().parent).toBe(codes.includes('PARENT') ? 'pending' : undefined);
+          expect(f.session().parent).toBe(
+            codes.includes('PARENT') || mode === 'rollback' ? 'pending' : undefined,
+          );
           expect(f.session().report).toBe(
-            codes.includes('REPORT') ? (commitsReport ? 'kept' : 'pending') : undefined,
+            codes.includes('REPORT')
+              ? commitsReport
+                ? 'kept'
+                : 'pending'
+              : mode === 'rollback'
+                ? 'pending'
+                : undefined,
           );
           if (fails) {
             expect(result.pending?.dialog.title).toBe('Caller after output');
@@ -774,7 +861,7 @@ for (const kind of transactionReportKinds) {
             expect(after.tables[1]!.map((row) => row.CODE)).toEqual(['KEPT', 'PARENT']);
             expect(after.history.length).toBe(checkpoint.history.length + 1);
             expect(after.versions.length).toBe(checkpoint.versions.length + 1);
-            expect(f.session().report).toBeUndefined();
+            expect(f.session().report).toBe('pending');
             expect(f.session().parent).toBe('pending');
           } else {
             // Native detail01 still renders. Outputs remain private until
@@ -857,7 +944,7 @@ for (const kind of transactionReportKinds) {
             expect(done.status).toBe(cancel ? 'cancelled' : 'completed');
             expect(done.outputs ?? []).toEqual([]);
             expect(f.raw()).toEqual(checkpoint);
-            expect(f.session().post).toBeUndefined();
+            expect(f.session().post).toBe('discard');
           });
 
       for (const operation of ['commit', 'rollback', 'close', 'error'] as const)

@@ -200,7 +200,10 @@ for (const next of ['re-save', 'cancel'] as const)
         expect(cancelled.status).toBe('failed');
       }
       expect(h.observe()).toEqual(baseline);
-      expect(h.session()).toEqual(checkpoint);
+      expect(h.session()).toEqual({
+        ...checkpoint,
+        attributes: { ...checkpoint?.attributes, parent: 'discard' },
+      });
       expect(afterChild.status, afterChild.error).toBe('failed');
       expect(afterChild.error).toContain('SQLITE_IOERR');
       expect(afterChild.commits).toBe(1);
@@ -232,7 +235,10 @@ test('RV-I05-1102A-02: guest-caught lost COMMIT cannot escape into operator auto
     expect(result.error).toContain('SQLITE_IOERR');
     expect(db.isOpen).toBe(false);
     expect(h.observe()).toEqual(baseline);
-    expect(h.session()).toEqual(checkpoint);
+    expect(h.session()).toEqual({
+      ...checkpoint,
+      attributes: { ...checkpoint?.attributes, pending: 'discard' },
+    });
   } finally {
     await h.close();
   }

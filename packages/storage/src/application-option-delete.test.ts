@@ -151,7 +151,11 @@ for (const alternate of [false, true])
           expect(snapshot()).toEqual(baseline);
           expect(() => reply(pending, { choice: 1 })).toThrow();
           expect(store.activeApplication(id, 'owner').session.attributes).toEqual(
-            mode === 'checkpoint' ? { OptionDelete: 'pending' } : {},
+            mode === 'checkpoint'
+              ? { OptionDelete: 'pending', OptionDeleteLater: 'discard' }
+              : ['Header BD after write', 'Header AD'].includes(title)
+                ? { OptionDelete: 'pending' }
+                : {},
           );
           return;
         }
@@ -187,7 +191,9 @@ for (const alternate of [false, true])
         if (mode === 'atomicCheck') {
           expect(s.commits).toBe(1); // explicit parent checkpoint after CHECK; no child effects
           expect(after).toEqual(baseline);
-          expect(store.activeApplication(id, 'owner').session.attributes).toEqual({});
+          expect(store.activeApplication(id, 'owner').session.attributes).toEqual({
+            OptionDelete: 'pending',
+          });
         } else {
           expect(s.commits).toBe(1);
           expect(after.tables.slice(0, 2)).toEqual([[], []]);

@@ -142,7 +142,7 @@ test.each(['InputAPI', 'Unrelated_Ids_29'])(
         password: null,
         hidden: 'trusted',
         locked: 'fixed',
-        emptyList: null,
+        emptyListError: true,
       },
     });
     // Per-getter observations after the same typed inputs; excludes the

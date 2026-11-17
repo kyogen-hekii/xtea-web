@@ -865,7 +865,7 @@ test('checkOnly, field rejection and caught after-event errors undo rule writes 
       ),
     ).toBe(0);
     expect(rows()).toEqual([]);
-    expect(state.attributes.Effect).toBeUndefined();
+    expect(state.attributes.Effect).toBe('changed');
     expect(
       run(
         `ev.setValueOf('Atomic_ID','A'); ev.setValueOf('Atomic_QUANTITY',1); ev.setValueOf('Atomic_LABEL','reject'); const count=ev.insert(); session.setAttribute('Result',JSON.stringify({count,error:ev.getFieldOf('Atomic_LABEL').getError()}));`,
@@ -878,7 +878,7 @@ test('checkOnly, field rejection and caught after-event errors undo rule writes 
       ),
     ).toBe('後処理失敗');
     expect(rows()).toEqual([]);
-    expect(state.attributes.Effect).toBeUndefined();
+    expect(state.attributes.Effect).toBe('changed');
     expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
     expect(db.isTransaction).toBe(true);
   } finally {

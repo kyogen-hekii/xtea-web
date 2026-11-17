@@ -65,7 +65,7 @@ function setup(route: 'Web' | 'imported') {
     TXUSERKUBUN: 'Active',
     SQLIST: '1',
   });
-  // Establish session before the snapshot: failure/cancel must restore its attributes too.
+  // Establish Session before snapshot; its memory survives SQL failure/cancel (FIX-1113b).
   store.activeApplication(id, 'owner');
   const snapshot = () => {
     const db = openDatabase(join(store.root, id, 'data.sqlite3'));
@@ -135,12 +135,14 @@ function autonomousVariant(
   expect(after.versions[0]!.token).toBe(audit.id);
   expect(after.versions[0]!.token).not.toBe(before.versions[0]!.token);
   expect(after.versions.slice(1)).toEqual(before.versions.slice(1));
-  // Only independently committed effects differ; ordinary rows/attributes roll back.
+  // Independent DB controls survive; Session memory is separately asserted by
+  // each caller. Normalize only those explicitly checked effects for SQL equality.
   return {
     ...after,
     variants: before.variants,
     history: before.history,
     versions: before.versions,
+    session: before.session,
   };
 }
 
@@ -161,7 +163,7 @@ test.each(['Web', 'imported'] as const)(
       old: 'before',
       changed: true,
       warning: 'notice',
-      cleared: '',
+      cleared: 'notice',
       updated: 1,
       variant: 'after',
       system: 'changed',
@@ -178,7 +180,7 @@ test.each(['Web', 'imported'] as const)(
       { ID: 'O', LABEL: 'operator', QUANTITY: 1, UPDCOUNTER: 0 },
       { ID: 'E', LABEL: 'after', QUANTITY: 2, UPDCOUNTER: 1 },
     ]);
-    expect(after.session).toMatchObject({ BC: '1', AC: '1', BU: '1', AU: '1' });
+    expect(after.session).toMatchObject({ BC: '2', AC: '1', BU: '1', AU: '1' });
     expect(after.history.length).toBe(before.history.length + 4);
     expect(after.reservations).toHaveLength(1);
     compareNativeVariant(after, 'normal');
@@ -195,6 +197,7 @@ test.each(['Web', 'imported'] as const)(
     expect(done.error).toContain('O09 late failure after successful definition operations');
     const after = f.snapshot();
     compareNativeVariant(after, 'failure');
+    expect(after.session).toMatchObject({ BC: '2', AC: '1', BU: '1', AU: '1' });
     expect({
       ...autonomousVariant(after, before),
       numbers: before.numbers,
@@ -238,6 +241,9 @@ test.each(['Web', 'imported'] as const)(
     expect(done.status).toBe('cancelled');
     const after = f.snapshot();
     compareNativeVariant(after, 'cancel');
+    // The real EDIT child additionally performs its entry-BU (unlike W12's
+    // empty-message native XF000 cancel), but neither CHECK nor cancel rewinds it.
+    expect(after.session).toMatchObject({ BC: '2', AC: '1', BU: '2', AU: '1' });
     expect({
       ...autonomousVariant(after, before),
       numbers: before.numbers,

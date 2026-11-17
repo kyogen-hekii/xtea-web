@@ -908,7 +908,7 @@ for (const alternate of [false, true])
           expect(done.commits).toBe(1);
           expect(done.outputs ?? []).toEqual([]);
           expect(observe()).toEqual(baseline);
-          expect((await attributes()).checkH_BR).toBeUndefined();
+          expect((await attributes()).checkH_BR).toBe('pending');
         } else {
           const codes = (
             outcome === 'native' && stop === 'H:BR'
@@ -1189,7 +1189,7 @@ for (const alternate of [false, true])
           expect(done.commits).toBe(1);
           expect(done.outputs ?? []).toEqual([]);
           expect(observe()).toEqual(baseline);
-          expect((await attributes()).check0).toBeUndefined();
+          expect((await attributes()).check0).toBe('pending');
         } else {
           const checkpoint = observe();
           const codes =
@@ -1236,7 +1236,7 @@ for (const alternate of [false, true])
             TRACE: 'BR|BR()|BR(party)|AR(party)|AR()|',
           });
           expect(done.outputs).toHaveLength(1);
-          expect((await attributes()).check0).toBe(mode === 'rollback' ? undefined : 'pending');
+          expect((await attributes()).check0).toBe('pending');
         }
       } else {
         if (!direct && outcome !== 'cancel') {

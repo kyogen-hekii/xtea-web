@@ -22,7 +22,11 @@ Sources: `Session.java:1596–1715,2176–2189,2253–2370`, plus actual shared 
 
 Native date fallback cases include the actual before/after local day, timezone and locale; capture refuses a midnight crossing. Desired-native alarms compare each runtime's own clock relationship for undefined/year0 fallbacks, not an old hard-coded date. This does not authorize replacing invalid inputs with today in product.
 
-## Findings (pending coordinator disposition; no product fixes)
+## FIX-1113b disposition (after capture)
+
+16/19/20 and bounded18/21 outcomes now have ordinary two-route captured-value assertions.17's four duplicate lookups and18's integer overflow remain explicit D16(a) category1 refusal differences, never native passes.18's uncategorized tied-tax result is also an unordered-selection difference under17's contract, not a portable scalar coercion.21's undefined/year0 current-day substitutions now have ordinary empty-Web-result assertions as deliberate D18(a) differences under [ADR 0009](../adr/0009-original-defects-and-resource-limits.md); captured native current-day relations remain independently asserted. Mixed-separator/unparsed strings likewise stay empty, without refusal or fabrication. No capture/probe/artifact or native expected value was changed. [Task/evidence](../tasks/FIX-1113b.md).
+
+## Findings at capture time (historical)
 
 | ID | Measured difference |
 | --- | --- |

@@ -77,6 +77,20 @@ function harness(alternate = false, preview = false, invalidPhase = false) {
   return { ...f, store, id, start, reply, accepted, snapshot };
 }
 type Harness = ReturnType<typeof harness>;
+// Definition-backed memory effects; SQL/history/version snapshots remain exact.
+function reportMemory(
+  index: number,
+  { complete = false, preview = false, tail = false, prompt = false } = {},
+) {
+  const memory: Record<string, string> = preview ? {} : { ReportInput1: 'parent' };
+  for (let i = 0; i <= index; i++) {
+    memory['ReportInput' + (10 + i)] = inputReportPhases[i]!;
+    if (i < index || complete) memory['ReportInput' + (20 + i)] = 'after ' + inputReportPhases[i];
+  }
+  if (tail) memory.ReportInput2 = 'tail';
+  if (prompt) memory.ReportInput100 = 'prompt';
+  return memory;
+}
 function wait(s: ExecutionState, index: number) {
   expect(s.status, JSON.stringify(s)).toBe('waiting');
   expect(s.pending!.dialog).toMatchObject({
@@ -191,7 +205,10 @@ for (const alternate of [false, true])
     expect(s.status, s.error).toBe('completed');
     expect(s.commits).toBe(1); // Empty caller checkpoint after the shared preview rolled back.
     expect(s.outputs ?? []).toEqual([]);
-    expect(h.snapshot()).toEqual(before);
+    expect(h.snapshot()).toEqual({
+      ...before,
+      session: reportMemory(4, { complete: true, preview: true }),
+    });
   });
 
 for (let index = 0; index < inputReportPhases.length; index++) {
@@ -219,11 +236,14 @@ for (let index = 0; index < inputReportPhases.length; index++) {
         expect(s.logs.join('\n')).toContain(
           failure === 'decline' ? 'Report input declined' : 'Report input rejected',
         );
-        expect(h.snapshot()).toEqual(before);
+        expect(h.snapshot()).toEqual(before); // Retained caller wait is not yet published.
         s = await h.store.cancelExecution(h.id, s.id, 'owner');
         expect(s.status).toBe('cancelled');
       }
-      expect(h.snapshot()).toEqual(before);
+      expect(h.snapshot()).toEqual({
+        ...before,
+        session: reportMemory(index, { tail: failure !== 'abort' }),
+      });
       expect(s.outputs ?? []).toEqual([]);
       let retry = await h.start();
       for (let i = 0; i < 5; i++) retry = await h.accepted(retry);
@@ -255,7 +275,10 @@ for (let index = 0; index < inputReportPhases.length; index++) {
       } else expect(checkpoint).toEqual(before);
       s = await h.store.cancelExecution(h.id, s.id, 'owner');
       expect(s.status).toBe('cancelled');
-      expect(h.snapshot()).toEqual(checkpoint);
+      expect(h.snapshot()).toEqual({
+        ...checkpoint,
+        session: reportMemory(index, { prompt: true }),
+      });
       expect(s.outputs ?? []).toEqual([]);
     });
 }
@@ -282,7 +305,10 @@ for (const index of [0, 4])
       expect(s.status, s.error).toBe('completed');
       expect(s.commits).toBe(1);
       expect(s.outputs ?? []).toEqual([]);
-      expect(h.snapshot()).toEqual(before);
+      expect(h.snapshot()).toEqual({
+        ...before,
+        session: reportMemory(4, { complete: true, preview: true, prompt: true }),
+      });
     });
 
 test('XF290 does not invent an AS() event for InputDialog: source-inapplicable phase is explicit, no pending effects escape', async () => {
@@ -291,6 +317,6 @@ test('XF290 does not invent an AS() event for InputDialog: source-inapplicable p
   const s = await h.start();
   expect(s.status).toBe('failed');
   expect(s.error).toContain('AS()');
-  expect(h.snapshot()).toEqual(before);
+  expect(h.snapshot()).toEqual({ ...before, session: reportMemory(-1) });
   expect(s.outputs ?? []).toEqual([]);
 });

@@ -799,7 +799,7 @@ test('R02 C5.3: an uncommitted session-attribute tail is rejected while the prev
   const failed = await f.tick(one);
   expect(failed.status).toBe('failed');
   expect(failed.error).toContain('未確定');
-  expect(f.store.activeApplication(f.id, 'owner').session.attributes.Count).toBe('1');
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes.Count).toBe('2');
 });
 
 for (const invalid of [
@@ -1245,7 +1245,7 @@ test('R02 C4.2/C5.1: a committed first tick survives cancellation and a second p
   expect(failed.console!.schedule!.armed).toBe(false);
   expect(failed.commits).toBe(1);
   expect(f.rows()).toEqual([{ ID: 1 }]);
-  expect(f.store.activeApplication(f.id, 'owner').session.attributes.CommittedTick).toBe('1');
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes.CommittedTick).toBe('2');
   expect(failed.logs.join('\n')).toContain('abort tick');
   expect(failed.pending).toBeUndefined();
 });

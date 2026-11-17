@@ -95,7 +95,7 @@ test('RV-S08-02: quota does not reject guest abort; caught quota still retires t
     expect(aborts[0]!.args[0]).toMatch(/^evaluator_/);
     expect(TableEvaluators.inOperation(f.db)).toBe(false);
     expect(f.snapshot()).toEqual({ rows: [], history: [], versions: [] });
-    expect(f.session.attributes.discard).toBeUndefined();
+    expect(f.session.attributes.discard).toBe('yes'); // Session memory is not SQL work.
     expect(() => rules.run([], 'retry')).toThrow('API呼出回数');
     expect(() => rules.close()).not.toThrow();
     // Same connection, a new VM; no stale ownership suppresses the new write.
@@ -147,7 +147,7 @@ test('RV-S08-02: host cleanup unwinds nested registries without guest execution 
     expect(f.snapshot().rows).toMatchObject([{ ID: 1, COUNT: 10 }]);
     expect(f.snapshot().history).toHaveLength(1);
     expect(f.snapshot().versions).toHaveLength(1);
-    expect(f.session.attributes.owner).toBe('retained');
+    expect(f.session.attributes.owner).toBe('discard'); // Child memory effect survives its savepoint.
     parent.request({ id: 0, action: 'abort', args: [parentToken] });
     expect(TableEvaluators.inOperation(f.db)).toBe(false);
     expect(f.snapshot()).toEqual({ rows: [], history: [], versions: [] });

@@ -144,7 +144,8 @@ function createSqlTemporal(dependencies: {
 
   /** DateTimeParser:58–130,175–223. Java 8 Character.isDigit(char) is
    * BMP-only. These Nd starts come from its pinned UnicodeData (6.2), not the
-   * host Unicode tables; supplementary/newer digits must not become accepted. */
+   * host Unicode tables; supplementary/newer digits must not become accepted.
+   * Also shared by Session's Integer.parseInt boundary (same Character digit rule). */
   function sqlTemporalDigits(text: string): string {
     const starts = [
       0x0030, 0x0660, 0x06f0, 0x07c0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66,
@@ -401,6 +402,7 @@ function createSqlTemporal(dependencies: {
     parseSqlTemporal,
     parseSqlTemporalConstructor,
     sqlExtractTemporal,
+    sqlTemporalDigits,
   };
 }
 export const {
@@ -414,6 +416,7 @@ export const {
   parseSqlTemporal,
   parseSqlTemporalConstructor,
   sqlExtractTemporal,
+  sqlTemporalDigits,
 } = createSqlTemporal({ parseSqlLocaleTemporal, sqlLocaleCase, sqlLocaleProfileTerritory });
 
 export function sqlTemporalFunctionSource(): string {

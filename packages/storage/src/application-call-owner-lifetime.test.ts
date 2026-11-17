@@ -448,8 +448,8 @@ for (const nested of [false, true])
         expect(raw()).toEqual(checkpoint);
         const attributes = store.activeApplication(id, 'owner').session.attributes;
         expect(attributes.Checkpoint).toBe('kept');
-        expect(attributes.AfterCheckpoint).toBeUndefined();
-        expect(attributes.BCCancelEffect).toBeUndefined();
+        expect(attributes.AfterCheckpoint).toBe('discard');
+        expect(attributes.BCCancelEffect).toBe('discard');
       });
 
 function cancellationSnapshot(
@@ -541,8 +541,8 @@ test.each(cancellationCases)(
     expect(cancellationSnapshot(store, id, f)).toEqual(checkpoint);
     const attributes = store.activeApplication(id, 'owner').session.attributes;
     expect(attributes.Checkpoint).toBe('kept');
-    expect(attributes.AfterCheckpoint).toBeUndefined();
-    expect(attributes.CancelEffect).toBeUndefined();
+    expect(attributes.AfterCheckpoint).toBe('discard');
+    expect(attributes.CancelEffect).toBe('discard');
   },
 );
 
@@ -601,7 +601,7 @@ for (const nested of [false, true])
     expect(completed.logs).toContain('initial read cancelled');
     expect(completed.commits).toBe(1);
     expect(cancellationSnapshot(store, id, f)).toEqual(checkpoint);
-    expect(store.activeApplication(id, 'owner').session.attributes.AfterCheckpoint).toBeUndefined();
+    expect(store.activeApplication(id, 'owner').session.attributes.AfterCheckpoint).toBe('discard');
   });
 
 for (const nested of [false, true])
@@ -640,5 +640,5 @@ for (const nested of [false, true])
     expect(cancellationSnapshot(store, id, f)).toEqual(checkpoint);
     const attributes = store.activeApplication(id, 'owner').session.attributes;
     expect(attributes.Checkpoint).toBe('kept');
-    expect(attributes.AfterCheckpoint).toBeUndefined();
+    expect(attributes.AfterCheckpoint).toBe('discard');
   });

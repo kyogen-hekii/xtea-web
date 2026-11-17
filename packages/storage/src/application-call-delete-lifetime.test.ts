@@ -197,7 +197,7 @@ for (const phase of phases)
       expect(completed.logs).toContain('lifetime parent cancelled');
       expect(await store.replyExecution(id, state.id, answer, 'owner')).toEqual(completed);
       expect(raw()).toEqual(checkpoint);
-      expect(store.activeApplication(id, 'owner').session.attributes.LifetimeTail).toBeUndefined();
+      expect(store.activeApplication(id, 'owner').session.attributes.LifetimeTail).toBe('pending');
     });
 
 for (const nested of [false, true])
@@ -325,7 +325,7 @@ for (const nested of [false, true])
         const attributes = store.activeApplication(id, 'owner').session.attributes;
         expect(attributes.LifetimeTail).toBe('pending');
         expect(attributes.DurableLifetime).toBe(childCommit ? 'kept' : undefined);
-        expect(attributes.RootTail).toBeUndefined();
+        expect(attributes.RootTail).toBe(nested ? 'discard' : undefined);
       });
 
 for (const phase of ['number-BC', 'header-BD', 'header-AD'] as const)

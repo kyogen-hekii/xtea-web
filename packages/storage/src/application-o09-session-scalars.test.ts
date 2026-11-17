@@ -8,6 +8,8 @@ import reference from '../../../docs/inventory/driver-session-scalars-1113a-refe
 import {
   o09SessionScalar,
   scalarDifference,
+  scalarRecordedDifferences,
+  scalarD18Differences,
   type ScalarCase,
 } from '../../../tests/fixtures/o09-session-scalars';
 import { ProjectStore } from './index';
@@ -179,20 +181,40 @@ for (const item of reference.binary.scalarApiCases) {
   );
   if (!item.available || item.rootError === 'java.awt.HeadlessException') continue;
   const difference = scalarDifference[item.case];
-  if (difference)
-    test.fails.each([false, true])(
-      `${difference} native scalar outcome ${item.case} imported=%s`,
+  if (scalarRecordedDifferences.has(item.case))
+    test.each([false, true])(
+      `${difference} recorded D16(a) category-1 scalar difference ${item.case} imported=%s`,
       async (imported) => {
         const actual = await scalar(imported, item);
-        let expectedValue = item.value;
-        if (['format-date-input-57', 'format-date-input-61'].includes(item.case)) {
-          expect(item.value).toBe(item.clockDayBefore.replaceAll('-', '/'));
-          expect(actual.clockDayAfter).toBe(actual.clockDayBefore);
-          expectedValue = actual.clockDayBefore.replaceAll('-', '/');
-        }
+        expect(item.returned).toBe(true);
+        expect(actual.returned).toBe(false);
+        expect(actual.value).toBeNull();
+        expect(actual.error).toMatch(item.case === 'tax-int-overflow' ? /32ビット/ : /重複|複数/);
+      },
+    );
+  else if (scalarD18Differences.has(item.case))
+    test.each([false, true])(
+      `${difference} ADR0009 empty-date difference ${item.case} imported=%s`,
+      async (imported) => {
+        const actual = await scalar(imported, item);
+        // Keep the independent captured clock relation, not a copied historical date.
+        expect(item.returned).toBe(true);
+        expect(item.value).toBe(item.clockDayBefore.replaceAll('-', '/'));
+        expect({ returned: actual.returned, value: actual.value, error: actual.error }).toEqual({
+          returned: true,
+          value: '',
+          error: null,
+        });
+      },
+    );
+  else if (difference)
+    test.each([false, true])(
+      `${difference} captured scalar match ${item.case} imported=%s`,
+      async (imported) => {
+        const actual = await scalar(imported, item);
         expect({ returned: actual.returned, value: actual.value }).toEqual({
           returned: item.returned,
-          value: expectedValue,
+          value: item.value,
         });
       },
     );

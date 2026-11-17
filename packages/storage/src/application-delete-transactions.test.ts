@@ -173,7 +173,7 @@ for (const imported of [false, true])
       expect(checkpoint.versions.length).toBe(before.versions.length + 1);
       expect(checkpoint.versions).not.toEqual(before.versions);
       expect(f.session()).toMatchObject({ parent: 'kept', deleted: 'kept' });
-      expect(f.session().pending).toBeUndefined();
+      expect(f.session().pending).toBe(fail ? 'discard' : undefined);
       if (!fail) {
         await f.store.cancelExecution(f.id, returned.id, 'owner');
         expect(f.raw()).toEqual(checkpoint);
@@ -204,8 +204,8 @@ for (const phase of ['confirmation', 'detail-BD', 'header-BD', 'header-AD'] as c
     await f.store.cancelExecution(f.id, suspended.id, 'owner');
     expect(f.raw()).toEqual(checkpoint);
     expect(f.session()).toMatchObject({ checkpoint: 'kept' });
-    expect(f.session().parent).toBeUndefined();
-    expect(f.session().rule).toBeUndefined();
+    expect(f.session().parent).toBe('discard');
+    expect(f.session().rule).toBe(phase === 'confirmation' ? undefined : 'discard');
   });
 
 for (const operation of ['commit', 'rollback'] as const)
@@ -246,7 +246,7 @@ for (const operation of ['commit', 'rollback'] as const)
       const done = await f.confirm(failed);
       expect(done.status, done.error).toBe('completed');
     }
-    expect(f.session().pending).toBeUndefined();
+    expect(f.session().pending).toBe('discard');
     expect(f.raw().tables[0]).toEqual([]);
     expect(f.raw().tables[1]).toEqual([]);
   });
@@ -362,11 +362,20 @@ for (const childCommit of [false, true])
         });
       } else {
         expect(checkpoint).toEqual(before);
-        expect(f.session()).toEqual({ checkpoint: 'kept' });
+        expect(f.session()).toEqual({
+          checkpoint: 'kept',
+          ...(recoveryFailure === 'fatal'
+            ? { parent: 'kept', rule: 'kept', recoveryPending: 'discard' }
+            : {}),
+        });
       }
-      expect(f.session().childPending).toBeUndefined();
-      expect(f.session().afterChild).toBeUndefined();
-      expect(f.session().recoveryPending).toBeUndefined();
+      expect(f.session().childPending).toBe(
+        recoveryFailure === 'fatal' && childCommit ? 'discard' : undefined,
+      );
+      expect(f.session().afterChild).toBe(
+        recoveryFailure === 'fatal' && childCommit ? 'discard' : undefined,
+      );
+      expect(f.session().recoveryPending).toBe(recoveryFailure === 'fatal' ? 'discard' : undefined);
       // Resource exhaustion invalidates the VM; never downgrade it to a retry.
       if (recoveryFailure === 'fatal') return;
       let retry = failed;
@@ -390,7 +399,10 @@ for (const childCommit of [false, true])
         checkpoint.versions.filter((row) => row.table_id === 'Journal'),
       );
       expect(f.session()).toEqual({
-        ...(childCommit ? { parent: 'kept', rule: 'kept', child: 'kept' } : {}),
+        parent: 'kept',
+        rule: 'kept',
+        ...(childCommit ? { child: 'kept', childPending: 'discard', afterChild: 'discard' } : {}),
+        ...(recoveryFailure ? { recoveryPending: 'discard' } : {}),
         checkpoint: 'kept',
         deleted: 'kept',
       });
@@ -435,18 +447,30 @@ for (const checkOnly of [false, true])
         expect(checkpoint.tables[1]).toEqual(before.tables[1]);
         expect(checkpoint.tables[2]).toMatchObject([{ ID: '1' }, { ID: '2' }]);
         expect(checkpoint.history.length).toBe(before.history.length + 1);
-        expect(f.session()).toEqual({ checkpoint: 'kept', parent: 'kept' });
+        expect(f.session()).toEqual({
+          checkpoint: 'kept',
+          parent: 'kept',
+          deleted: 'kept',
+          vetoPending: 'discard',
+          ...(recoveryFailure ? { recoveryPending: 'discard' } : {}),
+        });
       } else {
         expect(checkpoint.tables).toMatchObject([[], [], [{ ID: '1' }, { ID: '2' }, { ID: '6' }]]);
         expect(checkpoint.history.length).toBe(before.history.length + 4);
-        expect(f.session()).toEqual({ checkpoint: 'kept', parent: 'kept', deleted: 'kept' });
+        expect(f.session()).toEqual({
+          checkpoint: 'kept',
+          parent: 'kept',
+          deleted: 'kept',
+          vetoPending: 'discard',
+          ...(recoveryFailure ? { recoveryPending: 'discard' } : {}),
+        });
       }
       expect(checkpoint.versions.filter((row) => row.table_id === 'Journal')).toHaveLength(
         checkOnly ? 2 : 3,
       );
       await f.store.cancelExecution(f.id, done.id, 'owner');
       expect(f.raw()).toEqual(checkpoint);
-      expect(f.session().vetoPending).toBeUndefined();
+      expect(f.session().vetoPending).toBe('discard');
     });
 
 for (const phase of ['detail-BD', 'header-AD'] as const)
@@ -470,7 +494,7 @@ for (const phase of ['detail-BD', 'header-AD'] as const)
     const after = f.raw();
     expect(after.tables).toMatchObject([[], [], [{ ID: '1' }, { ID: '2' }]]);
     expect(after.history.length).toBe(before.history.length + 3);
-    expect(f.session()).toEqual({ checkpoint: 'kept', parent: 'kept' });
+    expect(f.session()).toEqual({ checkpoint: 'kept', parent: 'kept', vetoPending: 'discard' });
   });
 
 test('DELETE veto/error attempts discard pending rule work; retained VM correction retries once without leaking audit/session', async () => {
@@ -495,7 +519,7 @@ test('DELETE veto/error attempts discard pending rule work; retained VM correcti
     expect(done.commits).toBe(1);
     expect(f.raw().tables).toEqual([[], [], []]);
     expect(f.raw().history.length).toBe(before.history.length + 2);
-    expect(f.session().pending).toBeUndefined();
+    expect(f.session().pending).toBe('discard');
   }
 });
 

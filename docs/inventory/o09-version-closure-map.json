@@ -542,11 +542,11 @@
               "runtime": "historical environment retained in capture; not relabelled as current Temurin"
             }
           ],
-          "webDisposition": "Known1.3.36/1.3.34 delta: oldValue blank vs before; list getter null vs supplied; null clear NPE vs removal. Web deliberately uses pinned retention contract. Historical exact argv stays unknown, not retroactively qualified by D17 captures.",
+          "webDisposition": "Known1.3.36/1.3.34 delta: oldValue blank vs before; list getter null vs supplied; null clear NPE vs removal. FIX-1113b selects the distribution1.3.36 component contract against W12, preserving pinned retention as original-version evidence rather than Web parity. Historical exact argv stays unknown, not retroactively qualified by D17 captures.",
           "next": {
             "owner": "O09-followup",
             "pointer": "planned:O09/field-controls/setValueList/version-bridge",
-            "scope": "Only if fresh acceptance of this version delta is needed: recapture actual candidate component operations with current provenance, not a whole-owner claim."
+            "scope": "FIX-1113b uses the existing W12 component evidence without recapture. Remaining GUI/whole-owner candidate lifecycle is still outside these measured operations; original-version metadata and provenance remain unchanged."
           }
         }
       ]

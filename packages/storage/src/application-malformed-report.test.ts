@@ -136,7 +136,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const)
           }
           expect(state.pending?.dialog.kind).toBe(caller === 'checklist' ? 'checklist' : 'option');
           expect(state.commits).toBe(2);
-          expect(f.attributes()).toEqual({ keep: 'kept', after: 'kept' });
+          expect(f.attributes()).toEqual({ keep: 'kept', before: 'discard', after: 'kept' });
           state = await f.reply(state);
           expect(state.pending?.dialog.title, state.error).toBe('Clean followup');
           expect(state.pending?.dialog.message).not.toContain(f.diagnostic);
@@ -162,7 +162,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const)
         expect(after.versions.slice(0, before.versions.length)).toEqual(before.versions);
         expect(after.history.length).toBe(before.history.length + 2);
         expect(after.versions.length).toBe(before.versions.length + 2);
-        expect(f.attributes()).toEqual({ keep: 'kept', after: 'kept' });
+        expect(f.attributes()).toEqual({ keep: 'kept', before: 'discard', after: 'kept' });
       }
       expect(state.logs.join('\n')).toContain(f.diagnostic);
       expect(state.logs.join('\n')).not.toContain('invalid definition ran report rules');

@@ -1294,7 +1294,7 @@ test('RV-02: batch BC script failure rolls back business/audit/session changes a
   expect(api.state().status).toBe('completed');
   expect(api.state().result!.RETURN_CODE).toBe('99');
   expect(api.state().result!.RETURN_MESSAGE).toContain('batch BC failure');
-  expect(f.store.activeApplication(f.id, 'owner').session.attributes.R11_PARTIAL).toBeUndefined();
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes.R11_PARTIAL).toBe('pending');
   const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
   try {
     expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(audit);

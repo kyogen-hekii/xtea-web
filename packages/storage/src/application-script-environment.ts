@@ -198,6 +198,9 @@ export function scriptHostEnvironment(
         continue;
       }
       session[name] = (...args) => {
+        // ADR 0009: preserve an absent date as empty before JSON would turn
+        // undefined array entries into null (a distinct, throwing native input).
+        if (name==='formatDate' && args[0]===undefined) args[0]='';
         if (name==='setFilterValue') args=[String(args[0]),String(args[1]),args[2]==null ? null : String(args[2])];
         const value = __parse(__session(__stringify({name,args})));
         return name==='getFilterValueMap' ? new ScriptMap(value) : value;

@@ -3,10 +3,17 @@ import { hostOperation } from './host-access';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
-import type { FunctionPreparation, ModelDocument, RecordValues } from '@xtea/model';
-import { assertMainWrite, controlKeyEquals } from './application-store';
-import { referenceTable } from './application-reference-table';
-import { StorageError } from './errors';
+import {
+  isDateEditCode,
+  driverPromptTrim,
+  sqlTemporalDigits,
+  type FunctionPreparation,
+  type ModelDocument,
+  type RecordValues,
+} from '@xtea/model';
+import { assertMainWrite, controlKeyEquals, physicalTable } from './application-store';
+import { referenceTable, runtimeReadProjection } from './application-reference-table';
+import { StorageError, terminalHostError } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { userVariantDescription } from './application-field-options';
 import { formatCivilDate } from './application-date-format';
@@ -58,6 +65,12 @@ export function runtimeSession(db: DatabaseSync): RuntimeSession {
   return session;
 }
 
+/** JDBC rollback does not rewind Session.attributeMap (Session.java:3297–3328,
+ * 4289–4298). Restore host frame metadata without replacing live attributes. */
+export function restoreRuntimeSession(state: RuntimeSession, snapshot: RuntimeSession) {
+  Object.assign(state, structuredClone(snapshot), { attributes: state.attributes });
+}
+
 // The column names are the Driver control-table contract. Table IDs come only from metadata.
 function controlTable(
   db: DatabaseSync,
@@ -98,13 +111,61 @@ export function newRuntimeSession(
     revision,
     startedAt: new Date().toISOString(),
     attributes: Object.create(null) as RecordValues,
-    offDates: rows.map((row) => String(row.KBCALENDAR).trimEnd() + ';' + String(row.DTOFF)),
+    offDates: rows.map(
+      (row) =>
+        driverPromptTrim(String(row.KBCALENDAR ?? '')) +
+        ';' +
+        driverPromptTrim(String(row.DTOFF ?? '')),
+    ),
     calendarConfigured: calendar !== undefined,
   };
 }
 
 const dayMs = 86400000;
 const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+// Integer.parseInt uses signed decimal Java-8 Character digits, not a JS
+// permissive prefix parse or an unbounded Number conversion. No whitespace trim.
+function parsedJavaInt(input: string): number | undefined {
+  const text = sqlTemporalDigits(input);
+  if (!/^[+-]?\d+$/.test(text)) return undefined;
+  const value = Number(text);
+  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? value : undefined;
+}
+
+// XFUtility.java:2483–2529. Preserve branch/assignment order, including slash
+// Calendar.set before the final positive-component check. A missing parse is
+// the original today path, mapped to empty by ADR 0009 (never invented/refused).
+function projectionDate(input: string): Date | undefined {
+  let year: number | undefined, month: number | undefined, day: number | undefined;
+  let first = input.indexOf('-'),
+    slash = false;
+  if (first <= 0) {
+    first = input.indexOf('/');
+    slash = first > 0;
+  }
+  if (first > 0) {
+    year = parsedJavaInt(input.slice(0, first));
+    if (year === undefined) return undefined;
+    const second = input.indexOf(slash ? '/' : '-', first + 1);
+    if (second < 0) return undefined;
+    month = parsedJavaInt(input.slice(first + 1, second));
+    if (month === undefined) return undefined;
+    // substring(pos2+1,pos2+3) throws before Integer.parseInt on a short day.
+    if (second + 3 > input.length) throw new Error('日付の日の桁数を確認してください。');
+    day = parsedJavaInt(input.slice(second + 1, second + 3));
+  } else if (input.length === 8) {
+    year = parsedJavaInt(input.slice(0, 4));
+    month = parsedJavaInt(input.slice(4, 6));
+    day = parsedJavaInt(input.slice(6, 8));
+  }
+  if (year === undefined || month === undefined || day === undefined) return undefined;
+  // The measured year-zero fabrication is an explicit D18(a) difference.
+  if (year === 0 || (!slash && (year < 1 || month < 1 || day < 1))) return undefined;
+  const date = new Date(0);
+  date.setUTCFullYear(year, (month - 1) | 0, day);
+  return date;
+}
+
 function dateParts(input: unknown): Date {
   const digits = String(input)
     .trim()
@@ -175,16 +236,12 @@ export function sessionApi(
   const numericVariant = (id: unknown, integer: boolean) => {
     const row = variant(id);
     if (!row) return 0;
-    const text = String(row.TXVALUE ?? '').trim();
+    const text = driverPromptTrim(String(row.TXVALUE ?? ''));
     // Java Integer.parseInt accepts signed decimal digits only. Float.parseFloat
     // also accepts decimal/hex exponents and f/F/d/D suffixes; round exactly once.
-    const value = integer
-      ? /^[+-]?\d+$/.test(text)
-        ? Number(text)
-        : NaN
-      : parseFiniteFloat32(text);
+    const value = integer ? (parsedJavaInt(text) ?? NaN) : parseFiniteFloat32(text);
     if (
-      String(row.TXTYPE).trim() !== 'NUMBER' ||
+      driverPromptTrim(String(row.TXTYPE ?? '')) !== 'NUMBER' ||
       !Number.isFinite(value) ||
       (!integer && !Number.isFinite(value)) ||
       (integer && (value < -2147483648 || value > 2147483647))
@@ -215,14 +272,9 @@ export function sessionApi(
       sequence: ((month - first + 12) % 12) + 1,
     };
   };
-  const requireCalendar = () => {
-    if (!state.calendarConfigured)
-      throw new Error('CalendarTableが設定されていません。休日計算にはカレンダーが必要です。');
-  };
-  const isOffDate = (date: unknown, calendar: unknown = '00') => {
-    requireCalendar();
-    return holidays.has(String(calendar) + ';' + String(date));
-  };
+  // Session offDateList starts empty even without CalendarTable (1675–1715).
+  const isOffDate = (date: unknown, calendar: unknown = '00') =>
+    holidays.has(String(calendar) + ';' + String(date));
   const countMode = (input: unknown) => {
     const mode = whole(input, 1);
     if (mode < 0) throw new Error('日数計算の区分は0または1で指定してください。');
@@ -233,7 +285,6 @@ export function sessionApi(
       amount = whole(days),
       count = countMode(mode);
     if (!count) return iso(new Date(date.getTime() + amount * dayMs));
-    requireCalendar();
     let remaining = Math.abs(amount),
       steps = 0;
     while (remaining) {
@@ -270,41 +321,96 @@ export function sessionApi(
       ? /^([01]\d|2[0-3]):[0-5]\d$/.test(text)
       : format === 'HH:MM:SS' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/.test(text);
   };
-  const rateNumber = (raw: unknown, label: string) => {
-    const text = String(raw ?? '').trim();
-    const value = Math.fround(Number(text));
-    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(value))
-      throw new Error(label + ' の数値を確認してください。');
+  // Native lookups catch parse failures after assignment, retaining the last
+  // assigned Float. Keep nonfinite results visibly unsupported at the boundary.
+  const rateNumber = (raw: unknown) => {
+    const text = driverPromptTrim(String(raw ?? ''));
+    const value = parseFiniteFloat32(text);
+    const numericSyntax =
+      /^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fFdD]?|0[xX][0-9a-fA-F.]+[pP][+-]?\d+[fFdD]?|Infinity|NaN)$/.test(
+        text,
+      );
+    if (!Number.isFinite(value) && numericSyntax)
+      throw new Error('レートの非有限数値は未対応です。');
+    return Number.isNaN(value) ? undefined : value;
+  };
+  const javaInt = (input: unknown) => {
+    const value = Number(input);
+    if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647)
+      throw new Error('32ビットの整数で指定してください。');
     return value;
   };
   const rateKey = (currency: unknown, year: unknown, type: unknown) => {
-    if (typeof currency !== 'string' || !currency || typeof type !== 'string')
+    if (typeof currency !== 'string' || typeof type !== 'string')
       throw new Error('通貨コード・レート区分を確認してください。');
-    if (typeof year !== 'number' || !Number.isInteger(year) || year < 1 || year > 9999)
-      throw new Error('会計年度を確認してください。');
     return {
       currency,
-      year,
+      year: javaInt(year),
       column: type === 'TTB' ? 'VLRATEB' : type === 'TTS' ? 'VLRATES' : 'VLRATEM',
     };
   };
+  // Invalid lookup metadata behaves like an unsuccessful original SELECT. This
+  // is deliberately separate from constructor/calendar and write validation.
+  const lookupTable = (attribute: string, fields: string[]) => {
+    const table = document.tables.find((item) => item.id === document.attributes[attribute]);
+    if (
+      !table ||
+      fields.some((id) => !table.fields.some((field) => field.id === id && !field.virtual))
+    )
+      return undefined;
+    const physical = referenceTable(db, document, table);
+    if (
+      !table.attributes.DB &&
+      !db
+        .prepare('SELECT 1 FROM sqlite_schema WHERE name=?')
+        .get(physicalTable(db, document.id, table.id))
+    )
+      return undefined;
+    return { physical, definition: table };
+  };
+  const assignedRate = (row: Record<string, unknown> | undefined, column: string) => {
+    if (!row) return { value: 0, parsed: true };
+    let value = rateNumber(row.VLRATEM);
+    if (value === undefined) return { value: 0, parsed: false };
+    if (column !== 'VLRATEM') {
+      const selected = rateNumber(row[column]);
+      if (selected === undefined) return { value, parsed: false };
+      value = selected;
+    }
+    return { value, parsed: true };
+  };
   const systemCurrency = (currency: string) => {
     const configured = variant('SYSTEM_CURRENCY');
-    return configured !== undefined && currency === String(configured.TXVALUE ?? '').trim();
+    return (
+      configured !== undefined && currency === driverPromptTrim(String(configured.TXVALUE ?? ''))
+    );
   };
-  const rateRows = (attribute: string, currency: string, year: number, sequence?: number) => {
-    const table = controlTable(db, document, attribute, [
+  const rateRows = (
+    attribute: string,
+    currency: string,
+    year: number,
+    column: string,
+    sequence?: number,
+  ) => {
+    const table = lookupTable(attribute, [
       'KBCURRENCY',
       'DTNEND',
-      'VLRATEM',
-      'VLRATEB',
-      'VLRATES',
       ...(sequence === undefined ? [] : ['DTMSEQ']),
     ]);
-    if (!table) throw new Error(attribute + 'が設定されていません。');
+    if (!table) return undefined;
     const rows = db
       .prepare(
-        'SELECT VLRATEM,VLRATEB,VLRATES FROM ' +
+        'SELECT ' +
+          // Implicit rows omit credentials/generated secrets. Explicitly needed
+          // rate/key columns must still be authorized, never silently omitted.
+          runtimeReadProjection(db, document, table.definition, [
+            'KBCURRENCY',
+            'DTNEND',
+            ...(sequence === undefined ? [] : ['DTMSEQ']),
+            'VLRATEM',
+            column,
+          ]) +
+          ' FROM ' +
           table.physical +
           ' WHERE ' +
           controlKeyEquals(table.definition, 'KBCURRENCY') +
@@ -314,43 +420,54 @@ export function sessionApi(
       )
       .all(currency, year, ...(sequence === undefined ? [] : [sequence]));
     if (rows.length > 1)
-      throw new Error(attribute + ' のレートが重複しています: ' + currency + '/' + year);
+      throw terminalHostError(
+        new Error(
+          'Webでは順序未指定の重複レート選択は未対応です: ' +
+            attribute +
+            '/' +
+            currency +
+            '/' +
+            year,
+        ),
+      );
     return rows[0];
   };
   const annualRate = (currency: unknown, year: unknown, type: unknown) => {
     const key = rateKey(currency, year, type);
     if (systemCurrency(key.currency)) return 1;
-    const row = rateRows('ExchangeRateAnnualTable', key.currency, key.year);
-    if (!row) throw new Error('年為替レートが見つかりません: ' + key.currency + '/' + key.year);
-    return rateNumber(row[key.column], '年為替レート');
+    const row = rateRows('ExchangeRateAnnualTable', key.currency, key.year, key.column);
+    return assignedRate(row, key.column).value;
   };
   const monthlyRate = (currency: unknown, year: unknown, sequence: unknown, type: unknown) => {
     const key = rateKey(currency, year, type);
-    if (
-      typeof sequence !== 'number' ||
-      !Number.isInteger(sequence) ||
-      sequence < 1 ||
-      sequence > 12
-    )
-      throw new Error('会計月度を確認してください。');
+    const period = javaInt(sequence);
     if (systemCurrency(key.currency)) return 1;
-    const row = rateRows('ExchangeRateMonthlyTable', key.currency, key.year, sequence);
-    const value = row ? rateNumber(row[key.column], '月為替レート') : 0;
-    return value === 0 ? annualRate(key.currency, key.year, type) : value;
+    // Empty native table ID throws before the fallback branch; a configured
+    // wrong-column SELECT yields no row and does enter the annual fallback.
+    if (!document.attributes.ExchangeRateMonthlyTable) return 0;
+    const row = rateRows('ExchangeRateMonthlyTable', key.currency, key.year, key.column, period);
+    const result = assignedRate(row, key.column);
+    return result.parsed && result.value === 0
+      ? annualRate(key.currency, key.year, type)
+      : result.value;
   };
   const taxAmount = (input: unknown, amount: unknown, category?: unknown) => {
     if (input == null || input === '') return 0;
-    if (typeof input !== 'string' || !/^(?:\d{8}|\d{4}[-/]\d{2}[-/]\d{2})(?:[ T].*)?$/.test(input))
-      throw new Error('税額の日付形式を確認してください。');
-    const date = iso(dateParts(input));
+    if (typeof input !== 'string') throw new Error('税額の日付形式を確認してください。');
+    // Session.java:2315–2370 parses an int before the SELECT, not a calendar
+    // date or a fixed-width regex. Overflow here escapes; visited row failure is caught.
+    const date = parsedJavaInt(input.replaceAll('-', '').replaceAll('/', ''));
+    if (date === undefined) throw new Error('税額の日付形式を確認してください。');
     const integer = Number(amount);
     if (!Number.isInteger(integer) || integer < -2147483648 || integer > 2147483647)
-      throw new Error('getTaxAmountの金額は32ビットの整数で指定してください。');
+      throw terminalHostError(
+        new Error('WebではgetTaxAmountの32ビットの整数範囲外・非整数への変換は未対応です。'),
+      );
     const columns = ['DTSTART', 'VLTAXRATE', ...(category === undefined ? [] : ['KBKAZEI'])];
-    const table = controlTable(db, document, 'TaxTable', columns);
-    if (!table) throw new Error('TaxTableが設定されていません。');
-    // Validate every row, not just the chosen row: an invalid start date must not
-    // silently disappear from the effective-date ordering (DATE or CHAR in imports).
+    const table = lookupTable('TaxTable', columns);
+    if (!table) return 0;
+    // Retain original SQL ordering and parse only visited rows. An invalid
+    // calendar day is still an integer comparison, not a write-admission rule.
     const rows = db
       .prepare(
         'SELECT DTSTART,VLTAXRATE FROM ' +
@@ -358,26 +475,33 @@ export function sessionApi(
           (category === undefined
             ? ''
             : ' WHERE ' + controlKeyEquals(table.definition, 'KBKAZEI')) +
-          ' LIMIT 100001',
+          ' ORDER BY DTSTART DESC LIMIT 100001',
       )
       .all(...(category === undefined ? [] : [String(category)]));
     if (rows.length > 100000) throw new Error('税率の件数が上限を超えています。');
-    const eligible = rows
-      .map((row) => {
-        if (row.DTSTART == null) throw new Error('税率の開始日がNULLです。');
-        // Source replaces hyphens only. Do not let the shared date parser's
-        // permissive digit extraction turn corrupt CHAR values into valid dates.
-        const start = String(row.DTSTART).trimEnd();
-        if (!/^(?:\d{8}|\d{4}-\d{2}-\d{2})$/.test(start))
-          throw new Error('税率の開始日形式を確認してください: ' + start);
-        return { row, start: iso(dateParts(start)) };
-      })
-      .filter((entry) => entry.start <= date)
-      .sort((a, b) => b.start.localeCompare(a.start));
-    if (!eligible.length) return 0;
-    if (eligible.length > 1 && eligible[0]!.start === eligible[1]!.start)
-      throw new Error('同じ開始日の税率が複数あります。課税区分を指定してください。');
-    const rate = rateNumber(eligible[0]!.row.VLTAXRATE, '税率');
+    let selected: (typeof rows)[number] | undefined;
+    for (const row of rows) {
+      // XFTableOperator.getValueOf trims DB Strings before Session parses them.
+      // Do not apply this conversion to the caller's date or inside parsedJavaInt.
+      const fromDate = parsedJavaInt(
+        driverPromptTrim(String(row.DTSTART ?? '')).replaceAll('-', ''),
+      );
+      if (fromDate === undefined) return 0; // caught original parse failure, including int overflow
+      if (date < fromDate) continue;
+      selected = row;
+      break;
+    }
+    if (!selected) return 0;
+    // D16(a): never pretend an engine-dependent tie has a portable first row.
+    const selectedStart = selected.DTSTART;
+    if (rows.filter((row) => row.DTSTART === selectedStart).length > 1)
+      throw terminalHostError(
+        new Error(
+          'Webでは同じ開始日の複数税率の順序未指定選択は未対応です。課税区分を指定してください。',
+        ),
+      );
+    const rate = rateNumber(selected.VLTAXRATE);
+    if (rate === undefined) return 0;
     // Java branches on the amount sign (not on the sign of the product).
     const product = Math.fround(Math.fround(integer) * rate);
     const result = integer >= 0 ? Math.floor(product) : Math.ceil(product);
@@ -449,7 +573,7 @@ export function sessionApi(
     getFunctionName: (id) => document.functions.find((fn) => fn.id === String(id))?.name ?? '',
     getUserVariantDescription: (id, value) => userVariantDescription(db, document, id, value),
     getSystemVariantString: (id) => {
-      const value = String(variant(id)?.TXVALUE ?? '').trim();
+      const value = driverPromptTrim(String(variant(id)?.TXVALUE ?? ''));
       return value.replaceAll('<CURRENT>', webProjectRoot);
     },
     getSystemVariantInteger: (id) => numericVariant(id, true),
@@ -474,13 +598,16 @@ export function sessionApi(
     formatDate: (input, ...args) => {
       // Distribution 1.3.36 adds formatDate(String) and formatDate(String,String).
       // An empty date returns an empty string; omitted format uses the document's DateFormat.
-      if (input === '') return '';
-      if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input))
-        throw new Error('日付の形式を確認してください。');
-      return formatCivilDate(
-        dateParts(input),
-        args.length ? args[0] : (document.attributes.DateFormat ?? ''),
-      );
+      // ADR 0009 / D18(a): never fabricate today's date for an absent date.
+      if (input === '' || input === undefined) return '';
+      if (typeof input !== 'string') throw new Error('日付の形式を確認してください。');
+      // Lenient projection only; stored DATE admission remains unchanged.
+      const date = projectionDate(input);
+      if (!date) return '';
+      const format = args.length ? args[0] : (document.attributes.DateFormat ?? '');
+      // Unmatched XFUtility format branches leave its StringBuffer empty.
+      if (!isDateEditCode(format)) return '';
+      return formatCivilDate(date, format, undefined, 'projection');
     },
     getThisMonth: () => localDate().replaceAll('-', '').slice(0, 6),
     getTimeStamp: () => {
@@ -524,7 +651,6 @@ export function sessionApi(
         count = countMode(mode);
       const days = whole((end.getTime() - start.getTime()) / dayMs);
       if (!count) return days;
-      requireCalendar();
       const date = new Date(Math.min(start.getTime(), end.getTime()));
       let total = 0;
       for (let i = 0; i < Math.abs(days); i++) {

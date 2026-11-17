@@ -600,7 +600,7 @@ test('CHECK collects every typed/required/length field error, rolls back script 
   ).toBe(true);
   s = await f.button(s, 'UPDATE');
   expect(s.result?.RETURN_CODE).toBe('20');
-  expect(s.result?.CHECK_SIDE).toBeNull();
+  expect(s.result?.CHECK_SIDE).toBe('discard');
 });
 
 test('BU reference stages, original primary values, dynamic constraints and missing references', async () => {

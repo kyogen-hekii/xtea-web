@@ -201,7 +201,10 @@ for (const phase of ['BD', 'AD'] as const)
         expect(h.snapshot()).toEqual(before);
         s = await h.store.cancelExecution(h.id, s.id, 'owner');
         expect(s.status).toBe('cancelled');
-        expect(h.snapshot()).toEqual(before);
+        expect(h.snapshot()).toEqual({
+          ...before,
+          session: { ...before.session, DeleteInputPhase: phase },
+        });
         return;
       }
       s = await h.accepted(
@@ -251,10 +254,13 @@ for (const phase of ['BD', 'AD'] as const)
     } else {
       // AD already deleted before the child's shared rollback. Native explicit
       // rollback removes both the DELETE and its pending BD/AD rule effects.
-      expect(h.snapshot()).toEqual(before);
+      expect(h.snapshot()).toEqual({
+        ...before,
+        session: { ...before.session, DeleteInputPhase: 'AD', DeletePromptEffect: 'explode' },
+      });
     }
     expect(s.status, s.error).toBe('completed');
-    expect(h.snapshot().session.DeletePromptEffect).toBeUndefined();
+    expect(h.snapshot().session.DeletePromptEffect).toBe('explode');
   });
 
 for (const phase of ['BD', 'AD'] as const)
@@ -286,5 +292,8 @@ for (const phase of ['BD', 'AD'] as const)
       expect(s.pending!.dialog.kind).toBe('aggregate');
       expect(h.snapshot()).toEqual(checkpoint);
       await h.store.cancelExecution(h.id, s.id, 'owner');
-      expect(h.snapshot()).toEqual(checkpoint);
+      expect(h.snapshot()).toEqual({
+        ...checkpoint,
+        session: { ...checkpoint.session, DeleteInputPhase: phase, DeletePromptEffect: operation },
+      });
     });

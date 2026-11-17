@@ -179,9 +179,9 @@ for (const type of ['XF110', 'XF310'] as const)
       } else expect(h.aggregate(checked.state).input?.header.TITLE).toBe('after');
       expect(h.snapshot()).toEqual(before);
       expect(h.store.executionState(h.id, checked.state.id, 'owner')).toEqual(checked.state);
-      expect(
-        h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
-      ).toBeUndefined();
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect).toBe(
+        type === 'XF110' ? 'pending' : undefined,
+      );
       const saving = await h.reply(checked.state, h.input(checked.state, false));
       const done = await h.drain(saving, before);
       expect(done.titles).toEqual([
@@ -243,9 +243,9 @@ for (const type of ['XF110', 'XF310'] as const)
           );
         }
         expect(h.snapshot()).toEqual(before);
-        expect(
-          h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
-        ).toBeUndefined();
+        expect(h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect).toBe(
+          type === 'XF110' || mode === 'stop' ? 'pending' : undefined,
+        );
         if (s.status === 'waiting') {
           // XF310's recoverable rule error keeps the editor, not the failed atomic write.
           expect(h.aggregate(s).input?.header.TITLE).toBe('after');
@@ -272,8 +272,8 @@ for (const atomic of ['checkOnly', 'rollback', 'commit'] as const)
       expect(h.snapshot().versions.length - before.versions.length).toBe(2);
     } else {
       expect(h.snapshot()).toEqual(before);
-      expect(
-        h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
-      ).toBeUndefined();
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect).toBe(
+        'pending',
+      );
     }
   });

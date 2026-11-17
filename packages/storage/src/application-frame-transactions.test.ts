@@ -165,8 +165,11 @@ for (const operation of ['commit', 'rollback'] as const)
       expect(after.tables[2]).toMatchObject([{ TEXT: 'note 1' }, { TEXT: 'note 4' }]);
       expect(after.history.length).toBe(checkpoint.history.length + 3);
       expect(after.versions.length).toBe(checkpoint.versions.length + 1);
-      expect(f.session()).toMatchObject({ checkpoint: 'kept', parent: 'retained' });
-      expect(f.session().pending).toBeUndefined();
+      expect(f.session()).toMatchObject({
+        checkpoint: 'kept',
+        parent: 'retained',
+        pending: 'discard',
+      });
     });
 
 test('R13 RV-01: XF200 successor XF310 AR commit then pending write/exception keeps registration, successor checkpoint and parent code 10', async () => {
@@ -218,7 +221,7 @@ test('R13 RV-01: XF200 successor XF310 AR commit then pending write/exception ke
   expect(f.raw()).toEqual(checkpoint);
   expect(await f.reply(failedSuccessor, { choice: 0 })).toEqual(done);
   expect(f.session().successor).toBe('kept');
-  expect(f.session().pending).toBeUndefined();
+  expect(f.session().pending).toBe('discard');
 });
 
 test('R13 RV-01: XF310 caller to XF200 commits registration before its successor; successor commit survives outer cancel', async () => {
@@ -277,10 +280,10 @@ test('R13 RV-01: XF310 caller to XF200 commits registration before its successor
   expect(cancelled.status).toBe('cancelled');
   expect(f.raw()).toEqual(checkpoint);
   expect(f.session()).toMatchObject({ registered: 'yes', successor: 'kept', parent: 'kept' });
-  expect(f.session().pending).toBeUndefined();
+  expect(f.session().pending).toBe('discard');
 });
 
-test('parking XF310 is not a session checkpoint: ordinary cancel and repeated restore discard read-rule attributes', async () => {
+test('parking XF310 is not a DB checkpoint: ordinary cancel retains read-rule Session memory without SQL writes', async () => {
   const f = aggregateSetup('ParkSession', (definition) =>
     definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
       script(`session.setAttribute('pending','read effect');`, 'AR', 'AR()'),
@@ -293,7 +296,7 @@ test('parking XF310 is not a session checkpoint: ordinary cancel and repeated re
   const done = await f.reply(state, { cancel: true });
   expect(done.status, done.error).toBe('completed');
   expect(done.result!.RETURN_CODE).toBe('21');
-  expect(f.session().pending).toBeUndefined();
+  expect(f.session().pending).toBe('read effect');
   expect(f.raw()).toEqual(before);
   expect(await f.reply(state, { cancel: true })).toEqual(done);
 });
@@ -323,7 +326,7 @@ test('XF310 save is a shared checkpoint: parent cancel retains parent/aggregate 
     expect(() => f.reply(saved, { cancel: true }, 'other')).toThrow();
     await f.store.cancelExecution(f.id, saved.id, 'owner');
     expect(f.raw()).toEqual(checkpoint);
-    expect(f.session().later).toBeUndefined();
+    expect(f.session().later).toBe('discard');
     expect(f.session('other').saved).toBeUndefined();
   }
 });
@@ -365,7 +368,7 @@ test('XF310 explicit commit then rule failure restores its checkpoint and permit
   expect(saved.status, saved.error).toBe('completed');
   expect(saved.commits).toBe(2);
   expect(f.raw().tables[0]![0]!.TITLE).toBe('corrected');
-  expect(f.session().mark).toBe('kept');
+  expect(f.session().mark).toBe('discard');
 });
 
 test('XF310 explicit rollback discards shared parent/rule work but not an earlier commit', async () => {
@@ -387,7 +390,7 @@ test('XF310 explicit rollback discards shared parent/rule work but not an earlie
   expect(saved.status, saved.error).toBe('completed');
   expect(f.raw().tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
   expect(f.session().mark).toBe('kept');
-  expect(f.session().pending).toBeUndefined();
+  expect(f.session().pending).toBe('rule');
 });
 
 test('XF310 CHECK cannot commit or rollback through a nested child; corrected save checkpoints the same shared connection', async () => {
@@ -420,7 +423,7 @@ test('XF310 CHECK cannot commit or rollback through a nested child; corrected sa
     const saved = await f.reply(checked, { action: 'save', aggregate: f.input(checked, 'child') });
     expect(saved.status, saved.error).toBe('completed');
     expect(f.raw().tables[2]).toHaveLength(operation === 'commit' ? 1 : 0);
-    expect(f.session().child).toBe(operation === 'commit' ? 'saved' : undefined);
+    expect(f.session().child).toBe('saved');
   }
 });
 

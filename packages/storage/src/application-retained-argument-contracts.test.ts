@@ -146,7 +146,7 @@ for (const type of ['XF110', 'XF310'] as const)
     expect(result.error ?? result.result?.RETURN_MESSAGE).toContain('INITIAL_MESSAGE');
     expect(result.commits).toBe(0);
     expect(f.durable()).toEqual(before);
-    expect(f.store.activeApplication(f.id, 'owner').session.attributes.pending).toBeUndefined();
+    expect(f.store.activeApplication(f.id, 'owner').session.attributes.pending).toBe('discard');
   });
 
 for (const code of ['missing', 'null', 'object'] as const)

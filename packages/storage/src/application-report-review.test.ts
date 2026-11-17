@@ -132,9 +132,9 @@ for (const mode of [
     } else {
       expect(done.outputs ?? []).toEqual([]);
       expect(f.snapshot()).toEqual(before);
-      expect(
-        f.store.activeApplication(f.id, 'owner').session.attributes.ReportEffect,
-      ).toBeUndefined();
+      expect(f.store.activeApplication(f.id, 'owner').session.attributes.ReportEffect).toBe(
+        'pending',
+      );
       if (mode === 'lateFailure') expect(done.result?.ERROR).toBe('late evaluator failure');
       else expect(done.result?.COUNT).toBe(mode === 'rollback' ? 1 : 0);
       if (mode === 'rollback') {
@@ -211,9 +211,9 @@ test('RV07: shared rollback removes only uncommitted outputs, rows, audit, versi
   expect(after.history).toHaveLength(before.history.length + 2);
   expect(after.versions).toHaveLength(before.versions.length + 2);
   const attributes = f.store.activeApplication(f.id, 'owner').session.attributes;
-  expect(attributes.Mode).toBe('FIRST');
-  expect(attributes.ReportEffect).toBe('FIRST');
-  expect(attributes.ReportOutput).toBe(done.result?.OUTPUT_FIRST);
+  expect(attributes.Mode).toBe('SECOND');
+  expect(attributes.ReportEffect).toBe('SECOND');
+  expect(attributes.ReportOutput).toBe(done.result?.OUTPUT_SECOND);
 });
 
 for (const caller of ['direct', 'common', 'columns'] as const) {

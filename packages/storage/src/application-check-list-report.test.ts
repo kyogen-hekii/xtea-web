@@ -133,7 +133,7 @@ for (const alternate of [false, true])
           expect(s.commits).toBe(1); // Empty caller commit; preview owns the report close.
           expect(s.outputs ?? []).toEqual([]);
           expect(f.raw()).toEqual(baseline);
-          expect(f.attributes().checkChild).toBeUndefined();
+          expect(f.attributes().checkChild).toBe('pending');
         } else {
           const checkpoint = f.raw();
           const codes =
@@ -154,7 +154,7 @@ for (const alternate of [false, true])
           expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length - 1);
           expect(s.commits).toBe(1);
           expect(f.attributes().check4).toBe('pending');
-          expect(f.attributes().check0).toBe(mode === 'rollback' ? undefined : 'pending');
+          expect(f.attributes().check0).toBe('pending');
           if (!direct) {
             checklist(s, 'caller');
             expect(f.attributes().checkCallerAfter).toBeUndefined();
@@ -250,7 +250,16 @@ for (const alternate of [false, true])
           'check4',
           'checkChild',
         ])
-          expect(f.attributes()[key]).toBeUndefined();
+          expect(f.attributes()[key]).toBe(
+            key === 'checkParent' ||
+              (key === 'checkChild'
+                ? checkListReportStages.indexOf(stop) >= 4
+                : key === 'check4'
+                  ? stop === 'AR()' || (stop === 'child' && outcome === 'failure')
+                  : Number(key.slice(5)) <= Math.min(checkListReportStages.indexOf(stop), 3))
+              ? 'pending'
+              : undefined,
+          );
         expect((await f.probe()).result).toMatchObject({
           SELECTED: outcome === 'cancel' ? '' : 'A;B',
           COUNT: 2,
@@ -308,7 +317,7 @@ for (const alternate of [false, true])
         expect(s.result!.RETURN_CODE).toBe('99');
       }
       expect(f.raw()).toEqual(checkpoint);
-      expect(f.attributes().check4).toBeUndefined();
+      expect(f.attributes().check4).toBe('pending');
       expect(s.outputs ?? []).toEqual([]);
     });
 

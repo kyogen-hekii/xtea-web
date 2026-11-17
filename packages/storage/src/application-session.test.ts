@@ -105,14 +105,14 @@ test('tax lookup selects effective dates and categories from renamed tables and 
       expect(tax('2030-01-01', -1000000000)).toBe(-2147483648);
       expect(tax('', 100)).toBe(0);
       expect(tax(null, 100)).toBe(0);
-      expect(() => tax('2027-02-29', 100)).toThrow('存在しない日付');
+      expect(tax('2027-02-29', 100)).toBe(100); // Numeric date comparison, not calendar admission.
       expect(() => tax('2010-01-01', 1.5)).toThrow('32ビットの整数');
       expect(() => tax('2010-01-01', 2147483648)).toThrow('32ビットの整数');
       if (categorized) {
         expect(api.getTaxAmount!('2010-01-01', 100, 'B')).toBe(4);
         expect(api.getTaxAmount!('2010-01-01', 100, "' OR 1=1 --")).toBe(0);
         expect(() => api.getTaxAmount!('2010-01-01', 100)).toThrow('課税区分');
-      } else expect(() => api.getTaxAmount!('2010-01-01', 100, 'A')).toThrow('TaxTable');
+      } else expect(api.getTaxAmount!('2010-01-01', 100, 'A')).toBe(0);
       evaluateLoginScript(db, {
         ...doc,
         scripts: [

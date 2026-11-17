@@ -211,7 +211,15 @@ test.each(cases)(
       expect(state.status).toBe('failed');
       expect(state.error).toContain('RETURN_CODE');
       expect(state.commits).toBe(0);
-      expect(f.snapshot()).toEqual(before);
+      expect(f.snapshot()).toEqual({
+        ...before,
+        attributes: {
+          ...before.attributes,
+          ...(nested ? { 'parent-pending': 'pending' } : {}),
+          'aggregate-pending': 'pending',
+          'child-pending': 'pending',
+        },
+      });
     } else {
       expect(state.status, state.error).toBe('completed');
       expect(state.result).toMatchObject({
@@ -225,13 +233,27 @@ test.each(cases)(
       expect(state.result).not.toHaveProperty('ITEM');
       expect(state.commits).toBe(nested && code === 'zero' ? 1 : 0);
       const after = f.snapshot();
-      if (!nested || code === '99') expect(after).toEqual(before);
+      if (!nested || code === '99')
+        expect(after).toEqual({
+          ...before,
+          attributes: {
+            ...before.attributes,
+            ...(nested ? { 'parent-pending': 'pending' } : {}),
+            'aggregate-pending': 'pending',
+            'child-pending': 'pending',
+          },
+        });
       else {
         expect(after.rows.slice(0, 2)).toEqual(before.rows.slice(0, 2));
         expect(after.rows[2]).toMatchObject([{ ID: 'parent-pending', TEXT: 'pending' }]);
         expect(after.history).toHaveLength(before.history.length + 1);
         expect(after.versions).toHaveLength(before.versions.length + 1);
-        expect(after.attributes).toEqual({ ...before.attributes, 'parent-pending': 'pending' });
+        expect(after.attributes).toEqual({
+          ...before.attributes,
+          'parent-pending': 'pending',
+          'aggregate-pending': 'pending',
+          'child-pending': 'pending',
+        });
       }
     }
     expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
@@ -270,10 +292,16 @@ for (const path of paths)
       if (code === 'zero') expect(state.result?.RETURN_CODE).toBe(0);
       else expect(state.error).toContain('RETURN_CODE');
       expect(state.commits).toBe(code === 'zero' ? 2 : 1);
-      expect(f.snapshot()).toEqual(checkpoint);
+      expect(f.snapshot()).toEqual({
+        ...checkpoint,
+        attributes: { ...checkpoint.attributes, 'child-pending': 'pending' },
+      });
       // Replay returns the original next step, even after BC completes.
       expect(await f.reply(child, { choice: 0 })).toEqual(childReturn);
-      expect(f.snapshot()).toEqual(checkpoint);
+      expect(f.snapshot()).toEqual({
+        ...checkpoint,
+        attributes: { ...checkpoint.attributes, 'child-pending': 'pending' },
+      });
     });
 
 for (const route of ['MENU', 'ancestor'] as const)
@@ -296,7 +324,15 @@ for (const route of ['MENU', 'ancestor'] as const)
       } else {
         expect(state.error).toContain('RETURN_CODE');
         expect(state.commits).toBe(0);
-        expect(f.snapshot()).toEqual(before);
+        expect(f.snapshot()).toEqual({
+          ...before,
+          attributes: {
+            ...before.attributes,
+            'parent-pending': 'pending',
+            'aggregate-pending': 'pending',
+            'child-pending': 'pending',
+          },
+        });
       }
       const after = f.snapshot();
       expect(await f.reply(child, { choice: 0 })).toEqual(state);

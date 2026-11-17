@@ -377,7 +377,9 @@ for (const kind of ['XF290', 'XF390-modern', 'XF390-legacy'] as const)
           expect(state.outputs ?? []).toEqual([]);
           expect(store.executionState(id, state.id, 'owner')).toEqual(state);
           expect(store.activeApplication(id, 'owner').session.attributes).toEqual(
-            ordinary ? { keep: 'true', after: 'true' } : { keep: 'true' },
+            ordinary
+              ? { keep: 'true', pending: 'true', after: 'true' }
+              : { keep: 'true', pending: 'true' },
           );
           const after = snapshot();
           expect(after.notes).toEqual(

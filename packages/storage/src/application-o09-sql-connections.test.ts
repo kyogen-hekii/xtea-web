@@ -219,7 +219,7 @@ for (const imported of [false, true]) {
     }
     f.preserved();
   });
-  test.fails(`O09-1113A-13 W13 rollback retains original pending Session attribute imported=${imported}`, async () => {
+  test(`O09-1113A-13 W13 rollback retains original pending Session attribute imported=${imported}`, async () => {
     const f = await setup(imported, 'checkpoint'),
       state = await f.run();
     expect(state.status, state.error).toBe('waiting');

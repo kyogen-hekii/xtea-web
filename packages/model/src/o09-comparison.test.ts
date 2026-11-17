@@ -97,6 +97,72 @@ test('O09 denominator, original cases, versions, reader selectors, M1 definition
   ]);
 });
 
+test('FIX-1113b keeps repaired IDs ordinary and D16/ADR0009 deliberate differences explicit', () => {
+  for (const id of [
+    '1113a-system-short-diff',
+    '1113a-system-missing-physical-string-diff',
+    '1113a-api-warning-clear',
+    '1113a-api-session-attributes-failure',
+    '1113a-api-fields-installed-oldValue',
+    '1113a-api-dynamic-cancel-XF100-markers',
+    '1113a-scalar-monthly-malformed',
+    '1113a-scalar-annual-malformed-fallback',
+    '1113a-scalar-calendar-missing-offset',
+    '1113a-scalar-format-pre-era',
+    '1113a-scalar-format-date-input-58',
+    '1113a-scalar-format-code-input-63',
+    '1113a-w14-option-index-3',
+    '1113a-w14-option-index-4',
+    '1113a-w14-input-emptyList-initial',
+    '1113a-w14-input-emptyList-afterAccept',
+    '1113a-w14-input-emptyList-afterCancel',
+  ]) {
+    const comparison = matrix.comparisons.find((c) => c.id === id)!;
+    expect(comparison.difference, id).toBeNull();
+    expect(comparison.expectedFailure, id).not.toBe(true);
+  }
+  for (const suffix of [
+    'annual-duplicate',
+    'monthly-duplicate',
+    'tax-duplicate',
+    'code-duplicate',
+    'tax-int-overflow',
+    'tax-ambiguous',
+  ]) {
+    const comparison = matrix.comparisons.find((c) => c.id === '1113a-scalar-' + suffix)!;
+    expect(comparison.difference).toContain('D16(a) category 1');
+    expect(comparison.expectedFailure).toBe(false);
+  }
+  for (const id of [
+    '1113a-api-dynamic-recursion-cache',
+    '1113a-api-dynamic-recursion-first-failure',
+    '1113a-scalar-format-date-input-57',
+    '1113a-scalar-format-date-input-61',
+    '1113a-w14-input-padded-initial',
+    '1113a-w14-input-padded-afterAccept',
+    '1113a-w14-input-padded-afterCancel',
+  ]) {
+    const comparison = matrix.comparisons.find((c) => c.id === id)!;
+    expect(comparison.expectedFailure, id).toBe(false);
+    expect(comparison.difference, id).toContain('ADR 0009');
+    expect(comparison.difference, id).toContain(
+      'docs/adr/0009-original-defects-and-resource-limits.md',
+    );
+  }
+  expect(matrix.comparisons.find((c) => c.id === 'field-source')?.pointers).toEqual([
+    '/binary/fieldControls/field',
+    '/binary/fieldControls/cleared',
+  ]);
+  expect(matrix.comparisons.find((c) => c.id === 'evaluator-field')?.pointers).toEqual([
+    '/binary/evaluatorFieldControls/field',
+  ]);
+  expect(
+    matrix.nonComparisons.some((c) =>
+      c.reason.startsWith('FIX-1113b legacy binding/version context:'),
+    ),
+  ).toBe(true);
+});
+
 test('OUT captures retain original payload fingerprints, measured provenance and narrow live reader scopes', () => {
   const expected = [
     [

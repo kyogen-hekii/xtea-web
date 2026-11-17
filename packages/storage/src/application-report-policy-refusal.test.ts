@@ -97,6 +97,7 @@ for (const kind of ['XF290', 'XF390-modern', 'XF390-legacy'] as const)
           expect(state.result).not.toHaveProperty('CAUGHT');
           expect(store.activeApplication(id, 'owner').session.attributes).toEqual({
             keep: 'true',
+            pending: 'true',
             after: 'true',
           });
           const db = openDatabase(join(store.root, id, 'data.sqlite3'));

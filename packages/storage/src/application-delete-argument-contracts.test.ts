@@ -182,7 +182,13 @@ for (const invocation of ['instance', 'session'] as const)
           : /RETURN_CODE/,
       );
       expect(state.commits).toBe(0);
-      expect(f.raw()).toEqual(before);
+      expect(f.raw()).toEqual({
+        ...before,
+        attributes: {
+          ...before.attributes,
+          DELETE_PENDING: outcome === 'invalidMap99' ? 'discard' : 'pending',
+        },
+      });
     });
 
 for (const invocation of ['instance', 'session'] as const)

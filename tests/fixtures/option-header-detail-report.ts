@@ -99,7 +99,8 @@ export function optionHeaderReportFixture(
       if(d===other || d.getRowCount()!==0 || d.getOptionAt(0)!=='')throw Error('not fresh');
       d.addOption('Same');d.addOption('Same');d.addOption('Tail');
       if(d.getRowCount()!==3 || d.getOptionAt(1)!=='Same' || other.getRowCount()!==0)throw Error('ordered independent options');
-      for(var invalid of [-1,3,99,0.5])if(d.getOptionAt(invalid)!=='')throw Error('invalid index');
+      for(var invalid of [-1,3,99])if(d.getOptionAt(invalid)!=='')throw Error('invalid index');
+      if(d.getOptionAt(0.5)!=='Same' || d.getOptionAt('length')!=='Same')throw Error('native index coercion');
       ${answer('first', title + ' choices', label + ':first')}
       ${note(label + '_AFTER')}
       d.addOption('Long retained option '.repeat(20));

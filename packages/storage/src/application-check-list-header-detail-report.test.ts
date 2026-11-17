@@ -148,7 +148,11 @@ for (const alternate of [false, true])
           expect(s.commits).toBe(1); // Empty caller commit, not a preview-owned report close.
           expect(s.outputs ?? []).toEqual([]);
           expect(f.raw()).toEqual(baseline);
-          expect(Object.keys(f.attributes()).filter((k) => k.startsWith('check'))).toEqual([]);
+          expect(
+            Object.keys(f.attributes())
+              .filter((k) => k.startsWith('check'))
+              .sort(),
+          ).toEqual(stages.map((stage) => 'check' + code(stage)).sort());
         } else {
           const checkpoint = f.raw();
           const codes = (mode === 'rollback' ? stages.slice(12) : stages).map(code);
@@ -157,7 +161,7 @@ for (const alternate of [false, true])
           expect(checkpoint.history.length - baseline.history.length).toBe(codes.length);
           expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length);
           expect(s.commits).toBe(1);
-          expect(f.attributes().checkH_BR).toBe(mode === 'rollback' ? undefined : 'pending');
+          expect(f.attributes().checkH_BR).toBe('pending');
           expect(f.attributes().checkN_AR__).toBe('pending');
           if (!direct) {
             checklist(s, 'caller');
@@ -233,7 +237,17 @@ for (const alternate of [false, true])
         expect(s.commits).toBe(0);
         expect(s.outputs ?? []).toEqual([]);
         expect(f.raw()).toEqual(baseline);
-        expect(Object.keys(f.attributes()).filter((k) => k.startsWith('check'))).toEqual([]);
+        expect(
+          Object.keys(f.attributes())
+            .filter((k) => k.startsWith('check'))
+            .sort(),
+        ).toEqual(
+          [
+            'checkPARENT',
+            ...stages.slice(0, stages.indexOf(stop) + 1).map((stage) => 'check' + code(stage)),
+            ...(outcome === 'failure' ? ['checkcaller'] : []),
+          ].sort(),
+        );
         expect((await f.probe()).result).toMatchObject({
           SELECTED: outcome === 'failure' ? 'A;B' : '',
           COUNT: 2,
@@ -281,7 +295,7 @@ for (const alternate of [false, true])
         expect(s.result!.RETURN_CODE).toBe('99');
       }
       expect(f.raw()).toEqual(checkpoint);
-      expect(f.attributes().checkL_AR__).toBeUndefined();
+      expect(f.attributes().checkL_AR__).toBe('pending');
       expect(s.outputs ?? []).toEqual([]);
     });
 
@@ -302,7 +316,7 @@ for (const outcome of ['cancel', 'failure'] as const)
     expect(s.status).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
     expect(s.outputs ?? []).toEqual([]);
     expect(f.raw()).toEqual(checkpoint);
-    expect(f.attributes().checkcaller).toBeUndefined();
+    expect(f.attributes().checkcaller).toBe('pending');
   });
 
 for (const stop of ['H:BR', 'L:BR'] as const)

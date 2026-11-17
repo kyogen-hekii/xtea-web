@@ -123,14 +123,21 @@ for (const adoption of [false, true])
         expect(result.status).toBe('failed');
         expect(result.error).toContain('RETURN_CODE');
         expect(result.commits).toBe(0);
-        expect(f.snapshot()).toEqual(before);
+        expect(f.snapshot()).toEqual({
+          ...before,
+          attributes: { ...before.attributes, 'parent-pending': 'pending' },
+        });
       } else {
         expect(result.status, result.error).toBe('completed');
         expect(result.result?.RETURN_CODE).toBe(code === 'zero' ? 0 : '99');
         expect(result.result?.RETURN_MESSAGE).toBe('existing return');
         expect(result.logs).toContain('SubList diagnostic');
         expect(result.commits).toBe(code === 'zero' ? 1 : 0);
-        if (code === '99') expect(f.snapshot()).toEqual(before);
+        if (code === '99')
+          expect(f.snapshot()).toEqual({
+            ...before,
+            attributes: { ...before.attributes, 'parent-pending': 'pending' },
+          });
         else {
           const after = f.snapshot();
           expect(after.rows).not.toEqual(before.rows);
@@ -206,7 +213,10 @@ for (const path of cancellationPaths) {
         expect(state.status).toBe('failed');
         expect(state.error).toContain('RETURN_CODE');
         expect(state.commits).toBe(0);
-        expect(f.snapshot()).toEqual(before);
+        expect(f.snapshot()).toEqual({
+          ...before,
+          attributes: { ...before.attributes, 'parent-pending': 'pending' },
+        });
       } else {
         expect(state.status, state.error).toBe('completed');
         // Check the final code independently of the immediate observation: a delayed
@@ -226,7 +236,11 @@ for (const path of cancellationPaths) {
         expect(state.logs).toContain(tail === 'repeat' ? 'second diagnostic' : 'timing diagnostic');
         expect(state.commits).toBe(contract.finalCode === '99' ? 0 : 1);
         const after = f.snapshot();
-        if (contract.finalCode === '99') expect(after).toEqual(before);
+        if (contract.finalCode === '99')
+          expect(after).toEqual({
+            ...before,
+            attributes: { ...before.attributes, 'parent-pending': 'pending' },
+          });
         else {
           expect(after.rows).not.toEqual(before.rows);
           expect(after.versions).not.toEqual(before.versions);

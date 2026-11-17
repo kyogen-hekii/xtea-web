@@ -199,9 +199,9 @@ for (const mode of ['decline', 'stop', 'exception'] as const)
         await h.reply(s, { cancel: true });
       }
       expect(h.snapshot()).toEqual(before);
-      expect(
-        h.store.activeApplication(h.id, 'owner').session.attributes.DeleteCheckEffect,
-      ).toBeUndefined();
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.DeleteCheckEffect).toBe(
+        title.startsWith('Detail') ? undefined : 'pending',
+      );
     });
 
 for (const boundary of ['commit', 'rollback'] as const)

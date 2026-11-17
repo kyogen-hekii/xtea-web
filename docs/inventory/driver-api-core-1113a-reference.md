@@ -17,6 +17,10 @@ RV06: the shared provenance guard now verifies every recorded input asset. Captu
 
 Sources: `XFFieldScriptable.java:47–63`; `XFTableEvaluator.java:441–679,982–1032,1407–1412,1645–1669`; `XFTableOperator.java:630–702,1045–1067`; `XF100.java:2268–2300`; `XF200.java:2101–2145`; configured Session APIs cited in the scalar companion. Original methods, not reimplemented algorithms, are the oracle.
 
+## FIX-1113b disposition (after capture)
+
+11/12/13/15 are repaired with ordinary two-route captured-outcome assertions. Candidate semantics now target distribution1.3.36, not the pinned retention contract (W01 version map).14 is now a deliberate D19(a) product difference under [ADR 0009](../adr/0009-original-defects-and-resource-limits.md): ordinary Web completion/COUNT2/RETRIED assertions retain independent native StackOverflowError checks. It remains matrix `diff`, not a native match. The capture and all provenance/payload bytes remain untouched. Details and regression evidence: [FIX-1113b](../tasks/FIX-1113b.md). The table below records the original finding, not a current product verdict.
+
 ## Measured projections and differences
 
 The two native versions agree on core/dynamic results but preserve the real field-candidate release delta. Core projection: inserted1/selected1/reset operator/CHECK0/create1/old before/changed true/warning notice/update1/variant after/system changed; Tax79/Rate1.5/Code Active/leap2028-02-29/numberQ001. Normal durable E/O rows and counters match; failure/cancel/explicit rollback remove ordinary rows while independent controls remain. These are finite method/caller projections, not all application/UI ownership.

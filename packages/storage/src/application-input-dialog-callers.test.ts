@@ -266,7 +266,11 @@ for (const mutation of ['insert', 'update', 'delete'] as const)
         expect(after.history.length - before.history.length).toBe(1);
         expect(after.versions).toHaveLength(1);
         expect(after.session.InputWaitPhase).toBe('After');
-      } else expect(h.snapshot()).toEqual(before);
+      } else
+        expect(h.snapshot()).toEqual({
+          ...before,
+          session: { ...before.session, InputWaitPhase: mode === 'preview' ? 'Before' : 'After' },
+        });
     });
 
 for (const kind of ['XF110', 'XF310'] as const)
@@ -279,8 +283,12 @@ for (const kind of ['XF110', 'XF310'] as const)
       expect(result.count).toBe(2);
       s = result.state;
       expect(s.pending?.dialog.kind, s.error).toBe(kind === 'XF110' ? 'batch' : 'aggregate');
-      expect(h.snapshot()).toEqual(before);
-      result = await inputs(h, await h.write(s, false), before);
+      const checked = h.snapshot();
+      expect(checked).toEqual({
+        ...before,
+        session: kind === 'XF110' ? { ...before.session, InputWaitPhase: 'After' } : before.session,
+      });
+      result = await inputs(h, await h.write(s, false), checked);
       expect(result.count).toBe(2);
       expect(result.state.status, result.state.error).toBe('completed');
       expect(result.state.commits).toBeGreaterThanOrEqual(1);
@@ -309,13 +317,17 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
       const message =
         failed.error ?? failed.result?.RETURN_MESSAGE ?? failed.pending?.dialog.message;
       expect(message).toContain(cancel ? 'Input declined' : 'late input failure');
-      expect(h.snapshot()).toEqual(before);
+      const rejected = h.snapshot();
+      expect(rejected).toEqual({
+        ...before,
+        session: kind === 'XF310' ? before.session : { ...before.session, InputWaitPhase: 'After' },
+      });
       if (kind === 'XF310') {
         expect(failed.pending?.dialog.kind).toBe('aggregate');
-        result = await inputs(h, await h.write(failed, false), before);
+        result = await inputs(h, await h.write(failed, false), rejected);
       } else {
         s = await h.enter(await h.start({ MODE: 'save' }));
-        result = await inputs(h, kind === 'XF110' ? await h.write(s, false) : s, before);
+        result = await inputs(h, kind === 'XF110' ? await h.write(s, false) : s, rejected);
       }
       expect(result.state.status, result.state.error).toBe('completed');
       expect(h.snapshot().tables.at(-1)).toHaveLength(1);
@@ -335,5 +347,8 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
     expect(h.snapshot()).toEqual(before);
     const cancelled = await h.store.cancelExecution(h.id, s.id, 'owner');
     expect(cancelled.status).toBe('cancelled');
-    expect(h.snapshot()).toEqual(before);
+    expect(h.snapshot()).toEqual({
+      ...before,
+      session: { ...before.session, InputWaitPhase: 'After' },
+    });
   });

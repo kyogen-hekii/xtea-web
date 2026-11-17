@@ -37,6 +37,15 @@ function target(db: DatabaseSync, document: ModelDocument, write = false) {
 
 export function systemVariant(db: DatabaseSync, document: ModelDocument, id: unknown) {
   const { physical, table } = target(db, document);
+  // Session getters retain their initialized default when the configured SQL
+  // table is absent. Do not swallow metadata, authorization or sub-DB failures.
+  if (
+    !table.attributes.DB &&
+    !db
+      .prepare('SELECT 1 FROM sqlite_schema WHERE name=?')
+      .get(physicalTable(db, document.id, table.id))
+  )
+    return undefined;
   const rows = db
     .prepare(
       `SELECT TXTYPE, TXVALUE FROM ${physical} WHERE ${controlKeyEquals(table, 'IDVARIANT')} LIMIT 2`,
@@ -93,8 +102,10 @@ export function setSystemVariant(
   const counter = before ? Number(before.UPDCOUNTER) : 0;
   if (before && (!Number.isInteger(counter) || counter < 0 || counter >= 2147483647))
     throw new StorageError('UPDCOUNTERを確認してください。', 422);
-  // Source substring(0,10) crashes on short IDs. Short names are used in full;
-  // long names retain the first ten characters, subject to the field's size.
+  // Session.java:2167 constructs substring(0,10) before executing INSERT.
+  // Refuse visibly before an autonomous reservation; existing short IDs update.
+  if (!before && id.length < 10)
+    throw new StorageError('新しいシステム変数のIDは10文字以上で指定してください。', 422);
   return reserveIndependentRecord(
     db,
     {

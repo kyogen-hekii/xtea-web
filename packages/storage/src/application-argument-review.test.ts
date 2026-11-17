@@ -253,7 +253,14 @@ for (const { type, path } of paths)
       expect(s.status, s.error).toBe('failed');
       expect(s.error).toContain('RETURN_CODE');
       expect(s.commits).toBe(0);
-      expect(f.snapshot()).toEqual(before);
+      expect(f.snapshot()).toEqual({
+        ...before,
+        attributes: {
+          ...before.attributes,
+          'parent-pending': 'discard me',
+          'screen-pending': 'discard me',
+        },
+      });
     },
   );
 
@@ -327,7 +334,11 @@ test.each(['XF100', 'XF300'] as const)(
     const checkpoint = f.snapshot();
     expect(checkpoint.rows[0]).toHaveLength(2);
     // The active waiting-frame API exposes the entry snapshot, not later checkpoints.
-    checkpoint.attributes = { checkpoint: 'kept' };
+    checkpoint.attributes = {
+      checkpoint: 'kept',
+      'parent-pending': 'discard me',
+      'screen-pending': 'discard me',
+    };
     s = await f.reply(s, { cancel: true });
     expect(s.status).toBe('failed');
     expect(s.error).toContain('RETURN_CODE');
@@ -372,7 +383,14 @@ test('RV-01 XF100 NULL keeps valid code 99 and skips automatic commit', async ()
   s = await f.reply(s, { action: 'returnNull' });
   expect(s.commits).toBe(0);
   expect(s.error ?? '').not.toContain('RETURN_CODE');
-  expect(f.snapshot()).toEqual(before);
+  expect(f.snapshot()).toEqual({
+    ...before,
+    attributes: {
+      ...before.attributes,
+      'parent-pending': 'discard me',
+      'screen-pending': 'discard me',
+    },
+  });
 });
 
 function scriptCase(text: string) {

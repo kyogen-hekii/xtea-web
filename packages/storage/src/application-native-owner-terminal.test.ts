@@ -146,7 +146,12 @@ for (const kind of transactionReportKinds)
             });
             expect(state.commits).toBe(2);
             expect(f.laterCommits()).toBeGreaterThan(0);
-            expect(f.published()).toEqual({ keep: 'kept', after: 'kept' });
+            expect(f.published()).toEqual({
+              keep: 'kept',
+              rootPending: 'discard',
+              reportPending: 'discard',
+              after: 'kept',
+            });
             const after = f.raw();
             expect(after.tables[notesIndex]).toEqual([
               { CODE: 'AFTER', LABEL: 'AFTER', UPDCOUNTER: 0 },
@@ -178,7 +183,11 @@ for (const kind of transactionReportKinds)
             expect(state.commits).toBe(1);
             expect(f.laterCommits()).toBe(0);
             expect(f.raw()).toEqual(kept);
-            expect(f.published()).toEqual({ keep: 'kept' });
+            expect(f.published()).toEqual({
+              keep: 'kept',
+              rootPending: 'discard',
+              reportPending: 'discard',
+            });
           }
           expect(state.outputs ?? []).toEqual([]);
           expect(f.execution.authorizationFrames()).toEqual([]);

@@ -169,7 +169,7 @@ for (const alternate of [false, true])
             'optionLChild',
             'optionLTail',
           ])
-            expect(f.attributes()[key]).toBeUndefined();
+            expect(f.attributes()[key]).toBe(key === 'optionParent' ? undefined : 'pending');
           return;
         }
         const checkpoint = f.raw();
@@ -181,7 +181,7 @@ for (const alternate of [false, true])
         expect(checkpoint.history.length - baseline.history.length).toBe(codes.length);
         expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length);
         expect(s.commits).toBe(1);
-        expect(f.attributes().optionH).toBe(mode === 'rollback' ? undefined : 'pending');
+        expect(f.attributes().optionH).toBe('pending');
         expect(f.attributes().optionLTail).toBe('pending');
         if (!direct) {
           expect(option(s).title).toBe('Caller after header report');
@@ -265,7 +265,22 @@ for (const alternate of [false, true])
           'optionLChild',
           'optionLTail',
         ])
-          expect(f.attributes()[key]).toBeUndefined();
+          expect(f.attributes()[key]).toBe(
+            optionHeaderReportStages.indexOf(stop) >=
+              ((
+                {
+                  optionParent: 0,
+                  optionH: 0,
+                  optionHChild: 2,
+                  optionHTail: 3,
+                  optionL: 4,
+                  optionLChild: 6,
+                  optionLTail: 7,
+                } as Record<string, number>
+              )[key] ?? Infinity)
+              ? 'pending'
+              : undefined,
+          );
       });
 
 for (const alternate of [false, true])
@@ -315,6 +330,6 @@ for (const alternate of [false, true])
       if (outcome === 'cancel') expect(f.raw()).toEqual(checkpoint);
       else callerCommit(f, checkpoint);
       expect(s.commits).toBe(outcome === 'cancel' ? 1 : 2);
-      expect(f.attributes().optionLTail).toBeUndefined();
+      expect(f.attributes().optionLTail).toBe('pending');
       expect(s.outputs ?? []).toEqual([]);
     });

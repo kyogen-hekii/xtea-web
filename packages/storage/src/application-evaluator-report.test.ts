@@ -146,9 +146,7 @@ for (const caller of ['direct', 'common'] as const)
           : [],
       );
       for (const key of ['ReportEvaluatorChild', 'ReportEvaluatorAttempt'])
-        expect(f.store.activeApplication(f.id, 'owner').session.attributes[key]).toBe(
-          saved ? 'pending' : undefined,
-        );
+        expect(f.store.activeApplication(f.id, 'owner').session.attributes[key]).toBe('pending');
       if (caller === 'direct' && !saved) expect(after).toEqual(before);
       // Render-only field mutation and reference lookups must not update the report record.
       expect(after.tables[0]![0]!.TITLE).toBe(
@@ -191,7 +189,11 @@ for (const caller of ['direct', 'common'] as const)
       expect(failed.outputs).toBeUndefined();
       expect(f.snapshot()).toEqual(before);
       for (const key of ['ReportEvaluatorChild', 'ReportEvaluatorAttempt'])
-        expect(f.store.activeApplication(f.id, 'owner').session.attributes[key]).toBeUndefined();
+        expect(f.store.activeApplication(f.id, 'owner').session.attributes[key]).toBe(
+          key === 'ReportEvaluatorChild' && ['quota', 'interrupt'].includes(mode)
+            ? undefined
+            : 'pending',
+        );
       const fresh = await f.start(caller, 'save', false);
       expect(fresh.status, fresh.error).toBe('completed');
       expect(fresh.commits).toBe(1);
@@ -240,9 +242,9 @@ for (const checkpoint of ['rollback', 'commitThenException'] as const)
       expect(done.status, done.error).toBe('completed');
       expect(done.outputs).toHaveLength(1);
       expect(f.snapshot()).toEqual(before);
-      expect(
-        f.store.activeApplication(f.id, 'owner').session.attributes.ReportEvaluatorChild,
-      ).toBeUndefined();
+      expect(f.store.activeApplication(f.id, 'owner').session.attributes.ReportEvaluatorChild).toBe(
+        'pending',
+      );
     } else {
       expect(done.status, done.error).toBe('failed');
       expect(done.error).toContain('after report evaluator checkpoint');
@@ -279,7 +281,7 @@ test('XF290 cannot swallow Evaluator setErrorAndCloseFunction and publish or com
   expect(done.outputs).toBeUndefined();
   expect(done.commits).toBe(0);
   expect(f.snapshot()).toEqual(before);
-  expect(
-    f.store.activeApplication(f.id, 'owner').session.attributes.ReportEvaluatorChild,
-  ).toBeUndefined();
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes.ReportEvaluatorChild).toBe(
+    'pending',
+  );
 });

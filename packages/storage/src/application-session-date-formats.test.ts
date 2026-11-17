@@ -169,25 +169,22 @@ test('civil-day arithmetic is timezone-independent while current clock uses the 
   }
 });
 
-test('invalid dates/formats are bounded; missing calendar differs from configured empty calendar', () =>
+test('captured date normalization is projection-only; ADR0009 today fallbacks stay empty and missing calendar is empty', () =>
   withApi((api, doc, db) => {
-    for (const date of [
-      null,
-      undefined,
-      '2027-02-29',
-      '2028-02-29 10:00',
-      '20280229',
-      '0000-01-01',
-      '9999-13-01',
-    ])
-      expect(() => api.formatDate!(date, 'jp10')).toThrow();
+    expect(() => api.formatDate!(null, 'jp10')).toThrow();
+    for (const date of [undefined, '0000-01-01', '2028-02/29', '2028/02-29', 'unparsed'])
+      expect(api.formatDate!(date, 'jp10')).toBe('');
+    expect(api.formatDate!('2027-02-29', 'jp10')).toBe('2027/03/01');
+    expect(api.formatDate!('2028-02-29 10:00', 'jp10')).toBe('2028/02/29');
+    expect(api.formatDate!('20280229', 'jp10')).toBe('2028/02/29');
+    expect(api.formatDate!('9999-13-01', 'jp10')).toBe('10000/01/01');
     for (const code of [null, undefined, 'en12', 'JP10', 'yyyy-MM-dd', 5])
-      expect(() => api.formatDate!('2028-02-29', code)).toThrow('表示形式');
-    expect(() => api.formatDate!('1868-09-07', 'jp50')).toThrow('元号');
+      expect(api.formatDate!('2028-02-29', code)).toBe('');
+    expect(api.formatDate!('1868-09-07', 'jp50')).toBe('明治01年09月07日');
     expect(api.getOffsetDate!('2028-02-28', 1, 0)).toBe('2028-02-29');
-    expect(() => api.getOffsetDate!('2028-02-28', 1, 1)).toThrow('CalendarTable');
-    expect(() => api.getDaysBetweenDates!('2028-02-28', '2028-03-01', 1)).toThrow('CalendarTable');
-    expect(() => api.isOffDate!('2028-02-29')).toThrow('CalendarTable');
+    expect(api.getOffsetDate!('2028-02-28', 1, 1)).toBe('2028-02-29');
+    expect(api.getDaysBetweenDates!('2028-02-28', '2028-03-01', 1)).toBe(2);
+    expect(api.isOffDate!('2028-02-29')).toBe(false);
     // An actual table with no rows is distinct from no configured table.
     const state = newRuntimeSession(db, doc, 2);
     state.calendarConfigured = true;
@@ -195,20 +192,18 @@ test('invalid dates/formats are bounded; missing calendar differs from configure
     const empty = sessionApi(db, doc);
     expect(empty.getOffsetDate!('2028-02-28', 2, 1)).toBe('2028-03-01');
     expect(empty.isOffDate!('2028-02-29')).toBe(false);
-    expect(() =>
-      evaluateLoginScript(db, {
-        ...doc,
-        scripts: [
-          {
-            id: 'invalid',
-            name: '',
-            event: 'LoginScript',
-            phase: '',
-            attributes: {},
-            text: `session.setAttribute('Bad', session.formatDate('2027-02-29','jp20'));`,
-          },
-        ],
-      }),
-    ).toThrow();
-    expect(empty.getAttribute!('Bad')).toBeNull();
+    evaluateLoginScript(db, {
+      ...doc,
+      scripts: [
+        {
+          id: 'normalized',
+          name: '',
+          event: 'LoginScript',
+          phase: '',
+          attributes: {},
+          text: `session.setAttribute('Normalized', session.formatDate('2027-02-29','jp20'));`,
+        },
+      ],
+    });
+    expect(empty.getAttribute!('Normalized')).toBe('2027年03月01日');
   }));

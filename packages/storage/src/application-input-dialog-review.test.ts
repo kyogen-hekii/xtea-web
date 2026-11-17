@@ -111,7 +111,20 @@ for (const owner of ['atomic', 'preview'] as const)
       expect(h.snapshot()).toEqual(before);
       s = await h.accepted(s, { cancel: true });
       expect(s.logs.some((log) => log.includes('候補の呼出を終了しました'))).toBe(false);
-      expect(h.snapshot()).toEqual(before);
+      expect(h.snapshot()).toEqual(
+        menu
+          ? {
+              ...before,
+              session: {
+                ...before.session,
+                ...(owner === 'atomic'
+                  ? { InputWaitPhase: 'Before' }
+                  : { PreviewParent: 'pending' }),
+                CancelledPromptEffect: 'discard',
+              },
+            }
+          : before,
+      );
       if (!menu) {
         expect(s.pending?.dialog.title, s.error).toBe(title);
         expect(s.pending!.dialog.message).toBe(message);
@@ -128,7 +141,7 @@ for (const owner of ['atomic', 'preview'] as const)
           expect(after.history.length - before.history.length).toBe(1);
           expect(after.versions.length - before.versions.length).toBe(1);
           expect(after.session.InputWaitPhase).toBe('After');
-          expect(after.session.CancelledPromptEffect).toBeUndefined();
+          expect(after.session.CancelledPromptEffect).toBe('discard');
         }
       } else if (owner === 'atomic') {
         expect(s.status, s.error).toBe('failed');
@@ -136,14 +149,22 @@ for (const owner of ['atomic', 'preview'] as const)
       }
       if (owner === 'preview') {
         expect(s.pending?.dialog.kind, s.error).toBe('batch');
-        expect(h.snapshot()).toEqual(before);
+        const previewSnapshot = {
+          ...before,
+          session: {
+            ...before.session,
+            PreviewParent: 'pending',
+            CancelledPromptEffect: 'discard',
+          },
+        };
+        expect(h.snapshot()).toEqual(previewSnapshot);
         s = await h.accepted(s, { cancel: true });
         expect(s.status, s.error).toBe('completed');
         expect(s.result).toMatchObject({
           REQUEST: menu ? -1 : 0,
           CODE: menu ? 'menu' : 'accepted draft',
         });
-        expect(h.snapshot()).toEqual(before);
+        expect(h.snapshot()).toEqual(previewSnapshot);
       }
     });
 
@@ -263,6 +284,6 @@ for (const committed of [false, true])
     expect(after.tables[0]!.map((r) => r.ID)).toEqual(committed ? [1] : []);
     expect(after.history).toHaveLength(committed ? 1 : 0);
     expect(after.versions).toHaveLength(committed ? 1 : 0);
-    expect(after.session.OrdinaryParent).toBe(committed ? 'parent' : undefined);
-    expect(after.session.OrdinaryChild).toBeUndefined();
+    expect(after.session.OrdinaryParent).toBe('parent');
+    expect(after.session.OrdinaryChild).toBe('discard');
   });

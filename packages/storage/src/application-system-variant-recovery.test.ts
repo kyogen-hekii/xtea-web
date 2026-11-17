@@ -116,13 +116,13 @@ test.each([false, true])(
           event: 'execute',
           phase: '',
           attributes: {},
-          text: "session.setSystemVariant('NEW','created');session.getInputDialog().request('hold after independent set');",
+          text: "session.setSystemVariant('NEW_VARIANT','created');session.getInputDialog().request('hold after independent set');",
         },
       ];
       document.functions.push(run);
     });
     const snapshot = (db: DatabaseSync) => {
-      const rows = db.prepare(`SELECT * FROM ${f.physical} WHERE rtrim(IDVARIANT)='NEW'`);
+      const rows = db.prepare(`SELECT * FROM ${f.physical} WHERE rtrim(IDVARIANT)='NEW_VARIANT'`);
       rows.setReadBigInts(true);
       return {
         row: rows.get(),
@@ -168,7 +168,7 @@ test.each([false, true])(
         NOTHING: null,
       });
       expect(inserted.versions[0]!.token).toBe(inserted.history[0]!.id);
-      f.set('changed', 'NEW');
+      f.set('changed', 'NEW_VARIANT');
       const durable = snapshot(f.db);
       expect({ ...durable.row, TXVALUE: inserted.row!.TXVALUE, UPDCOUNTER: 0n }).toEqual(
         inserted.row,
@@ -226,7 +226,7 @@ test.each(
             event: 'execute',
             phase: '',
             attributes: {},
-            text: "session.setSystemVariant('NEW','created');session.getInputDialog().request('hold');",
+            text: "session.setSystemVariant('NEW_VARIANT','created');session.getInputDialog().request('hold');",
           },
         ];
         document.functions.push(run);
@@ -246,7 +246,7 @@ test.each(
         reader
           .prepare(`SELECT TXVALUE,DERIVED,UPDCOUNTER FROM ${f.physical} WHERE rtrim(IDVARIANT)=?`)
           .get(key);
-      expect(row(f.db, 'NEW')).toEqual({
+      expect(row(f.db, 'NEW_VARIANT')).toEqual({
         TXVALUE: 'created'.padEnd(200),
         DERIVED: 'created!',
         UPDCOUNTER: 0,
@@ -256,9 +256,9 @@ test.each(
       expect(inserted.versions[0]!.token).toBe(inserted.history[0]!.id);
 
       f.db.exec('BEGIN IMMEDIATE');
-      f.set('changed', 'NEW');
+      f.set('changed', 'NEW_VARIANT');
       endTransaction(f.db, false);
-      expect(row(f.db, 'NEW')).toEqual({
+      expect(row(f.db, 'NEW_VARIANT')).toEqual({
         TXVALUE: 'changed'.padEnd(200),
         DERIVED: 'changed!',
         UPDCOUNTER: 1,
@@ -269,20 +269,20 @@ test.each(
       expect(JSON.parse(String(updated.history[1]!.after_json)).rows[0].DERIVED).toBe('changed!');
 
       f.db.exec('BEGIN IMMEDIATE');
-      f.set('restarted', 'NEW');
-      f.set('new after restart', 'RESTART');
+      f.set('restarted', 'NEW_VARIANT');
+      f.set('new after restart', 'RESTART_VARIANT');
       const durable = f.snapshot();
       f.db.exec('ROLLBACK'); // leave the last INSERT and UPDATE pending in the durable journal
       f.db.close();
       const reopened = openDatabase(f.path);
       try {
         expect(f.snapshot(reopened)).toEqual(durable);
-        expect(row(reopened, 'NEW')).toEqual({
+        expect(row(reopened, 'NEW_VARIANT')).toEqual({
           TXVALUE: 'restarted'.padEnd(200),
           DERIVED: 'restarted!',
           UPDCOUNTER: 2,
         });
-        expect(row(reopened, 'RESTART')).toEqual({
+        expect(row(reopened, 'RESTART_VARIANT')).toEqual({
           TXVALUE: 'new after restart'.padEnd(200),
           DERIVED: 'new after restart!',
           UPDCOUNTER: 0,
@@ -316,7 +316,7 @@ test('RV-FIX-1106C-03 old pending generated-column inserts recover without new t
   const f = setup(false, undefined, 'VIRTUAL');
   try {
     f.db.exec('BEGIN IMMEDIATE');
-    f.set('old pending insert', 'NEW');
+    f.set('old pending insert', 'NEW_VARIANT');
     const expected = f.snapshot();
     const journal = new DatabaseSync(f.path + '.numbers');
     try {
@@ -352,7 +352,7 @@ test('RV-FIX-1106C-03 replay SQL fails before publishing an unrecoverable insert
   });
   try {
     const before = f.snapshot();
-    expect(() => f.set('must not publish', 'NEW')).toThrow('invalid replay INSERT');
+    expect(() => f.set('must not publish', 'NEW_VARIANT')).toThrow('invalid replay INSERT');
     expect(f.snapshot()).toEqual(before);
     const journal = new DatabaseSync(f.path + '.numbers', { readOnly: true });
     try {
@@ -505,7 +505,7 @@ test.each([false, true])(
       expect(durable.versions).toEqual(pending.versions);
       expect(durable.versions[0]!.token).toBe(durable.history[1]!.id);
       f.db.exec('BEGIN IMMEDIATE');
-      f.set('inserted', 'NEW');
+      f.set('inserted', 'NEW_VARIANT');
       closeDatabase(f.db); // teardown must not erase the independently committed insert.
       const reopened = openDatabase(f.path);
       try {

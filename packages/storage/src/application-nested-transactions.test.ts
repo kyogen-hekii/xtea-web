@@ -61,7 +61,7 @@ const insert = (id: number) =>
 const compositeInsert = (id: number) =>
   `var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',${id});op.setValueOf('NOTE','key ${id}');op.setValueOf('COUNT',${id});op.execute();`;
 
-test('successful session-only close publishes attributes; failure restores the last checkpoint', async () => {
+test('Session memory survives successful close and failure independently of the SQL checkpoint', async () => {
   const sessionOnly = setup('SessionOnly', `session.setAttribute('marker','published');`);
   const first = await sessionOnly.start('alice');
   expect(first.status).toBe('completed');
@@ -73,9 +73,9 @@ test('successful session-only close publishes attributes; failure restores the l
     `session.setAttribute('marker','pending');throw Error('later');`,
   );
   expect((await unfinished.start('alice')).status).toBe('failed');
-  expect(
-    unfinished.store.activeApplication(unfinished.id, 'alice').session.attributes.marker,
-  ).toBeUndefined();
+  expect(unfinished.store.activeApplication(unfinished.id, 'alice').session.attributes.marker).toBe(
+    'pending',
+  );
   const checkpoint = setup(
     'SessionCheckpoint',
     `${insert(1)} session.setAttribute('marker','kept');instance.commit(); ${insert(2)} session.setAttribute('marker','discarded'); throw Error('later');`,
@@ -85,7 +85,7 @@ test('successful session-only close publishes attributes; failure restores the l
   expect(failed.commits).toBe(1);
   expect(checkpoint.observe()).toEqual([{ ID: 1, COUNT: 1, NOTE: null }]);
   expect(checkpoint.store.activeApplication(checkpoint.id, 'alice').session.attributes.marker).toBe(
-    'kept',
+    'discarded',
   );
   expect(
     checkpoint.store.activeApplication(checkpoint.id, 'bob').session.attributes.marker,

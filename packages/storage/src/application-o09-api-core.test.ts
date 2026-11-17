@@ -128,7 +128,7 @@ for (const item of reference.binary.coreApiCases)
     },
   );
 const normal = reference.binary.coreApiCases.find((c) => c.case === 'normal')!;
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-12 scripted Evaluator setError false has native warning outcome imported=%s',
   async (imported) => {
     const observed = await core(imported, normal);
@@ -138,7 +138,7 @@ test.fails.each([false, true])(
   },
 );
 for (const item of reference.binary.coreApiCases)
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113A-13 Session attributes retain native CHECK/caller effects ${item.case} imported=%s`,
     async (imported) => {
       const observed = await core(imported, item);
@@ -208,17 +208,19 @@ function fields(imported: boolean) {
   }
 }
 test.each([false, true])(
-  'W12 live field candidate controls match pinned source and preserve the measured release delta imported=%s',
+  'W12 live field candidate controls match distribution and preserve the measured release delta imported=%s',
   (imported) => {
     const actual = fields(imported);
     for (const capture of [reference, ...historicalFields]) {
-      expect(actual.field).toEqual(capture.pinned.fieldControls.field);
-      expect(actual.cleared).toEqual(capture.pinned.fieldControls.cleared);
+      expect(actual.field).toEqual(capture.binary.fieldControls.field);
+      expect(actual.cleared).toEqual(capture.binary.fieldControls.cleared);
+      expect(capture.pinned.fieldControls.field.oldValue).toBe('before');
+      expect(capture.pinned.fieldControls.cleared.clearListError).toBe('');
     }
   },
 );
 for (const member of ['oldValue', 'valueList'] as const)
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113A-11 installed field candidate ${member} matches native imported=%s`,
     (imported) => {
       const actual = fields(imported).field[member];
@@ -229,7 +231,7 @@ for (const member of ['oldValue', 'valueList'] as const)
       );
     },
   );
-test.fails.each([false, true])(
+test.each([false, true])(
   'O09-1113A-11 installed field null candidate clearing matches native imported=%s',
   (imported) => {
     const actual = fields(imported).cleared;
@@ -364,22 +366,28 @@ for (const item of reference.binary.dynamicApi)
 for (const item of reference.binary.dynamicApi.filter(
   (c) => c.owner === 'XF100' && ['cache', 'first-failure'].includes(c.case),
 ))
-  test.fails.each([false, true])(
-    `O09-1113A-14 XF100 nested Internal Script ${item.case} has native completion outcome imported=%s`,
+  test.each([false, true])(
+    `O09-1113A-14 XF100 nested Internal Script ${item.case} ADR0009 Web completion imported=%s`,
     (imported) => {
       const actual = dynamic(imported, item);
       expect(item.steps.at(-1)!.error).toBe('java.lang.StackOverflowError');
-      expect(actual.at(-1)!.returned).toBe(item.steps.at(-1)!.returned);
+      expect(item.steps.at(-1)!.returned).toBe(false);
+      expect(actual.map((step) => ({ returned: step.returned, error: step.error }))).toEqual(
+        item.steps.map(() => ({ returned: true, error: null })),
+      );
+      expect(actual.at(-1)!.returnMap).toMatchObject(
+        item.case === 'cache' ? { COUNT: 2 } : { RETRIED: 'yes' },
+      );
     },
   );
 for (const item of reference.binary.dynamicApi.filter((c) => c.case === 'cancel')) {
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113A-15 ${item.owner} nested cancel returns through native body imported=%s`,
     (imported) => {
       expect(dynamic(imported, item)[0]!.returned).toBe(item.steps[0]!.returned);
     },
   );
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113A-15 ${item.owner} nested cancel retains native after markers imported=%s`,
     (imported) => {
       const actual = dynamic(imported, item);

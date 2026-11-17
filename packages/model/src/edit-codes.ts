@@ -69,7 +69,8 @@ const eras = [
   ['平成', 'H', '1989-01-08', 1989],
   ['昭和', 'S', '1926-12-25', 1926],
   ['大正', 'T', '1912-07-30', 1912],
-  ['明治', 'M', '1868-09-08', 1868],
+  // Java's Japanese calendar includes the pre-transition part of Meiji year 1.
+  ['明治', 'M', '1868-01-01', 1868],
 ] as const;
 
 /** Civil values are already in the intended zone. No instant/locale conversion here. */
@@ -77,6 +78,7 @@ export function formatCivilDateParts(
   value: CivilDateTime,
   format: unknown,
   withTime = false,
+  range: 'storage' | 'projection' = 'storage',
 ): string {
   if (!isDateEditCode(format))
     throw new EditCodeError('code', '日付の表示形式を確認してください: ' + String(format));
@@ -86,7 +88,7 @@ export function formatCivilDateParts(
   if (
     ![year, month, day, hour, minute, second, millisecond].every(Number.isInteger) ||
     year < 1 ||
-    year > 9999 ||
+    (range === 'storage' && year > 9999) ||
     date.getUTCFullYear() !== year ||
     date.getUTCMonth() !== month - 1 ||
     date.getUTCDate() !== day ||
@@ -126,7 +128,10 @@ export function formatCivilDateParts(
       result = `${pad(year, 4)}年${mm}月${dd}日`;
       break;
     default: {
-      const era = eras.find(([, , start]) => iso >= start);
+      const era = eras.find(
+        ([, , start, firstYear]) =>
+          year > firstYear || (year === firstYear && `${mm}-${dd}` >= start.slice(5)),
+      );
       if (!era) throw new EditCodeError('date', 'この日付の元号はサポートされていません: ' + iso);
       const yearInEra = pad(year - era[3] + 1),
         label = format[2] === '5' ? era[0] : era[1];

@@ -12,7 +12,7 @@ import {
 } from '@xtea/model';
 import { controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
-import { FieldValidationError, StorageError } from './errors';
+import { FieldValidationError, StorageError, terminalHostError } from './errors';
 import { normalizeFieldValue } from './application-record-values';
 
 function userVariantTable(db: DatabaseSync, document: ModelDocument) {
@@ -68,6 +68,18 @@ export function userVariantDescription(
   id: unknown,
   value: unknown,
 ) {
+  // The scalar description lookup catches wrong-column SELECT failures, unlike
+  // the choice-list constructor. Missing configuration remains a visible refusal.
+  const definition = document.tables.find(
+    (table) => table.id === document.attributes.UserVariantsTable,
+  );
+  if (
+    definition &&
+    ['IDUSERKUBUN', 'KBUSERKUBUN', 'TXUSERKUBUN'].some(
+      (id) => !definition.fields.some((field) => field.id === id && !field.virtual),
+    )
+  )
+    return '';
   const table = userVariantTable(db, document);
   if (id == null || value == null || id === '' || value === '') return '';
   const rows = db
@@ -81,10 +93,13 @@ export function userVariantDescription(
         ' LIMIT 2',
     )
     .all(String(id), String(value));
-  if (rows.length > 1) throw new StorageError('区分コードが重複しています: ' + String(id), 422);
+  if (rows.length > 1)
+    throw terminalHostError(
+      new StorageError('Webでは順序未指定の重複区分選択は未対応です: ' + String(id), 422),
+    );
   if (rows.length && rows[0]!.TXUSERKUBUN == null)
     throw new StorageError('区分名称のNULLを確認してください: ' + String(id), 422);
-  return rows.length ? String(rows[0]!.TXUSERKUBUN).trim() : '';
+  return rows.length ? driverPromptTrim(String(rows[0]!.TXUSERKUBUN)) : '';
 }
 
 export function fieldChoices(

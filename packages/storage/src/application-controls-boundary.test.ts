@@ -194,9 +194,9 @@ for (const nested of [false, true])
           expect(raw().detail[0]!.COST).toBe('2.50');
           expect(raw().history).toHaveLength(original.history.length + 2);
           expect(raw().versions).toHaveLength(original.versions.length + 1);
-          expect(
-            store.activeApplication(id, 'owner').session.attributes.AccessorLeak,
-          ).toBeUndefined();
+          expect(store.activeApplication(id, 'owner').session.attributes.AccessorLeak).toBe(
+            action !== 'save' || failure === 'rule' ? 'uncommitted' : undefined,
+          );
         } finally {
           serialization.mockRestore();
           journal.close();
@@ -280,7 +280,10 @@ for (const action of ['check', 'row', 'save'] as const)
         if (failure) expect(execute).toThrow('acknowledged rejection');
         else execute();
         expect(raw()).toEqual(original);
-        expect(runtimeSession(db)).toEqual(session);
+        expect(runtimeSession(db)).toEqual({
+          ...session,
+          attributes: { ...session.attributes, FieldLeak: 'uncommitted' },
+        });
         expect(frame.offer.header.values[f.header.id + '.TITLE']).toBe('before');
       } finally {
         frame.close();

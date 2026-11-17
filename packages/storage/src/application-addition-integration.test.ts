@@ -252,7 +252,7 @@ for (const failure of [false, true])
     expect(state.status, state.error).toBe('completed');
     const session = store.activeApplication(id, 'owner').session;
     expect(session.attributes.Durable).toBe('yes');
-    expect(session.attributes.Transient).toBeUndefined();
+    expect(session.attributes.Transient).toBe('no');
     expect(
       store.applicationList(id, f.dictionary.id + '_CRUD', { offset: 0 }, 'owner').records[0]!
         .values[f.dictionary.id + '.DESCRIPTION'],
