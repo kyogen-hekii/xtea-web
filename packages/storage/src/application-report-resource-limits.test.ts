@@ -13,9 +13,11 @@ import { reportTransactionFixture } from '../../../tests/fixtures/report-transac
 
 let noisyAssets: Promise<ProjectAsset[]> | undefined;
 function largeImages() {
-  // Real PNGs, each below the unchanged asset-byte/image-pixel limits. Three distinct
-  // incompressible RGB images produce an actual PDF exceeding16MiB; no mocks,
-  // lowered caps, larger production heaps or artificial renderer errors.
+  // Share three real PNGs across all byte cases. Each is below the asset/image
+  // caps. Their incompressible RGB streams total 16 MiB + 14 KiB before PDF
+  // overhead; no more images are needed to cross the real output limit.
+  const width = 2048,
+    height = 911;
   return (noisyAssets ??= Promise.all(
     Array.from({ length: 3 }, async (_, index) => ({
       path: `noise-${index}.png`,
@@ -24,8 +26,8 @@ function largeImages() {
       mime: 'image/png',
       metadata: {},
       base64: (
-        await sharp(randomBytes(2048 * 1024 * 3), {
-          raw: { width: 2048, height: 1024, channels: 3 },
+        await sharp(randomBytes(width * height * 3), {
+          raw: { width, height, channels: 3 },
         })
           .png({ compressionLevel: 0 })
           .toBuffer()
@@ -71,8 +73,11 @@ for (const kind of ['XF290', 'XF390-modern', 'XF390-legacy'] as const)
           id = store.create({ name: cap }).id;
         try {
           store.saveApplication(id, 0, f.definition);
-          for (const [revision, asset] of images.entries()) store.putAsset(id, revision, asset);
           store.applyApplication(id, 1, f.document.id);
+          // The report reads current project assets at execution. Upload after
+          // apply so setup does not repeatedly fingerprint these BLOBs or copy
+          // them into a schema checkpoint, neither of which this test exercises.
+          for (const [revision, asset] of images.entries()) store.putAsset(id, revision, asset);
           store.writeApplicationRecord(id, f.prefix + '_Edit', 'create', {
             definitionRevision: 1,
             values: { TENANT: '2026', KEY: 'one', TITLE: 'report' },
