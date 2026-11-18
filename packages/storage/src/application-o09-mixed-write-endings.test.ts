@@ -182,7 +182,21 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
         db.close();
       }
     };
+    const metadata = () => {
+      const db = new DatabaseSync(join(path, id, 'data.sqlite3'));
+      try {
+        return {
+          versions: db
+            .prepare('SELECT * FROM xtea_app_versions ORDER BY table_id, record_key')
+            .all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
     expect(snapshot()).toEqual(item.before);
+    const metadataBefore = metadata();
     let state = await store.startExecution(
       id,
       'MW_ROOT',
@@ -248,7 +262,8 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
         'owner',
       );
     const observed = structuredClone(state),
-      beforeCleanup = snapshot();
+      beforeCleanup = snapshot(),
+      metadataAtOutcome = metadata();
     if (state.status === 'waiting') {
       if (checkOnly)
         state = await store.replyExecution(
@@ -260,22 +275,65 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
       else await store.cancelExecution(id, state.id, 'owner');
     }
     const after = snapshot();
-    return { state: observed, final: state, beforeCleanup, after };
+    return {
+      state: observed,
+      final: state,
+      beforeCleanup,
+      after,
+      metadataBefore,
+      metadataAtOutcome,
+      metadataAfter: metadata(),
+    };
   } finally {
     await store.closeExecutions();
     rmSync(path, { recursive: true, force: true });
   }
 }
-// FIX-1118c: Web now follows the original write endings (51/52/53): the XF310
-// closes, the caller resumes with its Map, and only the original durable state survives.
-function olderControls(
-  item: Case,
-  { state: observed, beforeCleanup, after }: Awaited<ReturnType<typeof observe>>,
-) {
-  expect(observed.status, JSON.stringify(observed)).toBe('completed');
-  expect(observed.result).toEqual(item.callerReturn);
-  expect(beforeCleanup).toEqual(item.durable);
-  expect(after).toEqual(item.durable);
+type Observation = Awaited<ReturnType<typeof observe>>;
+function nativeCompletion(item: Case, result: Observation) {
+  expect(result.state.status, JSON.stringify(result.state)).toBe('completed');
+  expect(result.state.pending).toBeUndefined();
+  expect(result.state.error).toBeUndefined();
+  expect(result.state.result).toEqual(item.callerReturn); // TRACE is ordered, not a set.
+  expect(result.beforeCleanup).toEqual(item.durable);
+  expect(result.after).toEqual(item.durable);
+  expect(result.metadataAfter).toEqual(result.metadataAtOutcome);
+}
+function rolledBack(item: Case | Removal, result: Observation) {
+  // No Derby analogue for application metadata. Assert that only the real Web
+  // caller checkpoint can leave a version/history entry, with the exact key and row.
+  const { metadataBefore, metadataAtOutcome, metadataAfter } = result;
+  expect(metadataAfter).toEqual(metadataAtOutcome);
+  if (!item.checkpoint) {
+    expect(metadataAtOutcome).toEqual(metadataBefore);
+  } else {
+    const { versions, history } = metadataAtOutcome;
+    expect(versions).toHaveLength(metadataBefore.versions.length + 1);
+    expect(versions.filter((row) => row.table_id !== 'MW_PENDING')).toEqual(
+      metadataBefore.versions,
+    );
+    expect(versions.filter((row) => row.table_id === 'MW_PENDING')).toEqual([
+      expect.objectContaining({ record_key: '["7"]', token: expect.any(String) }),
+    ]);
+    expect(history.slice(0, -1)).toEqual(metadataBefore.history);
+    expect(history.at(-1)).toMatchObject({ operation: 'operator-insert', function_id: 'MW_ROOT' });
+    expect(JSON.parse(String(history.at(-1)!.before_json))).toEqual({
+      table: 'MW_PENDING',
+      rows: [],
+    });
+    expect(JSON.parse(String(history.at(-1)!.after_json))).toEqual({
+      table: 'MW_PENDING',
+      rows: [{ ID: '7' }],
+    });
+  }
+  expect(result.state.commits).toBe(item.checkpoint ? 1 : 0);
+}
+function phaseDiagnostic(item: Case, result: Observation) {
+  expect(result.state.logs).toEqual([
+    expect.stringContaining(
+      `[${item.phase === 'detail-BC-AS' ? 'BC' : 'BU'}/AS()]: actual mixed write ${item.phase}`,
+    ),
+  ]);
 }
 test('W03 actual XF310 write AS product qualifies in both originals', () => {
   expect(provenanceErrors('.', summary)).toEqual([]);
@@ -306,17 +364,13 @@ for (const item of summary.binary.writeSummaryEndings) {
     `W03 XF310 write AS common controls ${item.case} imported=%s`,
     async (imported) => {
       const result = await observed(imported, item);
-      olderControls(item, result);
-      if (item.action === 'script-error') {
-        const dialog = result.state.pending!.dialog as AggregateDialog;
-        expect(dialog.message).toContain(item.phase === 'detail-BC-AS' ? '[BC/AS()]' : '[BU/AS()]');
-        expect(dialog.snapshot.header.values['RE_HEAD.TRACE']).toBe(item.callerReturn.TRACE);
-        expect(result.beforeCleanup).toEqual(item.durable);
-      }
+      nativeCompletion(item, result);
+      if (item.action === 'script-error') phaseDiagnostic(item, result);
+      if (item.action === 'script-error' || item.action === 'cancel') rolledBack(item, result);
     },
   );
   if (item.action === 'script-error')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-51 original write AS error closes and caller resumes ${item.case} imported=%s`,
       async (imported) => {
         const { state } = await observed(imported, item);
@@ -325,7 +379,7 @@ for (const item of summary.binary.writeSummaryEndings) {
       },
     );
   if (item.action === 'cancel')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-53 original cancelled write AS reports20 ${item.case} imported=%s`,
       async (imported) => {
         expect((await observed(imported, item)).state.result!.RETURN_CODE).toBe(
@@ -359,24 +413,42 @@ test('W03 XF310 generated JDBC write outcomes qualify in both originals', () => 
   expect(jdbc.binary.jdbcWriteEndings.map((item) => item.case)).toEqual(expected);
   expect(semantic(jdbc.binary.jdbcWriteEndings)).toEqual(semantic(jdbc.pinned.jdbcWriteEndings));
 });
+function detailConstraintTail(phase: string) {
+  if (phase === 'detail-update') return 'D/AC|H/AU|';
+  if (phase === 'detail-insert') return 'H/AU|';
+}
 for (const item of jdbc.binary.jdbcWriteEndings) {
   test.each([false, true])(
     `W03 generated JDBC write common controls ${item.case} imported=%s`,
     async (imported) => {
-      const { state, after, beforeCleanup } = await observed(imported, item);
-      expect(beforeCleanup).toEqual(item.durable);
-      expect(after).toEqual(item.durable);
+      const result = await observed(imported, item);
+      if (!detailConstraintTail(item.phase)) nativeCompletion(item, result);
+      else {
+        const tail = detailConstraintTail(item.phase)!;
+        expect(item.callerReturn.TRACE.endsWith(tail)).toBe(true);
+        expect(result.state.status).toBe('completed');
+        expect(result.state.pending).toBeUndefined();
+        expect(result.state.error).toBeUndefined();
+        expect(result.state.result).toEqual({
+          ...item.callerReturn,
+          RETURN_CODE: '99',
+          TRACE: item.callerReturn.TRACE.slice(0, -tail.length),
+        });
+        expect(result.beforeCleanup).toEqual(item.durable);
+        expect(result.after).toEqual(item.durable);
+      }
       if (fault(item.phase)) {
-        expect(state.status).toBe('failed');
-        expect(state.error).toMatch(/^MW_ROOT \/ [^:]+: MW_REJECT$/);
-        expect(state.result).toBeUndefined();
-      } else {
-        expect(state.status).toBe('completed');
-        expect(state.result).toEqual(item.callerReturn);
+        expect(result.state.logs).toEqual(['一括編集の保存に失敗しました: MW_REJECT']);
+        rolledBack(item, result);
       }
     },
   );
-  if (fault(item.phase))
+  if (item.phase === 'header-update')
+    test.each([false, true])(
+      `O09-1113B-56 original header write constraint returns99 to caller ${item.case} imported=%s`,
+      async (imported) => nativeCompletion(item, await observed(imported, item)),
+    );
+  if (detailConstraintTail(item.phase))
     test.fails.each([false, true])(
       `O09-1113B-56 generated write constraint returns to caller ${item.case} imported=%s`,
       async (imported) => {
@@ -428,27 +500,24 @@ for (const item of check.binary.checkSummaryEndings) {
     async (imported) => {
       const r = await checked(imported, item);
       const native = item.callerReturn;
-      const fault = item.action === 'script-error';
-      expect(r.state.status).toBe(item.action === 'cancel' ? 'completed' : 'waiting');
-      if (item.action !== 'cancel') {
+      if (!publishes) {
+        nativeCompletion(item, r);
+        if (item.action === 'script-error') phaseDiagnostic(item, r);
+      } else {
+        expect(r.state.status).toBe('waiting');
         const d = r.state.pending!.dialog as AggregateDialog;
         expect(d.kind).toBe('aggregate');
         expect(d.snapshot.header.values['RE_HEAD.TRACE']).toBe(native.TRACE);
-        expect(d.message).toContain(
-          fault ? `actual mixed write ${item.phase}` : 'まだ保存していません',
-        );
-      }
-      expect(r.final.status).toBe('completed');
-      expect(r.final.result).toEqual(fault ? { ...native, RETURN_CODE: '21' } : native);
-      const durable = publishes
-        ? { ...item.durable, pending: item.checkpoint ? [{ ID: 7 }] : [], audit: [] }
-        : item.durable;
-      expect(r.beforeCleanup).toEqual(durable);
-      expect(r.after).toEqual(durable);
-      if (publishes) {
+        expect(d.message).toContain('まだ保存していません');
+        expect(r.final.status).toBe('completed');
+        expect(r.final.result).toEqual(native);
+        const durable = { ...item.durable, pending: item.checkpoint ? [{ ID: 7 }] : [], audit: [] };
+        expect(r.beforeCleanup).toEqual(durable);
+        expect(r.after).toEqual(durable);
         expect(item.durable.audit).toEqual([{ ID: 2 }]);
         expect(item.durable.pending).toEqual([{ ID: 7 }]);
       }
+      rolledBack(item, r);
     },
   );
   if (publishes)
@@ -460,7 +529,7 @@ for (const item of check.binary.checkSummaryEndings) {
       },
     );
   if (item.action === 'script-error')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-51 original CHECK AS exception returns99 to caller ${item.case} imported=%s`,
       async (imported) => {
         const { state } = await checked(imported, item);
@@ -516,25 +585,28 @@ for (const item of removal.binary.removalEndings) {
       const checkedDetail = 'D/BU/BR()|D/BU/BR(DR)|D/BU/AR(DR)|D/BU/AR()|H/BU/AS()|D/BU/AS()|';
       expect(expected.TRACE).toBe(before + removalTrace + readAfter + checkedDetail);
       const webTrace = before + readAfter + removalTrace + (fatal ? '' : checkedDetail);
-      expect(r.state.status).toBe(item.action === 'cancel' ? 'completed' : 'waiting');
+      expect(r.state.status).toBe(publishes ? 'waiting' : 'completed');
+      if (fatal) {
+        expect(r.state.logs).toEqual([expect.stringContaining('[BD/AS()]: removal BD AS failure')]);
+        expect(r.state.pending).toBeUndefined();
+        expect(r.state.error).toBeUndefined();
+      }
       if (r.state.status === 'waiting') {
         expect(r.state.pending!.dialog.kind).toBe('aggregate');
         const d = r.state.pending!.dialog as AggregateDialog;
         expect(d.snapshot.header.values['RE_HEAD.TRACE']).toBe(webTrace);
-        expect(d.message).toContain(
-          fatal ? '[BD/AS()]: removal BD AS failure' : 'まだ保存していません',
-        );
+        expect(d.message).toContain('まだ保存していません');
       }
       expect(r.final.status).toBe('completed');
       expect(r.final.result).toEqual({
         ...expected,
         TRACE: webTrace,
         AUDIT_COUNT: 0,
-        RETURN_CODE: fatal ? '21' : expected.RETURN_CODE,
       });
       const durable = { ...item.before, pending: item.checkpoint ? [{ ID: 7 }] : [], audit: [] };
       expect(r.beforeCleanup).toEqual(durable);
       expect(r.after).toEqual(durable);
+      rolledBack(item, r);
       expect(item.durable).toEqual(
         publishes ? { ...durable, pending: [{ ID: 7 }], audit: [{ ID: 2 }] } : durable,
       );
@@ -558,12 +630,17 @@ for (const item of removal.binary.removalEndings) {
       },
     );
   if (fatal)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-51 original removal BD AS error returns to caller ${item.case} imported=%s`,
       async (imported) => {
         const r = await removed(imported, item);
         expect(r.state.status).toBe('completed');
-        expect(r.state.result!.RETURN_CODE).toBe(item.callerReturn.RETURN_CODE);
+        const { TRACE: webTrace, ...web } = r.state.result!;
+        const { TRACE: originalTrace, ...native } = item.callerReturn;
+        expect(web).toEqual(native);
+        expect(webTrace).not.toBe(originalTrace); // Finding35 still owns the order difference.
+        expect(r.beforeCleanup).toEqual(item.durable);
+        expect(r.after).toEqual(item.durable);
       },
     );
 }
@@ -583,7 +660,7 @@ for (const item of reference.binary.mixedWriteEndings) {
   test.each([false, true])(
     `W03 generated mixed write common controls ${item.case} imported=%s`,
     async (imported) => {
-      olderControls(item, await observed(imported, item));
+      nativeCompletion(item, await observed(imported, item));
     },
   );
   if (item.action === 'script-error')
