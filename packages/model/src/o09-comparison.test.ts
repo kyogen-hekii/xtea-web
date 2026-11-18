@@ -1008,10 +1008,10 @@ test('O09 dedicated audit keeps all 75 IDs and four explicit outcomes separate f
   expect(
     inspectDefinitionAudits(root, matrix.definitionAudits, matrix.definitionSelectors),
   ).toEqual([]);
-  expect(
-    definitionAuditSummary(matrix.definitionAudits).finished.length +
-      definitionAuditSummary(matrix.definitionAudits).pending.length,
-  ).toBe(75);
+  expect(definitionAuditSummary(matrix.definitionAudits)).toEqual({
+    finished: auditIds,
+    pending: [],
+  });
   const changed = structuredClone(matrix);
   changed.definitionAudits.pop();
   expect(inspect(changed)).toContain('definition audit denominator/order differs');
@@ -1028,7 +1028,6 @@ test.each(['E18', 'O02', 'O09'])(
   (id) => {
     const audit = matrix.definitionAudits.find((entry) => entry.id === id)!;
     expect(definitionAuditSummary(matrix.definitionAudits).finished).toContain(id);
-    expect(definitionAuditSummary(matrix.definitionAudits).pending).toEqual(['R30']);
     for (const outcome of ['normal', 'failure', 'cancel', 'conflict'] as const)
       expect(audit.outcomes[outcome]).toMatchObject({ state: 'exercised', side: 'web-only' });
     expect(matrix.rows.find((row) => row.id === id)?.outcomes).toEqual(
@@ -1039,6 +1038,29 @@ test.each(['E18', 'O02', 'O09'])(
     );
   },
 );
+
+test('O09 R30 has four distinct Web-only selectors for both definition routes', () => {
+  const audit = matrix.definitionAudits.find((entry) => entry.id === 'R30')!;
+  const outcomes = ['normal', 'failure', 'cancel', 'conflict'] as const;
+  for (const outcome of outcomes) {
+    const id = `r30-${outcome}`;
+    expect(audit.outcomes[outcome]).toMatchObject({
+      state: 'exercised',
+      side: 'web-only',
+      selectors: [id],
+    });
+    const selector = matrix.definitionSelectors[id]!;
+    expect(selector).toMatchObject({ name: `O09 R30 ${outcome} authored/imported %s`, count: 2 });
+    const match = new RegExp(selector.pattern);
+    expect(
+      [false, true].map((imported) =>
+        match.test(`O09 R30 ${outcome} authored/imported ${imported}`),
+      ),
+    ).toEqual([true, true]);
+    for (const different of outcomes.filter((name) => name !== outcome))
+      expect(match.test(`O09 R30 ${different} authored/imported false`)).toBe(false);
+  }
+});
 
 test.each(['S14', 'R05'])(
   'O09 %s source fixes have dedicated Web-only outcomes, not stale difference reasons',

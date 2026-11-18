@@ -638,6 +638,8 @@ All **new 1111a original** captures above identify installed Driver **1.3.36**, 
 | Remaining Map/Java runtime argument semantics and R30 four-outcome audit | **pending** S01/W05. Current Map success cases do not establish the new runtime adapters' live-accessor/proxy/private-codec, exception-kind/position, lexical and resource contracts. R30 is the sole remaining additional O09 definition audit; run it after integrated adapters, preserve non-string-key serialization refusal and ADR0007 number semantics. RTF fixes native99 outcomes but is not all S01/R30 closure. | S01 → R30/O09 W05 |
 | Native ADD_SELECTED/AddRowList-dependent exchange | **after-M1 X1**, matching Driver/help unavailable. This is not a hold on ordinary six-type arguments/calls. | X1 external material |
 
+**R30 update (2026-11-18, D22):** the preceding S01-dependent audit statement is historical. The remaining four-outcome **Web definition audit** is now exercised on main's runtime: `application-o09-r30-outcomes.test.ts`, `r30-normal` / `r30-failure` / `r30-cancel` / `r30-conflict`. Both definition routes check live and adopted Maps, exact ordered durable rows, child writes and rollback or retained-parent cancellation, and the competing writer and stale-step outcomes. S01 adapter work and uncaptured original comparisons remain after M1 (D22/D21(a)); this record does not change G02.2 status.
+
 ### G03.2 — proposed `in_progress`
 
 | Concrete milestone part | Current evidence/classification | Remaining owner |
