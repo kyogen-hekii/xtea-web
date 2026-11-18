@@ -2701,7 +2701,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "定義内コードを隔離実行し制限超過・例外で取消する",
-      "remaining": "Java相互運用・互換構文・実行制限調整",
+      "remaining": "1118: D22によりS01の統合はM1後（D22）。ブランチtask/s01-1106cは行の多い処理でmainの2〜15倍遅く、実行単位のVM共有はQuickJS 0.32.0の入れ子の待ちの制約で成立しなかった（ブランチのdocs/tasks/S01-D22-1118.md）。215件の失敗のうち174件は対象試験で解消済み。M1はmainの実行環境で判定する。Java相互運用・互換構文・実行制限調整",
       "sources": ["driver/help/Table.HTML", "driver/help/Function000.HTML"],
       "implementationEvidence": ["packages/storage/src/application-rules.ts"],
       "verification": {
