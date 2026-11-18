@@ -1,0 +1,7 @@
+# O09: XF310 CHECK-only after-summary outcomes
+
+Producer `7f27624f`, installed Driver 1.3.36 and pinned 1.3.34 on approved Temurin 8u512-b09. Exact argv, runtime, compiler inputs and unchanged original files are recorded in the capture.
+
+24 cases/version: header/current-detail BU-AS and new-detail BC-AS × normal, exception, cancel, live99 × pending/prefix. Real original XF310 reads and prepares the same declared edits, runs CHECK without Save, and independently observes manual and durable data **before** explicitly closing a retained owner. An actual XF000 caller continues and rolls back. Both actual Web routes submit CHECK with the same inputs and scripts, observe the retained offer or cancellation, and explicitly close retained offers. Constructor/presentation, declared edits and Session child construction are the only seams; no attended CHECK or full menu execution is claimed.
+
+**New57:** native normal/live99 CHECK publishes the script audit and pending caller work before any close. Web retains the form without publishing either. Source rows remain unchanged and explicit prefixes survive. Existing **51** extends: native CHECK phase failure closes99 and continues the caller; Web retains the form with the exact AS error and returns21 only after explicit cleanup. Cancel matches. 48 raw pointers (12 match/36 differ), three scopes (1 match/2 differ). This does not disposition either alarm or close removal BD-AS and other owners.

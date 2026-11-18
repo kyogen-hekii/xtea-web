@@ -29,13 +29,16 @@ function parse(xml: string) {
     Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
   ).documents[0]!;
 }
-export function ownerEventsModel(imported: boolean, item: HeaderOwnerCase | MixedOwnerCase) {
+export function ownerEventsModel(
+  imported: boolean,
+  item: { definitionXml: string; childScript?: string },
+) {
   let doc = Object.assign(
     newDocument('runtime', 'OwnerEvents', 'Owner events'),
     clean(parse(item.definitionXml)),
   ) as ModelDocument;
   const target = doc.functions[0]!;
-  if ('childScript' in item) {
+  if (item.childScript !== undefined) {
     const child = newFunction('RE_CHILD', doc.tables[1]!, 'XF000');
     child.table = '';
     child.fields = [];
@@ -52,7 +55,7 @@ export function ownerEventsModel(imported: boolean, item: HeaderOwnerCase | Mixe
       },
     ];
     doc.functions.push(child);
-  } else
+  } else if (target.type === 'XF310')
     target.buttons = [
       { caption: 'Save', action: 'UPDATE', position: 0 },
       { caption: 'Add', action: 'ADD_ROW', position: 1 },

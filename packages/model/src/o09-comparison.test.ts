@@ -59,7 +59,7 @@ test.each(['normal', 'failure', 'cancel', 'conflict'] as const)(
 test('O09 denominator, original cases, versions, reader selectors, M1 definitions and gaps remain explicit', () => {
   expect(inspect(matrix)).toEqual([]);
   expect(matrix.rows.map((row) => row.id)).toEqual(ledger.items.map((item) => item.id));
-  expect(matrix.captures).toHaveLength(53);
+  expect(matrix.captures).toHaveLength(64);
   expect(
     matrix.rows
       .filter((row) => !row.captures.length)
@@ -347,10 +347,13 @@ test('O09 original result payloads retain the baseline fingerprints after additi
 
 function completeProvenance() {
   const bytes = Buffer.from('historical probe bytes');
+  const captured = json(root, 'docs/inventory/driver-core-1111a-reference.json');
   return {
+    format: captured.format as string,
+    environment: captured.environment,
     probeSha256: sha256(bytes),
     jarHashes: { 'original.jar': 'a'.repeat(64) },
-    sourceHashes: { 'Original.java': 'b'.repeat(64) },
+    sourceHashes: captured.sourceHashes,
     binary: { version: '1.3.36' },
     pinned: { version: '1.3.34' },
     o09Provenance: {
@@ -365,7 +368,8 @@ function completeProvenance() {
         database: 'Fresh temporary DB',
         display: 'No native window; injected components',
       },
-      exactCommand: 'node --import tsx tools/verify-driver-reference.ts lab source output',
+      commandFormat: 'argv-json',
+      exactCommand: captured.o09Provenance.exactCommand as string,
       evidence: ['tools/verify-driver-reference.ts:9'],
     },
   };
@@ -381,7 +385,7 @@ test.each([
     (v: ReturnType<typeof completeProvenance>) => {
       v.o09Provenance.exactCommand = '';
     },
-    'unknown exact capture command',
+    'invalid argv-json capture command',
   ],
   [
     'unknown injection',
@@ -415,6 +419,102 @@ test.each([
   const value = completeProvenance();
   mutate(value);
   expect(provenanceErrors(root, value, historicalBytes).join('\n')).toContain(error);
+});
+test.each([
+  [
+    'empty argv',
+    (value: ReturnType<typeof json>) => {
+      value.o09Provenance.exactCommand = '[]';
+    },
+    'invalid argv-json',
+  ],
+  [
+    'wrong argv types',
+    (value: ReturnType<typeof json>) => {
+      value.o09Provenance.exactCommand = '[null, 5]';
+    },
+    'invalid argv-json',
+  ],
+  [
+    'outer profile differs',
+    (value: ReturnType<typeof json>) => {
+      value.o09Provenance.exactCommand = value.o09Provenance.exactCommand.replace(
+        '--batch-update-endings',
+        '--batch',
+      );
+    },
+    'profile/JDK differs',
+  ],
+  [
+    'pinned JVM profile differs',
+    (value: ReturnType<typeof json>) => {
+      value.environment.subprocesses.at(-1).args.splice(-1, 1, '--batch');
+    },
+    'profile/classpath differs',
+  ],
+  [
+    'pinned compile input omitted',
+    (value: ReturnType<typeof json>) => {
+      value.environment.subprocesses.at(-2).args.pop();
+    },
+    'compile inputs differ from original source hashes',
+  ],
+  [
+    'compile companion erased from both declarations',
+    (value: ReturnType<typeof json>) => {
+      const p = value.o09Provenance;
+      const path = 'tools/reference-probe/BatchUpdateEndingsProbe.java';
+      delete p.inputAssetHashes[path];
+      p.inputSnapshots = p.inputSnapshots.filter((input: { path: string }) => input.path !== path);
+    },
+    'missing hashed compile input and snapshot: tools/reference-probe/BatchUpdateEndingsProbe.java',
+  ],
+  [
+    'legacy free text is not a known command',
+    (value: ReturnType<typeof json>) => {
+      delete value.o09Provenance.commandFormat;
+    },
+    'unknown exact capture command',
+  ],
+] as const)('O09 recorded capture command rejects %s', (_, mutate, error) => {
+  const value = json(root, 'docs/inventory/driver-batch-update-endings-1118-reference.json');
+  mutate(value);
+  expect(provenanceErrors(root, value)).toEqual([expect.stringContaining(error)]);
+});
+test.each([
+  ['distribution choices-only', 'removal-endings', 0, '=choices-only', 'binary'],
+  ['pinned choices-only', 'removal-endings', 1, '=choices-only', 'source'],
+  ['missing mode', 'removal-endings', 0, '', 'binary'],
+  ['extra mode text', 'removal-endings', 1, '=choices=extra', 'source'],
+  ['explicit empty mode', 'batch-update-endings', 0, '=', 'binary'],
+  ['choices in choice-only profile', 'editor-outcomes', 1, '=choices', 'source'],
+] as const)('O09 rejects javaagent mutation: %s', (_, slug, side, suffix, name) => {
+  const file =
+    slug === 'editor-outcomes'
+      ? 'docs/inventory/editor-outcomes-1113b-reference.json'
+      : `docs/inventory/driver-${slug}-1118-reference.json`;
+  const value = json(root, file);
+  const runs = (value.environment.subprocesses as { tool: string; args: string[] }[]).filter(
+    (entry) => entry.tool === 'java',
+  );
+  const args = runs[side]!.args;
+  const original = args[0]!;
+  expect(original).toMatch(/^-javaagent:/);
+  args[0] = original.split('=')[0]! + suffix;
+  expect(args[0]).not.toBe(original);
+  expect(provenanceErrors(root, value)).toEqual([
+    `recorded javaagent path or mode differs from profile: ${name}`,
+  ]);
+});
+test('O09 rejects a second JVM option overriding the recorded headless property', () => {
+  const value = json(root, 'docs/inventory/driver-removal-endings-1118-reference.json');
+  const args = (value.environment.subprocesses as { tool: string; args: string[] }[]).find(
+    (entry) => entry.tool === 'java',
+  )!.args;
+  args.splice(args.indexOf('-cp'), 0, '-Djava.awt.headless=false');
+  expect(provenanceErrors(root, value)).toEqual([
+    'recorded JVM options differ from profile: binary',
+  ]);
 });
 test('O09 unavailable historical objects and legacy unknown commands remain explicit failures', () => {
   expect(
@@ -469,12 +569,96 @@ test('O09 unavailable historical objects and legacy unknown commands remain expl
         'docs/inventory/driver-mixed-write-endings-1118-reference.json',
         'docs/inventory/driver-record-insert-lifecycle-1118-reference.json',
         'docs/inventory/driver-later-owner-endings-1118-reference.json',
+        'docs/inventory/driver-reference-phase-endings-1118-reference.json',
+        'docs/inventory/driver-selection-null-menu-1118-reference.json',
+        'docs/inventory/driver-jdbc-read-endings-1118-reference.json',
+        'docs/inventory/driver-single-selection-actions-1118-reference.json',
+        'docs/inventory/driver-write-summary-endings-1118-reference.json',
+        'docs/inventory/driver-detail-reference-endings-1118-reference.json',
+        'docs/inventory/driver-twenty-tab-rows-1118-reference.json',
+        'docs/inventory/driver-jdbc-write-endings-1118-reference.json',
+        'docs/inventory/driver-check-summary-endings-1118-reference.json',
+        'docs/inventory/driver-removal-endings-1118-reference.json',
+        'docs/inventory/driver-batch-update-endings-1118-reference.json',
         'docs/inventory/report-boundary-1111a-reference.json',
       ].includes(capture.file)
     )
       expected.push('unknown exact capture command');
     expect(provenanceErrors(root, value), capture.file).toEqual(expected);
   }
+});
+
+test('O09 rejects a same-count exchange of failure59 and normal60 raw case pointers', () => {
+  const m = structuredClone(matrix);
+  const failure = m.comparisons.find((c) => c.id === '1118c-batch-update-59')!;
+  const normal = m.comparisons.find((c) => c.id === '1118c-batch-update-60')!;
+  for (const side of ['binary', 'pinned']) {
+    const a = `/${side}/batchUpdateEndings/2`,
+      b = `/${side}/batchUpdateEndings/0`;
+    expect(failure.pointers).toContain(a);
+    expect(normal.pointers).toContain(b);
+    failure.pointers = failure.pointers.map((p) => (p === a ? b : p));
+    normal.pointers = normal.pointers.map((p) => (p === b ? a : p));
+  }
+  expect(inspect(m)).toEqual([
+    expect.stringMatching(/case pointer does not match .*1118c-batch-update-59/),
+    expect.stringMatching(/case pointer does not match .*1118c-batch-update-60/),
+  ]);
+});
+test('O09 rejects unmeasured twenty-tab outcomes even with consistent feature totals', () => {
+  const m = structuredClone(matrix);
+  const comparison = m.comparisons.find((c) => c.id === '1118d-twenty-rows')!;
+  expect(comparison.outcomes).toEqual(['normal']);
+  comparison.outcomes.push('failure', 'cancel');
+  for (const row of m.rows) {
+    const linked = m.comparisons.filter((c) => c.features.includes(row.id));
+    row.outcomes = [...new Set(linked.flatMap((c) => c.outcomes))].sort();
+  }
+  expect(inspect(m)).toEqual([
+    'unmeasured or missing outcome: 1118d-twenty-rows (measured: normal)',
+  ]);
+});
+test('O09 named scopes require mirrored pointers and both authored and imported selectors', () => {
+  const m = structuredClone(matrix);
+  const normal = m.comparisons.find((c) => c.id === '1118c-batch-update-60')!;
+  normal.test.pattern = normal.test.pattern.replace('(false|true)', 'false');
+  const twenty = m.comparisons.find((c) => c.id === '1118d-twenty-rows')!;
+  twenty.pointers[3] = twenty.pointers[2]!;
+  expect(inspect(m)).toEqual([
+    'comparison must bind each named case once in both versions: 1118d-twenty-rows',
+    expect.stringMatching(/case pointer does not match imported selector.*1118c-batch-update-60/),
+  ]);
+});
+test('O09 aggregation cannot credit an extra selected title in place of the exact imported case', () => {
+  const comparison = structuredClone(matrix.comparisons.find((c) => c.id === '1118d-twenty-rows')!);
+  comparison.test.pattern = comparison.test.pattern.replace(
+    'forward|reverse-revisit',
+    'forward|reverse-revisit|unrelated',
+  );
+  const m = {
+    ...matrix,
+    comparisons: [comparison],
+    captures: matrix.captures.filter((c) => c.file === comparison.capture),
+    definitionAudits: [],
+  };
+  const titles = ['forward', 'reverse-revisit'].flatMap((name) =>
+    [false, true].map(
+      (imported) =>
+        `W14 actual twenty-tab returned rows and retained checks ${name} imported=${imported}`,
+    ),
+  );
+  const run = [
+    {
+      file: comparison.test.file,
+      assertions: titles.map((fullName) => ({ fullName, status: 'passed' })),
+    },
+  ];
+  const verdict = () => aggregate(root, m, run);
+  expect(verdict().checks[comparison.id]?.verdict).toBe('match');
+  run[0]!.assertions[1]!.fullName = titles[1]!.replace('forward', 'unrelated');
+  const report = verdict();
+  expect(report.checks[comparison.id]?.verdict).toBe('unread');
+  expect(report.features.find((f) => f.id === 'R30')?.outcomes).toEqual([]);
 });
 
 // Synthetic passing results exercise the aggregation contract, not product compatibility.

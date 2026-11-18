@@ -33,6 +33,7 @@ export function referenceProbeOptions(options: string[], lab: string) {
     | '--header-owner-events'
     | '--physical-columns'
     | '--selection-null'
+    | '--selection-null-menu'
     | '--numeric-contracts'
     | '--numeric-programs'
     | '--header-key-endings'
@@ -42,6 +43,15 @@ export function referenceProbeOptions(options: string[], lab: string) {
     | '--record-insert-lifecycle'
     | '--later-owner-endings'
     | '--reference-phase-endings'
+    | '--jdbc-read-endings'
+    | '--single-selection-actions'
+    | '--write-summary-endings'
+    | '--detail-reference-endings'
+    | '--twenty-tab-rows'
+    | '--jdbc-write-endings'
+    | '--check-summary-endings'
+    | '--removal-endings'
+    | '--batch-update-endings'
     | undefined;
   let explicitJava = false;
   for (const option of options) {
@@ -75,6 +85,7 @@ export function referenceProbeOptions(options: string[], lab: string) {
       option === '--header-owner-events' ||
       option === '--physical-columns' ||
       option === '--selection-null' ||
+      option === '--selection-null-menu' ||
       option === '--numeric-contracts' ||
       option === '--numeric-programs' ||
       option === '--header-key-endings' ||
@@ -83,7 +94,16 @@ export function referenceProbeOptions(options: string[], lab: string) {
       option === '--mixed-write-endings' ||
       option === '--record-insert-lifecycle' ||
       option === '--later-owner-endings' ||
-      option === '--reference-phase-endings'
+      option === '--reference-phase-endings' ||
+      option === '--jdbc-read-endings' ||
+      option === '--single-selection-actions' ||
+      option === '--write-summary-endings' ||
+      option === '--detail-reference-endings' ||
+      option === '--twenty-tab-rows' ||
+      option === '--jdbc-write-endings' ||
+      option === '--check-summary-endings' ||
+      option === '--removal-endings' ||
+      option === '--batch-update-endings'
     ) {
       if (profile) throw new Error('Specify exactly one reference profile.');
       profile = option;

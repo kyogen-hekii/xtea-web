@@ -33,6 +33,21 @@ Fresh1111a/1113a originals used approved **Temurin8u512-b09**, not Oracle. Old u
 | Relationship — adjacent key metadata | Historical Modeler1.4.50 javap versus1.4.49 source35197–35221 and38625–38667; TableKey46–52. | **same, historical static only** for A/D toggle/component reorder. **Not full relationship classification**, GUI undo/save or a current release run. Next X2 key GUI confirmation; no new native capture here. |
 | Relationship — release confirmation | Same pins/help hashes. Matching Modeler release is not available to this task. | **after-M1 X2/D17** only for release confirmation; distinct from original-business-copy **X3**. Available Modeler static work and all Driver engineering stay selectable. |
 
+## 1118c continuation: three additional rows, six captures
+
+- **Call — XF100 single and NULL/MENU:** binary and pin agree on full captured public maps, data, action/call and close behavior (12 + 68 cases per version). Both captures use exact JSON equality. No other child type or attended menu/window admission is inferred.
+- **Events — primary/reference and AS:** both Driver versions agree on the five-owner primary/header reference and entry AS, XF300/XF310 first-detail reference, and XF310 Save AS cohorts (166 + 80 + 24 cases per version). Only diagnostic exception/notification stack fields are excluded, with empty root exception checked where present; SQL, trace, map, input and data fields remain compared. Additional tabs/filter roles, XF110 sublist and CHECK/removal AS remain.
+- **Call — local generated JDBC failure:** both releases suppress the measured Derby `42X05` and continue along bounded empty/missing paths (34 cases per version). That agreement is separate from Web finding55. No connection/remote/write or generic exception continuation inferred.
+
+The initial continuation brought the map to 20 rows. The original runtime/pin and Modeler relationship/X2 boundaries are unchanged.
+
+## Additional continuation: two rows, five captures
+
+- **Call — generated write and SubList UPDATE:** exact measured original-version agreement for eight XF310 generated write/constraint cases and eight XF110 NEXT/SubList late BU/AU/AC and normal cases per version. The latter includes SQL/transaction logs and both original successors. Diagnostic source stacks remain raw; Web findings56/58–60 remain differences.
+- **Events — CHECK/removal AS and twenty tabs:** both versions agree on 24 XF310 CHECK and eight current-row removal cases per version and two XF300 twenty-tab checked-row routes per version. CHECK comparison excludes only diagnostic stacks; removal also excludes the nested diagnostic stack from the named confirmation actor while preserving the reply, choices, counts, trace, data and close state. Twenty-tab paths compare exact JSON. No attendance or all-filter/row-link claim.
+
+The map now has **six domains and 22 rows**, including eleven captures across the two 1118 extensions. No new execution or capability verdict results from the additional classification checkpoint.
+
 ## Important reconciliations (not new product policy)
 
 1. Generic `Instance.HTML:24` says cancel01/message, but owner-specific Function000155–156 says99/rollback and actual original XF000 captures confirm it. Do not turn an owner-specific help/runtime distinction into an assumed release delta.

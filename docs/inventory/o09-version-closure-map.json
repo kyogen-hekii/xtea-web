@@ -234,6 +234,290 @@
             "pointer": "docs/inventory/driver-batch-1111a-reference.json#/binary/batchWrites/8",
             "scope": "Supply true terminal Web dispatch counterpart or source-delimit absent analogue; never substitute caught child99."
           }
+        },
+        {
+          "id": "xf100-single-and-null-menu-1118c",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Original XF100 typed single selection/exit/close/cancel and row/ADD/CALL/LINKED with actual XF000 commit, script failure and MENU returns; actual NULL/MENU maps, close ordering, caller and pending/prefix rows. Scope excludes full admission, real GUI and other child types.",
+          "help": [
+            {
+              "id": "driver/help/Instance.HTML",
+              "start": 19,
+              "end": 27,
+              "version": "1.3.36",
+              "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08"
+            },
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 179,
+              "end": 198,
+              "version": "1.3.36",
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF100.java",
+              "start": 820,
+              "end": 851,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF100.java",
+              "start": 1340,
+              "end": 1441,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF100.java",
+              "start": 2032,
+              "end": 2173,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF000.java",
+              "start": 471,
+              "end": 495,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-selection-null-menu-1118-reference.json",
+              "sha256": "38f58b0fec944b6ab6bed4ce8c7d6e7fe4daa59f5e986bf97ad91cf7e67e5ba0",
+              "payloadSha256": "b6a0a3b5189cee9c7ba4c92263581417d2cfdbf6b60870e0943ccab4e34a7196",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/selectionNullMenu",
+                "/pinned/selectionNullMenu"
+              ],
+              "projection": "exact-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "b545ea64bc37771e55d76a6c9d182a3b8498decc",
+                "sha256": "70dba0ca83a485924628bbc2cd6d85592c2f58efed190498e6e337bb568872a4",
+                "snapshot": "tests/fixtures/reference-probe/70dba0ca83a485924628bbc2cd6d85592c2f58efed190498e6e337bb568872a4.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-single-selection-actions-1118-reference.json",
+              "sha256": "aaf5911178ed7608e7047b09c8aca36a5bdd56acc823d856c353f0196b435fc4",
+              "payloadSha256": "7f5a441dbd470e650f216f3c3507b4b5b5ffc32c46b70d0ec416a8ea4484f05a",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/singleSelectionActions",
+                "/pinned/singleSelectionActions"
+              ],
+              "projection": "exact-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "27e288e2744ab0dab737a4ca2e204d5656dcd8d9",
+                "sha256": "85e0ecd92c127eab8b7bad30de0f522edac3be0800bd56b664196016123f8165",
+                "snapshot": "tests/fixtures/reference-probe/85e0ecd92c127eab8b7bad30de0f522edac3be0800bd56b664196016123f8165.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W14",
+            "pointer": "planned:W14/XF100/mixed-child-types-and-real-admission",
+            "scope": "Other child types and typed link/filter/history inputs remain separate; genuinely attended GUI/menu admission is not inferred."
+          }
+        },
+        {
+          "id": "local-generated-jdbc-read-1118c",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Both Driver releases log and suppress the same actual Derby 42X05 in local XFTableOperator and continue comparable empty/missing read outcomes across five owners. Version equality is not Web parity; separate terminal outcome/rollback finding55. No remote/connection/write claim.",
+          "help": [
+            {
+              "id": "driver/help/Instance.HTML",
+              "start": 158,
+              "end": 195,
+              "version": "1.3.36",
+              "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XFTableOperator.java",
+              "start": 630,
+              "end": 649,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "8620ea73ce7a3d036ef36a5c5801bf3ad7c7f83df7dc34a51c92dae71fa1e18e"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XFTableOperator.java",
+              "start": 702,
+              "end": 709,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "8620ea73ce7a3d036ef36a5c5801bf3ad7c7f83df7dc34a51c92dae71fa1e18e"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF000.java",
+              "start": 471,
+              "end": 495,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-jdbc-read-endings-1118-reference.json",
+              "sha256": "6101f0ff6b3fc7df405b0a30db17211a4e61af7bc1b026bbf49c40da94c6d549",
+              "payloadSha256": "925de7d8b164a191103028371321dc346f9c91b34508b6ab6fc598531d8a5a77",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/jdbcReadEndings",
+                "/pinned/jdbcReadEndings"
+              ],
+              "projection": "read-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "a78b523e5e27455b969ae4ca9c4da604fdaf3fbc",
+                "sha256": "1cbbcf85dd8e04e946c346f8640a822b81ce2d990dcb4365f3c733b06c162aa5",
+                "snapshot": "tests/fixtures/reference-probe/1cbbcf85dd8e04e946c346f8640a822b81ce2d990dcb4365f3c733b06c162aa5.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W03/W13",
+            "pointer": "planned:W03/connection-remote-write-and-non-sql-failure-outcomes",
+            "scope": "Loss of connection, remote transport, non-SQL exceptions, write constraints and full menu admission remain separate."
+          }
+        },
+        {
+          "id": "generated-write-and-sublist-outcomes-1118d",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Actual local Derby constraint rejections during XF310 generated Save SQL, and actual XF110 NEXT/SubList grouped UPDATE normal and late BU/AU/AC script failures with actual XF000 caller. Exact logs, outcomes, data, notifications and successors; diagnostic stacks remain raw. Web findings56 and58–60 are separate.",
+          "help": [
+            {
+              "id": "driver/help/Instance.HTML",
+              "start": 158,
+              "end": 195,
+              "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08",
+              "version": "1.3.36"
+            },
+            {
+              "id": "driver/help/Function110.HTML",
+              "start": 194,
+              "end": 231,
+              "sha256": "8fd840919b38439db2cd0afee7d9ea1e67a6e42aed067ca6c01c27b6f5af06ad",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 1598,
+              "end": 1908,
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110.java",
+              "start": 1272,
+              "end": 1301,
+              "sha256": "d98a8338b7e38389cccececabf1b5be58a09d746362857dd99287ff983450059",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+              "start": 1299,
+              "end": 1480,
+              "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF000.java",
+              "start": 471,
+              "end": 496,
+              "sha256": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-jdbc-write-endings-1118-reference.json",
+              "sha256": "6043ca8bf113722c32d54f9723f0a742203a23ebaf2f44a8dd2496f3259cf7a2",
+              "payloadSha256": "cebaf64498c5a83c845f50ee6737cbfbe09e08ad97c33d7e2cf9391051cebd18",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/jdbcWriteEndings",
+                "/pinned/jdbcWriteEndings"
+              ],
+              "projection": "write-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "0147d900891dded95b050883edc9c414e49035cd",
+                "sha256": "1a112c40c27e3bfdfcd7a59422a9786afe7af9f46b18463a011c77d1bbf39e1e",
+                "snapshot": "tests/fixtures/reference-probe/1a112c40c27e3bfdfcd7a59422a9786afe7af9f46b18463a011c77d1bbf39e1e.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-batch-update-endings-1118-reference.json",
+              "sha256": "56863e90bef5b0704c5997861cd0f655e251527e42d31557dee0cbe4bc994bd2",
+              "payloadSha256": "9d91eaf34e564a5c705a63b0704f77195a4cb0a4afd0300f51f4c625a6a0a8f9",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/batchUpdateEndings",
+                "/pinned/batchUpdateEndings"
+              ],
+              "projection": "write-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "44915abcb44b3cd499df300b2b18c1ab8c99b000",
+                "sha256": "eb9a6fcdd2c4d5c0b6e90e4b0c6a1434a6e0a7ae293b69a66a5ba9bbde31177f",
+                "snapshot": "tests/fixtures/reference-probe/eb9a6fcdd2c4d5c0b6e90e4b0c6a1434a6e0a7ae293b69a66a5ba9bbde31177f.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W03/W06",
+            "pointer": "planned:W03/delete-connection-remote-and-sublist-additional-errors",
+            "scope": "Generated DELETE errors, remote transport and SubList reference/failure variants remain separate; no full Session/menu or GUI claim."
+          }
         }
       ]
     },
@@ -776,7 +1060,7 @@
           "id": "remaining-owner-roles",
           "classification": "unverified",
           "basis": "source-matrix",
-          "scope": "XF200 native DELETE/AD; XF300 header/tab reentry; XF310 header/detail/ref/Hold/mixed CRUD/AS/BD-AD, applicable roles only. Web traces are not original logs; AS is a phase.",
+          "scope": "Residual variant inputs only: XF200 DELETE admission variants; XF300 all-tab filter/history and row/link children; XF110 distinct SubList reference exceptions and additional write phases; XF310 pending-row removal and other write/delete outcomes. New bounded actual reports do not close every owner role.",
           "help": [
             {
               "id": "driver/help/Table.HTML",
@@ -825,6 +1109,306 @@
             "owner": "W02",
             "pointer": "planned:W02/ownerEventLogs/{owner}/{role}/{read-or-write}",
             "scope": "Incremental actual original loops; N/A for non-owning roles, no new blanket Java hold."
+          }
+        },
+        {
+          "id": "actual-reference-and-as-1118c",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Both Driver versions agree on actual five-owner primary/reference/final AR and entry AS, XF300/XF310 first-detail reference phases, and XF310 header/current/new Save-time BU-AS/BC-AS. Compare all captured semantic fields/data, retain diagnostic stack differences separately. No all-tab, CHECK/removal AS or full owner claim.",
+          "help": [
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 179,
+              "end": 198,
+              "version": "1.3.36",
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF100.java",
+              "start": 1028,
+              "end": 1073,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110.java",
+              "start": 948,
+              "end": 1001,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "d98a8338b7e38389cccececabf1b5be58a09d746362857dd99287ff983450059"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF200.java",
+              "start": 1201,
+              "end": 1221,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF300.java",
+              "start": 1314,
+              "end": 1345,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF300.java",
+              "start": 1567,
+              "end": 1719,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 1290,
+              "end": 1397,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 1575,
+              "end": 1582,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 1625,
+              "end": 1744,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 6882,
+              "end": 6889,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-reference-phase-endings-1118-reference.json",
+              "sha256": "b76241b59f54676a6eb7882725de0be59f5b573c9430f343f55e5f50459f622a",
+              "payloadSha256": "4d20dfdaa07fcc42e96488ac1525f320ac59a740eecaaeede13bf5b6ab34ee1c",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/referencePhaseEndings",
+                "/pinned/referencePhaseEndings"
+              ],
+              "projection": "read-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "910f19896fa30c59e60ef5acf172ac21939086a1",
+                "sha256": "049bd908471d2b7d659f9b23e5e431c3bd8c8750b0be965259a598c5b7c5e28b",
+                "snapshot": "tests/fixtures/reference-probe/049bd908471d2b7d659f9b23e5e431c3bd8c8750b0be965259a598c5b7c5e28b.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-detail-reference-endings-1118-reference.json",
+              "sha256": "cc7734173db9f7bd90286304a3ef9305fb5b155239ac8968dd9e36cd83a03cb6",
+              "payloadSha256": "b05f4078e67a141b14ed81a2068fcf0e21f80d65779e918db8017f308374602b",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/detailReferenceEndings",
+                "/pinned/detailReferenceEndings"
+              ],
+              "projection": "read-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "a91bcb4f69b3038493cfadf4601d719fbd9c3df6",
+                "sha256": "de4c4b80c2f824695ecb5efbe079a225a5f5f6a82cd806f1661cfbc2c01d529d",
+                "snapshot": "tests/fixtures/reference-probe/de4c4b80c2f824695ecb5efbe079a225a5f5f6a82cd806f1661cfbc2c01d529d.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-write-summary-endings-1118-reference.json",
+              "sha256": "469f295fbc852078bd793419f80a4dbdc408ed26c258abfb66eecb144b8d329c",
+              "payloadSha256": "9b52e789dc0ee1c124a188ca8926d81abf410daa4ddcdc8026cc5bb15b05dda3",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/writeSummaryEndings",
+                "/pinned/writeSummaryEndings"
+              ],
+              "projection": "write-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "5ededde86547d30cf2cc91b7df4fad7f547d0300",
+                "sha256": "b5340d8df9305930dff98fa07ffc5c1e288d1e4c1b0fed9a1dd20c9e8cab7ba8",
+                "snapshot": "tests/fixtures/reference-probe/b5340d8df9305930dff98fa07ffc5c1e288d1e4c1b0fed9a1dd20c9e8cab7ba8.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W02/W03",
+            "pointer": "planned:W02/ownerEventLogs/remaining-filter-tab-check-removal-sublist",
+            "scope": "Later tabs, filter-specific admission, XF110 SubList and remaining CHECK/removal AS and writes still need actual counterpart logs."
+          }
+        },
+        {
+          "id": "checked-removal-and-twenty-tab-1118d",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "Actual XF310 CHECK-only header/current/new AS and selected current-row BD-AS then follow-up CHECK, plus two original XF300 checked RETURN_ROWS paths across twenty tabs. Both versions agree on bounded trace/data/returns/lifecycle; only diagnostic stacks are excluded from CHECK/removal equality. No all-input/filter, linked-child, or attended confirmation claims.",
+          "help": [
+            {
+              "id": "driver/help/Table.HTML",
+              "start": 179,
+              "end": 198,
+              "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF300.java",
+              "start": 1460,
+              "end": 1507,
+              "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF300.java",
+              "start": 1544,
+              "end": 1719,
+              "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF300.java",
+              "start": 3467,
+              "end": 3664,
+              "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 1598,
+              "end": 1744,
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 2161,
+              "end": 2228,
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            },
+            {
+              "id": "XeadDriver/src/xeadDriver/XF310.java",
+              "start": 6882,
+              "end": 6889,
+              "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4",
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34"
+            }
+          ],
+          "captures": [
+            {
+              "file": "docs/inventory/driver-check-summary-endings-1118-reference.json",
+              "sha256": "9e288d155be8781cd5053b600755442bf8afdc74457dd09dc779fe152987b02a",
+              "payloadSha256": "4d2f4b01f1a46ff260d5f899270fd2cdcee5510d1b40ff5d16464467474136fb",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/checkSummaryEndings",
+                "/pinned/checkSummaryEndings"
+              ],
+              "projection": "write-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "7f27624fa74bf45a4faef2b9a4e11456f83c7560",
+                "sha256": "b3109246b90fe6198d84da14f7a475afc3256695c84151f8198126120a85b500",
+                "snapshot": "tests/fixtures/reference-probe/b3109246b90fe6198d84da14f7a475afc3256695c84151f8198126120a85b500.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-removal-endings-1118-reference.json",
+              "sha256": "4f94f255c923c8f6f6dce939f7b235185a9f6f10b730809a10a5752e6c380c9e",
+              "payloadSha256": "a18dce51154fb23e4f339254503cfcf30ddfc38805c9aa1cba90390b2c15cb97",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/removalEndings",
+                "/pinned/removalEndings"
+              ],
+              "projection": "removal-semantic-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "b49ca42f3790a3f8417c709d4fe779bd8ebefa29",
+                "sha256": "13a98fc7b17ded24915bf6c1e6c8558182fb4ed23b73fb21709326d0101f6278",
+                "snapshot": "tests/fixtures/reference-probe/13a98fc7b17ded24915bf6c1e6c8558182fb4ed23b73fb21709326d0101f6278.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            },
+            {
+              "file": "docs/inventory/driver-twenty-tab-rows-1118-reference.json",
+              "sha256": "9dd6f3028448ed3a1b5cf150585c6792685be085d39edf58c3c2639ff1282d40",
+              "payloadSha256": "a3fe3690acdc313e0bc9058fa7681d0ecc561547bd81ce8e6bdd30817d8ecaf4",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "exactCommandKnown": true,
+              "pointers": [
+                "/binary/twentyTabRows",
+                "/pinned/twentyTabRows"
+              ],
+              "projection": "exact-json",
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "6561157410a2ed2fbfbda6e95d7a19a83177c288",
+                "sha256": "6bc217d5316ec49d8aff52861b53ca13e4cf84da35f30e39d5d32f2688cb7f48",
+                "snapshot": "tests/fixtures/reference-probe/6bc217d5316ec49d8aff52861b53ca13e4cf84da35f30e39d5d32f2688cb7f48.java"
+              },
+              "runtime": "Temurin 8u512-b09"
+            }
+          ],
+          "next": {
+            "owner": "W02/W14",
+            "pointer": "planned:W14/xf300-twenty-tabs-row-link-filter-and-removal-variants",
+            "scope": "Other twenty-tab filter/reload/row-child and pending-row removal paths need engineering evidence. Attended yes/no/OS-close remains distinct."
           }
         }
       ]

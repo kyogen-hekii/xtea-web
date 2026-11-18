@@ -1,0 +1,7 @@
+# O09: XF310 generated write constraint failures
+
+Producer `0147d900`, original Driver 1.3.36 and pinned 1.3.34 on approved Temurin 8u512-b09. Exact argv, runtime and immutable compiler/input hashes are recorded. Original files unchanged.
+
+Eight cases/version: intact mixed UPDATE/INSERT, or a physical constraint rejecting the header UPDATE, current detail UPDATE or new detail INSERT, each with caller pending/prefix. The original emits actual XF310 SQL against a disposable Derby CHECK constraint. Both authored/imported Web Save routes use a SQLite trigger rejecting precisely the same proposed mutation. Neither side injects the returned outcome or replaces a business handler. Constructor/presentation, field edits/new-row input and Session child construction are explicit seams. Named JDK notification acknowledgment is not attended warning presentation.
+
+**New56:** native header failure closes99 and returns to the continuing XF000 caller. Detail failures first close99 but report20 to the continuing caller after the original branch proceeds; prior writes still roll back. Web fails terminally and does not continue the caller. Source rows, rollback, explicit prefix and intact controls agree. The initial native close99, subsequent code, full caller map and final rows are measured separately; no waiver from equal rollback. Two scopes (1 match/1 difference); 16 raw pointers (4 match/12 differ). Other owners, delete constraints, remote/connection recovery and menus remain separate.

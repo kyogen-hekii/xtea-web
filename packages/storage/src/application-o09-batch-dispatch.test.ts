@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { BatchDialog, ExecutionReply, ExecutionState } from '@xtea/model';
 import reference from '../../../docs/inventory/driver-batch-dispatch-1113b-reference.json';
+import update from '../../../docs/inventory/driver-batch-update-endings-1118-reference.json';
+import { o09NativeBatch } from '../../../tests/fixtures/o09-native-batch';
 import historical from '../../../docs/inventory/driver-batch-1111a-reference.json';
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import {
@@ -73,10 +75,12 @@ test('W06 actual original dispatch catch is separate from historical Headless an
     );
   expect(stable(reference.binary)).toEqual(stable(reference.pinned));
 });
-async function observe(imported: boolean, item: BatchDispatchCase) {
-  const f = o09BatchDispatch(imported, item),
+type UpdateCase = (typeof update.binary.batchUpdateEndings)[number];
+async function observe(imported: boolean, item: BatchDispatchCase | UpdateCase) {
+  const f = 'scenario' in item ? o09NativeBatch(imported, item) : o09BatchDispatch(imported, item),
     store = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-dispatch-'))),
     id = store.create({ name: 'Dispatch boundary' }).id;
+  if ('scenario' in item) f.caller.scripts[0]!.text = item.rootScript;
   let execution: ScriptExecution | undefined;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
@@ -191,6 +195,7 @@ async function observe(imported: boolean, item: BatchDispatchCase) {
       action: 'batchButton',
       source: dialog().buttons.find((b) => b.action === 'UPDATE')!.id,
     });
+    expect(state.status, 'UPDATE must reach a terminal state for these inputs').not.toBe('waiting');
     const after = snapshot();
     expect(closed).toBe(true);
     expect(() => db.prepare('SELECT 1')).toThrow('not open');
@@ -212,6 +217,143 @@ async function observe(imported: boolean, item: BatchDispatchCase) {
     if (execution?.state.status === 'waiting') await execution.cancel('test cleanup');
     await store.closeExecutions();
   }
+}
+const normal = 'update-multiple';
+const phaseName = (item: { scenario: string }) => item.scenario.split('-')[0]!.toUpperCase();
+const outcomeData = (item: UpdateCase) => ({
+  details: dispatchLogical(item.durableDetails),
+  headers: dispatchLogical(item.durableHeaders),
+  pending: dispatchLogical(item.durableCallerPending),
+  audit: dispatchLogical(item.durableAudit),
+});
+const webData = ({
+  after: { details, headers, pending, audit },
+}: Awaited<ReturnType<typeof observe>>) => ({ details, headers, pending, audit });
+test('W06 actual NEXT and SubList UPDATE qualify in both originals', () => {
+  expect(provenanceErrors('.', update)).toEqual([]);
+  expect(update.originalFilesUnchanged).toBe(true);
+  const expected = ['pending', 'prefix'].flatMap((prefix) =>
+    [normal, 'bu-error', 'au-error', 'ac-error'].map((scenario) => `${scenario}-${prefix}`),
+  );
+  type NativeCase = (typeof update.binary | typeof update.pinned)['batchUpdateEndings'][number];
+  const semantic = (
+    items: (NativeCase & { exceptionTrace?: string; notificationStacks?: (string | null)[] })[],
+  ) =>
+    items.map(({ exceptionTrace, notificationStacks, ...item }) => {
+      const ok = item.scenario === normal,
+        bu = item.scenario === 'bu-error';
+      expect(item.callerReturn.CALLER_AFTER).toBe('yes');
+      expect(item.callerReturn.RETURN_CODE).toBe(ok || bu ? '20' : '99');
+      expect(item.reply).toBe(ok || bu ? 'UPDATE' : 'ERROR');
+      expect(item.closed.map((c) => c.returnCode)).toEqual(
+        ok || bu ? ['00', '00', '20', '20'] : ['99', '99'],
+      );
+      const owner = item.closed[ok || bu ? 2 : 0]!;
+      expect(
+        owner.operations.match(/select ID,ID,TAG,AMOUNT,HEADER_TAG from BATCH_ROWS where ID=/g),
+      ).toHaveLength(3);
+      expect(owner.operations).toContain('insert into BATCH_HEADERS');
+      expect(owner.operations).toContain('update BATCH_ROWS');
+      expect(owner.errorsPresent).toBe(!ok);
+      expect(item.notifications).toBe(ok ? 0 : bu ? 3 : 1);
+      expect(notificationStacks).toHaveLength(item.notifications);
+      for (const stack of notificationStacks ?? [])
+        expect(stack).toContain('XF110_SubList.cancelWithScriptException');
+      if (ok) expect(exceptionTrace).toBe('');
+      else {
+        expect(exceptionTrace).toContain(`actual batch update ${phaseName(item)} failure`);
+        expect(item.callerReturn.PHASE_BEFORE).toBe(phaseName(item));
+      }
+      expect(item.successors.map((s) => s.returned)).toEqual(
+        ok || bu
+          ? [
+              { TAG: 'A', RETURN_CODE: '00' },
+              { TAG: 'B', RETURN_CODE: '00' },
+            ]
+          : [],
+      );
+      expect(item.durableCallerPending).toEqual(ok || item.checkpoint ? [{ ID: 1 }] : []);
+      if (bu) {
+        expect(item.callerReturn.BU_VISITS).toBe(6);
+        expect(owner.operations.match(/Local-rollback succeeded/g)).toHaveLength(3);
+        expect(owner.operations.lastIndexOf('Local-rollback succeeded')).toBeLessThan(
+          owner.operations.indexOf('insert into BATCH_HEADERS'),
+        );
+      }
+      return item;
+    });
+  expect(update.binary.batchUpdateEndings.map((i) => i.case)).toEqual(expected);
+  expect(semantic(update.binary.batchUpdateEndings)).toEqual(
+    semantic(update.pinned.batchUpdateEndings),
+  );
+});
+const updates = new Map<string, ReturnType<typeof observe>>();
+function updated(imported: boolean, item: UpdateCase) {
+  const key = imported + item.case;
+  if (!updates.has(key)) updates.set(key, observe(imported, item));
+  return updates.get(key)!;
+}
+for (const item of update.binary.batchUpdateEndings) {
+  test.each([false, true])(
+    `W06 actual NEXT UPDATE common controls ${item.case} imported=%s`,
+    async (imported) => {
+      const r = await updated(imported, item);
+      const ok = item.scenario === normal;
+      expect(r.entered).toEqual(ok ? [r.root, r.batch, r.child, r.child] : [r.root, r.batch]);
+      expect(r.left.filter((id) => id === r.child)).toHaveLength(ok ? 2 : 0);
+      if (ok) {
+        expect(r.state.status, r.state.error).toBe('completed');
+        expect(r.state.result).toEqual({
+          ...item.callerReturn,
+          RETURN_MESSAGE: '3件のRowsを更新しました。',
+        });
+        expect(webData(r)).toEqual(outcomeData(item));
+      } else {
+        const phase = phaseName(item);
+        expect(r.state.status).toBe('failed');
+        expect(r.state.pending).toBeUndefined();
+        expect(r.state.result).toBeUndefined();
+        expect(r.state.error).toContain(
+          `[${phase}/${phase === 'BU' ? 'BR()' : ''}]: actual batch update ${phase} failure`,
+        );
+        expect(webData(r)).toEqual({
+          details: dispatchLogical(item.beforeDetails),
+          headers: [],
+          pending: item.checkpoint ? [{ ID: '1' }] : [],
+          audit: [],
+        });
+        expect(r.after.history).toEqual(r.checkpoint.history);
+        expect(r.after.versions).toEqual(r.checkpoint.versions);
+        expect(r.state.commits).toBe(item.checkpoint ? 1 : 0);
+        if (phase !== 'BU') expect(webData(r)).toEqual(outcomeData(item));
+      }
+    },
+  );
+  if (item.scenario === 'bu-error')
+    test.fails.each([false, true])(
+      `O09-1113B-58 original SubList BU rollback continues writes ${item.case} imported=%s`,
+      async (imported) => {
+        expect(webData(await updated(imported, item))).toEqual(outcomeData(item));
+      },
+    );
+  if (item.scenario !== normal)
+    test.fails.each([false, true])(
+      `O09-1113B-59 original SubList failure resumes XF000 ${item.case} imported=%s`,
+      async (imported) => {
+        const { state } = await updated(imported, item);
+        expect(state.status).toBe('completed');
+        expect(state.result).toEqual(item.callerReturn);
+      },
+    );
+  if (item.scenario === normal)
+    test.fails.each([false, true])(
+      `O09-1113B-60 original SubList completion reports new header count ${item.case} imported=%s`,
+      async (imported) => {
+        expect((await updated(imported, item)).state.result?.RETURN_MESSAGE).toBe(
+          item.callerReturn.RETURN_MESSAGE,
+        );
+      },
+    );
 }
 const observations = new Map<string, ReturnType<typeof observe>>();
 function observed(imported: boolean, item: BatchDispatchCase) {

@@ -1,0 +1,7 @@
+# O09: XF310 selected removal BD-AS
+
+Producer `b49ca42f`; installed Driver 1.3.36 and pinned 1.3.34 on approved Temurin 8u512-b09. Exact argv, runtime, immutable compiler inputs and unchanged originals are recorded in the capture.
+
+Eight cases per version: existing current row, header BD-AS normal/script-error/cancel/live99, caller pending/prefix. Actual original XF310 loads two detail rows, uses the active row editor, runs original removal/BD-AS, receives a scripted confirmation option0, then runs original follow-up CHECK. Actual XF000 observes the audit before explicit rollback. Both Web routes submit CHECK with the selected delete intent in the real aggregate; no generated DELETE runs on either side. The named actor is not attended confirmation or full window/Session admission.
+
+Existing **35** extends: native detail BD/header BD-AS precede follow-up CHECK; Web runs header BU first. Native continues into approval and follow-up CHECK after the actual BD-AS exception, while Web stops at that phase. Existing **51** extends: native closes and returns99, Web retains the form with the phase error and eventually returns21 after explicit close. Existing **57** extends: native normal/live99 follow-up CHECK publishes the audit and caller pending write; Web CHECK does not. Full source data, cancel/fatal rollback and explicit-prefix controls pass. 16 raw difference pointers and four scopes (1 match/3 differ); no new ID. Decline, OS close, pending/new-row removal and generated DELETE errors remain separate.

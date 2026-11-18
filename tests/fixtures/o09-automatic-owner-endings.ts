@@ -28,13 +28,17 @@ function parse(xml: string) {
     Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
   ).documents[0]!;
 }
-export function automaticOwnerModel(imported: boolean, item: AutomaticOwnerCase) {
+export function automaticOwnerModel(
+  imported: boolean,
+  item: Pick<AutomaticOwnerCase, 'definitionXml' | 'rootScript'>,
+  rootId = 'AE_ROOT',
+) {
   let document = Object.assign(
     newDocument('runtime', 'AutomaticOwners', 'Automatic owners'),
     clean(parse(item.definitionXml)),
   ) as ModelDocument;
   const target = document.functions[0]!,
-    root = newFunction('AE_ROOT', document.tables[0]!, 'XF000');
+    root = newFunction(rootId, document.tables[0]!, 'XF000');
   root.table = '';
   root.fields = [];
   root.columns = [];

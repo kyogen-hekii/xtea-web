@@ -11,10 +11,11 @@ import {
   exportRuntimeFunctionsXml,
 } from '@xtea/legacy-import';
 import reference from '../../../docs/inventory/driver-selection-null-1118-reference.json';
+import menu from '../../../docs/inventory/driver-selection-null-menu-1118-reference.json';
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier as q } from './application-store';
-type Case = (typeof reference.binary.selectionNull)[number];
+type Case = (typeof reference.binary.selectionNull | typeof menu.binary.selectionNullMenu)[number];
 const clean = (v: unknown): unknown =>
   Array.isArray(v)
     ? v.map(clean)
@@ -161,9 +162,69 @@ async function observe(imported: boolean, item: Case) {
 }
 const observations = new Map<string, ReturnType<typeof observe>>();
 function observed(imported: boolean, item: Case) {
-  const key = imported + item.case;
+  const key = imported + item.case + item.callerScript;
   if (!observations.has(key)) observations.set(key, observe(imported, item));
   return observations.get(key)!;
+}
+test('W14 actual NULL MENU routing qualifies in both originals', () => {
+  expect(provenanceErrors('.', menu)).toEqual([]);
+  expect(menu.originalFilesUnchanged).toBe(true);
+  const expected = ['KEYS', 'COLUMNS'].flatMap((kind) =>
+    ['00', '10', '99'].flatMap((code) =>
+      ['pending', 'prefix'].map((prefix) => `${kind}-${code}-${prefix}`),
+    ),
+  );
+  for (const side of ['binary', 'pinned'] as const) {
+    const cohort = menu[side].selectionNullMenu;
+    expect(cohort.map((item) => item.case)).toEqual(expected);
+    const withoutRouteClose = cohort.map((item) => {
+      expect(item.closed).toHaveLength(3);
+      expect(item.closed[1]).toEqual({
+        ...item.closed[2],
+        operations: item.closed[2]!.operations.replace(
+          /> Local-rollback succeeded\. +\(<clock>\)\n/g,
+          '',
+        ),
+      });
+      return { ...item, closed: [item.closed[0], item.closed[2]] };
+    });
+    expect(withoutRouteClose).toEqual(
+      reference[side].selectionNull.map((item) => ({
+        ...item,
+        callerScript: item.callerScript.replace(
+          "instance.callFunction('NR_LIST');",
+          "instance.getParmMap().put('RETURN_TO','MENU');instance.callFunction('NR_LIST');",
+        ),
+        childReturn: { ...item.childReturn, RETURN_TO: 'MENU' },
+        callerReturn: { ...item.callerReturn, RETURN_TO: 'MENU' },
+        calls: item.calls.map((call) => ({
+          ...call,
+          parameters: { ...call.parameters, RETURN_TO: 'MENU' },
+        })),
+      })),
+    );
+  }
+});
+for (const item of menu.binary.selectionNullMenu) {
+  test.each([false, true])(
+    `W14 actual NULL MENU map and transaction controls ${item.case} imported=%s`,
+    async (imported) => {
+      const value = await observed(imported, item);
+      expect(value.map?.RETURN_TO).toBe('MENU');
+      if (item.initialCode !== '00') expect(value.map?.RETURN_CODE).toBe('00');
+      expect(value.pending).toEqual([{ ID: 7 }]);
+    },
+  );
+  if (item.initialCode !== '00')
+    test.fails.each([false, true])(
+      `O09-1113B-41 original NULL MENU retains live non00 code and commit policy ${item.case} imported=%s`,
+      async (imported) => {
+        expect(await observed(imported, item)).toEqual({
+          map: item.callerReturn,
+          pending: item.durablePending,
+        });
+      },
+    );
 }
 for (const item of reference.binary.selectionNull) {
   test.each([false, true])(

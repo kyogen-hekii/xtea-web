@@ -6,6 +6,8 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { captureCommandErrors } from './o09-capture-command';
+import { comparisonCaseAttribution } from './o09-case-attribution';
 import { transformSync } from 'esbuild';
 import { parse } from 'acorn';
 import {
@@ -304,12 +306,7 @@ export function provenanceErrors(
     if (typeof fact !== 'string' || /^unknown\b/i.test(fact) || !fact.trim())
       errors.push('unknown injected ' + name);
   }
-  if (
-    typeof p.exactCommand !== 'string' ||
-    !p.exactCommand.trim() ||
-    /^unknown\b/i.test(p.exactCommand)
-  )
-    errors.push('unknown exact capture command');
+  errors.push(...captureCommandErrors(capture));
   if (!Array.isArray(p.evidence) || !p.evidence.length) errors.push('missing provenance citations');
   else
     for (const citation of p.evidence as string[]) {
@@ -355,12 +352,25 @@ export function inspectMatrix(
   const comparisons = new Map(matrix.comparisons.map((comparison) => [comparison.id, comparison]));
   if (captures.size !== matrix.captures.length || comparisons.size !== matrix.comparisons.length)
     errors.push('duplicate capture/comparison');
+  // Inspect each capture from one byte snapshot per invocation. Large cohorts
+  // may register many scopes over the same capture; reparsing it for each scope
+  // adds work without strengthening the hash, denominator or pointer checks.
+  const documents = new Map<string, { bytes: Buffer; value: ReturnType<typeof json> }>();
+  const document = (file: string) => {
+    let result = documents.get(file);
+    if (!result) {
+      const bytes = readFileSync(resolve(root, file));
+      result = { bytes, value: JSON.parse(bytes.toString('utf8')) };
+      documents.set(file, result);
+    }
+    return result;
+  };
   // Discover original captures by content, including the Editor and numeric engine probes.
   const discovered = readdirSync(resolve(root, 'docs'), { recursive: true, encoding: 'utf8' })
     .filter((name) => name.endsWith('.json'))
     .map((name) => 'docs/' + name.replaceAll('\\', '/'))
     .filter((file) => {
-      const value = json(root, file);
+      const { value } = document(file);
       return Boolean(
         value.probeSha256 ||
         value.probeHeader ||
@@ -375,9 +385,8 @@ export function inspectMatrix(
     errors.push('capture denominator differs');
   for (const capture of matrix.captures) {
     try {
-      if (sha256(readFileSync(resolve(root, capture.file))) !== capture.sha256)
-        errors.push('stale capture: ' + capture.file);
-      const value = json(root, capture.file);
+      const { bytes, value } = document(capture.file);
+      if (sha256(bytes) !== capture.sha256) errors.push('stale capture: ' + capture.file);
       const { o09Provenance: _provenance, ...payload } = value;
       if (sha256(JSON.stringify(payload)) !== capture.payloadSha256)
         errors.push('original result payload differs: ' + capture.file);
@@ -400,7 +409,13 @@ export function inspectMatrix(
     if (!capture || !comparison.pointers.length)
       errors.push('comparison without capture: ' + comparison.id);
     try {
-      const value = json(root, comparison.capture);
+      const { value } = document(comparison.capture);
+      const attribution = comparisonCaseAttribution(comparison, value);
+      if (attribution && 'error' in attribution) errors.push(attribution.error);
+      else if (attribution && !sameOutcomes(comparison.outcomes, attribution.measured))
+        errors.push(
+          `unmeasured or missing outcome: ${comparison.id} (measured: ${attribution.measured.join(', ')})`,
+        );
       for (const path of comparison.pointers) {
         pointer(value, path);
         const caseRoot = capture?.roots.find(
@@ -441,7 +456,7 @@ export function inspectMatrix(
     if (captures.has(entry.file) || !existsSync(resolve(root, entry.file)) || !entry.reason.trim())
       errors.push('invalid non-capture classification: ' + entry.file);
     else {
-      const value = json(root, entry.file);
+      const { value } = document(entry.file);
       if (
         value.binary ||
         value.pinned ||
@@ -495,6 +510,9 @@ export function inspectMatrix(
   return errors;
 }
 
+const sameOutcomes = (declared: Outcome[], measured: Outcome[]) =>
+  declared.length === measured.length && measured.every((outcome) => declared.includes(outcome));
+
 export type Assertion = { fullName: string; status: string };
 export type UnitResults = { file: string; assertions: Assertion[]; error?: string }[];
 export function aggregate(
@@ -503,6 +521,21 @@ export function aggregate(
   results: UnitResults,
   historical?: (revision: string, path: string) => Buffer,
 ) {
+  const values = new Map(
+    matrix.captures.flatMap((capture) => {
+      try {
+        return [[capture.file, json(root, capture.file)] as const];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  const attributed = new Map(
+    matrix.comparisons.map((comparison) => [
+      comparison.id,
+      comparisonCaseAttribution(comparison, values.get(comparison.capture)),
+    ]),
+  );
   const checks = new Map(
     matrix.comparisons.map((comparison) => {
       const suites = results.filter((result) =>
@@ -523,7 +556,17 @@ export function aggregate(
           ? !comparison.difference || mode !== 'fails'
           : mode === 'fails';
       } else invalidExpectedDeclaration = !!comparison.expectedFailure;
+      const attribution = attributed.get(comparison.id);
+      const invalidCaseBinding =
+        attribution &&
+        ('error' in attribution ||
+          !sameOutcomes(comparison.outcomes, attribution.measured) ||
+          !isDeepStrictEqual(
+            selected.map((a) => a.fullName).sort(),
+            [...attribution.assertions].sort(),
+          ));
       const unread =
+        invalidCaseBinding ||
         invalidExpectedDeclaration ||
         !!result?.error ||
         selected.length !== comparison.test.count ||
@@ -535,7 +578,9 @@ export function aggregate(
         {
           verdict: unread ? 'unread' : passed ? (comparison.difference ? 'diff' : 'match') : 'diff',
           reason: unread
-            ? 'Missing, skipped, duplicate or errored expected-value reader'
+            ? invalidCaseBinding
+              ? 'Named original case, route selector or outcome not evidenced'
+              : 'Missing, skipped, duplicate or errored expected-value reader'
             : passed
               ? comparison.expectedFailure
                 ? 'Expected-native assertion still fails (inverted test.fails); not a compatibility pass. ' +
@@ -548,15 +593,6 @@ export function aggregate(
           selected,
         },
       ];
-    }),
-  );
-  const values = new Map(
-    matrix.captures.flatMap((capture) => {
-      try {
-        return [[capture.file, json(root, capture.file)] as const];
-      } catch {
-        return [];
-      }
     }),
   );
   const readersByPayload = new Map<string, Comparison[]>();
@@ -624,7 +660,16 @@ export function aggregate(
               ? 'provenance-error'
               : 'match',
       declaredProjections: row.comparisons.length,
-      outcomes: row.outcomes,
+      outcomes: [
+        ...new Set(
+          matrix.comparisons
+            .filter((comparison) => comparison.features.includes(row.id))
+            .flatMap((comparison) => {
+              if (!attributed.get(comparison.id)) return comparison.outcomes; // Frozen legacy declarations.
+              return checks.get(comparison.id)?.verdict === 'unread' ? [] : comparison.outcomes;
+            }),
+        ),
+      ].sort(),
       gap: row.gap,
     };
   });

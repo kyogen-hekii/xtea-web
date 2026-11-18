@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import map from '../../../docs/inventory/o09-version-closure-map.json';
 import manifest from '../../../docs/inventory/sources.json';
-import { pointer, sha256 } from '../../../tools/o09-comparison';
+import { pointer, provenanceErrors, sha256 } from '../../../tools/o09-comparison';
+import { captureCommandErrors } from '../../../tools/o09-capture-command';
 import { inspectO09Fonts } from '../../../tests/fixtures/o09-font-inspection';
 import {
   outputImagePositions,
@@ -76,18 +77,43 @@ for (const d of map.domains)
         const { o09Provenance: _o09Provenance, ...payload } = value;
         expect(sha256(JSON.stringify(payload))).toBe(c.payloadSha256);
         expect(value.o09Provenance.versions).toEqual(c.versions);
+        expect(value.o09Provenance.probe).toEqual(c.probe);
         expect(c.versions).toEqual({ binary: '1.3.36', pinned: '1.3.34' });
-        const expectedCommand =
-          value.o09Provenance.commandFormat === 'argv-json' &&
-          typeof value.o09Provenance.exactCommand === 'string' &&
-          value.o09Provenance.exactCommand !== 'unknown';
-        expect(c.exactCommandKnown).toBe(expectedCommand);
+        expect(c.exactCommandKnown).toBe(captureCommandErrors(value).length === 0);
         for (const p of c.pointers) expect(pointer(value, p)).toBeDefined();
         if (row.classification === 'same' && c.projection === 'exact-json')
           for (const p of c.pointers.filter((p) => p.startsWith('/binary/')))
             expect(pointer(value, p.replace('/binary/', '/pinned/')), c.file + p).toEqual(
               pointer(value, p),
             );
+        if (c.projection === 'read-semantic-json' || c.projection === 'write-semantic-json') {
+          expect(row.classification).toBe('same');
+          expect(c.exactCommandKnown).toBe(true);
+          const [binary, pinned] = c.pointers.map((at) => pointer(value, at));
+          expect(c.pointers[1]).toBe(c.pointers[0]!.replace('/binary/', '/pinned/'));
+          const project = (items: unknown) => {
+            expect(Array.isArray(items)).toBe(true);
+            return (items as Record<string, unknown>[]).map(
+              ({ exceptionTrace, notificationStacks, ...item }) => {
+                expect(typeof exceptionTrace).toBe('string');
+                expect(notificationStacks).toHaveLength(item.notifications as number);
+                if (c.projection === 'read-semantic-json') expect(item.rootException).toBe('');
+                return item;
+              },
+            );
+          };
+          expect(project(binary)).toEqual(project(pinned));
+        }
+        if (c.projection === 'removal-semantic-json') {
+          expect(row.classification).toBe('same');
+          expect(c.exactCommandKnown).toBe(true);
+          const [binary, pinned] = c.pointers.map((at) => pointer(value, at));
+          const project = (items: unknown) => {
+            expect(Array.isArray(items)).toBe(true);
+            return (items as RemovalVersionCase[]).map(projectRemoval);
+          };
+          expect(project(binary)).toEqual(project(pinned));
+        }
         if (c.projection === 'different-json') {
           expect(row.classification).toBe('different');
           expect(
@@ -105,6 +131,172 @@ for (const d of map.domains)
         }
       }
   });
+test('W01 continuation binds all six current owner cohorts to explicit version projections', () => {
+  const expected = [
+    [
+      'call',
+      'xf100-single-and-null-menu-1118c',
+      'selection-null-menu',
+      'selectionNullMenu',
+      12,
+      'exact-json',
+    ],
+    [
+      'call',
+      'xf100-single-and-null-menu-1118c',
+      'single-selection-actions',
+      'singleSelectionActions',
+      68,
+      'exact-json',
+    ],
+    [
+      'call',
+      'local-generated-jdbc-read-1118c',
+      'jdbc-read-endings',
+      'jdbcReadEndings',
+      34,
+      'read-semantic-json',
+    ],
+    [
+      'events',
+      'actual-reference-and-as-1118c',
+      'reference-phase-endings',
+      'referencePhaseEndings',
+      166,
+      'read-semantic-json',
+    ],
+    [
+      'events',
+      'actual-reference-and-as-1118c',
+      'detail-reference-endings',
+      'detailReferenceEndings',
+      80,
+      'read-semantic-json',
+    ],
+    [
+      'events',
+      'actual-reference-and-as-1118c',
+      'write-summary-endings',
+      'writeSummaryEndings',
+      24,
+      'write-semantic-json',
+    ],
+  ] as const;
+  const linked = map.domains.flatMap((d) =>
+    d.rows
+      .filter((r) => r.id.endsWith('-1118c'))
+      .flatMap((r) => [...r.captures].map((c) => c.file)),
+  );
+  expect(linked).toHaveLength(expected.length);
+  for (const [domain, id, slug, root, count, projection] of expected) {
+    const file = `docs/inventory/driver-${slug}-1118-reference.json`;
+    const row = map.domains.find((d) => d.id === domain)!.rows.find((r) => r.id === id)!;
+    expect(row.classification).toBe('same');
+    const captures = row.captures.filter((c) => c.file === file);
+    expect(captures).toHaveLength(1);
+    expect(captures[0]!.exactCommandKnown).toBe(true);
+    expect(captures[0]!.pointers).toEqual([`/binary/${root}`, `/pinned/${root}`]);
+    expect(captures[0]!.projection).toBe(projection);
+    const raw = read(file);
+    expect(raw.binary[root]).toHaveLength(count);
+    expect(raw.pinned[root]).toHaveLength(count);
+  }
+});
+type Choice = { reply: string; options: string | null; stack: string | null };
+type RemovalVersionCase = Record<string, unknown> & {
+  exceptionTrace: string;
+  choiceStack: string;
+  stages: (Record<string, unknown> & {
+    state: Record<string, unknown> & { scriptedChoice: Choice };
+  })[];
+};
+function projectRemoval({ exceptionTrace, choiceStack, stages, ...item }: RemovalVersionCase) {
+  expect(typeof exceptionTrace).toBe('string');
+  expect(choiceStack).toContain('xeadDriver.XF310.removeRow(');
+  return {
+    ...item,
+    stages: stages.map(({ state, ...stage }, index) => {
+      const { stack, ...choice } = state.scriptedChoice;
+      if (index === 1) expect(stack).toBe(choiceStack);
+      else expect(stack).toBeNull();
+      return { ...stage, state: { ...state, scriptedChoice: choice } };
+    }),
+  };
+}
+test('W01 additional owner cohorts bind exact current captures, case counts and original projections', () => {
+  const expected = [
+    [
+      'call',
+      'generated-write-and-sublist-outcomes-1118d',
+      'jdbc-write-endings',
+      'jdbcWriteEndings',
+      8,
+      'write-semantic-json',
+    ],
+    [
+      'call',
+      'generated-write-and-sublist-outcomes-1118d',
+      'batch-update-endings',
+      'batchUpdateEndings',
+      8,
+      'write-semantic-json',
+    ],
+    [
+      'events',
+      'checked-removal-and-twenty-tab-1118d',
+      'check-summary-endings',
+      'checkSummaryEndings',
+      24,
+      'write-semantic-json',
+    ],
+    [
+      'events',
+      'checked-removal-and-twenty-tab-1118d',
+      'removal-endings',
+      'removalEndings',
+      8,
+      'removal-semantic-json',
+    ],
+    [
+      'events',
+      'checked-removal-and-twenty-tab-1118d',
+      'twenty-tab-rows',
+      'twentyTabRows',
+      2,
+      'exact-json',
+    ],
+  ] as const;
+  expect(
+    map.domains.flatMap((d) => d.rows as (typeof map.domains)[number]['rows'][number][]),
+  ).toHaveLength(22);
+  for (const [domain, id, slug, root, count, projection] of expected) {
+    const file = `docs/inventory/driver-${slug}-1118-reference.json`;
+    const row = map.domains.find((d) => d.id === domain)!.rows.find((r) => r.id === id)!;
+    expect(row.classification).toBe('same');
+    const links = row.captures.filter((c) => c.file === file);
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({
+      exactCommandKnown: true,
+      pointers: [`/binary/${root}`, `/pinned/${root}`],
+      projection,
+      runtime: 'Temurin 8u512-b09',
+    });
+    const raw = read(file);
+    expect(provenanceErrors('.', raw)).toEqual([]);
+    expect(raw.binary[root]).toHaveLength(count);
+    expect(raw.pinned[root]).toHaveLength(count);
+  }
+});
+test('W01 removal projection preserves reply, counts and state, dropping only diagnostic stacks', () => {
+  const a = read('docs/inventory/driver-removal-endings-1118-reference.json').binary
+    .removalEndings[0] as RemovalVersionCase;
+  const before = projectRemoval(a);
+  const changed = structuredClone(a);
+  changed.stages[1]!.state.scriptedChoice.reply = '1';
+  expect(projectRemoval(changed)).not.toEqual(before);
+  changed.stages[1]!.state.scriptedChoice.stack = null;
+  expect(() => projectRemoval(changed)).toThrow();
+});
 test('W01 no absent Modeler release or historical key javap becomes a relationship execution claim', () => {
   const relationship = map.domains.find((d) => d.id === 'relationship')!;
   expect(relationship.rows.every((r) => r.captures.length === 0)).toBe(true);

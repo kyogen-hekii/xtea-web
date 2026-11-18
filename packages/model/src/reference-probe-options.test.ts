@@ -46,6 +46,28 @@ test('reference default preserves the tabs caller and never resolves Java throug
   expect(referenceProbeOptions(['--record-insert-lifecycle'], lab).profile).toBe(
     '--record-insert-lifecycle',
   );
+  expect(referenceProbeOptions(['--selection-null-menu'], lab).profile).toBe(
+    '--selection-null-menu',
+  );
+  expect(referenceProbeOptions(['--batch-update-endings'], lab).profile).toBe(
+    '--batch-update-endings',
+  );
+  expect(referenceProbeOptions(['--removal-endings'], lab).profile).toBe('--removal-endings');
+  expect(referenceProbeOptions(['--check-summary-endings'], lab).profile).toBe(
+    '--check-summary-endings',
+  );
+  expect(referenceProbeOptions(['--jdbc-write-endings'], lab).profile).toBe('--jdbc-write-endings');
+  expect(referenceProbeOptions(['--twenty-tab-rows'], lab).profile).toBe('--twenty-tab-rows');
+  expect(referenceProbeOptions(['--detail-reference-endings'], lab).profile).toBe(
+    '--detail-reference-endings',
+  );
+  expect(referenceProbeOptions(['--write-summary-endings'], lab).profile).toBe(
+    '--write-summary-endings',
+  );
+  expect(referenceProbeOptions(['--single-selection-actions'], lab).profile).toBe(
+    '--single-selection-actions',
+  );
+  expect(referenceProbeOptions(['--jdbc-read-endings'], lab).profile).toBe('--jdbc-read-endings');
   expect(referenceProbeOptions(['--reference-phase-endings'], lab).profile).toBe(
     '--reference-phase-endings',
   );
@@ -132,6 +154,16 @@ test.each([
   ['--record-insert-lifecycle', '--mixed-write-endings'],
   ['--later-owner-endings', '--record-insert-lifecycle'],
   ['--reference-phase-endings', '--later-owner-endings'],
+  ['--jdbc-read-endings', '--reference-phase-endings'],
+  ['--single-selection-actions', '--jdbc-read-endings'],
+  ['--write-summary-endings', '--single-selection-actions'],
+  ['--detail-reference-endings', '--write-summary-endings'],
+  ['--twenty-tab-rows', '--detail-reference-endings'],
+  ['--jdbc-write-endings', '--twenty-tab-rows'],
+  ['--check-summary-endings', '--jdbc-write-endings'],
+  ['--removal-endings', '--check-summary-endings'],
+  ['--batch-update-endings', '--removal-endings'],
+  ['--selection-null-menu', '--selection-null'],
   ['--java-home=relative'],
   ['--java-home='],
   ['--java-home=' + resolve('jdk8'), '--java-home=' + resolve('other')],

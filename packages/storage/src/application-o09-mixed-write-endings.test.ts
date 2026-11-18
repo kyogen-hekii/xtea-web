@@ -17,10 +17,28 @@ import {
   exportRuntimeFunctionsXml,
 } from '@xtea/legacy-import';
 import reference from '../../../docs/inventory/driver-mixed-write-endings-1118-reference.json';
+import summary from '../../../docs/inventory/driver-write-summary-endings-1118-reference.json';
+import jdbc from '../../../docs/inventory/driver-jdbc-write-endings-1118-reference.json';
+import check from '../../../docs/inventory/driver-check-summary-endings-1118-reference.json';
+import removal from '../../../docs/inventory/driver-removal-endings-1118-reference.json';
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier as q } from './application-store';
-type Case = (typeof reference.binary.mixedWriteEndings)[number];
+type Case = (
+  | typeof reference.binary.mixedWriteEndings
+  | typeof summary.binary.writeSummaryEndings
+  | typeof jdbc.binary.jdbcWriteEndings
+  | typeof check.binary.checkSummaryEndings
+)[number];
+type Removal = (typeof removal.binary.removalEndings)[number];
+const fault = (phase: string) =>
+  phase === 'header-update'
+    ? { table: 'RE_HEAD', event: 'UPDATE', label: 'edited-header' }
+    : phase === 'detail-update'
+      ? { table: 'RE_ROWS', event: 'UPDATE', label: 'edited' }
+      : phase === 'detail-insert'
+        ? { table: 'RE_ROWS', event: 'INSERT', label: 'new' }
+        : undefined;
 const clean = (v: unknown): unknown =>
   Array.isArray(v)
     ? v.map(clean)
@@ -43,7 +61,7 @@ function parse(xml: string) {
     Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
   ).documents[0]!;
 }
-function model(imported: boolean, item: Case) {
+function model(imported: boolean, item: Pick<Case, 'definitionXml' | 'rootScript'>) {
   let document = Object.assign(
     newDocument('runtime', 'MixedWrites', 'Mixed writes'),
     clean(parse(item.definitionXml)),
@@ -114,7 +132,8 @@ test('W03 XF310 actual generated write and automatic phase endings qualify', () 
     if (c.action === 'script-error') expect(c.notifications).toBeGreaterThan(0);
   }
 });
-async function observe(imported: boolean, item: Case) {
+async function observe(imported: boolean, item: Case | Removal, checkOnly = false) {
+  const removing = !('phase' in item);
   const f = model(imported, item),
     path = mkdtempSync(join(tmpdir(), 'o09-mixed-write-')),
     store = new ProjectStore(path),
@@ -132,6 +151,13 @@ async function observe(imported: boolean, item: Case) {
             `INSERT INTO ${q(physicalTable(db, f.document.id, table.id))}(${fields.map(q).join(',')}) VALUES(${fields.map(() => '?').join(',')})`,
           ).run(...Object.values(row));
         }
+      }
+      const reject = removing ? undefined : fault(item.phase);
+      if (reject) {
+        const actual = q(physicalTable(db, f.document.id, reject.table));
+        db.exec(
+          `CREATE TRIGGER o09_mw_reject BEFORE ${reject.event} ON ${actual} WHEN NEW.LABEL = '${reject.label}' BEGIN SELECT RAISE(ABORT, 'MW_REJECT'); END`,
+        );
       }
     } finally {
       db.close();
@@ -165,21 +191,29 @@ async function observe(imported: boolean, item: Case) {
     );
     expect(state.pending!.dialog.kind, JSON.stringify(state)).toBe('aggregate');
     const dialog = state.pending!.dialog as AggregateDialog;
-    expect(dialog.snapshot.rows).toHaveLength(1);
-    expect(dialog.snapshot.header.values['RE_HEAD.TRACE']).toBe(item.stages[0]!.state.trace);
+    expect(dialog.snapshot.rows).toHaveLength(removing ? 2 : 1);
+    const initial = item.stages[0];
+    expect(initial?.stage).toBe('read');
+    expect(initial?.state).toBeDefined();
+    expect(dialog.snapshot.header.values['RE_HEAD.TRACE']).toBe(initial!.state!.trace);
+    const editedValues: Record<string, string | null> = removing ? {} : { LABEL: 'edited' };
     const request: AggregateWrite = {
       definitionRevision: 1,
       key: dialog.snapshot.header.key,
       revision: dialog.snapshot.revision,
-      header: { LABEL: 'edited-header' },
-      rows: dialog.snapshot.rows.map((row) => ({
-        operation: 'update',
+      header: removing ? {} : { LABEL: 'edited-header' },
+      rows: dialog.snapshot.rows.map<AggregateWrite['rows'][number]>((row, index) => ({
+        operation: removing && index === 0 ? 'delete' : 'update',
         key: row.key,
         revision: row.revision,
-        values: { LABEL: 'edited' },
+        values: { ...editedValues },
       })),
     };
-    if (item.insert) {
+    if (removing) {
+      expect(dialog.snapshot.rows[0]!.values['RE_ROWS.LABEL']).toBe('remove');
+      expect(dialog.snapshot.rows[1]!.values['RE_ROWS.LABEL']).toBe('keep');
+    }
+    if (!removing && item.insert) {
       const rowId = randomUUID(),
         values = { SEQ: '3', LOOK_ID: 'known', LABEL: 'new' };
       request.rows.push({ operation: 'create', rowId, values });
@@ -199,7 +233,7 @@ async function observe(imported: boolean, item: Case) {
     }
     if (
       state.status === 'waiting' &&
-      !(item.phase === 'detail-BC' && item.action === 'script-error')
+      !(!removing && item.phase === 'detail-BC' && item.action === 'script-error')
     )
       state = await store.replyExecution(
         id,
@@ -208,42 +242,346 @@ async function observe(imported: boolean, item: Case) {
           stepId: state.pending!.stepId,
           cancel: false,
           values: {},
-          action: 'save',
+          action: checkOnly ? 'check' : 'save',
           aggregate: request,
         },
         'owner',
       );
     const observed = structuredClone(state),
       beforeCleanup = snapshot();
-    if (state.status === 'waiting') await store.cancelExecution(id, state.id, 'owner');
-    const after = snapshot();
-    if (item.action === 'script-error') {
-      expect(observed.status).toBe('waiting');
-      expect(observed.pending!.dialog.kind).toBe('aggregate');
-      expect(JSON.stringify(observed.pending)).toContain('actual mixed write ' + item.phase);
-      expect(after).toEqual(item.durable);
-    } else {
-      expect(observed.status, JSON.stringify(observed)).toBe('completed');
-      if (cancelCode(item)) {
-        const { RETURN_CODE, ...actual } = observed.result!;
-        const { RETURN_CODE: nativeCode, ...expected } = item.callerReturn;
-        expect(actual).toEqual(expected);
-        expect(RETURN_CODE).toBe('21');
-        expect(nativeCode).toBe('20');
-      } else expect(observed.result).toEqual(item.callerReturn);
-      if (bcData(item)) {
-        const { audit, ...actual } = after;
-        const { audit: nativeAudit, ...expected } = item.durable;
-        expect(actual).toEqual(expected);
-        expect(Array.isArray(audit)).toBe(true);
-        expect(nativeAudit).toEqual([{ ID: 2 }]);
-      } else expect(after).toEqual(item.durable);
+    if (state.status === 'waiting') {
+      if (checkOnly)
+        state = await store.replyExecution(
+          id,
+          state.id,
+          { stepId: state.pending!.stepId, cancel: true, values: {} },
+          'owner',
+        );
+      else await store.cancelExecution(id, state.id, 'owner');
     }
-    return { state: observed, beforeCleanup, after };
+    const after = snapshot();
+    return { state: observed, final: state, beforeCleanup, after };
   } finally {
     await store.closeExecutions();
     rmSync(path, { recursive: true, force: true });
   }
+}
+function olderControls(
+  item: Case,
+  { state: observed, after }: Awaited<ReturnType<typeof observe>>,
+) {
+  if (item.action === 'script-error') {
+    expect(observed.status).toBe('waiting');
+    expect(observed.pending!.dialog.kind).toBe('aggregate');
+    expect(JSON.stringify(observed.pending)).toContain('actual mixed write ' + item.phase);
+    expect(after).toEqual(item.durable);
+  } else {
+    expect(observed.status, JSON.stringify(observed)).toBe('completed');
+    if (cancelCode(item)) {
+      const { RETURN_CODE, ...actual } = observed.result!;
+      const { RETURN_CODE: nativeCode, ...expected } = item.callerReturn;
+      expect(actual).toEqual(expected);
+      expect(RETURN_CODE).toBe('21');
+      expect(nativeCode).toBe('20');
+    } else expect(observed.result).toEqual(item.callerReturn);
+    if (bcData(item)) {
+      const { audit, ...actual } = after;
+      const { audit: nativeAudit, ...expected } = item.durable;
+      expect(actual).toEqual(expected);
+      expect(Array.isArray(audit)).toBe(true);
+      expect(nativeAudit).toEqual([{ ID: 2 }]);
+    } else expect(after).toEqual(item.durable);
+  }
+}
+test('W03 actual XF310 write AS product qualifies in both originals', () => {
+  expect(provenanceErrors('.', summary)).toEqual([]);
+  expect(summary.originalFilesUnchanged).toBe(true);
+  const expected = ['header-BU-AS', 'detail-BU-AS', 'detail-BC-AS'].flatMap((phase) =>
+    ['normal', 'script-error', 'cancel', 'return99'].flatMap((action) =>
+      ['pending', 'prefix'].map((prefix) => `${phase}-${action}-${prefix}`),
+    ),
+  );
+  const semantic = (items: typeof summary.binary.writeSummaryEndings) =>
+    items.map(({ exceptionTrace, notificationStacks, ...item }) => {
+      expect(item.definitionXml).toContain('EventR="AS()"');
+      expect(item.callerReturn.CALLER_AFTER).toBe('yes');
+      expect(item.childReturn.WRITE_BEFORE).toBe('yes');
+      expect(notificationStacks).toHaveLength(item.notifications);
+      if (item.action === 'script-error')
+        expect(exceptionTrace).toContain(`actual mixed write ${item.phase}`);
+      else expect(exceptionTrace).toBe('');
+      return item;
+    });
+  expect(summary.binary.writeSummaryEndings.map((item) => item.case)).toEqual(expected);
+  expect(semantic(summary.binary.writeSummaryEndings)).toEqual(
+    semantic(summary.pinned.writeSummaryEndings),
+  );
+});
+for (const item of summary.binary.writeSummaryEndings) {
+  test.each([false, true])(
+    `W03 XF310 write AS common controls ${item.case} imported=%s`,
+    async (imported) => {
+      const result = await observed(imported, item);
+      olderControls(item, result);
+      if (item.action === 'script-error') {
+        const dialog = result.state.pending!.dialog as AggregateDialog;
+        expect(dialog.message).toContain(item.phase === 'detail-BC-AS' ? '[BC/AS()]' : '[BU/AS()]');
+        expect(dialog.snapshot.header.values['RE_HEAD.TRACE']).toBe(item.callerReturn.TRACE);
+        expect(result.beforeCleanup).toEqual(item.durable);
+      }
+    },
+  );
+  if (item.action === 'script-error')
+    test.fails.each([false, true])(
+      `O09-1113B-51 original write AS error closes and caller resumes ${item.case} imported=%s`,
+      async (imported) => {
+        const { state } = await observed(imported, item);
+        expect(state.status).toBe('completed');
+        expect(state.result).toEqual(item.callerReturn);
+      },
+    );
+  if (item.action === 'cancel')
+    test.fails.each([false, true])(
+      `O09-1113B-53 original cancelled write AS reports20 ${item.case} imported=%s`,
+      async (imported) => {
+        expect((await observed(imported, item)).state.result!.RETURN_CODE).toBe(
+          item.callerReturn.RETURN_CODE,
+        );
+      },
+    );
+}
+test('W03 XF310 generated JDBC write outcomes qualify in both originals', () => {
+  expect(provenanceErrors('.', jdbc)).toEqual([]);
+  expect(jdbc.originalFilesUnchanged).toBe(true);
+  const expected = ['control', 'header-update', 'detail-update', 'detail-insert'].flatMap((phase) =>
+    ['pending', 'prefix'].map((prefix) => `${phase}-normal-${prefix}`),
+  );
+  const semantic = (items: typeof jdbc.binary.jdbcWriteEndings) =>
+    items.map(({ notificationStacks, ...item }) => {
+      expect(notificationStacks).toHaveLength(item.notifications);
+      expect(item.callerReturn.CALLER_AFTER).toBe('yes');
+      if (fault(item.phase)) {
+        expect(item.notifications).toBe(1);
+        expect(item.closed[0]!.operations).toContain('MW_REJECT');
+        expect(item.closed[0]!.returnCode).toBe('99');
+        expect(item.callerReturn.RETURN_CODE).toBe(item.phase === 'header-update' ? '99' : '20');
+        expect(item.durable).toEqual({
+          ...item.before,
+          pending: item.checkpoint ? [{ ID: 7 }] : [],
+        });
+      } else expect(item.notifications).toBe(0);
+      return item;
+    });
+  expect(jdbc.binary.jdbcWriteEndings.map((item) => item.case)).toEqual(expected);
+  expect(semantic(jdbc.binary.jdbcWriteEndings)).toEqual(semantic(jdbc.pinned.jdbcWriteEndings));
+});
+for (const item of jdbc.binary.jdbcWriteEndings) {
+  test.each([false, true])(
+    `W03 generated JDBC write common controls ${item.case} imported=%s`,
+    async (imported) => {
+      const { state, after, beforeCleanup } = await observed(imported, item);
+      expect(beforeCleanup).toEqual(item.durable);
+      expect(after).toEqual(item.durable);
+      if (fault(item.phase)) {
+        expect(state.status).toBe('failed');
+        expect(state.error).toMatch(/^MW_ROOT \/ [^:]+: MW_REJECT$/);
+        expect(state.result).toBeUndefined();
+      } else {
+        expect(state.status).toBe('completed');
+        expect(state.result).toEqual(item.callerReturn);
+      }
+    },
+  );
+  if (fault(item.phase))
+    test.fails.each([false, true])(
+      `O09-1113B-56 generated write constraint returns to caller ${item.case} imported=%s`,
+      async (imported) => {
+        const { state } = await observed(imported, item);
+        expect(state.status).toBe('completed');
+        expect(state.result).toEqual(item.callerReturn);
+      },
+    );
+}
+test('W03 XF310 CHECK AS product qualifies in both originals', () => {
+  expect(provenanceErrors('.', check)).toEqual([]);
+  expect(check.originalFilesUnchanged).toBe(true);
+  const expected = ['header-BU-AS', 'detail-BU-AS', 'detail-BC-AS'].flatMap((phase) =>
+    ['normal', 'script-error', 'cancel', 'return99'].flatMap((action) =>
+      ['pending', 'prefix'].map((p) => `${phase}-${action}-${p}`),
+    ),
+  );
+  const semantic = (items: typeof check.binary.checkSummaryEndings) =>
+    items.map(({ exceptionTrace, notificationStacks, ...item }) => {
+      const stage = item.stages.find((s) => s.stage === 'after-check')!;
+      expect(stage.closed).toBe(['script-error', 'cancel'].includes(item.action));
+      expect(stage.manual).toEqual(stage.durable);
+      expect(stage.durable).toEqual(item.durable);
+      expect(item.durable.header).toEqual(item.before.header);
+      expect(item.durable.rows).toEqual(item.before.rows);
+      expect(item.callerReturn.CALLER_AFTER).toBe('yes');
+      expect(item.childReturn.WRITE_BEFORE).toBe('yes');
+      expect(notificationStacks).toHaveLength(item.notifications);
+      if (item.action === 'script-error')
+        expect(exceptionTrace).toContain(`actual mixed write ${item.phase}`);
+      else expect(exceptionTrace).toBe('');
+      return item;
+    });
+  expect(check.binary.checkSummaryEndings.map((item) => item.case)).toEqual(expected);
+  expect(semantic(check.binary.checkSummaryEndings)).toEqual(
+    semantic(check.pinned.checkSummaryEndings),
+  );
+});
+const checks = new Map<string, ReturnType<typeof observe>>();
+function checked(imported: boolean, item: Case) {
+  const key = item.case + imported;
+  if (!checks.has(key)) checks.set(key, observe(imported, item, true));
+  return checks.get(key)!;
+}
+for (const item of check.binary.checkSummaryEndings) {
+  const publishes = ['normal', 'return99'].includes(item.action);
+  test.each([false, true])(
+    `W03 XF310 CHECK AS common controls ${item.case} imported=%s`,
+    async (imported) => {
+      const r = await checked(imported, item);
+      const native = item.callerReturn;
+      const fault = item.action === 'script-error';
+      expect(r.state.status).toBe(item.action === 'cancel' ? 'completed' : 'waiting');
+      if (item.action !== 'cancel') {
+        const d = r.state.pending!.dialog as AggregateDialog;
+        expect(d.kind).toBe('aggregate');
+        expect(d.snapshot.header.values['RE_HEAD.TRACE']).toBe(native.TRACE);
+        expect(d.message).toContain(
+          fault ? `actual mixed write ${item.phase}` : 'まだ保存していません',
+        );
+      }
+      expect(r.final.status).toBe('completed');
+      expect(r.final.result).toEqual(fault ? { ...native, RETURN_CODE: '21' } : native);
+      const durable = publishes
+        ? { ...item.durable, pending: item.checkpoint ? [{ ID: 7 }] : [], audit: [] }
+        : item.durable;
+      expect(r.beforeCleanup).toEqual(durable);
+      expect(r.after).toEqual(durable);
+      if (publishes) {
+        expect(item.durable.audit).toEqual([{ ID: 2 }]);
+        expect(item.durable.pending).toEqual([{ ID: 7 }]);
+      }
+    },
+  );
+  if (publishes)
+    test.fails.each([false, true])(
+      `O09-1113B-57 original CHECK AS commits pending and audit ${item.case} imported=%s`,
+      async (imported) => {
+        const { beforeCleanup } = await checked(imported, item);
+        expect(beforeCleanup).toEqual(item.durable);
+      },
+    );
+  if (item.action === 'script-error')
+    test.fails.each([false, true])(
+      `O09-1113B-51 original CHECK AS exception returns99 to caller ${item.case} imported=%s`,
+      async (imported) => {
+        const { state } = await checked(imported, item);
+        expect(state.status).toBe('completed');
+        expect(state.result).toEqual(item.callerReturn);
+      },
+    );
+}
+test('W03 XF310 removal BD AS qualifies in both originals', () => {
+  expect(provenanceErrors('.', removal)).toEqual([]);
+  expect(removal.originalFilesUnchanged).toBe(true);
+  const expected = ['normal', 'script-error', 'cancel', 'return99'].flatMap((action) =>
+    ['pending', 'prefix'].map((p) => `${action}-${p}`),
+  );
+  const semantic = (items: typeof removal.binary.removalEndings) =>
+    items.map(({ exceptionTrace, choiceStack, ...item }) => {
+      expect(choiceStack).toContain('XF310.removeRow');
+      expect(item.stages[1]!.rows).toBe(1);
+      expect(item.durable.rows).toEqual(item.before.rows);
+      expect(item.callerReturn.CALLER_AFTER).toBe('yes');
+      expect(item.callerReturn.REMOVAL_BEFORE).toBe('yes');
+      if (item.action === 'script-error') expect(exceptionTrace).toContain('removal BD AS failure');
+      else expect(exceptionTrace).toBe('');
+      return {
+        ...item,
+        stages: item.stages.map((s) => ({
+          ...s,
+          state: { ...s.state, scriptedChoice: { ...s.state.scriptedChoice, stack: null } },
+        })),
+      };
+    });
+  expect(removal.binary.removalEndings.map((item) => item.case)).toEqual(expected);
+  expect(semantic(removal.binary.removalEndings)).toEqual(semantic(removal.pinned.removalEndings));
+});
+const removals = new Map<string, ReturnType<typeof observe>>();
+function removed(imported: boolean, item: Removal) {
+  const key = item.case + imported;
+  if (!removals.has(key)) removals.set(key, observe(imported, item, true));
+  return removals.get(key)!;
+}
+for (const item of removal.binary.removalEndings) {
+  const publishes = ['normal', 'return99'].includes(item.action);
+  const fatal = item.action === 'script-error';
+  test.each([false, true])(
+    `W03 removal BD AS common controls ${item.case} imported=%s`,
+    async (imported) => {
+      const r = await removed(imported, item);
+      const expected = item.callerReturn;
+      const [before, tail] = expected.TRACE.split('D/BD/BR()|');
+      expect(tail).toBeDefined();
+      const removalTrace = 'D/BD/BR()|D/BD/BR(DR)|D/BD/AR(DR)|D/BD/AR()|H/BD/AS()|';
+      const readAfter = 'H/BU/BR()|H/BU/BR(HR)|H/BU/AR(HR)|H/BU/AR()|';
+      const checkedDetail = 'D/BU/BR()|D/BU/BR(DR)|D/BU/AR(DR)|D/BU/AR()|H/BU/AS()|D/BU/AS()|';
+      expect(expected.TRACE).toBe(before + removalTrace + readAfter + checkedDetail);
+      const webTrace = before + readAfter + removalTrace + (fatal ? '' : checkedDetail);
+      expect(r.state.status).toBe(item.action === 'cancel' ? 'completed' : 'waiting');
+      if (r.state.status === 'waiting') {
+        expect(r.state.pending!.dialog.kind).toBe('aggregate');
+        const d = r.state.pending!.dialog as AggregateDialog;
+        expect(d.snapshot.header.values['RE_HEAD.TRACE']).toBe(webTrace);
+        expect(d.message).toContain(
+          fatal ? '[BD/AS()]: removal BD AS failure' : 'まだ保存していません',
+        );
+      }
+      expect(r.final.status).toBe('completed');
+      expect(r.final.result).toEqual({
+        ...expected,
+        TRACE: webTrace,
+        AUDIT_COUNT: 0,
+        RETURN_CODE: fatal ? '21' : expected.RETURN_CODE,
+      });
+      const durable = { ...item.before, pending: item.checkpoint ? [{ ID: 7 }] : [], audit: [] };
+      expect(r.beforeCleanup).toEqual(durable);
+      expect(r.after).toEqual(durable);
+      expect(item.durable).toEqual(
+        publishes ? { ...durable, pending: [{ ID: 7 }], audit: [{ ID: 2 }] } : durable,
+      );
+    },
+  );
+  test.fails.each([false, true])(
+    `O09-1113B-35 original removal BD AS precedes follow-up CHECK ${item.case} imported=%s`,
+    async (imported) => {
+      expect((await removed(imported, item)).final.result!.TRACE).toBe(item.callerReturn.TRACE);
+    },
+  );
+  if (publishes)
+    test.fails.each([false, true])(
+      `O09-1113B-57 original removal follow-up CHECK publishes audit ${item.case} imported=%s`,
+      async (imported) => {
+        const r = await removed(imported, item);
+        expect({ data: r.beforeCleanup, count: r.final.result!.AUDIT_COUNT }).toEqual({
+          data: item.durable,
+          count: item.callerReturn.AUDIT_COUNT,
+        });
+      },
+    );
+  if (fatal)
+    test.fails.each([false, true])(
+      `O09-1113B-51 original removal BD AS error returns to caller ${item.case} imported=%s`,
+      async (imported) => {
+        const r = await removed(imported, item);
+        expect(r.state.status).toBe('completed');
+        expect(r.state.result!.RETURN_CODE).toBe(item.callerReturn.RETURN_CODE);
+      },
+    );
 }
 function cancelCode(item: Case) {
   return item.action === 'cancel' && item.phase !== 'detail-BC';
@@ -261,7 +599,7 @@ for (const item of reference.binary.mixedWriteEndings) {
   test.each([false, true])(
     `W03 generated mixed write common controls ${item.case} imported=%s`,
     async (imported) => {
-      await observed(imported, item);
+      olderControls(item, await observed(imported, item));
     },
   );
   if (item.action === 'script-error')

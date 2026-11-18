@@ -47,6 +47,10 @@ public final class ReferencePhaseEndingsProbe {
   }
 
   static void run(Session original,Connection manual,Connection auto,Unsafe unsafe,Map<String,Object> output) throws Exception {
+    run(original,manual,auto,unsafe,output,false);
+  }
+
+  static void run(Session original,Connection manual,Connection auto,Unsafe unsafe,Map<String,Object> output,boolean detail) throws Exception {
     try (Statement s=auto.createStatement()) {
       s.execute("CREATE TABLE AE_ROWS(ID INTEGER PRIMARY KEY,LABEL VARCHAR(40),UPDCOUNTER INTEGER,LOOK_ID CHAR(8))");
       s.execute("CREATE TABLE AE_PENDING(ID INTEGER PRIMARY KEY)");
@@ -55,12 +59,14 @@ public final class ReferencePhaseEndingsProbe {
       s.execute("INSERT INTO RE_LOOK VALUES('known','reference')");
       s.execute("CREATE TABLE RE_HEAD(ID CHAR(8) PRIMARY KEY,LOOK_ID CHAR(8),LABEL VARCHAR(40))");
       for (String id:Arrays.asList("RE_ROWS","RE_NOTES")) s.execute("CREATE TABLE "+id+"(OWNER CHAR(8),SEQ CHAR(8),LOOK_ID CHAR(8),LABEL VARCHAR(40),PRIMARY KEY(OWNER,SEQ))");
-      s.execute("INSERT INTO RE_ROWS VALUES('head','1','known','detail one')");
+      if (!detail) s.execute("INSERT INTO RE_ROWS VALUES('head','1','known','detail one')");
     }
     List<Object> results=new ArrayList<Object>();
-    for (String type:Arrays.asList("XF100","XF110","XF200","XF300","XF310")) {
-      List<String> phases=new ArrayList<String>(Arrays.asList("BR(HR)","AR(HR)","AR()"));
-      if (header(type)) phases.add("AS()");
+    for (String type:detail?Arrays.asList("XF300","XF310"):Arrays.asList("XF100","XF110","XF200","XF300","XF310")) {
+      String alias=detail?"DR":"HR";
+      List<String> phases=new ArrayList<String>(Arrays.asList("BR("+alias+")","AR("+alias+")","AR()"));
+      if (detail) phases.add(0,"BR()");
+      else if (header(type)) phases.add("AS()");
       for (String phase:phases) for (String action:Arrays.asList("normal","script-error","cancel","return99","miss")) for (boolean checkpoint:new boolean[]{false,true}) {
         if (action.equals("miss") && phase.equals("AS()")) continue;
         manual.rollback();
@@ -68,12 +74,16 @@ public final class ReferencePhaseEndingsProbe {
           for (String name:Arrays.asList("AE_PENDING","AE_AUDIT","AE_ROWS","RE_HEAD")) s.execute("DELETE FROM "+name);
           String key=action.equals("miss")?"missing":"known";
           s.execute("INSERT INTO AE_ROWS VALUES(1,'before',0,'"+key+"')");
-          s.execute("INSERT INTO RE_HEAD VALUES('head','"+key+"','before')");
+          s.execute("INSERT INTO RE_HEAD VALUES('head','"+(detail?"known":key)+"','before')");
+          if (detail) {
+            s.execute("DELETE FROM RE_ROWS");
+            s.execute("INSERT INTO RE_ROWS VALUES('head','1','"+key+"','detail one')");
+          }
         }
         Document source=definition(type);
-        Element primary=table(source,header(type)?"RE_HEAD":"AE_ROWS");
+        Element primary=table(source,detail?"RE_ROWS":header(type)?"RE_HEAD":"AE_ROWS");
         String body="instance.createTableOperator(\"INSERT INTO AE_AUDIT (ID) VALUES(2)\").execute();instance.getReturnMap().put('BODY_BEFORE','yes');"+
-          (phase.equals("BR(HR)")?"":"instance.getReturnMap().put('REF_VALUE',String(HR_LABEL.getValue()));")+
+          (phase.startsWith("BR(")?"":"instance.getReturnMap().put('REF_VALUE',String("+alias+"_LABEL.getValue()));")+
           (action.equals("script-error")?"throw Error('reference phase read failure');":action.equals("cancel")?"instance.cancelWithMessage('');":action.equals("return99")?"instance.getReturnMap().put('RETURN_CODE','99');":"")+
           "instance.getReturnMap().put('BODY_AFTER','yes');";
         batchScript(source,primary,"reference-phase-ending","AR",phase,body);
@@ -97,13 +107,13 @@ public final class ReferencePhaseEndingsProbe {
         OwnerOutcomesProbe.Function root=OwnerOutcomesProbe.function(session,unsafe,OwnerOutcomesProbe.definition("AE_ROOT",script));
         HashMap<String,Object> returned=root.execute(params);
         if (session.calls.size()!=1 || session.lastChildReturn==null || returned.get("CALLER_AFTER")==null) throw new IllegalStateException("Actual caller did not resume: "+type+" "+phase+" "+action+" "+get(root,"exceptionLog"));
-        boolean reached=!(action.equals("miss")&&phase.equals("AR(HR)"));
+        boolean reached=!(action.equals("miss")&&phase.equals("AR("+alias+")"));
         if (reached!=returned.containsKey("BODY_BEFORE")) throw new IllegalStateException("Unexpected reference admission: "+type+" "+phase+" "+action+" "+get(owner,"exceptionLog")+" "+returned);
         Map<String,Object> inside=AutomaticOwnerEndingsProbe.data(manual);
         manual.rollback();
         results.add(map("case",type+"-"+phase.replace("(","-").replace(")","").replaceAll("-$","")+"-"+action+"-"+(checkpoint?"prefix":"pending"),"owner",type,"phase",phase,"action",action,"checkpoint",checkpoint,"definitionXml",xmlOf(source),"rootScript",script,"parameters",params,"before",before,"inside",inside,"durable",AutomaticOwnerEndingsProbe.data(auto),"childReturn",session.lastChildReturn,"callerReturn",returned,"closed",session.closed,"notifications",OwnerOutcomesProbe.notifications()-notices,"notificationStacks",OwnerOutcomesProbe.notificationStacks(notices),"exceptionTrace",get(owner,"exceptionLog").toString(),"rootException",get(root,"exceptionLog").toString()));
       }
     }
-    output.put("referencePhaseEndings",results);
+    output.put(detail?"detailReferenceEndings":"referencePhaseEndings",results);
   }
 }
