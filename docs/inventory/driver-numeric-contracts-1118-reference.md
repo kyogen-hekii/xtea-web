@@ -1,0 +1,22 @@
+# W12 grouped numeric full contracts: typed values / Map / actual call / rollback
+
+Capture `driver-numeric-contracts-1118-reference.json`; qualified producer **`56f0628a`** (capture envelope revision14aea83a adds only RV08). Approved **Temurin8u512-b09**, actual distribution Driver1.3.36/source1.3.34. Exact command/runtime/JAR/source/input hashes and15 immutable compiler/input aliases; no original files changed. Earlier run was interrupted by coordinator priority change; published capture freshly executes the committed producer after RV08.
+
+## Complete finite cohort, not one pointer per capture
+
+All **thirteen db-host inputs** corresponding to historical `number-provenance-reference.json:/native/cases/0–12` execute one shared lifecycle, pending-only and committed-prefix scenarios on both versions. This finishes the twelve formerly boundary-only inputs and adds the precise DECIMAL(31,1) case. Twelve JDBC/column source boundary identities are unchanged; the five formerly restated columns now come from real full XF100 listing/column constructors/getters, not a copied native-column conversion.
+
+Actual typed JDBC zero/exact Long/SQLNULL and original column Long/Double/string-null-default values enter **actual original XF000.execute**. Identical captured scripts observe complete public typeof/String/Number/strict-zero/sign/arithmetic/JSON/self identity, original parameter Map clone/remove/clear/putAll and copied-value identity, actual XF000 child execution/parameter/return, caller continuation, complete return keys/code, committed prefix versus uncommitted tail rollback, unchanged typed source row. Session replaces child construction/dispatch only; no copied Map/coercion/effect/return reducer. The real NC_INPUT table retains integer/BIGINT/DOUBLE/DECIMAL31,1/NULL data, not corrupted text DDL.
+
+Both real saved/applied authored/native-export-import Web definitions execute identical scripts. Host inputs use the existing **general documented Long wire**, including safe0; this tests the same public object input after transport and does **not** pretend production physical safe BIGINT/column output already preserves Long (finding37 remains). SQLNULL host input is actual null, not silently equated to the original TableOperator empty-string convention. Exact Long numeric coercion is intentionally Double-rounded while String and the public return wire retain exact9007199254740993.
+
+**DECIMAL N is stronger than a wire approximation:** the identical root script actually SELECTs NC_INPUT through the public TableOperator and reads N before every observation; its placeholder parameter is overwritten. It is therefore a real original/public Web adapter contrast, not an invented Web BigDecimal shim or unrelated string fixture.
+
+## Results / differences
+
+The finite `o09-numeric-full-contracts-1118.json` preserves every197 file/pointer/payload hash and all protected dimensions. Thirteen full ordinary lifecycle contracts are now measured: **nine match, four differ**;184 still lack a fresh trace. Historical argv/runtime is not retroactively repaired. This is component-contract evidence, not a capability/M1/full numeric-platform promotion.
+
+- Existing **O09-1113B-38** expands through before/clone/child/return of safe/exact Long: native JSON is a numeric lexeme; Web LongBox JSON is a text-bearing object. Twelve desired-native statuses (three inputs ×two prefix states ×two routes), all other public type/arithmetic/text/identity/data controls ordinary. Earlier37/38 alarms untouched.
+- **New O09-1113B-42:** actual public DECIMAL31,1 operator returns native BigDecimal0.0 object: `+1` is1, JSON numeric0.0. Web returns text0.0: `+1` becomes0.01, JSON quoted0.0, typeofstring instead ofobject. Four desired-native statuses; exact text, numeric coercions, minus/multiply/divide, identity, call/return, prefix/rollback/source-row controls independently pass. Not ADR0007 boxing or ADR0009 native value loss/resource-limit policy; coordinator disposition pending.
+
+No original GUI/window/menu/full screen admission, key-dialog finalization, process crash, timer transport, browser or stronger Web RPC equality is inferred. Final complete-suite counts/type/check evidence in `docs/tasks/O09.md`; exact remaining184 and other slices in `o09-open-slices-1118.md`. No product change, recapture of old artifacts, independent review, gate/build/Playwright, promotion, main merge or push.

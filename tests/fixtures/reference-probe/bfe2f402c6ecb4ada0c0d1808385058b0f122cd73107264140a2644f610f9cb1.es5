@@ -1,0 +1,41 @@
+var whole = 12;
+var fraction = 2.5;
+capture('variant-whole', whole);
+capture('variant-fraction', fraction);
+capture('variant-negative', -7);
+capture('variant-different', whole !== fraction);
+capture('variant-null', null);
+capture('variant-plus-double', whole + fraction);
+function chooseDifferent(flag) {
+  if (flag) return 3;
+  return 5.5;
+}
+function localDifferent(flag) {
+  var inner;
+  if (flag) {
+    inner = 13;
+  } else {
+    inner = 1.25;
+  }
+  return inner;
+}
+function minusDifferent(left, right) {
+  return left - right;
+}
+function passthroughDifferent(value) {
+  return value;
+}
+capture('variant-return-true', chooseDifferent(true));
+capture('variant-return-false', chooseDifferent(false));
+capture('variant-local-true', localDifferent(true));
+capture('variant-local-false', localDifferent(false));
+capture('variant-subtract', minusDifferent(17, 4));
+capture('variant-identity-int', passthroughDifferent(23));
+capture('variant-identity-double', passthroughDifferent(3.5));
+var alternateArray = [3, 2.5];
+capture('variant-array-integer', alternateArray[0]);
+capture('variant-array-fraction', alternateArray[1]);
+var alternateObject = { alpha: 4, beta: 6.5 };
+capture('variant-object-integer', alternateObject.alpha);
+capture('variant-object-double', alternateObject.beta);
+capture('variant-subtract-literals', 9 - 2);

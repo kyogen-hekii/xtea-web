@@ -59,7 +59,7 @@ test.each(['normal', 'failure', 'cancel', 'conflict'] as const)(
 test('O09 denominator, original cases, versions, reader selectors, M1 definitions and gaps remain explicit', () => {
   expect(inspect(matrix)).toEqual([]);
   expect(matrix.rows.map((row) => row.id)).toEqual(ledger.items.map((item) => item.id));
-  expect(matrix.captures).toHaveLength(45);
+  expect(matrix.captures).toHaveLength(53);
   expect(
     matrix.rows
       .filter((row) => !row.captures.length)
@@ -461,6 +461,14 @@ test('O09 unavailable historical objects and legacy unknown commands remain expl
         'docs/inventory/driver-header-owner-events-1118-reference.json',
         'docs/inventory/driver-physical-columns-1118-reference.json',
         'docs/inventory/driver-selection-null-1118-reference.json',
+        'docs/inventory/driver-numeric-contracts-1118-reference.json',
+        'docs/inventory/driver-numeric-programs-1118-reference.json',
+        'docs/inventory/driver-header-key-endings-1118-reference.json',
+        'docs/inventory/driver-automatic-owner-endings-1118-reference.json',
+        'docs/inventory/driver-multi-selection-1118-reference.json',
+        'docs/inventory/driver-mixed-write-endings-1118-reference.json',
+        'docs/inventory/driver-record-insert-lifecycle-1118-reference.json',
+        'docs/inventory/driver-later-owner-endings-1118-reference.json',
         'docs/inventory/report-boundary-1111a-reference.json',
       ].includes(capture.file)
     )

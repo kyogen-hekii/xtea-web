@@ -1,0 +1,215 @@
+import { expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { newDocument, newFunction, type ModelDocument } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  importLegacyFiles,
+  exportRuntimeFunctionsXml,
+} from '@xtea/legacy-import';
+import reference from '../../../docs/inventory/driver-header-key-endings-1118-reference.json';
+import { provenanceErrors } from '../../../tools/o09-comparison';
+import { ProjectStore } from './index';
+import { physicalTable, quoteIdentifier as q } from './application-store';
+type Case = (typeof reference.binary.headerKeyEndings)[number];
+const clean = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(clean)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.entries(v)
+            .filter(
+              ([k]) => !['sourceTree', 'sourceId', 'sourceFileId', 'sourceNodeId'].includes(k),
+            )
+            .map(([k, x]) => [k, clean(x)]),
+        )
+      : v;
+function parse(xml: string) {
+  const { bundle, sources } = importLegacyFiles({
+    name: 'Header keys',
+    files: [{ name: 'keys.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  });
+  return applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+  ).documents[0]!;
+}
+function model(imported: boolean, item: Case) {
+  let document = Object.assign(
+    newDocument('runtime', 'HeaderKeys', 'Header keys'),
+    clean(parse(item.definitionXml)),
+  ) as ModelDocument;
+  const root = newFunction('KH_ROOT', document.tables[0]!, 'XF000');
+  root.table = '';
+  root.fields = [];
+  root.columns = [];
+  root.filters = [];
+  root.scripts = [
+    {
+      id: 'execute',
+      name: 'execute',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: item.rootScript,
+    },
+  ];
+  document.functions.push(root);
+  document.menus = [{ id: 'MAIN', name: 'Main', functions: document.functions.map((f) => f.id) }];
+  if (imported) document = parse(exportRuntimeFunctionsXml(document));
+  return {
+    document,
+    definition: { formatVersion: 2 as const, documents: [document], mappings: [] },
+  };
+}
+test('W12 actual header key dialog and automatic ending captures qualify including NULL catch', () => {
+  expect(provenanceErrors('.', reference)).toEqual([]);
+  expect(reference.originalFilesUnchanged).toBe(true);
+  // Source line numbers in retained error detail differ; maps/events/data must not.
+  const withoutErrorText = (cases: Case[]) =>
+    cases.map(({ exceptionTrace, ...value }) => {
+      expect(typeof exceptionTrace).toBe('string');
+      return value;
+    });
+  expect(withoutErrorText(reference.binary.headerKeyEndings)).toEqual(
+    withoutErrorText(reference.pinned.headerKeyEndings),
+  );
+  expect(reference.binary.headerKeyEndings).toHaveLength(12);
+  for (const c of reference.binary.headerKeyEndings) {
+    expect(c.callerReturn.CALLER_AFTER).toBe('yes');
+    expect(c.durablePending).toEqual(
+      c.kind === 'explicit-null' && !c.checkpoint ? [] : [{ ID: 7 }],
+    );
+    expect(c.offers).toHaveLength(c.kind.startsWith('integer-zero') ? 1 : 0);
+    if (c.kind === 'explicit-null') {
+      expect(c.exceptionTrace).toContain('NullPointerException');
+      expect(c.childReturn.RETURN_CODE).toBe('99');
+    }
+  }
+});
+async function observe(imported: boolean, item: Case) {
+  const f = model(imported, item),
+    path = mkdtempSync(join(tmpdir(), 'o09-header-key-')),
+    store = new ProjectStore(path),
+    id = store.create({ name: 'Header key endings' }).id;
+  try {
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const db = new DatabaseSync(join(path, id, 'data.sqlite3'));
+    try {
+      const row = item.headerRows[0]!,
+        fields = Object.keys(row);
+      db.prepare(
+        `INSERT INTO ${q(physicalTable(db, f.document.id, 'KH_HEAD'))}(${fields.map(q).join(',')}) VALUES(${fields.map(() => '?').join(',')})`,
+      ).run(...Object.values(row));
+    } finally {
+      db.close();
+    }
+    const snapshot = () => {
+      const db = new DatabaseSync(join(path, id, 'data.sqlite3'));
+      try {
+        return {
+          header: db
+            .prepare(
+              `SELECT * FROM ${q(physicalTable(db, f.document.id, 'KH_HEAD'))} ORDER BY TENANT,CODE`,
+            )
+            .all(),
+          pending: db
+            .prepare(
+              `SELECT * FROM ${q(physicalTable(db, f.document.id, 'KH_PENDING'))} ORDER BY ID`,
+            )
+            .all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    const before = snapshot();
+    let state = await store.startExecution(
+      id,
+      'KH_ROOT',
+      { requestId: randomUUID(), definitionRevision: 1, parameters: item.parameters },
+      'owner',
+    );
+    const offers = [];
+    if (state.status === 'waiting' && state.pending!.dialog.kind === 'input') {
+      offers.push(structuredClone(state.pending!.dialog));
+      state = await store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: item.kind.endsWith('cancel'),
+          values: { TENANT: '2026', CODE: 'A' },
+        },
+        'owner',
+      );
+    }
+    if (state.status === 'waiting')
+      state = await store.replyExecution(
+        id,
+        state.id,
+        { stepId: state.pending!.stepId, cancel: true, values: {} },
+        'owner',
+      );
+    const after = snapshot();
+    expect(after.header).toEqual(before.header);
+    expect(after.pending).toEqual(item.durablePending);
+    if (item.kind === 'explicit-null') {
+      expect(state.status).toBe('failed');
+      expect(state.error).toContain('見出しキーにNULL');
+      expect(offers).toHaveLength(0);
+    } else {
+      expect(state.status, JSON.stringify(state)).toBe('completed');
+      const expected =
+        item.kind === 'double-zero'
+          ? reference.binary.headerKeyEndings.find(
+              (c) => c.kind === 'integer-zero' && c.checkpoint === item.checkpoint,
+            )!.callerReturn
+          : item.callerReturn;
+      expect(state.result).toEqual(expected);
+      expect(offers).toHaveLength(
+        item.kind.startsWith('integer-zero') || item.kind === 'double-zero' ? 1 : 0,
+      );
+    }
+    return { state, offers, after };
+  } finally {
+    await store.closeExecutions();
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+const observations = new Map<string, ReturnType<typeof observe>>();
+function observed(imported: boolean, item: Case) {
+  const key = imported + item.case;
+  if (!observations.has(key)) observations.set(key, observe(imported, item));
+  return observations.get(key)!;
+}
+for (const item of reference.binary.headerKeyEndings) {
+  test.each([false, true])(
+    `W12 complete header key ending controls ${item.case} imported=%s`,
+    async (imported) => {
+      await observed(imported, item);
+    },
+  );
+  if (item.kind === 'double-zero')
+    test.fails.each([false, true])(
+      `O09-1113B-47 original Double zero key takes no prompt ${item.case} imported=%s`,
+      async (imported) => {
+        const result = await observed(imported, item);
+        expect(result.state.result).toEqual(item.callerReturn);
+        expect(result.offers).toHaveLength(item.offers.length);
+      },
+    );
+  if (item.kind === 'explicit-null')
+    test.fails.each([false, true])(
+      `O09-1113B-27 actual header NULL catch returns99 to continuing caller ${item.case} imported=%s`,
+      async (imported) => {
+        const result = await observed(imported, item);
+        expect(result.state.status).toBe('completed');
+        expect(result.state.result).toEqual(item.callerReturn);
+      },
+    );
+}

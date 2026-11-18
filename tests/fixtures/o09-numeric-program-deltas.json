@@ -1,0 +1,637 @@
+{
+  "provenance/ordinary": {},
+  "provenance/negative-zero": {
+    "map-call/negative-zero": [
+      {
+        "path": "before/copied/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      },
+      {
+        "path": "before/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      },
+      {
+        "path": "child/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      },
+      {
+        "path": "after/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      }
+    ],
+    "literal/negative-zero": [
+      {
+        "path": "child/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      },
+      {
+        "path": "after/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      }
+    ],
+    "operator/unary-minus-zero": [
+      {
+        "path": "child/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      },
+      {
+        "path": "after/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      }
+    ]
+  },
+  "provenance/long": {
+    "map-call/exact-host-Long": [
+      {
+        "path": "before/copied/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      }
+    ],
+    "map-call/exact-db-Long": [
+      {
+        "path": "before/copied/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      }
+    ],
+    "host/Long-identity": [
+      {
+        "path": "before/copied/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      }
+    ],
+    "host/Long-exact-identity": [
+      {
+        "path": "before/copied/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      }
+    ],
+    "host-map/Long-exact-map-get": [
+      {
+        "path": "before/copied/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      }
+    ],
+    "db-script/BIGINT-zero-identity": [
+      {
+        "path": "before/copied/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "0",
+        "web": "{\"text\":\"0\"}"
+      }
+    ],
+    "db-script/BIGINT-exact-identity": [
+      {
+        "path": "before/copied/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      }
+    ]
+  },
+  "provenance/decimal": {
+    "db-script/DECIMAL-zero-identity": [
+      {
+        "path": "before/copied/json",
+        "native": "0.0",
+        "web": "\"0.0\""
+      },
+      {
+        "path": "before/copied/plus",
+        "native": "1",
+        "web": "0.01"
+      },
+      {
+        "path": "before/copied/type",
+        "native": "object",
+        "web": "string"
+      },
+      {
+        "path": "before/value/json",
+        "native": "0.0",
+        "web": "\"0.0\""
+      },
+      {
+        "path": "before/value/plus",
+        "native": "1",
+        "web": "0.01"
+      },
+      {
+        "path": "before/value/type",
+        "native": "object",
+        "web": "string"
+      },
+      {
+        "path": "child/value/json",
+        "native": "0.0",
+        "web": "\"0.0\""
+      },
+      {
+        "path": "child/value/plus",
+        "native": "1",
+        "web": "0.01"
+      },
+      {
+        "path": "child/value/type",
+        "native": "object",
+        "web": "string"
+      },
+      {
+        "path": "after/value/json",
+        "native": "0.0",
+        "web": "\"0.0\""
+      },
+      {
+        "path": "after/value/plus",
+        "native": "1",
+        "web": "0.01"
+      },
+      {
+        "path": "after/value/type",
+        "native": "object",
+        "web": "string"
+      }
+    ]
+  },
+  "shadow/ordinary": {
+    "shadow/array-signed-zero": [
+      {
+        "path": "before/copied/zero",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/value/zero",
+        "native": "Infinity",
+        "web": "-Infinity"
+      }
+    ]
+  },
+  "shadow/negative-zero": {
+    "shadow/negative-zero": [
+      {
+        "path": "child/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      },
+      {
+        "path": "after/value/zero",
+        "native": "-Infinity",
+        "web": "Infinity"
+      }
+    ]
+  },
+  "shadow/nonfinite": {
+    "shadow/array-signed-reciprocal": [
+      {
+        "path": "before/copied/divide",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/copied/minus",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/copied/number",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/copied/plus",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/copied/text",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/copied/times",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/value/divide",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/value/minus",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/value/number",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/value/plus",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/value/text",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "before/value/times",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "child",
+        "native": "observed",
+        "web": "not-reached"
+      },
+      {
+        "path": "after",
+        "native": "observed",
+        "web": "not-reached"
+      }
+    ],
+    "shadow/scalar-signed-reciprocal": [
+      {
+        "path": "child",
+        "native": "observed",
+        "web": "not-reached"
+      },
+      {
+        "path": "after",
+        "native": "observed",
+        "web": "not-reached"
+      }
+    ]
+  },
+  "shadow/numeric-key-identity": {
+    "shadow/java-numeric-keys-size": [
+      {
+        "path": "before/copied/divide",
+        "native": "1",
+        "web": "0.5"
+      },
+      {
+        "path": "before/copied/json",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "before/copied/minus",
+        "native": "1",
+        "web": "0"
+      },
+      {
+        "path": "before/copied/number",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "before/copied/plus",
+        "native": "3",
+        "web": "2"
+      },
+      {
+        "path": "before/copied/text",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "before/copied/times",
+        "native": "4",
+        "web": "2"
+      },
+      {
+        "path": "before/value/divide",
+        "native": "1",
+        "web": "0.5"
+      },
+      {
+        "path": "before/value/json",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "before/value/minus",
+        "native": "1",
+        "web": "0"
+      },
+      {
+        "path": "before/value/number",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "before/value/plus",
+        "native": "3",
+        "web": "2"
+      },
+      {
+        "path": "before/value/text",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "before/value/times",
+        "native": "4",
+        "web": "2"
+      },
+      {
+        "path": "child/value/divide",
+        "native": "1",
+        "web": "0.5"
+      },
+      {
+        "path": "child/value/json",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "child/value/minus",
+        "native": "1",
+        "web": "0"
+      },
+      {
+        "path": "child/value/number",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "child/value/plus",
+        "native": "3",
+        "web": "2"
+      },
+      {
+        "path": "child/value/text",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "child/value/times",
+        "native": "4",
+        "web": "2"
+      },
+      {
+        "path": "after/value/divide",
+        "native": "1",
+        "web": "0.5"
+      },
+      {
+        "path": "after/value/json",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "after/value/minus",
+        "native": "1",
+        "web": "0"
+      },
+      {
+        "path": "after/value/number",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "after/value/plus",
+        "native": "3",
+        "web": "2"
+      },
+      {
+        "path": "after/value/text",
+        "native": "2",
+        "web": "1"
+      },
+      {
+        "path": "after/value/times",
+        "native": "4",
+        "web": "2"
+      }
+    ],
+    "shadow/java-numeric-keys-integer": [
+      {
+        "path": "before/copied/json",
+        "native": "\"integer\"",
+        "web": "\"double\""
+      },
+      {
+        "path": "before/copied/plus",
+        "native": "integer1",
+        "web": "double1"
+      },
+      {
+        "path": "before/copied/text",
+        "native": "integer",
+        "web": "double"
+      },
+      {
+        "path": "before/value/json",
+        "native": "\"integer\"",
+        "web": "\"double\""
+      },
+      {
+        "path": "before/value/plus",
+        "native": "integer1",
+        "web": "double1"
+      },
+      {
+        "path": "before/value/text",
+        "native": "integer",
+        "web": "double"
+      },
+      {
+        "path": "child/value/json",
+        "native": "\"integer\"",
+        "web": "\"double\""
+      },
+      {
+        "path": "child/value/plus",
+        "native": "integer1",
+        "web": "double1"
+      },
+      {
+        "path": "child/value/text",
+        "native": "integer",
+        "web": "double"
+      },
+      {
+        "path": "after/value/json",
+        "native": "\"integer\"",
+        "web": "\"double\""
+      },
+      {
+        "path": "after/value/plus",
+        "native": "integer1",
+        "web": "double1"
+      },
+      {
+        "path": "after/value/text",
+        "native": "integer",
+        "web": "double"
+      }
+    ]
+  },
+  "shadow/long": {
+    "shadow/map-copy-long": [
+      {
+        "path": "before/copied/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      }
+    ],
+    "shadow/later-script-map-long": [
+      {
+        "path": "before/copied/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "before/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "child/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      },
+      {
+        "path": "after/value/json",
+        "native": "9007199254740993",
+        "web": "{\"text\":\"9007199254740993\"}"
+      }
+    ]
+  }
+}

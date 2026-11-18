@@ -34,6 +34,14 @@ export function referenceProbeOptions(options: string[], lab: string) {
     | '--physical-columns'
     | '--selection-null'
     | '--numeric-contracts'
+    | '--numeric-programs'
+    | '--header-key-endings'
+    | '--automatic-owner-endings'
+    | '--multi-selection'
+    | '--mixed-write-endings'
+    | '--record-insert-lifecycle'
+    | '--later-owner-endings'
+    | '--reference-phase-endings'
     | undefined;
   let explicitJava = false;
   for (const option of options) {
@@ -67,7 +75,15 @@ export function referenceProbeOptions(options: string[], lab: string) {
       option === '--header-owner-events' ||
       option === '--physical-columns' ||
       option === '--selection-null' ||
-      option === '--numeric-contracts'
+      option === '--numeric-contracts' ||
+      option === '--numeric-programs' ||
+      option === '--header-key-endings' ||
+      option === '--automatic-owner-endings' ||
+      option === '--multi-selection' ||
+      option === '--mixed-write-endings' ||
+      option === '--record-insert-lifecycle' ||
+      option === '--later-owner-endings' ||
+      option === '--reference-phase-endings'
     ) {
       if (profile) throw new Error('Specify exactly one reference profile.');
       profile = option;

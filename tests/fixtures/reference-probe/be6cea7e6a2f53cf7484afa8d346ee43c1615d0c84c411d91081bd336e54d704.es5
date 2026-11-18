@@ -1,0 +1,52 @@
+var sharedValue = 0.0;
+function sharedNumber() {
+  return 0.0;
+}
+capture('shared-initial', sharedValue);
+capture('direct-eval-integer', eval('0'));
+capture('direct-eval-double', eval('0.0'));
+capture('indirect-eval-integer', (0, eval)('0'));
+capture('indirect-eval-double', (0, eval)('0.0'));
+probe.executeScript(
+  "capture('host-eval-double',sharedValue); capture('host-eval-function',sharedNumber()); var nestedGlobal=0.0;"
+);
+capture('host-eval-retained', nestedGlobal);
+var evolving = [0];
+var alias = evolving;
+capture('array-before-widen', evolving[0]);
+evolving[1] = 0.0;
+capture('array-after-widen', alias[0]);
+capture('array-new-double', alias[1]);
+evolving[2] = 0.5;
+capture('array-after-fraction', alias[0]);
+capture('array-fraction', alias[2]);
+capture('scalar-signed-reciprocal', 1 / -0);
+var signed = [1];
+signed[1] = -0;
+capture('array-signed-zero', signed[1]);
+capture('array-signed-reciprocal', 1 / signed[1]);
+hostMap.put('integer', 0);
+hostMap.put('double', 0.0);
+hostMap.put('null', null);
+hostMap.put('long', hostLong);
+var copyMap = new (Java.type('java.util.HashMap'))();
+copyMap.putAll(hostMap);
+var numericKeys = new (Java.type('java.util.HashMap'))();
+numericKeys.put(0, 'integer');
+numericKeys.put(0.0, 'double');
+capture('java-numeric-keys-size', numericKeys.size());
+capture('java-numeric-keys-integer', numericKeys.get(0));
+capture('java-numeric-keys-double', numericKeys.get(0.0));
+capture('map-copy-integer', copyMap.get('integer'));
+capture('map-copy-double', copyMap.get('double'));
+capture('map-copy-null', copyMap.get('null'));
+capture('map-copy-long', copyMap.get('long'));
+capture('long-plus-zero', hostLong + 0);
+capture('host-double', hostDouble);
+capture('json-parse-integer', JSON.parse('0'));
+capture('json-parse-double', JSON.parse('0.0'));
+try {
+  throw 'expected';
+} catch (error) {
+  capture('catch-retained', sharedValue);
+}

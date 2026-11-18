@@ -1,0 +1,22 @@
+# O09 W14: actual XF200 COPY, ContinueAdd and post-insert XF000
+
+Evidence: `driver-record-insert-lifecycle-1118-reference.json`; qualified committed producer `ff843b43`; installed Driver1.3.36 and pinned1.3.34, approved Temurin8u512-b09. Both originals unchanged. Runtime/argv/JARs/compiler20/input aliases and immutable snapshots are in the envelope. Ordinary Web tests need no JDK/native installation.
+
+## Actual methods and seams
+
+Twenty-eight cases/version: ADD/COPY × single/ContinueAdd-exit/ContinueAdd-twice/FunctionAfterInsert-normal/code99/script-error/commit-then-error × pending/prefix. Real XF200 primary table/fields, original DISPLAY fetch→COPY action or original ADD initialization, declared current values, BC/generated INSERT/AC/commit/retained ContinueAdd choice/close. Actual original XF000 successor executes the shared SQL/script—not a canned return map—and actual XF000 caller observes audit rows through TableOperator before explicit rollback. Source row1, inserted2/3, reserved counter0, caller pending7 and successor audit are separately observed.
+
+Constructor/presentation/Session child-construction seams remain explicit. The JDK agent supplies ContinueAdd0 or1→0 and acknowledges successor error notifications; it transforms no Driver business method. No full native execute/menu/modal/window/focus/keyboard or attended choice evidence. No copied COPY/INSERT/check/event/transaction/continuation reducer. Full source/current native field snapshots are context; this does not close every old-value API/auto-number/OUTPUT/six-type successor input.
+
+Both routes save/apply real authored/imported definitions and use actual COPY/save/option requests with identical captured root/child/rule scripts. FunctionAfterInsert takes priority over ContinueAdd. A normally returning successor with pending work, explicit99, error and committed-error are distinct inputs. Native successor receives string key`2`; native parent returns numeric key2/3. Do not conflate those public boundaries.
+
+## Matches and alarms
+
+- Ordinary controls: full source/other/new rows/counters, first commit before choice, pending7 committed with parent, second insertion through the retained owner, BC/AC trace, copy source/current input, caller continuation/success10 and full maps **except separately alarmed** key28 and normal-successor inside-data48. Native code99 rolls back audit and is an ordinary caller-count0 control. Explicit child commit survives a later child error; committed parent/prefix always survives.
+- **Existing28 expanded:** actual ADD/COPY INSERT parent returns numeric key2/3; Web caller gets string`2`/`3`. This protected string/number difference is not Integer/Double provenance. Independent ordinary controls cannot make the inverted key assertion a match.
+- **Existing48 expanded:** a normal00 post-insert XF000 leaves audit2 pending/visible to native continuing caller(count1), whereas Web treats dirty uncommitted successor as failure and discards it before caller(count0). Same final rollback data does not prove caller-inside parity. This does **not** apply to code99, which originally rolls back too.
+- **New54:** native nonthrowing FunctionAfterInsert normal00-with-pending-writes or explicit99 returns parent10 with zero notifications; Web requires an additional post-insert failure option before caller resumes. After explicit Web acknowledgment, common completion/data still match. Pending-write loss is48, and actual throwing-child notification handling/error wording is a separate bounded projection, not this no-notification alarm. No self-waiver or automatic D16/ADR0009 application.
+
+Early attempts exposed input setup, not native findings: UI record replies require numeric **text**; the native reserved counter is a schema/default0 column rather than an extra required editable field. Native child-dispatch key is text despite numeric parent result. A tentative code99 pending-data inversion was rejected by its unexpected pass; actual Native close rolls it back and the final reader asserts it ordinarily. All final capture payloads/snapshots replace only unpublished attempts; historical evidence is unchanged.
+
+Verification and final registered counts are in the corresponding `docs/tasks/O09.md` checkpoint. This is implementation self-check evidence, not gate, independent review, whole W14/G00 acceptance or capability promotion. Other successor types/admission/auto-number/old-input exact counterparts, OUTPUT and real GUI procedures remain in `o09-open-slices-1118.md`.

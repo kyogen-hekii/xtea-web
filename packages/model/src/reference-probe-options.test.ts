@@ -37,6 +37,24 @@ test('reference default preserves the tabs caller and never resolves Java throug
   expect(referenceProbeOptions(['--physical-columns'], lab).profile).toBe('--physical-columns');
   expect(referenceProbeOptions(['--selection-null'], lab).profile).toBe('--selection-null');
   expect(referenceProbeOptions(['--numeric-contracts'], lab).profile).toBe('--numeric-contracts');
+  expect(referenceProbeOptions(['--numeric-programs'], lab).profile).toBe('--numeric-programs');
+  expect(referenceProbeOptions(['--header-key-endings'], lab).profile).toBe('--header-key-endings');
+  expect(referenceProbeOptions(['--automatic-owner-endings'], lab).profile).toBe(
+    '--automatic-owner-endings',
+  );
+  expect(referenceProbeOptions(['--multi-selection'], lab).profile).toBe('--multi-selection');
+  expect(referenceProbeOptions(['--record-insert-lifecycle'], lab).profile).toBe(
+    '--record-insert-lifecycle',
+  );
+  expect(referenceProbeOptions(['--reference-phase-endings'], lab).profile).toBe(
+    '--reference-phase-endings',
+  );
+  expect(referenceProbeOptions(['--later-owner-endings'], lab).profile).toBe(
+    '--later-owner-endings',
+  );
+  expect(referenceProbeOptions(['--mixed-write-endings'], lab).profile).toBe(
+    '--mixed-write-endings',
+  );
   expect(referenceProbeOptions(['--header-owner-events'], lab).profile).toBe(
     '--header-owner-events',
   );
@@ -106,6 +124,14 @@ test.each([
   ['--physical-columns', '--header-owner-events'],
   ['--selection-null', '--physical-columns'],
   ['--numeric-contracts', '--selection-null'],
+  ['--numeric-programs', '--numeric-contracts'],
+  ['--header-key-endings', '--numeric-programs'],
+  ['--automatic-owner-endings', '--header-key-endings'],
+  ['--multi-selection', '--automatic-owner-endings'],
+  ['--mixed-write-endings', '--multi-selection'],
+  ['--record-insert-lifecycle', '--mixed-write-endings'],
+  ['--later-owner-endings', '--record-insert-lifecycle'],
+  ['--reference-phase-endings', '--later-owner-endings'],
   ['--java-home=relative'],
   ['--java-home='],
   ['--java-home=' + resolve('jdk8'), '--java-home=' + resolve('other')],

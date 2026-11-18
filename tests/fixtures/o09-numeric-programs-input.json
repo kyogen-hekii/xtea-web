@@ -1,0 +1,1356 @@
+{
+  "format": 1,
+  "sourceAdaptation": "Research recorder hooks become shared JS observation + actual Driver child; research HashMap constructors become clone/clear of the actual parameter Map. No expression/operator/function/value reducer rewritten. Original Driver.executeScript supplies dynamic segments and nested eval, not research Probe.executeScript.",
+  "groups": [
+    {
+      "id": "provenance/ordinary",
+      "program": "provenance",
+      "family": "ordinary",
+      "keys": [
+        "literal/null",
+        "literal/integer-zero",
+        "literal/decimal-zero",
+        "literal/integer-one",
+        "literal/decimal-one",
+        "literal/negative-one",
+        "boundary/int32-max",
+        "boundary/int32-overflow",
+        "boundary/unary-int32-min",
+        "boundary/below-int32-min",
+        "boundary/unsafe-literal-9007199254740993",
+        "literal/fraction",
+        "conversion/Number-zero",
+        "conversion/Number-string-zero",
+        "conversion/parseInt-zero",
+        "conversion/parseFloat-zero",
+        "conversion/Math-floor-zero",
+        "conversion/Math-round-zero",
+        "operator/subtract-zero",
+        "operator/add-zero",
+        "operator/multiply-zero",
+        "operator/divide-one",
+        "operator/remainder-zero",
+        "operator/unary-plus-zero",
+        "operator/bitwise-zero",
+        "operator/decimal-add-zero",
+        "operator/decimal-subtract-zero",
+        "variable/global-integer",
+        "variable/global-double",
+        "branch/global-mixed-true",
+        "branch/global-mixed-false",
+        "function/return-integer",
+        "function/return-double",
+        "function/identity-integer-first",
+        "function/identity-double-second",
+        "function/identity-double-third",
+        "function/identity-integer-fourth",
+        "function/mixed-return-true",
+        "function/mixed-return-false",
+        "function/mixed-local-true",
+        "function/mixed-local-false",
+        "function/parameter-subtract-int",
+        "function/parameter-subtract-double",
+        "function/parameter-plus-int",
+        "function/parameter-plus-double",
+        "storage/object-integer",
+        "storage/object-double",
+        "storage/mixed-array-integer-slot",
+        "storage/mixed-array-double-slot",
+        "map/get-integer",
+        "map/get-double",
+        "map/putAll-integer",
+        "map/putAll-double",
+        "map/replacement-double",
+        "map/clear-missing",
+        "map-put-get/literal-integer",
+        "map-put-get/literal-double",
+        "map-put-get/variable-double",
+        "map-put-get/function-integer",
+        "map-put-get/function-mixed-return",
+        "map-put-get/subtraction",
+        "map-put-get/map-get-integer",
+        "map-put-get/map-get-double",
+        "map-call/literal-integer",
+        "map-call/literal-double",
+        "map-call/variable-double",
+        "map-call/function-integer",
+        "map-call/function-mixed-return",
+        "map-call/subtraction",
+        "map-call/putAll-double",
+        "map-call/null",
+        "map-call/string-zero",
+        "host/Integer-identity",
+        "host/Double-identity",
+        "host-operation/Long-zero-plus-zero",
+        "host-operation/Long-zero-minus-zero",
+        "host-operation/Long-exact-plus-zero",
+        "db-script/INTEGER-identity",
+        "db-script/DOUBLE-zero-identity",
+        "db-script/BIGINT-exact-plus-zero",
+        "mutation/pre-increment",
+        "mutation/post-increment-result",
+        "mutation/post-increment-value",
+        "mutation/double-pre-increment",
+        "mutation/double-post-increment-result",
+        "mutation/double-post-increment-value"
+      ],
+      "legacy": "docs/inventory/number-provenance-reference.json",
+      "links": [
+        {
+          "pointer": "/native/cases/13",
+          "key": "literal/null",
+          "javaClass": "null",
+          "javaText": "null"
+        },
+        {
+          "pointer": "/native/cases/14",
+          "key": "literal/integer-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/15",
+          "key": "literal/decimal-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/17",
+          "key": "literal/integer-one",
+          "javaClass": "java.lang.Integer",
+          "javaText": "1"
+        },
+        {
+          "pointer": "/native/cases/18",
+          "key": "literal/decimal-one",
+          "javaClass": "java.lang.Double",
+          "javaText": "1.0"
+        },
+        {
+          "pointer": "/native/cases/19",
+          "key": "literal/negative-one",
+          "javaClass": "java.lang.Integer",
+          "javaText": "-1"
+        },
+        {
+          "pointer": "/native/cases/20",
+          "key": "boundary/int32-max",
+          "javaClass": "java.lang.Integer",
+          "javaText": "2147483647"
+        },
+        {
+          "pointer": "/native/cases/21",
+          "key": "boundary/int32-overflow",
+          "javaClass": "java.lang.Double",
+          "javaText": "2.147483648E9"
+        },
+        {
+          "pointer": "/native/cases/22",
+          "key": "boundary/unary-int32-min",
+          "javaClass": "java.lang.Double",
+          "javaText": "-2.147483648E9"
+        },
+        {
+          "pointer": "/native/cases/23",
+          "key": "boundary/below-int32-min",
+          "javaClass": "java.lang.Double",
+          "javaText": "-2.147483649E9"
+        },
+        {
+          "pointer": "/native/cases/24",
+          "key": "boundary/unsafe-literal-9007199254740993",
+          "javaClass": "java.lang.Double",
+          "javaText": "9.007199254740992E15"
+        },
+        {
+          "pointer": "/native/cases/25",
+          "key": "literal/fraction",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.5"
+        },
+        {
+          "pointer": "/native/cases/26",
+          "key": "conversion/Number-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/27",
+          "key": "conversion/Number-string-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/28",
+          "key": "conversion/parseInt-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/29",
+          "key": "conversion/parseFloat-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/30",
+          "key": "conversion/Math-floor-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/31",
+          "key": "conversion/Math-round-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/32",
+          "key": "operator/subtract-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/33",
+          "key": "operator/add-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/34",
+          "key": "operator/multiply-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/35",
+          "key": "operator/divide-one",
+          "javaClass": "java.lang.Integer",
+          "javaText": "1"
+        },
+        {
+          "pointer": "/native/cases/36",
+          "key": "operator/remainder-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/37",
+          "key": "operator/unary-plus-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/39",
+          "key": "operator/bitwise-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/40",
+          "key": "operator/decimal-add-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/41",
+          "key": "operator/decimal-subtract-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/42",
+          "key": "variable/global-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/43",
+          "key": "variable/global-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/44",
+          "key": "branch/global-mixed-true",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/45",
+          "key": "branch/global-mixed-false",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/46",
+          "key": "function/return-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/47",
+          "key": "function/return-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/48",
+          "key": "function/identity-integer-first",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/49",
+          "key": "function/identity-double-second",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/50",
+          "key": "function/identity-double-third",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/51",
+          "key": "function/identity-integer-fourth",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/52",
+          "key": "function/mixed-return-true",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/53",
+          "key": "function/mixed-return-false",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/54",
+          "key": "function/mixed-local-true",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/55",
+          "key": "function/mixed-local-false",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/56",
+          "key": "function/parameter-subtract-int",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/57",
+          "key": "function/parameter-subtract-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/58",
+          "key": "function/parameter-plus-int",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/59",
+          "key": "function/parameter-plus-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/60",
+          "key": "storage/object-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/61",
+          "key": "storage/object-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/62",
+          "key": "storage/mixed-array-integer-slot",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/63",
+          "key": "storage/mixed-array-double-slot",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/64",
+          "key": "map/get-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/65",
+          "key": "map/get-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/66",
+          "key": "map/putAll-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/67",
+          "key": "map/putAll-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/68",
+          "key": "map/replacement-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/69",
+          "key": "map/clear-missing",
+          "javaClass": "null",
+          "javaText": "null"
+        },
+        {
+          "pointer": "/native/cases/70",
+          "key": "map-put-get/literal-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/71",
+          "key": "map-put-get/literal-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/72",
+          "key": "map-put-get/variable-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/73",
+          "key": "map-put-get/function-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/74",
+          "key": "map-put-get/function-mixed-return",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/75",
+          "key": "map-put-get/subtraction",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/76",
+          "key": "map-put-get/map-get-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/77",
+          "key": "map-put-get/map-get-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/78",
+          "key": "map-call/literal-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/79",
+          "key": "map-call/literal-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/81",
+          "key": "map-call/variable-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/82",
+          "key": "map-call/function-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/83",
+          "key": "map-call/function-mixed-return",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/84",
+          "key": "map-call/subtraction",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/85",
+          "key": "map-call/putAll-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/86",
+          "key": "map-call/null",
+          "javaClass": "null",
+          "javaText": "null"
+        },
+        {
+          "pointer": "/native/cases/87",
+          "key": "map-call/string-zero",
+          "javaClass": "java.lang.String",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/90",
+          "key": "host/Integer-identity",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/92",
+          "key": "host/Double-identity",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/94",
+          "key": "host-operation/Long-zero-plus-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/95",
+          "key": "host-operation/Long-zero-minus-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/96",
+          "key": "host-operation/Long-exact-plus-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "9.007199254740992E15"
+        },
+        {
+          "pointer": "/native/cases/98",
+          "key": "db-script/INTEGER-identity",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/101",
+          "key": "db-script/DOUBLE-zero-identity",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/103",
+          "key": "db-script/BIGINT-exact-plus-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "9.007199254740992E15"
+        },
+        {
+          "pointer": "/native/cases/104",
+          "key": "mutation/pre-increment",
+          "javaClass": "java.lang.Double",
+          "javaText": "1.0"
+        },
+        {
+          "pointer": "/native/cases/105",
+          "key": "mutation/post-increment-result",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/106",
+          "key": "mutation/post-increment-value",
+          "javaClass": "java.lang.Double",
+          "javaText": "1.0"
+        },
+        {
+          "pointer": "/native/cases/107",
+          "key": "mutation/double-pre-increment",
+          "javaClass": "java.lang.Double",
+          "javaText": "1.0"
+        },
+        {
+          "pointer": "/native/cases/108",
+          "key": "mutation/double-post-increment-result",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/109",
+          "key": "mutation/double-post-increment-value",
+          "javaClass": "java.lang.Double",
+          "javaText": "1.0"
+        }
+      ],
+      "segments": [
+        "function zeroSign(value){return value===0?(1/value===Infinity?'positive':(1/value===-Infinity?'negative':'other')):'';}\nfunction mapCap(id,value){var m=new HashMap();m.put('VALUE',value);cap('map-put-get',id,m.get('VALUE'));}\ncap('literal','null',null);\ncap('literal','integer-zero',0); cap('literal','decimal-zero',0.0); cap('literal','negative-zero',-0);\ncap('literal','integer-one',1); cap('literal','decimal-one',1.0); cap('literal','negative-one',-1);\ncap('boundary','int32-max',2147483647); cap('boundary','int32-overflow',2147483648);\ncap('boundary','unary-int32-min',-2147483648); cap('boundary','below-int32-min',-2147483649);\ncap('boundary','unsafe-literal-9007199254740993',9007199254740993); cap('literal','fraction',0.5);\ncap('conversion','Number-zero',Number(0)); cap('conversion','Number-string-zero',Number('0'));\ncap('conversion','parseInt-zero',parseInt('0',10)); cap('conversion','parseFloat-zero',parseFloat('0'));\ncap('conversion','Math-floor-zero',Math.floor(0)); cap('conversion','Math-round-zero',Math.round(0));\ncap('operator','subtract-zero',1-1); cap('operator','add-zero',-1+1); cap('operator','multiply-zero',1*0);\ncap('operator','divide-one',1/1); cap('operator','remainder-zero',1%1); cap('operator','unary-plus-zero',+0);\ncap('operator','unary-minus-zero',-0); cap('operator','bitwise-zero',0|0);\ncap('operator','decimal-add-zero',0.0+0); cap('operator','decimal-subtract-zero',0.0-0);\nvar globalValue=0;cap('variable','global-integer',globalValue);globalValue=0.0;cap('variable','global-double',globalValue);\nif(true)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-true',globalValue);\nif(false)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-false',globalValue);\nfunction retInt(){return 0;} function retDouble(){return 0.0;} function identity(v){return v;}\nfunction branchReturn(flag){if(flag)return 0;return 0.0;}\nfunction localBranch(flag){var value;if(flag)value=0;else value=0.0;return value;}\nfunction subtract(a,b){return a-b;} function plus(a,b){return a+b;}\ncap('function','return-integer',retInt()); cap('function','return-double',retDouble());\ncap('function','identity-integer-first',identity(0)); cap('function','identity-double-second',identity(0.0));\ncap('function','identity-double-third',identity(0.0)); cap('function','identity-integer-fourth',identity(0));\ncap('function','mixed-return-true',branchReturn(true)); cap('function','mixed-return-false',branchReturn(false));\ncap('function','mixed-local-true',localBranch(true)); cap('function','mixed-local-false',localBranch(false));\ncap('function','parameter-subtract-int',subtract(1,1)); cap('function','parameter-subtract-double',subtract(1.0,1.0));\ncap('function','parameter-plus-int',plus(-1,1)); cap('function','parameter-plus-double',plus(-1.0,1.0));\nvar object={integer:0,decimal:0.0};cap('storage','object-integer',object.integer);cap('storage','object-double',object.decimal);\nvar mixedArray=[0,0.0];cap('storage','mixed-array-integer-slot',mixedArray[0]);cap('storage','mixed-array-double-slot',mixedArray[1]);\nvar source=new HashMap();source.put('integer',0);source.put('double',0.0);\ncap('map','get-integer',source.get('integer'));cap('map','get-double',source.get('double'));\nvar copied=new HashMap();copied.putAll(source);cap('map','putAll-integer',copied.get('integer'));cap('map','putAll-double',copied.get('double'));\ncopied.put('integer',0.0);cap('map','replacement-double',copied.get('integer'));copied.clear();cap('map','clear-missing',copied.get('integer'));\nmapCap('literal-integer',0);mapCap('literal-double',0.0);var mapVariable=0.0;mapCap('variable-double',mapVariable);\nmapCap('function-integer',retInt());mapCap('function-mixed-return',branchReturn(true));mapCap('subtraction',1-1);\nmapCap('map-get-integer',source.get('integer'));mapCap('map-get-double',source.get('double'));\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0);callBoundary.callFunction('literal-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0.0);callBoundary.callFunction('literal-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',-0);callBoundary.callFunction('negative-zero');\nvar callVariable=0.0;callBoundary.reset();callBoundary.getParmMap().put('VALUE',callVariable);callBoundary.callFunction('variable-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',retInt());callBoundary.callFunction('function-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',branchReturn(true));callBoundary.callFunction('function-mixed-return');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',1-1);callBoundary.callFunction('subtraction');\nvar callCopy=new HashMap();callCopy.put('VALUE',0.0);callBoundary.reset();callBoundary.getParmMap().putAll(callCopy);callBoundary.callFunction('putAll-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',null);callBoundary.callFunction('null');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE','0');callBoundary.callFunction('string-zero');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',hostExactLong);callBoundary.callFunction('exact-host-Long');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',dbLongExact);callBoundary.callFunction('exact-db-Long');\ncap('host','Integer-identity',hostInteger);cap('host','Long-identity',hostLong);cap('host','Double-identity',hostDouble);\ncap('host','Long-exact-identity',hostExactLong);cap('host-operation','Long-zero-plus-zero',hostLong+0);\ncap('host-operation','Long-zero-minus-zero',hostLong-0);cap('host-operation','Long-exact-plus-zero',hostExactLong+0);\nvar hostMap=new HashMap();hostMap.put('VALUE',hostExactLong);cap('host-map','Long-exact-map-get',hostMap.get('VALUE'));\ncap('db-script','INTEGER-identity',dbInteger);cap('db-script','BIGINT-zero-identity',dbLongZero);\ncap('db-script','BIGINT-exact-identity',dbLongExact);cap('db-script','DOUBLE-zero-identity',dbDouble);\ncap('db-script','DECIMAL-zero-identity',dbDecimal);cap('db-script','BIGINT-exact-plus-zero',dbLongExact+0);\nvar inc=0;cap('mutation','pre-increment',++inc);inc=0;cap('mutation','post-increment-result',inc++);cap('mutation','post-increment-value',inc);\nvar incd=0.0;cap('mutation','double-pre-increment',++incd);incd=0.0;cap('mutation','double-post-increment-result',incd++);cap('mutation','double-post-increment-value',incd);"
+      ]
+    },
+    {
+      "id": "provenance/negative-zero",
+      "program": "provenance",
+      "family": "negative-zero",
+      "keys": ["literal/negative-zero", "operator/unary-minus-zero", "map-call/negative-zero"],
+      "legacy": "docs/inventory/number-provenance-reference.json",
+      "links": [
+        {
+          "pointer": "/native/cases/16",
+          "key": "literal/negative-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "-0.0"
+        },
+        {
+          "pointer": "/native/cases/38",
+          "key": "operator/unary-minus-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "-0.0"
+        },
+        {
+          "pointer": "/native/cases/80",
+          "key": "map-call/negative-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "-0.0"
+        }
+      ],
+      "segments": [
+        "function zeroSign(value){return value===0?(1/value===Infinity?'positive':(1/value===-Infinity?'negative':'other')):'';}\nfunction mapCap(id,value){var m=new HashMap();m.put('VALUE',value);cap('map-put-get',id,m.get('VALUE'));}\ncap('literal','null',null);\ncap('literal','integer-zero',0); cap('literal','decimal-zero',0.0); cap('literal','negative-zero',-0);\ncap('literal','integer-one',1); cap('literal','decimal-one',1.0); cap('literal','negative-one',-1);\ncap('boundary','int32-max',2147483647); cap('boundary','int32-overflow',2147483648);\ncap('boundary','unary-int32-min',-2147483648); cap('boundary','below-int32-min',-2147483649);\ncap('boundary','unsafe-literal-9007199254740993',9007199254740993); cap('literal','fraction',0.5);\ncap('conversion','Number-zero',Number(0)); cap('conversion','Number-string-zero',Number('0'));\ncap('conversion','parseInt-zero',parseInt('0',10)); cap('conversion','parseFloat-zero',parseFloat('0'));\ncap('conversion','Math-floor-zero',Math.floor(0)); cap('conversion','Math-round-zero',Math.round(0));\ncap('operator','subtract-zero',1-1); cap('operator','add-zero',-1+1); cap('operator','multiply-zero',1*0);\ncap('operator','divide-one',1/1); cap('operator','remainder-zero',1%1); cap('operator','unary-plus-zero',+0);\ncap('operator','unary-minus-zero',-0); cap('operator','bitwise-zero',0|0);\ncap('operator','decimal-add-zero',0.0+0); cap('operator','decimal-subtract-zero',0.0-0);\nvar globalValue=0;cap('variable','global-integer',globalValue);globalValue=0.0;cap('variable','global-double',globalValue);\nif(true)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-true',globalValue);\nif(false)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-false',globalValue);\nfunction retInt(){return 0;} function retDouble(){return 0.0;} function identity(v){return v;}\nfunction branchReturn(flag){if(flag)return 0;return 0.0;}\nfunction localBranch(flag){var value;if(flag)value=0;else value=0.0;return value;}\nfunction subtract(a,b){return a-b;} function plus(a,b){return a+b;}\ncap('function','return-integer',retInt()); cap('function','return-double',retDouble());\ncap('function','identity-integer-first',identity(0)); cap('function','identity-double-second',identity(0.0));\ncap('function','identity-double-third',identity(0.0)); cap('function','identity-integer-fourth',identity(0));\ncap('function','mixed-return-true',branchReturn(true)); cap('function','mixed-return-false',branchReturn(false));\ncap('function','mixed-local-true',localBranch(true)); cap('function','mixed-local-false',localBranch(false));\ncap('function','parameter-subtract-int',subtract(1,1)); cap('function','parameter-subtract-double',subtract(1.0,1.0));\ncap('function','parameter-plus-int',plus(-1,1)); cap('function','parameter-plus-double',plus(-1.0,1.0));\nvar object={integer:0,decimal:0.0};cap('storage','object-integer',object.integer);cap('storage','object-double',object.decimal);\nvar mixedArray=[0,0.0];cap('storage','mixed-array-integer-slot',mixedArray[0]);cap('storage','mixed-array-double-slot',mixedArray[1]);\nvar source=new HashMap();source.put('integer',0);source.put('double',0.0);\ncap('map','get-integer',source.get('integer'));cap('map','get-double',source.get('double'));\nvar copied=new HashMap();copied.putAll(source);cap('map','putAll-integer',copied.get('integer'));cap('map','putAll-double',copied.get('double'));\ncopied.put('integer',0.0);cap('map','replacement-double',copied.get('integer'));copied.clear();cap('map','clear-missing',copied.get('integer'));\nmapCap('literal-integer',0);mapCap('literal-double',0.0);var mapVariable=0.0;mapCap('variable-double',mapVariable);\nmapCap('function-integer',retInt());mapCap('function-mixed-return',branchReturn(true));mapCap('subtraction',1-1);\nmapCap('map-get-integer',source.get('integer'));mapCap('map-get-double',source.get('double'));\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0);callBoundary.callFunction('literal-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0.0);callBoundary.callFunction('literal-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',-0);callBoundary.callFunction('negative-zero');\nvar callVariable=0.0;callBoundary.reset();callBoundary.getParmMap().put('VALUE',callVariable);callBoundary.callFunction('variable-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',retInt());callBoundary.callFunction('function-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',branchReturn(true));callBoundary.callFunction('function-mixed-return');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',1-1);callBoundary.callFunction('subtraction');\nvar callCopy=new HashMap();callCopy.put('VALUE',0.0);callBoundary.reset();callBoundary.getParmMap().putAll(callCopy);callBoundary.callFunction('putAll-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',null);callBoundary.callFunction('null');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE','0');callBoundary.callFunction('string-zero');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',hostExactLong);callBoundary.callFunction('exact-host-Long');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',dbLongExact);callBoundary.callFunction('exact-db-Long');\ncap('host','Integer-identity',hostInteger);cap('host','Long-identity',hostLong);cap('host','Double-identity',hostDouble);\ncap('host','Long-exact-identity',hostExactLong);cap('host-operation','Long-zero-plus-zero',hostLong+0);\ncap('host-operation','Long-zero-minus-zero',hostLong-0);cap('host-operation','Long-exact-plus-zero',hostExactLong+0);\nvar hostMap=new HashMap();hostMap.put('VALUE',hostExactLong);cap('host-map','Long-exact-map-get',hostMap.get('VALUE'));\ncap('db-script','INTEGER-identity',dbInteger);cap('db-script','BIGINT-zero-identity',dbLongZero);\ncap('db-script','BIGINT-exact-identity',dbLongExact);cap('db-script','DOUBLE-zero-identity',dbDouble);\ncap('db-script','DECIMAL-zero-identity',dbDecimal);cap('db-script','BIGINT-exact-plus-zero',dbLongExact+0);\nvar inc=0;cap('mutation','pre-increment',++inc);inc=0;cap('mutation','post-increment-result',inc++);cap('mutation','post-increment-value',inc);\nvar incd=0.0;cap('mutation','double-pre-increment',++incd);incd=0.0;cap('mutation','double-post-increment-result',incd++);cap('mutation','double-post-increment-value',incd);"
+      ]
+    },
+    {
+      "id": "provenance/long",
+      "program": "provenance",
+      "family": "long",
+      "keys": [
+        "map-call/exact-host-Long",
+        "map-call/exact-db-Long",
+        "host/Long-identity",
+        "host/Long-exact-identity",
+        "host-map/Long-exact-map-get",
+        "db-script/BIGINT-zero-identity",
+        "db-script/BIGINT-exact-identity"
+      ],
+      "legacy": "docs/inventory/number-provenance-reference.json",
+      "links": [
+        {
+          "pointer": "/native/cases/88",
+          "key": "map-call/exact-host-Long",
+          "javaClass": "java.lang.Long",
+          "javaText": "9007199254740993"
+        },
+        {
+          "pointer": "/native/cases/89",
+          "key": "map-call/exact-db-Long",
+          "javaClass": "java.lang.Long",
+          "javaText": "9007199254740993"
+        },
+        {
+          "pointer": "/native/cases/91",
+          "key": "host/Long-identity",
+          "javaClass": "java.lang.Long",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/93",
+          "key": "host/Long-exact-identity",
+          "javaClass": "java.lang.Long",
+          "javaText": "9007199254740993"
+        },
+        {
+          "pointer": "/native/cases/97",
+          "key": "host-map/Long-exact-map-get",
+          "javaClass": "java.lang.Long",
+          "javaText": "9007199254740993"
+        },
+        {
+          "pointer": "/native/cases/99",
+          "key": "db-script/BIGINT-zero-identity",
+          "javaClass": "java.lang.Long",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/100",
+          "key": "db-script/BIGINT-exact-identity",
+          "javaClass": "java.lang.Long",
+          "javaText": "9007199254740993"
+        }
+      ],
+      "segments": [
+        "function zeroSign(value){return value===0?(1/value===Infinity?'positive':(1/value===-Infinity?'negative':'other')):'';}\nfunction mapCap(id,value){var m=new HashMap();m.put('VALUE',value);cap('map-put-get',id,m.get('VALUE'));}\ncap('literal','null',null);\ncap('literal','integer-zero',0); cap('literal','decimal-zero',0.0); cap('literal','negative-zero',-0);\ncap('literal','integer-one',1); cap('literal','decimal-one',1.0); cap('literal','negative-one',-1);\ncap('boundary','int32-max',2147483647); cap('boundary','int32-overflow',2147483648);\ncap('boundary','unary-int32-min',-2147483648); cap('boundary','below-int32-min',-2147483649);\ncap('boundary','unsafe-literal-9007199254740993',9007199254740993); cap('literal','fraction',0.5);\ncap('conversion','Number-zero',Number(0)); cap('conversion','Number-string-zero',Number('0'));\ncap('conversion','parseInt-zero',parseInt('0',10)); cap('conversion','parseFloat-zero',parseFloat('0'));\ncap('conversion','Math-floor-zero',Math.floor(0)); cap('conversion','Math-round-zero',Math.round(0));\ncap('operator','subtract-zero',1-1); cap('operator','add-zero',-1+1); cap('operator','multiply-zero',1*0);\ncap('operator','divide-one',1/1); cap('operator','remainder-zero',1%1); cap('operator','unary-plus-zero',+0);\ncap('operator','unary-minus-zero',-0); cap('operator','bitwise-zero',0|0);\ncap('operator','decimal-add-zero',0.0+0); cap('operator','decimal-subtract-zero',0.0-0);\nvar globalValue=0;cap('variable','global-integer',globalValue);globalValue=0.0;cap('variable','global-double',globalValue);\nif(true)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-true',globalValue);\nif(false)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-false',globalValue);\nfunction retInt(){return 0;} function retDouble(){return 0.0;} function identity(v){return v;}\nfunction branchReturn(flag){if(flag)return 0;return 0.0;}\nfunction localBranch(flag){var value;if(flag)value=0;else value=0.0;return value;}\nfunction subtract(a,b){return a-b;} function plus(a,b){return a+b;}\ncap('function','return-integer',retInt()); cap('function','return-double',retDouble());\ncap('function','identity-integer-first',identity(0)); cap('function','identity-double-second',identity(0.0));\ncap('function','identity-double-third',identity(0.0)); cap('function','identity-integer-fourth',identity(0));\ncap('function','mixed-return-true',branchReturn(true)); cap('function','mixed-return-false',branchReturn(false));\ncap('function','mixed-local-true',localBranch(true)); cap('function','mixed-local-false',localBranch(false));\ncap('function','parameter-subtract-int',subtract(1,1)); cap('function','parameter-subtract-double',subtract(1.0,1.0));\ncap('function','parameter-plus-int',plus(-1,1)); cap('function','parameter-plus-double',plus(-1.0,1.0));\nvar object={integer:0,decimal:0.0};cap('storage','object-integer',object.integer);cap('storage','object-double',object.decimal);\nvar mixedArray=[0,0.0];cap('storage','mixed-array-integer-slot',mixedArray[0]);cap('storage','mixed-array-double-slot',mixedArray[1]);\nvar source=new HashMap();source.put('integer',0);source.put('double',0.0);\ncap('map','get-integer',source.get('integer'));cap('map','get-double',source.get('double'));\nvar copied=new HashMap();copied.putAll(source);cap('map','putAll-integer',copied.get('integer'));cap('map','putAll-double',copied.get('double'));\ncopied.put('integer',0.0);cap('map','replacement-double',copied.get('integer'));copied.clear();cap('map','clear-missing',copied.get('integer'));\nmapCap('literal-integer',0);mapCap('literal-double',0.0);var mapVariable=0.0;mapCap('variable-double',mapVariable);\nmapCap('function-integer',retInt());mapCap('function-mixed-return',branchReturn(true));mapCap('subtraction',1-1);\nmapCap('map-get-integer',source.get('integer'));mapCap('map-get-double',source.get('double'));\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0);callBoundary.callFunction('literal-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0.0);callBoundary.callFunction('literal-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',-0);callBoundary.callFunction('negative-zero');\nvar callVariable=0.0;callBoundary.reset();callBoundary.getParmMap().put('VALUE',callVariable);callBoundary.callFunction('variable-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',retInt());callBoundary.callFunction('function-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',branchReturn(true));callBoundary.callFunction('function-mixed-return');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',1-1);callBoundary.callFunction('subtraction');\nvar callCopy=new HashMap();callCopy.put('VALUE',0.0);callBoundary.reset();callBoundary.getParmMap().putAll(callCopy);callBoundary.callFunction('putAll-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',null);callBoundary.callFunction('null');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE','0');callBoundary.callFunction('string-zero');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',hostExactLong);callBoundary.callFunction('exact-host-Long');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',dbLongExact);callBoundary.callFunction('exact-db-Long');\ncap('host','Integer-identity',hostInteger);cap('host','Long-identity',hostLong);cap('host','Double-identity',hostDouble);\ncap('host','Long-exact-identity',hostExactLong);cap('host-operation','Long-zero-plus-zero',hostLong+0);\ncap('host-operation','Long-zero-minus-zero',hostLong-0);cap('host-operation','Long-exact-plus-zero',hostExactLong+0);\nvar hostMap=new HashMap();hostMap.put('VALUE',hostExactLong);cap('host-map','Long-exact-map-get',hostMap.get('VALUE'));\ncap('db-script','INTEGER-identity',dbInteger);cap('db-script','BIGINT-zero-identity',dbLongZero);\ncap('db-script','BIGINT-exact-identity',dbLongExact);cap('db-script','DOUBLE-zero-identity',dbDouble);\ncap('db-script','DECIMAL-zero-identity',dbDecimal);cap('db-script','BIGINT-exact-plus-zero',dbLongExact+0);\nvar inc=0;cap('mutation','pre-increment',++inc);inc=0;cap('mutation','post-increment-result',inc++);cap('mutation','post-increment-value',inc);\nvar incd=0.0;cap('mutation','double-pre-increment',++incd);incd=0.0;cap('mutation','double-post-increment-result',incd++);cap('mutation','double-post-increment-value',incd);"
+      ]
+    },
+    {
+      "id": "provenance/decimal",
+      "program": "provenance",
+      "family": "decimal",
+      "keys": ["db-script/DECIMAL-zero-identity"],
+      "legacy": "docs/inventory/number-provenance-reference.json",
+      "links": [
+        {
+          "pointer": "/native/cases/102",
+          "key": "db-script/DECIMAL-zero-identity",
+          "javaClass": "java.math.BigDecimal",
+          "javaText": "0.0"
+        }
+      ],
+      "segments": [
+        "function zeroSign(value){return value===0?(1/value===Infinity?'positive':(1/value===-Infinity?'negative':'other')):'';}\nfunction mapCap(id,value){var m=new HashMap();m.put('VALUE',value);cap('map-put-get',id,m.get('VALUE'));}\ncap('literal','null',null);\ncap('literal','integer-zero',0); cap('literal','decimal-zero',0.0); cap('literal','negative-zero',-0);\ncap('literal','integer-one',1); cap('literal','decimal-one',1.0); cap('literal','negative-one',-1);\ncap('boundary','int32-max',2147483647); cap('boundary','int32-overflow',2147483648);\ncap('boundary','unary-int32-min',-2147483648); cap('boundary','below-int32-min',-2147483649);\ncap('boundary','unsafe-literal-9007199254740993',9007199254740993); cap('literal','fraction',0.5);\ncap('conversion','Number-zero',Number(0)); cap('conversion','Number-string-zero',Number('0'));\ncap('conversion','parseInt-zero',parseInt('0',10)); cap('conversion','parseFloat-zero',parseFloat('0'));\ncap('conversion','Math-floor-zero',Math.floor(0)); cap('conversion','Math-round-zero',Math.round(0));\ncap('operator','subtract-zero',1-1); cap('operator','add-zero',-1+1); cap('operator','multiply-zero',1*0);\ncap('operator','divide-one',1/1); cap('operator','remainder-zero',1%1); cap('operator','unary-plus-zero',+0);\ncap('operator','unary-minus-zero',-0); cap('operator','bitwise-zero',0|0);\ncap('operator','decimal-add-zero',0.0+0); cap('operator','decimal-subtract-zero',0.0-0);\nvar globalValue=0;cap('variable','global-integer',globalValue);globalValue=0.0;cap('variable','global-double',globalValue);\nif(true)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-true',globalValue);\nif(false)globalValue=0;else globalValue=0.0;cap('branch','global-mixed-false',globalValue);\nfunction retInt(){return 0;} function retDouble(){return 0.0;} function identity(v){return v;}\nfunction branchReturn(flag){if(flag)return 0;return 0.0;}\nfunction localBranch(flag){var value;if(flag)value=0;else value=0.0;return value;}\nfunction subtract(a,b){return a-b;} function plus(a,b){return a+b;}\ncap('function','return-integer',retInt()); cap('function','return-double',retDouble());\ncap('function','identity-integer-first',identity(0)); cap('function','identity-double-second',identity(0.0));\ncap('function','identity-double-third',identity(0.0)); cap('function','identity-integer-fourth',identity(0));\ncap('function','mixed-return-true',branchReturn(true)); cap('function','mixed-return-false',branchReturn(false));\ncap('function','mixed-local-true',localBranch(true)); cap('function','mixed-local-false',localBranch(false));\ncap('function','parameter-subtract-int',subtract(1,1)); cap('function','parameter-subtract-double',subtract(1.0,1.0));\ncap('function','parameter-plus-int',plus(-1,1)); cap('function','parameter-plus-double',plus(-1.0,1.0));\nvar object={integer:0,decimal:0.0};cap('storage','object-integer',object.integer);cap('storage','object-double',object.decimal);\nvar mixedArray=[0,0.0];cap('storage','mixed-array-integer-slot',mixedArray[0]);cap('storage','mixed-array-double-slot',mixedArray[1]);\nvar source=new HashMap();source.put('integer',0);source.put('double',0.0);\ncap('map','get-integer',source.get('integer'));cap('map','get-double',source.get('double'));\nvar copied=new HashMap();copied.putAll(source);cap('map','putAll-integer',copied.get('integer'));cap('map','putAll-double',copied.get('double'));\ncopied.put('integer',0.0);cap('map','replacement-double',copied.get('integer'));copied.clear();cap('map','clear-missing',copied.get('integer'));\nmapCap('literal-integer',0);mapCap('literal-double',0.0);var mapVariable=0.0;mapCap('variable-double',mapVariable);\nmapCap('function-integer',retInt());mapCap('function-mixed-return',branchReturn(true));mapCap('subtraction',1-1);\nmapCap('map-get-integer',source.get('integer'));mapCap('map-get-double',source.get('double'));\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0);callBoundary.callFunction('literal-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',0.0);callBoundary.callFunction('literal-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',-0);callBoundary.callFunction('negative-zero');\nvar callVariable=0.0;callBoundary.reset();callBoundary.getParmMap().put('VALUE',callVariable);callBoundary.callFunction('variable-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',retInt());callBoundary.callFunction('function-integer');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',branchReturn(true));callBoundary.callFunction('function-mixed-return');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',1-1);callBoundary.callFunction('subtraction');\nvar callCopy=new HashMap();callCopy.put('VALUE',0.0);callBoundary.reset();callBoundary.getParmMap().putAll(callCopy);callBoundary.callFunction('putAll-double');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',null);callBoundary.callFunction('null');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE','0');callBoundary.callFunction('string-zero');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',hostExactLong);callBoundary.callFunction('exact-host-Long');\ncallBoundary.reset();callBoundary.getParmMap().put('VALUE',dbLongExact);callBoundary.callFunction('exact-db-Long');\ncap('host','Integer-identity',hostInteger);cap('host','Long-identity',hostLong);cap('host','Double-identity',hostDouble);\ncap('host','Long-exact-identity',hostExactLong);cap('host-operation','Long-zero-plus-zero',hostLong+0);\ncap('host-operation','Long-zero-minus-zero',hostLong-0);cap('host-operation','Long-exact-plus-zero',hostExactLong+0);\nvar hostMap=new HashMap();hostMap.put('VALUE',hostExactLong);cap('host-map','Long-exact-map-get',hostMap.get('VALUE'));\ncap('db-script','INTEGER-identity',dbInteger);cap('db-script','BIGINT-zero-identity',dbLongZero);\ncap('db-script','BIGINT-exact-identity',dbLongExact);cap('db-script','DOUBLE-zero-identity',dbDouble);\ncap('db-script','DECIMAL-zero-identity',dbDecimal);cap('db-script','BIGINT-exact-plus-zero',dbLongExact+0);\nvar inc=0;cap('mutation','pre-increment',++inc);inc=0;cap('mutation','post-increment-result',inc++);cap('mutation','post-increment-value',inc);\nvar incd=0.0;cap('mutation','double-pre-increment',++incd);incd=0.0;cap('mutation','double-post-increment-result',incd++);cap('mutation','double-post-increment-value',incd);"
+      ]
+    },
+    {
+      "id": "shadow/ordinary",
+      "program": "shadow",
+      "family": "ordinary",
+      "keys": [
+        "shadow/literal-integer",
+        "shadow/literal-double",
+        "shadow/direct-integer",
+        "shadow/direct-double",
+        "shadow/direct-subtract",
+        "shadow/conversion-number",
+        "shadow/global-before",
+        "shadow/global-after",
+        "shadow/global-branch-integer",
+        "shadow/global-branch-double",
+        "shadow/function-integer",
+        "shadow/function-double",
+        "shadow/identity-integer",
+        "shadow/identity-double",
+        "shadow/mixed-return-true",
+        "shadow/mixed-return-false",
+        "shadow/mixed-local-true",
+        "shadow/mixed-local-false",
+        "shadow/parameter-subtract",
+        "shadow/object-integer",
+        "shadow/object-double",
+        "shadow/array-first",
+        "shadow/array-second",
+        "shadow/typeof-number",
+        "shadow/arithmetic-value",
+        "shadow/strict-comparison",
+        "shadow/numeric-stringification",
+        "shadow/object-identity",
+        "shadow/variant-whole",
+        "shadow/variant-fraction",
+        "shadow/variant-negative",
+        "shadow/variant-different",
+        "shadow/variant-null",
+        "shadow/variant-plus-double",
+        "shadow/variant-return-true",
+        "shadow/variant-return-false",
+        "shadow/variant-local-true",
+        "shadow/variant-local-false",
+        "shadow/variant-subtract",
+        "shadow/variant-identity-int",
+        "shadow/variant-identity-double",
+        "shadow/variant-array-integer",
+        "shadow/variant-array-fraction",
+        "shadow/variant-object-integer",
+        "shadow/variant-object-double",
+        "shadow/variant-subtract-literals",
+        "shadow/shared-initial",
+        "shadow/direct-eval-integer",
+        "shadow/direct-eval-double",
+        "shadow/indirect-eval-integer",
+        "shadow/indirect-eval-double",
+        "shadow/host-eval-double",
+        "shadow/host-eval-function",
+        "shadow/host-eval-retained",
+        "shadow/array-before-widen",
+        "shadow/array-after-widen",
+        "shadow/array-new-double",
+        "shadow/array-after-fraction",
+        "shadow/array-fraction",
+        "shadow/array-signed-zero",
+        "shadow/map-copy-integer",
+        "shadow/map-copy-double",
+        "shadow/map-copy-null",
+        "shadow/long-plus-zero",
+        "shadow/host-double",
+        "shadow/json-parse-integer",
+        "shadow/json-parse-double",
+        "shadow/catch-retained",
+        "shadow/later-script-variable",
+        "shadow/later-script-function",
+        "shadow/later-script-map-double"
+      ],
+      "legacy": "docs/inventory/number-shadow-oracle.json",
+      "links": [
+        {
+          "pointer": "/native/cases/0",
+          "key": "shadow/literal-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/1",
+          "key": "shadow/literal-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/2",
+          "key": "shadow/direct-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/3",
+          "key": "shadow/direct-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/4",
+          "key": "shadow/direct-subtract",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/6",
+          "key": "shadow/conversion-number",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/7",
+          "key": "shadow/global-before",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/8",
+          "key": "shadow/global-after",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/9",
+          "key": "shadow/global-branch-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/10",
+          "key": "shadow/global-branch-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/11",
+          "key": "shadow/function-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/12",
+          "key": "shadow/function-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/13",
+          "key": "shadow/identity-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/14",
+          "key": "shadow/identity-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/15",
+          "key": "shadow/mixed-return-true",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/16",
+          "key": "shadow/mixed-return-false",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/17",
+          "key": "shadow/mixed-local-true",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/18",
+          "key": "shadow/mixed-local-false",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/19",
+          "key": "shadow/parameter-subtract",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/20",
+          "key": "shadow/object-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/21",
+          "key": "shadow/object-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/22",
+          "key": "shadow/array-first",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/23",
+          "key": "shadow/array-second",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/24",
+          "key": "shadow/typeof-number",
+          "javaClass": "java.lang.String",
+          "javaText": "number"
+        },
+        {
+          "pointer": "/native/cases/25",
+          "key": "shadow/arithmetic-value",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/26",
+          "key": "shadow/strict-comparison",
+          "javaClass": "java.lang.Boolean",
+          "javaText": "true"
+        },
+        {
+          "pointer": "/native/cases/27",
+          "key": "shadow/numeric-stringification",
+          "javaClass": "java.lang.String",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/28",
+          "key": "shadow/object-identity",
+          "javaClass": "java.lang.Boolean",
+          "javaText": "true"
+        },
+        {
+          "pointer": "/native/cases/29",
+          "key": "shadow/variant-whole",
+          "javaClass": "java.lang.Integer",
+          "javaText": "12"
+        },
+        {
+          "pointer": "/native/cases/30",
+          "key": "shadow/variant-fraction",
+          "javaClass": "java.lang.Double",
+          "javaText": "2.5"
+        },
+        {
+          "pointer": "/native/cases/31",
+          "key": "shadow/variant-negative",
+          "javaClass": "java.lang.Integer",
+          "javaText": "-7"
+        },
+        {
+          "pointer": "/native/cases/32",
+          "key": "shadow/variant-different",
+          "javaClass": "java.lang.Boolean",
+          "javaText": "true"
+        },
+        {
+          "pointer": "/native/cases/33",
+          "key": "shadow/variant-null",
+          "javaClass": "null",
+          "javaText": "null"
+        },
+        {
+          "pointer": "/native/cases/34",
+          "key": "shadow/variant-plus-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "14.5"
+        },
+        {
+          "pointer": "/native/cases/35",
+          "key": "shadow/variant-return-true",
+          "javaClass": "java.lang.Double",
+          "javaText": "3.0"
+        },
+        {
+          "pointer": "/native/cases/36",
+          "key": "shadow/variant-return-false",
+          "javaClass": "java.lang.Double",
+          "javaText": "5.5"
+        },
+        {
+          "pointer": "/native/cases/37",
+          "key": "shadow/variant-local-true",
+          "javaClass": "java.lang.Double",
+          "javaText": "13.0"
+        },
+        {
+          "pointer": "/native/cases/38",
+          "key": "shadow/variant-local-false",
+          "javaClass": "java.lang.Double",
+          "javaText": "1.25"
+        },
+        {
+          "pointer": "/native/cases/39",
+          "key": "shadow/variant-subtract",
+          "javaClass": "java.lang.Double",
+          "javaText": "13.0"
+        },
+        {
+          "pointer": "/native/cases/40",
+          "key": "shadow/variant-identity-int",
+          "javaClass": "java.lang.Integer",
+          "javaText": "23"
+        },
+        {
+          "pointer": "/native/cases/41",
+          "key": "shadow/variant-identity-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "3.5"
+        },
+        {
+          "pointer": "/native/cases/42",
+          "key": "shadow/variant-array-integer",
+          "javaClass": "java.lang.Double",
+          "javaText": "3.0"
+        },
+        {
+          "pointer": "/native/cases/43",
+          "key": "shadow/variant-array-fraction",
+          "javaClass": "java.lang.Double",
+          "javaText": "2.5"
+        },
+        {
+          "pointer": "/native/cases/44",
+          "key": "shadow/variant-object-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "4"
+        },
+        {
+          "pointer": "/native/cases/45",
+          "key": "shadow/variant-object-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "6.5"
+        },
+        {
+          "pointer": "/native/cases/46",
+          "key": "shadow/variant-subtract-literals",
+          "javaClass": "java.lang.Integer",
+          "javaText": "7"
+        },
+        {
+          "pointer": "/native/cases/47",
+          "key": "shadow/shared-initial",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/48",
+          "key": "shadow/direct-eval-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/49",
+          "key": "shadow/direct-eval-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/50",
+          "key": "shadow/indirect-eval-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/51",
+          "key": "shadow/indirect-eval-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/52",
+          "key": "shadow/host-eval-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/53",
+          "key": "shadow/host-eval-function",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/54",
+          "key": "shadow/host-eval-retained",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/55",
+          "key": "shadow/array-before-widen",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/56",
+          "key": "shadow/array-after-widen",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/57",
+          "key": "shadow/array-new-double",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/58",
+          "key": "shadow/array-after-fraction",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/59",
+          "key": "shadow/array-fraction",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.5"
+        },
+        {
+          "pointer": "/native/cases/61",
+          "key": "shadow/array-signed-zero",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/66",
+          "key": "shadow/map-copy-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/67",
+          "key": "shadow/map-copy-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/68",
+          "key": "shadow/map-copy-null",
+          "javaClass": "null",
+          "javaText": "null"
+        },
+        {
+          "pointer": "/native/cases/70",
+          "key": "shadow/long-plus-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "9.007199254740992E15"
+        },
+        {
+          "pointer": "/native/cases/71",
+          "key": "shadow/host-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/72",
+          "key": "shadow/json-parse-integer",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/73",
+          "key": "shadow/json-parse-double",
+          "javaClass": "java.lang.Integer",
+          "javaText": "0"
+        },
+        {
+          "pointer": "/native/cases/74",
+          "key": "shadow/catch-retained",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/75",
+          "key": "shadow/later-script-variable",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/76",
+          "key": "shadow/later-script-function",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        },
+        {
+          "pointer": "/native/cases/77",
+          "key": "shadow/later-script-map-double",
+          "javaClass": "java.lang.Double",
+          "javaText": "0.0"
+        }
+      ],
+      "segments": [
+        "var first = 0;\nvar second = 0.0;\ncapture('literal-integer', first);\ncapture('literal-double', second);\ncapture('direct-integer', 0);\ncapture('direct-double', 0.0);\ncapture('direct-subtract', 1 - 1);\ncapture('negative-zero', -0);\ncapture('conversion-number', Number(0));\nvar globalValue = 0;\ncapture('global-before', globalValue);\nglobalValue = 0.0;\ncapture('global-after', globalValue);\nif (true) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-integer', globalValue);\nif (false) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-double', globalValue);\nfunction intReturn() {\n  return 0;\n}\nfunction doubleReturn() {\n  return 0.0;\n}\nfunction identity(value) {\n  return value;\n}\nfunction mixedReturn(flag) {\n  if (flag) return 0;\n  return 0.0;\n}\nfunction mixedLocal(flag) {\n  var result;\n  if (flag) {\n    result = 0;\n  } else {\n    result = 0.0;\n  }\n  return result;\n}\nfunction subtract(left, right) {\n  return left - right;\n}\ncapture('function-integer', intReturn());\ncapture('function-double', doubleReturn());\ncapture('identity-integer', identity(0));\ncapture('identity-double', identity(0.0));\ncapture('mixed-return-true', mixedReturn(true));\ncapture('mixed-return-false', mixedReturn(false));\ncapture('mixed-local-true', mixedLocal(true));\ncapture('mixed-local-false', mixedLocal(false));\ncapture('parameter-subtract', subtract(1, 1));\nvar object = { integer: 0, decimal: 0.0 };\ncapture('object-integer', object.integer);\ncapture('object-double', object.decimal);\nvar array = [0, 0.0];\ncapture('array-first', array[0]);\ncapture('array-second', array[1]);\ncapture('typeof-number', typeof second);\ncapture('arithmetic-value', first + second);\ncapture('strict-comparison', first === second);\ncapture('numeric-stringification', String(second));\ncapture('object-identity', object === object);\n",
+        "var whole = 12;\nvar fraction = 2.5;\ncapture('variant-whole', whole);\ncapture('variant-fraction', fraction);\ncapture('variant-negative', -7);\ncapture('variant-different', whole !== fraction);\ncapture('variant-null', null);\ncapture('variant-plus-double', whole + fraction);\nfunction chooseDifferent(flag) {\n  if (flag) return 3;\n  return 5.5;\n}\nfunction localDifferent(flag) {\n  var inner;\n  if (flag) {\n    inner = 13;\n  } else {\n    inner = 1.25;\n  }\n  return inner;\n}\nfunction minusDifferent(left, right) {\n  return left - right;\n}\nfunction passthroughDifferent(value) {\n  return value;\n}\ncapture('variant-return-true', chooseDifferent(true));\ncapture('variant-return-false', chooseDifferent(false));\ncapture('variant-local-true', localDifferent(true));\ncapture('variant-local-false', localDifferent(false));\ncapture('variant-subtract', minusDifferent(17, 4));\ncapture('variant-identity-int', passthroughDifferent(23));\ncapture('variant-identity-double', passthroughDifferent(3.5));\nvar alternateArray = [3, 2.5];\ncapture('variant-array-integer', alternateArray[0]);\ncapture('variant-array-fraction', alternateArray[1]);\nvar alternateObject = { alpha: 4, beta: 6.5 };\ncapture('variant-object-integer', alternateObject.alpha);\ncapture('variant-object-double', alternateObject.beta);\ncapture('variant-subtract-literals', 9 - 2);\n",
+        "var sharedValue = 0.0;\nfunction sharedNumber() {\n  return 0.0;\n}\ncapture('shared-initial', sharedValue);\ncapture('direct-eval-integer', eval('0'));\ncapture('direct-eval-double', eval('0.0'));\ncapture('indirect-eval-integer', (0, eval)('0'));\ncapture('indirect-eval-double', (0, eval)('0.0'));\nprobe.executeScript(\n  \"capture('host-eval-double',sharedValue); capture('host-eval-function',sharedNumber()); var nestedGlobal=0.0;\"\n);\ncapture('host-eval-retained', nestedGlobal);\nvar evolving = [0];\nvar alias = evolving;\ncapture('array-before-widen', evolving[0]);\nevolving[1] = 0.0;\ncapture('array-after-widen', alias[0]);\ncapture('array-new-double', alias[1]);\nevolving[2] = 0.5;\ncapture('array-after-fraction', alias[0]);\ncapture('array-fraction', alias[2]);\ncapture('scalar-signed-reciprocal', 1 / -0);\nvar signed = [1];\nsigned[1] = -0;\ncapture('array-signed-zero', signed[1]);\ncapture('array-signed-reciprocal', 1 / signed[1]);\nhostMap.put('integer', 0);\nhostMap.put('double', 0.0);\nhostMap.put('null', null);\nhostMap.put('long', hostLong);\nvar copyMap = new HashMap();\ncopyMap.putAll(hostMap);\nvar numericKeys = new HashMap();\nnumericKeys.put(0, 'integer');\nnumericKeys.put(0.0, 'double');\ncapture('java-numeric-keys-size', numericKeys.size());\ncapture('java-numeric-keys-integer', numericKeys.get(0));\ncapture('java-numeric-keys-double', numericKeys.get(0.0));\ncapture('map-copy-integer', copyMap.get('integer'));\ncapture('map-copy-double', copyMap.get('double'));\ncapture('map-copy-null', copyMap.get('null'));\ncapture('map-copy-long', copyMap.get('long'));\ncapture('long-plus-zero', hostLong + 0);\ncapture('host-double', hostDouble);\ncapture('json-parse-integer', JSON.parse('0'));\ncapture('json-parse-double', JSON.parse('0.0'));\ntry {\n  throw 'expected';\n} catch (error) {\n  capture('catch-retained', sharedValue);\n}\n",
+        "capture('later-script-variable', sharedValue);\ncapture('later-script-function', sharedNumber());\ncapture('later-script-map-double', hostMap.get('double'));\ncapture('later-script-map-long', hostMap.get('long'));\n"
+      ]
+    },
+    {
+      "id": "shadow/negative-zero",
+      "program": "shadow",
+      "family": "negative-zero",
+      "keys": ["shadow/negative-zero"],
+      "legacy": "docs/inventory/number-shadow-oracle.json",
+      "links": [
+        {
+          "pointer": "/native/cases/5",
+          "key": "shadow/negative-zero",
+          "javaClass": "java.lang.Double",
+          "javaText": "-0.0"
+        }
+      ],
+      "segments": [
+        "var first = 0;\nvar second = 0.0;\ncapture('literal-integer', first);\ncapture('literal-double', second);\ncapture('direct-integer', 0);\ncapture('direct-double', 0.0);\ncapture('direct-subtract', 1 - 1);\ncapture('negative-zero', -0);\ncapture('conversion-number', Number(0));\nvar globalValue = 0;\ncapture('global-before', globalValue);\nglobalValue = 0.0;\ncapture('global-after', globalValue);\nif (true) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-integer', globalValue);\nif (false) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-double', globalValue);\nfunction intReturn() {\n  return 0;\n}\nfunction doubleReturn() {\n  return 0.0;\n}\nfunction identity(value) {\n  return value;\n}\nfunction mixedReturn(flag) {\n  if (flag) return 0;\n  return 0.0;\n}\nfunction mixedLocal(flag) {\n  var result;\n  if (flag) {\n    result = 0;\n  } else {\n    result = 0.0;\n  }\n  return result;\n}\nfunction subtract(left, right) {\n  return left - right;\n}\ncapture('function-integer', intReturn());\ncapture('function-double', doubleReturn());\ncapture('identity-integer', identity(0));\ncapture('identity-double', identity(0.0));\ncapture('mixed-return-true', mixedReturn(true));\ncapture('mixed-return-false', mixedReturn(false));\ncapture('mixed-local-true', mixedLocal(true));\ncapture('mixed-local-false', mixedLocal(false));\ncapture('parameter-subtract', subtract(1, 1));\nvar object = { integer: 0, decimal: 0.0 };\ncapture('object-integer', object.integer);\ncapture('object-double', object.decimal);\nvar array = [0, 0.0];\ncapture('array-first', array[0]);\ncapture('array-second', array[1]);\ncapture('typeof-number', typeof second);\ncapture('arithmetic-value', first + second);\ncapture('strict-comparison', first === second);\ncapture('numeric-stringification', String(second));\ncapture('object-identity', object === object);\n",
+        "var whole = 12;\nvar fraction = 2.5;\ncapture('variant-whole', whole);\ncapture('variant-fraction', fraction);\ncapture('variant-negative', -7);\ncapture('variant-different', whole !== fraction);\ncapture('variant-null', null);\ncapture('variant-plus-double', whole + fraction);\nfunction chooseDifferent(flag) {\n  if (flag) return 3;\n  return 5.5;\n}\nfunction localDifferent(flag) {\n  var inner;\n  if (flag) {\n    inner = 13;\n  } else {\n    inner = 1.25;\n  }\n  return inner;\n}\nfunction minusDifferent(left, right) {\n  return left - right;\n}\nfunction passthroughDifferent(value) {\n  return value;\n}\ncapture('variant-return-true', chooseDifferent(true));\ncapture('variant-return-false', chooseDifferent(false));\ncapture('variant-local-true', localDifferent(true));\ncapture('variant-local-false', localDifferent(false));\ncapture('variant-subtract', minusDifferent(17, 4));\ncapture('variant-identity-int', passthroughDifferent(23));\ncapture('variant-identity-double', passthroughDifferent(3.5));\nvar alternateArray = [3, 2.5];\ncapture('variant-array-integer', alternateArray[0]);\ncapture('variant-array-fraction', alternateArray[1]);\nvar alternateObject = { alpha: 4, beta: 6.5 };\ncapture('variant-object-integer', alternateObject.alpha);\ncapture('variant-object-double', alternateObject.beta);\ncapture('variant-subtract-literals', 9 - 2);\n",
+        "var sharedValue = 0.0;\nfunction sharedNumber() {\n  return 0.0;\n}\ncapture('shared-initial', sharedValue);\ncapture('direct-eval-integer', eval('0'));\ncapture('direct-eval-double', eval('0.0'));\ncapture('indirect-eval-integer', (0, eval)('0'));\ncapture('indirect-eval-double', (0, eval)('0.0'));\nprobe.executeScript(\n  \"capture('host-eval-double',sharedValue); capture('host-eval-function',sharedNumber()); var nestedGlobal=0.0;\"\n);\ncapture('host-eval-retained', nestedGlobal);\nvar evolving = [0];\nvar alias = evolving;\ncapture('array-before-widen', evolving[0]);\nevolving[1] = 0.0;\ncapture('array-after-widen', alias[0]);\ncapture('array-new-double', alias[1]);\nevolving[2] = 0.5;\ncapture('array-after-fraction', alias[0]);\ncapture('array-fraction', alias[2]);\ncapture('scalar-signed-reciprocal', 1 / -0);\nvar signed = [1];\nsigned[1] = -0;\ncapture('array-signed-zero', signed[1]);\ncapture('array-signed-reciprocal', 1 / signed[1]);\nhostMap.put('integer', 0);\nhostMap.put('double', 0.0);\nhostMap.put('null', null);\nhostMap.put('long', hostLong);\nvar copyMap = new HashMap();\ncopyMap.putAll(hostMap);\nvar numericKeys = new HashMap();\nnumericKeys.put(0, 'integer');\nnumericKeys.put(0.0, 'double');\ncapture('java-numeric-keys-size', numericKeys.size());\ncapture('java-numeric-keys-integer', numericKeys.get(0));\ncapture('java-numeric-keys-double', numericKeys.get(0.0));\ncapture('map-copy-integer', copyMap.get('integer'));\ncapture('map-copy-double', copyMap.get('double'));\ncapture('map-copy-null', copyMap.get('null'));\ncapture('map-copy-long', copyMap.get('long'));\ncapture('long-plus-zero', hostLong + 0);\ncapture('host-double', hostDouble);\ncapture('json-parse-integer', JSON.parse('0'));\ncapture('json-parse-double', JSON.parse('0.0'));\ntry {\n  throw 'expected';\n} catch (error) {\n  capture('catch-retained', sharedValue);\n}\n",
+        "capture('later-script-variable', sharedValue);\ncapture('later-script-function', sharedNumber());\ncapture('later-script-map-double', hostMap.get('double'));\ncapture('later-script-map-long', hostMap.get('long'));\n"
+      ]
+    },
+    {
+      "id": "shadow/nonfinite",
+      "program": "shadow",
+      "family": "nonfinite",
+      "keys": ["shadow/scalar-signed-reciprocal", "shadow/array-signed-reciprocal"],
+      "legacy": "docs/inventory/number-shadow-oracle.json",
+      "links": [
+        {
+          "pointer": "/native/cases/60",
+          "key": "shadow/scalar-signed-reciprocal",
+          "javaClass": "java.lang.Double",
+          "javaText": "-Infinity"
+        },
+        {
+          "pointer": "/native/cases/62",
+          "key": "shadow/array-signed-reciprocal",
+          "javaClass": "java.lang.Double",
+          "javaText": "Infinity"
+        }
+      ],
+      "segments": [
+        "var first = 0;\nvar second = 0.0;\ncapture('literal-integer', first);\ncapture('literal-double', second);\ncapture('direct-integer', 0);\ncapture('direct-double', 0.0);\ncapture('direct-subtract', 1 - 1);\ncapture('negative-zero', -0);\ncapture('conversion-number', Number(0));\nvar globalValue = 0;\ncapture('global-before', globalValue);\nglobalValue = 0.0;\ncapture('global-after', globalValue);\nif (true) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-integer', globalValue);\nif (false) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-double', globalValue);\nfunction intReturn() {\n  return 0;\n}\nfunction doubleReturn() {\n  return 0.0;\n}\nfunction identity(value) {\n  return value;\n}\nfunction mixedReturn(flag) {\n  if (flag) return 0;\n  return 0.0;\n}\nfunction mixedLocal(flag) {\n  var result;\n  if (flag) {\n    result = 0;\n  } else {\n    result = 0.0;\n  }\n  return result;\n}\nfunction subtract(left, right) {\n  return left - right;\n}\ncapture('function-integer', intReturn());\ncapture('function-double', doubleReturn());\ncapture('identity-integer', identity(0));\ncapture('identity-double', identity(0.0));\ncapture('mixed-return-true', mixedReturn(true));\ncapture('mixed-return-false', mixedReturn(false));\ncapture('mixed-local-true', mixedLocal(true));\ncapture('mixed-local-false', mixedLocal(false));\ncapture('parameter-subtract', subtract(1, 1));\nvar object = { integer: 0, decimal: 0.0 };\ncapture('object-integer', object.integer);\ncapture('object-double', object.decimal);\nvar array = [0, 0.0];\ncapture('array-first', array[0]);\ncapture('array-second', array[1]);\ncapture('typeof-number', typeof second);\ncapture('arithmetic-value', first + second);\ncapture('strict-comparison', first === second);\ncapture('numeric-stringification', String(second));\ncapture('object-identity', object === object);\n",
+        "var whole = 12;\nvar fraction = 2.5;\ncapture('variant-whole', whole);\ncapture('variant-fraction', fraction);\ncapture('variant-negative', -7);\ncapture('variant-different', whole !== fraction);\ncapture('variant-null', null);\ncapture('variant-plus-double', whole + fraction);\nfunction chooseDifferent(flag) {\n  if (flag) return 3;\n  return 5.5;\n}\nfunction localDifferent(flag) {\n  var inner;\n  if (flag) {\n    inner = 13;\n  } else {\n    inner = 1.25;\n  }\n  return inner;\n}\nfunction minusDifferent(left, right) {\n  return left - right;\n}\nfunction passthroughDifferent(value) {\n  return value;\n}\ncapture('variant-return-true', chooseDifferent(true));\ncapture('variant-return-false', chooseDifferent(false));\ncapture('variant-local-true', localDifferent(true));\ncapture('variant-local-false', localDifferent(false));\ncapture('variant-subtract', minusDifferent(17, 4));\ncapture('variant-identity-int', passthroughDifferent(23));\ncapture('variant-identity-double', passthroughDifferent(3.5));\nvar alternateArray = [3, 2.5];\ncapture('variant-array-integer', alternateArray[0]);\ncapture('variant-array-fraction', alternateArray[1]);\nvar alternateObject = { alpha: 4, beta: 6.5 };\ncapture('variant-object-integer', alternateObject.alpha);\ncapture('variant-object-double', alternateObject.beta);\ncapture('variant-subtract-literals', 9 - 2);\n",
+        "var sharedValue = 0.0;\nfunction sharedNumber() {\n  return 0.0;\n}\ncapture('shared-initial', sharedValue);\ncapture('direct-eval-integer', eval('0'));\ncapture('direct-eval-double', eval('0.0'));\ncapture('indirect-eval-integer', (0, eval)('0'));\ncapture('indirect-eval-double', (0, eval)('0.0'));\nprobe.executeScript(\n  \"capture('host-eval-double',sharedValue); capture('host-eval-function',sharedNumber()); var nestedGlobal=0.0;\"\n);\ncapture('host-eval-retained', nestedGlobal);\nvar evolving = [0];\nvar alias = evolving;\ncapture('array-before-widen', evolving[0]);\nevolving[1] = 0.0;\ncapture('array-after-widen', alias[0]);\ncapture('array-new-double', alias[1]);\nevolving[2] = 0.5;\ncapture('array-after-fraction', alias[0]);\ncapture('array-fraction', alias[2]);\ncapture('scalar-signed-reciprocal', 1 / -0);\nvar signed = [1];\nsigned[1] = -0;\ncapture('array-signed-zero', signed[1]);\ncapture('array-signed-reciprocal', 1 / signed[1]);\nhostMap.put('integer', 0);\nhostMap.put('double', 0.0);\nhostMap.put('null', null);\nhostMap.put('long', hostLong);\nvar copyMap = new HashMap();\ncopyMap.putAll(hostMap);\nvar numericKeys = new HashMap();\nnumericKeys.put(0, 'integer');\nnumericKeys.put(0.0, 'double');\ncapture('java-numeric-keys-size', numericKeys.size());\ncapture('java-numeric-keys-integer', numericKeys.get(0));\ncapture('java-numeric-keys-double', numericKeys.get(0.0));\ncapture('map-copy-integer', copyMap.get('integer'));\ncapture('map-copy-double', copyMap.get('double'));\ncapture('map-copy-null', copyMap.get('null'));\ncapture('map-copy-long', copyMap.get('long'));\ncapture('long-plus-zero', hostLong + 0);\ncapture('host-double', hostDouble);\ncapture('json-parse-integer', JSON.parse('0'));\ncapture('json-parse-double', JSON.parse('0.0'));\ntry {\n  throw 'expected';\n} catch (error) {\n  capture('catch-retained', sharedValue);\n}\n",
+        "capture('later-script-variable', sharedValue);\ncapture('later-script-function', sharedNumber());\ncapture('later-script-map-double', hostMap.get('double'));\ncapture('later-script-map-long', hostMap.get('long'));\n"
+      ]
+    },
+    {
+      "id": "shadow/numeric-key-identity",
+      "program": "shadow",
+      "family": "numeric-key-identity",
+      "keys": [
+        "shadow/java-numeric-keys-size",
+        "shadow/java-numeric-keys-integer",
+        "shadow/java-numeric-keys-double"
+      ],
+      "legacy": "docs/inventory/number-shadow-oracle.json",
+      "links": [
+        {
+          "pointer": "/native/cases/63",
+          "key": "shadow/java-numeric-keys-size",
+          "javaClass": "java.lang.Integer",
+          "javaText": "2"
+        },
+        {
+          "pointer": "/native/cases/64",
+          "key": "shadow/java-numeric-keys-integer",
+          "javaClass": "java.lang.String",
+          "javaText": "integer"
+        },
+        {
+          "pointer": "/native/cases/65",
+          "key": "shadow/java-numeric-keys-double",
+          "javaClass": "java.lang.String",
+          "javaText": "double"
+        }
+      ],
+      "segments": [
+        "var first = 0;\nvar second = 0.0;\ncapture('literal-integer', first);\ncapture('literal-double', second);\ncapture('direct-integer', 0);\ncapture('direct-double', 0.0);\ncapture('direct-subtract', 1 - 1);\ncapture('negative-zero', -0);\ncapture('conversion-number', Number(0));\nvar globalValue = 0;\ncapture('global-before', globalValue);\nglobalValue = 0.0;\ncapture('global-after', globalValue);\nif (true) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-integer', globalValue);\nif (false) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-double', globalValue);\nfunction intReturn() {\n  return 0;\n}\nfunction doubleReturn() {\n  return 0.0;\n}\nfunction identity(value) {\n  return value;\n}\nfunction mixedReturn(flag) {\n  if (flag) return 0;\n  return 0.0;\n}\nfunction mixedLocal(flag) {\n  var result;\n  if (flag) {\n    result = 0;\n  } else {\n    result = 0.0;\n  }\n  return result;\n}\nfunction subtract(left, right) {\n  return left - right;\n}\ncapture('function-integer', intReturn());\ncapture('function-double', doubleReturn());\ncapture('identity-integer', identity(0));\ncapture('identity-double', identity(0.0));\ncapture('mixed-return-true', mixedReturn(true));\ncapture('mixed-return-false', mixedReturn(false));\ncapture('mixed-local-true', mixedLocal(true));\ncapture('mixed-local-false', mixedLocal(false));\ncapture('parameter-subtract', subtract(1, 1));\nvar object = { integer: 0, decimal: 0.0 };\ncapture('object-integer', object.integer);\ncapture('object-double', object.decimal);\nvar array = [0, 0.0];\ncapture('array-first', array[0]);\ncapture('array-second', array[1]);\ncapture('typeof-number', typeof second);\ncapture('arithmetic-value', first + second);\ncapture('strict-comparison', first === second);\ncapture('numeric-stringification', String(second));\ncapture('object-identity', object === object);\n",
+        "var whole = 12;\nvar fraction = 2.5;\ncapture('variant-whole', whole);\ncapture('variant-fraction', fraction);\ncapture('variant-negative', -7);\ncapture('variant-different', whole !== fraction);\ncapture('variant-null', null);\ncapture('variant-plus-double', whole + fraction);\nfunction chooseDifferent(flag) {\n  if (flag) return 3;\n  return 5.5;\n}\nfunction localDifferent(flag) {\n  var inner;\n  if (flag) {\n    inner = 13;\n  } else {\n    inner = 1.25;\n  }\n  return inner;\n}\nfunction minusDifferent(left, right) {\n  return left - right;\n}\nfunction passthroughDifferent(value) {\n  return value;\n}\ncapture('variant-return-true', chooseDifferent(true));\ncapture('variant-return-false', chooseDifferent(false));\ncapture('variant-local-true', localDifferent(true));\ncapture('variant-local-false', localDifferent(false));\ncapture('variant-subtract', minusDifferent(17, 4));\ncapture('variant-identity-int', passthroughDifferent(23));\ncapture('variant-identity-double', passthroughDifferent(3.5));\nvar alternateArray = [3, 2.5];\ncapture('variant-array-integer', alternateArray[0]);\ncapture('variant-array-fraction', alternateArray[1]);\nvar alternateObject = { alpha: 4, beta: 6.5 };\ncapture('variant-object-integer', alternateObject.alpha);\ncapture('variant-object-double', alternateObject.beta);\ncapture('variant-subtract-literals', 9 - 2);\n",
+        "var sharedValue = 0.0;\nfunction sharedNumber() {\n  return 0.0;\n}\ncapture('shared-initial', sharedValue);\ncapture('direct-eval-integer', eval('0'));\ncapture('direct-eval-double', eval('0.0'));\ncapture('indirect-eval-integer', (0, eval)('0'));\ncapture('indirect-eval-double', (0, eval)('0.0'));\nprobe.executeScript(\n  \"capture('host-eval-double',sharedValue); capture('host-eval-function',sharedNumber()); var nestedGlobal=0.0;\"\n);\ncapture('host-eval-retained', nestedGlobal);\nvar evolving = [0];\nvar alias = evolving;\ncapture('array-before-widen', evolving[0]);\nevolving[1] = 0.0;\ncapture('array-after-widen', alias[0]);\ncapture('array-new-double', alias[1]);\nevolving[2] = 0.5;\ncapture('array-after-fraction', alias[0]);\ncapture('array-fraction', alias[2]);\ncapture('scalar-signed-reciprocal', 1 / -0);\nvar signed = [1];\nsigned[1] = -0;\ncapture('array-signed-zero', signed[1]);\ncapture('array-signed-reciprocal', 1 / signed[1]);\nhostMap.put('integer', 0);\nhostMap.put('double', 0.0);\nhostMap.put('null', null);\nhostMap.put('long', hostLong);\nvar copyMap = new HashMap();\ncopyMap.putAll(hostMap);\nvar numericKeys = new HashMap();\nnumericKeys.put(0, 'integer');\nnumericKeys.put(0.0, 'double');\ncapture('java-numeric-keys-size', numericKeys.size());\ncapture('java-numeric-keys-integer', numericKeys.get(0));\ncapture('java-numeric-keys-double', numericKeys.get(0.0));\ncapture('map-copy-integer', copyMap.get('integer'));\ncapture('map-copy-double', copyMap.get('double'));\ncapture('map-copy-null', copyMap.get('null'));\ncapture('map-copy-long', copyMap.get('long'));\ncapture('long-plus-zero', hostLong + 0);\ncapture('host-double', hostDouble);\ncapture('json-parse-integer', JSON.parse('0'));\ncapture('json-parse-double', JSON.parse('0.0'));\ntry {\n  throw 'expected';\n} catch (error) {\n  capture('catch-retained', sharedValue);\n}\n",
+        "capture('later-script-variable', sharedValue);\ncapture('later-script-function', sharedNumber());\ncapture('later-script-map-double', hostMap.get('double'));\ncapture('later-script-map-long', hostMap.get('long'));\n"
+      ]
+    },
+    {
+      "id": "shadow/long",
+      "program": "shadow",
+      "family": "long",
+      "keys": ["shadow/map-copy-long", "shadow/later-script-map-long"],
+      "legacy": "docs/inventory/number-shadow-oracle.json",
+      "links": [
+        {
+          "pointer": "/native/cases/69",
+          "key": "shadow/map-copy-long",
+          "javaClass": "java.lang.Long",
+          "javaText": "9007199254740993"
+        },
+        {
+          "pointer": "/native/cases/78",
+          "key": "shadow/later-script-map-long",
+          "javaClass": "java.lang.Long",
+          "javaText": "9007199254740993"
+        }
+      ],
+      "segments": [
+        "var first = 0;\nvar second = 0.0;\ncapture('literal-integer', first);\ncapture('literal-double', second);\ncapture('direct-integer', 0);\ncapture('direct-double', 0.0);\ncapture('direct-subtract', 1 - 1);\ncapture('negative-zero', -0);\ncapture('conversion-number', Number(0));\nvar globalValue = 0;\ncapture('global-before', globalValue);\nglobalValue = 0.0;\ncapture('global-after', globalValue);\nif (true) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-integer', globalValue);\nif (false) {\n  globalValue = 0;\n} else {\n  globalValue = 0.0;\n}\ncapture('global-branch-double', globalValue);\nfunction intReturn() {\n  return 0;\n}\nfunction doubleReturn() {\n  return 0.0;\n}\nfunction identity(value) {\n  return value;\n}\nfunction mixedReturn(flag) {\n  if (flag) return 0;\n  return 0.0;\n}\nfunction mixedLocal(flag) {\n  var result;\n  if (flag) {\n    result = 0;\n  } else {\n    result = 0.0;\n  }\n  return result;\n}\nfunction subtract(left, right) {\n  return left - right;\n}\ncapture('function-integer', intReturn());\ncapture('function-double', doubleReturn());\ncapture('identity-integer', identity(0));\ncapture('identity-double', identity(0.0));\ncapture('mixed-return-true', mixedReturn(true));\ncapture('mixed-return-false', mixedReturn(false));\ncapture('mixed-local-true', mixedLocal(true));\ncapture('mixed-local-false', mixedLocal(false));\ncapture('parameter-subtract', subtract(1, 1));\nvar object = { integer: 0, decimal: 0.0 };\ncapture('object-integer', object.integer);\ncapture('object-double', object.decimal);\nvar array = [0, 0.0];\ncapture('array-first', array[0]);\ncapture('array-second', array[1]);\ncapture('typeof-number', typeof second);\ncapture('arithmetic-value', first + second);\ncapture('strict-comparison', first === second);\ncapture('numeric-stringification', String(second));\ncapture('object-identity', object === object);\n",
+        "var whole = 12;\nvar fraction = 2.5;\ncapture('variant-whole', whole);\ncapture('variant-fraction', fraction);\ncapture('variant-negative', -7);\ncapture('variant-different', whole !== fraction);\ncapture('variant-null', null);\ncapture('variant-plus-double', whole + fraction);\nfunction chooseDifferent(flag) {\n  if (flag) return 3;\n  return 5.5;\n}\nfunction localDifferent(flag) {\n  var inner;\n  if (flag) {\n    inner = 13;\n  } else {\n    inner = 1.25;\n  }\n  return inner;\n}\nfunction minusDifferent(left, right) {\n  return left - right;\n}\nfunction passthroughDifferent(value) {\n  return value;\n}\ncapture('variant-return-true', chooseDifferent(true));\ncapture('variant-return-false', chooseDifferent(false));\ncapture('variant-local-true', localDifferent(true));\ncapture('variant-local-false', localDifferent(false));\ncapture('variant-subtract', minusDifferent(17, 4));\ncapture('variant-identity-int', passthroughDifferent(23));\ncapture('variant-identity-double', passthroughDifferent(3.5));\nvar alternateArray = [3, 2.5];\ncapture('variant-array-integer', alternateArray[0]);\ncapture('variant-array-fraction', alternateArray[1]);\nvar alternateObject = { alpha: 4, beta: 6.5 };\ncapture('variant-object-integer', alternateObject.alpha);\ncapture('variant-object-double', alternateObject.beta);\ncapture('variant-subtract-literals', 9 - 2);\n",
+        "var sharedValue = 0.0;\nfunction sharedNumber() {\n  return 0.0;\n}\ncapture('shared-initial', sharedValue);\ncapture('direct-eval-integer', eval('0'));\ncapture('direct-eval-double', eval('0.0'));\ncapture('indirect-eval-integer', (0, eval)('0'));\ncapture('indirect-eval-double', (0, eval)('0.0'));\nprobe.executeScript(\n  \"capture('host-eval-double',sharedValue); capture('host-eval-function',sharedNumber()); var nestedGlobal=0.0;\"\n);\ncapture('host-eval-retained', nestedGlobal);\nvar evolving = [0];\nvar alias = evolving;\ncapture('array-before-widen', evolving[0]);\nevolving[1] = 0.0;\ncapture('array-after-widen', alias[0]);\ncapture('array-new-double', alias[1]);\nevolving[2] = 0.5;\ncapture('array-after-fraction', alias[0]);\ncapture('array-fraction', alias[2]);\ncapture('scalar-signed-reciprocal', 1 / -0);\nvar signed = [1];\nsigned[1] = -0;\ncapture('array-signed-zero', signed[1]);\ncapture('array-signed-reciprocal', 1 / signed[1]);\nhostMap.put('integer', 0);\nhostMap.put('double', 0.0);\nhostMap.put('null', null);\nhostMap.put('long', hostLong);\nvar copyMap = new HashMap();\ncopyMap.putAll(hostMap);\nvar numericKeys = new HashMap();\nnumericKeys.put(0, 'integer');\nnumericKeys.put(0.0, 'double');\ncapture('java-numeric-keys-size', numericKeys.size());\ncapture('java-numeric-keys-integer', numericKeys.get(0));\ncapture('java-numeric-keys-double', numericKeys.get(0.0));\ncapture('map-copy-integer', copyMap.get('integer'));\ncapture('map-copy-double', copyMap.get('double'));\ncapture('map-copy-null', copyMap.get('null'));\ncapture('map-copy-long', copyMap.get('long'));\ncapture('long-plus-zero', hostLong + 0);\ncapture('host-double', hostDouble);\ncapture('json-parse-integer', JSON.parse('0'));\ncapture('json-parse-double', JSON.parse('0.0'));\ntry {\n  throw 'expected';\n} catch (error) {\n  capture('catch-retained', sharedValue);\n}\n",
+        "capture('later-script-variable', sharedValue);\ncapture('later-script-function', sharedNumber());\ncapture('later-script-map-double', hostMap.get('double'));\ncapture('later-script-map-long', hostMap.get('long'));\n"
+      ]
+    }
+  ]
+}
