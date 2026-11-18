@@ -2,6 +2,7 @@ import { expect, test, type Page } from './support/runtime-test';
 import { headerReadCountFixture, headerReadCountNativeXml } from '../fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '../../packages/legacy-import/src/index';
 import { headerRule } from '../fixtures/header-execution';
+import { newFunction } from '@xtea/model';
 import { reloadSettled, settled } from './support/settle';
 
 async function seed(
@@ -15,6 +16,32 @@ async function seed(
   m.document.menus = [{ id: 'read-menu', name: '読取メニュー', functions: [m.root.id] }];
   m.header.details[0]!.attributes.UNKNOWN_READ_SETTING = 'keep-visible';
   change?.(m);
+  // Paging/RETURN_ROWS are browser journeys, not 106 independent record-create
+  // journeys. Seed their larger data set through one normal retained execution.
+  const bulkSeed = rows > 3 ? newFunction(prefix + '_SEED', m.table, 'XF000') : undefined;
+  if (bulkSeed) {
+    bulkSeed.scripts = [
+      headerRule(
+        `
+        var inserted = 0;
+        for (var code of ['A', 'B']) {
+          var parent = instance.createTableOperator('INSERT', '${m.table.id}');
+          parent.setValueOf('TENANT', 2026);parent.setValueOf('CODE', code);
+          parent.setValueOf('TITLE', code + ' parent');parent.execute();inserted++;
+          for (var seq = 1; seq <= ${rows}; seq++) {
+            var row = instance.createTableOperator('INSERT', '${m.rows.id}');
+            row.setValueOf('YEAR', 2026);row.setValueOf('OWNER', code);
+            row.setValueOf('SEQ', seq);row.setValueOf('LABEL', code + ' row ' + seq);
+            row.setValueOf('COST', seq);row.execute();inserted++;
+          }
+        }
+        instance.commit();instance.returnMap.put('INSERTED', inserted);
+      `,
+        'execute',
+      ),
+    ];
+    m.document.functions.push(bulkSeed);
+  }
   if (native) {
     const xml = headerReadCountNativeXml(m);
     const { bundle, sources } = importLegacyFiles({
@@ -46,6 +73,16 @@ async function seed(
       })
     ).ok(),
   ).toBe(true);
+  if (bulkSeed) {
+    const response = await page.request.post(base + '/execute/' + bulkSeed.id + '/start', {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+    });
+    expect(response.ok()).toBe(true);
+    const seeded = await response.json();
+    expect(seeded.status, seeded.error).toBe('completed');
+    expect(seeded.result.INSERTED).toBe(2 * (rows + 1));
+    return { ...m, base, project };
+  }
   for (const code of ['A', 'B']) {
     expect(
       (

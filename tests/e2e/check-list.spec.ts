@@ -28,7 +28,14 @@ import { deleteCheckListFixture, deleteCheckListTitles } from '../fixtures/check
 import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { focusOn, pressFocused, reloadSettled, settled, startAndSettle } from './support/settle';
+import {
+  focusOn,
+  pressFocused,
+  pressKey,
+  reloadSettled,
+  settled,
+  startAndSettle,
+} from './support/settle';
 
 test('checklist restores initial choices after reload, keeps filtered choices and saves once', async ({
   page,
@@ -661,8 +668,13 @@ for (const type of ['XF110', 'XF310'] as const) {
     const answer = async (title: string) => {
       let checklist = page.getByRole('dialog', { name: title, exact: true });
       await expect(checklist.getByRole('checkbox', { name: 'Beta' })).toBeChecked();
-      await focusOn(checklist.getByRole('checkbox', { name: 'Alpha' }));
-      await pressFocused(page, 'Space');
+      const alpha = checklist.getByRole('checkbox', { name: 'Alpha' });
+      // In the nested owner transition, a delayed restore must not steal focus.
+      if (title === 'Nested evaluator choices') {
+        await focusOn(alpha);
+        await pressFocused(page, 'Space');
+      } else await pressKey(alpha, 'Space');
+      await expect(alpha).toBeFocused();
       await reloadSettled(page);
       checklist = page.getByRole('dialog', { name: title, exact: true });
       await expect(checklist.getByRole('status')).toContainText('2件を選択');
@@ -820,10 +832,14 @@ for (const alternate of [false, true])
           dialog.getByRole('checkbox', { name: 'Alpha', exact: true }),
         ).not.toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
-        await focusOn(dialog.getByRole('checkbox', { name: 'Alpha', exact: true }));
-        await pressFocused(page, 'Space');
+        const alpha = dialog.getByRole('checkbox', { name: 'Alpha', exact: true });
+        if (stage === 'L:child') {
+          await focusOn(alpha);
+          await pressFocused(page, 'Space');
+        } else await pressKey(alpha, 'Space');
+        await expect(alpha).toBeFocused();
         await reloadSettled(page);
-        await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
+        await expect(alpha).toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
         await expect(dialog.getByRole('status')).toContainText('2件を選択');
         await expect(dialog.locator('.checklist-rows label')).toHaveText(['Alpha', 'Beta']);
@@ -1116,10 +1132,14 @@ for (const alternate of [false, true])
         await expect(
           dialog.getByRole('checkbox', { name: 'Alpha', exact: true }),
         ).not.toBeChecked();
-        await focusOn(dialog.getByRole('checkbox', { name: 'Alpha', exact: true }));
-        await pressFocused(page, 'Space');
+        const alpha = dialog.getByRole('checkbox', { name: 'Alpha', exact: true });
+        if (stage === 'child') {
+          await focusOn(alpha);
+          await pressFocused(page, 'Space');
+        } else await pressKey(alpha, 'Space');
+        await expect(alpha).toBeFocused();
         await reloadSettled(page);
-        await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
+        await expect(alpha).toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
         await expect(dialog.getByRole('status')).toContainText('2件を選択');
         await expect(dialog.locator('.checklist-rows label')).toHaveText(['Alpha', 'Beta']);
