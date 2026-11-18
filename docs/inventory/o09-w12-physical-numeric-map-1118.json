@@ -1,0 +1,3928 @@
+{
+  "format": "xtea-o09-w12-finite-physical-numeric-map-v1",
+  "kind": "finite-boundary-evidence-and-open-contracts-not-compatibility-promotion",
+  "nativeCapture": {
+    "file": "docs/inventory/driver-physical-columns-1118-reference.json",
+    "sha256": "aaa073eb132d2761855fbedde5a33c9b2d5c022fe2f426eb57421b853702093a"
+  },
+  "classification": {
+    "file": "docs/inventory/o09-numeric-classification-1118.json",
+    "sha256": "fafc04653cb55a3cae35a79966d1e68fd0b83a5711fbe69ba74d78080af3be75"
+  },
+  "counts": {
+    "physicalPointers": 96,
+    "numericPointers": 197,
+    "numericFreshBoundary": 12,
+    "numericWithoutFreshBoundary": 185,
+    "numericFullContractsClosed": 0
+  },
+  "columns": [
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/binary/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/binary/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/binary/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/binary/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/pinned/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-button-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/binary/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/binary/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/binary/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/binary/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/pinned/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-column-value-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/binary/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/binary/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/binary/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/binary/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/pinned/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-execution-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/binary/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/binary/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/binary/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/binary/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/pinned/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-header-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/binary/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/binary/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/binary/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/binary/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/pinned/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-return-routing-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/binary/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/binary/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/binary/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/binary/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/binary/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/binary/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/34",
+      "payloadSha256": "f37e3cf34177838786b44d738e9e91b79a40808b26523404e9bacda91fe78ba6",
+      "identity": {
+        "type": "DECIMAL",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/37",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/35",
+      "payloadSha256": "e2d1fe9f97ede810407f3b9d36384a05de17d217986566d376ab2feb10e09cfc",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "initialize"
+      },
+      "freshPointer": "/pinned/physicalColumns/39",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/36",
+      "payloadSha256": "a70edc069179abdef76b1d892c78ef6787557fd08dc59b3d7c2f649ef1044737",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/37",
+      "payloadSha256": "06465f921cc4c12226db6c7b876dea648000f536a4c22761f9d15f347fef1e23",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/40",
+      "projection": "Original receiver-empty argument equals actual original TableOperator physical-SQL-NULL -> string-empty normalization; typed DOUBLE empty INSERT itself refuses. NOT same physical empty input. Original column output class/text only.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/38",
+      "payloadSha256": "6c8c517bc1f400f85b4933b9f2f98b1ca965098ef4a60bba7c03bbeb9b2cb9aa",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-null"
+      },
+      "freshPointer": "/pinned/physicalColumns/42",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/39",
+      "payloadSha256": "7a2dc63e121bd9f3bb3e3afd70136f6cf162cb8b1cb385f6a2aa1df8ebdcd02f",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-empty"
+      },
+      "freshPointer": "/pinned/physicalColumns/43",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/40",
+      "payloadSha256": "c9427753dd37ae2b322881c63d87f45a9cd1aa251e43050a6ddccce29f3a56d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "read-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/44",
+      "projection": "Physical typed DOUBLE JDBC rounds/stores the declared input, original operator/column then exposes the same output type/value; old injected string is not a physical row.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/driver-selection-exit-reference.json",
+      "pointer": "/pinned/xf100ColumnValues/41",
+      "payloadSha256": "c80d3322c38268123cce35c9a4fae22225f07cf8d79e5305e1f0dc30e82207d4",
+      "identity": {
+        "type": "DOUBLE",
+        "mode": "set-value"
+      },
+      "freshPointer": "/pinned/physicalColumns/45",
+      "projection": "Actual constructor/initialize/current setter or physical JDBC column and actual selected map/caller; original column output class/text projection.",
+      "legacyProvenanceRepaired": false,
+      "scopeClosed": false
+    }
+  ],
+  "numeric": [
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/0",
+      "payloadSha256": "1c9652a6963928230f0b16dec59c500e9095240b0eb8f513c8dd6dfca92005ca",
+      "identity": {
+        "id": "I",
+        "family": "db-host"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/21",
+          "/pinned/physicalColumns/21"
+        ],
+        "getter": "jdbc",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/1",
+      "payloadSha256": "9bb5fbaa03fa68aba13be4b14be11f0cd0368c01a2d302b1227174082fd04a69",
+      "identity": {
+        "id": "L0",
+        "family": "db-host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/29",
+          "/pinned/physicalColumns/29"
+        ],
+        "getter": "jdbc",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/2",
+      "payloadSha256": "18dd90265d2feaf1cd6477fbef31471bbdc1cd13dcbb42229c27dbaaf0f05134",
+      "identity": {
+        "id": "LX",
+        "family": "db-host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/30",
+          "/pinned/physicalColumns/30"
+        ],
+        "getter": "jdbc",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/3",
+      "payloadSha256": "e13ad4f08faf21220f184714de25f4f4d540903442169e2baf13994f955ab798",
+      "identity": {
+        "id": "D",
+        "family": "db-host"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/46",
+          "/pinned/physicalColumns/46"
+        ],
+        "getter": "jdbc",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/4",
+      "payloadSha256": "a015646f2aa371b2658e11d306f6835e66206980046e2dbf60f6247160b9a285",
+      "identity": {
+        "id": "N",
+        "family": "db-host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Exact original DECIMAL(31,1) zero/JDBC scale/public bridge still required; fresh physical fixture is DECIMAL(31,2), not silently the same scale.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/5",
+      "payloadSha256": "8facca4a938cb5f8cbcbdf0395738d51aae26a4b509b223eaac9f76a5b8a7b34",
+      "identity": {
+        "id": "NI",
+        "family": "db-host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/15",
+          "/pinned/physicalColumns/15"
+        ],
+        "getter": "jdbc",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/6",
+      "payloadSha256": "dc4ee15db34c3c3fc3fd3fcaf10ff9ae3a414e4f88338e07e07b087ed0f67284",
+      "identity": {
+        "id": "NL",
+        "family": "db-host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/23",
+          "/pinned/physicalColumns/23"
+        ],
+        "getter": "jdbc",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/7",
+      "payloadSha256": "29e2ea0fd1e93053a9e4992c6491b9973ca2fa9c2d561c09a4203d302a017cde",
+      "identity": {
+        "id": "ND",
+        "family": "db-host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/40",
+          "/pinned/physicalColumns/40"
+        ],
+        "getter": "jdbc",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/8",
+      "payloadSha256": "dde1ae15b9cd77d4e3673b74b90dc95ac7266ca8588196b41cdb660b29649b78",
+      "identity": {
+        "id": "NATIVE_INTEGER_LONG",
+        "family": "db-host"
+      },
+      "category": "source-restated-unexecuted-original-column",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/21",
+          "/pinned/physicalColumns/21"
+        ],
+        "getter": "column",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/9",
+      "payloadSha256": "e421eae33bd0b9df8068748bf6ff890783e3b043a4fcd8bd27203c3ed5ad377b",
+      "identity": {
+        "id": "NATIVE_DOUBLE",
+        "family": "db-host"
+      },
+      "category": "source-restated-unexecuted-original-column",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/46",
+          "/pinned/physicalColumns/46"
+        ],
+        "getter": "column",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/10",
+      "payloadSha256": "2133b6834105abf36d8fecf796b416e9fdf22b3a305c818e246cf424276f8515",
+      "identity": {
+        "id": "NATIVE_DECIMAL_DOUBLE",
+        "family": "db-host"
+      },
+      "category": "source-restated-unexecuted-original-column",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/38",
+          "/pinned/physicalColumns/38"
+        ],
+        "getter": "column",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/11",
+      "payloadSha256": "0702ac37c50080e84bed537e41801309df7784299e8c05a8861acf3297b6babc",
+      "identity": {
+        "id": "NATIVE_NULL_INTEGER",
+        "family": "db-host"
+      },
+      "category": "source-restated-unexecuted-original-column",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/15",
+          "/pinned/physicalColumns/15"
+        ],
+        "getter": "column",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/12",
+      "payloadSha256": "6365bf11c1530f0ebb90b5875bd7f30156138c5ee3ce17e87ea6d8d24212bd25",
+      "identity": {
+        "id": "NATIVE_NULL_DOUBLE",
+        "family": "db-host"
+      },
+      "category": "source-restated-unexecuted-original-column",
+      "freshBoundary": {
+        "capture": "docs/inventory/driver-physical-columns-1118-reference.json",
+        "pointers": [
+          "/binary/physicalColumns/40",
+          "/pinned/physicalColumns/40"
+        ],
+        "getter": "column",
+        "projection": "Actual typed JDBC descriptor or original column descriptor, exact Java class/text. Native final public Long typeof/JSON still differs37/38; this boundary observation is NOT full expression/call/return/rollback closure."
+      },
+      "remaining": "Complete ordinary public-value/coercion/arithmetic/type/NULL/-0/Map/call/return/data contracts beyond the named boundary, findings37/38 where reached.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/13",
+      "payloadSha256": "a8d6ab140c83e31843f322bba02eed59f06cca5ec69f2a52b753fa6e1f9cbfb3",
+      "identity": {
+        "id": "null",
+        "family": "literal"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/14",
+      "payloadSha256": "c296fd208dae05df7e79f608e0c83037844f08f9e02fc2489baabed72d4449f2",
+      "identity": {
+        "id": "integer-zero",
+        "family": "literal"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/15",
+      "payloadSha256": "94ef9cccc7c9ce1d1c57fa43cf0226af1e6c4ced330c3c9553f813e3c49e0c35",
+      "identity": {
+        "id": "decimal-zero",
+        "family": "literal"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/16",
+      "payloadSha256": "34bfddb172e43f75fd2fd1096f4167caed46e67effb3ed939b00d21fc6ccb366",
+      "identity": {
+        "id": "negative-zero",
+        "family": "literal"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/17",
+      "payloadSha256": "62254698357980458ad5c494279c2558debe3a664f7355d56567f3da4ea14d4c",
+      "identity": {
+        "id": "integer-one",
+        "family": "literal"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/18",
+      "payloadSha256": "4722991c53cf9f3b9530359a4a569b2cc3064941816f6e156617572998f186e0",
+      "identity": {
+        "id": "decimal-one",
+        "family": "literal"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/19",
+      "payloadSha256": "98af61e4b298dab60dee4282649b333ca83308e753e911ca88887ab3aec472a4",
+      "identity": {
+        "id": "negative-one",
+        "family": "literal"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/20",
+      "payloadSha256": "834ca3bf3d388518ad634b0e1b303580771375a3fa8df2b0b3175a37723a043e",
+      "identity": {
+        "id": "int32-max",
+        "family": "boundary"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/21",
+      "payloadSha256": "b4ddf6b49ba43706e9911bf930c72e9199777b68b238b6d8ccd6099a44d4e48c",
+      "identity": {
+        "id": "int32-overflow",
+        "family": "boundary"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/22",
+      "payloadSha256": "d5685772334f02ef372291fc7a5ec725deb186eb5fdab10ec69323afd581c980",
+      "identity": {
+        "id": "unary-int32-min",
+        "family": "boundary"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/23",
+      "payloadSha256": "d7c0840b08dbe745a5fd40b76133872ffd75aa37e651351c1d52041ea1820301",
+      "identity": {
+        "id": "below-int32-min",
+        "family": "boundary"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/24",
+      "payloadSha256": "e9b8dfdc6cc6e9fd845e5ad9d73f03460eb2f476d6d0020d9313966a960679bd",
+      "identity": {
+        "id": "unsafe-literal-9007199254740993",
+        "family": "boundary"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/25",
+      "payloadSha256": "2e06cf0ca59afc11d008fd118a8f5785d40375db3e8ad902589be16ff5176cd1",
+      "identity": {
+        "id": "fraction",
+        "family": "literal"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/26",
+      "payloadSha256": "4afed5b8112b3f3e2ce1eb7a8b33bf97d352e92c71752e282d71f2e82132d3dd",
+      "identity": {
+        "id": "Number-zero",
+        "family": "conversion"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/27",
+      "payloadSha256": "807c882aea21a4f5228d18154dba855ce00a5be30583a0fbf9241eb69334a501",
+      "identity": {
+        "id": "Number-string-zero",
+        "family": "conversion"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/28",
+      "payloadSha256": "c69de603f916703289af6aa6922c15080e0ef8b0d006e8fcffa5fdf159d5ba4e",
+      "identity": {
+        "id": "parseInt-zero",
+        "family": "conversion"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/29",
+      "payloadSha256": "f1061311a8d2d16cf470406483f188512a0a11b0be0804b917fc0bd47058f647",
+      "identity": {
+        "id": "parseFloat-zero",
+        "family": "conversion"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/30",
+      "payloadSha256": "755febd1c60b8cdeb5ddd8a31864e5c108d7e74cbf1b6a385d2cdb08b9372d15",
+      "identity": {
+        "id": "Math-floor-zero",
+        "family": "conversion"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/31",
+      "payloadSha256": "f5720533fc50ab501adbb4156dffe1d9eaa1553e94ec5c554e8892851d58911a",
+      "identity": {
+        "id": "Math-round-zero",
+        "family": "conversion"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/32",
+      "payloadSha256": "70940a2a0729abd0b07005e0920b16b62cd80978b538dd604f48faf7dccf9cca",
+      "identity": {
+        "id": "subtract-zero",
+        "family": "operator"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/33",
+      "payloadSha256": "8cdb4d67900ea03f8f889fee4ab5ebb9b8c9da95ee0bf5e852e951002848b3c6",
+      "identity": {
+        "id": "add-zero",
+        "family": "operator"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/34",
+      "payloadSha256": "1914128cd623791466f318639ffbfe5ce1c725bb42e150d7e16010ef77f834bd",
+      "identity": {
+        "id": "multiply-zero",
+        "family": "operator"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/35",
+      "payloadSha256": "652c102700876a6389dada3c51fbd0c8420d84f21c21f9fa40ef1073178d0a5c",
+      "identity": {
+        "id": "divide-one",
+        "family": "operator"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/36",
+      "payloadSha256": "3f8bee0ed4bde632170bca39cc5c1b729015b0a472d5288bd052ec2172f4fde0",
+      "identity": {
+        "id": "remainder-zero",
+        "family": "operator"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/37",
+      "payloadSha256": "80299f943601262bf0efa6213deed00446e04d9065bf6f91c89c3307d9198e9b",
+      "identity": {
+        "id": "unary-plus-zero",
+        "family": "operator"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/38",
+      "payloadSha256": "9ce98e8cb02de9e7c8a5f5775f533b4ee5f2240ce4770a04295240161811182d",
+      "identity": {
+        "id": "unary-minus-zero",
+        "family": "operator"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/39",
+      "payloadSha256": "7f4434eb8b60695fa877a177933140bee6adcc695b94c1a90a6b412ac229f54a",
+      "identity": {
+        "id": "bitwise-zero",
+        "family": "operator"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/40",
+      "payloadSha256": "d718a2410257486b803f710fb928dd49553df8316735d1fa7b0024c03d444bc8",
+      "identity": {
+        "id": "decimal-add-zero",
+        "family": "operator"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/41",
+      "payloadSha256": "6a30dc14e58bd4ec7b837005e04f39b941440263b157c6f6fba7c19ed194c327",
+      "identity": {
+        "id": "decimal-subtract-zero",
+        "family": "operator"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/42",
+      "payloadSha256": "dc0cc75aae3f4a2aceb27e395080549fb54936d27f50e012347580a05ded251e",
+      "identity": {
+        "id": "global-integer",
+        "family": "variable"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/43",
+      "payloadSha256": "d524a312b5434ed66458a003e38ed98b585a647f52c038734cdd5991e25f8014",
+      "identity": {
+        "id": "global-double",
+        "family": "variable"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/44",
+      "payloadSha256": "f591f9cf466d9ab2bb6858264800b25ffd60b11b280fb2e323f523eda61d7bbf",
+      "identity": {
+        "id": "global-mixed-true",
+        "family": "branch"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/45",
+      "payloadSha256": "dbba7cfcbd038bd9fa945195e74c95497b49fcd2161463ec9c73c6f478dc8fa1",
+      "identity": {
+        "id": "global-mixed-false",
+        "family": "branch"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/46",
+      "payloadSha256": "c1a1057dd86752eb28135ad03fa22effdc0bc14ae3ef30b3d17e6b5b9335968e",
+      "identity": {
+        "id": "return-integer",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/47",
+      "payloadSha256": "c91641f4a8d7ea819c9a102b1f3c2f4d4413a1f6954cd22afdef7b273db5b38a",
+      "identity": {
+        "id": "return-double",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/48",
+      "payloadSha256": "0984c5627c57ff3331f9e0c2c903eca7c445c5be9dde9fec1cd250bee199ef8d",
+      "identity": {
+        "id": "identity-integer-first",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/49",
+      "payloadSha256": "5d15a2c8f225f977942b603090bef989a484e51ea5c76d8b4ba2a91d763791d7",
+      "identity": {
+        "id": "identity-double-second",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/50",
+      "payloadSha256": "e5bffa17e83555497c88aed5d38ff16086216a66b12ad3e8a0d07971e0f87a1a",
+      "identity": {
+        "id": "identity-double-third",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/51",
+      "payloadSha256": "d5240732d92476a34c61ff6992d1f49f8e2e86f1494af30d0d2969743bc8fb30",
+      "identity": {
+        "id": "identity-integer-fourth",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/52",
+      "payloadSha256": "44de98cc0add330c6c4c68e1660db5b42853a9b87977bcf182acab3b072a806f",
+      "identity": {
+        "id": "mixed-return-true",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/53",
+      "payloadSha256": "28f749f1ce9d5d025d35687a5385c0e23bd497895d17d733f8c3eef0a5be865b",
+      "identity": {
+        "id": "mixed-return-false",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/54",
+      "payloadSha256": "882e1c1db8cb60e4ab5b154646e1d598a30c52e6242fcf1fd89923b7a46fdbee",
+      "identity": {
+        "id": "mixed-local-true",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/55",
+      "payloadSha256": "389c2bbf154b22d321ed7ff0d699d68761bff37fda3f0fe02ba6a5ed87c19e00",
+      "identity": {
+        "id": "mixed-local-false",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/56",
+      "payloadSha256": "61b42c97f313fb64eab0c0e56eb41e150fe2738942c850f8529c06e04ae2aa1a",
+      "identity": {
+        "id": "parameter-subtract-int",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/57",
+      "payloadSha256": "edc007322810c4d7c5849d09121ebeef4244720c6e7bd2122ae3d52173c6596d",
+      "identity": {
+        "id": "parameter-subtract-double",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/58",
+      "payloadSha256": "7a2817717e5ce6b1cfd9d399c6388d96def8386bad8b196160128f4cce4a9893",
+      "identity": {
+        "id": "parameter-plus-int",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/59",
+      "payloadSha256": "008fe08b5476254acc0bcb374413a7bf3e45a91957852514430fa57377b99dc5",
+      "identity": {
+        "id": "parameter-plus-double",
+        "family": "function"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/60",
+      "payloadSha256": "fadca5c2c3f6e722e02ba5752f9a970e99153a46185f6d2e93ebbc053415c9af",
+      "identity": {
+        "id": "object-integer",
+        "family": "storage"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/61",
+      "payloadSha256": "7c50174ef6316fdf00c4892e49e25471fb181ed8bb46cfc1234baf2c3cad7f4a",
+      "identity": {
+        "id": "object-double",
+        "family": "storage"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/62",
+      "payloadSha256": "77f5e50f64135ca9361057ae1dae894b35d8a8c30da1dfede61279959cc2e7e1",
+      "identity": {
+        "id": "mixed-array-integer-slot",
+        "family": "storage"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/63",
+      "payloadSha256": "0f86884b03e64742e178cfba3891e1b8c207e688b01a15bdb6c11656eed1103c",
+      "identity": {
+        "id": "mixed-array-double-slot",
+        "family": "storage"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/64",
+      "payloadSha256": "363973ffda2e28347c06d653e2afbbb4f7edeea511b7b02c61f8038fc551c032",
+      "identity": {
+        "id": "get-integer",
+        "family": "map"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/65",
+      "payloadSha256": "c9db734db83bc192f217b98c4f9fd56e5e9a427c9a59aaa299d2cf71e8638036",
+      "identity": {
+        "id": "get-double",
+        "family": "map"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/66",
+      "payloadSha256": "833ca1390aa0084ec160ad5b9674e04af38159d0b2887ffbae42a2e35c2e928f",
+      "identity": {
+        "id": "putAll-integer",
+        "family": "map"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/67",
+      "payloadSha256": "457899aac793cf99f077f8cbf01df1a95fa1dd3b37a31f2b0757f2f6a023a30c",
+      "identity": {
+        "id": "putAll-double",
+        "family": "map"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/68",
+      "payloadSha256": "3cfa2d7aeb4830a02146f825724d1c0b42d301f7b9fef60d20d44f3d0a723ab8",
+      "identity": {
+        "id": "replacement-double",
+        "family": "map"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/69",
+      "payloadSha256": "f01f4ce211aa28b9c6fb5f9494522a0fb76e51a3b78e426a5771e4a9a5acc62c",
+      "identity": {
+        "id": "clear-missing",
+        "family": "map"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/70",
+      "payloadSha256": "4c8d45a625ed42e2784619e168e99642e4e446dae7662da8abda1eec4bd370a7",
+      "identity": {
+        "id": "literal-integer",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/71",
+      "payloadSha256": "bf9998ebafc669dbf5a0300e4e65917773e2830d60c83e479dce69967bcc5e94",
+      "identity": {
+        "id": "literal-double",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/72",
+      "payloadSha256": "fb1d232cbc8e124c3e7ac6e20992aed1a6fbeb2e60fdcdd3aad14b274700facd",
+      "identity": {
+        "id": "variable-double",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/73",
+      "payloadSha256": "4c10fd38dde1509747b596fe2d4ddcacf5a5f23928fd44beb52683f60daca818",
+      "identity": {
+        "id": "function-integer",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/74",
+      "payloadSha256": "3c9a03e74a551410f43465f05fff7c4801f46277fb8b929d5746e5df913d361a",
+      "identity": {
+        "id": "function-mixed-return",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/75",
+      "payloadSha256": "faab091adfd2ffb157de6044fbc7e963fcfc9fe79f8751e9ea948ab9293f1939",
+      "identity": {
+        "id": "subtraction",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/76",
+      "payloadSha256": "b6572860bd2abb8ea61dbaaf541a3ac5fa74be670c59ad3de96d0f9036f0b9e1",
+      "identity": {
+        "id": "map-get-integer",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/77",
+      "payloadSha256": "f05348ede4148de246d7268d142537f610a95d66e3d0a4e2910ad01b73911c44",
+      "identity": {
+        "id": "map-get-double",
+        "family": "map-put-get"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/78",
+      "payloadSha256": "fd5c205f44a36e90255f2db881f6b1f763708787e3a8e9c67530a33b8201ad79",
+      "identity": {
+        "id": "literal-integer",
+        "family": "map-call"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/79",
+      "payloadSha256": "d4bbba70eb0470f3dc7e23cf6d734bce66d15c658d7b6d8bfc822f035203c366",
+      "identity": {
+        "id": "literal-double",
+        "family": "map-call"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/80",
+      "payloadSha256": "e1cab19c8670c38ea561bc7403de3e8438dec8d4333096f129e09655108901a3",
+      "identity": {
+        "id": "negative-zero",
+        "family": "map-call"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/81",
+      "payloadSha256": "981cda214ff7037b4e49151572519015bcc1bb51b87ef97f319fd4e2f65b8af0",
+      "identity": {
+        "id": "variable-double",
+        "family": "map-call"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/82",
+      "payloadSha256": "d3c4b6e24d613a9afb64aadc37d8ff11e63a7e029682d4463465a40476a116ff",
+      "identity": {
+        "id": "function-integer",
+        "family": "map-call"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/83",
+      "payloadSha256": "51639dba58c3fe4efbc94fb878e79e313d5befc237668d718dbda80cf83fad36",
+      "identity": {
+        "id": "function-mixed-return",
+        "family": "map-call"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/84",
+      "payloadSha256": "ab2078cf69866d4ada2817a970f7aa48592b22860a3670eeb29a923f79ad0d65",
+      "identity": {
+        "id": "subtraction",
+        "family": "map-call"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/85",
+      "payloadSha256": "ce0a2c0bf6069858e26d23869aa47a26edd4576a435b2894a2759d634e2978c6",
+      "identity": {
+        "id": "putAll-double",
+        "family": "map-call"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/86",
+      "payloadSha256": "998e24f214eb68b0f5236ec41f5d58f6638c6ae9e44a4d37b5b228b03e4d9dd7",
+      "identity": {
+        "id": "null",
+        "family": "map-call"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/87",
+      "payloadSha256": "3178c898da5e38870511ab4e9a8966d2418e8bb9dd0a6f4ff20053a4bb470323",
+      "identity": {
+        "id": "string-zero",
+        "family": "map-call"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/88",
+      "payloadSha256": "7cd8be53048989a02abc18cf7a128d08c60c3ce5a0f3caa3eecf0c59ce409be2",
+      "identity": {
+        "id": "exact-host-Long",
+        "family": "map-call"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/89",
+      "payloadSha256": "b496736efb0c335cb1506f95595641f8e1fc5b9653665c18fe60089f7de47cc8",
+      "identity": {
+        "id": "exact-db-Long",
+        "family": "map-call"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/90",
+      "payloadSha256": "98d8faa536c1ddb463ed2703e597e70642e9a1f59227ceaaa8e8278cf78109b2",
+      "identity": {
+        "id": "Integer-identity",
+        "family": "host"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/91",
+      "payloadSha256": "2183bae3bb95debc6cd48c27b27728362406de8d9c86ffe39cc25ae4ebdceaee",
+      "identity": {
+        "id": "Long-identity",
+        "family": "host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/92",
+      "payloadSha256": "c9bb75bdb98902a35999a6e28e736bb9e5a75bbf41192fb393666e669a81b000",
+      "identity": {
+        "id": "Double-identity",
+        "family": "host"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/93",
+      "payloadSha256": "5b442ce6a824f513e564820f467985a061e546baa8288dc09419ba1d8de2760f",
+      "identity": {
+        "id": "Long-exact-identity",
+        "family": "host"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/94",
+      "payloadSha256": "a49c49d48d26644739c530ec0c1a5d0e7fe7596b9f823b9a104c97258ed722a7",
+      "identity": {
+        "id": "Long-zero-plus-zero",
+        "family": "host-operation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/95",
+      "payloadSha256": "a09a132175961ace03217e6ea37af138df14c24e21c2172dabeb9041d83e7a2e",
+      "identity": {
+        "id": "Long-zero-minus-zero",
+        "family": "host-operation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/96",
+      "payloadSha256": "4f6983b6f11a125b796f043ebb80996c384142c62cb5456bf77827245eae7458",
+      "identity": {
+        "id": "Long-exact-plus-zero",
+        "family": "host-operation"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/97",
+      "payloadSha256": "444440b54e570b1eae1ba532f92bc9e93ab0d412edf74ba229e48e166eef0798",
+      "identity": {
+        "id": "Long-exact-map-get",
+        "family": "host-map"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/98",
+      "payloadSha256": "01c9f091baafb6ff31dcca285db40a30fd95cb1f464e2198055dd3f7d6107269",
+      "identity": {
+        "id": "INTEGER-identity",
+        "family": "db-script"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/99",
+      "payloadSha256": "aa9811cdee8d68abc286349ae57fe1962517eadc36a750380b872a4ac8d96212",
+      "identity": {
+        "id": "BIGINT-zero-identity",
+        "family": "db-script"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/100",
+      "payloadSha256": "403d28c278211fb759fe3bd040c3a0ce000302fe9530af6711da066a511c4baf",
+      "identity": {
+        "id": "BIGINT-exact-identity",
+        "family": "db-script"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/101",
+      "payloadSha256": "13e7bbf963af357e6aa5664f3d2dc4637092748feeba92f4ad183d5c9d2d716d",
+      "identity": {
+        "id": "DOUBLE-zero-identity",
+        "family": "db-script"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/102",
+      "payloadSha256": "91daff2d0697d3190563b1d7d8bf3c1633c4f5a86981819f60b9c1c14cf2223a",
+      "identity": {
+        "id": "DECIMAL-zero-identity",
+        "family": "db-script"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/103",
+      "payloadSha256": "4187d13094f36acf6d6dbe28905552ac36ef522533f7ad6022b840785a79f016",
+      "identity": {
+        "id": "BIGINT-exact-plus-zero",
+        "family": "db-script"
+      },
+      "category": "value-type-null-contract-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/104",
+      "payloadSha256": "a9959df6b5f5706fcc77ea8756ae796083b7f1c1d877dc7a788afb57b065c1bc",
+      "identity": {
+        "id": "pre-increment",
+        "family": "mutation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/105",
+      "payloadSha256": "231c66ceb4ca37fb721474349b35b276571f9562312f347f4bd9b094b18de9d4",
+      "identity": {
+        "id": "post-increment-result",
+        "family": "mutation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/106",
+      "payloadSha256": "8f0b531a04109ef40f2d19eb53ec3e9d51e75bc3c5c8df34f23c0df4dc77fe9c",
+      "identity": {
+        "id": "post-increment-value",
+        "family": "mutation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/107",
+      "payloadSha256": "2f311be33eac6687bfb743242702636cec6ba860b9f84159a1f4cd7d07c73fce",
+      "identity": {
+        "id": "double-pre-increment",
+        "family": "mutation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/108",
+      "payloadSha256": "0c1ed08bfe47a96bdd33b3d15c27dcdf7ce0a961c087a40099d3c46c2fc454b3",
+      "identity": {
+        "id": "double-post-increment-result",
+        "family": "mutation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-provenance-reference.json",
+      "pointer": "/native/cases/109",
+      "payloadSha256": "1b13f71bbc40ae26348fc138594fa4daae0044d26b926dd1fc062dff10801cf2",
+      "identity": {
+        "id": "double-post-increment-value",
+        "family": "mutation"
+      },
+      "category": "kind-dimension-only-value-still-required",
+      "freshBoundary": null,
+      "remaining": "Actual same-input original/production-Web expression public value/type/NULL/precision/exact Long/-0/call/return/data consumer still required. Integer/Double/Map-key/same-integral-text dimensions only per ADR0007.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/0",
+      "payloadSha256": "3ec4e9d2ae369b9f066843814b49f0c038ef88224d88ee0cce95e30b7bed8860",
+      "identity": {
+        "id": "literal-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/1",
+      "payloadSha256": "cbfbca735fcb9e631ad62dd5d40debf856d6e0270f38af174f49f715b7a0a5da",
+      "identity": {
+        "id": "literal-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/2",
+      "payloadSha256": "1804d4697fec23c7d07dbcd3728b81d3fed21d45a8d1744da8e4586b728a6653",
+      "identity": {
+        "id": "direct-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/3",
+      "payloadSha256": "07c95f8e5aff9aafdcc35cf02bb7818a354542bb7f5cc458eb3c7fc746647de0",
+      "identity": {
+        "id": "direct-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/4",
+      "payloadSha256": "27eaf2ae1749323d9a453ee376f425984648ee34a06e5fa33d9087dec18f4019",
+      "identity": {
+        "id": "direct-subtract",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/5",
+      "payloadSha256": "cbdce3afa2b2ff720fcb29ae526e304f9a7423294a672ec44f3a3a23353b3796",
+      "identity": {
+        "id": "negative-zero",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/6",
+      "payloadSha256": "487db0dcfb6db2b856ac4936f72713f2c868a264b8c07b12e682cbbe6b06b085",
+      "identity": {
+        "id": "conversion-number",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/7",
+      "payloadSha256": "b919ec273a7fb56ea8d538f5dae55135b077cb1a91804cf27b54a6890ceb178f",
+      "identity": {
+        "id": "global-before",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/8",
+      "payloadSha256": "f44e77529517532a037dbe20447512e01fce2653da7dcace39db0d0c9743513c",
+      "identity": {
+        "id": "global-after",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/9",
+      "payloadSha256": "926d90eab089c789be92fa6c37714993140a392c5e141de1a181d848329d981d",
+      "identity": {
+        "id": "global-branch-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/10",
+      "payloadSha256": "c1e2bc779b54fd18b236effa4acf1dc9b595ee962b5e15548f8072a8cb64cd43",
+      "identity": {
+        "id": "global-branch-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/11",
+      "payloadSha256": "ada5a1b995425ffc7a0681c5f167bb3f590e04198f60eefb1f060f372f579e07",
+      "identity": {
+        "id": "function-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/12",
+      "payloadSha256": "1cbf86ccad321e9ade98c653bca7049749c6b6f886c4c9677b142297d8429717",
+      "identity": {
+        "id": "function-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/13",
+      "payloadSha256": "3dd93a3379f37c541aa9d6a588db2da1bc98472913a68ea2c0e2ac8518276841",
+      "identity": {
+        "id": "identity-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/14",
+      "payloadSha256": "d686d6b6aa18fc9f2e17962645a7f80210de49acc2ef6fb8baea450ab05a4a1f",
+      "identity": {
+        "id": "identity-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/15",
+      "payloadSha256": "cbd0741c5618ee4460ce5ba470ab1de4af5ea1b4ea40b9abda92fe2f0a6df670",
+      "identity": {
+        "id": "mixed-return-true",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/16",
+      "payloadSha256": "aa20daef7e2f63c65aa7df62b7c90846607de778963ecf8419cde0a576a7e11c",
+      "identity": {
+        "id": "mixed-return-false",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/17",
+      "payloadSha256": "08a116c5aebfd7feaadee0f2dc6ebed73b3c9afa8313a677f9505401e5f028be",
+      "identity": {
+        "id": "mixed-local-true",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/18",
+      "payloadSha256": "18f14e9961ab5a3a970493000c001f251e76c3d56d2b23e497cb4a8548a25f55",
+      "identity": {
+        "id": "mixed-local-false",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/19",
+      "payloadSha256": "442c7188a6ca62588ccf35d20a946f7e30f1166ffffaac9d679a24e0dacc0692",
+      "identity": {
+        "id": "parameter-subtract",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/20",
+      "payloadSha256": "a8302aca7edc586ab3d0258e10dbb6a8100924c9346901ddbe3eec5b79722386",
+      "identity": {
+        "id": "object-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/21",
+      "payloadSha256": "6740faf5589bd559fa39fd832c4b7efdbaa0b0c0c69ddd6b060332e43dc631dd",
+      "identity": {
+        "id": "object-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/22",
+      "payloadSha256": "ecbf3d38eae1a770f5344be77625bb0f418c5ab935ef1aeafd7e7550e434684f",
+      "identity": {
+        "id": "array-first",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/23",
+      "payloadSha256": "e05884f4436928c4d81f31236b5c0d625e0461d3339453c09e50ceb09cd3eeb7",
+      "identity": {
+        "id": "array-second",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/24",
+      "payloadSha256": "c50a1dbe995859bdf18b3c02052f802b6572a32a63c4c848a1ffdd44431d66db",
+      "identity": {
+        "id": "typeof-number",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/25",
+      "payloadSha256": "1bdf3675c27c511dcf0b735e7e1d58137275748387896de0932110fe8bbb47e0",
+      "identity": {
+        "id": "arithmetic-value",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/26",
+      "payloadSha256": "ee885788fd66bbe3866e8386a6b9d7fe95d9fec2746b53b2f3e943357a5e7090",
+      "identity": {
+        "id": "strict-comparison",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/27",
+      "payloadSha256": "12a17f172fa6482ced2de5fdf24d4ff121fa1c051d81ff75102c69ec98be5e41",
+      "identity": {
+        "id": "numeric-stringification",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/28",
+      "payloadSha256": "7e4fa3e79f6072301750e1e8aec2e77c209f51b70e5f35bd8b78d990b717f81a",
+      "identity": {
+        "id": "object-identity",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/29",
+      "payloadSha256": "9846521f7ad110b3cd5433dd9dc405114f733be3c933876a9ba8045c6c7432d9",
+      "identity": {
+        "id": "variant-whole",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/30",
+      "payloadSha256": "486a91c88bb770e8cf6b8047f2ec1bab1ba561ee53d79c908d01a0b1567761ed",
+      "identity": {
+        "id": "variant-fraction",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/31",
+      "payloadSha256": "d5b80b15ccbc4ec66a8d077e3f15b2b3c380e3d2bf8e45002eec369dfa99bd3a",
+      "identity": {
+        "id": "variant-negative",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/32",
+      "payloadSha256": "ed7fca103977634e749b76ea2b7147f650f52cf4424f1cd9c7b5d038cb1a5bb8",
+      "identity": {
+        "id": "variant-different",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/33",
+      "payloadSha256": "85511ad8c287d74511940383175e16365d72cc883bee49e0ef116c528a0d4fa3",
+      "identity": {
+        "id": "variant-null",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/34",
+      "payloadSha256": "20407a8f6357e3317329874bc0e33eb24d0b4584f2ecf94533fe92f595e9141b",
+      "identity": {
+        "id": "variant-plus-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/35",
+      "payloadSha256": "79aabde5e35f8d31d733844e17ae872c6293f9bbdbc827e93dd1f1679f2aaffe",
+      "identity": {
+        "id": "variant-return-true",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/36",
+      "payloadSha256": "707bd179303e9239fa4b373ee30d9a43b251a5ea8921aea1b1c4695f8e17f192",
+      "identity": {
+        "id": "variant-return-false",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/37",
+      "payloadSha256": "7d526471669ae4c1779993300e39039128c4e7cd135c2b6c61f1acac173879b8",
+      "identity": {
+        "id": "variant-local-true",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/38",
+      "payloadSha256": "90f1896a16b57f0d547d995370e61dd1f726a43503a991f484441a404b89b158",
+      "identity": {
+        "id": "variant-local-false",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/39",
+      "payloadSha256": "ea9631265c5327ae94c912a43ff78f71bf5b1f000df8dbf2ed05e0ecd4a57b37",
+      "identity": {
+        "id": "variant-subtract",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/40",
+      "payloadSha256": "ec22dacc4acb79fe23828bb24c18ef4b6366ae9579dfff1128a6f5668e9db4c3",
+      "identity": {
+        "id": "variant-identity-int",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/41",
+      "payloadSha256": "55aa2400ff24cef661ff6d07834b0d9c9587863f5b96ccbb27dc1e4a47316414",
+      "identity": {
+        "id": "variant-identity-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/42",
+      "payloadSha256": "1e47fe891e52e09d574bbca9bd084f149e2e23bf8f5ed2bc2bf3c93dd723e634",
+      "identity": {
+        "id": "variant-array-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/43",
+      "payloadSha256": "262f854ed9c17e00656c46cb8a0ee2844f957da2ef1053b07892b0fcf4d73f62",
+      "identity": {
+        "id": "variant-array-fraction",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/44",
+      "payloadSha256": "0346534a4d38ff70303e97919581db28d36dec8f6e98d4816be75604c32b6de3",
+      "identity": {
+        "id": "variant-object-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/45",
+      "payloadSha256": "47b78278aff96c4dcfb5550cd72552a201d0f34b916242f72af473b64ad40845",
+      "identity": {
+        "id": "variant-object-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/46",
+      "payloadSha256": "278f9ab7299f67e798ab734ee5b275e3a1be285ffdf62f9091a1ee6c14d6904c",
+      "identity": {
+        "id": "variant-subtract-literals",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/47",
+      "payloadSha256": "83ff3e2cb21c46881e234f37ea18e9932cea17be2e64c5c364298d7627f850b3",
+      "identity": {
+        "id": "shared-initial",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/48",
+      "payloadSha256": "2a45722058c173d08d374fbc422cbb7390631cc252661027dafebdbf8e8e57f0",
+      "identity": {
+        "id": "direct-eval-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/49",
+      "payloadSha256": "4b54f97e72ded5e93287ba8a2616912ec373c8adef694c91005934b49dc0938c",
+      "identity": {
+        "id": "direct-eval-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/50",
+      "payloadSha256": "baa68175c4199a011630771d61cf3d8e6a80a7ec8072fe08fe314261f800e724",
+      "identity": {
+        "id": "indirect-eval-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/51",
+      "payloadSha256": "e5a89378c2e8268e731b507ad35b6017f1da15c826df7a9e56159698b057a16f",
+      "identity": {
+        "id": "indirect-eval-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/52",
+      "payloadSha256": "246f0a32921c8a79e3e222a3fa6fd3d104ba4db538d3589f1965b893cca90314",
+      "identity": {
+        "id": "host-eval-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/53",
+      "payloadSha256": "2f53a2816d5d3e28d729716f15655b33477402373ce2ab742732111cb82d2700",
+      "identity": {
+        "id": "host-eval-function",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/54",
+      "payloadSha256": "4ff76a3fe3cefbdd5886f29c144976f26364c909a64bf97fb708207ce9ec9cf0",
+      "identity": {
+        "id": "host-eval-retained",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/55",
+      "payloadSha256": "449d760d62f7e7f38a744eaf9c49e307e47316fc32a940ee7b70883d40cb6be7",
+      "identity": {
+        "id": "array-before-widen",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/56",
+      "payloadSha256": "eb0edd5c4ef0a9f2d862a1d94fad3ae7a2c2b46abf1f57d4cc87f849a119364f",
+      "identity": {
+        "id": "array-after-widen",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/57",
+      "payloadSha256": "f4b60480409e5ce9a26201c513d185ae8080b865525fb7fa358d510346c144cd",
+      "identity": {
+        "id": "array-new-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/58",
+      "payloadSha256": "114fdc9fd2445ac9ac554da464e84625308201c8297d296736ba69605d30f797",
+      "identity": {
+        "id": "array-after-fraction",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/59",
+      "payloadSha256": "280d7cb9031af23bf2f398c9ea33a0336c3bd5ccc6a3209b68b9c9db49c30a97",
+      "identity": {
+        "id": "array-fraction",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/60",
+      "payloadSha256": "6dfe3d80fb6dcb480bd36409b17b45dcae48f94b6d7667e469b1886135216ac5",
+      "identity": {
+        "id": "scalar-signed-reciprocal",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/61",
+      "payloadSha256": "b5e7dc3a91385c59042a85d2862508b7505ca4222a20fea6a2d9f87240ae1a18",
+      "identity": {
+        "id": "array-signed-zero",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/62",
+      "payloadSha256": "8b855caa0a4981971c9685b5fd4261c0289df00d04f867fc17e714d81e752970",
+      "identity": {
+        "id": "array-signed-reciprocal",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/63",
+      "payloadSha256": "504f92f98ac975c2708eb1ad717c6b14d492b699b5f38f407586138eabb0ec46",
+      "identity": {
+        "id": "java-numeric-keys-size",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/64",
+      "payloadSha256": "b7d38c8c1b9ffed669bc3d38e93eda7676ce1f11306a191ba9e4e812fc349f90",
+      "identity": {
+        "id": "java-numeric-keys-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/65",
+      "payloadSha256": "75cfaa1c7c24e3a86ce0010112f494eb7778effd0a12f5a8843f82304d4cd82e",
+      "identity": {
+        "id": "java-numeric-keys-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/66",
+      "payloadSha256": "89285bc6f0e60c294b372589fabfb107be80954861bc2967063de7b90d910eb2",
+      "identity": {
+        "id": "map-copy-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/67",
+      "payloadSha256": "4274ed95aa9c555cee81c6de01b933eb514462b249dc79bbd5b9b780e558ea67",
+      "identity": {
+        "id": "map-copy-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/68",
+      "payloadSha256": "813483d2f10714241a38660e0ab27c75a3aa4122ae92f6d961083b93e9a8ad4c",
+      "identity": {
+        "id": "map-copy-null",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/69",
+      "payloadSha256": "36971125a87082236656ffd09f49e050a6372733606a1344a6f4ddd560101178",
+      "identity": {
+        "id": "map-copy-long",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/70",
+      "payloadSha256": "69827e8968671dcf9d8f59440e3be280549be20915f2350c60e2afc14fc4e4f7",
+      "identity": {
+        "id": "long-plus-zero",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/71",
+      "payloadSha256": "0025b843fc53718e7097a687d918b28439d5783b094f419d325cb65c185d6a45",
+      "identity": {
+        "id": "host-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/72",
+      "payloadSha256": "9ad62988d7f3da15eff48c3b8b4b8de276a73d30e8ef25d9390c78f5bca5735f",
+      "identity": {
+        "id": "json-parse-integer",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/73",
+      "payloadSha256": "f6a6a60eb3e882f94faa86b1d0ef186792a342f50d0c6a63d28d392e5ee8f1b5",
+      "identity": {
+        "id": "json-parse-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/74",
+      "payloadSha256": "7d9d00d88f0fab255aa427e8db523a1a01fa37ee29c2cfb860c3322b9bdbe51a",
+      "identity": {
+        "id": "catch-retained",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/75",
+      "payloadSha256": "e76128e13fca324fd368a1619a24c099b3098944c643282303fafdb432881a21",
+      "identity": {
+        "id": "later-script-variable",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/76",
+      "payloadSha256": "39deb3752e990b277512c1aea7eff3b5df8dc688d6bd3e206e5ab487c1e236db",
+      "identity": {
+        "id": "later-script-function",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/77",
+      "payloadSha256": "f9fccdffae6148d9d00a5a80884596934450192e2e4e456a125c6ca44e5bd308",
+      "identity": {
+        "id": "later-script-map-double",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/number-shadow-oracle.json",
+      "pointer": "/native/cases/78",
+      "payloadSha256": "592a8556f658c52929a55b7bce8cb46ebf84aac61d748027d62eddbc40ff050d",
+      "identity": {
+        "id": "later-script-map-long",
+        "family": null
+      },
+      "category": "unshipped-shadow-experiment-not-implementation",
+      "freshBoundary": null,
+      "remaining": "79 unshipped prototype observations: actual original/production-Web ordinary-value, arithmetic, identity, Map, dynamic scope and -0 consumers still required; no prototype promotion.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/binary/0",
+      "payloadSha256": "280277ef0e473b51936dcd2f86a2a474a3c7be4e88bacada1d18fd3389c9777c",
+      "identity": {
+        "id": "caller-integer-zero",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/binary/1",
+      "payloadSha256": "54f44ff83328aa8172ed9bc11a729770e931a9b38b0f014ca4bcead3113bba1c",
+      "identity": {
+        "id": "caller-string-zero",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/binary/2",
+      "payloadSha256": "868361a1fc036999a694206452af151e63f9f652e67cab53b507d35478c9cd22",
+      "identity": {
+        "id": "caller-double-zero",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/binary/3",
+      "payloadSha256": "aeb702e0f429c4f5e061bc2d2ca3fb623c573dc2bcf70b964191da813a71c4ea",
+      "identity": {
+        "id": "caller-explicit-null",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/pinned/0",
+      "payloadSha256": "280277ef0e473b51936dcd2f86a2a474a3c7be4e88bacada1d18fd3389c9777c",
+      "identity": {
+        "id": "caller-integer-zero",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/pinned/1",
+      "payloadSha256": "54f44ff83328aa8172ed9bc11a729770e931a9b38b0f014ca4bcead3113bba1c",
+      "identity": {
+        "id": "caller-string-zero",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/pinned/2",
+      "payloadSha256": "868361a1fc036999a694206452af151e63f9f652e67cab53b507d35478c9cd22",
+      "identity": {
+        "id": "caller-double-zero",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    },
+    {
+      "file": "docs/inventory/xf300-key-boxing-blocker.json",
+      "pointer": "/selectedCases/pinned/3",
+      "payloadSha256": "aeb702e0f429c4f5e061bc2d2ca3fb623c573dc2bcf70b964191da813a71c4ea",
+      "identity": {
+        "id": "caller-explicit-null",
+        "family": null
+      },
+      "category": "interrupted-original-header-key-prefix",
+      "freshBoundary": null,
+      "remaining": "8 interrupted original header-key prefixes: actual final key dialog/return/caller/data outcomes still required. ADR0007 permits only numeric-zero admission; String0/NULL/final codes not waived.",
+      "scopeClosed": false
+    }
+  ]
+}

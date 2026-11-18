@@ -34,6 +34,12 @@ test('reference default preserves the tabs caller and never resolves Java throug
   expect(referenceProbeOptions(['--external-outcomes'], lab).profile).toBe('--external-outcomes');
   expect(referenceProbeOptions(['--timer-outcomes'], lab).profile).toBe('--timer-outcomes');
   expect(referenceProbeOptions(['--batch-date-export'], lab).profile).toBe('--batch-date-export');
+  expect(referenceProbeOptions(['--physical-columns'], lab).profile).toBe('--physical-columns');
+  expect(referenceProbeOptions(['--selection-null'], lab).profile).toBe('--selection-null');
+  expect(referenceProbeOptions(['--numeric-contracts'], lab).profile).toBe('--numeric-contracts');
+  expect(referenceProbeOptions(['--header-owner-events'], lab).profile).toBe(
+    '--header-owner-events',
+  );
   expect(referenceProbeOptions(['--operational-outcomes'], lab).profile).toBe(
     '--operational-outcomes',
   );
@@ -96,6 +102,10 @@ test.each([
   ['--timer-outcomes', '--external-outcomes'],
   ['--operational-outcomes', '--timer-outcomes'],
   ['--batch-date-export', '--operational-outcomes'],
+  ['--header-owner-events', '--batch-date-export'],
+  ['--physical-columns', '--header-owner-events'],
+  ['--selection-null', '--physical-columns'],
+  ['--numeric-contracts', '--selection-null'],
   ['--java-home=relative'],
   ['--java-home='],
   ['--java-home=' + resolve('jdk8'), '--java-home=' + resolve('other')],

@@ -2039,6 +2039,10 @@ public final class DriverProbe {
       });
       Map<String, Object> output = map("database", "fresh temporary Derby", "scope", "original methods; GUI constructor bypassed",
         "version", DialogAbout.class.getField("VERSION").get(null));
+      if(args.length>1&&args[1].equals("--numeric-contracts")){if(args.length!=3)throw new IllegalArgumentException("Numeric input required");NumericContractsProbe.run(session,manual,auto,(Unsafe)unsafeField.get(null),Paths.get(args[2]),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;}
+      if(args.length>1&&args[1].equals("--selection-null")){SelectionNullProbe.run(session,manual,auto,(Unsafe)unsafeField.get(null),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;}
+      if(args.length>1&&args[1].equals("--physical-columns")){PhysicalColumnsProbe.run(session,manual,auto,(Unsafe)unsafeField.get(null),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;}
+      if(args.length>1&&args[1].equals("--header-owner-events")){HeaderOwnerEventsProbe.run(session,manual,auto,(Unsafe)unsafeField.get(null),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;}
       if(args.length>1&&args[1].equals("--batch-date-export")){BatchDateExportProbe.run(session,(Unsafe)unsafeField.get(null),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;}
       if(args.length>2&&args[1].equals("--operational-outcomes")){OperationalOutcomesProbe.run(session,(Unsafe)unsafeField.get(null),Paths.get(args[2]),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;}
       if(args.length>2&&args[1].equals("--timer-outcomes")){TimerOutcomesProbe.run(session,manual,auto,(Unsafe)unsafeField.get(null),Paths.get(args[2]),output);Files.write(Paths.get(args[0]),(json(output)+"\n").getBytes(StandardCharsets.UTF_8));return;}
