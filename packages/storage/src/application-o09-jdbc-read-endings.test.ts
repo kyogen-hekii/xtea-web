@@ -131,7 +131,7 @@ function observed(imported: boolean, item: Case) {
   return observations.get(key)!;
 }
 for (const item of reference.binary.jdbcReadEndings) {
-  const dropsHealthyAudit = item.role === 'control' && ['XF200', 'XF310'].includes(item.owner);
+  const retainsHealthyAudit = item.role === 'control' && ['XF200', 'XF310'].includes(item.owner);
   test.each([false, true])(
     `W03 generated JDBC read common controls ${item.case} imported=%s`,
     async (imported) => {
@@ -145,24 +145,21 @@ for (const item of reference.binary.jdbcReadEndings) {
       });
       if (!item.missing) {
         expect(state.status, state.error).toBe('completed');
-        const native = item.callerReturn;
-        const inside = JSON.parse(native.CALLER_INSIDE);
-        expect(state.result).toEqual(
-          dropsHealthyAudit
-            ? { ...native, CALLER_INSIDE: JSON.stringify({ ...inside, audit: [] }) }
-            : native,
-        );
+        expect(state.result).toEqual(item.callerReturn);
         return;
       }
       expect(missingPhysical).toBeTruthy();
       const message = `no such table: ${missingPhysical}`;
       if (item.owner === 'XF100') {
         expect(queryError).toBe(`Error: ${message}`);
+        expect(state.logs).toEqual([message]);
         expect(state.status, state.error).toBe('completed');
         expect(state.result).toEqual({
           ...item.parameters,
           RETURN_CODE: '99',
-          RETURN_MESSAGE: message,
+          ...(item.role === 'reference'
+            ? { TRACE: 'AR/BR()|AR/BR(HR)|', BEFORE_REFERENCE: 'yes' }
+            : {}),
           CALLER_INSIDE: JSON.stringify({ pending: item.checkpoint ? [1] : [], audit: [] }),
           CALLER_AFTER: 'yes',
         });
@@ -193,8 +190,8 @@ for (const item of reference.binary.jdbcReadEndings) {
         });
       },
     );
-  if (dropsHealthyAudit)
-    test.fails.each([false, true])(
+  if (retainsHealthyAudit)
+    test.each([false, true])(
       `O09-1113B-48 intact JDBC read leaves caller-visible audit ${item.case} imported=%s`,
       async (imported) => {
         const { state } = await observed(imported, item);

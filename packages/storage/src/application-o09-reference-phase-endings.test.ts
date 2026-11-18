@@ -138,7 +138,7 @@ async function observe(imported: boolean, item: Case) {
 function fatal(item: Case) {
   return item.action === 'script-error';
 }
-function losesAudit(item: Case) {
+function callerAuditCases(item: Case) {
   return (
     item.action === 'return99' ||
     (['XF200', 'XF310'].includes(item.owner) &&
@@ -146,11 +146,9 @@ function losesAudit(item: Case) {
       !(item.action === 'miss' && item.phase === 'AR(HR)'))
   );
 }
-function overrunsDetail(item: Case) {
+function closesBeforeDetail(item: Case) {
   return item.owner === 'XF310' && item.action === 'cancel' && item.phase !== 'AS()';
 }
-const extraDetail =
-  'D/BR|D/AR/BR()|D/BU/BR()|D/AR/BR(DR)|D/BU/BR(DR)|D/AR/AR(DR)|D/BU/AR(DR)|D/AR/AR()|D/BU/AR()|H/AR/AS()|H/BU/AS()|';
 const observed = new Map<string, ReturnType<typeof observe>>();
 function result(imported: boolean, item: Case) {
   const id = JSON.stringify([item.case, imported, item.definitionXml]);
@@ -186,7 +184,7 @@ test('W02 detail reference phase product qualifies in both originals', () => {
   );
 });
 for (const item of detail.binary.detailReferenceEndings) {
-  const losesDetailAudit =
+  const callerDetailAudit =
     item.action === 'return99' ||
     (item.owner === 'XF310' &&
       !fatal(item) &&
@@ -206,13 +204,7 @@ for (const item of detail.binary.detailReferenceEndings) {
         expect(state.result).toBeUndefined();
       } else {
         expect(state.status, state.error).toBe('completed');
-        const inside = JSON.parse(item.callerReturn.CALLER_INSIDE);
-        if (losesDetailAudit) expect(inside.audit).toEqual([{ ID: 2 }]);
-        expect(state.result).toEqual(
-          losesDetailAudit
-            ? { ...item.callerReturn, CALLER_INSIDE: JSON.stringify({ ...inside, audit: [] }) }
-            : item.callerReturn,
-        );
+        expect(state.result).toEqual(item.callerReturn);
       }
     },
   );
@@ -225,8 +217,8 @@ for (const item of detail.binary.detailReferenceEndings) {
         expect(state.result).toEqual(item.callerReturn);
       },
     );
-  if (losesDetailAudit)
-    test.fails.each([false, true])(
+  if (callerDetailAudit)
+    test.each([false, true])(
       `O09-1113B-48 detail reference leaves caller-visible audit ${item.case} imported=%s`,
       async (imported) => {
         const { state } = await result(imported, item);
@@ -256,32 +248,11 @@ for (const item of reference.binary.referencePhaseEndings) {
         return;
       }
       expect(state.status, state.error).toBe('completed');
-      const actual = { ...state.result },
-        native: Record<string, unknown> = { ...item.callerReturn };
       if (fatal(item)) {
         expect(queryError).toContain('reference phase read failure');
-        expect(actual.RETURN_MESSAGE).toContain(`/${item.phase}]`);
-        expect(actual.RETURN_MESSAGE).toContain('reference phase read failure');
-        delete actual.RETURN_MESSAGE;
-        for (const key of ['BODY_BEFORE', 'REF_VALUE', 'TRACE']) {
-          expect(actual[key]).toBeUndefined();
-          delete native[key];
-        }
+        expect(state.logs.join('\n')).toContain(`/${item.phase}]`);
       }
-      if (losesAudit(item)) {
-        const inside = JSON.parse(String(actual.CALLER_INSIDE)),
-          expected = JSON.parse(item.callerReturn.CALLER_INSIDE);
-        expect(expected.audit).toEqual([{ ID: 2 }]);
-        expect(inside).toEqual({ ...expected, audit: [] });
-        delete actual.CALLER_INSIDE;
-        delete native.CALLER_INSIDE;
-      }
-      if (overrunsDetail(item)) {
-        expect(actual.TRACE).toBe(native.TRACE + extraDetail);
-        delete actual.TRACE;
-        delete native.TRACE;
-      }
-      expect(actual).toEqual(native);
+      expect(state.result).toEqual(item.callerReturn);
     },
   );
   if (fatal(item) && item.owner !== 'XF100')
@@ -294,14 +265,14 @@ for (const item of reference.binary.referencePhaseEndings) {
       },
     );
   if (fatal(item) && item.owner === 'XF100')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-49 fatal reference phase preserves live list map ${item.case} imported=%s`,
       async (imported) => {
         expect((await result(imported, item)).state.result).toEqual(item.callerReturn);
       },
     );
-  if (losesAudit(item))
-    test.fails.each([false, true])(
+  if (callerAuditCases(item))
+    test.each([false, true])(
       `O09-1113B-48 reference phase noncommitting close preserves pending effects ${item.case} imported=%s`,
       async (imported) => {
         const { state } = await result(imported, item);
@@ -310,8 +281,8 @@ for (const item of reference.binary.referencePhaseEndings) {
         );
       },
     );
-  if (overrunsDetail(item))
-    test.fails.each([false, true])(
+  if (closesBeforeDetail(item))
+    test.each([false, true])(
       `O09-1113B-50 closing reference phase skips detail and AS ${item.case} imported=%s`,
       async (imported) => {
         expect((await result(imported, item)).state.result!.TRACE).toBe(item.callerReturn.TRACE);

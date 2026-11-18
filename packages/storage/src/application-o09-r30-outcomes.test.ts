@@ -316,12 +316,9 @@ test.each([false, true])('O09 R30 cancel authored/imported %s', async (imported)
   const [root, child] = [f.root.id, f.form.id];
   const waiting = await f.start();
   expectHeld(f, waiting);
-  expect(f.inside().events).toEqual([...baselineEvents, checkpoint, callerPending, childRead]);
-  expect(trail(f, f.inside())).toEqual([
-    inserted(root, 10),
-    inserted(root, 20),
-    inserted(child, 30),
-  ]);
+  const inside = f.inside();
+  expect(inside.events).toEqual([...baselineEvents, checkpoint, callerPending, childRead]);
+  expect(trail(f, inside)).toEqual([inserted(root, 10), inserted(root, 20), inserted(child, 30)]);
   const reply = f.input(waiting, { cancel: true });
   const done = await f.run.reply(reply);
   expect(done.status, done.error).toBe('completed');
@@ -329,14 +326,29 @@ test.each([false, true])('O09 R30 cancel authored/imported %s', async (imported)
   expect(await f.run.reply(reply)).toEqual(done);
   const after = f.snapshot();
   expect(after.records).toEqual(baselineRecords);
-  expect(after.events).toEqual([...baselineEvents, checkpoint, callerPending, callerResumed]);
-  // RV-O09-1111A-16: only the cancelled child's audit row and version disappear; the
-  // caller's committed rows and all existing metadata stay exactly as they were.
-  expect(after.history.slice(0, f.baseline.history.length)).toEqual(f.baseline.history);
-  expect(trail(f, after)).toEqual([inserted(root, 10), inserted(root, 20), inserted(root, 50)]);
-  expect(versionTokens(after)).toEqual({
+  expect(after.events).toEqual([
+    ...baselineEvents,
+    checkpoint,
+    callerPending,
+    childRead,
+    callerResumed,
+  ]);
+  // FIX-1118c/48: closing the nested read does not roll back its SQL. The
+  // resumed caller commits the existing audit/versions, without replaying the read.
+  expect(after.history.slice(0, inside.history.length)).toEqual(inside.history);
+  expect(trail(f, after)).toEqual([
+    inserted(root, 10),
+    inserted(root, 20),
+    inserted(child, 30),
+    inserted(root, 50),
+  ]);
+  expect(versionTokens(inside)).toEqual({
     ...versionTokens(f.baseline),
-    ...Object.fromEntries([10, 20, 50].map((id) => [eventVersion(f, id), expect.any(String)])),
+    ...Object.fromEntries([10, 20, 30].map((id) => [eventVersion(f, id), expect.any(String)])),
+  });
+  expect(versionTokens(after)).toEqual({
+    ...versionTokens(inside),
+    [eventVersion(f, 50)]: expect.any(String),
   });
   expect(done.commits).toBe(2);
   await f.assertReaped(done);
