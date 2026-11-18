@@ -234,10 +234,9 @@ test('XF100 read child commits survive a later read-rule exception, without fals
       // the Map normally at :506. Earlier real
       // child commits survive; only the subsequent uncommitted insert is undone.
       expect(state.status).toBe('completed');
-      expect(state.result).toMatchObject({
-        RETURN_CODE: '99',
-        RETURN_MESSAGE: expect.stringContaining('after committed read child'),
-      });
+      // FIX-1118c/49 preserves the live child-return members and logs the fault
+      // without adding RETURN_MESSAGE to the XF100 Map.
+      expect(state.result).toEqual({ RETURN_CODE: '99', ID: 'read-child' });
       expect(state.logs.some((line) => line.includes('after committed read child'))).toBe(true);
       expect(state.pending).toBeUndefined();
       expect(state.commits).toBe(1);

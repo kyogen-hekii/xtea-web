@@ -335,6 +335,7 @@ test.each([false, true])('O09 R30 cancel authored/imported %s', async (imported)
   ]);
   // FIX-1118c/48: closing the nested read does not roll back its SQL. The
   // resumed caller commits the existing audit/versions, without replaying the read.
+  expect(after.history.slice(0, f.baseline.history.length)).toEqual(f.baseline.history);
   expect(after.history.slice(0, inside.history.length)).toEqual(inside.history);
   expect(trail(f, after)).toEqual([
     inserted(root, 10),
