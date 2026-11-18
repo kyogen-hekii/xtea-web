@@ -7875,6 +7875,11 @@
       "originals": ["temurin8-charset-oracle"],
       "change": "Generated observable Java encoder byte facts for every encodable BMP scalar, not an inverse WHATWG decoder or copied JDK implementation. Regeneration uses the project-authored HostCharsetOracle fixture; production and ordinary tests need no JVM."
     },
+    "packages/storage/src/host-http-retry.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java", "XeadDriver/src/xeadDriver/XFHttpRequest.java"],
+      "change": "FIX-1118a: shared bounded request retry eligibility from observed pinned HttpClient 4.1.2 handler bytecode and original Driver captures. No Java/Apache implementation bytes or runtime shipped; safety/resource bounds retained."
+    },
     "packages/storage/src/host-http.ts": {
       "classification": "ported",
       "originals": ["XeadDriver/src/xeadDriver/Session.java", "XeadDriver/src/xeadDriver/XFHttpRequest.java", "driver/help/Session.HTML"],

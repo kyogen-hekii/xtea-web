@@ -2,9 +2,14 @@ import { spawnSync } from 'node:child_process';
 import { isIP } from 'node:net';
 import { encodeHostText } from './host-mail';
 import { decodeJavaCharset, canonicalJavaCharset, type Charset } from './host-java-charset';
+import { retryHttpRequest, type HttpFailure } from './host-http-retry';
+import { terminalHostError } from './errors';
 
 const maxBody = 2 * 1024 * 1024;
 const maxRequest = 256 * 1024;
+// Only host-detected resource bounds use this marker. Malformed arguments,
+// protocol/encoding failures and network failures keep their ordinary contract.
+const httpLimit = (message: string) => terminalHostError(new Error(message));
 export type HttpResolver = (hostname: string) => { address: string }[];
 export type HttpInput = {
   uri: unknown;
@@ -85,7 +90,8 @@ function formAtom(value: string, charset: string) {
     .join('');
 }
 // No inherited environment, proxy, cookies, auth cache, automatic redirects or
-// decompression. One isolated hop lets the parent re-read policy before every hop.
+// decompression. Each isolated attempt lets the parent re-read policy and
+// revalidate addresses before every hop AND retry (one shared deadline).
 const addressChecks = String.raw`
  const net=await import('node:net');
  const normalize=address=>{
@@ -105,7 +111,8 @@ const addressChecks = String.raw`
  const internal=address=>net.isIP(address)===4?blocked4.check(address,'ipv4'):!global6.check(address,'ipv6')||blocked6.check(address,'ipv6');
  const originalHost=url.hostname.replace(/^\[|\]$/g,'');
  const answers=net.isIP(originalHost)?[{address:originalHost}]:input.resolved??await (await import('node:dns/promises')).lookup(originalHost,{all:true,verbatim:true});
- if(!Array.isArray(answers)||!answers.length||answers.length>64)throw Error('HTTP address is invalid.');
+ if(!Array.isArray(answers)||!answers.length)throw Error('HTTP address is invalid.');
+ if(answers.length>64){process.stdout.write(JSON.stringify({status:0,responseLimit:'dns-answers'}));return;}
  const explicit=address=>input.destinations.some(grant=>{
   const allowed=new URL(grant),host=allowed.hostname.replace(/^\[|\]$/g,'');
   return allowed.protocol===url.protocol&&allowed.port===url.port&&net.isIP(host)&&normalize(host)===address;
@@ -126,20 +133,50 @@ const transport = String.raw`
   ? (new X509Certificate(cert.raw).checkIP(originalHost)?undefined:Error('HTTP TLS certificate identity mismatch.'))
   : tls.checkServerIdentity(originalHost,cert);
  const result=await new Promise((resolve,reject)=>{
+  let sent=false,receivedResponse=false,secure=false;
   // Connect to the validated literal, never resolve the original host again.
   // SNI is DNS-only; certificate identity is always the original URL hostname/IP,
   // never the normalized connection address (notably for IPv4-mapped IPv6).
   const req=http.request({protocol:url.protocol,hostname:address,port:url.port||undefined,path:url.pathname+url.search,method:input.method,headers:{...input.headers,host:url.host},servername:net.isIP(originalHost)?'':originalHost,checkServerIdentity,family:net.isIP(address),autoSelectFamily:false,agent:false,maxHeaderSize:16384},res=>{
+   receivedResponse=true;
+   // Node caps collected raw headers at 2000 entries (1000 pairs). At that
+   // boundary we cannot certify completeness: refuse, never decode using a
+   // silently truncated Content-Type/header set. Do not widen the parser cap.
+   if(res.rawHeaders.length>=2000){resolve({status:0,responseLimit:'header-count'});res.destroy();return;}
    if([301,302,303,307,308].includes(res.statusCode)&&res.headers.location){resolve({status:res.statusCode,location:res.headers.location});res.destroy();return;}
    // ZIP never consumes an HTTP error entity, even if it is truncated or unbounded.
    // Ordinary GET/POST keep the existing bounded body-reader below.
    if(input.discardErrorBody&&res.statusCode>=400){res.on('error',()=>{});resolve({status:res.statusCode});res.destroy();return;}
-   let size=0;const chunks=[];res.on('data',c=>{size+=c.length;if(size>input.maxBody){res.destroy(Error('HTTP response size limit.'));return;}chunks.push(c);});
-   res.on('error',reject);res.on('aborted',()=>reject(Error('HTTP response interrupted.')));res.on('end',()=>resolve({status:res.statusCode,contentType:res.headers['content-type'],body:Buffer.concat(chunks).toString('base64')}));
+   let size=0;const chunks=[];res.on('data',c=>{size+=c.length;if(size>input.maxBody){resolve({status:0,responseLimit:'body'});res.destroy();return;}chunks.push(c);});
+   res.on('error',reject);res.on('aborted',()=>reject(Error('HTTP response interrupted.')));res.on('end',()=>resolve(res.rawTrailers.length>=2000?{status:0,responseLimit:'header-count'}:{status:res.statusCode,contentType:res.headers['content-type'],body:Buffer.concat(chunks).toString('base64')}));
   });
-  req.on('socket',socket=>socket.once('connect',()=>{if(!socket.remoteAddress||normalize(socket.remoteAddress)!==address)req.destroy(Error('HTTP address pin mismatch.'));}));
-  req.on('error',()=>reject(Error('HTTP transport failed.')));
-  req.setTimeout(input.timeout,()=>req.destroy(Error('HTTP timeout.')));
+  // Pin the existing 2000-entry parser collection budget, without widening it.
+  req.maxHeadersCount=1000;
+  req.on('information',info=>{if(info.rawHeaders.length>=2000){resolve({status:0,responseLimit:'header-count'});req.destroy();}});
+  req.on('finish',()=>{sent=true;});
+  req.on('socket',socket=>{
+   socket.once('secureConnect',()=>{secure=true;});
+   socket.once('connect',()=>{if(!socket.remoteAddress||normalize(socket.remoteAddress)!==address)req.destroy(Object.assign(Error('HTTP address pin mismatch.'),{code:'XTEA_HTTP_SAFETY'}));});
+  });
+  req.on('error',error=>{
+   // Map only transport I/O to HttpClient's IOException retry rule. In
+   // particular, headers already received mean EntityUtils/body consumption,
+   // outside DefaultRequestDirector's request-execution retry loop.
+   const code=error.code??'';
+   // Parser resource overflows are not malformed HTTP or network failures.
+   // This also covers trailers and Node's bounded chunk-extension parser.
+   if(code==='HPE_HEADER_OVERFLOW'||code==='HPE_CHUNK_EXTENSIONS_OVERFLOW'){
+    resolve({status:0,responseLimit:code==='HPE_HEADER_OVERFLOW'?'headers':'chunk-extensions'});return;
+   }
+   const kind=receivedResponse?'response':code==='XTEA_HTTP_SAFETY'?'safety':
+    ['XTEA_HTTP_TIMEOUT','ETIMEDOUT','ESOCKETTIMEDOUT','ABORT_ERR'].includes(code)?'interrupted':
+    ['ENOTFOUND','EAI_AGAIN'].includes(code)?'unknown-host':
+    code==='ECONNREFUSED'?'connect':
+    (url.protocol==='https:'&&!secure)||/^(ERR_TLS_|ERR_SSL_|CERT_|DEPTH_|UNABLE_|SELF_SIGNED_)/.test(code)?'tls':
+    ['ECONNRESET','EPIPE','ECONNABORTED','ENETRESET','ENETUNREACH','EHOSTUNREACH'].includes(code)?'io':'protocol';
+   resolve({status:0,failure:{kind,sent}});
+  });
+  req.setTimeout(input.timeout,()=>req.destroy(Object.assign(Error('HTTP timeout.'),{code:'XTEA_HTTP_TIMEOUT'})));
   req.end(input.body===null?undefined:Buffer.from(input.body,'base64'));
  });
  process.stdout.write(JSON.stringify(result));
@@ -162,13 +199,10 @@ export function httpRequest(
   if (post) encode('', charset);
   const parameters = input.parameters ?? [];
   const sourceHeaders = input.headers ?? [];
-  if (
-    !Array.isArray(parameters) ||
-    !Array.isArray(sourceHeaders) ||
-    parameters.length > 1000 ||
-    sourceHeaders.length > 100
-  )
-    throw new Error('HTTP parameter/header limit.');
+  if (!Array.isArray(parameters) || !Array.isArray(sourceHeaders))
+    throw new Error('Invalid HTTP parameter/header list.');
+  if (parameters.length > 1000 || sourceHeaders.length > 100)
+    throw httpLimit('HTTP parameter/header count limit.');
   const pairs = (values: unknown[]) =>
     values.map((pair) => {
       if (!Array.isArray(pair) || pair.length !== 2)
@@ -180,7 +214,7 @@ export function httpRequest(
     parameterPairs.reduce((size, [name, value]) => size + name.length + value.length, 0) >
     maxRequest
   )
-    throw new Error('HTTP request size limit.');
+    throw httpLimit('HTTP request size limit.');
   let body: string | null = post
     ? Buffer.from(
         parameterPairs
@@ -190,10 +224,10 @@ export function httpRequest(
       ).toString('base64')
     : null;
   if (body && Buffer.byteLength(body, 'base64') > maxRequest)
-    throw new Error('HTTP request size limit.');
+    throw httpLimit('HTTP request size limit.');
   let headers: Record<string, string> = Object.create(null);
   for (const [key, value] of pairs(sourceHeaders)) {
-    if (key.length + value.length > 16384) throw new Error('HTTP header size limit.');
+    if (key.length + value.length > 16384) throw httpLimit('HTTP header size limit.');
     const name = key.toLowerCase();
     if (!/^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(name) || /[^\t\x20-\x7e\x80-\xff]/.test(value))
       throw new Error('Invalid HTTP header (injection refused).');
@@ -217,23 +251,24 @@ export function httpRequest(
       throw new Error('HTTP header is reserved.');
     headers[name] = value;
   }
-  if (Buffer.byteLength(JSON.stringify(headers)) > 16384)
-    throw new Error('HTTP header size limit.');
   const generatedContentType = 'application/x-www-form-urlencoded; charset=' + charset;
   if (post && !headers['content-type']) headers['content-type'] = generatedContentType;
+  if (Buffer.byteLength(JSON.stringify(headers)) > 16384)
+    throw httpLimit('HTTP header size limit.');
   const formContentType = headers['content-type'];
   let uri = text(input.uri),
     method = post ? 'POST' : 'GET';
   const deadline = Date.now() + 5000;
-  for (let hop = 0; ; hop++) {
+  for (let hop = 0, retries = 0; ;) {
     // URL normalizes whitespace; refuse it first rather than hiding controls.
+    if (uri.length > 8192) throw httpLimit('HTTP URI size limit.');
     // eslint-disable-next-line no-control-regex -- Reject URI controls before URL normalization.
-    if (uri.length > 8192 || /[\x00-\x20\x7f]/.test(uri)) throw new Error('Invalid HTTP URI.');
+    if (/[\x00-\x20\x7f]/.test(uri)) throw new Error('Invalid HTTP URI.');
     const url = new URL(uri);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
       throw new Error('HTTP(S) without URI credentials is required.');
     const destinations = authorize(url.origin);
-    if (hop > 5) throw new Error('HTTP redirect limit.');
+    if (hop > 5) throw httpLimit('HTTP redirect limit.');
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('HTTP time limit.');
     const hostname = url.hostname.replace(/^\[|\]$/g, '');
@@ -261,6 +296,8 @@ export function httpRequest(
         ),
       ),
     });
+    if ((child.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS')
+      throw httpLimit('HTTP transport output size limit.');
     if (child.error || child.status !== 0)
       throw new Error(
         [
@@ -275,7 +312,26 @@ export function httpRequest(
       location?: string;
       body?: string;
       contentType?: string;
+      failure?: HttpFailure;
+      responseLimit?: 'body' | 'headers' | 'header-count' | 'chunk-extensions' | 'dns-answers';
     };
+    // A resource refusal is not the ordinary network-failure return contract.
+    // Brand it in the parent: guests cannot forge this identity or catch away
+    // the runtime's sticky refusal, and no partial entity is ever decoded.
+    if (result.responseLimit) {
+      const messages = {
+        body: 'HTTP response size limit (2 MiB).',
+        headers: 'HTTP response header size limit (16 KiB).',
+        'header-count': 'HTTP response header count limit reached (1000 pairs).',
+        'chunk-extensions': 'HTTP chunk extension size limit.',
+        'dns-answers': 'HTTP DNS answer count limit (64).',
+      };
+      throw httpLimit(messages[result.responseLimit]);
+    }
+    if (result.failure) {
+      if (retryHttpRequest(result.failure, method === 'POST', ++retries)) continue;
+      throw new Error('HTTP transport failed, timed out or exceeded limits.');
+    }
     const declared = /(?:^|;)\s*charset\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(
       result.contentType ?? '',
     );
@@ -313,5 +369,7 @@ export function httpRequest(
       delete headers['content-type'];
     }
     uri = next.href;
+    hop++;
+    retries = 0;
   }
 }

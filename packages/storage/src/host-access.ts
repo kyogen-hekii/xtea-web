@@ -18,8 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import type { ModelDocument, XmlNode } from '@xtea/model';
-import { parseXml } from '@xtea/legacy-import';
-import { StorageError } from './errors';
+import { parseXml, LegacyXmlLimitError } from '@xtea/legacy-import';
+import { StorageError, isTerminalHostError, terminalHostError } from './errors';
 import { smtpSend, mailMessage } from './host-mail';
 import { httpRequest, type HttpResolver } from './host-http';
 import { readWorkspaceFile } from './workspace-files';
@@ -48,7 +48,20 @@ export function zipAddressResponse(xml: string, zip: string, notify: (message: s
     nodes.push(node);
     for (const child of node.children) visit(child);
   };
-  visit(parseXml(xml, null));
+  try {
+    visit(parseXml(xml, null));
+  } catch (error) {
+    if (error instanceof LegacyXmlLimitError)
+      throw terminalHostError(
+        new Error(
+          error.limit === 'nodes'
+            ? 'HTTP ZIP XML node count limit (100000).'
+            : 'HTTP ZIP XML depth limit (64).',
+          { cause: error },
+        ),
+      );
+    throw error;
+  }
   const root = nodes.find((node) => node.name === 'ZIP_result');
   if (!root) throw new Error('ZIP_result要素が見つかりません。');
   nodes.length = 0;
@@ -590,6 +603,10 @@ export function hostOperation(
       // Mandatory pre-effect auditing still fails closed above. A second failure
       // while recording that diagnostic cannot escape the API's failure return.
     }
+    // Keep resource/terminal refusals distinct from native non-throwing
+    // transport failures. VM host boundaries retain this branded identity even
+    // if the guest catches the bridge exception or tries a subsequent commit.
+    if (isTerminalHostError(error)) throw error;
     return operation === 'executeProgram' || zipLookup
       ? ''
       : operation === 'createWebServiceRequest'

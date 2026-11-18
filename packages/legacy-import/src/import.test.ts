@@ -1,7 +1,37 @@
 import { buttonDefinitions, definitionInspection } from '@xtea/model';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
-import { importLegacyFiles, applicationFromLegacy, parseXml } from './index';
+import {
+  importLegacyFiles,
+  applicationFromLegacy,
+  parseXml,
+  LegacyImportError,
+  LegacyXmlLimitError,
+} from './index';
+
+test.each(['nodes', 'depth'] as const)(
+  'XML %s quota keeps the original bound/base error and exposes typed host provenance',
+  (kind) => {
+    const xml = (count: number) =>
+      kind === 'nodes'
+        ? '<System>' + '<v/>'.repeat(count - 1) + '</System>'
+        : '<System>' + '<v>'.repeat(count - 1) + '</v>'.repeat(count - 1) + '</System>';
+    const bound = kind === 'nodes' ? 100000 : 64;
+    expect(parseXml(xml(bound)).name).toBe('System');
+    let failure: unknown;
+    try {
+      parseXml(xml(bound + 1));
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(LegacyImportError);
+    expect(failure).toBeInstanceOf(LegacyXmlLimitError);
+    expect(failure).toMatchObject({
+      limit: kind,
+      message: 'XMLの要素数または階層が上限を超えています。',
+    });
+  },
+);
 
 test('shared XML parser permits an explicit non-System response root without weakening import or entity limits', () => {
   expect(

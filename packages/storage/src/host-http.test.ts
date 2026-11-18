@@ -95,10 +95,20 @@ for (const operation of ['get', 'post'] as const) {
     async (shape) => {
       const f = await fixture();
       f.grant();
-      const value = f[operation]('/zip?zn=error-' + shape);
-      if (operation === 'get') expect(value).toBeNull();
-      else expect(value).toMatch(/^ERROR: HTTP/);
-      expect(f.events).toEqual([{ message: expect.stringContaining('HTTP transport failed') }]);
+      if (shape === 'large') {
+        expect(() => f[operation]('/zip?zn=error-' + shape)).toThrow('HTTP response size limit');
+      } else {
+        const value = f[operation]('/zip?zn=error-' + shape);
+        if (operation === 'get') expect(value).toBeNull();
+        else expect(value).toMatch(/^ERROR: HTTP/);
+      }
+      expect(f.events).toEqual([
+        {
+          message: expect.stringContaining(
+            shape === 'large' ? 'HTTP response size limit' : 'HTTP transport failed',
+          ),
+        },
+      ]);
       expect(f.server.read()[0]).toMatchObject({
         method: operation.toUpperCase(),
         url: '/zip?zn=error-' + shape,
@@ -337,7 +347,7 @@ test('every redirect destination is checked before access; cross-origin headers 
   const get = JSON.parse(f.post('/redirect?status=303&to=%2Fecho')!);
   expect(get.method).toBe('GET');
   expect(get.body).toBe('');
-  expect(f.get('/loop')).toBeNull();
+  expect(() => f.get('/loop')).toThrow('HTTP redirect limit');
   expect(f.events.at(-1)).toEqual(
     expect.objectContaining({ message: expect.stringContaining('redirect limit') }),
   );
@@ -355,23 +365,27 @@ test('reauthorizes each hop and refuses revoked guard before the next effect', a
 test('failure values and notices cover size, encoding, malformed URI, interrupted response and presenter failure', async () => {
   const f = await fixture();
   f.grant();
-  expect(f.get('/large')).toBeNull();
+  expect(() => f.get('/large')).toThrow('HTTP response size limit');
   expect(f.get('/broken')).toBeNull();
   expect(f.get('/bytes?hex=ff', 'UTF-8')).toBeNull();
   expect(f.get('/', 'not-a-charset')).toBeNull();
   expect(f.get('/', '')).toBeNull();
   expect(f.post('/', 'ascii', [['q', '日本']])).toMatch(/^ERROR:/);
-  expect(f.post('/', 'UTF-8', [['q', 'x'.repeat(262145)]])).toMatch(/^ERROR:/);
+  expect(() => f.post('/', 'UTF-8', [['q', 'x'.repeat(262145)]])).toThrow(
+    'HTTP request size limit',
+  );
   expect(f.post('/', 'UTF-8', [['q', '\uD800']])).toMatch(/^ERROR:/);
-  expect(
+  expect(() =>
     f.post(
       '/',
       'UTF-8',
       Array.from({ length: 1001 }, () => ['q', 'v']),
     ),
-  ).toMatch(/^ERROR:/);
-  expect(f.post('/', 'UTF-8', [], [['x-large', 'x'.repeat(16385)]])).toMatch(/^ERROR:/);
-  expect(f.get('/' + 'x'.repeat(8192))).toBeNull();
+  ).toThrow('HTTP parameter/header count limit');
+  expect(() => f.post('/', 'UTF-8', [], [['x-large', 'x'.repeat(16385)]])).toThrow(
+    'HTTP header size limit',
+  );
+  expect(() => f.get('/' + 'x'.repeat(8192))).toThrow('HTTP URI size limit');
   for (const uri of [
     'file:///secret',
     'http://user:password@127.0.0.1/',
@@ -383,7 +397,7 @@ test('failure values and notices cover size, encoding, malformed URI, interrupte
   presentHostAccess(f.db, () => {
     throw Error('unavailable');
   });
-  expect(f.get('/large')).toBeNull();
+  expect(() => f.get('/large')).toThrow('HTTP response size limit');
   expect(f.policy.history('project')).toContainEqual(
     expect.objectContaining({ result: expect.stringContaining('notification unavailable') }),
   );

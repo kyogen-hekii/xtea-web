@@ -2,6 +2,12 @@ import { SaxesParser } from 'saxes';
 import type { XmlNode } from '@xtea/model';
 
 export class LegacyImportError extends Error {}
+/** Typed quota provenance; import callers still receive the same base error/message. */
+export class LegacyXmlLimitError extends LegacyImportError {
+  constructor(public readonly limit: 'nodes' | 'depth') {
+    super('XMLの要素数または階層が上限を超えています。');
+  }
+}
 
 export function decodeXml(bytes: Uint8Array): { text: string; encoding: string } {
   let encoding = 'utf-8';
@@ -47,8 +53,8 @@ export function parseXml(text: string, expectedRoot: string | null = 'System'): 
     throw new LegacyImportError('DOCTYPEを含むXMLには対応していません。');
   });
   parser.on('opentag', (tag) => {
-    if (++nodes > 100_000 || stack.length >= 64)
-      throw new LegacyImportError('XMLの要素数または階層が上限を超えています。');
+    if (++nodes > 100_000) throw new LegacyXmlLimitError('nodes');
+    if (stack.length >= 64) throw new LegacyXmlLimitError('depth');
     const parent = stack.at(-1);
     const counts = siblingCounts.get(parent?.id ?? '') ?? new Map<string, number>();
     siblingCounts.set(parent?.id ?? '', counts);

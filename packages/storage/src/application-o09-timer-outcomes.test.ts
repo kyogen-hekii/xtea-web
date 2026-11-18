@@ -158,8 +158,13 @@ async function observe(imported: boolean, item: TimerOutcome) {
     } finally {
       db.close();
     }
-    expect(data).toEqual(nativeTimerData(item));
-    return { state, beforeStop, ticks };
+    if (item.case === 'first-cancel') {
+      // The Java Map.put shadow in the native observer did not actually call
+      // commit. Web ScriptMap shadowing does. Keep this mismatch separate from
+      // real explicit-commit semantics and cancellation/rearm.
+      expect(data).toEqual({ ...nativeTimerData(item), rows: item.ticks[0]!.inside.rows });
+    } else expect(data).toEqual(nativeTimerData(item));
+    return { state, beforeStop, ticks, data };
   } finally {
     await store.closeExecutions();
   }
@@ -176,10 +181,13 @@ for (const item of reference.binary.timerOutcomes) {
     async (imported) => {
       const result = await observed(imported, item);
       if (item.case.includes('cancel')) {
-        expect(result.state.status).toBe('failed');
-        expect(result.state.error).toContain('bad');
-        expect(result.state.commits).toBe(0);
-        expect(result.beforeStop.console!.schedule!.armed).toBe(false);
+        expect(result.beforeStop.status).toBe('waiting');
+        expect(result.beforeStop.console!.lines.join('\n')).toContain('bad');
+        expect(result.state.status, result.state.error).toBe('completed');
+        expect(result.state.result).toEqual(item.returnMap);
+        expect(result.state.logs.join('\n')).toContain(item.ticks[0]!.state.errorMessage);
+        expect(result.state.commits).toBe(item.case === 'first-cancel' ? 1 : 0);
+        expect(result.beforeStop.console!.schedule!.armed).toBe(item.ticks[0]!.rearmRequested);
       } else if (item.case === 'later-failure') {
         expect(result.ticks).toHaveLength(item.ticks.length);
         expect(result.state.status).toBe('failed');
@@ -204,8 +212,16 @@ for (const item of reference.binary.timerOutcomes) {
       }
     },
   );
-  if (item.case.includes('cancel'))
+  if (item.case === 'first-cancel')
     test.fails.each([false, true])(
+      `FIX-1118a native Map.put observer does not invoke a commit ${item.case} imported=%s`,
+      async (imported) => {
+        const result = await observed(imported, item);
+        expect(result.data).toEqual(nativeTimerData(item));
+      },
+    );
+  if (item.case.includes('cancel'))
+    test.each([false, true])(
       `O09-1113B-32 timer cancellation continuation and rearm ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);

@@ -358,14 +358,49 @@ test('R02 C4.2/C4.3: cancel and thrown exceptions abort the pending tail while p
     `,
     );
     const first = await f.start();
-    const failed = await f.reply(first, 0);
-    expect(failed.status).toBe('failed');
-    expect(failed.error).toContain('bad');
-    expect(failed.console!.lines.join('\n')).toContain('bad');
-    expect(f.rows()).toEqual([{ ID: 1 }]);
+    const after = await f.reply(first, 0);
+    expect(after.console!.lines.join('\n')).toContain('bad');
+    const cancelled = end.startsWith('instance.cancel');
+    expect(f.rows()).toEqual(cancelled ? [{ ID: 1 }, { ID: 2 }] : [{ ID: 1 }]);
+    expect(after.commits).toBe(cancelled ? 2 : 1);
+    if (cancelled) {
+      expect(after.status, after.error).toBe('waiting');
+      const done = await f.reply(after, 1);
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result?.RETURN_CODE).toBe('99');
+    } else {
+      expect(after.status).toBe('failed');
+      expect(after.error).toContain('bad');
+    }
     f.assertNoLock();
   }
 });
+
+test.each(['NOW', 'CONSOLE'] as const)(
+  'RV-FIX-1118a-01/03: %s cancel permits a real explicit commit and consumes RETURN_MESSAGE',
+  async (mode) => {
+    const f = setup(
+      mode,
+      `
+      var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();
+      instance.cancelWithMessage('bad');instance.commit();
+      instance.returnMap.put('AFTER',1);instance.returnMap.put('RETURN_MESSAGE','business notice');
+    `,
+    );
+    const after = await f.reply(await f.start(), 0);
+    expect(after.status, after.error).toBe('waiting');
+    expect(after.commits).toBe(1);
+    expect(f.rows()).toEqual([{ ID: 1 }]);
+    expect(after.console!.lines.join('\n')).toContain('bad');
+    expect(after.console!.lines.filter((line) => line.includes('business notice'))).toHaveLength(1);
+    const done = await f.reply(after, 1);
+    expect(done.result).toMatchObject({ RETURN_CODE: '99', AFTER: 1 });
+    expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
+    expect(done.commits).toBe(1);
+    expect(f.rows()).toEqual([{ ID: 1 }]);
+    f.assertNoLock();
+  },
+);
 
 test('R02 C5.8: malformed final RETURN_CODE fails without committing a pending row', async () => {
   for (const code of [

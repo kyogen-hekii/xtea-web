@@ -1126,28 +1126,34 @@ test('R02 C1.4: individual clock boundaries arm without firing and malformed inp
   expect((await f.reply(idle, 1)).result?.RAN).toBeUndefined();
 });
 
-test('R02 C4.2: first-tick cancel aborts before AFTER and rolls back its pending tail', async () => {
+test('R02 C4.2: first-tick cancel reaches AFTER, rolls back its uncommitted tail and rearms', async () => {
   const f = setup(`
     var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();
-    var p=instance.parmMap, original=p.put;
-    p.put=function(key,value){ if(key==='AFTER')instance.commit(); return original.call(this,key,value); };
     instance.cancelWithMessage('bad');instance.parmMap.put('AFTER',1);
+    instance.returnMap.put('AFTER',instance.parmMap.get('AFTER'));
   `);
   const first = await f.start();
   const armed = await f.arm(first);
-  const failed = await f.tick(armed);
-  expect(failed.status).toBe('failed');
-  expect(failed.error).toContain('bad');
-  expect(failed.logs.join('\n')).toContain('bad');
-  expect(failed.commits).toBe(0); // The AFTER Map.put hook would commit if reached.
-  const native = nativeTimerCase('first-cancel', timerReference);
-  expect(native.ticks[0]!.state.errorMessage).toBe('bad');
-  expect(failed.error).toContain(native.ticks[0]!.state.errorMessage);
+  const after = await f.tick(armed);
+  expect(after.status, after.error).toBe('waiting');
+  expect(after.console!.lines.join('\n')).toContain('bad');
+  expect(after.logs.join('\n')).toContain('bad');
+  expect(after.commits).toBe(0); // No commit call: do not confuse this with the native Map.put shadow.
+  const native = nativeTimerCase('basic-cancel-control', timerReference);
+  expect(after.console!.lines.join('\n')).toContain(native.ticks[0]!.state.errorMessage);
+  expect(after.console!.schedule!.armed).toBe(native.ticks[0]!.rearmRequested);
   expect(f.rows()).toEqual(native.durable.rows);
-  // Native reaches AFTER and rearms: difference32, not a complete cancel/continuation match.
+  const stopped = await f.store.stopTimer(
+    f.id,
+    after.id,
+    after.console!.schedule!.generation,
+    'owner',
+  );
+  const done = await f.reply(stopped, 1);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_CODE: '99', AFTER: native.ticks[0]!.state.after });
+  expect(done.commits).toBe(0);
   expect(f.rows()).toEqual([]);
-  expect(failed.console!.schedule).toMatchObject({ armed: false, target: undefined });
-  expect(failed.pending).toBeUndefined();
 });
 
 test('R02 C4.6: Escape returns MENU, fences an armed timer and preserves a committed child checkpoint', async () => {
@@ -1234,18 +1240,58 @@ test('R02 C4.2/C5.1: a committed first tick survives cancellation and a second p
     var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
     var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',n);op.setValueOf('COUNT',n);op.execute();
     session.setAttribute('CommittedTick',String(n));
-    if(n===1) instance.commit(); else {instance.cancelWithMessage('abort tick');instance.parmMap.put('AFTER',1);instance.commit();}
+    if(n===1) instance.commit(); else {instance.cancelWithMessage('abort tick');instance.parmMap.put('AFTER',1);instance.returnMap.put('AFTER',instance.parmMap.get('AFTER'));}
   `);
   const first = await f.start();
   const one = await f.tick(await f.arm(first));
   expect(f.rows()).toEqual([{ ID: 1 }]);
-  const failed = await f.tick(one);
-  expect(failed.status).toBe('failed');
-  expect(failed.error).toContain('abort tick');
-  expect(failed.console!.schedule!.armed).toBe(false);
-  expect(failed.commits).toBe(1);
+  const after = await f.tick(one);
+  expect(after.status, after.error).toBe('waiting');
+  expect(after.console!.lines.join('\n')).toContain('abort tick');
+  expect(after.console!.schedule!.armed).toBe(true);
+  expect(after.commits).toBe(1);
   expect(f.rows()).toEqual([{ ID: 1 }]);
-  expect(f.store.activeApplication(f.id, 'owner').session.attributes.CommittedTick).toBe('2');
-  expect(failed.logs.join('\n')).toContain('abort tick');
-  expect(failed.pending).toBeUndefined();
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes.CommittedTick).toBe('1');
+  expect(after.logs.join('\n')).toContain('abort tick');
+  const stopped = await f.store.stopTimer(
+    f.id,
+    after.id,
+    after.console!.schedule!.generation,
+    'owner',
+  );
+  const done = await f.reply(stopped, 1);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_CODE: '99', AFTER: 1 });
+  expect(done.commits).toBe(1);
+  expect(f.rows()).toEqual([{ ID: 1 }]);
+});
+
+test('RV-FIX-1118a-01/03: scheduled real commits after cancel and on the next tick persist; business messages are consumed', async () => {
+  const f = setup(`
+    var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+    var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',n);op.setValueOf('COUNT',n);op.execute();
+    if(n===1) instance.cancelWithMessage('bad');
+    instance.commit();
+    instance.returnMap.put('N',n);instance.returnMap.put('RETURN_MESSAGE','business notice '+n);
+  `);
+  const one = await f.tick(await f.arm(await f.start()));
+  expect(one.status, one.error).toBe('waiting');
+  expect(one.commits).toBe(1);
+  expect(one.console!.schedule!.armed).toBe(true);
+  expect(f.rows()).toEqual([{ ID: 1 }]);
+  const two = await f.tick(one);
+  expect(two.status, two.error).toBe('waiting');
+  expect(two.commits).toBe(2);
+  expect(f.rows()).toEqual([{ ID: 1 }, { ID: 2 }]);
+  expect(two.console!.lines.join('\n')).toContain('bad');
+  for (const n of [1, 2])
+    expect(two.console!.lines.filter((line) => line.includes('business notice ' + n))).toHaveLength(
+      1,
+    );
+  const stopped = await f.store.stopTimer(f.id, two.id, two.console!.schedule!.generation, 'owner');
+  const done = await f.reply(stopped, 1);
+  expect(done.result).toMatchObject({ RETURN_CODE: '99', N: 2 });
+  expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
+  expect(done.commits).toBe(2);
+  expect(f.rows()).toEqual([{ ID: 1 }, { ID: 2 }]);
 });

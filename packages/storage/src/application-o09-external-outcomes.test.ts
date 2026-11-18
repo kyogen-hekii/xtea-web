@@ -15,6 +15,7 @@ import reference from '../../../docs/inventory/driver-external-outcomes-1113b-re
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { readO09CapturedInput } from '../../../tests/fixtures/o09-captured-input';
 import { legacyAuthFixture } from '../../../tests/fixtures/legacy-auth';
+import { executionFixture } from '../../../tests/fixtures/execution';
 import { workspaceBytes } from '../../../tests/fixtures/workspace-files';
 import { startHostHttp } from '../../../tests/fixtures/host-http-fixture';
 import { RuntimeSessions } from '../../../apps/server/src/runtime-auth';
@@ -22,6 +23,7 @@ import { ProjectUsers } from '../../../apps/server/src/project-users';
 import { ProjectStore } from './index';
 import { workspaceOperation } from './workspace-files';
 import { physicalTable, quoteIdentifier as q } from './application-store';
+import { isTerminalHostError } from './errors';
 import { HostAccessPolicy, bindHostProject, presentHostAccess, hostOperation } from './host-access';
 const hash = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
 test('W17 actual original methods and owned runtime inputs qualify without inventing D1 D5 or OS delivery', () => {
@@ -32,6 +34,10 @@ test('W17 actual original methods and owned runtime inputs qualify without inven
   );
   for (const side of ['binary', 'pinned'] as const) {
     expect(reference[side].externalScope.nodeSha256).toBe(input.nodeSha256);
+    const large = reference[side].externalHttp.find((c) => c.case === 'GET/large')!;
+    expect(large.length).toBe(2 * 1024 * 1024 + 1);
+    expect(large.sha256).toBe(hash(Buffer.alloc(large.length!)));
+    expect(large.requests).toHaveLength(1);
     const ids = reference[side].legacyIdentity;
     expect(ids[0]!.error).toBe('java.lang.ClassCastException');
     expect(ids[0]!.errorStack).toContain('DialogLogin.isValidPassword');
@@ -328,7 +334,10 @@ async function httpCase(item: (typeof reference.binary.externalHttp)[number]) {
       'owner',
     );
     const get = item.case.startsWith('GET'),
-      path = item.case.slice(get ? 3 : 4),
+      path = item.case.slice(get ? 3 : 4);
+    let value: string | null | undefined;
+    let failure: unknown;
+    try {
       value = hostOperation(
         db,
         document,
@@ -346,12 +355,72 @@ async function httpCase(item: (typeof reference.binary.externalHttp)[number]) {
               [['X-Test', 'ok']],
             ],
       );
-    return { value, requests: server.read(), notices };
+    } catch (error) {
+      if (!isTerminalHostError(error)) throw error;
+      failure = error;
+    }
+    return { value, failure, requests: server.read(), notices };
   } finally {
     db.close();
     await server.stop();
   }
 }
+test.each([false, true])(
+  'O09-1113B-31 visible response-bound refusal preserves a committed prefix and rolls back pending writes POST=%s',
+  async (post) => {
+    const root = mkdtempSync(join(tmpdir(), 'o09-http-atomic-')),
+      server = await startHostHttp(root),
+      store = new ProjectStore(root),
+      id = store.create({ name: 'Bounded HTTP atomic refusal' }).id,
+      f = executionFixture('HttpBound');
+    f.root.scripts[0]!.text = `
+    var a=instance.createTableOperator('Insert','${f.table.id}');a.setValueOf('ID',1);a.setValueOf('COUNT',1);a.execute();instance.commit();
+    var b=instance.createTableOperator('Insert','${f.table.id}');b.setValueOf('ID',2);b.setValueOf('COUNT',2);b.execute();
+    try { ${post ? `session.createWebServiceRequest(${JSON.stringify(server.origin + '/large')}).execute()` : `session.requestWebService(${JSON.stringify(server.origin + '/large')})`}; } catch (ignored) {}
+    instance.commit(); // A catchable failure/null/ERROR return would wrongly commit ID2.
+    instance.returnMap.put('IGNORED_LIMIT','continued');
+  `;
+    try {
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      store.hostAccess.write(
+        id,
+        0,
+        { programs: [], folders: [], destinations: [server.origin] },
+        'owner',
+      );
+      const state = await store.startExecution(
+        id,
+        f.root.id,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
+      );
+      expect(state.status).toBe('failed');
+      expect(state.error).toContain('HTTP response size limit');
+      expect(state.commits).toBe(1);
+      expect(state.outputs ?? []).toEqual([]);
+      expect(store.hostFeedback(id, 'owner')).toEqual([
+        expect.objectContaining({ message: expect.stringContaining('HTTP response size limit') }),
+      ]);
+      expect(server.read()).toHaveLength(1);
+      const db = new DatabaseSync(join(root, id, 'data.sqlite3'));
+      try {
+        expect(
+          db
+            .prepare(
+              `SELECT ID FROM ${q(physicalTable(db, f.document.id, f.table.id))} ORDER BY ID`,
+            )
+            .all(),
+        ).toEqual([{ ID: 1 }]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await store.closeExecutions();
+      await server.stop();
+    }
+  },
+);
 const http = new Map<string, ReturnType<typeof httpCase>>();
 function observedHttp(item: (typeof reference.binary.externalHttp)[number]) {
   if (!http.has(item.case)) http.set(item.case, httpCase(item));
@@ -362,11 +431,12 @@ for (const item of reference.binary.externalHttp) {
     const result = await observedHttp(item);
     if (item.case === 'GET/large') {
       expect(item.length).toBe(2097153);
-      expect(result.value).toBeNull();
+      expect(result.value).toBeUndefined();
+      expect(isTerminalHostError(result.failure)).toBe(true);
       expect(result.notices.length).toBeGreaterThan(0);
     } else if (item.case === 'GET/broken') {
       expect(result.value).toBe(item.returned);
-      expect(result.requests).toHaveLength(1);
+      expect(result.requests).toHaveLength(item.requests!.length);
       expect(item.requests).toHaveLength(4);
     } else if (item.case === 'POST/echo') {
       const native = JSON.parse(item.returned!),
@@ -380,17 +450,26 @@ for (const item of reference.binary.externalHttp) {
     } else if (item.case === 'POST/broken') {
       expect(result.value).toMatch(/^ERROR:/);
       expect(item.returned).toMatch(/^ERROR:/);
+      expect(result.requests).toHaveLength(1);
     } else expect(result.value).toBe(item.returned);
   });
   if (item.case === 'GET/broken')
-    test.fails('O09-1113B-30 original GET retry effects are retained', async () => {
+    test('O09-1113B-30 original GET retry effects are retained', async () => {
       const result = await observedHttp(item);
       expect(result.requests).toHaveLength(item.requests!.length);
     });
   if (item.case === 'GET/large')
-    test.fails('O09-1113B-31 original complete oversized HTTP value is retained', async () => {
+    test('O09-1113B-31 Web visibly refuses oversized HTTP under ADR0009', async () => {
       const result = await observedHttp(item);
-      expect(typeof result.value).toBe('string');
-      expect(hash(Buffer.from(result.value as string))).toBe(item.sha256);
+      expect(result.value).toBeUndefined(); // No truncated string or ignorable null return.
+      expect(isTerminalHostError(result.failure)).toBe(true);
+      expect(result.failure).toMatchObject({ message: 'HTTP response size limit (2 MiB).' });
+      expect(result.requests).toHaveLength(1); // Body consumption is not retried.
+      expect(result.notices).toEqual([
+        { message: expect.stringContaining('HTTP response size limit') },
+      ]);
+      // Original body measurement stays independent of the Web refusal.
+      expect(item.length).toBe(2097153);
+      expect(item.sha256).toBe(hash(Buffer.alloc(item.length!)));
     });
 }

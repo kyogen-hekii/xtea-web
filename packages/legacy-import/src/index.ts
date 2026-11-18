@@ -9,7 +9,7 @@ import {
   type XmlNode,
 } from '@xtea/model';
 import { decodeXml, parseXml, LegacyImportError } from './xml';
-export { LegacyImportError, parseXml } from './xml';
+export { LegacyImportError, LegacyXmlLimitError, parseXml } from './xml';
 export { applicationFromLegacy } from './application';
 export { exportRuntimeFunctionsXml } from './function-export';
 export { exportLegacyDocumentXml, exportLegacyDocument } from './project-export';

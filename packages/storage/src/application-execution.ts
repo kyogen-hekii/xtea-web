@@ -5399,6 +5399,7 @@ export class ScriptExecution {
       }),
     );
     let cancelled = false;
+    let cancellationMessage = '';
     const controlBridge = vm.newAsyncifiedFunction('__control', (request) => {
       // Refused calls must not suspend or replenish the guest's budget.
       const input = this.hostTurn(() => {
@@ -5417,9 +5418,15 @@ export class ScriptExecution {
           // XF000.cancelWithMessage marks errorHasOccured but does not throw
           // or interrupt the remaining script (XF000.java:571–577,616–627).
           let result: unknown;
-          if (input.action === 'cancel' && depth > 0 && !consoleMode) {
+          if (input.action === 'cancel' && (depth > 0 || consoleMode)) {
             cancelled = true;
-            if (input.args[0]) this.appendLog(String(input.args[0]));
+            cancellationMessage = String(input.args[0] ?? '');
+            if (cancellationMessage) {
+              this.appendLog(cancellationMessage);
+              if (consoleMode) this.consoleLine(cancellationMessage);
+            }
+            // XF000.commit delegates unconditionally (538–543), even after
+            // cancellation and on later ticks. Only uncommitted work is rolled back.
             result = null;
           } else result = await this.control(input, depth, functionId);
           this.guard();
@@ -5559,7 +5566,7 @@ export class ScriptExecution {
             cancelled = true;
           }
         }
-        if (cancelled)
+        if (cancelled && !consoleMode)
           (await evaluate('instance.returnMap.put("RETURN_CODE","99")', 'error close')).dispose();
         const output = await evaluate(
           '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
@@ -5572,7 +5579,10 @@ export class ScriptExecution {
           validateReturnMap(raw.returnMap, functionId);
           if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
           if (consoleMode) {
+            if (cancelled) stickyError = true;
             const message = raw.returnMap.RETURN_MESSAGE;
+            // XF000.runScript:754–776 consumes a nonempty business message
+            // before its default error/success summary, irrespective of cancellation.
             if (hasScript && message != null && message !== '') {
               this.consoleLine(isLongTransfer(message) ? message.$xteaLong : String(message));
               (
@@ -5598,7 +5608,8 @@ export class ScriptExecution {
             if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
             if (raw.returnMap.RETURN_CODE === '99') stickyError = true;
             if (
-              (consoleMode === 'schedule' &&
+              !cancelled &&
+              ((consoleMode === 'schedule' &&
                 (this.dirty ||
                   !isDeepStrictEqual(
                     this.session,
@@ -5606,7 +5617,7 @@ export class ScriptExecution {
                       ? tickSession
                       : this.checkpoint,
                   ))) ||
-              (consoleMode !== 'schedule' && this.dirty && raw.returnMap.RETURN_CODE !== '99')
+                (consoleMode !== 'schedule' && this.dirty && raw.returnMap.RETURN_CODE !== '99'))
             )
               throw new Error(
                 '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
@@ -5621,7 +5632,7 @@ export class ScriptExecution {
           // its Map (including RETURN_TO). This is automatic close, not an explicit checkpoint;
           // guest commit/rollback still use the unchanged guards above.
           if (
-            raw.returnMap.RETURN_CODE === '99' &&
+            (raw.returnMap.RETURN_CODE === '99' || (consoleMode && cancelled)) &&
             !TableEvaluators.inOperation(this.db) &&
             !this.previewDepth &&
             !isTransactionCheckpointProhibited(this.db)

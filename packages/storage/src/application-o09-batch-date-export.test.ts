@@ -248,11 +248,18 @@ for (const item of reference.binary.batchDateExports) {
     },
   );
   if (item.case !== 'sql-date')
-    test.fails.each([false, true])(
-      `O09-1113B-33 original BatchField empty DATE exports its clock day ${item.case} imported=%s`,
+    test.each([false, true])(
+      `O09-1113B-33 Web preserves empty BatchField DATE under ADR0009 ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);
-        expect(result.header).toEqual(result.nativeHeader);
+        expect(result.header).toEqual({ type: 'string', value: '', format: '@' });
+        // Independent original-value check remains: this is an intentional
+        // D18(a) difference, not an empty-date native match.
+        expect(result.nativeHeader).toEqual({
+          type: 'string',
+          value: batchDateEn01(result.clockDay),
+          format: '@',
+        });
       },
     );
 }

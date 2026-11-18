@@ -534,7 +534,7 @@ test('R02 C3.11 partial: keyboard operation reaches immediate controls and outpu
     .toBe(true);
 });
 
-test('R02 C4.2 partial: cancelWithMessage aborts the immediate tick and prevents the following commit', async ({
+test('R02 C4.2: cancelWithMessage continues the immediate tick, permits commit and consumes its business message', async ({
   page,
 }) => {
   const f = await project(
@@ -544,16 +544,31 @@ test('R02 C4.2 partial: cancelWithMessage aborts the immediate tick and prevents
     `
     var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();
     instance.cancelWithMessage('stop now');instance.commit();
+    instance.returnMap.put('AFTER',1);instance.setStatusMessage('AFTER reached');
+    instance.returnMap.put('RETURN_MESSAGE','business notice');
   `,
   );
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
-  await expect(f.console.getByRole('alert')).toContainText('stop now');
+  await expect(f.console.getByRole('log')).toContainText('stop now');
+  await expect(f.console.getByRole('log')).toContainText('AFTER reached');
+  await expect(f.console.getByRole('log')).toContainText('business notice');
+  await expect(
+    f.console.getByRole('button', { name: 'コンソール終了', exact: true }),
+  ).toBeEnabled();
+  const current = (await (await page.request.get(f.base + '/execute')).json()).execution;
+  expect(current.status).toBe('waiting');
+  expect(current.commits).toBe(1);
+  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+  await expect(f.console.getByText('コンソールを終了しました。')).toBeVisible();
+  const done = await (await page.request.get(`${f.base}/execute/runs/${current.id}`)).json();
+  expect(done.result).toMatchObject({ RETURN_CODE: '99', AFTER: 1 });
+  expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
   const rows = await readRecords(
     page,
     `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
     { settle: true },
   );
-  expect(rows.records).toEqual([]);
+  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
 });
 
 test('R02 C4.3 partial: a thrown immediate tick records the error and retains a committed prefix', async ({

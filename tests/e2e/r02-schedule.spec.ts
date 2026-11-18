@@ -193,6 +193,65 @@ test('R02 C1.9/C2.4/C2.13: editable validation, tab wake, Stop and restart retai
   }
 });
 
+test('FIX-1118a scheduled cancel permits explicit and next-tick commits, rearms and consumes business messages', async ({
+  page,
+}) => {
+  const server = await timerServer();
+  try {
+    const f = await openTimer(
+      page,
+      server.origin,
+      'CancelRearm',
+      `
+      var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+      if(n===1){var a=instance.createTableOperator('Insert','$TABLE');a.setValueOf('ID',1);a.setValueOf('COUNT',1);a.execute();instance.commit();}
+      var b=instance.createTableOperator('Insert','$TABLE');b.setValueOf('ID',n+1);b.setValueOf('COUNT',n+1);b.execute();
+      if(n===1)instance.cancelWithMessage('scheduled bad');
+      instance.parmMap.put('AFTER',1);instance.commit();
+      instance.returnMap.put('AFTER',instance.parmMap.get('AFTER'));instance.setStatusMessage('AFTER reached');
+      instance.returnMap.put('RETURN_MESSAGE','business notice '+n);
+    `,
+    );
+    await f.console.getByRole('checkbox', { name: '休日も実行' }).check();
+    const arm = reply(page, 0);
+    await f.console.getByRole('button', { name: 'コンソール開始' }).click();
+    const armed = await (await arm).json();
+    const tick = reply(page, 2);
+    server.setNow(armed.console.schedule.target + 1);
+    await expect(f.console.getByRole('log')).toContainText('AFTER reached');
+    const after = await (await tick).json();
+    expect(after.status).toBe('waiting');
+    expect(after.commits).toBe(2);
+    expect(after.console.schedule.armed).toBe(true);
+    expect(after.console.schedule.target).toBeGreaterThan(armed.console.schedule.target);
+    const nextTick = reply(page, 2);
+    server.setNow(after.console.schedule.target + 1);
+    await expect(f.console.getByRole('log')).toContainText('business notice 2');
+    const next = await (await nextTick).json();
+    expect(next.status).toBe('waiting');
+    expect(next.commits).toBe(3);
+    expect(next.console.schedule.armed).toBe(true);
+    await expect(f.console.getByRole('log')).toContainText('scheduled bad');
+    await expect(f.console.getByRole('button', { name: 'タイマー停止' })).toBeEnabled();
+    await f.console.getByRole('button', { name: 'タイマー停止' }).click();
+    await expect(f.console.getByRole('button', { name: 'タイマー停止' })).toBeDisabled();
+    await f.console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(f.console.getByRole('status')).toContainText('コンソールを終了');
+    const done = await recover(page, f.base, armed.id);
+    expect(done.result).toMatchObject({ RETURN_CODE: '99', AFTER: 1 });
+    expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
+    expect(done.commits).toBe(3);
+    const rows = await (
+      await page.request.get(
+        `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+      )
+    ).json();
+    expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1', '2', '3']);
+  } finally {
+    await server.close();
+  }
+});
+
 test('R02 C2.11/C2.12: one scheduled firing returns to idle, then Run Now starts explicitly only once', async ({
   page,
 }) => {
