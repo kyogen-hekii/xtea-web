@@ -1401,7 +1401,8 @@
             "docs/review/reports/O09-42b34d67.md",
             "docs/review/reports/FIX-90a38605.md",
             "docs/review/reports/O09-14aea83a.md",
-            "docs/review/reports/FIX-3f7cb325.md"
+            "docs/review/reports/FIX-3f7cb325.md",
+            "docs/review/reports/O09-4902f566.md"
           ],
           "commits": [
             "549dade",
@@ -1423,7 +1424,8 @@
             "983756b3",
             "b981fe9c",
             "b5477643",
-            "597673a6"
+            "597673a6",
+            "47b5a0a4"
           ],
           "notes": [
             "原本コピー58表744件の全値照合と初回読取を再実行。単票/一覧88成功・6未対応、見出し明細41成功・5データなし・2業務ルール拒否。原本不変。更新/取消/出力と45個のXF000の実行は本試験外であり合格ではない。",
@@ -1441,7 +1443,8 @@
             "2026-11-18: audit slices W15–W20 (W16 static only) and the BatchField DATE export captured and compared in 983756b3; integration full gate 983756b3e3c7 passed tooling, check, build, preflight and units (18,201); the coordinator browser run passed 1,563 + 5, and its 4 load failures pass alone. Open: O09-1113B-29 (D20), -30/-32 (fix), -31/-33 (ADR 0009), W02 remainder (XF300 reentry, XF310), W12 remainder, W14 GUI-only parts.",
             "2026-11-18: O09-1113A-09..24 dispositioned in b981fe9c (fixes; D16 refusals 17/18-overflow; ADR 0009 for 14, 21 today, 23); integration full gate 42f42ae7dbf5 passed units (18,472); the coordinator browser run passed 1,562 + 5, and its 5 load failures pass alone.",
             "2026-11-18: W02 remainder, W12 physical columns and W14 NULL maps captured and compared in b5477643; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. Findings O09-1113B-34..41 in FIX-1118b.",
-            "2026-11-18: O09-1113B-30/-32 fixed and -31/-33 recorded under ADR 0009 in 597673a6; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. -29 waits on D20."
+            "2026-11-18: O09-1113B-30/-32 fixed and -31/-33 recorded under ADR 0009 in 597673a6; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. -29 waits on D20.",
+            "2026-11-18: W12 numeric full contracts (197: 170 match, 27 differ) and six owner-ending/lifecycle captures compared in 47b5a0a4; integration full gate 47b5a0a4040c passed units (19,210); the coordinator browser run passed 1,595 + 5 with no failures. Findings O09-1113B-42..54 in FIX-1118c."
           ]
         },
         {
@@ -1501,7 +1504,8 @@
             "docs/inventory/driver-header-execution-reference.md",
             "packages/storage/src/application-header-execution.test.ts",
             "tests/e2e/header-execution.spec.ts",
-            "examples/header-execution.json"
+            "examples/header-execution.json",
+            "docs/review/reports/FLAKE-0e976f14.md"
           ],
           "commits": [
             "97ba68a",
@@ -1526,7 +1530,8 @@
             "5aa899c",
             "e93dd07",
             "53d37be",
-            "e839366"
+            "e839366",
+            "cb3f1ec2"
           ],
           "notes": [
             "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。",
@@ -1542,7 +1547,8 @@
             "再読込時の復元GET完了前に入力すると遅延応答で消える競合を修正。復元中は操作不可にし、StrictModeの復元要求を共有。応答を保留する試験は修正前に失敗し、修正後の全30ブラウザー試験で成功。",
             "2026-09-20 XF300仕上げ: 今回の対象版で全単体・型/lint/format・隔離ビルド・Edgeを実行し、最終結果をM1台帳に記録する。M1全条件が対象版で完成したという合格にはしない。",
             "53d37be: 全233単体/31ファイル成功。Edge全体31成功+旧import応答待ち1失敗、該当2件を変更せず再実行して成功（32ケースすべて確認）。型/lint/format/隔離build/台帳検査成功。4317へ同じbuildを反映、専用例の子保存・復元・390pxと15プロジェクトidleを確認。",
-            "e839366: 全250単体/31ファイル成功。Edge E2E全体33件成功(旧importフレーク再発なし)。型/lint/format/隔離build/台帳検査成功。独立レビュー計11回でRV-01〜10/RV-12解消、RV-13表記訂正済み。RV-11は2026-09-21ユーザー承認によりADR 0006/U16の承認済み仕様差。"
+            "e839366: 全250単体/31ファイル成功。Edge E2E全体33件成功(旧importフレーク再発なし)。型/lint/format/隔離build/台帳検査成功。独立レビュー計11回でRV-01〜10/RV-12解消、RV-13表記訂正済み。RV-11は2026-09-21ユーザー承認によりADR 0006/U16の承認済み仕様差。",
+            "2026-11-18: structural fix of the input-dialog load-timeout cases integrated in cb3f1ec2 (FLAKE-1118); the O01 journey cases remain near their limit."
           ]
         },
         {
