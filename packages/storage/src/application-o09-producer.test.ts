@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import {
   existsSync,
@@ -253,15 +254,35 @@ for (const mode of ['cancel', 'timeout'] as const)
       controller = new AbortController();
     let finished: Awaited<ReturnType<typeof runComparisonReaderProcess>> | undefined,
       runnerPid = 0;
-    let readyResolve!: () => void, readyReject!: (error: Error) => void;
-    const ready = new Promise<void>((resolve, reject) => {
-      readyResolve = resolve;
-      readyReject = reject;
-    });
-    const watcher = watch(f.path, (_event, name) => {
-      if (String(name) === 'ready.json' && existsSync(join(f.path, 'ready.json'))) readyResolve();
-    });
-    watcher.on('error', readyReject);
+    const readerDeadline = 20000;
+    const startupLimit = 90000; // same bound the cancel variant already uses
+    let expireReader: (() => void) | undefined;
+    const realSetTimeout = globalThis.setTimeout;
+    // Virtualize only the reader's test deadline, not stop/preflight/drain I/O
+    // deadlines. Fire it after the atomic two-writer readiness handshake so
+    // cold nested Vitest bootstrap is not what this timeout case measures.
+    const deadline =
+      mode === 'timeout'
+        ? vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, ms, ...args) => {
+            if (ms !== readerDeadline) return realSetTimeout(callback, ms, ...args);
+            expect(expireReader, 'one reader deadline').toBeUndefined();
+            const handle = realSetTimeout(callback, ms, ...args);
+            clearTimeout(handle);
+            expireReader = () => callback(...args);
+            return handle;
+          })
+        : undefined;
+    const readyFile = join(f.path, 'ready.json');
+    const ready = async () => {
+      // The fixture renames an already complete file after both writers start.
+      // Poll the handshake itself rather than relying on a file-watch event.
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(startupLimit)]);
+      try {
+        while (!existsSync(readyFile)) await delay(25, undefined, { signal });
+      } catch (error) {
+        throw Error('Active-writer readiness handshake did not arrive', { cause: error });
+      }
+    };
     const work = publishComparison(
       f.path,
       f.output,
@@ -283,10 +304,11 @@ for (const mode of ['cancel', 'timeout'] as const)
           ],
           signal,
           {
-            timeoutMs: mode === 'timeout' ? 20000 : 90000,
+            timeoutMs: mode === 'timeout' ? readerDeadline : startupLimit,
             env: { ...process.env, XTEA_O09_READER_LAB: f.path },
             onSpawn: (pid) => {
               runnerPid = pid;
+              deadline?.mockRestore();
             },
           },
         );
@@ -297,9 +319,9 @@ for (const mode of ['cancel', 'timeout'] as const)
     );
     try {
       await Promise.race([
-        ready,
+        ready(),
         work.then(() => {
-          if (!existsSync(join(f.path, 'ready.json')))
+          if (!existsSync(readyFile))
             throw Error(
               'Known runner exited before active-worker readiness: ' +
                 finished?.stderr +
@@ -308,7 +330,7 @@ for (const mode of ['cancel', 'timeout'] as const)
             );
         }),
       ]);
-      const observed = JSON.parse(readFileSync(join(f.path, 'ready.json'), 'utf8')) as {
+      const observed = JSON.parse(readFileSync(readyFile, 'utf8')) as {
         workerPid: number;
         vitestPid: number;
         descendant: { pid: number; file: string };
@@ -319,14 +341,19 @@ for (const mode of ['cancel', 'timeout'] as const)
       expect(new Set(pids).size).toBeGreaterThanOrEqual(3);
       for (const pid of pids) expect(processAlive(pid), 'active PID ' + pid).toBe(true);
       expect(f.read()).toMatchObject({ status: 'running', passed: false });
+      expect(existsSync(f.output + '.lock')).toBe(true);
       if (mode === 'cancel') controller.abort();
+      else {
+        expect(expireReader, 'reader armed its configured deadline').toBeTypeOf('function');
+        expireReader!();
+      }
       const report = await work;
       expect(report).toMatchObject({
         status: mode === 'cancel' ? 'cancelled' : 'failed',
         passed: false,
       });
       expect(finished?.error?.message).toContain(mode === 'cancel' ? 'cancelled' : 'timeout');
-      expect(finished?.treeStopped).toBe(true);
+      expect(finished).toMatchObject({ treeStopped: true, directChildReaped: true });
       for (const pid of pids)
         expect(processAlive(pid), 'surviving known runner PID ' + pid).toBe(false);
       for (const [file, table] of [
@@ -365,7 +392,7 @@ for (const mode of ['cancel', 'timeout'] as const)
         ),
       );
     } finally {
-      watcher.close();
+      deadline?.mockRestore();
       controller.abort();
       await work;
     }

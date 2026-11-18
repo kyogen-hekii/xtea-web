@@ -1,9 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { exportRuntimeFunctionsXml } from '@xtea/legacy-import';
-import type { ApplicationState } from '@xtea/model';
 import { expect, test, type Page, type Request } from './support/runtime-test';
 import { journeyApplication } from './support/o01-applications';
+import {
+  readModelApplication,
+  readCommittedRestore,
+  recordRestore,
+  snapshotFor,
+  type Journey,
+} from './support/o01-model-restore';
 import { observeBusiness } from './support/o01-observe';
 import {
   authored,
@@ -16,17 +22,13 @@ import { chooseFiles, pressKey, reloadSettled, settled, startAndSettle } from '.
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { readXlsx } from '../fixtures/read-xlsx';
 
-// Independent applications can overlap; each project's persisted journey stays serial.
+// Independent applications can overlap; each project's persisted journey stays ordered.
 test.describe.configure({ mode: 'parallel' });
 
 const importedName = 'G08.1 native expedition model journey';
 const fixture = journeyApplication(true);
 const projectId = (page: Page) => /#\/projects\/([^/]+)/.exec(page.url())![1]!;
-async function state(page: Page, id = projectId(page)): Promise<ApplicationState> {
-  const response = await page.request.get(`/api/projects/${id}/application`);
-  expect(response.ok(), await response.text()).toBe(true);
-  return response.json();
-}
+const state = (page: Page) => readModelApplication(page, projectId(page));
 async function save(page: Page) {
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり', { exact: true })).toHaveCount(0);
@@ -55,17 +57,22 @@ async function openFunction(page: Page, id: string) {
   return page.locator('#definition-function-editor');
 }
 async function openProject(page: Page, name = importedName) {
-  await page.goto('/#/');
-  await page.getByLabel('プロジェクトを検索', { exact: true }).fill(name);
-  await page.locator('.project-card').filter({ hasText: name }).click();
+  // Catalog search is not the subject of these phases. Look up the exact
+  // UI-created project (never a restored copy) without booting the home page.
+  const response = await page.request.get('/api/projects');
+  expect(response.ok(), await response.text()).toBe(true);
+  const { projects }: { projects: { id: string; name: string }[] } = await response.json();
+  const matching = projects.filter((project) => project.name === name);
+  expect(matching, name).toHaveLength(1);
+  await page.goto('/#/projects/' + matching[0]!.id);
   await settled(page);
 }
 async function runtime(page: Page) {
   const link = page.getByRole('link', { name: 'アプリを実行', exact: true });
   await link.click();
   await expect(link).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('launch-identity')).toBeVisible();
   await settled(page);
+  await expect(page.getByTestId('launch-identity')).toBeVisible();
   return page.locator('.runner-layout');
 }
 async function openCommonFunction(page: Page, id: string) {
@@ -133,6 +140,46 @@ async function register(page: Page, functionId: string, values: Record<string, s
   await settled(page);
 }
 
+async function openCommittedJourney(page: Page, journey: Journey) {
+  await openProject(page, journey === 'authored' ? authored.name : importedName);
+  const id = projectId(page);
+  const saved = await state(page);
+  expect(saved.activeRevision).not.toBeNull();
+  expect(saved.activeRevision).toBe(saved.revision);
+  const snapshot = snapshotFor(saved);
+  const baseline = snapshot(id);
+  const rows = (table: string) => baseline.tables.find((record) => record.table === table)?.rows;
+  if (journey === 'authored') {
+    expect(rows(authored.orders)).toMatchObject([
+      { TENANT: 'ACME', NUMBER: 'A07', TITLE: 'Authored saved header' },
+    ]);
+    expect(rows(authored.lines)).toMatchObject([
+      { LABEL: 'Authored saved line', QTY: 11 },
+      { QTY: 12 },
+      { QTY: 3 },
+    ]);
+  } else {
+    expect(rows(fixture.prefix + '_PROJECT')).toMatchObject([
+      { CODE: 'P9'.padEnd(8), TITLE: 'Journey saved header' },
+    ]);
+    expect(rows(fixture.prefix + '_TASK')).toMatchObject([
+      { LABEL: 'Journey saved line', COST: '1.25' },
+    ]);
+    expect(rows(fixture.batch.table.id)).toMatchObject([
+      { ID: 1, COUNT: 11 },
+      { ID: 2, COUNT: 12 },
+      { ID: 3, COUNT: 3 },
+    ]);
+  }
+  return { id, saved, snapshot, baseline };
+}
+
+async function openRestoredRun(page: Page, id: string) {
+  await page.goto('/#/projects/' + id);
+  await settled(page);
+  await runtime(page);
+}
+
 async function openAuthoredDesign(page: Page) {
   await openProject(page, authored.name);
   const design = (await state(page)).definition.documents.find((doc) => doc.kind === 'design')!;
@@ -161,7 +208,9 @@ async function openAuthoredEditor(page: Page) {
   return document;
 }
 
-test.describe.serial('G08.1 A: authored model-to-restore journey', () => {
+test.describe('G08.1 A: authored model-to-restore journey', () => {
+  // Preserve committed ordering without skipping after an assertion failure.
+  test.describe.configure({ mode: 'default' });
   test('UI empty project and six SQL domains → save', async ({ page }) => {
     await createAuthoredDomains(page);
     await save(page);
@@ -425,35 +474,14 @@ test.describe.serial('G08.1 A: authored model-to-restore journey', () => {
   });
 
   test('PDF/XLSX before backup leave committed state unchanged', async ({ page }) => {
-    await openProject(page, authored.name);
-    const saved = await state(page);
-    const document = saved.definition.documents.find((doc) => doc.id === saved.activeDocument)!;
-    const snapshot = () =>
-      observeBusiness(
-        projectId(page),
-        document.id,
-        document.tables.map((item) => item.id),
-      );
-    const before = snapshot();
+    const { id, snapshot, baseline } = await openCommittedJourney(page, 'authored');
     await runtime(page);
     await authoredOutputs(page);
-    expect(snapshot()).toEqual(before);
+    expect(snapshot(id)).toEqual(baseline);
   });
 
-  test('Backup/new-directory restore → design/data/numbering and repeated outputs survive', async ({
-    page,
-  }) => {
-    await openProject(page, authored.name);
-    const id = projectId(page);
-    const saved = await state(page);
-    const document = saved.definition.documents.find((doc) => doc.id === saved.activeDocument)!;
-    const snapshot = (target: string) =>
-      observeBusiness(
-        target,
-        document.id,
-        document.tables.map((item) => item.id),
-      );
-    const before = snapshot(id);
+  test('UI backup/new-directory restore → exact design and committed state', async ({ page }) => {
+    const { id, saved, snapshot, baseline } = await openCommittedJourney(page, 'authored');
     await runtime(page);
     const pending = page.waitForEvent('download');
     await page.getByRole('button', { name: 'プロジェクト全体をバックアップ', exact: true }).click();
@@ -473,9 +501,10 @@ test.describe.serial('G08.1 A: authored model-to-restore journey', () => {
     await expect(page).toHaveURL(/#\/projects\/[a-f\d-]+$/);
     const restored = projectId(page);
     expect(restored).not.toBe(id);
+    recordRestore('authored', { original: id, restored, saved, baseline });
     await reloadSettled(page);
     expect(await state(page)).toEqual(saved);
-    expect(snapshot(restored)).toEqual(before);
+    expect(snapshot(restored)).toEqual(baseline);
     expect(snapshot(restored).tables[1]!.rows.map((row) => row.QTY)).toEqual([11, 12, 3]);
     const design = saved.definition.documents.find((doc) => doc.kind === 'design')!;
     await page.getByLabel('編集中の定義', { exact: true }).selectOption(design.id);
@@ -484,19 +513,28 @@ test.describe.serial('G08.1 A: authored model-to-restore journey', () => {
     await expect(
       (await field(page, 'ID')).getByLabel('ID のエイリアス', { exact: true }),
     ).toHaveValue('IDNUMBER');
-    await runtime(page);
+  });
+
+  test('Restored UI repeats PDF/XLSX without writes', async ({ page }) => {
+    const { original, restored, snapshot, baseline } = await readCommittedRestore(page, 'authored');
+    await openRestoredRun(page, restored);
     await authoredOutputs(page);
-    expect(snapshot(restored)).toEqual(before);
+    expect(snapshot(restored)).toEqual(baseline);
+    expect(snapshot(original)).toEqual(baseline);
+  });
+
+  test('Restored UI assigns A08 without changing the original', async ({ page }) => {
+    const { original, restored, snapshot, baseline } = await readCommittedRestore(page, 'authored');
+    await openRestoredRun(page, restored);
     await register(page, authored.edit, { Account: 'ACME', 'Order title': 'Restored next order' });
     await expect(page.getByRole('cell', { name: 'A08', exact: true })).toBeVisible();
-    expect(snapshot(id)).toEqual(before);
+    expect(snapshot(original)).toEqual(baseline);
   });
 });
 
-// Serial phases share only the persisted, UI-created project (looked up via the
-// catalog). No page/global mutable IDs, direct DB writes or API seed shortcuts.
-test.describe.serial('G08.1 B: native expedition model-to-restore journey', () => {
-  test('UI native import → Modeler field/key edit → search screen edit → apply', async ({
+test.describe('G08.1 B: native expedition model-to-restore journey', () => {
+  test.describe.configure({ mode: 'default' });
+  test('UI native import → unsaved Modeler field/key edits → Editor edits → one save', async ({
     page,
   }) => {
     await page.goto('/');
@@ -525,7 +563,14 @@ test.describe.serial('G08.1 B: native expedition model-to-restore journey', () =
       .getByRole('combobox')
       .last()
       .selectOption('FIELD_2');
-    await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
+    const dirty = page.getByText('未保存の変更あり', { exact: true });
+    await expect(dirty).toBeVisible();
+    const link = page.getByRole('link', { name: '画面・ルールを設計', exact: true });
+    await link.click();
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    await settled(page);
+    await expect(dirty).toBeVisible();
+    expect(await state(page)).toEqual(original);
     const panel = await openFunction(page, fixture.list.id);
     await panel.getByLabel('機能名', { exact: true }).fill('Journey search');
     await panel
@@ -554,14 +599,27 @@ test.describe.serial('G08.1 B: native expedition model-to-restore journey', () =
         { type: 'SK', fields: ['FIELD_2'] },
       ],
     });
+    expect(doc.functions.find((fn) => fn.id === 'JourneyGroupEdit')).toMatchObject({
+      name: 'Journey stock groups',
+      table: fixture.batch.groups.id,
+    });
     expect(doc.functions.find((fn) => fn.id === fixture.list.id)!.filters).toMatchObject([
       { source: fixture.prefix + '_PROJECT.TITLE' },
     ]);
+  });
+
+  test('UI reopen saved native definitions → apply', async ({ page }) => {
+    await openProject(page);
+    const designed = await state(page);
+    const link = page.getByRole('link', { name: '画面・ルールを設計', exact: true });
+    await link.click();
+    await expect(link).toHaveAttribute('aria-current', 'page');
     await reloadSettled(page);
     await openFunction(page, fixture.list.id);
     await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('Journey search');
     await page.getByRole('button', { name: '実行に適用', exact: true }).click();
     await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+    await settled(page);
     await expect(page.getByTestId('launch-identity')).toBeVisible();
     expect((await state(page)).activeRevision).toBe(designed.revision);
   });
@@ -673,14 +731,19 @@ test.describe.serial('G08.1 B: native expedition model-to-restore journey', () =
     ).toHaveValue('Journey saved line');
   });
 
-  test('UI register groups and stock rows for XF110', async ({ page }) => {
+  test('UI register groups through the new Editor-authored screen', async ({ page }) => {
     await openProject(page);
     await runtime(page);
     for (const [code, name] of [
       ['1', 'Alpha'],
       ['2', 'Beta'],
-    ])
-      await register(page, 'JourneyGroupEdit', { 年度: '2026', 分類: code!, 分類名: name! });
+    ] as const)
+      await register(page, 'JourneyGroupEdit', { 年度: '2026', 分類: code, 分類名: name });
+  });
+
+  test('UI register referenced stock rows for XF110', async ({ page }) => {
+    await openProject(page);
+    await runtime(page);
     for (const id of [1, 2, 3])
       await register(page, fixture.batch.edit.id, {
         年度: '2026',
@@ -723,34 +786,15 @@ test.describe.serial('G08.1 B: native expedition model-to-restore journey', () =
   });
 
   test('PDF/XLSX before backup leave committed state unchanged', async ({ page }) => {
-    await openProject(page);
-    const document = (await state(page)).definition.documents[0]!;
-    const snapshot = () =>
-      observeBusiness(
-        projectId(page),
-        document.id,
-        document.tables.map((item) => item.id),
-      );
-    const baseline = snapshot();
+    const { id, snapshot, baseline } = await openCommittedJourney(page, 'native');
     await runtime(page);
     await outputs(page);
-    expect(snapshot()).toEqual(baseline);
+    expect(snapshot(id)).toEqual(baseline);
   });
 
-  test('UI backup/other directory restore → design/data/numbering and repeated outputs', async ({
-    page,
-  }) => {
-    await openProject(page);
-    const id = projectId(page);
-    const saved = await state(page);
+  test('UI backup/other directory restore → exact design and committed state', async ({ page }) => {
+    const { id, saved, snapshot, baseline } = await openCommittedJourney(page, 'native');
     const document = saved.definition.documents[0]!;
-    const snapshot = (target: string) =>
-      observeBusiness(
-        target,
-        document.id,
-        document.tables.map((item) => item.id),
-      );
-    const baseline = snapshot(id);
     await runtime(page);
     const pending = page.waitForEvent('download');
     await page.getByRole('button', { name: 'プロジェクト全体をバックアップ', exact: true }).click();
@@ -770,6 +814,7 @@ test.describe.serial('G08.1 B: native expedition model-to-restore journey', () =
     await expect(page).toHaveURL(/#\/projects\/[a-f\d-]+$/);
     const restored = projectId(page);
     expect(restored).not.toBe(id); // each UUID is a separate on-disk project directory
+    recordRestore('native', { original: id, restored, saved, baseline });
     await reloadSettled(page);
     expect(await state(page)).toEqual(saved);
     expect(snapshot(restored)).toEqual(baseline);
@@ -788,12 +833,22 @@ test.describe.serial('G08.1 B: native expedition model-to-restore journey', () =
       'Journey station',
     );
     await expect(page.locator('.key-definition').last()).toContainText('Journey station');
-    await runtime(page);
+  });
+
+  test('Restored UI repeats PDF/XLSX without writes', async ({ page }) => {
+    const { original, restored, snapshot, baseline } = await readCommittedRestore(page, 'native');
+    await openRestoredRun(page, restored);
     await outputs(page);
     expect(snapshot(restored)).toEqual(baseline);
+    expect(snapshot(original)).toEqual(baseline);
+  });
+
+  test('Restored UI assigns P1 without changing the original', async ({ page }) => {
+    const { original, restored, snapshot, baseline } = await readCommittedRestore(page, 'native');
+    await openRestoredRun(page, restored);
     await register(page, fixture.numbers.document.id + '_Edit', { 名称: 'Restored ticket' });
     await expect(page.getByRole('cell', { name: 'P1', exact: true })).toBeVisible();
-    expect(snapshot(id)).toEqual(baseline);
+    expect(snapshot(original)).toEqual(baseline);
   });
 });
 
