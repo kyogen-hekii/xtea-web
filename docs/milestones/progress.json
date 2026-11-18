@@ -159,7 +159,8 @@
             "examples/header-execution.json",
             "docs/review/reports/O09-5594c308.md",
             "docs/inventory/driver-read-events-1113a-reference.json",
-            "docs/review/reports/O09-42b34d67.md"
+            "docs/review/reports/O09-42b34d67.md",
+            "docs/review/reports/O09-14aea83a.md"
           ],
           "commits": [
             "34a4921",
@@ -170,7 +171,8 @@
             "53d37be",
             "e839366",
             "8780a06c",
-            "983756b3"
+            "983756b3",
+            "b5477643"
           ],
           "notes": [
             "2026-09-21 XF300行拡張: 行返信00のcloseFunction commit、行子99の取消、RETURN_ROWSのコード10保持とRETURN_TO経路を原版比較+Web試験で確認。全型の原版取引契約は残る。",
@@ -180,7 +182,8 @@
             "登録のBC→キー検査→書込→AC→共有commit→後続機能→終了を原版6ケースで追加確認。全型のイベント表と実画面は未完了。",
             "2026-09-20 XF300仕上げ: 見出し/明細RuleStepsの非同期継続・項目保持をWeb試験へ追加。全イベントの原版行列は残る。",
             "2026-11-13: W02 first owner slice (original XF100/XF110 row, reference and Hold loops) integrated in 8780a06c; full gate 8780a06c582c: units passed; browser stopped at a load timeout in an unrelated spec, which passes alone; no product or browser code changed. Later owner slices remain.",
-            "2026-11-18: W19 timer/console event outcomes compared in 983756b3; W02's XF300/XF310 owner slices remain."
+            "2026-11-18: W19 timer/console event outcomes compared in 983756b3; W02's XF300/XF310 owner slices remain.",
+            "2026-11-18: original XF300 reentry and XF310 owner event loops compared in b5477643; findings -35 (BD/AS order) and -50 (closing cancel skips AS) remain. integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone."
           ]
         },
         {
@@ -1396,7 +1399,9 @@
             "docs/review/reports/O09-74b5703b.md",
             "docs/review/reports/O09-58ddfe00.md",
             "docs/review/reports/O09-42b34d67.md",
-            "docs/review/reports/FIX-90a38605.md"
+            "docs/review/reports/FIX-90a38605.md",
+            "docs/review/reports/O09-14aea83a.md",
+            "docs/review/reports/FIX-3f7cb325.md"
           ],
           "commits": [
             "549dade",
@@ -1416,7 +1421,9 @@
             "9def6531",
             "86f1bd02",
             "983756b3",
-            "b981fe9c"
+            "b981fe9c",
+            "b5477643",
+            "597673a6"
           ],
           "notes": [
             "原本コピー58表744件の全値照合と初回読取を再実行。単票/一覧88成功・6未対応、見出し明細41成功・5データなし・2業務ルール拒否。原本不変。更新/取消/出力と45個のXF000の実行は本試験外であり合格ではない。",
@@ -1432,7 +1439,9 @@
             "2026-11-13: audit slices W13, W14 and W14b captured and compared in 9def6531; gate 67abf3f92842 units passed; coordinator browser run passed apart from one load race that passes alone. Open: O09-1113A-22, -24 (fix), -23 (D18), GUI-only W14 parts, W12 remainder, W02 later owners, W03, W06, W15–W20.",
             "2026-11-13: audit slices W03, W06 and the W02 record-DELETE owner slice captured and compared in 86f1bd02; integration full gate 86f1bd029551 passed tooling, check, build and preflight; 9 unit failures in two untouched load-sensitive files pass alone; the coordinator browser run passed 1,567 + 5. Open: O09-1113B-25..28 (fix), O09-1113A-22, -24 (fix), -23 (D18), XF300 header/tab reentry, GUI-only W14 parts, W12 remainder, W15–W20.",
             "2026-11-18: audit slices W15–W20 (W16 static only) and the BatchField DATE export captured and compared in 983756b3; integration full gate 983756b3e3c7 passed tooling, check, build, preflight and units (18,201); the coordinator browser run passed 1,563 + 5, and its 4 load failures pass alone. Open: O09-1113B-29 (D20), -30/-32 (fix), -31/-33 (ADR 0009), W02 remainder (XF300 reentry, XF310), W12 remainder, W14 GUI-only parts.",
-            "2026-11-18: O09-1113A-09..24 dispositioned in b981fe9c (fixes; D16 refusals 17/18-overflow; ADR 0009 for 14, 21 today, 23); integration full gate 42f42ae7dbf5 passed units (18,472); the coordinator browser run passed 1,562 + 5, and its 5 load failures pass alone."
+            "2026-11-18: O09-1113A-09..24 dispositioned in b981fe9c (fixes; D16 refusals 17/18-overflow; ADR 0009 for 14, 21 today, 23); integration full gate 42f42ae7dbf5 passed units (18,472); the coordinator browser run passed 1,562 + 5, and its 5 load failures pass alone.",
+            "2026-11-18: W02 remainder, W12 physical columns and W14 NULL maps captured and compared in b5477643; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. Findings O09-1113B-34..41 in FIX-1118b.",
+            "2026-11-18: O09-1113B-30/-32 fixed and -31/-33 recorded under ADR 0009 in 597673a6; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. -29 waits on D20."
           ]
         },
         {
