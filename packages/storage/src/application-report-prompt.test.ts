@@ -580,7 +580,13 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
         end === 'cancel'
           ? await f.store.cancelExecution(f.id, state.id, 'owner')
           : await f.reply(state);
-      expect(state.status, JSON.stringify(state)).toBe(end === 'cancel' ? 'cancelled' : 'failed');
+      expect(state.status, JSON.stringify(state)).toBe(
+        end === 'cancel' ? 'cancelled' : 'completed',
+      );
+      if (end === 'error') {
+        expect(state.result?.RETURN_CODE).toBe('99');
+        expect(state.logs.join('\n')).toContain('parent rejected rendered99');
+      }
       expect(state.outputs ?? []).toEqual([]);
       expect(state.commits).toBe(0);
     });

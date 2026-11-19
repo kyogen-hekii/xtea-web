@@ -947,8 +947,17 @@ for (const alternate of [false, true])
             expect(observe()).toEqual(checkpoint); // Successful report close survives caller rollback/failure.
           }
           if (stop === 'caller') {
-            expect(done.status).toBe('failed');
-            expect(done.error).toContain('checklist failure: caller');
+            expect(done.status, done.error).toBe('completed');
+            expect(done.logs.join('\n')).toContain('checklist failure: caller');
+            expect(done.result).toEqual({
+              ...f.key,
+              OUTCOME: 'failure',
+              STOP: 'caller',
+              RETURN_CODE: '99',
+              OUTPUT_ID: expect.stringMatching(/^[\da-f-]{36}$/),
+              FILE_NAME: `report-${done.result.OUTPUT_ID}.pdf`,
+              TRACE: outputStages.join('|'),
+            });
             expect(done.outputs ?? []).toEqual([]);
           } else {
             expect(done.status, done.error).toBe('completed');
@@ -982,16 +991,24 @@ for (const alternate of [false, true])
           expect(done.status, done.error).toBe('completed');
           expect(done.result.RETURN_CODE).toBe('99');
         } else {
-          expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
-          if (outcome !== 'cancel') {
-            expect(done.logs.join('\n')).toContain(
-              `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
-            );
-            expect(done.error).toContain(
-              !direct && outcome === 'decline'
-                ? 'caller session result'
-                : `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
-            );
+          if (!direct && outcome === 'decline') {
+            expect(done.status, done.error).toBe('completed');
+            expect(done.logs.join('\n')).toContain(`checklist declined: ${stop}`);
+            expect(done.logs.join('\n')).toContain('caller session result');
+            expect(done.result).toEqual({
+              ...f.key,
+              OUTCOME: 'decline',
+              STOP: stop,
+              RETURN_CODE: '99',
+              FILE_NAME: expect.stringMatching(/^report-.+\.pdf$/),
+            });
+          } else {
+            expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+            if (outcome !== 'cancel') {
+              const diagnostic = `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`;
+              expect(done.logs.join('\n')).toContain(diagnostic);
+              expect(done.error).toContain(diagnostic);
+            }
           }
         }
         expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);

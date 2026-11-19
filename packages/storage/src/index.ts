@@ -85,6 +85,7 @@ import {
   activeApplication,
   migrateDetailDefinitions,
 } from './application-store';
+import { inspectDocumentStartIssues } from './application-script-source';
 import {
   applicationList,
   applicationPicker,
@@ -1440,6 +1441,21 @@ export class ProjectStore {
     );
   }
   planApplication(id: string, documentId: string) {
+    return this.collectApplicationPlan(id, documentId).plan;
+  }
+  async inspectApplicationPlan(id: string, documentId: string) {
+    const { plan, document } = this.collectApplicationPlan(id, documentId);
+    const startIssues = await inspectDocumentStartIssues(document);
+    return {
+      ...plan,
+      blockingIssues: [
+        ...plan.blockingIssues,
+        ...startIssues.filter((issue) => issue.severity === 'error'),
+      ],
+      issues: [...plan.issues, ...startIssues],
+    };
+  }
+  private collectApplicationPlan(id: string, documentId: string) {
     return this.withApplication(id, (db, initial) =>
       transaction(db, () => {
         const state = applicationState(db, initial);
@@ -1449,14 +1465,17 @@ export class ProjectStore {
         const blockingIssues = applicationPublicationIssues(db, state, document);
         const invalidSql = blockingIssues.some((issue) => issue.code === 'sql-predicate');
         return {
-          revision: state.revision,
-          documentId,
-          // Invalid SQL is inspectable, but no data fingerprint or schema rehearsal runs.
-          planToken: invalidSql ? '' : applicationPlanToken(db, state.revision, documentId),
-          definitionChanges: applicationDefinitionDifferences(db, document),
-          blockingIssues,
-          changes: invalidSql ? [] : planApplication(db, document, initial),
-          issues: state.issues.filter((issue) => issue.document === documentId),
+          document,
+          plan: {
+            revision: state.revision,
+            documentId,
+            // Invalid SQL is inspectable, but no data fingerprint or schema rehearsal runs.
+            planToken: invalidSql ? '' : applicationPlanToken(db, state.revision, documentId),
+            definitionChanges: applicationDefinitionDifferences(db, document),
+            blockingIssues,
+            changes: invalidSql ? [] : planApplication(db, document, initial),
+            issues: state.issues.filter((issue) => issue.document === documentId),
+          },
         };
       }),
     );

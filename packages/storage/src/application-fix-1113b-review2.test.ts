@@ -102,7 +102,7 @@ function setup(
       rules.close();
     }
   };
-  const asyncRun = async (text: string) => {
+  const run = async (text: string) => {
     model.root.scripts[0]!.text = text;
     const execution = new ScriptExecution(
       db,
@@ -114,8 +114,12 @@ function setup(
       () => {},
     );
     const state = await execution.start();
-    expect(state.status, state.error).toBe('completed');
     expect(execution.disposalFailure).toBeUndefined();
+    return state;
+  };
+  const asyncRun = async (text: string) => {
+    const state = await run(text);
+    expect(state.status, state.error).toBe('completed');
     return state.result!;
   };
   return {
@@ -126,6 +130,7 @@ function setup(
     rate,
     table,
     sync,
+    run,
     asyncRun,
     api: sessionApi(db, model.document),
     reload: () => {
@@ -135,6 +140,52 @@ function setup(
     },
   };
 }
+for (const entry of ['direct', 'instance', 'session'] as const)
+  for (const kind of ['denial', 'caught', 'same text'] as const)
+    test(`RV28 ordinary-script protected Evaluator read ${entry}/${kind} preserves exception identity`, async () => {
+      const h = setup(false, true);
+      const body = `
+        var evaluator=instance.createTableEvaluator('${h.rate.id}');
+        try {evaluator.evalScript('protected',${JSON.stringify(`${h.rate.id}_TXPASSWORD.value;`)});}
+        catch(error) {
+          if (!/TXPASSWORD.*prohibited/.test(error.message)) throw error;
+          ${kind === 'denial' ? 'throw error;' : kind === 'same text' ? 'throw Error(error.message);' : "instance.returnMap.put('CAUGHT',true);"}
+        }
+      `;
+      const child = {
+        ...h.root,
+        id: h.root.id + '_Protected',
+        scripts: [{ ...h.root.scripts[0]!, text: body }],
+      };
+      if (entry !== 'direct') h.document.functions.push(child);
+      const state = await h.run(
+        entry === 'direct'
+          ? body
+          : `
+        try {
+          ${entry === 'instance' ? `instance.callFunction('${child.id}');var r=instance.returnMap;` : `var r=session.executeFunction('${child.id}',null);`}
+          instance.returnMap.put('CHILD_CODE',r.get('RETURN_CODE'));
+          instance.returnMap.put('CAUGHT',r.get('CAUGHT'));
+        } catch(error) {try {instance.commit();} catch (_) {}}
+      `,
+      );
+      if (kind === 'denial') {
+        expect(state).toMatchObject({
+          status: 'failed',
+          commits: 0,
+          error: expect.stringMatching(/TXPASSWORD.*prohibited/),
+        });
+        expect(state.result).toBeUndefined();
+      } else {
+        expect(state.status, state.error).toBe('completed');
+        if (kind === 'caught') expect(state.result?.CAUGHT).toBe(true);
+        else
+          expect(entry === 'direct' ? state.result?.RETURN_CODE : state.result?.CHILD_CODE).toBe(
+            '99',
+          );
+      }
+    });
+
 const projections: [string | undefined, string][] = [
   ['+2028-02-29', '2028/02/29'],
   ['+2028/+02/+1', '2028/02/01'],

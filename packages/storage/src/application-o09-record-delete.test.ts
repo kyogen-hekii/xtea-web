@@ -149,30 +149,14 @@ for (const item of reference.binary.recordDeleteEvents) {
     expect(result.after).toEqual(
       Object.fromEntries(Object.entries(item.durable).map(([key, rows]) => [key, logical(rows)])),
     );
-    if (item.failure) {
-      expect(result.state.status).toBe('failed');
-      expect(result.state.error).toContain('delete AD failure');
-      expect(result.state.pending).toBeUndefined();
-      expect(result.state.result?.CALLER_AFTER).toBeUndefined();
-    } else {
-      expect(result.state.status, result.state.error).toBe('completed');
-      // Do not hide the caller-visible returned-key type mismatch behind a
-      // partial-map match. Ordinary controls plus the desired-native 28 alarm.
-      const rest = (value: Record<string, unknown>) =>
-        Object.fromEntries(
-          Object.entries(value).filter(([key]) => !['ID', 'ID_TYPE', 'ID_MATCH'].includes(key)),
-        );
-      expect(rest(result.state.result!)).toEqual(rest(item.callerReturnMap));
-      expect([
-        result.state.result!.ID,
-        result.state.result!.ID_TYPE,
-        result.state.result!.ID_MATCH,
-      ]).toEqual(['1', 'string', false]);
-      expect(result.after.audit).toEqual(logical(item.durable.audit));
-    }
+    expect(result.state.status, result.state.error).toBe('completed');
+    expect(result.state.pending).toBeUndefined();
+    expect(result.state.result).toEqual(item.callerReturnMap);
+    if (item.failure) expect(result.state.logs.join('\n')).toContain('delete AD failure');
+    else expect(result.after.audit).toEqual(logical(item.durable.audit));
   });
   if (item.failure)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-27 DELETE AD caller map ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);
@@ -181,7 +165,7 @@ for (const item of reference.binary.recordDeleteEvents) {
       },
     );
   if (!item.failure)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-28 DELETE returned key caller consumers ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);

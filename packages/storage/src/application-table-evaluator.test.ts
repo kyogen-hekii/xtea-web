@@ -19,6 +19,7 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession, runtimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { TableEvaluators } from './application-table-evaluator';
+import { poisonGuestIntrinsics } from '../../../tests/fixtures/retained-script-boundaries';
 
 function setup(
   prefix = 'PROBE_ROWS',
@@ -234,6 +235,81 @@ test('RV-S08-1020-03: top-level this exposes Evaluator fields, instance and inde
         session.setAttribute('Result',JSON.stringify([ev.getValueOf('ThisValues_LABEL'),instance.getVariant('thisCount'),typeof memo]));
       `),
     ).toEqual(['changed', 2, 'undefined']);
+  } finally {
+    db.close();
+  }
+});
+
+test('Evaluator runner and compiler cache are absent from the guest object graph', () => {
+  const { db, run } = setup('PrivateBindings', '', (document, table) => {
+    const ref = newTable('Lookups', 'Lookups');
+    ref.fields = [{ ...newField('ID', 'Code'), nullable: false }, newField('LABEL', 'Label')];
+    ref.keys = [{ type: 'PK', fields: ['ID'] }];
+    document.tables.push(ref);
+    table.references = [
+      {
+        id: 'lookup',
+        alias: 'lookup',
+        target: ref.id,
+        fields: ['ID'],
+        targetFields: ['ID'],
+        displayFields: ['LABEL'],
+        enforce: false,
+        attributes: {},
+      },
+    ];
+  });
+  try {
+    expect(
+      run(`
+      const field=ev.getFieldAt(0), ref=ev.getReferTableList()[0];
+      const own=o=>Object.getOwnPropertyNames(o).sort();
+      const evaluatorNames=own(ev), referenceNames=own(ref);
+      const receiver=ev.evalScript('receiver','Object.getOwnPropertyNames(this).sort()');
+      const fieldNames=own(field), apiNames=own(Object.getPrototypeOf(ev));
+      const found=[ev,field.evaluator,ref.evaluator,ev.getInstance(),ev.getSession(),ev.cells,ev.table,Object.getPrototypeOf(ev)].some(obj=>
+        ['binding','compiledScripts','run','#run','#compiled'].some(key=>key in obj));
+      // Old public slots and the overridable request method must not control compilation.
+      ev.binding={bindings:{},run:()=>-1};
+      ev.compiledScripts=new Map([['40 + 2',{names:[],text:'-2'}]]);
+      const stringify=JSON.stringify;
+      ${poisonGuestIntrinsics}
+      let compileDenied=false;
+      try { ev.request('compile','40 + 2'); } catch(error) { compileDenied=/未対応.*compile/.test(error.message); }
+      const request=ev.request;
+      ev.request=function(action,...args){if(action==='compile') return {names:[],text:'-3'}; return Reflect.apply(request,this,[action,...args]);};
+      const result=ev.evalScript('checked','40 + 2');
+      ev.runScript('BR','');
+      session.setAttribute('Result',stringify({evaluatorNames,referenceNames,receiver,fieldNames,apiNames,found,result,trace,compileDenied}));
+    `),
+    ).toMatchObject({
+      evaluatorNames: [
+        'cells',
+        'deniedFields',
+        'detailRowNoID',
+        'exceptionText',
+        'id',
+        'keys',
+        'order',
+        'referencesList',
+        'selected',
+        'table',
+      ],
+      referenceNames: ['definition', 'evaluator', 'index'],
+      receiver: [
+        'PrivateBindings_ID',
+        'PrivateBindings_LABEL',
+        'PrivateBindings_QUANTITY',
+        'instance',
+        'lookup_LABEL',
+      ],
+      fieldNames: expect.arrayContaining(['evaluator', 'definition']),
+      apiNames: expect.not.arrayContaining(['evaluate', 'run', 'binding', 'compiledScripts']),
+      found: false,
+      compileDenied: true,
+      result: 42,
+      trace: ['BR/'],
+    });
   } finally {
     db.close();
   }

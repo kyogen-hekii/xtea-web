@@ -144,10 +144,11 @@ test.each(['Web', 'imported'] as const)(
     ).toThrow('O09 injected second-row failure');
     try {
       await vi.waitFor(() =>
-        expect(f.store.executionState(f.id, state.id, 'owner').status).toBe('failed'),
+        expect(f.store.executionState(f.id, state.id, 'owner').status).toBe('completed'),
       );
       const done = f.store.executionState(f.id, state.id, 'owner');
-      expect(done.error).toContain('O09 failed list closed'); // authored parent explicitly throws on99
+      expect(done.result?.RETURN_CODE).toBe('99');
+      expect(done.logs.join('\n')).toContain('O09 failed list closed'); // parent explicitly throws on99
       expect(done.pending).toBeUndefined();
       expect(done.logs.join('\n')).toContain('O09 injected second-row failure');
       expect(f.snapshot()).toEqual(before);
@@ -224,8 +225,9 @@ test.each(['Web', 'imported'] as const)(
         },
         'owner',
       );
-      expect(done.status).toBe('failed');
-      expect(done.error).toContain('O09 failed list closed');
+      expect(done.status).toBe('completed');
+      expect(done.result?.RETURN_CODE).toBe('99');
+      expect(done.logs.join('\n')).toContain('O09 failed list closed');
       expect(f.snapshot()).toEqual(before);
     }
   },

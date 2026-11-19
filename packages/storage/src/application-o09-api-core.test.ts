@@ -122,7 +122,7 @@ for (const item of reference.binary.coreApiCases)
           expect(observed.state.result?.[key]).toEqual(item.returnMap[key]);
       }
       if (item.case === 'failure')
-        expect(observed.state.error).toContain(
+        expect(observed.state.logs.join('\n')).toContain(
           'O09 late failure after successful definition operations',
         );
     },

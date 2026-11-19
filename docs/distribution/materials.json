@@ -7838,6 +7838,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-script-source.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored shared script assembly adapter preserving original runScript/evalScript raw append and exact empty-body guards; no verbatim Java. Existing original license attribution retained; no release approval."
+    },
     "packages/storage/src/application-script-syntax-worker.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],

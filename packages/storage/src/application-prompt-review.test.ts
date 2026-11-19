@@ -13,6 +13,7 @@ import {
   type ExecutionState,
   type ModelScript,
 } from '@xtea/model';
+import { exhaustQuickJSHeap } from '../../../tests/fixtures/quickjs-exhaustion';
 import { batchGroupingFixture } from '../../../tests/fixtures/batch-grouping';
 import { retainedPromptFixture } from '../../../tests/fixtures/prompt-exchange';
 import { ownerCollisionFixture } from '../../../tests/fixtures/owner-collision';
@@ -314,6 +315,91 @@ test.each([
     }
   },
 );
+
+for (const api of ['instance', 'session'] as const)
+  for (const outcome of ['heap', 'snapshot', 'ordinary'] as const)
+    test(`RV23 ordinary-script XF110 ${outcome} failure through ${api} preserves terminal origin`, async () => {
+      const f = batchGroupingFixture('FailedRead');
+      f.batch.scripts = [
+        {
+          ...script(`
+        instance.createTableOperator("update ${f.table.id} set NOTE='child tail' where ID=1").execute();
+        instance.returnMap.put('RETURN_MESSAGE','business read result');
+        ${outcome === 'heap' ? exhaustQuickJSHeap : outcome === 'snapshot' ? "instance.parmMap.put('BAD',undefined);throw Error('read failed');" : "throw Error('out of memory');"}
+      `),
+          event: 'AR',
+          phase: 'AR()',
+        },
+      ];
+      f.root.scripts = [
+        script(`
+        try {
+          ${api === 'instance' ? `instance.callFunction('${f.batch.id}');var r=instance.returnMap;` : `var r=session.executeFunction('${f.batch.id}',instance.parmMap);`}
+          if(r.get('RETURN_CODE')!=='99' || r.get('RETURN_MESSAGE')!=='business read result') throw Error('expected ordinary Map99 with business message');
+          instance.returnMap.put('SAW_BUSINESS',true);
+        } catch(error) { try { instance.commit(); } catch (_) {} }
+        ${outcome === 'ordinary' ? `instance.createTableOperator("update ${f.table.id} set NOTE='parent later' where ID=1").execute();` : ''}
+        instance.commit();
+      `),
+      ];
+      const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-read-terminal-')));
+      const id = store.create({ name: 'Read failure origin' }).id;
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      const start = (functionId: string) =>
+        store.startExecution(
+          id,
+          functionId,
+          { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+          'owner',
+        );
+      const raw = () => {
+        const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+        try {
+          return [
+            physicalTable(db, f.document.id, f.table.id),
+            'xtea_app_history',
+            'xtea_app_versions',
+          ].map((table) => db.prepare('SELECT * FROM ' + quote(table) + ' ORDER BY rowid').all());
+        } finally {
+          db.close();
+        }
+      };
+      try {
+        expect((await start(f.seed.id)).status).toBe('completed');
+        const before = raw();
+        const waiting = await start(f.root.id);
+        const done = await replies(store, id)(waiting, {
+          action: 'batchQuery',
+          query: { search: '', direction: 'asc', offset: 0 },
+        });
+        if (outcome === 'ordinary') {
+          expect(done, done.error).toMatchObject({
+            status: 'completed',
+            commits: 1,
+            result: { SAW_BUSINESS: true },
+          });
+          expect(done.logs.join('\n')).toContain('out of memory');
+          const after = raw();
+          expect(after[0]).toEqual(
+            before[0]!.map((row) => (row.ID === 1 ? { ...row, NOTE: 'parent later' } : row)),
+          );
+          expect(after[1]).toHaveLength(before[1]!.length + 1);
+          expect(after[2]).not.toEqual(before[2]);
+        } else {
+          expect(done).toMatchObject({
+            status: 'failed',
+            commits: 0,
+            error: expect.stringMatching(
+              outcome === 'heap' ? /out of memory/i : /Call wire|Map value cannot be serialized/,
+            ),
+          });
+          expect(raw()).toEqual(before);
+        }
+      } finally {
+        await store.closeExecutions();
+      }
+    });
 
 for (const caller of ['batch-field', 'batch-cell'] as const)
   for (const route of ['', 'self', 'MENU', 'Ancestor'])

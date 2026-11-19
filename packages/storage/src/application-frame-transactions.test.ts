@@ -696,8 +696,9 @@ for (const type of ['XF110', 'XF310'] as const)
       expect(observe()).toEqual(before);
       state = await send(checked, { action: 'save', aggregate: input });
     }
-    expect(state.status, state.error).toBe('failed');
-    expect(state.error).toContain('parent after imported save');
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).toContain('parent after imported save');
     expect(state.commits).toBe(type === 'XF110' ? 2 : 1); // XF110 CHECK + UPDATE
     const after = observe();
     expect(after.rows[0]!.VALUE).toBe('imported checkpoint');
@@ -793,8 +794,9 @@ test('XF110 ordinary close never commits, but UPDATE checkpoints the parent and 
         source: batch().buttons.find((button) => button.action === 'UPDATE')!.id,
       });
     } else state = await send(state, { cancel: true });
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('parent error');
+    expect(state.status).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).toContain('parent error');
     const after = observe();
     if (update) {
       expect(after.groups[0]!.NAME).toBe('parent write');

@@ -28,6 +28,7 @@ import {
   type ModelTable,
 } from '@xtea/model';
 import { StorageError } from './errors';
+import { documentStartIssues } from './application-script-source';
 import { transaction, backupCheckpointSync } from './sqlite';
 import { sqlitePath } from './sqlite-path';
 import { ensureNumberingJournal } from './numbering-journal';
@@ -710,7 +711,10 @@ export function applyApplication(
   // Existing imported compatibility defects remain visible/repairable; new
   // structural defects cannot replace an active definition. Schema defects are
   // always blocking, including the first publication.
-  const blockingIssues = applicationPublicationIssues(db, state, document);
+  const blockingIssues = [
+    ...applicationPublicationIssues(db, state, document),
+    ...documentStartIssues(document),
+  ];
   if (blockingIssues.length)
     throw new StorageError(
       blockingIssues.map((issue) => issue.target + ': ' + issue.message).join('\n'),

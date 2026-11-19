@@ -9,18 +9,32 @@ async function setup(page: Page, name: string) {
     await page.request.post('/api/projects', { data: { name: name.slice(0, 80) } })
   ).json();
   const base = '/api/projects/' + project.id;
-  await page.request.put(base + '/application', {
-    data: { revision: 0, definition: m.definition },
-  });
-  await page.request.post(base + '/application/apply', {
-    data: { revision: 1, documentId: m.document.id },
-  });
-  await page.request.post(base + '/execute/' + m.edit.id + '/records', {
-    data: {
-      definitionRevision: 1,
-      values: { ID: '1', DAY: '2028-03-01', NOTE: '検査で変わらない' },
-    },
-  });
+  // Publish a valid base, then save the deliberately broken rule as a draft.
+  // Publication cannot activate invalid XF000 starts, but the Editor can save them.
+  const definition = structuredClone(m.definition);
+  definition.documents[0]!.functions.find((fn) => fn.id === m.launcher.id)!.scripts[1]!.text =
+    'void 0;';
+  await expect(
+    await page.request.put(base + '/application', { data: { revision: 0, definition } }),
+  ).toBeOK();
+  await expect(
+    await page.request.post(base + '/application/apply', {
+      data: { revision: 1, documentId: m.document.id },
+    }),
+  ).toBeOK();
+  await expect(
+    await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+      data: {
+        definitionRevision: 1,
+        values: { ID: '1', DAY: '2028-03-01', NOTE: '検査で変わらない' },
+      },
+    }),
+  ).toBeOK();
+  await expect(
+    await page.request.put(base + '/application', {
+      data: { revision: 1, definition: m.definition },
+    }),
+  ).toBeOK();
   return { m, base, projectId: project.id as string };
 }
 
@@ -115,7 +129,7 @@ test('checks unsaved text, navigates to the exact UTF-16 position and saves with
     values: { [m.table.id + '.ID']: '1', [m.table.id + '.NOTE']: '検査で変わらない' },
   });
   const state = await (await page.request.get(base + '/application')).json();
-  expect(state.revision).toBe(1);
+  expect(state).toMatchObject({ revision: 2, activeRevision: 1 });
 
   // 検査は自動で書き換えない。修正は利用者がテキストへ行い、結果は編集と同時に消える。
   await textarea.fill('const 名 = "😀"; const x = 1;');

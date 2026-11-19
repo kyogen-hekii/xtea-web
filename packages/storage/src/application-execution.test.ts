@@ -401,10 +401,18 @@ test('selection close returns 00 and commits; later input cancellation keeps onl
     { stepId: input.pending!.stepId, cancel: true, values: {} },
     'owner',
   );
-  expect(done.status).toBe('failed');
-  expect(done.commits).toBe(1);
-  expect(rows()).toEqual(committed);
-  expect(store.applicationList(id, model.document.functions.at(-1)!.id, {}, 'owner').total).toBe(0);
+  // XF000.cancelWithMessage does not interrupt the script: its following
+  // explicit commit remains durable, then close publishes99/rolls back the tail.
+  expect(done.status).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('99');
+  expect(done.commits).toBe(2);
+  expect(rows()).toEqual(
+    committed.map((row) => ({
+      ...row,
+      ...(row.ID === Number(selected.key.ID) ? { COUNT: 5 } : {}),
+    })),
+  );
+  expect(store.applicationList(id, model.document.functions.at(-1)!.id, {}, 'owner').total).toBe(1);
 });
 
 test('cancellation releases the project, rolls back pending DB changes and retains Session memory', async () => {
@@ -431,7 +439,7 @@ test('a retried start is idempotent and an existing request ID cannot name anoth
   expect(rows()).toEqual([]);
 });
 
-test('a caught cancellation or failed child cannot be committed by the parent', async () => {
+test('guest cancellation continues the body and does not undo its following explicit commit', async () => {
   const sample = fixture(
     'CatchFailure',
     `var op=instance.createTableOperator('Insert','$TABLE');
@@ -440,38 +448,56 @@ test('a caught cancellation or failed child cannot be committed by the parent', 
     instance.commit();`,
   );
   const result = await sample.start();
-  expect(result.status).toBe('failed');
-  expect(result.commits).toBe(0);
-  expect(sample.rows()).toEqual([]);
+  expect(result.status).toBe('completed');
+  expect(result.result?.RETURN_CODE).toBe('99');
+  expect(result.logs.join('\n')).toContain('失敗');
+  expect(result.commits).toBe(1);
+  expect(sample.rows()).toEqual([{ ID: 1, COUNT: 1, NOTE: null }]);
 });
 
-test('dialog cancel follows the script cancellation branch and does not commit', async () => {
+test('dialog cancel continues into the child and child99 discards pending data before the parent closes99', async () => {
   const { store, id, rows, start } = fixture();
   const pending = await start();
-  const done = await store.replyExecution(
+  const child = await store.replyExecution(
     id,
     pending.id,
     { stepId: pending.pending!.stepId, cancel: true, values: {} },
     'owner',
   );
-  expect(done.status).toBe('failed');
-  expect(done.error).toContain('登録を取り消しました');
+  expect(child.status).toBe('waiting');
+  expect(child.pending?.dialog.kind).toBe('input');
+  const done = await store.replyExecution(
+    id,
+    child.id,
+    {
+      stepId: child.pending!.stepId,
+      cancel: true,
+      values: {},
+    },
+    'owner',
+  );
+  expect(done.status).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('99');
+  expect(done.logs.join('\n')).toContain('登録を取り消しました');
+  expect(done.logs.join('\n')).toContain('入力を取り消しました');
   expect(rows()).toEqual([]);
 });
 
-test('uncommitted writes fail visibly; errors after an explicit commit preserve that checkpoint', async () => {
+test('uncommitted root writes are disposed after its map return; errors preserve explicit checkpoints', async () => {
   const insert = `var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',4);op.execute();`;
   const uncommitted = fixture('Uncommitted', insert);
   const failed = await uncommitted.start();
-  expect(failed.status).toBe('failed');
-  expect(failed.error).toContain('未確定');
+  expect(failed.status).toBe('completed');
+  expect(failed.result?.RETURN_CODE).toBe('00');
   expect(uncommitted.rows()).toEqual([]);
   const committed = fixture(
     'Committed',
     insert + `instance.commit(); op.setValueOf('ID',2);op.execute();throw new Error('後半失敗');`,
   );
   const partial = await committed.start();
-  expect(partial.status).toBe('failed');
+  expect(partial.status).toBe('completed');
+  expect(partial.result?.RETURN_CODE).toBe('99');
+  expect(partial.logs.join('\n')).toContain('後半失敗');
   expect(partial.commits).toBe(1);
   expect(committed.rows()).toEqual([{ ID: 1, COUNT: 4, NOTE: null }]);
 });

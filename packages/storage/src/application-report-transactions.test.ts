@@ -303,14 +303,23 @@ for (const kind of transactionReportKinds) {
       expect(f.liveSession(parent)).toEqual({ ...live, pending: 'discard' });
       expect(f.store.executionState(f.id, parent.id, 'owner')).toEqual(parent);
       const done = await f.reply(parent, { cancel: true });
-      // The option cancel returns -1; XF000's uncommitted LATER tail still
-      // fails visibly under the existing explicit-commit contract.
-      expect(done.status, done.error).toBe('failed');
-      expect(done.error).toContain('未確定の変更を取り消しました');
+      // Option cancel returns -1. Ordinary XF000 publishes its valid Map while
+      // disposing unresolved SQL; live Session memory still survives (FIX-1113c).
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toBeDefined();
       expect(done.commits).toBe(1);
       expect(f.raw()).toEqual(checkpoint);
       expect(f.session()).toEqual({ ...live, pending: 'discard' });
-      expect(done.outputs ?? []).toEqual([]);
+      // This valid root close retains the report published by the parent's
+      // checkpoint; only unresolved SQL is discarded, not that completed PDF.
+      expect(done.outputs).toHaveLength(1);
+      expect(
+        (
+          await inspectPdf(
+            f.store.executionOutput(f.id, done.id, done.outputs![0]!.id, 'owner').bytes,
+          )
+        ).text,
+      ).toContain(kind === 'XF290' ? 'before' : 'output before');
     } finally {
       await f.store.closeExecutions();
     }

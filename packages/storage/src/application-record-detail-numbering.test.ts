@@ -177,7 +177,10 @@ test('empty groups, validation failures, AC rollback and errors do not consume a
     if (failure === 'reject') {
       expect(record(state).message).toContain('拒否');
       state = await f.reply(state, { cancel: true });
-    } else expect(state.status).toBe(failure === 'throw' ? 'failed' : 'completed');
+    } else {
+      expect(state.status).toBe('completed');
+      if (failure === 'throw') expect(state.result?.RETURN_CODE).toBe('99');
+    }
     state = await f.start({ ORG: 'O', GROUP: 'G' });
     state = await f.reply(state, { action: 'check', values: { [s + 'LABEL']: 'saved' } });
     expect(f.rows()).toEqual([]);

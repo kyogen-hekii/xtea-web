@@ -1,16 +1,17 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { LegacyDataExport } from '@xtea/model';
+import { newDocument, newFunction, newTable, type LegacyDataExport } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import {
   authoredApplyDefinition,
   importedApplyXml,
 } from '../../../tests/fixtures/application-apply';
 import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
+import * as syntax from '../../../packages/storage/src/application-script-syntax';
 
 const json = (data: unknown, method = 'POST') => ({
   method,
@@ -32,6 +33,67 @@ const asset = {
   metadata: {},
   base64: Buffer.from([0, 1, 255]).toString('base64'),
 };
+
+test('large unselected start-rule drafts are editable without compiling on GET, PUT or automatic plans', async () => {
+  const f = fixture();
+  const definition = authoredApplyDefinition();
+  const unrelated = newDocument('runtime', 'LargeDraft', 'Unselected draft');
+  const fn = newFunction('LargeStart', newTable('Unused', 'Unused'), 'XF000');
+  fn.table = '';
+  fn.fields = [];
+  fn.columns = [];
+  fn.filters = [];
+  fn.scripts = Array.from({ length: 48 }, (_, i) => ({
+    id: `rule-${i}`,
+    name: '',
+    event: 'execute',
+    phase: '',
+    attributes: {},
+    text: '/* ' + 'x'.repeat(8192) + ` */\nvar n${i}=;`,
+  }));
+  unrelated.functions = [fn];
+  definition.documents.push(unrelated);
+  const spy = vi.spyOn(syntax, 'compileScriptSyntax');
+  try {
+    const saved = await f.app.request(
+      f.base + '/application',
+      json({ revision: 0, definition }, 'PUT'),
+    );
+    expect(saved.status).toBe(200);
+    const state = await saved.json();
+    expect(
+      state.plans.find((p: { documentId: string }) => p.documentId === 'LargeDraft').planToken,
+    ).toBeTruthy();
+    const [read, other, selected] = await Promise.all([
+      f.app.request(f.base + '/application'),
+      f.app.request(f.base + '/assets'),
+      f.app.request(f.base + '/application/plan/Journal'),
+    ]);
+    expect([read.status, other.status, selected.status]).toEqual([200, 200, 200]);
+    const readDraft = (await read.json()).definition.documents.find(
+      (doc: { id: string }) => doc.id === unrelated.id,
+    );
+    expect(
+      readDraft.functions
+        .find((ruleOwner: { id: string }) => ruleOwner.id === fn.id)
+        .scripts.map((rule: { text: string }) => rule.text),
+    ).toEqual(fn.scripts.map(({ text }) => text));
+    expect((await selected.json()).blockingIssues).toEqual([]);
+    expect(spy).not.toHaveBeenCalled();
+    expect(syntax.scriptSyntaxActivity()).toEqual({ active: 0, running: 0 });
+    // Fix just one draft source and save again without applying the large document.
+    fn.scripts[0]!.text = 'void 0;';
+    const edited = await f.app.request(
+      f.base + '/application',
+      json({ revision: 1, definition }, 'PUT'),
+    );
+    expect(edited.status).toBe(200);
+    expect((await edited.json()).revision).toBe(2);
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 test('issued inspections survive application/asset reads, but still reject actual asset changes', async () => {
   const f = fixture();

@@ -203,12 +203,14 @@ test.each([false, true])(
     expect(r.observed.web.pages).toEqual(r.observed.native.pages);
   },
 );
-test.fails.each([false, true])(
-  'O09-1113A-02 large decimal actual field formatting matches native imported=%s',
+test.each([false, true])(
+  'O09-1113A-02 large decimal retains rounded Web value under ADR 0009 imported=%s',
   async (imported) => {
     const r = await observe(imported, fieldCase('large-fields'));
     const value = (p: string[]) => /^Amount\[([^\]]*)\]/.exec(p.join(''))?.[1];
-    expect(value(r.observed.web.pages)).toBe(value(r.observed.native.pages));
+    // Independent artifact assertions: do not disguise the native data loss as parity.
+    expect(value(r.observed.native.pages)).toBe('0.0');
+    expect(value(r.observed.web.pages)).toBe('1,000,000,000,000,000,000.0');
   },
 );
 test.each([false, true])(

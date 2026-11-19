@@ -36,6 +36,8 @@ import {
   type RecordOutcome,
 } from '../../../tests/fixtures/o09-owner-outcomes';
 import { ProjectStore } from './index';
+import { ScriptExecution } from './application-execution';
+import { newRuntimeSession } from './application-session';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 
@@ -214,7 +216,7 @@ for (const item of reference.binary.functionOutcomes) {
       )
         expect(observed.offered).not.toBeNull();
       if (item.action === 'script-error' && !item.nested)
-        expect(observed.state.error).toContain('native owner outcome');
+        expect(observed.state.logs.join('\n')).toContain('native owner outcome');
       if (observed.offered) {
         expect(logicalOutcome(observed.offered.snapshot as typeof item.inside)).toEqual(
           logicalOutcome(item.inside),
@@ -224,7 +226,7 @@ for (const item of reference.binary.functionOutcomes) {
     },
   );
   if (item.action === 'sql-error')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-26 original failed SQL write continues ${item.case} imported=%s`,
       async (imported) => {
         const observed = await functionResult(imported, item);
@@ -233,7 +235,7 @@ for (const item of reference.binary.functionOutcomes) {
       },
     );
   else if (!item.nested && !['committed', 'return99'].includes(item.action))
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-25 original root publishes its result map ${item.case} imported=%s`,
       async (imported) => {
         const observed = await functionResult(imported, item);
@@ -251,6 +253,72 @@ for (const item of reference.binary.functionOutcomes) {
       },
     );
 }
+test.each([false, true])(
+  'O09-1113B-25 normal root leaves its unresolved work pending until host cleanup imported=%s',
+  async (imported) => {
+    for (const checkpoint of [false, true]) {
+      const item = reference.binary.functionOutcomes.find(
+        (c) => !c.nested && c.action === 'unresolved' && c.checkpoint === checkpoint,
+      )!;
+      const model = o09FunctionOutcome(imported, item),
+        f = setup(model);
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+      let inside: unknown;
+      const execution = new ScriptExecution(
+        db,
+        model.document,
+        newRuntimeSession(db, model.document, 1),
+        model.root,
+        {},
+        () => {},
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          enter() {},
+          leave(frame) {
+            if (frame.depth) return;
+            const rows = (table: string) =>
+              db
+                .prepare(
+                  `SELECT * FROM ${q(physicalTable(db, model.document.id, table))} ORDER BY ID`,
+                )
+                .all();
+            expect(db.isTransaction).toBe(true);
+            inside = logicalOutcome({ rows: rows(model.rows), pending: rows(model.pending) });
+          },
+        },
+      );
+      try {
+        let state = await execution.start();
+        state = await execution.reply({
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          choice: 0,
+        });
+        expect(state.status, state.error).toBe('completed');
+        expect(businessMap(state.result)).toEqual(item.returnMap);
+        expect(inside).toEqual(logicalOutcome(item.inside));
+        // ProjectStore/ScriptExecution deliberately disposes the root transaction
+        // after invocation, unlike the native research connection's later cleanup.
+        expect(db.isOpen).toBe(false);
+        expect(logicalOutcome(f.snapshot())).toEqual(logicalOutcome(item.durable));
+      } finally {
+        if (db.isOpen) db.close();
+        await f.store.closeExecutions();
+      }
+    }
+  },
+);
 async function screenObservation(imported: boolean, item: HandlerOutcome | RecordOutcome) {
   const model = o09ScreenOutcome(imported, item),
     f = setup(model);
@@ -311,7 +379,7 @@ for (const item of reference.binary.screenHandlerOutcomes) {
       },
     );
   else
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-27 original handler returns99 and caller continues ${item.case} imported=%s`,
       async (imported) => {
         const observed = await screenResult(imported, item);
@@ -335,7 +403,7 @@ for (const item of reference.binary.recordEntryOutcomes) {
       expect(logicalOutcome(observed.afterCleanup)).toEqual(logicalOutcome(item.durable));
     },
   );
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113B-27 actual native record entry returns99 ${item.case} imported=%s`,
     async (imported) => {
       const observed = await screenResult(imported, item);

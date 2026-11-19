@@ -2526,7 +2526,7 @@ export class RecordInvocation {
     if (action === 'check') return null;
     // BD/reference validation precedes confirmation; no caller can bypass this in a retained invocation.
     if (action === 'delete' && (!confirmDelete || !(await confirmDelete()))) return null;
-    const saved = await runRuleStepsAsync(
+    await runRuleStepsAsync(
       this.rules,
       persistWriteSteps(
         this.db,
@@ -2545,13 +2545,10 @@ export class RecordInvocation {
           : undefined,
       ),
     );
-    return operation === 'create'
-      ? { RETURN_CODE: '10' }
-      : {
-          ...(saved?.key ?? this.before?.key),
-          ...this.functionKeys(prepared.values),
-          RETURN_CODE: operation === 'update' ? '20' : '30',
-        };
+    // UPDATE/DELETE close the existing Map; their physical SQL keys do not
+    // replace caller-supplied values (or their types). INSERT published its
+    // own keys before AC, so the ending code is the only owned edit here.
+    return { RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30' };
   }
 
   private functionKeys(values: RecordValues): RecordValues {

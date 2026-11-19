@@ -11,6 +11,28 @@ const script = (id: string, event: string, phase: string, text: string): ModelSc
   attributes: {},
 });
 
+// Native shared statements follow each completed nonempty body, while these
+// declarations are already visible inside that body (including the first one).
+const shared = script(
+  'shared',
+  'ScriptFunctions',
+  '',
+  `var sharedLoads=(sharedLoads||0)+1;
+   function sharedState(){return sharedLoads||0;}
+   function expectSharedCount(expected,where){
+     if(sharedState()!==expected) throw Error(where+': shared runs '+sharedState()+' != '+expected);
+   }`,
+);
+
+const freshDynamic = `
+    var freshBefore=sharedState();
+    instance.executeScript("instance.setVariant('fresh',1);");
+    expectSharedCount(freshBefore+1,'first dynamic');
+    instance.executeScript("instance.setVariant('fresh',2);");
+    expectSharedCount(freshBefore+2,'second dynamic');
+    if(instance.getVariant('fresh')!==2) throw Error('dynamic cached stale text');
+`;
+
 /** A shared dynamic continuation, exercising the actual owning invocation, not a mock control. */
 function continuation(binding: string, table: string, field: string, child: string) {
   return `
@@ -21,6 +43,7 @@ function continuation(binding: string, table: string, field: string, child: stri
     if(instance.getVariant('object').field!==held || instance.getVariant('null')!==null) throw Error('retained API values');
     if(held.value==='wait' && !instance.getVariant('waited')) {
       instance.setVariant('waited',true);
+      var waitSharedBefore=sharedState();
       instance.executeScript(${JSON.stringify(`
         var dynamicGlobal=17;
         var d=session.getInputDialog(); d.clear(); var input=d.addField('Answer','ALPHA');
@@ -28,15 +51,20 @@ function continuation(binding: string, table: string, field: string, child: stri
         var answer=input.getValue();
         instance.callFunction('${child}');
         if(dynamicGlobal!==17 || held!==instance.getVariant('object').field || held!==instance.getFieldObjectByID('${table}','${field}')) throw Error('wait lost VM');
+        expectSharedCount(waitSharedBefore,'wait/child before dynamic suffix');
         instance.returnMap.put('CHILD_CODE',instance.returnMap.get('RETURN_CODE'));
         held.setValue(String(answer)+' / '+instance.returnMap.get('RETURN_CODE'));
       `)});
       if(dynamicGlobal!==17) throw Error('dynamic global lost');
+      expectSharedCount(waitSharedBefore+1,'resumed dynamic suffix');
       instance.returnMap.put('WAITED',true);
     }
-    if(instance.executeScript("instance.setVariant('voidEffect',true); 42")!==undefined || instance.getVariant('voidEffect')!==true) throw Error('executeScript must return void');
-    instance.executeScript("instance.setVariant('failureEffect',true); throw Error('ordinary dynamic error')");
+    var completionSharedBefore=sharedState();
+    if(instance.executeScript("instance.setVariant('voidEffect',true); 42;")!==undefined || instance.getVariant('voidEffect')!==true) throw Error('executeScript must return void');
+    expectSharedCount(completionSharedBefore+1,'normal dynamic completion');
+    instance.executeScript("instance.setVariant('failureEffect',true); throw Error('ordinary dynamic error');");
     if(instance.getVariant('failureEffect')!==true) throw Error('dynamic side effect lost');
+    expectSharedCount(completionSharedBefore+1,'dynamic exception skips suffix');
     if(held.value==='reject') held.setError('correct and retry');
   `;
 }
@@ -57,24 +85,20 @@ export function instanceBatchFixture(prefix = 'StateBatch') {
     ),
   ];
   f.document.functions.push(child);
-  f.document.scripts.push(
-    script(
-      'shared',
-      'ScriptFunctions',
-      '',
-      "var sharedLoads=(typeof sharedLoads==='undefined'?0:sharedLoads)+1; function sharedState(){return sharedLoads;}",
-    ),
-  );
+  f.document.scripts.push({ ...shared });
   f.batch.scripts = [
     script(
       'main',
       'AR',
       'AR()',
       `
-      if(sharedState()!==1) throw Error('shared functions reloaded');
       if(!${f.table.id}_NOTE.isEditable()) {
-        instance.executeScript(typeof mainDynamic==='undefined' ? "var mainDynamic=(typeof mainDynamic==='undefined'?0:mainDynamic)+1" : "mainDynamic+=1000");
+        var mainSharedBefore=sharedState();
+        if(typeof mainDynamic==='undefined') expectSharedCount(0,'first main body precedes shared');
+        instance.executeScript(typeof mainDynamic==='undefined' ? "var mainDynamic=(typeof mainDynamic==='undefined'?0:mainDynamic)+1;" : "mainDynamic+=1000;");
+        expectSharedCount(mainSharedBefore+1,'cached main dynamic');
         instance.returnMap.put('MAIN_COUNT',mainDynamic);
+        instance.returnMap.put('MAIN_SHARED',sharedState());
       }
     `,
     ),
@@ -83,10 +107,7 @@ export function instanceBatchFixture(prefix = 'StateBatch') {
       'BU',
       'AR()',
       `
-      if(sharedState()!==1) throw Error('shared functions lost');
-      instance.executeScript("instance.setVariant('fresh',1)");
-      instance.executeScript("instance.setVariant('fresh',2)");
-      if(instance.getVariant('fresh')!==2) throw Error('SubList cached main or stale text');
+      ${freshDynamic}
       ${continuation(f.table.id + '_NOTE', f.table.id, 'NOTE', child.id)}
     `,
     ),
@@ -113,22 +134,15 @@ export function instanceAggregateFixture(prefix = 'StateAggregate') {
   `,
     ),
   ];
-  document.scripts.push(
-    script(
-      'shared',
-      'ScriptFunctions',
-      '',
-      "var sharedLoads=(typeof sharedLoads==='undefined'?0:sharedLoads)+1; function sharedState(){return sharedLoads;}",
-    ),
-  );
+  document.scripts.push({ ...shared });
   fn.scripts = [
     script(
       'header',
       'BU',
       'AR()',
       `
-    if(sharedState()!==1) throw Error('shared functions lost');
     ${continuation(header.id + '_TITLE', header.id, 'TITLE', child.id)}
+    instance.returnMap.put('HEADER_SHARED',sharedState());
   `,
     ),
   ];
@@ -141,9 +155,7 @@ export function instanceAggregateFixture(prefix = 'StateAggregate') {
     var key='row:'+${detail.id}_SEQ.value;
     if(instance.getVariant(key)==='') instance.setVariant(key,${detail.id}_LABEL);
     if(instance.getVariant(key)!==${detail.id}_LABEL || instance.getFieldObjectByID('${header.id}','TITLE')!==instance.getVariant('object').field) throw Error('row/header identity lost');
-    instance.executeScript("instance.setVariant('fresh',1)");
-    instance.executeScript("instance.setVariant('fresh',2)");
-    if(instance.getVariant('fresh')!==2) throw Error('aggregate cached stale text');
+    ${freshDynamic}
   `,
     ),
   ];

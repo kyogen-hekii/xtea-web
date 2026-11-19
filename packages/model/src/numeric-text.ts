@@ -11,8 +11,8 @@ export function createInputNumericText(numeric: typeof javaNumericInput) {
       throw new Error('入力数値の小数桁は0〜9で指定してください。');
     let text = numeric.getStringNumber(value);
     if (!text) text = '0';
-    const prefix = text.startsWith('-') ? '-' : '';
-    const suffix = text.endsWith('-') ? '-' : '';
+    const prefix = text[0] === '-' ? '-' : '';
+    const suffix = text[text.length - 1] === '-' ? '-' : '';
     if (decimal === 0 && !floating) {
       const integer = text.split('.')[0]!.replaceAll('-', '');
       if (!integer) return prefix + suffix;

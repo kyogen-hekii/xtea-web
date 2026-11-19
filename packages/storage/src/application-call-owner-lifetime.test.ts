@@ -129,12 +129,10 @@ for (const owner of ['batch', 'edit'] as const)
     let state = await start(f[owner].id);
     state = await reply(state, { values: { '0': 'answer' } });
     state = await reply(state, { action: 'save', values: { [f.log.id + '.ID']: 'child' } });
-    expect(state.status).toBe(owner === 'batch' ? 'completed' : 'failed');
-    if (owner === 'batch') {
-      expect(state.result?.RETURN_CODE).toBe('99');
-      expect(state.result?.RETURN_MESSAGE).toBe('answer / retained');
-      expect(state.errorDiagnostics?.join('\n')).toContain('owner read failure');
-    } else expect(state.error).toContain('owner read failure');
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    if (owner === 'batch') expect(state.result?.RETURN_MESSAGE).toBe('answer / retained');
+    expect(state.errorDiagnostics?.join('\n')).toContain('owner read failure');
     expect(logs()).toEqual(['before', 'child']);
   });
 

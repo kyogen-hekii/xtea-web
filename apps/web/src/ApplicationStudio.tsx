@@ -109,6 +109,7 @@ export function ApplicationStudio({
     changes: Change[];
     definitionChanges: { path: string; before: string; after: string }[];
     blockingIssues: Pick<DefinitionIssue, 'target' | 'message' | 'code'>[];
+    issues?: DefinitionIssue[];
   }>();
   const [confirmDestructive, setConfirmDestructive] = useState(false);
   const route = api.api.projects[':id'].application;
@@ -911,6 +912,13 @@ export function ApplicationStudio({
               {issue.target}: {issue.message}
             </p>
           ))}
+          {plan.issues
+            ?.filter((issue) => issue.code === 'start-script' && issue.severity === 'warning')
+            .map((issue, index) => (
+              <p key={index}>
+                {issue.target}: {issue.message}
+              </p>
+            ))}
           <div className="apply-changes">
             {plan.changes.map((change, index) => (
               <div key={change.table + ':' + change.action + ':' + index}>

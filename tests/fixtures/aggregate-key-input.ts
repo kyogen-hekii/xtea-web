@@ -84,11 +84,12 @@ export function keyOwnerCase(
       if(owner!==instance.parmMap || ${invocation === 'session-separate' ? 'owner.size()!==0 ||' : ''} p.size()!==${3 + Object.keys(initial).length} || p.get('KEEP')!=='caller' || p.get('HELD')!==held || p.get('ALIAS')!==held)throw Error('caller Map overwritten');
       ${keys.map((id) => `if(p.${Object.hasOwn(initial, id) ? `get('${id}')!==${JSON.stringify(initial[id])}` : `containsKey('${id}')`})throw Error('caller key changed');`).join('')}
       while(it.hasNext())it.next();
-      ${ending === 'failure' ? "if(!failed)throw Error('BR failure did not propagate');instance.setProcessLog('FAILURE_MAP_OK');throw failed;" : ''}
+      if(failed)throw failed; // Native owners return their current Map99, not a thrown invocation.
       if(held.count!==${ending === 'cancel' ? 1 : 2})throw Error('shared graph change lost');
       if(returned.get('KEEP')!=='caller' || returned.get('HELD')!==held || returned.get('ALIAS')!==held)throw Error('RETURN arguments lost');
       ${returnChecks}
       if(returned.get('RETURN_CODE')!=='${ending === 'confirmed' ? '21' : ending === 'failure' ? '99' : '01'}')throw Error('RETURN code '+returned.get('RETURN_CODE'));
+      ${ending === 'failure' ? "instance.setProcessLog('FAILURE_MAP_OK');" : ''}
       instance.returnMap.put('MAP_OK',true);instance.returnMap.put('RETURN_MESSAGE','Caller Map preserved');
     `,
         'execute',

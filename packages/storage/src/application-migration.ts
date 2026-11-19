@@ -90,6 +90,21 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const encode = (_key: string, value: unknown) =>
   typeof value === 'bigint' ? { integer: String(value) } : value;
 const json = (value: unknown) => JSON.stringify(value, encode);
+// Plan fingerprints need every BLOB byte, not a JSON object property per byte.
+// SQL cells cannot be objects, so this binary tag cannot alias a text/number cell.
+const planRow = (value: unknown) =>
+  JSON.stringify(value, (key, cell: unknown) =>
+    ArrayBuffer.isView(cell)
+      ? {
+          binary: {
+            bytes: cell.byteLength,
+            sha256: createHash('sha256')
+              .update(new Uint8Array(cell.buffer, cell.byteOffset, cell.byteLength))
+              .digest('hex'),
+          },
+        }
+      : encode(key, cell),
+  );
 const wire = (value: SQLInputValue | SQLOutputValue | undefined): string | null =>
   value == null
     ? null
@@ -165,7 +180,7 @@ export function applicationPlanToken(db: DatabaseSync, revision: number, documen
         item.name,
         statement
           .all()
-          .map((row) => json(row))
+          .map((row) => planRow(row))
           .sort(),
       ];
     });
@@ -183,7 +198,9 @@ export function applicationPlanToken(db: DatabaseSync, revision: number, documen
       log.close();
     }
   }
-  return hash(json({ revision, document, schema, rows, journal }));
+  // v2 invalidates outstanding v1 plans instead of accepting a changed encoding.
+  // Tokens are inspection guards, not persisted data or checkpoint payloads.
+  return hash(json({ format: 2, revision, document, schema, rows, journal }));
 }
 export type MigrationChange = {
   table: string;

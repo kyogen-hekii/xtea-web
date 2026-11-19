@@ -29,6 +29,7 @@ import {
   type O09EditorItem,
 } from '../../../tests/fixtures/o09-editor-outcomes';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
 import { checkScriptSyntax, syntaxSelection } from './application-script-syntax';
 const input = editorInput();
 /** Only XML formatting whitespace and root owner-group placement are nonsemantic here;
@@ -168,8 +169,29 @@ for (const item of reference.binary.editorSyntax)
       const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-syntax-runtime-'))),
         id = store.create({ name: 'Actual runtime diagnostics' }).id;
       try {
-        store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+        const definition = { formatVersion: 2 as const, documents: [document], mappings: [] };
+        const prior = structuredClone(definition);
+        prior.documents[0]!.functions[0]!.scripts[0]!.text = 'void 0;';
+        store.saveApplication(id, 0, prior);
         store.applyApplication(id, 1, document.id);
+        const draft = store.saveApplication(id, 1, definition);
+        expect(draft.issues.some((entry) => entry.code === 'start-script')).toBe(false);
+        const inspected = await store.inspectApplicationPlan(id, document.id);
+        const issue = inspected.blockingIssues.find((entry) => entry.code === 'start-script')!;
+        expect(issue.message).toContain('captured-' + item.id);
+        expect(issue.message).toContain(`${checked.line}:${checked.column}`);
+        // Deep input can exhaust the synchronous parser stack. Publication
+        // still fails closed and identifies the rule; the Editor locates it.
+        expect(() => store.applyApplication(id, 2, document.id)).toThrow('captured-' + item.id);
+        // Simulate an older active revision, which still needs the entry guard.
+        const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+        try {
+          db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+            JSON.stringify(definition),
+          );
+        } finally {
+          db.close();
+        }
         const state = await store.startExecution(
           id,
           fn.id,
@@ -177,9 +199,9 @@ for (const item of reference.binary.editorSyntax)
           'owner',
         );
         expect(state.status).toBe('failed');
-        if (item.id === 'deep_nesting')
-          expect(state.error).toBe('Maximum call stack size exceeded');
-        else expect(state.error).toContain('captured-' + item.id); // Deep parser refusal has no runtime-origin claim.
+        expect(state.error).toContain('captured-' + item.id);
+        if (item.id !== 'deep_nesting') expect(state.error).toContain(issue.message);
+        expect(state.result).toBeUndefined();
         expect(state.commits).toBe(0);
         expect(state.pending).toBeUndefined();
       } finally {

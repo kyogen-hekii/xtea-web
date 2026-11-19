@@ -3,10 +3,172 @@ import { evaluatorEnvironment } from './application-evaluator-environment';
 import { fieldEnvironment } from './application-field-environment';
 import { mapEnvironment } from './application-map-environment';
 import { randomUUID } from 'node:crypto';
+import { scriptDialogEnvironment } from './application-script-dialogs';
+import type { QuickJSAsyncContext, QuickJSHandle } from 'quickjs-emscripten';
 import { mapTransferEnvironment, type MapTransfer } from './application-map-transfer';
 import { guestExtractionBootstrap } from './application-offer-projection';
 
 /** Host-owned edits to the new return Map, relative to its shallow argument copy. */
+/** QuickJS Asyncify exposes async eval, but not async callFunction. Transfer
+ * the host-held closure for this turn, removing the entry before calling it.
+ * The trampoline has no calls to mutable guest globals or property getters. */
+export function callGuestAsync(
+  vm: QuickJSAsyncContext,
+  fn: QuickJSHandle,
+  args: readonly unknown[],
+  label?: string,
+) {
+  const key = '__xtea_turn_' + randomUUID();
+  const slot = `this[${JSON.stringify(key)}]`;
+  const argumentsText = args.map((value) => JSON.stringify(value)).join(',');
+  vm.defineProp(vm.global, key, { value: fn, configurable: true });
+  return vm.evalCodeAsync(`((run)=>{delete ${slot};return run(${argumentsText})})(${slot})`, label);
+}
+
+/** Installed inside each VM before any user source runs. Adapters and trusted
+ * commands see captured built-ins; global guest code still sees writable JS
+ * globals/prototypes. Only the adapter closure can access these snapshots. */
+export const guestIntrinsics = `
+  const {Object, Array, Date, Map, Set, WeakMap, WeakSet, JSON, String, Number,
+    BigInt, Boolean, Symbol, Math, Error, TypeError, SyntaxError, RangeError,
+    RegExp, Proxy, Reflect, Int8Array, Int16Array, Int32Array, Uint8Array,
+    ArrayBuffer, DataView, parseInt}=((g)=>{
+    const {Object,Reflect}=g;
+    const {apply,construct}=Reflect;
+    const names=['Object','Array','Date','Map','Set','WeakMap','WeakSet','JSON','String','Number',
+      'BigInt','Boolean','Symbol','Math','Error','TypeError','SyntaxError','RangeError',
+      'RegExp','Proxy','Reflect','Int8Array','Int16Array','Int32Array','Uint8Array',
+      'ArrayBuffer','DataView','parseInt'];
+    const result=Object.create(null);
+    for(const name of names) {
+      const original=g[name];
+      const snapshot=typeof original==='function' ? function(...args) {
+        if(new.target) return construct(original,args,new.target===snapshot ? original : new.target);
+        return apply(original,this,args);
+      } : Object.create(null);
+      for(const key of Reflect.ownKeys(original)) {
+        if(key==='arguments' || key==='caller') continue;
+        Object.defineProperty(snapshot,key,{value:original[key]});
+      }
+      // Typed-array constructors inherit static methods. No guest class may
+      // extend a snapshot: that would make the private statics reachable.
+      if(name.endsWith('Array') && name!=='Array' && typeof original.from==='function')
+        Object.defineProperty(snapshot,'from',{value:original.from});
+      result[name]=snapshot;
+    }
+    return result;
+  })(globalThis);
+  const __apply=Reflect.apply;
+  const __method=fn=>(receiver,...args)=>__apply(fn,receiver,args);
+  const __arrayIncludes=__method(Array.prototype.includes);
+  const __arrayMap=__method(Array.prototype.map), __arrayFilter=__method(Array.prototype.filter);
+  // Object.entries/values produce dense private arrays. Traverse by index, not
+  // via a guest-replaceable iterator, when moving host/adapter data.
+  const __fromEntries=entries=>{
+    const object={};
+    for(let i=0;i<entries.length;i++) Object.defineProperty(object,entries[i][0],{value:entries[i][1],writable:true,configurable:true,enumerable:true});
+    return object;
+  };
+  const __arraySome=__method(Array.prototype.some), __arrayFind=__method(Array.prototype.find);
+  const __arrayFindIndex=__method(Array.prototype.findIndex), __arrayPush=__method(Array.prototype.push);
+  const __mapGet=__method(Map.prototype.get), __mapSet=__method(Map.prototype.set);
+  const __mapHas=__method(Map.prototype.has);
+  const __mapValues=__method(Map.prototype.values), __mapEntries=__method(Map.prototype.entries);
+  const __weakMapGet=__method(WeakMap.prototype.get), __weakMapSet=__method(WeakMap.prototype.set);
+  const __weakSetHas=__method(WeakSet.prototype.has), __weakSetAdd=__method(WeakSet.prototype.add), __weakSetDelete=__method(WeakSet.prototype.delete);
+  const __setHas=__method(Set.prototype.has), __setAdd=__method(Set.prototype.add), __setDelete=__method(Set.prototype.delete);
+  const __stringIncludes=__method(String.prototype.includes);
+  const __startsWith=__method(String.prototype.startsWith);
+  const __endsWith=__method(String.prototype.endsWith);
+  // The retained proxy can receive an ordinary property lookup too. Only an
+  // identifier may enter the native lexical-name lookup; never evaluate a key
+  // as a general expression or depend on mutable RegExp methods to check it.
+  const __identifier=key=>{
+    if(typeof key!=='string' || !key.length) return false;
+    for(let i=0;i<key.length;i++) {
+      const ch=key[i];
+      if(ch!=='_' && ch!=='$' && !(ch>='A' && ch<='Z') && !(ch>='a' && ch<='z') && !(i && ch>='0' && ch<='9')) return false;
+    }
+    return true;
+  };
+`;
+
+/** Only guest-facing adapters become globals, never bridge or owner state. */
+export const publishScriptGlobals = `
+  for (const [name,value] of Object.entries({
+    instance, session, TableOperator, TableEvaluator, ScriptMap, ScriptField, LongBox, DecimalBox,
+    NativeByteArray, NativeBlob, NativeClob, XFByteArray, EvaluatorField, EvaluatorReference,
+    OptionDialog, InputDialog, InputField, InputFieldList, inputNumericText, isLongTransfer,
+  })) Object.defineProperty(globalThis,name,{value,writable:true,configurable:true});
+`;
+
+/** XF000 runs a global guest program. Publish writable/configurable properties,
+ * not global lexical declarations. Adapter internals and the owner's actual
+ * instance keep their own bindings even if a guest shadows these names. */
+export function xf000Environment(
+  functionId: string,
+  methods: string[],
+  parameters: Record<string, unknown>,
+  transfer: MapTransfer | undefined,
+) {
+  return `
+    (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC) {
+      const host=this, __cells={}, globalThis=host;
+      ${guestIntrinsics}
+      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer)}
+      ${scriptDialogEnvironment}
+      ${publishScriptGlobals}
+      const intrinsicEval=host.eval;
+      const call=host.Reflect.apply, remove=host.Reflect.deleteProperty, has=host.Reflect.has;
+      const hasOwn=Object.hasOwn, unscopables=Symbol.unscopables;
+      const bindings=Object.create(null);
+      let entering=false;
+      const scope=new Proxy(bindings,{
+        has:(target,key)=>{
+          if(key==='eval') {
+            return entering || has(host,key);
+          }
+          return key!=='__timerSource' && key!=='__timerScope' && hasOwn(target,key);
+        },
+        get:(target,key)=>{
+          if(key===unscopables) return undefined;
+          if(key!=='eval') return target[key];
+          if(entering){entering=false;return intrinsicEval;}
+          return host.eval;
+        },
+        set:(target,key,value)=>{if(key==='eval') host.eval=value; else target[key]=value;return true;},
+        deleteProperty:(target,key)=>!hasOwn(target,key) && remove(host,key)
+      });
+      // Construct outside the bootstrap's lexical scope. Only retained guest
+      // bindings (and the real guest global object) are visible to this eval.
+      const runTimer=intrinsicEval('(function(__timerScope,__timerSource){with(__timerScope){return eval(__timerSource)}})');
+      const deniedReads=new WeakMap();
+      const protectedRead=(error,message)=>message===undefined ? __weakMapGet(deniedReads,error) : __weakMapSet(deniedReads,error,message) && undefined;
+      const owner = {
+        protectedRead:()=>protectedRead,
+        timer(text,names) {
+          for(let i=0;i<names.length;i++) {
+            const name=names[i]; if(!hasOwn(bindings,name)) bindings[name]=host[name];
+          }
+          host.instance=instance;
+          host.session=session;
+          if(hasOwn(bindings,'instance')) bindings.instance=instance;
+          if(hasOwn(bindings,'session')) bindings.session=session;
+          entering=true;
+          try {return call(runTimer,host,[scope,text]);}
+          finally {entering=false;}
+        },
+        result:()=>__hostRuntimeSnapshot(),
+        returnCode:()=>__putHostMapKey(instance.returnMap,'RETURN_CODE','99'),
+        removeMessage:()=>__deleteHostMapKey(instance.returnMap,'RETURN_MESSAGE'),
+        returnToMenu:()=>__putHostMapKey(instance.returnMap,'RETURN_TO','MENU'),
+        errorReader:()=>__readGuestError,
+      };
+      return (method,...args)=>call(owner[method],owner,args);
+    })
+  `;
+}
+
 export type InitialReturnEdits = { put: Record<string, unknown>; remove: string[] };
 
 export function scriptHostEnvironment(
@@ -24,12 +186,14 @@ export function scriptHostEnvironment(
     let __deniedFieldBindings=Object.create(null);
     const __deniedFieldGlobals=new Map();
     function __setDeniedFieldBindings(fields) {
-      for(const [id,descriptor] of __deniedFieldGlobals) {
+      __wireMapItems(__deniedFieldGlobals,(descriptor,id)=>{
         if(descriptor) Object.defineProperty(globalThis,id,descriptor); else delete globalThis[id];
-      }
+      });
       __deniedFieldGlobals.clear(); __deniedFieldBindings=fields;
-      for(const [id,message] of Object.entries(fields)) {
-        __deniedFieldGlobals.set(id,Object.getOwnPropertyDescriptor(globalThis,id));
+      const pairs=Object.entries(fields);
+      for(let i=0;i<pairs.length;i++) {
+        const id=pairs[i][0], message=pairs[i][1];
+        __mapSet(__deniedFieldGlobals,id,Object.getOwnPropertyDescriptor(globalThis,id));
         Object.defineProperty(globalThis,id,{configurable:true,get(){throw new Error(message);},set(){throw new Error(message);}});
       }
     }
@@ -38,22 +202,34 @@ export function scriptHostEnvironment(
     }
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
+    // SQL keeps invalid Dates as text, unlike public JSON. Never invoke guest Date hooks.
+    const __operatorDate=(()=>{
+      const getTime=__method(Date.prototype.getTime), iso=__method(Date.prototype.toISOString);
+      return value=>{
+        if(value===null || typeof value!=='object') return undefined;
+        let time;
+        try { time=getTime(value); } catch { return undefined; }
+        return Number.isFinite(time)?iso(value):'Invalid Date';
+      };
+    })();
     const __operatorAtom=value=> {
+      const date=__operatorDate(value);
+      if(date!==undefined) return date;
       if(value instanceof LongBox || value instanceof DecimalBox) return value.toString();
       if(value instanceof NativeClob) { value.check();return value.text_; }
       if(value instanceof XFByteArray) value=value.getInternalValue();
       if(value instanceof NativeBlob) { value.check();value=value.bytes_; }
       return value instanceof NativeByteArray ? __bytesToWire(value) : value;
     };
-    const __operatorPayload=op=>({...op,keys:op.keys.map(key=>({...key,value:__operatorAtom(key.value)})),values:Object.fromEntries(Object.entries(op.values).map(([key,value])=>[key,__operatorAtom(value)]))});
-    const __operatorRows=rows=>rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>{
-      if(value && typeof value==='object' && typeof value.$xteaDecimal==='string')return [key,new DecimalBox(value.$xteaDecimal)];
-      if(value && typeof value==='object' && typeof value.$xteaNativeClob==='string')return [key,new NativeClob(value.$xteaNativeClob)];
-      if(value && typeof value==='object' && typeof value.$xteaNativeBytes==='string' && ['blob','bytes'].includes(value.kind)) {
-        const bytes=__bytesFromWire(value.$xteaNativeBytes);return [key,value.kind==='blob'?new NativeBlob(bytes):bytes];
+    const __operatorPayload=op=>({...op,keys:__arrayMap(op.keys,key=>({...key,value:__operatorAtom(key.value)})),values:__wireEntryMap(op.values,value=>__operatorAtom(value))});
+    const __operatorRows=rows=>__arrayMap(rows,row=>__wireEntryMap(row,(value,key)=>{
+      if(value && typeof value==='object' && typeof value.$xteaDecimal==='string')return new DecimalBox(value.$xteaDecimal);
+      if(value && typeof value==='object' && typeof value.$xteaNativeClob==='string')return new NativeClob(value.$xteaNativeClob);
+      if(value && typeof value==='object' && typeof value.$xteaNativeBytes==='string' && __arrayIncludes(['blob','bytes'],value.kind)) {
+        const bytes=__bytesFromWire(value.$xteaNativeBytes);return value.kind==='blob'?new NativeBlob(bytes):bytes;
       }
-      return [key,value];
-    })));
+      return value;
+    }));
     class TableOperator {
       constructor(operation, table) { this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=String(operation); const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; } else { this.operation=operation; this.table=table; } this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false; }
       addKeyValue(...args) {
@@ -69,8 +245,23 @@ export function scriptHostEnvironment(
       setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
       addWhere(value) { this.additionalWhere=String(value); }
       setSqlText(value) { this.sqlText=String(value); }
-      getSqlText() { if (this.sqlText) return this.sqlText; if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) return JSON.parse(__table(JSON.stringify({...__operatorPayload(this),renderSql:true}))); const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*'; const literal=v=>v===null?'NULL':"'"+String(v).replaceAll("'","''")+"'"; const keys=this.keys.map(k=>k.prefix+' '+k.field+(/(?:<=|>=|<>|!=|=|<|>|\\bLIKE)\\s*$/i.test(k.field)?'':' =')+' '+literal(k.value)+' '+k.postfix).join(' '); if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) { const values=Object.entries(this.values).map(([k,v])=>k+' = '+literal(v)); const suffix=keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):''; return String(this.operation).toLowerCase()==='insert'?'insert into '+this.table+' ('+Object.keys(this.values).join(', ')+') values ('+Object.values(this.values).map(literal).join(', ')+')':String(this.operation).toLowerCase()==='update'?'update '+this.table+' set '+values.join(', ')+suffix:'delete from '+this.table+suffix; } return 'select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:''); }
-      execute() { const result=__adapterBridge(__table,()=>__nativeStringify(__operatorPayload(this)),__nativeParse); if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
+      getSqlText() {
+        if (this.sqlText) return this.sqlText;
+        if (__arrayIncludes(['insert','update','delete'],String(this.operation).toLowerCase()))
+          return __adapterBridge(__table,()=>__hostWireJSON({...__operatorPayload(this),renderSql:true}),__nativeParse);
+        const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*';
+        const keys=__arrayMap(this.keys,k=>{
+          const value=__operatorAtom(k.value);
+          const comparison=/(?:<=|>=|<>|!=|=|<|>|\\bLIKE)\\s*$/i.exec(k.field);
+          const operator=comparison?.[0].trim() ?? '=';
+          const condition=value===null && (operator==='=' || operator==='<>' || operator==='!=')
+            ? k.field.slice(0,comparison?.index ?? k.field.length).trimEnd()+(operator==='='?' IS NULL':' IS NOT NULL')
+            : k.field+(comparison?'':' =')+' '+(value===null?'NULL':"'"+String(value).replaceAll("'","''")+"'");
+          return k.prefix+' '+condition+' '+k.postfix;
+        }).join(' ');
+        return 'select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:'');
+      }
+      execute() { const result=__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse); if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
       next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
@@ -83,28 +274,31 @@ export function scriptHostEnvironment(
     ${mapEnvironment}
     const __variants = new ScriptMap();
     const __functionType = ${JSON.stringify(functionType)};
-    const __compiledDynamic = new Map();
-    let __dynamicTab = null;
+    // XF100/XF110 main cache their first successful Internal Script. XF110 SubList
+    // evaluates fresh text (XF110_SubList:2732–2745); XF300 caches one
+    // per detail tab, but not for the header. All evaluations use the current VM/bindings.
+    const __dynamicEval=eval;
     let __reportFieldBindings = null;
     let __reportEvaluator = null;
     let __dynamicBatchEditing = false;
     let __dynamicCancel = false;
     let __dynamicDepth = 0;
-    // XF100/XF110 main cache their first successful Internal Script. XF110 SubList
-    // evaluates fresh text (XF110_SubList:2732–2745); XF300 caches one
-    // per detail tab, but not for the header. All evaluations use the current VM/bindings.
+    // The host selects/assembles the program and owns the first-success cache.
+    // This relay only runs the returned payload and reports successful evaluation.
     const __runDynamicScript = (text) => {
       if (__dynamicDepth===0) __dynamicCancel=false;
       __dynamicDepth++;
       try {
-        if (String(text)==='') return;
-        const cache = __functionType==='XF100' || (__functionType==='XF110' && !__dynamicBatchEditing) ? 'list' : ['XF300','XF390'].includes(__functionType) && __dynamicTab!==null ? 'detail:'+__dynamicTab : null;
-        const source = cache!==null && __compiledDynamic.has(cache) ? __compiledDynamic.get(cache) : String(text);
+        let token;
         try {
-          const value = __functionType==='XF390' && __reportEvaluator ? __reportEvaluator(source) : (0,eval)(source);
-          if (cache!==null && !__compiledDynamic.has(cache)) __compiledDynamic.set(cache,source);
+          const program=JSON.parse(__dynamicProgram(JSON.stringify(String(text))));
+          if(program===null) return;
+          token=Object.hasOwn(program,'token') ? program.token : undefined;
+          const value=Object.hasOwn(program,'binding') ? __reportEvaluator(program.binding,program.text,program.names) : __dynamicEval(program.text);
+          if(token!==undefined) __dynamicProgram(String(token));
           return value;
         } catch (error) {
+          if(token!==undefined) __dynamicProgram(String(-token));
           // Ordinary ScriptException is swallowed by the Driver. A Web cancellation must
           // propagate through *all* nested dynamic calls to unwind the owning invocation.
           if (__dynamicCancel) throw error;
@@ -166,10 +360,10 @@ export function scriptHostEnvironment(
       return value;
     };
     const __stringify = value => __nativeStringify(value,__encodeLong);
-    const __transportRefusal = globalThis.__refuseGuestTransport;
+    const __transportRefusal = __refuseGuestTransport;
     // Adapter-specific refusals (dialogs, field transfer and Evaluator wire)
     // latch before guest catch, without inspecting an arbitrary thrown value.
-    const __markAdapterRefusal = globalThis.__adapterRefusal;
+    const __markAdapterRefusal = __adapterRefusal;
     const __adapterWire = materialize => {
       try { return materialize(); }
       catch(error) {
@@ -341,6 +535,7 @@ export function scriptHostEnvironment(
         return descriptor(arrayPrototype,'0') ? encode(wire) : __nativeStringify(wire);
       };
     })();
+    const __wireJSON=__hostWireJSON;
     const __hostMapValues = (()=>{
       const entries=Object.entries, isArray=Array.isArray, own=Object.getOwnPropertyDescriptor;
       const apply=Reflect.apply, define=Object.defineProperty, make=Object.create, setPrototypeOf=Object.setPrototypeOf;
@@ -400,8 +595,11 @@ export function scriptHostEnvironment(
     __restoreGraph(__incomingGraph);
     const __parameterMap=__restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph,'parameters');
     const __parameters=__mapBacking(__parameterMap);
-    const __controlWire = (action, makeArgs) =>
-      __adapterBridge(__control,()=>__stringify({action,args:makeArgs()}),__parse);
+    // A checkpoint envelope has no guest data and must not call guest JSON hooks.
+    const __controlWire = (action, makeArgs) => __adapterBridge(__control,()=>{
+      const envelope={action,args:makeArgs()};
+      return action==='commit' || action==='rollback' ? __hostWireJSON(envelope) : __stringify(envelope);
+    },__parse);
     const __xteaControl = (action,...args) => __controlWire(action,()=>args);
     const __callControl = (action,id,parameters,returned) => {
       if(!__isScriptMap(parameters) || returned!==undefined && !__isScriptMap(returned))

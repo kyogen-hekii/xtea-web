@@ -390,7 +390,9 @@ test('return serialization failures are drained before report commit, and later 
     f.root.scripts[0]!.text += `throw Error('after report close');`;
   });
   const after = await later.start();
-  expect(after.status).toBe('failed');
+  expect(after.status).toBe('completed');
+  expect(after.result?.RETURN_CODE).toBe('99');
+  expect(after.logs.join('\n')).toContain('after report close');
   expect(after.commits).toBe(1);
-  expect(after.outputs).toBeUndefined();
+  expect(after.outputs).toEqual([]);
 });

@@ -131,7 +131,11 @@ export function o09ScreenOutcome(imported: boolean, item: HandlerOutcome | Recor
     'kind' in item
       ? item.kind === 'script'
         ? "throw Error('native owner handler');"
-        : "instance.createTableOperator('INSERT INTO OUTCOME_PENDING (ID) VALUES(8)').execute();"
+        : // Native capture enters cancelWithException directly with the failed
+          // SQL exception. TableOperator.execute itself returns -1 (1113B-26),
+          // so explicitly enter that handler counterpart after the real rejection;
+          // this is not claimed as an automatic upstream SQL catch capture.
+          "if(instance.createTableOperator('INSERT INTO OUTCOME_PENDING (ID) VALUES(8)').execute()===-1) throw Error('UNIQUE constraint / native owner handler');"
       : item.rule;
   table.scripts = [
     script(

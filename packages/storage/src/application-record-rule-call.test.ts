@@ -243,8 +243,9 @@ test('RV-R02-E-02: a caught preview refusal does not hide an unrelated later scr
     action: 'check',
     values: { [f.source + 'LABEL']: 'trigger' },
   });
-  expect(failed.status).toBe('failed');
-  expect(failed.error).toContain('different rule failure');
+  expect(failed.status).toBe('completed');
+  expect(failed.result?.RETURN_CODE).toBe('99');
+  expect(failed.logs.join('\n')).toContain('different rule failure');
   expect(failed.console).toBeUndefined();
   expect(f.snapshot()).toEqual(before);
 });
@@ -448,8 +449,9 @@ test('a child editing the same parent row is detected before the suspended paren
     action: 'save',
     values: { [f.source + 'LABEL']: '古い親の変更' },
   });
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('子の処理でレコード');
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('子の処理でレコード');
   expect(state.commits).toBe(1);
   expect(f.snapshot().rows[0]!.LABEL).toBe('子の変更');
   expect(f.snapshot().history).toHaveLength(1);
@@ -476,7 +478,11 @@ test('check-only refuses a nested commit and cancellation while a rule is waitin
     record(state);
     state = await f.reply(state, { action: scenario === 'check' ? 'check' : 'save' });
     if (scenario === 'cancel') state = await f.store.cancelExecution(f.id, state.id, 'owner');
-    expect(state.status).toBe(scenario === 'check' ? 'failed' : 'cancelled');
+    expect(state.status).toBe(scenario === 'check' ? 'completed' : 'cancelled');
+    if (scenario === 'check') {
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.logs.join('\n')).toContain('入力確認中');
+    }
     expect(state.commits).toBe(0);
     expect(f.snapshot().log).toEqual([]);
     expect(f.snapshot().history).toEqual([]);

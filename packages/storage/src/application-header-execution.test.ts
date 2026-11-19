@@ -594,8 +594,9 @@ test('a failing detail rule aborts the frame and rolls back writes instead of re
   let state = await f.start();
   dialog(state);
   state = await f.reply(state, { action: 'headerQuery', query: { refresh: randomUUID() } });
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('query failed');
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('query failed');
   expect(f.snapshot()).toEqual(before);
   state = await f.start();
   dialog(state);

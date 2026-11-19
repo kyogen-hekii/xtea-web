@@ -176,8 +176,9 @@ test('checklist rejects forged/duplicate selections and preserves the same wait;
     expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
   }
   const done = await f.reply(state, { checked: [], cancel: true });
-  expect(done.status).toBe('failed');
-  expect(done.error).toContain('abort');
+  expect(done.status).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('99');
+  expect(done.logs.join('\n')).toContain('abort');
   expect(
     f.store.applicationList(
       f.id,

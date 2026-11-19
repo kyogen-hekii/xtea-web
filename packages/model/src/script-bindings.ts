@@ -1,8 +1,190 @@
-import { parse } from 'acorn';
+import { parse, Parser } from 'acorn';
+import { scriptPosition } from './native-script-syntax';
 
 type Syntax = { type: string; start: number; end: number; [key: string]: unknown };
 const syntax = (value: unknown): value is Syntax =>
   !!value && typeof value === 'object' && 'type' in value && 'start' in value && 'end' in value;
+
+export class RetainedScopeError extends Error {
+  constructor(
+    readonly form: string,
+    readonly offset: number,
+    source: string,
+  ) {
+    const { line, column } = scriptPosition(source, offset);
+    super(`${line}:${column}: ${retainedScopeMessage(form)}`);
+  }
+}
+// Generated adapter bindings, including the UUID-suffixed XF000 owner key,
+// occupy the __ namespace. The older adapter helpers predate that namespace.
+const legacyInternalNames = new Set([
+  'inputNumericText',
+  'isLongTransfer',
+  'inputFieldSetValue',
+  'inputFieldGetValue',
+  'inputFieldStringNumber',
+  'inputFieldItemIndex',
+  'ScriptMap',
+  'ScriptMapView',
+  'ScriptMapKeys',
+  'ScriptField',
+  'EvaluatorField',
+  'EvaluatorReference',
+  'LongBox',
+  'NativeByteArray',
+  'NativeBlob',
+  'NativeClob',
+  'XFByteArray',
+]);
+const standardNames = new Set([
+  '__proto__',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+]);
+const isRetainedReservedName = (name: string) =>
+  legacyInternalNames.has(name) || (name.startsWith('__') && !standardNames.has(name));
+const directEvalForm = 'eval (単一の文字列リテラル以外)';
+export const retainedScopeMessage = (form: string) =>
+  isRetainedReservedName(form) || form === directEvalForm
+    ? `D16(a) 区分3: この実行経路では ${form} は使用できません。`
+    : `D16(a) 区分3: この実行経路では通常の関数の外にある ${form} は使用できません。`;
+
+function scopeProblem(
+  tree: Syntax,
+  refuseThis: boolean,
+  localContext = false,
+): { form: string; offset: number } | undefined {
+  let found: { form: string; offset: number } | undefined;
+  const visit = (node: unknown, binding = false, local = localContext) => {
+    if (found || !syntax(node)) return;
+    const ownContext =
+      local || ['FunctionDeclaration', 'FunctionExpression', 'StaticBlock'].includes(node.type);
+    const property =
+      node.type === 'MemberExpression'
+        ? node.property
+        : ['Property', 'MethodDefinition', 'PropertyDefinition'].includes(node.type)
+          ? node.key
+          : undefined;
+    const name = !syntax(property)
+      ? node.name
+      : property.type === 'Literal'
+        ? property.value
+        : property.type === 'TemplateLiteral' &&
+            Array.isArray(property.expressions) &&
+            !property.expressions.length
+          ? (property.quasis as { value: { cooked: string } }[])[0]?.value.cooked
+          : !node.computed
+            ? property.name
+            : undefined;
+    if (typeof name === 'string' && isRetainedReservedName(name))
+      found = { form: name, offset: syntax(property) ? property.start : node.start };
+    else if (!local && node.type === 'ThisExpression' && refuseThis)
+      found = { form: 'this', offset: node.start };
+    else if (
+      !local &&
+      node.type === 'MetaProperty' &&
+      syntax(node.meta) &&
+      node.meta.name === 'new'
+    )
+      found = { form: 'new.target', offset: node.start };
+    else if (!local && !binding && node.type === 'Identifier' && node.name === 'arguments')
+      found = { form: 'arguments', offset: node.start };
+    else if (
+      node.type === 'CallExpression' &&
+      !node.optional &&
+      syntax(node.callee) &&
+      node.callee.type === 'Identifier' &&
+      node.callee.name === 'eval' &&
+      Array.isArray(node.arguments)
+    ) {
+      // A directly evaluated literal inherits the wrapper's context too.
+      const arg = node.arguments[0];
+      if (
+        node.arguments.length !== 1 ||
+        !syntax(arg) ||
+        arg.type !== 'Literal' ||
+        typeof arg.value !== 'string'
+      ) {
+        found = { form: directEvalForm, offset: node.callee.start };
+      } else {
+        try {
+          // In a real function the literal may use new.target, etc. Parse it
+          // in that context but still inspect calls and reserved names.
+          checkRetainedScope(arg.value, refuseThis, local);
+        } catch (error) {
+          if (!(error instanceof RetainedScopeError)) throw error;
+          found = { form: error.form, offset: arg.start };
+        }
+      }
+    } else
+      for (const [key, child] of Object.entries(node)) {
+        if (
+          key === 'label' ||
+          (key === 'property' && node.type === 'MemberExpression' && !node.computed) ||
+          (key === 'key' &&
+            ['Property', 'MethodDefinition', 'PropertyDefinition'].includes(node.type) &&
+            !node.computed)
+        )
+          continue;
+        const declaration =
+          (key === 'id' && node.type === 'VariableDeclarator') ||
+          (key === 'param' && node.type === 'CatchClause') ||
+          (key === 'params' && node.type === 'ArrowFunctionExpression') ||
+          (binding && key !== 'key' && !(key === 'right' && node.type === 'AssignmentPattern'));
+        const childLocal = ownContext || (key === 'value' && node.type === 'PropertyDefinition');
+        if (Array.isArray(child)) child.forEach((part) => visit(part, declaration, childLocal));
+        else visit(child, declaration, childLocal);
+      }
+  };
+  visit(tree);
+  return found;
+}
+
+// Direct eval inside a real function inherits its new.target/super context.
+// Acorn has no public new.target option; this adapter uses its pinned parser hook.
+class FunctionEvalParser extends Parser {
+  raiseRecoverable(pos: number, message: string) {
+    if (message.startsWith("'new.target' can only be used")) return;
+    const parser = Parser.prototype as Parser & {
+      raiseRecoverable(at: number, reason: string): void;
+    };
+    parser.raiseRecoverable.call(this, pos, message);
+  }
+}
+
+function bindingTree(text: string, localContext = false) {
+  try {
+    const options = { ecmaVersion: 'latest', sourceType: 'script' } as const;
+    return localContext
+      ? FunctionEvalParser.parse(text, { ...options, allowSuperOutsideMethod: true })
+      : parse(text, options);
+  } catch (error) {
+    if (
+      error instanceof SyntaxError &&
+      /^'new\.target' can only be used/.test(error.message) &&
+      'pos' in error &&
+      typeof error.pos === 'number'
+    )
+      throw new RetainedScopeError('new.target', error.pos, text);
+    throw error;
+  }
+}
+
+/** Inspect saved text without treating unrelated grammar results as policy refusals. */
+export function checkRetainedScope(text: string, refuseThis = false, localContext = false): void {
+  try {
+    const problem = scopeProblem(
+      bindingTree(text, localContext) as unknown as Syntax,
+      refuseThis,
+      localContext,
+    );
+    if (problem) throw new RetainedScopeError(problem.form, problem.offset, text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+}
 
 /** Native ScriptEngine Bindings retain script-level var/functions between evals.
  * Lower declarations (not application rules) to assignments in a retained guest
@@ -14,7 +196,9 @@ export function retainedScriptBindings(
   text: string,
   { guardTypeof = false, preserveStrict = false } = {},
 ) {
-  const tree = parse(text, { ecmaVersion: 'latest', sourceType: 'script' });
+  const tree = bindingTree(text);
+  const problem = scopeProblem(tree as unknown as Syntax, preserveStrict);
+  if (problem) throw new RetainedScopeError(problem.form, problem.offset, text);
   const strict =
     preserveStrict &&
     tree.body.some(
@@ -62,20 +246,26 @@ export function retainedScriptBindings(
     if (node.type === 'VariableDeclaration' && node.kind === 'var') {
       const declarations = node.declarations as Syntax[];
       for (const declaration of declarations) pattern(declaration.id);
-      const loop = parent?.type === 'ForInStatement' || parent?.type === 'ForOfStatement';
+      const loop =
+        (parent?.type === 'ForInStatement' || parent?.type === 'ForOfStatement') &&
+        parent.left === node;
+      const initializer = parent?.type === 'ForStatement' && parent.init === node;
       const replacement = loop
         ? source(declarations[0]!.id as Syntax)
         : declarations
             .map((declaration) =>
               syntax(declaration.init)
-                ? `(${source(declaration.id as Syntax)}=${source(declaration.init)})`
+                ? // Acorn's initializer range excludes enclosing parentheses.
+                  `(${source(declaration.id as Syntax)}=(${source(declaration.init)}))`
                 : 'void 0',
             )
             .join(',');
+      // A block cannot continue the preceding expression via ASI and is
+      // still one statement in a conditional, loop, label or switch case.
       edits.push({
         start: node.start,
         end: node.end,
-        text: replacement + (loop || parent?.type === 'ForStatement' ? '' : ';'),
+        text: loop || initializer ? replacement : `{${replacement};}`,
       });
       return;
     }

@@ -266,9 +266,13 @@ test('independent worker threads read different snapshots concurrently and their
     const { parentPort, workerData } = require('node:worker_threads');
     (async () => {
       const { DatabaseSync } = require('node:sqlite');
-      const load = require('tsx/cjs/api').require;
-      const { runBoundedOperatorRead } = load(workerData.read, workerData.from);
-      const { __sqliteHelperTest } = load(workerData.transport, workerData.from);
+      // Match the storage package's ESM loader. The eval worker itself is CJS,
+      // but application imports can initialize the syntax VM at module startup.
+      const { pathToFileURL } = require('node:url');
+      const unregister = require('tsx/esm/api').register();
+      const { runBoundedOperatorRead } = await import(pathToFileURL(workerData.read).href);
+      const { __sqliteHelperTest } = await import(pathToFileURL(workerData.transport).href);
+      await unregister();
       const db = new DatabaseSync(':memory:');
       db.exec('CREATE TABLE marker(value TEXT)');
       db.prepare('INSERT INTO marker VALUES (?)').run(workerData.value);
@@ -292,7 +296,7 @@ test('independent worker threads read different snapshots concurrently and their
       new Worker(source, {
         eval: true,
         execArgv: ['--no-warnings'],
-        workerData: { read, transport, value, gate, from: resolve('package.json') },
+        workerData: { read, transport, value, gate },
       }),
   );
   type ThreadResult = {

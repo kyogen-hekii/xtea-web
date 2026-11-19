@@ -1,7 +1,12 @@
 import { expect, test } from 'vitest';
 import { getQuickJS } from 'quickjs-emscripten';
-import { scriptHostEnvironment } from './application-script-environment';
+import { guestIntrinsics, scriptHostEnvironment } from './application-script-environment';
 import { adapterTransferError } from './application-rule-execution';
+
+const codecEnvironment =
+  guestIntrinsics +
+  'const __refuseGuestTransport=undefined, __adapterRefusal=globalThis.__adapterRefusal;' +
+  scriptHostEnvironment('ByteCodecProbe', []);
 
 test('actual guest byte codec preserves every octet, signed indices, padding and chunk edges', async () => {
   const module = await getQuickJS();
@@ -10,9 +15,7 @@ test('actual guest byte codec preserves every octet, signed indices, padding and
   runtime.setMaxStackSize(256 * 1024);
   const vm = runtime.newContext();
   try {
-    const setup = vm.evalCode(scriptHostEnvironment('ByteCodecProbe', []));
-    if (setup.error) throw Error(String(vm.dump(setup.error)));
-    setup.value.dispose();
+    vm.unwrapResult(vm.evalCode(codecEnvironment)).dispose();
     for (const size of [0, 1, 2, 3, 4, 5, 255, 256, 257, 3071, 3072, 3073, 4095, 4096, 4097]) {
       const bytes = Buffer.alloc(size);
       for (let i = 0; i < size; i++) bytes[i] = i % 256;
@@ -48,9 +51,7 @@ test('guest byte codec rejects bad alphabet, internal/excess padding and nonzero
   bridge.dispose();
   const diagnostic = 'バイナリの転送形式が不正です。';
   try {
-    const setup = vm.evalCode(scriptHostEnvironment('ByteCodecProbe', []));
-    if (setup.error) throw Error(String(vm.dump(setup.error)));
-    setup.value.dispose();
+    vm.unwrapResult(vm.evalCode(codecEnvironment)).dispose();
     for (const value of [
       '=',
       '===',

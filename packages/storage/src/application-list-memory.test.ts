@@ -23,16 +23,18 @@ function heap(rules: RuleExecution) {
     prop_count: number;
   };
   usage.dispose();
-  const result = vm.evalCode(`JSON.stringify({
+  // The counters are private to the owner command, not guest globals.
+  using result = Reflect.get(rules, 'serialize').call(
+    rules,
+    `JSON.stringify({
     scopes:Object.keys(__scopes).length,
     fields:Object.values(__scopes).reduce((n,scope)=>n+Object.keys(scope).length,0),
     graphObjects:__objects.size,
     transferObjects:__transferObjects.size,
     activeFields:Object.keys(__cells).length,
-  })`);
-  if (result.error) throw Error(String(vm.dump(result.error)));
-  const roots = JSON.parse(vm.getString(result.value));
-  result.value.dispose();
+  })`,
+  );
+  const roots = JSON.parse(vm.getString(result));
   return { ...memory, ...roots } as typeof memory & {
     scopes: number;
     fields: number;

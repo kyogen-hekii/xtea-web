@@ -694,10 +694,12 @@ for (const outcome of [
           await reply({ cancel: true });
         }
         const thrown = ['exception', 'batch-exception', 'batch-refusal'].includes(outcome);
-        expect(state.status, state.error).toBe(thrown ? 'failed' : 'completed');
-        if (outcome === 'exception') expect(state.error).toContain('check failure');
-        if (outcome === 'batch-exception') expect(state.error).toContain('batch exception');
-        if (outcome === 'batch-refusal') expect(state.error).toContain('入力確認中');
+        expect(state.status, state.error).toBe('completed');
+        if (thrown) expect(state.result?.RETURN_CODE).toBe('99');
+        if (outcome === 'exception') expect(state.logs.join('\n')).toContain('check failure');
+        if (outcome === 'batch-exception')
+          expect(state.logs.join('\n')).toContain('batch exception');
+        if (outcome === 'batch-refusal') expect(state.logs.join('\n')).toContain('入力確認中');
         expect(state.commits).toBe(0);
         const cancelled = snapshot();
         expect(cancelled.pending).toEqual([]);
@@ -710,11 +712,9 @@ for (const outcome of [
       const current = store.applicationRecord(id, controlForm.id, { IDNUMBER: 'PLAIN' }, 'owner');
       expect(current.values[numbers.numbers.id + '.NRCURRENT']).toBe('8');
       expect(store.activeApplication(id, 'owner').session.attributes.prefix).toBe('kept');
-      expect(store.activeApplication(id, 'owner').session.attributes.tail).toBe(
-        ['exception', 'batch-exception', 'batch-refusal'].includes(outcome)
-          ? undefined
-          : 'discarded',
-      );
+      // Owner99 resumes the actual caller, whose tail attribute survives its
+      // later SQL discard under FIX-1113b's nontransactional memory contract.
+      expect(store.activeApplication(id, 'owner').session.attributes.tail).toBe('discarded');
       const journal = openDatabase(join(store.root, id, 'data.sqlite3.numbers'));
       try {
         expect(journal.prepare('SELECT * FROM events').all()).toHaveLength(1);

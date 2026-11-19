@@ -80,8 +80,11 @@ for (const imported of [false, true]) {
         { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
         'owner',
       );
-      expect(done.status, done.error).toBe('failed');
-      expect(done.error).toContain('候補');
+      // The getter still throws and stops the body; XF000.execute catches that
+      // ordinary script exception and publishes99 (FIX-1113c), not a failed VM.
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result?.RETURN_CODE).toBe('99');
+      expect(done.logs.join('\n')).toContain('候補');
       expect(done.result?.AFTER).toBeUndefined();
       expect(done.commits).toBe(0);
       expect(done.outputs ?? []).toEqual([]);

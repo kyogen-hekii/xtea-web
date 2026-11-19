@@ -132,7 +132,14 @@ for (const prefix of ['StateBatch', 'RenamedBatch']) {
     expect(batch(s).message).toContain('全行');
     s = await button('EXIT');
     expect(s.status, s.error).toBe('completed');
-    expect(s.result).toMatchObject({ MAIN_COUNT: 6, WAITED: true, CHILD_CODE: '11' });
+    // Last main body observes its own dynamic suffix plus the preceding
+    // main/edit/continuation suffixes, but not its own body suffix yet.
+    expect(s.result).toMatchObject({
+      MAIN_COUNT: 6,
+      MAIN_SHARED: 29,
+      WAITED: true,
+      CHILD_CODE: '11',
+    });
     expect(
       r.store.applicationRecord(r.id, f.edit.id, { TENANT: '2026', ID: '1' }).values[
         f.table.id + '.NOTE'
@@ -142,7 +149,9 @@ for (const prefix of ['StateBatch', 'RenamedBatch']) {
     s = await r.start(f.batch.id);
     s = await query();
     s = await button('EXIT');
-    expect(s.result!.MAIN_COUNT).toBe(3);
+    // On a fresh owner there are three main bodies: two complete body/dynamic
+    // pairs, then the third dynamic suffix before its enclosing body finishes.
+    expect(s.result).toMatchObject({ MAIN_COUNT: 3, MAIN_SHARED: 5 });
     expect(s.result!.WAITED).toBeUndefined();
   });
 }
@@ -182,7 +191,12 @@ for (const prefix of ['StateAggregate', 'RenamedAggregate']) {
     s = await r.reply(s, { cancel: true });
     expect(s.status, s.error).toBe('completed');
     // Native window close preserves the Map/code adopted by instance.callFunction.
-    expect(s.result).toMatchObject({ RETURN_CODE: '11', WAITED: true, CHILD_CODE: '11' });
+    expect(s.result).toMatchObject({
+      RETURN_CODE: '11',
+      WAITED: true,
+      CHILD_CODE: '11',
+      HEADER_SHARED: 42,
+    });
     expect(
       r.store.applicationRecord(r.id, prefix + '_PROJECT_EDIT', { TENANT: '2026', CODE: 'A' })
         .values[f.header.id + '.TITLE'],

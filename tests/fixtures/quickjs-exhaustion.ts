@@ -1,5 +1,5 @@
-/** Allocate actual QuickJS-managed heap until its configured limit rejects an allocation.
- * Typed-array buffers avoid spending most of the wall-clock budget interpreting Array.fill.
- * `heap` stays reachable so catch/finally tests can inspect and release the allocations. */
-export const exhaustQuickJSHeap =
-  'var heap=[]; while(true) heap.push(new Uint8Array(1024 * 1024));';
+/** Reject one oversized QuickJS-managed allocation, without a speed-dependent loop.
+ * All consumers use a 16 MiB heap limit. A 32 MiB buffer exceeds that limit
+ * before allocating/zero-filling its bytes, even under CPU contention.
+ * `heap` remains available to the existing catch/finally cleanup probes. */
+export const exhaustQuickJSHeap = 'var heap=[]; heap.push(new Uint8Array(32 * 1024 * 1024));';

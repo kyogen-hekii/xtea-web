@@ -197,25 +197,30 @@ for (const item of detail.binary.detailReferenceEndings) {
         Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'rows'));
       expect(before).toEqual(sourceData(item.before));
       expect(after).toEqual(sourceData(item.durable));
+      expect(state.status, state.error).toBe('completed');
+      // XF310 detail failure returns normally now, but its full Map still has
+      // a recorded mismatch (the expected-failure reader below).
+      if (!fatal(item) || item.owner !== 'XF310') expect(state.result).toEqual(item.callerReturn);
       if (fatal(item)) {
-        expect(state.status).toBe('failed');
-        expect(state.error).toContain(`/${item.phase}]`);
-        expect(state.error).toContain('reference phase read failure');
-        expect(state.result).toBeUndefined();
-      } else {
-        expect(state.status, state.error).toBe('completed');
-        expect(state.result).toEqual(item.callerReturn);
+        expect(state.logs.join('\n')).toContain(`/${item.phase}]`);
+        expect(state.logs.join('\n')).toContain('reference phase read failure');
       }
     },
   );
-  if (fatal(item))
+  const assertDetailCatch = async (imported: boolean) => {
+    const { state } = await result(imported, item);
+    expect(state.status).toBe('completed');
+    expect(state.result).toEqual(item.callerReturn);
+  };
+  if (fatal(item) && item.owner === 'XF300')
+    test.each([false, true])(
+      `O09-1113B-27 XF300 detail reference catch returns to caller ${item.case} imported=%s`,
+      assertDetailCatch,
+    );
+  if (fatal(item) && item.owner === 'XF310')
     test.fails.each([false, true])(
-      `O09-1113B-27 detail reference catch returns to caller ${item.case} imported=%s`,
-      async (imported) => {
-        const { state } = await result(imported, item);
-        expect(state.status).toBe('completed');
-        expect(state.result).toEqual(item.callerReturn);
-      },
+      `O09-1113B-27 XF310 detail reference catch returns to caller ${item.case} imported=%s`,
+      assertDetailCatch,
     );
   if (callerDetailAudit)
     test.each([false, true])(
@@ -240,23 +245,17 @@ for (const item of reference.binary.referencePhaseEndings) {
       });
       expect(before.pending).toEqual([]);
       expect(before.audit).toEqual([]);
-      if (fatal(item) && item.owner !== 'XF100') {
-        expect(state.status).toBe('failed');
-        expect(state.error).toContain('reference phase read failure');
-        expect(state.error).toContain(`/${item.phase}]`);
-        expect(state.result).toBeUndefined();
-        return;
-      }
       expect(state.status, state.error).toBe('completed');
       if (fatal(item)) {
-        expect(queryError).toContain('reference phase read failure');
+        if (item.owner === 'XF100') expect(queryError).toContain('reference phase read failure');
+        expect(state.logs.join('\n')).toContain('reference phase read failure');
         expect(state.logs.join('\n')).toContain(`/${item.phase}]`);
       }
       expect(state.result).toEqual(item.callerReturn);
     },
   );
   if (fatal(item) && item.owner !== 'XF100')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-27 reference phase catch returns99 and caller continues ${item.case} imported=%s`,
       async (imported) => {
         const { state } = await result(imported, item);

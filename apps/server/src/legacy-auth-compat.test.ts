@@ -605,6 +605,51 @@ test.each(
   30000,
 );
 
+test.each(['evalScript', 'explicit catch', 'hostile-hook name'] as const)(
+  'RV12 protected field refusal via %s preserves the owner boundary',
+  async (mode) => {
+    const h = await fixture(false, false, true);
+    try {
+      const name =
+        mode === 'hostile-hook name'
+          ? "{toString(){instance.setProcessLog('unexpected name conversion');throw Error('unexpected conversion');}}"
+          : "'protected field'";
+      const body = `ev.evalScript(${name},'OwnerInfo_TXPASSWORD.getValue();');`;
+      h.document.functions.find((fn) => fn.id === 'EvaluateWork')!.scripts[0]!.text =
+        `var ev=instance.createTableEvaluator('AssignedWork');` +
+        (mode === 'explicit catch'
+          ? `try {${body}} catch(error) {instance.returnMap.put('CAUGHT',String(error).indexOf('prohibited')>=0);}`
+          : body);
+      h.store.saveApplication(h.id, 1, h.definition);
+      h.store.applyApplication(h.id, 2, h.document.id);
+      const before = readFileSync(h.file);
+      const response = await h.request('/EvaluateWork/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 2,
+        parameters: {},
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const state = await response.json();
+      if (mode !== 'explicit catch')
+        expect(state).toMatchObject({
+          status: 'failed',
+          commits: 0,
+          error: expect.stringMatching(/TXPASSWORD.*prohibited/),
+        });
+      else
+        expect(state).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { RETURN_CODE: '00', CAUGHT: true },
+        });
+      expect(JSON.stringify(state)).not.toMatch(/5f4dcc3b|unexpected name conversion/);
+      expect(readFileSync(h.file)).toEqual(before);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each([false, true])(
   'RV-S12-CP3-1102B-01 explicit guest credential access denies with safe reference definitions (imported=%s)',
   async (imported) => {

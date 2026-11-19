@@ -208,7 +208,7 @@ test('waiting execution and uncommitted writes survive design navigation; apply 
     var input=session.getInputDialog();
     var field=input.addField('Pending text','KANJI');field.setSize(100);field.setValue('initial');
     if(input.request('Transition input')!==0)instance.cancelWithMessage('登録を取り消しました。');
-    instance.commit();
+    else instance.commit();
   `;
   await page.goto(`/#/projects/${id}/editor`);
   await importWeb(page, f.definition);
@@ -234,11 +234,10 @@ test('waiting execution and uncommitted writes survive design navigation; apply 
   await expect(dialog.getByLabel('Pending text')).toHaveValue('typed but not submitted');
   const final = page.waitForResponse((response) => response.url().endsWith('/reply'));
   await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  expect(await (await final).json()).toMatchObject({ status: 'failed', commits: 0 });
-  // The fixture's cancel branch calls cancelWithMessage (a visible script failure), not commit.
-  await expect(page.getByRole('alert').filter({ hasText: 'Transition_Start /' })).toContainText(
-    '登録を取り消しました。',
-  );
+  const cancelled = await (await final).json();
+  expect(cancelled).toMatchObject({ status: 'completed', commits: 0 });
+  expect(cancelled.result).toEqual({ RETURN_CODE: '99' });
+  await expect(page.getByRole('log')).toContainText('登録を取り消しました。');
   const response = await page.request.get(base + `/execute/${f.document.id}_List/records`);
   expect(response.ok()).toBe(true);
   expect((await response.json()).records).toEqual([]);
@@ -379,7 +378,7 @@ test('version-check delay and failure suspend a waiting modal; safe recheck pres
     insert.setValueOf('ID',1);insert.setValueOf('COUNT',0);insert.execute();
     var input=session.getInputDialog();var field=input.addField('Retained text','KANJI');field.setSize(100);
     if(input.request('Version check input')!==0)instance.cancelWithMessage('Cancelled pending write');
-    instance.commit();
+    else instance.commit();
   `;
   await page.goto(`/#/projects/${id}/editor`);
   await importWeb(page, f.definition);
@@ -443,7 +442,10 @@ test('version-check delay and failure suspend a waiting modal; safe recheck pres
   expect(mutations).toEqual([]);
   const reply = page.waitForResponse((response) => response.url().endsWith('/reply'));
   await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  expect(await (await reply).json()).toMatchObject({ status: 'failed', commits: 0 });
+  const cancelled = await (await reply).json();
+  expect(cancelled).toMatchObject({ status: 'completed', commits: 0 });
+  expect(cancelled.result).toEqual({ RETURN_CODE: '99' });
+  expect(cancelled.logs.join('\n')).toContain('Cancelled pending write');
   const rows = await page.request.get(base + `/execute/${f.document.id}_List/records`);
   expect(rows.ok()).toBe(true);
   expect((await rows.json()).records).toEqual([]);

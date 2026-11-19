@@ -52,11 +52,19 @@ function setup(
   let definition: ApplicationDefinition = capacityDefinition(true, mode);
   const document = definition.documents[0]!;
   const table = document.tables[0]!;
+  // Native shared statements follow EACH body, not a one-time preload. Hoist
+  // a helper and initialize explicitly at the first BR; never reset counters or
+  // wrap JSON recursively on later rule evaluations.
   document.scripts[0]!.text += `
-    var stringifyCalls=0,parseCalls=0,colorGets=0,serialCalls=0,brs=0,ars=0,trace=[];
-    var savedStringify=JSON.stringify,savedParse=JSON.parse;
-    JSON.stringify=function(...args){stringifyCalls++;return savedStringify(...args);};
-    JSON.parse=function(...args){parseCalls++;return savedParse(...args);};`;
+    var observersInitialized,stringifyCalls,parseCalls,colorGets,serialCalls,brs,ars,trace,savedStringify,savedParse;
+    function initializeObservers(){
+      if(observersInitialized)return;
+      observersInitialized=true;
+      stringifyCalls=0;parseCalls=0;colorGets=0;serialCalls=0;brs=0;ars=0;trace=[];
+      savedStringify=JSON.stringify;savedParse=JSON.parse;
+      JSON.stringify=function(...args){stringifyCalls++;return savedStringify(...args);};
+      JSON.parse=function(...args){parseCalls++;return savedParse(...args);};
+    }`;
   document.attributes.ScriptFunctions = document.scripts[0]!.text;
   table.scripts.unshift({
     id: 'before',
@@ -65,7 +73,7 @@ function setup(
     phase: '',
     attributes: {},
     text: `
-    brs++;trace.push('BR'+brs);
+    initializeObservers();brs++;trace.push('BR'+brs);
     if(ITEMS_ID.value!==0 || ITEMS_TITLE.value!=='')throw Error('fetched row leaked into BR');
     if(ITEMS_TITLE.definition.marked)throw Error('row definitions were shared');
     ITEMS_TITLE.definition.marked=true;

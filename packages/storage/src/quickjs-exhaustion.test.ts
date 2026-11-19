@@ -54,7 +54,7 @@ for (const mode of ['sync', 'async'] as const)
           `),
         ),
       );
-      expect(result.count).toBeGreaterThan(1);
+      expect(result.count).toBe(0); // Allocation rejected before any block enters heap.
       expect(result.name).toBe('InternalError');
       expect(result.message).toContain('memory');
       expect(await evaluate('40+2')).toBe(42); // Caught OOM and released heap leave the VM usable.

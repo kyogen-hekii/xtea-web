@@ -765,6 +765,33 @@ test('O09 expected-native alarms require explicit catalog classification and can
   expect(aggregate(root, m, input).checks[comparison.id]?.verdict).toBe('unread');
 });
 
+test('D18 original-defect output differences keep ordinary Web readers and remain differences, not matches', () => {
+  for (const id of ['1113a-field-large', '1113a-workbook-null-date-clock']) {
+    const comparison = matrix.comparisons.find((c) => c.id === id)!;
+    expect(comparison.expectedFailure).toBe(false);
+    expect(comparison.difference).toContain('ADR 0009 / D18(a)');
+    expect(
+      readerDeclarationMode(readFileSync(comparison.test.file, 'utf8'), comparison.test.name),
+    ).toBe('normal');
+    const fixture = { ...matrix, definitionAudits: [], comparisons: [comparison] };
+    const names = ['false', 'true'].map((route) => ({
+      fullName: comparison.test.name.replace('%s', route),
+      status: 'passed',
+    }));
+    const report = aggregate(root, fixture, [
+      { file: resolve(comparison.test.file), assertions: names },
+    ]);
+    expect(report.checks[id]?.verdict).toBe('diff');
+    expect(report.checks[id]?.reason).toContain('ADR 0009');
+  }
+  const batch = matrix.nonComparisons.find((c) =>
+    c.name.includes('BatchFields retain blank under ADR 0009'),
+  )!;
+  expect(batch.reason).toContain('driver-batch-date-export-1118-reference.json');
+  expect(batch.reason).toContain('different retained-workbook inputs');
+  expect(batch.reason).toContain('ADR 0009 / D18(a)');
+});
+
 test('O09 missing/duplicate verdicts, reader errors and deliberate product differences fail closed', () => {
   const m = oneReader();
   expect(aggregate(root, m, []).checks.numbering?.verdict).toBe('unread');

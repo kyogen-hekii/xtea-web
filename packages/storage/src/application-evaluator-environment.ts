@@ -33,7 +33,7 @@ export const evaluatorEnvironment = `
     }
     getAutoNumber() {
       if (!this.isAutoNumberField()) return '';
-      const option=this.getTypeOptionList().find(token=>token.startsWith('AUTO_NUMBER(') && token.endsWith(')'));
+      const option=__arrayFind(this.getTypeOptionList(),token=>__startsWith(token,'AUTO_NUMBER(') && __endsWith(token,')'));
       return option ? session.getNextNumber(option.slice(12,-1)) : '';
     }
   }
@@ -44,7 +44,7 @@ export const evaluatorEnvironment = `
     isOptional() { return this.definition.attributes.Optional==='T'; }
     getKeyFieldIDList() { return Array.from(this.definition.targetFields); }
     getFieldIDList() { return Array.from(this.definition.displayFields); }
-    getWithKeyFieldIDList() { return this.definition.fields.map(id=>id.includes('.')?id:this.evaluator.table.id+'.'+id); }
+    getWithKeyFieldIDList() { return __arrayMap(this.definition.fields,id=>__stringIncludes(id,'.')?id:this.evaluator.table.id+'.'+id); }
     getFieldList() { return this.definition.fieldDefinitions.map(field=>this.evaluator.getFieldOf(this.definition.alias+'_'+field.id)); }
     keyFields() { return this.getWithKeyFieldIDList().map(id=>{
       const cell=Object.values(this.evaluator.cells).find(field=>field.alias+'.'+field.definition.id===id);
@@ -62,74 +62,137 @@ export const evaluatorEnvironment = `
   // lowering runs on the host; all objects/closures stay in this guest VM.
   // Keep only reserved adapter parameters in the runner's enclosing scope, so
   // native typeof fallback cannot accidentally resolve constructor locals.
-  function __newEvaluatorRunner(__evaluatorScope,__bindingTypeof) {
-    return function(__evaluatorSource){with(__evaluatorScope){return eval(__evaluatorSource);}};
-  }
-  function __newEvaluatorBinding(cells,deniedFields) {
-    const bindings=Object.assign(Object.create(null),cells,{instance});
-    let typeofIdentifier;
+  const __evaluatorIntrinsic=eval, __evaluatorApply=Reflect.apply, __evaluatorDelete=Reflect.deleteProperty;
+  const __evaluatorHasOwn=Object.hasOwn, __evaluatorCreate=Object.create, __evaluatorAssign=Object.assign;
+  const __evaluatorProxy=Proxy, __evaluatorUnscopables=Symbol.unscopables;
+  const __evaluatorParse=JSON.parse, __evaluatorQuote=JSON.stringify, __evaluatorString=String;
+  const __evaluatorGlobal=globalThis, __evaluatorHas=Reflect.has;
+  const __evaluatorTransfer=__method(ScriptField.prototype.evaluatorTransfer);
+  const __evaluatorCheck=__method(EvaluatorField.prototype.checkError);
+  const __evaluatorFloat=type=>__arrayIncludes(['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],type);
+  const __ownCellData=(cell,key)=>{
+    const descriptor=Object.getOwnPropertyDescriptor(cell,key);
+    if(!descriptor || !Object.hasOwn(descriptor,'value')) throw new Error('TableEvaluatorの項目状態が不正です。');
+    return descriptor.value;
+  };
+  const __newEvaluatorRunner=__evaluatorIntrinsic('(function(__evaluatorScope,__bindingTypeof){return function(__evaluatorSource){with(__evaluatorScope){return eval(__evaluatorSource);}}})');
+  function __newEvaluatorBinding(cells,deniedFields,deny) {
+    const bindings=__evaluatorAssign(__evaluatorCreate(null),cells,{instance});
+    const declared=__evaluatorCreate(null), forwarded=__evaluatorCreate(null);
+    let typeofIdentifier, entering=false;
     function __bindingTypeof(key,read) {
       const saved=typeofIdentifier; typeofIdentifier=key;
       try { return read(); } finally { typeofIdentifier=saved; }
     }
-    const proxy=new Proxy(bindings, {
+    const proxy=new __evaluatorProxy(bindings, {
       has:(target,key)=>{
-        if(typeof key!=='string' || ['__evaluatorSource','eval','__bindingTypeof'].includes(key)) return false;
+        if(key==='eval') return entering || __evaluatorHas(__evaluatorGlobal,key);
+        if(typeof key!=='string' || key==='__evaluatorSource' || key==='__evaluatorScope' || key==='__bindingTypeof') return false;
         if(key===typeofIdentifier) {
           // Only this operand may bypass the catch-all assignment scope. An
           // absent identifier then reaches native typeof, while lexical TDZ and
           // throwing getters still fail normally. Consume before any getter or
           // nested evaluation can run; no broad ReferenceError catch is needed.
           typeofIdentifier=undefined;
-          return Object.hasOwn(target,key);
+          return __evaluatorHasOwn(target,key) || __evaluatorHasOwn(deniedFields,key) || __evaluatorHas(__evaluatorGlobal,key);
         }
-        return true;
+        if(__evaluatorHasOwn(target,key) || __evaluatorHasOwn(deniedFields,key)) return true;
+        if(__evaluatorHas(__evaluatorGlobal,key)) {forwarded[key]=true;return true;}
+        return !forwarded[key]; // retain previously unbound assignment targets
       },
       get:(target,key)=>{
-        if(key===Symbol.unscopables) return undefined;
-        if(Object.hasOwn(deniedFields,key)) __refuseAdapter(deniedFields[key]);
-        if(Object.hasOwn(target,key)) return target[key];
-        if(typeof key!=='string' || !/^[A-Za-z_$][\\w$]*$/.test(key)) return undefined;
+        if(key===__evaluatorUnscopables) return undefined;
+        if(key==='eval') {
+          if(entering){entering=false;return __evaluatorIntrinsic;}
+          return __evaluatorGlobal.eval;
+        }
+        if(__evaluatorHasOwn(deniedFields,key)) return deny(key);
+        if(__evaluatorHasOwn(target,key)) return target[key];
+        if(__evaluatorHas(__evaluatorGlobal,key)) return __evaluatorGlobal[key];
+        if(!__identifier(key)) return undefined;
         // Preserve access to shared host adapters and legacy caller objects.
         // Script declarations/assignments never write into that fallback scope.
-        return (0,eval)(key);
+        return __evaluatorIntrinsic(key);
       },
-      set:(target,key,value)=>{target[key]=value;return true;}
+      set:(target,key,value)=>{if(key==='eval') __evaluatorGlobal.eval=value; else target[key]=value;return true;},
+      deleteProperty:(target,key)=>{
+        if(declared[key] || __evaluatorHasOwn(deniedFields,key)) return false;
+        return __evaluatorDelete(key==='eval' || !__evaluatorHasOwn(target,key) ? __evaluatorGlobal : target,key);
+      }
     });
-    return {bindings,run:__newEvaluatorRunner(proxy,__bindingTypeof).bind(bindings)};
+    const run=__newEvaluatorRunner(proxy,__bindingTypeof);
+    return (text,names)=>{
+      for(let i=0;i<names.length;i++) {
+        const name=names[i]; declared[name]=true;
+        if(!__evaluatorHasOwn(bindings,name)) bindings[name]=undefined;
+      }
+      entering=true; try{return __evaluatorApply(run,bindings,[text]);} finally {entering=false;}
+    };
   }
   const __isEvaluatorError = Error.isError;
   const __evaluatorInternalErrorPrototype = InternalError.prototype;
   const __evaluatorOwnDescriptor = Object.getOwnPropertyDescriptor;
   const __evaluatorPrototype = Object.getPrototypeOf;
   class TableEvaluator {
+    #run;
+    #id;
+    #fields;
+    #references;
+    #deniedFields;
+    #fieldData=Object.create(null);
+    #fieldCount=0;
+    #runtimeCells=Object.create(null);
+    #tableId;
     constructor(table) {
-      const result=__adapterBridge(__evaluator,()=>JSON.stringify({action:'create',args:[String(table)]}),JSON.parse);
-      this.id=result.id; this.table=result.table; this.scriptFunctions=result.scriptFunctions; this.deniedFields=result.deniedFields;
+      const response=__evaluator(__adapterWire(()=>'{"action":"create","args":['+__evaluatorQuote(__evaluatorString(table))+']}'));
+      const [result,metadata]=__adapterWire(()=>[__evaluatorParse(response),__evaluatorParse(response)]);
+      this.id=this.#id=result.id; this.table=result.table; this.#tableId=metadata.table.id;
+      // Private descriptor copies keep storage and phase traversal independent
+      // of mutations to the public compatibility view.
+      this.#fields=metadata.table.fields;
+      this.#references=metadata.table.references;
+      this.deniedFields=result.deniedFields; this.#deniedFields=metadata.deniedFields;
       this.keys=[]; this.order=''; this.selected=false;
       this.cells=Object.create(null);
-      const pk=this.table.keys.find(key=>key.type==='PK')?.fields || [];
+      const pk=__arrayFind(this.table.keys,key=>key.type==='PK')?.fields || [];
       // Host selection also drives persistence/SQL, using the native INTEGER basic type.
       const detail=this.detailRowNoID=result.detailRowNoID;
-      for (const field of this.table.fields) {
+      for(let i=0;i<this.#fields.length;i++) {
+        const field=this.table.fields[i];
         const cell=new EvaluatorField(field,this.table.id,this.table.id);
-        cell.evaluator=this; cell.primary=true; cell.key=pk.includes(field.id); cell.detailRowNumber=field.id===detail;
-        cell.editable=false; this.cells[this.table.id+'_'+field.id]=cell;
+        cell.evaluator=this; cell.primary=true; cell.key=__arrayIncludes(pk,field.id); cell.detailRowNumber=field.id===detail;
+        cell.editable=false; this.#addCell(cell,this.#tableId,this.#fields[i]);
       }
-      for (const ref of this.table.references) for (const field of ref.fieldDefinitions) {
-        const cell=new EvaluatorField(field,ref.target,ref.alias); cell.evaluator=this;
-        this.cells[ref.alias+'_'+field.id]=cell;
+      for(let i=0;i<this.#references.length;i++) {
+        const ref=this.table.references[i];
+        for(let j=0;j<ref.fieldDefinitions.length;j++) {
+          const field=ref.fieldDefinitions[j];
+          const cell=new EvaluatorField(this.table.references[i].fieldDefinitions[j],ref.target,ref.alias); cell.evaluator=this;
+          this.#addCell(cell,ref.alias,field);
+        }
       }
-      this.referencesList=this.table.references.map((ref,index)=>new EvaluatorReference(this,ref,index));
-      this.binding=__newEvaluatorBinding(this.cells,this.deniedFields); this.compiledScripts=new Map();
+      this.referencesList=__arrayMap(this.table.references,(ref,index)=>new EvaluatorReference(this,ref,index));
+      this.#run=__newEvaluatorBinding(this.cells,this.#deniedFields,key=>this.#request('deniedField',[key]));
       this.exceptionText='';
     }
-    request(action,...args) { return __adapterBridge(__evaluator,()=>JSON.stringify({id:this.id,action,args}),JSON.parse); }
+    #addCell(cell,alias,metadata) {
+      const name=alias+'_'+metadata.id;
+      this.cells[name]=this.#runtimeCells[name]=cell;
+      this.#fieldData[this.#fieldCount++]={cell,alias,id:metadata.id,type:metadata.type};
+    }
+    #request(action,args=[]) {
+      return __adapterBridge(__evaluator,()=>'{"id":'+this.#id+',"action":'+__evaluatorQuote(action)+',"args":'+__wireJSON(args)+'}',__evaluatorParse);
+    }
+    request(action,...args) {
+      if(!__arrayIncludes(['reference','diagnostic','checkField','log','close','clear'],action))
+        throw new Error('未対応のTableEvaluator操作です: '+String(action));
+      return this.#request(action,args);
+    }
     getTableID() { return this.table.id; } getTableName() { return this.table.name; }
     getDetailRowNoID() { return this.detailRowNoID; }
     getInstance() { return instance; }
     getSession() { return session; }
-    getKeyFieldList() { return Array.from(this.table.keys.find(key=>key.type==='PK')?.fields || []); }
+    getKeyFieldList() { return Array.from(__arrayFind(this.table.keys,key=>key.type==='PK')?.fields || []); }
     getUniqueKeyList() { return this.table.keys.filter(key=>key.type==='SK').map(key=>key.fields.join(';')); }
     getFieldList() { return Object.values(this.cells); }
     getReferTableList() { return Array.from(this.referencesList); }
@@ -139,13 +202,13 @@ export const evaluatorEnvironment = `
         println(text='') { self.exceptionText+=String(text)+'\\n'; self.request('log',String(text)); },
         write(text) { self.exceptionText+=String(text); self.request('log',String(text)); }, flush() {} };
     }
-    setErrorAndCloseFunction() { this.request('close',this.exceptionText.trim()); }
+    setErrorAndCloseFunction() { this.#request('close',[this.exceptionText.trim()]); }
     getSQLToSelect() { return this.request('diagnostic',{kind:'select',keys:this.keys,order:this.order}); }
     getSQLToGetLastDetailRowNumberValue() { return this.request('diagnostic',{kind:'detail',values:this.values()}); }
     getSQLToCheckSKDuplication(keys,isToUpdate) { return this.request('diagnostic',{kind:'unique',fields:Array.from(keys),isToUpdate:!!isToUpdate,values:this.values()}); }
     getFieldCount() { return Object.keys(this.cells).length; }
     getFieldAt(index) { return Object.values(this.cells)[index] || null; }
-    getFieldOf(source) { if(Object.hasOwn(this.deniedFields,source)) __refuseAdapter(this.deniedFields[source]); return this.cells[source] || null; }
+    getFieldOf(source) { source=String(source); if(Object.hasOwn(this.#deniedFields,source)) return this.#request('deniedField',[source]); return this.cells[source] || null; }
     setValueOf(source,value) { const field=this.getFieldOf(source); if (field) field.value=value; }
     addValue(source,value) { this.setValueOf(source,value); }
     getValueOf(source) { return this.getFieldOf(source)?.value ?? null; }
@@ -154,125 +217,161 @@ export const evaluatorEnvironment = `
       else if (args.length===4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
       else __refuseAdapter('addKeyValueには2個または4個の引数を指定してください。');
       // Both original overloads discard the existing select operator.
-      this.selected=false; this.request('clear');
+      this.selected=false; this.#request('clear');
     }
     setOrderBy(value) { this.order=String(value); }
     clear() {
-      this.order=''; this.selected=false; this.request('clear');
+      this.order=''; this.selected=false; this.#request('clear');
       for (const field of Object.values(this.cells)) field.value=null;
       // The original clear() retains the predicates; a fresh evaluator starts a new query.
     }
-    values(scoped=false) {
+    #values(scoped=false,component=false) {
       const result=Object.create(null);
-      for (const field of Object.values(this.cells)) if (scoped || field.alias===this.table.id) {
-        const raw=field.isBytea() || field.isBlobType() || field.isClob() ? field.evaluatorTransfer() : field.raw;
-        result[(scoped ? field.alias+'.' : '')+field.definition.id]=raw==null ? null : String(raw);
+      for(let i=0;i<this.#fieldCount;i++) {
+        const item=this.#fieldData[i], field=item.cell;
+        if(!scoped && item.alias!==this.#tableId) continue;
+        // Native BYTEA NULL tests the component object, not its SQL bytes.
+        // A physical ResultSet read retains string text; an explicit byte[]
+        // assignment retains the array. Do not materialize or coerce either.
+        if(component && item.type==='BYTEA') {
+          result[item.alias+'.'+item.id]=__weakMapGet(__byteIdentities,__ownCellData(field,'binaryValue'))===undefined ? 'text' : 'bytes';
+          continue;
+        }
+        // The current value is script data. Read the actual cell storage,
+        // never an overridable API predicate or caller-supplied definition.
+        const raw=__arrayIncludes(['BYTEA','BINARY','VARBINARY','BLOB','CLOB'],item.type)
+          ? __evaluatorTransfer(field) : __ownCellData(field,'raw');
+        const value=component && __evaluatorFloat(item.type) && __ownCellData(field,'floatRead')
+          ? __ownCellData(field,'floatValue') : raw;
+        result[(scoped ? item.alias+'.' : '')+item.id]=value==null ? null :
+          component && __evaluatorFloat(item.type) && Object.is(value,-0) ? '-0.0' : String(value);
       }
       return result;
     }
-    // Native :173–181 appends shared functions to each Evaluator evaluation.
-    // XF390 keeps its caller declarations in separate header/block Bindings;
-    // relying on those functions having been installed globally loses helpers.
-    evaluate(text) {
-      let compiled=this.compiledScripts.get(text);
-      if(!compiled) {
-        compiled=this.request('compile',String(text)+'\\n'+this.scriptFunctions);
-        this.compiledScripts.set(text,compiled);
-      }
-      for(const name of compiled.names) if(!Object.hasOwn(this.binding.bindings,name)) this.binding.bindings[name]=undefined;
-      return this.binding.run(compiled.text);
-    }
+    values(scoped=false) { return this.#values(!!scoped); }
     evalScript(name,text) {
-      if (String(text)==='') return;
-      return this.withFields(()=>{ try { return this.evaluate(String(text)); }
-        catch(error) { throw new Error(String(name)+': '+error.message); } });
+      // An object is not a diagnostic label. Extract primitive text before
+      // entry, without invoking valueOf, toString or Symbol.toPrimitive.
+      const label=name===null || __arrayIncludes(['string','number','boolean','bigint','undefined','symbol'],typeof name) ? __evaluatorString(name) : 'evalScript';
+      return this.#withFields(()=>{ try {
+        const program=__evaluatorParse(__evaluatorCompile('{"id":'+this.#id+',"text":'+__evaluatorQuote(__evaluatorString(text))+'}'));
+        if(program!==null) return this.#run(program.text,program.names);
+      } catch(error) {
+        // Decorate in place: the host tracks protected-read provenance by
+        // identity, and the same thrown object must reach the owner boundary.
+        try {
+          if(error instanceof Error) {
+            const message=Object.getOwnPropertyDescriptor(error,'message');
+            if(message?.writable && Object.hasOwn(message,'value') && typeof message.value==='string')
+              Object.defineProperty(error,'message',{__proto__:null,value:label+': '+message.value});
+          }
+        } catch { /* A decoration failure never replaces the thrown value. */ }
+        throw error;
+      } });
     }
-    runScript(event,phase) { this.event(String(event),String(phase)); }
-    withFields(action) {
-      const saved=new Map();
-      for (const [id,field] of Object.entries(this.cells)) { saved.set(id,Object.getOwnPropertyDescriptor(globalThis,id)); globalThis[id]=field; }
-      try { return action(); } finally {
-        for (const [id,descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis,id,descriptor); else delete globalThis[id]; }
+    runScript(event,phase) { this.#event(__evaluatorString(event),__evaluatorString(phase)); }
+    #withFields(action) {
+      const ids=Object.keys(this.cells), saved=[];
+      try {
+        for (let i=0;i<ids.length;i++) {
+          const id=ids[i]; Object.defineProperty(saved,i,{__proto__:null,value:Object.getOwnPropertyDescriptor(globalThis,id)}); globalThis[id]=this.cells[id];
+        }
+        return action();
+      } finally {
+        for (let i=saved.length-1;i>=0;i--) {
+          const id=ids[i], descriptor=saved[i];
+          if (descriptor) Object.defineProperty(globalThis,id,descriptor); else delete globalThis[id];
+        }
       }
     }
-    event(event,phase) { this.withFields(()=>{
-      for (const script of this.table.scripts) if (script.text!=='' && script.attributes.Hold!=='T' && script.event.split(/[,;]/).map(value=>value.trim()).includes(event) && (!phase || script.phase===phase))
-        this.evaluate(script.text);
+    #event(event,phase) { this.#withFields(()=>{
+      const prefix='{"id":'+this.#id+',"event":'+__evaluatorQuote(event)+',"phase":'+__evaluatorQuote(phase)+',"index":';
+      for(let i=0;;i++) {
+        const program=__evaluatorParse(__evaluatorCompile(prefix+i+'}'));
+        if(program===null) break;
+        this.#run(program.text,program.names);
+      }
     }); }
-    references(event) {
-      for (const ref of this.table.references) for (const field of ref.fieldDefinitions) this.cells[ref.alias+'_'+field.id].value=null;
-      this.event(event,'BR()');
-      for (let index=0;index<this.table.references.length;index++) {
-        const ref=this.table.references[index];
-        const keys=ref.fields.map(source=>{
-          const qualified=source.includes('.')?source:this.table.id+'.'+source;
-          const field=Object.values(this.cells).find(field=>field.alias+'.'+field.definition.id===qualified);
-          if (!field) throw new Error('参照キーがありません: '+source); return field;
-        });
-        // Native isKeyNullable and isKeyNull are independent composite predicates.
-        if (event!=='AR' && keys.some(field=>field.definition.nullable) && keys.some(field=>field.isNull())) continue;
-        this.event(event,'BR('+ref.alias+')');
-        // AR always queries (native :475–493); writes skip only the nullable/null
-        // predicate above (:521–523). Numeric zero is an isNull sentinel, but is
-        // still a valid SQL key for a nonnullable reference. BR(alias) may also
-        // fill a key: build the lookup from its post-event values.
-        const row=this.request('reference',{index,values:this.values(true)});
-        if (row) for (const field of ref.fieldDefinitions) if (!field.virtual) this.cells[ref.alias+'_'+field.id].load(row[field.id]);
-        if (!row && event!=='AR' && ref.attributes.Optional!=='T') for (const field of keys) field.setError('参照先の'+ref.targetName+'が見つかりません。');
-        if (row || event!=='AR') this.event(event,'AR('+ref.alias+')');
+    #phase(selected) { if(selected!==null) this.#event(selected.event,selected.phase); }
+    #runReferences(token) {
+      for(let i=0;i<this.#references.length;i++) {
+        const ref=this.#references[i];
+        for(let j=0;j<ref.fieldDefinitions.length;j++) this.#runtimeCells[ref.alias+'_'+ref.fieldDefinitions[j].id].value=null;
       }
-      this.event(event,'AR()');
+      this.#phase(this.#request('referencePhase',['start',token]));
+      for(let index=0;index<this.#references.length;index++) {
+        const ref=this.#references[index];
+        const before=this.#request('referencePhase',['before',token,index,token===null ? null : this.#values(true,true)]);
+        if(before===null) continue;
+        this.#phase(before);
+        // BR(alias) can fill a missing key. Submit the post-event values for
+        // the lookup; the host returns the actual AR phase and required error.
+        const {row,after,missing}=this.#request('referencePhase',['lookup',token,index,this.#values(true)]);
+        if(row) for(let i=0;i<ref.fieldDefinitions.length;i++) {
+          const field=ref.fieldDefinitions[i];
+          if(!field.virtual) this.#runtimeCells[ref.alias+'_'+field.id].load(row[field.id]);
+        }
+        if(missing) for(let i=0;i<missing.fields.length;i++) this.#runtimeCells[missing.fields[i]].setError(missing.message);
+        this.#phase(after);
+      }
+      this.#phase(this.#request('referencePhase',['end',token]));
     }
-    select() {
-      for (const field of Object.values(this.cells)) field.value=null;
-      this.event('BR','');
-      const count=this.request('select',{keys:this.keys,order:this.order}); this.selected=true; return count;
+    #select(phase) {
+      const fields=Object.values(this.#runtimeCells);
+      for(let i=0;i<fields.length;i++) fields[i].value=null;
+      this.#phase(phase);
+      const count=this.#request('select',[{keys:this.keys,order:this.order}]); this.selected=true; return count;
     }
+    select() { return this.#select(this.#request('readPhase',['select'])); }
     next() {
-      if (!this.selected) this.select();
-      const row=this.request('next'); if (!row) return false;
-      for (const field of this.table.fields) if (!field.virtual) this.cells[this.table.id+'_'+field.id].load(row[field.id]);
-      this.references('AR');
-      for (const field of this.table.fields) this.cells[this.table.id+'_'+field.id].oldValue=this.cells[this.table.id+'_'+field.id].value;
+      const phase=this.#request('readPhase',['next']);
+      if(phase!==null) this.#select(phase);
+      const row=this.#request('next'); if (!row) return false;
+      for(let i=0;i<this.#fields.length;i++) {
+        const field=this.#fields[i];
+        if(!field.virtual) this.#runtimeCells[this.#tableId+'_'+field.id].load(row[field.id]);
+      }
+      this.#runReferences(null);
+      for(let i=0;i<this.#fields.length;i++) {
+        const cell=this.#runtimeCells[this.#tableId+'_'+this.#fields[i].id]; cell.oldValue=cell.value;
+      }
       return true;
     }
-    write(kind,checkOnly) {
-      const event={insert:'C',update:'U',delete:'D'}[kind];
-      const token=this.request('begin',!!checkOnly,kind);
+    #write(kind,checkOnly) {
+      const token=this.#request('beginWrite',[!!checkOnly,kind]);
       try {
-        for (const field of Object.values(this.cells)) field.clearErrorState();
-        this.references('B'+event);
-        if (kind==='update') for (const field of this.table.fields) {
-          const cell=this.cells[this.table.id+'_'+field.id];
-          if (!cell.isVirtualField()) cell.checkError();
+        const fields=Object.values(this.#runtimeCells);
+        for(let i=0;i<fields.length;i++) fields[i].clearErrorState();
+        this.#runReferences(token);
+        if (kind==='update') for(let i=0;i<this.#fields.length;i++) {
+          const cell=this.#runtimeCells[this.#tableId+'_'+this.#fields[i].id];
+          if (!this.#fields[i].virtual) __evaluatorCheck(cell);
         }
-        if (Object.values(this.cells).some(field=>field.isError())) { this.request('abort',token); return 0; }
-        const result=this.request('persist',{kind,values:this.values()});
+        const invalid=__arraySome(fields,field=>!!__ownCellData(field,'invalid'));
+        const result=this.#request('persistWrite',[token,invalid ? null : this.#values(),invalid]);
+        if (result.abort===true) { this.#request('abort',[token]); return result.count; }
         if (result.error) {
           this.getFieldOf(this.table.id+'_'+result.field).setError(result.error);
-          this.request('abort',token); return 0;
+          this.#request('abort',[token]); return 0;
         }
-        for (const [id,value] of Object.entries(result.generated ?? {})) this.getFieldOf(this.table.id+'_'+id).value=value;
-        if (result.count===1) {
-          try { this.event('A'+event,''); }
-          catch (error) {
-            if (kind==='insert' && __nativeEvaluatorInsertAC()) {
-              // Test the engine brand before touching the object: never coerce
-              // a thrown value or run arbitrary diagnostic getters/proxy traps.
-              const isError=__isEvaluatorError(error);
-              if (isError && __evaluatorPrototype(error)===__evaluatorInternalErrorPrototype) throw error;
-              const message=isError ? __evaluatorOwnDescriptor(error,'message')?.value : undefined;
-              // Count recovery is independent of the optional diagnostic.
-              if (this.request('abort',token,true,typeof message==='string' ? message : null)===true) return result.count;
-            }
-            throw error;
+        const generated=Object.entries(result.generated ?? {});
+        for(let i=0;i<generated.length;i++) this.getFieldOf(this.table.id+'_'+generated[i][0]).value=generated[i][1];
+        try { this.#phase(result.after); }
+        catch (error) {
+          if (kind==='insert' && result.after && __nativeEvaluatorInsertAC()) {
+            // Inspect only engine-branded errors, never guest diagnostic getters.
+            const isError=__isEvaluatorError(error);
+            if (isError && __evaluatorPrototype(error)===__evaluatorInternalErrorPrototype) throw error;
+            const message=isError ? __evaluatorOwnDescriptor(error,'message')?.value : undefined;
+            if (this.#request('abort',[token,true,typeof message==='string' ? message : null])===true) return result.count;
           }
+          throw error;
         }
-        this.request('finish',token); return result.count;
-      } catch (error) { this.request('abort',token); throw error; }
+        this.#request('finish',[token]); return result.count;
+      } catch (error) { this.#request('abort',[token]); throw error; }
     }
-    insert(checkOnly=false) { return this.write('insert',checkOnly); }
-    update(checkOnly=false) { return this.write('update',checkOnly); }
-    delete(checkOnly=false) { return this.write('delete',checkOnly); }
+    insert(checkOnly=false) { return this.#write('insert',checkOnly); }
+    update(checkOnly=false) { return this.#write('update',checkOnly); }
+    delete(checkOnly=false) { return this.#write('delete',checkOnly); }
   }
 `;

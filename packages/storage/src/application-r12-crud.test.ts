@@ -381,7 +381,10 @@ test('R12 function KeyFields selects uniquely, protects lookup keys and preserve
   expect(record(state).controls[f.source + 'LABEL']!.editable).toBe(false);
   expect(() => f.reply(state, 'save', { [f.source + 'LABEL']: 'forged' })).toThrow('変更できない');
   state = await f.reply(state, 'save', { [f.source + 'EXACT']: '1.50' });
-  expect(state.result).toMatchObject({ ID: 'A', LABEL: 'initial', RETURN_CODE: '20' });
+  expect(state.result).toMatchObject({ LABEL: 'initial', RETURN_CODE: '20' });
+  // UPDATE preserves the input Map; it does not add a physical key the caller
+  // never supplied (XF200:264–265,1695; INSERT alone exports widget keys).
+  expect(state.result).not.toHaveProperty('ID');
   expect(f.inspect().rows[0]!.EXACT).toBe('1.50');
   expect(f.inspect().history).toHaveLength(before.history.length + 2);
 });
@@ -507,8 +510,11 @@ for (const operation of ['create', 'update', 'delete'] as const) {
           [f.source + 'LABEL']: behavior,
           ...(operation === 'create' ? { [f.source + 'ID']: 'C' } : {}),
         });
-      if (behavior === 'afterThrow') expect(state.status).toBe('failed');
-      else if (behavior === 'afterClose') {
+      if (behavior === 'afterThrow') {
+        expect(state.status).toBe('completed');
+        expect(state.result?.RETURN_CODE).toBe('99');
+        expect(state.logs.length).toBeGreaterThan(0);
+      } else if (behavior === 'afterClose') {
         expect(state.status, state.error).toBe('completed');
         expect(state.result?.RETURN_CODE).toBe(
           operation === 'create' ? '11' : operation === 'update' ? '21' : '01',
@@ -617,8 +623,9 @@ for (const operation of ['update', 'delete'] as const) {
       operation === 'update' ? { [f.source + 'LABEL']: 'parent saved' } : {},
     );
     if (operation === 'delete') state = await f.choice(state, true);
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('子の処理でレコード');
+    expect(state.status).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).toContain('子の処理でレコード');
     expect(state.commits).toBe(1);
     const after = f.inspect();
     expect(after.rows[0]!.LABEL).toBe('child saved');

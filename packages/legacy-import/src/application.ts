@@ -222,7 +222,7 @@ export function applicationFromLegacy(
           : {}),
         attributes: tree?.attributes ?? {},
         scripts: ['LoginScript', 'ScriptFunctions'].flatMap((key) =>
-          tree?.attributes[key]?.trim()
+          tree?.attributes[key]
             ? [
                 {
                   id: key,
@@ -482,7 +482,7 @@ export function applicationFromLegacy(
             buttons: buttons(node),
             scripts: [
               ...scripts(node),
-              ...(node?.attributes.Script?.trim()
+              ...(node?.attributes.Script
                 ? [
                     {
                       id: node.id + '-script',

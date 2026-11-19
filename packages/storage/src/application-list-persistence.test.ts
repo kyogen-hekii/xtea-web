@@ -340,7 +340,8 @@ for (const path of ['root', 'borrowed'] as const)
                   one,
                 )
               ).child!;
-        expect(state.status, state.error).toBe(outcome === 'normal' ? 'completed' : 'failed');
+        expect(state.status, state.error).toBe('completed');
+        if (outcome !== 'normal') expect(state.result?.RETURN_CODE).toBe('99');
         expect(state.commits).toBe(0); // There was no ordinary commit notification.
         await f.store.revokeAuthenticatedSession(key);
         if (outcome === 'pure') {

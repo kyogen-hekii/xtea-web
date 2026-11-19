@@ -68,11 +68,24 @@ test('Session memory survives successful close and failure independently of the 
   expect(
     sessionOnly.store.activeApplication(sessionOnly.id, 'alice').session.attributes.marker,
   ).toBe('published');
+  const unresolved = setup(
+    'SessionUnresolved',
+    `${insert(1)} session.setAttribute('marker','pending');`,
+  );
+  const unresolvedResult = await unresolved.start('alice');
+  expect(unresolvedResult.status).toBe('completed');
+  expect(unresolvedResult.result?.RETURN_CODE).toBe('00');
+  expect(unresolved.observe()).toEqual([]);
+  expect(unresolved.store.activeApplication(unresolved.id, 'alice').session.attributes.marker).toBe(
+    'pending',
+  );
   const unfinished = setup(
     'SessionFailure',
     `session.setAttribute('marker','pending');throw Error('later');`,
   );
-  expect((await unfinished.start('alice')).status).toBe('failed');
+  const unfinishedResult = await unfinished.start('alice');
+  expect(unfinishedResult.status).toBe('completed');
+  expect(unfinishedResult.result?.RETURN_CODE).toBe('99');
   expect(unfinished.store.activeApplication(unfinished.id, 'alice').session.attributes.marker).toBe(
     'pending',
   );
@@ -81,7 +94,8 @@ test('Session memory survives successful close and failure independently of the 
     `${insert(1)} session.setAttribute('marker','kept');instance.commit(); ${insert(2)} session.setAttribute('marker','discarded'); throw Error('later');`,
   );
   const failed = await checkpoint.start('alice');
-  expect(failed.status).toBe('failed');
+  expect(failed.status).toBe('completed');
+  expect(failed.result?.RETURN_CODE).toBe('99');
   expect(failed.commits).toBe(1);
   expect(checkpoint.observe()).toEqual([{ ID: 1, COUNT: 1, NOTE: null }]);
   expect(checkpoint.store.activeApplication(checkpoint.id, 'alice').session.attributes.marker).toBe(

@@ -179,8 +179,9 @@ test('unbound or incomplete identities never become fabricated attributes; inval
       { requestId: randomUUID(), definitionRevision: 1, parameters: { userID: 'forged' } },
       'xtea-tab:00000000-0000-0000-0000-000000000000:alice',
     );
-    expect(unbound.status).toBe('failed');
-    expect(unbound.error).toContain('選択・認証');
+    expect(unbound.status).toBe('completed');
+    expect(unbound.result?.RETURN_CODE).toBe('99');
+    expect(unbound.logs.join('\n')).toContain('選択・認証');
     principal = { ID: 'alice' };
     f.document.scripts = [script("session.setAttribute('Email', session.userEmailAddress);")];
     store.saveApplication(id, 1, f.definition);

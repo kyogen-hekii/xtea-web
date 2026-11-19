@@ -84,7 +84,7 @@ for (const type of ['XF000', 'XF200'] as const)
                 ? "session.executeProgram('adapter')"
                 : refusal === 'childSuccess' || refusal === 'childFailure'
                   ? "instance.callFunction('ControlBudget_Child')"
-                  : "__control(JSON.stringify({action:'dialog',args:[{kind:'invalid'}]}))";
+                  : "session.getOptionDialog().request('x'.repeat(1001))";
       const expected =
         refusal === 'quota'
           ? 'API呼出回数'

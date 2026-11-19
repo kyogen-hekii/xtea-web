@@ -494,8 +494,9 @@ test('RV-05: initial script exceptions remain fatal, not editable field diagnost
   f.apply();
   const before = f.raw();
   const state = await f.start();
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('fatal initial script');
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('fatal initial script');
   expect(f.raw()).toEqual(before);
 });
 

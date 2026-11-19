@@ -57,13 +57,13 @@ function fixture(parentType: 'XF000' | 'XF200', size: number) {
 function inspect(rules: RuleExecution) {
   rules.run([], 'trusted test inspection');
   const vm = Reflect.get(rules, 'vm') as QuickJSContext;
-  const result = vm.evalCode(
+  // Inspect the existing owner bindings through its host-held command, not
+  // through guest globals (which no longer contain the internal cell registry).
+  using result = Reflect.get(rules, 'serialize').call(
+    rules,
     `JSON.stringify(Object.values(__cells).filter(cell=>cell.definition.id==='DATA').map(cell=>({pending:!!cell.binaryPending,wire:cell.raw?.length??0,materialized:cell.binaryValue instanceof NativeByteArray})))`,
   );
-  if (result.error) throw Error(String(vm.dump(result.error)));
-  const value = JSON.parse(vm.getString(result.value));
-  result.value.dispose();
-  return value;
+  return JSON.parse(vm.getString(result));
 }
 for (const parentType of ['XF000', 'XF200'] as const)
   for (const size of [0, 562_500])

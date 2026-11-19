@@ -144,8 +144,9 @@ for (const item of reference.binary.systemVariantBoundaries.filter(
     async (imported) => {
       const observed = await boundary(imported, item);
       if (['malformed-integer', 'malformed-float', 'wrong-type'].includes(item.case)) {
-        expect(observed.state.status).toBe('failed');
-        expect(observed.state.error).toBeTruthy();
+        expect(observed.state.status).toBe('completed');
+        expect(observed.state.result?.RETURN_CODE).toBe('99');
+        expect(observed.state.logs.length).toBeGreaterThan(0);
       }
       if (item.case === 'typed' || item.case === 'missing-id') {
         expect(observed.state.status, observed.state.error).toBe('completed');
@@ -164,8 +165,9 @@ test.each([false, true])(
   'O09-1113A-09 short variant insertion has native no-insert data effect imported=%s',
   async (imported) => {
     const observed = await boundary(imported, short);
-    expect(observed.state.status).toBe('failed');
-    expect(observed.state.error).toContain('10文字');
+    expect(observed.state.status).toBe('completed');
+    expect(observed.state.result?.RETURN_CODE).toBe('99');
+    expect(observed.state.logs.join('\n')).toContain('10文字');
     expect(variantRows(observed.after)).toEqual(variantRows(short.after));
   },
 );

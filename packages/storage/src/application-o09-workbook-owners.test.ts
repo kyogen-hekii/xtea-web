@@ -267,21 +267,17 @@ test.each([false, true])(
     });
   },
 );
-test.fails.each([false, true])(
-  'O09-1113A-07 XF200 NULL DATE has the native export-clock day imported=%s',
+test.each([false, true])(
+  'O09-1113A-07 XF200 NULL DATE stays empty under ADR 0009 imported=%s',
   async (imported) => {
     const item = reference.binary.excelOutputs.find((p) => p.case === 'XF200-two')!,
       r = await observe(imported, item),
       native = r.native.records[0]!.find((c) => c.field === 'DAY')!,
       web = r.web.records[0]!.find((c) => c.field === 'DAY')!;
-    expect({
-      type: web.type,
-      format: web.format,
-      isExportClockDay: en01Day(web.value, r.webClockDay) === r.webClockDay,
-    }).toEqual({
-      type: native.type,
-      format: native.format,
-      isExportClockDay: en01Day(native.value, r.nativeClockDay) === r.nativeClockDay,
-    });
+    // The actual captured cell independently demonstrates the native invented date.
+    expect(native.type).toBe('string');
+    expect(native.format).toBe('@');
+    expect(en01Day(native.value, r.nativeClockDay)).toBe(r.nativeClockDay);
+    expect(web).toMatchObject({ type: 'blank', value: '', format: '@' });
   },
 );

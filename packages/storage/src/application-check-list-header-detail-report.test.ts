@@ -219,8 +219,17 @@ for (const alternate of [false, true])
               );
               if (outcome === 'decline') {
                 // The native report99 reaches this fixture's own empty-selection guard.
-                expect(s.status).toBe('failed');
-                expect(s.error).toContain('caller session result');
+                expect(s.status, s.error).toBe('completed');
+                expect(s.logs.join('\n')).toContain('caller session result');
+                expect(s.result).toEqual({
+                  ...f.key,
+                  OUTCOME: 'decline',
+                  STOP: stop,
+                  RETURN_CODE: '99',
+                  ...(stop.startsWith('H:')
+                    ? {}
+                    : { FILE_NAME: expect.stringMatching(/^report-.+\.pdf$/) }),
+                });
               } else {
                 checklist(s, 'caller');
                 expect(f.raw()).toEqual(baseline);
@@ -313,7 +322,19 @@ for (const outcome of ['cancel', 'failure'] as const)
     expect(s.commits).toBe(1);
     s =
       outcome === 'cancel' ? await f.store.cancelExecution(f.id, s.id, 'owner') : await f.reply(s);
-    expect(s.status).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+    expect(s.status, s.error).toBe(outcome === 'cancel' ? 'cancelled' : 'completed');
+    if (outcome === 'failure') {
+      expect(s.logs.join('\n')).toContain('checklist failure: caller');
+      expect(s.result).toEqual({
+        ...f.key,
+        OUTCOME: 'failure',
+        STOP: 'caller',
+        RETURN_CODE: '99',
+        OUTPUT_ID: expect.stringMatching(/^[\da-f-]{36}$/),
+        FILE_NAME: `report-${s.result?.OUTPUT_ID}.pdf`,
+        TRACE: stages.join('|'),
+      });
+    }
     expect(s.outputs ?? []).toEqual([]);
     expect(f.raw()).toEqual(checkpoint);
     expect(f.attributes().checkcaller).toBe('pending');

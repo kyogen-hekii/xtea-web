@@ -144,8 +144,9 @@ for (const owner of ['atomic', 'preview'] as const)
           expect(after.session.CancelledPromptEffect).toBe('discard');
         }
       } else if (owner === 'atomic') {
-        expect(s.status, s.error).toBe('failed');
-        expect(s.error).toContain('Input declined');
+        expect(s.status, s.error).toBe('completed');
+        expect(s.result?.RETURN_CODE).toBe('99');
+        expect(s.logs.join('\n')).toContain('Input declined');
       }
       if (owner === 'preview') {
         expect(s.pending?.dialog.kind, s.error).toBe('batch');

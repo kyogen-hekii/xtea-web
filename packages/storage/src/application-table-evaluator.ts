@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import {
+  assembleScript,
+  retainedOwnerProgram,
+  scriptFunctionsText,
+} from './application-script-source';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   autoNumberId,
   unpadChar,
   primaryKey,
   referenceDependencyFields,
-  retainedScriptBindings,
   type ModelDocument,
   type ModelTable,
   type ModelField,
@@ -18,6 +22,7 @@ import {
   runtimeTableFields,
   runtimeDeniedFieldBindings,
   assertRuntimeReadFields,
+  ProtectedFieldReadError,
 } from './application-reference-table';
 import { comparableSqlValue, nativeFieldWriteValue } from './application-physical-values';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
@@ -67,11 +72,14 @@ type Entry = {
   current: RecordValues | null;
   versions: string[];
   currentVersion: string;
+  deniedFields: Record<string, string>;
+  referenceDraft: RecordValues | null;
 };
 type Operation = {
   id: number;
   savepoint: string;
   checkOnly: boolean;
+  kind?: WriteKind;
   session: RuntimeSession;
   changed: boolean;
   inserted: boolean;
@@ -84,11 +92,69 @@ type Operation = {
 // The atomic owner is connection-scoped, not the guest registry or frame stack.
 const atomicOperations = new WeakMap<DatabaseSync, Operation[]>();
 export type EvaluatorRequest = { id?: number; action: string; args: unknown[] };
+type WriteKind = 'insert' | 'update' | 'delete';
+const writeEvents = { insert: 'C', update: 'U', delete: 'D' } as const;
+
+/** XFUtility.isNullValue compares basic-type component sentinels, not SQL NULL
+ * alone. This predicate uses Node's saved metadata and the latest draft data. */
+function referenceKeyNull(field: ModelField, value: string | null) {
+  const type = field.type;
+  // The component reports its carrier kind, independently from stored Base64.
+  if (type === 'BYTEA') return value !== 'bytes';
+  if (['CLOB', 'BINARY', 'VARBINARY', 'BLOB'].includes(type)) return false;
+  if (
+    [
+      'INTEGER',
+      'SMALLINT',
+      'BIGINT',
+      'DECIMAL',
+      'NUMERIC',
+      'REAL',
+      'FLOAT',
+      'DOUBLE',
+      'DOUBLE PRECISION',
+    ].includes(type)
+  )
+    return value === null || value === '' || value === '0' || value === '0.0';
+  return value === null || value === '';
+}
+
+export type EvaluatorProgramRequest =
+  | { id: number; text: string }
+  | { id: number; event: string; phase: string; index: number };
 
 /** One registry per guest VM. Row snapshots and transactions stay on the host. */
 export class TableEvaluators {
   private entries: Entry[] = [];
   private operations: Operation[] = [];
+  private programs = new Map<string, ReturnType<typeof retainedOwnerProgram>>();
+  private shared: string;
+
+  /** Private adapter bridge: select from the saved definition, not a guest copy.
+   * Compile one selected rule at a time so a later refusal cannot preempt an
+   * earlier rule's in-memory effects. Unselected bodies are never compiled. */
+  program(input: EvaluatorProgramRequest) {
+    this.assertActive();
+    const entry = this.entries[input.id];
+    if (!entry) throw new Error('TableEvaluatorが見つかりません。');
+    const body =
+      'text' in input
+        ? input.text
+        : entry.table.scripts.filter(
+            (script) =>
+              script.text !== '' &&
+              script.attributes.Hold !== 'T' &&
+              (!input.phase || script.phase === input.phase) &&
+              script.event.split(/[,;]/).some((event) => event.trim() === input.event),
+          )[input.index]?.text;
+    const text = body === undefined ? undefined : assembleScript(body, this.shared);
+    if (text === undefined) return null;
+    const cached = this.programs.get(text);
+    if (cached) return cached;
+    const program = retainedOwnerProgram(text, 'TableEvaluator.evalScript', { guardTypeof: true });
+    if (this.programs.size < 128) this.programs.set(text, program);
+    return program;
+  }
   private ended = new Set<string>();
   private fatal: string | null = null;
   get failure() {
@@ -103,7 +169,9 @@ export class TableEvaluators {
     private functionId: string,
     private changed = () => {},
     private onInsertScriptError?: (message: string) => boolean,
-  ) {}
+  ) {
+    this.shared = scriptFunctionsText(document.scripts);
+  }
   static inOperation(db: DatabaseSync) {
     return !!atomicOperations.get(db)?.length;
   }
@@ -234,7 +302,21 @@ export class TableEvaluators {
     this.abortPending();
   }
 
+  private referenceValues(input: unknown): RecordValues {
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+      throw new Error('TableEvaluatorの項目値が不正です。');
+    const values: RecordValues = Object.create(null);
+    for (const [key, value] of Object.entries(input)) {
+      if (value !== null && typeof value !== 'string')
+        throw new Error('TableEvaluatorの項目値が不正です。');
+      values[key] = value;
+    }
+    return values;
+  }
+
   request(input: EvaluatorRequest): unknown {
+    if (input.action === 'transportRefusal')
+      throw terminalHostError(new StorageError(String(input.args[0]), 422));
     if (input.action === 'close') {
       this.fatal = 'TableEvaluatorを中止しました: ' + String(input.args[0] ?? '');
       return null;
@@ -275,6 +357,7 @@ export class TableEvaluators {
           }),
         };
       });
+      const deniedFields = runtimeDeniedFieldBindings(this.db, this.document, table);
       const id =
         this.entries.push({
           table,
@@ -283,15 +366,13 @@ export class TableEvaluators {
           current: null,
           versions: [],
           currentVersion: '',
+          deniedFields,
+          referenceDraft: null,
         }) - 1;
       return {
         id,
         detailRowNoID: evaluatorDetailRowNoID(table) ?? '',
-        deniedFields: runtimeDeniedFieldBindings(this.db, this.document, table),
-        scriptFunctions: this.document.scripts
-          .filter((script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T')
-          .map((script) => script.text)
-          .join('\n'),
+        deniedFields,
         table: {
           ...table,
           fields: runtimeTableFields(this.db, this.document, table),
@@ -303,8 +384,13 @@ export class TableEvaluators {
     if (!entry) throw new Error('TableEvaluatorが見つかりません。');
     const { table } = entry;
     const [arg] = input.args;
-    if (input.action === 'compile')
-      return retainedScriptBindings(String(arg), { guardTypeof: true });
+    if (
+      input.action === 'deniedField' &&
+      typeof arg === 'string' &&
+      Object.hasOwn(entry.deniedFields, arg)
+    )
+      throw new ProtectedFieldReadError(entry.deniedFields[arg]!);
+    if (input.action === 'compile') throw new Error('未対応のTableEvaluator操作です: compile');
     if (input.action === 'diagnostic')
       return evaluatorDiagnostic(
         this.db,
@@ -416,6 +502,78 @@ export class TableEvaluators {
       entry.currentVersion = entry.versions[entry.index]!;
       return row;
     }
+    if (input.action === 'readPhase') {
+      if (arg === 'select' || (arg === 'next' && entry.rows === null))
+        return { event: 'BR', phase: '' };
+      return null;
+    }
+    if (input.action === 'referencePhase') {
+      const [stage, token, index, draft] = input.args;
+      const op = this.operations.at(-1);
+      const event =
+        token === null
+          ? entry.current === null
+            ? null
+            : 'AR'
+          : op && op.id === input.id && op.savepoint === token && op.kind
+            ? 'B' + writeEvents[op.kind]
+            : null;
+      if (!event) throw new Error('TableEvaluatorの参照処理順序が不正です。');
+      if (stage === 'start' || stage === 'end')
+        return { event, phase: stage === 'start' ? 'BR()' : 'AR()' };
+      if (typeof index !== 'number' || !Number.isSafeInteger(index))
+        throw new Error('参照定義がありません。');
+      const ref = table.references[index];
+      if (!ref) throw new Error('参照定義がありません。');
+      const alias = ref.alias || ref.target;
+      if (stage === 'before') {
+        if (event !== 'AR') {
+          entry.referenceDraft = this.referenceValues(draft);
+          const keys = ref.fields.map((id) => {
+            const [owner, fieldId] = id.includes('.') ? id.split('.', 2) : [table.id, id];
+            const source =
+              owner === table.id
+                ? table
+                : this.document.tables.find(
+                    (candidate) =>
+                      candidate.id ===
+                      table.references.find((item) => (item.alias || item.target) === owner)
+                        ?.target,
+                  );
+            const field = source?.fields.find((item) => item.id === fieldId);
+            if (!field) throw new Error('参照キーがありません: ' + id);
+            return { field, value: entry.referenceDraft![owner + '.' + fieldId] ?? null };
+          });
+          if (
+            keys.some(({ field }) => field.nullable) &&
+            keys.some(({ field, value }) => referenceKeyNull(field, value))
+          )
+            return null;
+        }
+        return { event, phase: 'BR(' + alias + ')' };
+      }
+      if (stage !== 'lookup') throw new Error('TableEvaluatorの参照処理順序が不正です。');
+      entry.referenceDraft = this.referenceValues(draft);
+      const row = this.request({
+        id: input.id,
+        action: 'reference',
+        args: [{ index, values: entry.referenceDraft }],
+      });
+      const after = row || event !== 'AR' ? { event, phase: 'AR(' + alias + ')' } : null;
+      const missing =
+        !row && event !== 'AR' && ref.attributes.Optional !== 'T'
+          ? {
+              fields: ref.fields.map((id) =>
+                id.includes('.') ? id.replace('.', '_') : table.id + '_' + id,
+              ),
+              message:
+                '参照先の' +
+                this.document.tables.find((item) => item.id === ref.target)!.name +
+                'が見つかりません。',
+            }
+          : null;
+      return { row, after, missing };
+    }
     if (input.action === 'reference') {
       const { index, values } = arg as { index: number; values: RecordValues };
       const ref = table.references[index];
@@ -467,7 +625,16 @@ export class TableEvaluators {
           )
         : null;
     }
-    if (input.action === 'begin') {
+    if (input.action === 'begin' || input.action === 'beginWrite') {
+      if (typeof arg !== 'boolean') throw new Error('TableEvaluatorの確認モードが不正です。');
+      const kind = input.args[1];
+      if (
+        (input.action === 'beginWrite' || kind !== undefined) &&
+        kind !== 'insert' &&
+        kind !== 'update' &&
+        kind !== 'delete'
+      )
+        throw new Error('更新操作を確認してください。');
       assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
       if (input.args[1] === 'delete') preflightDeleteGraph(this.db, this.document, table);
       if (!this.db.isTransaction)
@@ -481,7 +648,8 @@ export class TableEvaluators {
       const operation: Operation = {
         id: input.id!,
         savepoint,
-        checkOnly: arg === true,
+        checkOnly: arg,
+        kind: kind as WriteKind | undefined,
         session: structuredClone(runtimeSession(this.db)),
         changed: false,
         inserted: false,
@@ -494,6 +662,26 @@ export class TableEvaluators {
       shared.push(operation);
       atomicOperations.set(this.db, shared);
       return savepoint;
+    }
+    if (input.action === 'persistWrite') {
+      const op = this.operations.at(-1);
+      if (!op || op.id !== input.id || op.savepoint !== arg || !op.kind)
+        throw new Error('TableEvaluatorの処理順序が不正です。');
+      const invalid = input.args[2];
+      if (typeof invalid !== 'boolean') throw new Error('TableEvaluatorの検証結果が不正です。');
+      if (invalid) return { count: 0, abort: true, after: null };
+      const result = this.request({
+        id: input.id,
+        action: 'persist',
+        args: [{ kind: op.kind, values: this.referenceValues(input.args[1]) }],
+      }) as { count: number };
+      return {
+        ...result,
+        after:
+          !op.checkOnly && result.count === 1
+            ? { event: 'A' + writeEvents[op.kind], phase: '' }
+            : null,
+      };
     }
     const operation = this.operations.at(-1);
     if (input.action === 'abort' && this.ended.has(String(arg))) return null;
@@ -704,7 +892,7 @@ export class TableEvaluators {
         distinct: false,
       },
       this.functionId,
-      { literalValues: true },
+      { literalValues: true, throwWriteFailure: true },
     );
     operation.changed = true;
     operation.inserted = kind === 'insert' && count === 1;

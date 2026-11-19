@@ -179,8 +179,9 @@ for (const operation of ['commit', 'rollback'] as const)
           },
           'owner',
         );
-        expect(failed.status).toBe('failed');
-        expect.soft(failed.error).toContain('取引');
+        expect(failed.status).toBe('completed');
+        expect(failed.result?.RETURN_CODE).toBe('99');
+        expect.soft(failed.logs.join('\n')).toContain('取引');
         expect.soft(failed.commits).toBe(1);
         expect.soft(raw()).toEqual(checkpoint);
         expect.soft(session()).toEqual({ ...published, pending: 'discard' });

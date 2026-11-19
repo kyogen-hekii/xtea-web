@@ -5,9 +5,17 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier } from './application-store';
 import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail-report';
 import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
+import {
+  poisonGuestIntrinsics,
+  poisonGuestProtocols,
+  retainedScriptBoundaries,
+  retainedScriptBoundaryResult,
+} from '../../../tests/fixtures/retained-script-boundaries';
 
 function setup(change: (f: ReturnType<typeof headerDetailReportFixture>) => void) {
   const f = headerDetailReportFixture('BindingReview', false, 2);
@@ -25,6 +33,179 @@ function setup(change: (f: ReturnType<typeof headerDetailReportFixture>) => void
     );
   return { ...f, store, id, start };
 }
+
+test.each([false, true])(
+  'RV10 XF390 saved and dynamic rules survive protocol replacement=%s',
+  async (poison) => {
+    const f = setup((f) => {
+      f.lines.scripts.unshift(
+        reportRule(
+          'protocol-control',
+          'AR',
+          'AR()',
+          `
+      ${poison ? poisonGuestProtocols : ''}
+      instance.returnMap.put('SAVED',true);
+      instance.executeScript("instance.returnMap.put('DYNAMIC',true);");
+    `,
+        ),
+      );
+      f.lines.scripts.push(
+        reportRule('after-control', 'AR', 'AR()', "instance.returnMap.put('NEXT',true);"),
+      );
+    });
+    try {
+      const state = await f.start();
+      expect(state.status, state.error).toBe('completed');
+      expect(state.outputs, state.logs.join('\n')).toHaveLength(1);
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '00',
+        SAVED: true,
+        DYNAMIC: true,
+        NEXT: true,
+      });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each(['saved rule', 'dynamic executeScript'])(
+  'RV08 XF390 %s preserves statement boundaries and the ordinary guest scope',
+  async (entry) => {
+    const f = setup((f) => {
+      const body =
+        retainedScriptBoundaries +
+        `
+        instance.returnMap.put('REPORT_RECEIVER',Object.getOwnPropertyNames(this).sort());
+        instance.returnMap.put('REPORT_PRIVATE',[typeof this.run,typeof this.bindings.run,typeof this.bindings.compiledScripts].join('/'));
+      `;
+      f.lines.scripts = [
+        reportRule(
+          'boundaries',
+          'AR',
+          'AR()',
+          entry === 'saved rule'
+            ? body
+            : `${poisonGuestIntrinsics}\ninstance.executeScript(${JSON.stringify(body)});`,
+        ),
+      ];
+    });
+    try {
+      const state = await f.start();
+      expect(state.status, state.error).toBe('completed');
+      expect(state.outputs, state.logs.join('\n')).toHaveLength(1);
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '00',
+        ...retainedScriptBoundaryResult,
+        REPORT_RECEIVER: ['bindings'],
+        REPORT_PRIVATE: 'undefined/undefined/undefined',
+      });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each([
+  'arguments;',
+  'eval(String(1));',
+  'eval("__reportSource");',
+  'typeof globalThis[`__reportCompile`];',
+])('RV08 XF390 saved rule %s is refused at plan, apply and start', async (text) => {
+  const f = setup(() => {});
+  try {
+    f.lines.scripts = [reportRule('invalid-scope', 'AR', 'AR()', '\n' + text)];
+    // Isolate the one saved rule for the bounded worker inspection.
+    f.root.scripts = [];
+    f.table.scripts = [];
+    f.notes.scripts = [];
+    f.store.saveApplication(f.id, 1, f.definition);
+    const plan = await f.store.inspectApplicationPlan(f.id, f.document.id);
+    const issue = plan.blockingIssues.find(({ code }) => code === 'start-script');
+    expect(issue, JSON.stringify(plan.issues)).toMatchObject({
+      message: expect.stringMatching(/invalid-scope 2:\d+: D16\(a\)/),
+    });
+    expect(() => f.store.applyApplication(f.id, 2, f.document.id)).toThrow(issue!.message);
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    try {
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(f.definition),
+      );
+    } finally {
+      db.close();
+    }
+    const state = await f.store.startExecution(
+      f.id,
+      f.report.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: { KEY: 'one' },
+      },
+      'owner',
+    );
+    expect(state).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringContaining(issue!.message),
+    });
+    expect(state.result).toBeUndefined();
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
+test.each([
+  'arguments;',
+  'eval(String(1));',
+  'eval("__reportSource");',
+  'typeof globalThis[`__reportCompile`];',
+])('RV08 XF390 dynamic %s refusal survives a guest catch and blocks commit', async (text) => {
+  const f = setup((f) => {
+    f.lines.scripts = [
+      reportRule(
+        'dynamic-scope',
+        'AR',
+        'AR()',
+        `
+      ${poisonGuestIntrinsics}
+      ${poisonGuestProtocols}
+      var pending=instance.createTableOperator('Insert',${JSON.stringify(f.notes.id)});
+      pending.addValue('PARENT','pending'); pending.addValue('N',99); pending.addValue('MEMO','rollback');
+      if(pending.execute()!==1) throw Error('expected one pending row');
+      try {instance.executeScript(${JSON.stringify('\n' + text)});} catch (error) {}
+      try {instance.commit();} catch (error) {}
+    `,
+      ),
+    ];
+  });
+  const snapshot = () => {
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    try {
+      const tables = f.document.tables.map(({ id }) => physicalTable(db, f.document.id, id));
+      return [...tables, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+        db.prepare(`SELECT * FROM ${quoteIdentifier(name)} ORDER BY rowid`).all(),
+      );
+    } finally {
+      db.close();
+    }
+  };
+  try {
+    const before = snapshot();
+    const state = await f.start();
+    expect(state).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringMatching(/XF390 executeScript 2:\d+: D16\(a\)/),
+    });
+    expect(state.result).toBeUndefined();
+    expect(state.outputs).toBeUndefined();
+    expect(snapshot()).toEqual(before);
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
 
 for (const access of ['getter', 'direct'] as const)
   test(`RV-01 ${access}: only declared local columns shadow header aliases, and reference reads cannot load into inherited header cells`, async () => {
@@ -119,12 +300,17 @@ test('RV-02: retained declaration functions resolve their mutable declaration bi
 test('RV-04: empty ScriptText skips shared execution, whitespace evaluates, and Hold skips both', async () => {
   const f = setup((f) => {
     f.report.details = [f.first];
+    // The caller also evaluates its shared suffix, but this counter measures
+    // only the report's header/detail rule evaluations.
     f.document.scripts.push(
       reportRule(
         'shared-side-effect',
         'ScriptFunctions',
         '',
-        "instance.setVariant('sharedCount',Number(instance.getVariant('sharedCount')||0)+1);instance.returnMap.put('SHARED',instance.getVariant('sharedCount'));",
+        `if(instance.getFunctionID()==='${f.report.id}') {
+          instance.setVariant('sharedCount',Number(instance.getVariant('sharedCount')||0)+1);
+          instance.returnMap.put('SHARED',instance.getVariant('sharedCount'));
+        }`,
       ),
     );
     const rules = (prefix: string) => [

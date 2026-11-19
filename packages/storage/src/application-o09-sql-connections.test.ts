@@ -182,8 +182,9 @@ for (const imported of [false, true]) {
     const f = await setup(imported, 'write'),
       state = await f.run(),
       native = nativeConnectionCase('read-only-write');
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('READ');
+    expect(state.status).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('99');
+    expect(state.logs.join('\n')).toContain('READ');
     expect(native.sourceAfter).toEqual(native.sourceBefore);
     f.preserved();
   });

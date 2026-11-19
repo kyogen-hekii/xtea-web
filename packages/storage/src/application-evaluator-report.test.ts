@@ -171,8 +171,14 @@ for (const caller of ['direct', 'common'] as const)
             ? await f.store.cancelExecution(f.id, failed.id, 'owner')
             : await f.reply(failed);
       }
-      expect(failed.status, failed.error).toBe(mode === 'cancel' ? 'cancelled' : 'failed');
-      if (mode !== 'cancel')
+      const normal99 = caller === 'common' && mode === 'uncaught';
+      expect(failed.status, failed.error).toBe(
+        mode === 'cancel' ? 'cancelled' : normal99 ? 'completed' : 'failed',
+      );
+      if (normal99) {
+        expect(failed.result?.RETURN_CODE).toBe('99');
+        expect(failed.logs.join('\n')).toContain('parent cannot see report evaluator writes');
+      } else if (mode !== 'cancel')
         expect(failed.error).toContain(
           mode === 'quota'
             ? 'API呼出回数'
@@ -186,7 +192,7 @@ for (const caller of ['direct', 'common'] as const)
         expect(failed.logs.join('\n')).toContain('report evaluator late failure');
       expect(failed.error ?? '').not.toMatch(/no such savepoint|復帰順序/);
       expect(failed.commits).toBe(0);
-      expect(failed.outputs).toBeUndefined();
+      expect(failed.outputs).toEqual(normal99 ? [] : undefined);
       expect(f.snapshot()).toEqual(before);
       for (const key of ['ReportEvaluatorChild', 'ReportEvaluatorAttempt'])
         expect(f.store.activeApplication(f.id, 'owner').session.attributes[key]).toBe(

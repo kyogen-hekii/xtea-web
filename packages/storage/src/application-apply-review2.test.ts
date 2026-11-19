@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -33,6 +34,116 @@ function fixture() {
   });
   return { root, id, store, definition, document, file, db, physical, apply };
 }
+
+test('RV10 plan fingerprint v2 distinguishes SQL types and invalidates legacy inspection tokens', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE cells(value ANY) STRICT; INSERT INTO cells VALUES(NULL)');
+    const token = () => applicationPlanToken(db, 1, 'BinaryPlan');
+    const tokens = [
+      'NULL',
+      "X''",
+      "''",
+      "X'00'",
+      "X'0000'",
+      "X'0100'",
+      "X'0001'",
+      '\'{"binary":{"bytes":0}}\'',
+      '1',
+      '1.0',
+      '9007199254740993',
+      '9007199254740994',
+    ].map((literal) => {
+      db.exec('UPDATE cells SET value=' + literal);
+      return token();
+    });
+    expect(new Set(tokens).size).toBe(tokens.length);
+    db.exec("UPDATE cells SET value=X'0001'");
+    const schema = db
+      .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
+      .all();
+    const statement = db.prepare('SELECT rowid,* FROM cells');
+    statement.setReturnArrays(true);
+    statement.setReadBigInts(true);
+    const json = (value: unknown) =>
+      JSON.stringify(value, (_key, cell: unknown) =>
+        typeof cell === 'bigint' ? { integer: String(cell) } : cell,
+      );
+    const legacy = createHash('sha256')
+      .update(
+        json({
+          revision: 1,
+          document: 'BinaryPlan',
+          schema,
+          rows: [['cells', statement.all().map(json).sort()]],
+          journal: null,
+        }),
+      )
+      .digest('hex');
+    expect(token()).not.toBe(legacy);
+    expect(token()).toBe(token());
+    expect(applicationPlanToken(db, 2, 'BinaryPlan')).not.toBe(token());
+    expect(applicationPlanToken(db, 1, 'DifferentDocument')).not.toBe(token());
+  } finally {
+    db.close();
+  }
+});
+
+test('RV10 plan fingerprint includes every BLOB byte and survives rollback and reopen', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'xtea-plan-binary-')), 'data.sqlite3');
+  const db = new DatabaseSync(file);
+  const bytes = new Uint8Array(1024 * 1024);
+  try {
+    db.exec('CREATE TABLE cells(value BLOB) STRICT');
+    db.prepare('INSERT INTO cells VALUES(?)').run(bytes);
+    const token = () => applicationPlanToken(db, 1, 'BinaryPlan');
+    const original = token();
+    db.exec('BEGIN');
+    bytes[bytes.length - 1] = 255;
+    db.prepare('UPDATE cells SET value=?').run(bytes);
+    const lastByte = token();
+    expect(lastByte).not.toBe(original);
+    bytes[0] = 255;
+    db.prepare('UPDATE cells SET value=?').run(bytes);
+    expect(token()).not.toBe(lastByte);
+    db.exec('ROLLBACK');
+    expect(token()).toBe(original);
+    const reopened = new DatabaseSync(file);
+    try {
+      expect(applicationPlanToken(reopened, 1, 'BinaryPlan')).toBe(original);
+      expect(reopened.prepare('SELECT value FROM cells').get()!.value).toEqual(
+        new Uint8Array(bytes.length),
+      );
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test('RV10 BLOB mutation atomically rejects a stale application plan without losing external values', () => {
+  const f = fixture();
+  try {
+    f.db.exec(
+      "CREATE TABLE external_binary(value BLOB); INSERT INTO external_binary VALUES(X'0001')",
+    );
+    const plan = f.store.planApplication(f.id, f.document.id);
+    f.db.exec("UPDATE external_binary SET value=X'0002'");
+    const before = f.db.prepare('SELECT * FROM external_binary').all();
+    const history = f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all();
+    expect(() =>
+      f.store.applyApplication(f.id, 1, f.document.id, { planToken: plan.planToken }),
+    ).toThrow(/差分確認後/);
+    expect(f.db.prepare('SELECT * FROM external_binary').all()).toEqual(before);
+    expect(f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all()).toEqual(history);
+    expect(f.store.application(f.id).activeRevision).toBe(1);
+    f.apply();
+    expect(f.db.prepare('SELECT * FROM external_binary').all()).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+});
 
 test('RV03: imported text/binary/decimal precision widening publishes metadata without replacing physical SQL or values', () => {
   const f = fixture();

@@ -8,7 +8,7 @@ import {
 /** Guest objects keep raw NULL/exact decimals separate from the script-facing value. */
 export const fieldEnvironment = `
   const __unpadChar=(${unpadChar.toString()});
-  const __javaNumeric=(${createJavaNumericInput.toString()})(${javaDoubleString.toString()});
+  const __javaNumeric=(${createJavaNumericInput.toString()})((value)=>(${javaDoubleString.toString()})(value,__stringIncludes),__stringIncludes);
   const __reportNumericText=(${createInputNumericText.toString()})(__javaNumeric);
   const __base64Alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let __byteIdentity=0;
@@ -258,8 +258,8 @@ export const fieldEnvironment = `
     isBytea() { return this.definition.type==='BYTEA' && !this.report; }
     byteaTextComponent() { return this.isBytea() && this.kind==='screen' && this.implicitTextComponent; }
     byteaTextWritePending() { return this.byteaTextComponent() && this.ruleAssigned && !__isNativeByteArray(this.binaryValue) && this.value!==''; }
-    isBlobType() { return ['BINARY','VARBINARY','BLOB'].includes(this.definition.type) && !this.report; }
-    binaryTextComponent() { return ['BINARY','VARBINARY','BLOB'].includes(this.definition.type) && (this.report || ['screen','batch','static-header'].includes(this.kind) && !this.blobComponent); }
+    isBlobType() { return __arrayIncludes(['BINARY','VARBINARY','BLOB'],this.definition.type) && !this.report; }
+    binaryTextComponent() { return __arrayIncludes(['BINARY','VARBINARY','BLOB'],this.definition.type) && (this.report || __arrayIncludes(['screen','batch','static-header'],this.kind) && !this.blobComponent); }
     evaluatorTransfer() {
       if(this.isClob()) return __isNativeClob(this.clobCurrent) || this.ruleAssigned ? this.clobTransfer() : this.raw;
       if(this.isBlobType() && (__isNativeBlob(this.binaryValue) || __isNativeByteArray(this.binaryValue))) return this.binaryTransfer(this.binaryValue);
@@ -289,11 +289,11 @@ export const fieldEnvironment = `
         this.binaryPrevious=this.binaryValue;this.binaryPreviousPending=null;
       }
     }
-    get value() { if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return ['screen','batch','static-header'].includes(this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
+    get value() { if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
     // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
     // persistence rather than accidentally rejecting it as a submitted empty number.
     blobValue() {
-      if(['screen','batch','static-header'].includes(this.kind)) {
+      if(__arrayIncludes(['screen','batch','static-header'],this.kind)) {
         if(this.binaryPending ? this.binaryPending.wire===null || this.componentRejectsBinaryRead(this.binaryPending) : this.binaryValue==null) return '';
         throw Error('BINARY項目のBlobを文字列に変換できません。');
       }
@@ -309,23 +309,23 @@ export const fieldEnvironment = `
       }
       // The shared editable setter has no CLOB branch (XFUtility:1056–1122).
       // Detail/column/evaluator CLOB setters remain arbitrary-object setters.
-      if(this.definition.type==='CLOB' && ['screen','batch','static-header'].includes(this.kind)) return;
+      if(this.definition.type==='CLOB' && __arrayIncludes(['screen','batch','static-header'],this.kind)) return;
       if(this.isClob()) { this.clobCurrent=value;this.raw=this.clobTransfer(value);this.columnOrigin='set';this.ruleAssigned=true;return; }
       this.binaryPending=null;
       if(this.isBlobType()) {
         this.binaryReadRejected=false;
-        this.binaryValue=['screen','batch','static-header'].includes(this.kind) && !__isNativeBlob(value) ? null : value;
+        this.binaryValue=__arrayIncludes(['screen','batch','static-header'],this.kind) && !__isNativeBlob(value) ? null : value;
         this.floatRead=false;this.columnOrigin='set';this.ruleAssigned=true;return;
       }
       if(this.isBytea()) {
         this.binaryValue=this.kind==='column' ? new XFByteArray(value) : value;
         this.binaryReadNull=false;
-        if(['screen','batch','static-header'].includes(this.kind) && (value==null || value==='')) {
+        if(__arrayIncludes(['screen','batch','static-header'],this.kind) && (value==null || value==='')) {
           this.binaryType='null'; if(this.binaryTypeField) this.binaryTypeField.setValue('');
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
-      this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : ['screen','batch','static-header'].includes(this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
     }
     // XF290:1228 uses editable setters, but its public numeric getters (:1287)
@@ -336,10 +336,10 @@ export const fieldEnvironment = `
       if(this.definition.type==='DATE' && value==null) return this.raw;
       if(value==null) return '';
       const text=__javaNumeric.numberText(value);
-      return this.definition.type==='TIMESTAMP' ? text.replaceAll('-','/') : ['TIME','DATE'].includes(this.definition.type) ? text : this.detailTrim(text);
+      return this.definition.type==='TIMESTAMP' ? text.replaceAll('-','/') : __arrayIncludes(['TIME','DATE'],this.definition.type) ? text : this.detailTrim(text);
     }
     reportComponentNumber(value) {
-      if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) return value==null || value===''?'0':value;
+      if(__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value==null || value===''?'0':value;
       const scale=this.definition.scale ?? 0;
       // XFUtility:319–347 and XFTextField:5054–5092 support FLOAT_FORMAT0..9.
       if(scale>9) return '';
@@ -354,7 +354,7 @@ export const fieldEnvironment = `
     }
     // XFUtility.setValueToEditableField shares numeric conversion with detail columns,
     // but permits the current INTEGER auto-number marker. Physical loads never call it.
-    editableAssignment(value) { return value==='*AUTO' && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) ? value : this.detailAssignment(value); }
+    editableAssignment(value) { return value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) ? value : this.detailAssignment(value); }
     // XFUtility.getValueAccordingToBasicType trims literal fields with Java String.trim
     // (ASCII/control <= 32), except BYTEA. A setter's NULL is not a DB read's NULL.
     detailTrim(value) {
@@ -363,9 +363,9 @@ export const fieldEnvironment = `
       while(end>start && text.charCodeAt(end-1)<=32) end--;
       return text.slice(start,end);
     }
-    isDetail() { return ['detail110','detail310'].includes(this.kind); }
-    detailNumeric() { return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type); }
-    detailLiteral() { return ['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'].includes(this.definition.type); }
+    isDetail() { return __arrayIncludes(['detail110','detail310'],this.kind); }
+    detailNumeric() { return __arrayIncludes(['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],this.definition.type); }
+    detailLiteral() { return __arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'],this.definition.type); }
     detailAssignment(value) {
       if(value==null || value==='') return this.detailNumeric() || this.definition.type==='DATE' ? '' : value==null ? null : '';
       if(this.detailNumeric()) {
@@ -373,12 +373,12 @@ export const fieldEnvironment = `
         // Numeric DB transfer may omit the formatter's mandatory .0; STRING
         // component APIs (DIAL/ZIPNO) must keep it verbatim.
         const internal=__javaNumeric.getStringNumber(value);
-        const number=typeof value==='number' || text.includes('E') ? internal.replace(/\\.0$/, '') : internal;
+        const number=typeof value==='number' || __stringIncludes(text,'E') ? internal.replace(/\\.0$/, '') : internal;
         if(!number || number==='NaN') return '';
         // DecimalFormat may expose infinity to STRING components, but Java
         // Long/Double cannot parse that glyph during numeric assignment.
-        if(number.includes('∞')) throw Error('数値範囲を確認してください: '+text);
-        if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) {
+        if(__stringIncludes(number,'∞')) throw Error('数値範囲を確認してください: '+text);
+        if(__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) {
           const integer=number.replaceAll('.0','');
           if(!/^-?\\d+$/.test(integer)) throw Error('数値形式を確認してください: '+text);
           const exact=BigInt(integer);
@@ -391,7 +391,7 @@ export const fieldEnvironment = `
       return this.detailLiteral() ? this.detailTrim(value) : value;
     }
     detailValue(raw,origin=this.columnOrigin) {
-      if ((raw==null || raw==='') && origin==='read') return this.detailNumeric() ? ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) ? '0' : '0.0' : '';
+      if ((raw==null || raw==='') && origin==='read') return this.detailNumeric() ? __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) ? '0' : '0.0' : '';
       if (raw==null) return this.detailNumeric() || this.definition.type==='DATE' ? '' : null;
       if (raw==='') return '';
       return this.detailLiteral() ? this.detailTrim(raw) : this.scriptValue(raw,false);
@@ -401,13 +401,13 @@ export const fieldEnvironment = `
     scriptValue(raw, old) {
       const type=this.definition.type;
       if(this.report && this.detailNumeric()) raw=this.reportComponentNumber(raw);
-      if (['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type)) {
+      if (__arrayIncludes(['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],type)) {
         if (raw==null || raw==='') {
           if(this.report || old && raw==='' && this.previousOrigin==='set') throw new Error((old?'旧値の':'')+'数値形式を確認してください: '+String(raw));
           return 0;
         }
         const text=String(raw).trim();
-        const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
+        const integer=__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],type);
         const valid=integer ? /^[-+]?\\d+$/.test(text) : /^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?$/.test(text);
         const number=Number(text);
         if (!valid || Number.isNaN(number) || (integer && (BigInt(text)<-9223372036854775808n || BigInt(text)>9223372036854775807n))) {
@@ -418,21 +418,21 @@ export const fieldEnvironment = `
       }
       if(this.report && raw!=null) {
         const options=this.getTypeOptionList();
-        if(options.includes('DIAL') || options.includes('ZIPNO')) {
-          return __javaNumeric.textFieldNumber(__javaNumeric.numberText(raw),options.includes('ZIPNO'));
+        if(__arrayIncludes(options,'DIAL') || __arrayIncludes(options,'ZIPNO')) {
+          return __javaNumeric.textFieldNumber(__javaNumeric.numberText(raw),__arrayIncludes(options,'ZIPNO'));
         }
       }
       // Editable components expose empty internal text even for the distinct
       // CLOB basic type; column objects retain its actual NULL sentinel.
-      return raw === null ? (type==='CLOB' || this.report) && ['screen','batch','static-header'].includes(this.kind) ? '' : this.getNullValue() : raw;
+      return raw === null ? (type==='CLOB' || this.report) && __arrayIncludes(['screen','batch','static-header'],this.kind) ? '' : this.getNullValue() : raw;
     }
     columnValue() {
       const type=this.definition.type;
       // XFUtility:869–870,1005–1052: CLOB is not a literal STRING. Its
       // initialize sentinel is NULL and its basic-type setter preserves objects/text.
       if(type==='CLOB') return this.raw;
-      const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
-      const float=['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type);
+      const integer=__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],type);
+      const float=__arrayIncludes(['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],type);
       if(integer || float) {
         if(this.raw!==null && this.raw!=='') return this.scriptValue(this.raw,false);
         if(this.columnOrigin==='read') return integer?'0':'0.0';
@@ -455,7 +455,7 @@ export const fieldEnvironment = `
       const value=this.getValue();
       if(value==null) throw Error('NULL値のPDF明細バッファは作成できません。');
       if(this.detailNumeric() && typeof value==='number' && this.columnOrigin!=='initialize') {
-        if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) return BigInt(this.raw).toString();
+        if(__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return BigInt(this.raw).toString();
         return __javaNumeric.numberText(value);
       }
       return String(value);
@@ -472,19 +472,19 @@ export const fieldEnvironment = `
     get oldValue() {
       if(this.byteaTextComponent())return this.byteaTextPrevious ?? '';
       if(this.binaryTextComponent())return this.kind==='screen' && !this.report ? (this.binaryTextPrevious ?? '') : '';
-      if(this.isClob()) return ['column','batch','static-header'].includes(this.kind)?this.value:this.kind==='screen'?'':this.kind==='detail310'&&this.clobPrevious===null?'':this.clobPrevious;
+      if(this.isClob()) return __arrayIncludes(['column','batch','static-header'],this.kind)?this.value:this.kind==='screen'?'':this.kind==='detail310'&&this.clobPrevious===null?'':this.clobPrevious;
       if(this.kind==='screen' && this.binaryPreviousPending) {
         if(this.binaryPreviousPending.wire===null || this.componentRejectsBinaryRead(this.binaryPreviousPending))return '';
         throw Error(this.isBytea()?'BYTEA旧値を文字列に変換できません。':'BINARY旧値を文字列に変換できません。');
       }
       if(this.isBlobType()) {
-        if(['column','batch'].includes(this.kind)) return this.value;
+        if(__arrayIncludes(['column','batch'],this.kind)) return this.value;
         if(this.kind==='static-header') { if(this.binaryValue==null)return '';throw Error('BINARY項目のBlobを文字列に変換できません。'); }
         if(this.kind==='screen') { if(this.binaryPrevious==null)return '';throw Error('BINARY旧値を文字列に変換できません。'); }
         return this.binaryPrevious;
       }
       if(this.isBytea()) {
-        if(['column','batch','static-header'].includes(this.kind)) return this.value;
+        if(__arrayIncludes(['column','batch','static-header'],this.kind)) return this.value;
         if(this.kind==='detail110' || this.kind==='evaluator') return this.binaryPrevious;
         if(this.kind==='detail310') return this.binaryPrevious==null ? '' : this.binaryPrevious;
         // XF200/XF310 header's public old getter casts a non-null old component
@@ -504,11 +504,11 @@ export const fieldEnvironment = `
         }
         return;
       }
-      if(this.definition.type==='CLOB' && ['screen','batch','static-header'].includes(this.kind)) return;
+      if(this.definition.type==='CLOB' && __arrayIncludes(['screen','batch','static-header'],this.kind)) return;
       if(this.isClob()) { if(this.kind!=='column')this.clobPrevious=value;return; }
       if(this.isBlobType()) {
         if(this.kind==='screen') { this.binaryPreviousPending=null;this.binaryPrevious=__isNativeBlob(value) ? value : null; }
-        else if(!['column','batch','static-header'].includes(this.kind)) this.binaryPrevious=value;
+        else if(!__arrayIncludes(['column','batch','static-header'],this.kind)) this.binaryPrevious=value;
         return;
       }
       if(this.isBytea()) {
@@ -516,7 +516,7 @@ export const fieldEnvironment = `
         else if(this.kind==='evaluator') this.binaryPrevious=value;
         return;
       }
-      if (!['column','static-header','batch'].includes(this.kind)) {
+      if (!__arrayIncludes(['column','static-header','batch'],this.kind)) {
         this.previous=this.isDetail() || this.kind==='screen' && this.detailNumeric() ? this.detailAssignment(value) : value === undefined ? null : value;
         this.previousOrigin='set';
       }
@@ -537,7 +537,7 @@ export const fieldEnvironment = `
         return;
       }
       if(this.isClob()) {
-        if(!['column','batch','static-header','screen'].includes(this.kind))this.clobPrevious=this.clobCurrent;
+        if(!__arrayIncludes(['column','batch','static-header','screen'],this.kind))this.clobPrevious=this.clobCurrent;
         this.previous=value===undefined?null:value;this.previousOrigin=fromRead?'read':'set';return;
       }
       if(this.kind==='screen' && fromRead && (this.isBytea() || this.isBlobType())) {
@@ -549,7 +549,7 @@ export const fieldEnvironment = `
         return;
       }
       if(this.isBlobType()) {
-        if(['column','static-header','batch'].includes(this.kind)) return;
+        if(__arrayIncludes(['column','static-header','batch'],this.kind)) return;
         if(fromRead) {
           const snapshot=value===undefined?null:value;
           if(snapshot===this.raw) this.binaryPrevious=this.binaryValue;
@@ -563,7 +563,7 @@ export const fieldEnvironment = `
         return;
       }
       if(this.isBytea()) {
-        if(['column','static-header','batch'].includes(this.kind)) return;
+        if(__arrayIncludes(['column','static-header','batch'],this.kind)) return;
         if(fromRead) {
           const snapshot=value===undefined?null:value;
           const old=snapshot===null ? '' : __bytesFromWire(snapshot);
@@ -573,7 +573,7 @@ export const fieldEnvironment = `
         else this.oldValue=value;
         return;
       }
-      if (['column','static-header','batch'].includes(this.kind)) return;
+      if (__arrayIncludes(['column','static-header','batch'],this.kind)) return;
       if(fromRead) { this.previous=value===undefined ? null : value; this.previousOrigin='read'; }
       else this.oldValue=value;
     }
@@ -608,13 +608,13 @@ export const fieldEnvironment = `
       // XF390:3359 invokes current.equals(current), unlike listing columns'
       // unconditional false. Explicit literal NULL therefore fails visibly.
       if(this.reportColumn && this.getValue()===null) throw Error('NULL値の変更比較はできません。');
-      if(['column','batch'].includes(this.kind)) return false;
+      if(__arrayIncludes(['column','batch'],this.kind)) return false;
       const current=this.value, old=this.oldValue;
-      if(['screen','detail110','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
+      if(__arrayIncludes(['screen','detail110','detail310'],this.kind) && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type))
         return this.integerIdentity(this.raw,current)!==this.integerIdentity(this.previous,old);
       // Java Double.equals distinguishes -0.0 from +0.0, including a negative
       // tiny exponent rounded to zero. Preserve numeric and read-string origins.
-      if(['screen','detail110','detail310'].includes(this.kind) && this.detailNumeric() && typeof current==='number' && typeof old==='number') return !Object.is(current,old);
+      if(__arrayIncludes(['screen','detail110','detail310'],this.kind) && this.detailNumeric() && typeof current==='number' && typeof old==='number') return !Object.is(current,old);
       return current!==old;
     }
     get error() { return this.getError(); } set error(value) { this.setError(value); }
@@ -622,13 +622,13 @@ export const fieldEnvironment = `
     getOldValue() { return this.oldValue; } setOldValue(value) { this.oldValue=value; }
     isValueChanged() { return this.valueChanged; }
     getNullValue() {
-      if (['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'].includes(this.definition.type)) return '';
-      return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type) ? 0 : null;
+      if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'],this.definition.type)) return '';
+      return __arrayIncludes(['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],this.definition.type) ? 0 : null;
     }
     isNull() {
       // XFUtility.isNullValue has no CLOB or BINARY branch. BLOB and VARBINARY
       // have the BINARY basic type, not BYTEA (XFUtility.java:859–870).
-      if(['CLOB','BINARY','VARBINARY','BLOB'].includes(this.definition.type)) return false;
+      if(__arrayIncludes(['CLOB','BINARY','VARBINARY','BLOB'],this.definition.type)) return false;
       if(this.isBytea()) return !__isNativeByteArray(this.value);
       // Reports test the component's internal value, not their throwing numeric getter.
       const value=this.report ? this.detailNumeric() ? this.reportComponentNumber(this.raw) : this.scriptValue(this.raw,false) : this.value;
@@ -637,17 +637,17 @@ export const fieldEnvironment = `
       // arbitrary strings to zero or change the getter/old snapshot's type.
       // Java Double.toString(-0.0) is "-0.0", not a numeric NULL sentinel;
       // Long has no signed zero. JS String(-0) alone would lose this distinction.
-      const numericText=Object.is(value,-0) && !['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) ? '-0.0' : String(value);
+      const numericText=Object.is(value,-0) && !__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) ? '-0.0' : String(value);
       return this.detailNumeric() ? ['','0','0.0'].includes(numericText) : value===this.getNullValue();
     }
     getFieldID() { return this.definition.id; } getTableID() { return this.table; }
     getBasicType() {
       const type=this.definition.type;
-      if (['SMALLINT','BIGINT'].includes(type)) return 'INTEGER';
-      if (['DECIMAL','NUMERIC','REAL','DOUBLE','DOUBLE PRECISION'].includes(type)) return 'FLOAT';
+      if (__arrayIncludes(['SMALLINT','BIGINT'],type)) return 'INTEGER';
+      if (__arrayIncludes(['DECIMAL','NUMERIC','REAL','DOUBLE','DOUBLE PRECISION'],type)) return 'FLOAT';
       if (type==='TIMESTAMP') return 'DATETIME';
-      if (['VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT'].includes(type)) return 'STRING';
-      if (['BINARY','VARBINARY','BLOB'].includes(type)) return 'BINARY';
+      if (__arrayIncludes(['VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT'],type)) return 'STRING';
+      if (__arrayIncludes(['BINARY','VARBINARY','BLOB'],type)) return 'BINARY';
       return type==='CHAR'?'STRING':type;
     }
     getTypeOptionList() {
@@ -670,14 +670,14 @@ export const fieldEnvironment = `
     isTooLong() { return this.definition.type==='CHAR' && String(this.value).length>this.definition.size; }
     getDataSourceID() { return this.alias+'_'+this.definition.id; }
     getTableAlias() { return this.alias; } getName() { return this.definition.name; }
-    getError() { return ['column','static-header'].includes(this.kind) ? '' : this.message; }
+    getError() { return __arrayIncludes(['column','static-header'],this.kind) ? '' : this.message; }
     appendMessage(current,value) {
       if (!value || (this.kind!=='evaluator' && current.includes(value))) return current;
       return current ? current+' '+value : value;
     }
     clearErrorState() { this.invalid=false; this.message=''; this.warning=''; }
     setError(value) {
-      if (['column','static-header'].includes(this.kind)) return;
+      if (__arrayIncludes(['column','static-header'],this.kind)) return;
       if (typeof value==='boolean') {
         this.invalid=value;
         // W12 actual Nashorn overload retains the Evaluator notice. Host
@@ -691,9 +691,9 @@ export const fieldEnvironment = `
       }
     }
     isError() { return this.invalid; }
-    getWarning() { return ['column','static-header'].includes(this.kind) ? '' : this.kind==='batch' ? '(警告)'+this.warning : this.warning; }
+    getWarning() { return __arrayIncludes(['column','static-header'],this.kind) ? '' : this.kind==='batch' ? '(警告)'+this.warning : this.warning; }
     setWarning(value) {
-      if (['column','static-header'].includes(this.kind)) return;
+      if (__arrayIncludes(['column','static-header'],this.kind)) return;
       const text=String(value);
       if(text && (this.kind!=='batch' || !this.warning)) {
         // Both XF110 sublist classes flag warnings as errors, unlike XF200/310.
@@ -701,22 +701,22 @@ export const fieldEnvironment = `
         this.warning=this.appendMessage(this.warning,text);
       }
     }
-    isEditable() { return ['column','static-header'].includes(this.kind) ? false : this.editable; }
-    setEditable(value) { if (!['column','static-header'].includes(this.kind)) { if(this.controls==='detail110') this.checkEditable=!!value; this.editable=!!value && !this.permanent; } }
+    isEditable() { return __arrayIncludes(['column','static-header'],this.kind) ? false : this.editable; }
+    setEditable(value) { if (!__arrayIncludes(['column','static-header'],this.kind)) { if(this.controls==='detail110') this.checkEditable=!!value; this.editable=!!value && !this.permanent; } }
     // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
     isVisible() { return this.visible; }
-    setVisible(value) { if(!['screen','detail110','batch'].includes(this.kind)) __refuseAdapter('この項目の表示切替は未対応です。'); this.visible=!!value; }
+    setVisible(value) { if(!__arrayIncludes(['screen','detail110','batch'],this.kind)) __refuseAdapter('この項目の表示切替は未対応です。'); this.visible=!!value; }
     isEnabled() { return this.report || this.kind==='evaluator' ? true : this.enabled; }
     setEnabled(value) { if (!this.report && this.kind!=='evaluator') this.enabled=!!value; }
     getColor() { return this.color; }
     setColor(value) {
       // XFUtility.convertStringToColor: unknown/case-mismatched names become black.
       const color=String(value);
-      this.color=['black','red','blue','green','orange','magenta'].includes(color)?color:'black';
+      this.color=__arrayIncludes(['black','red','blue','green','orange','magenta'],color)?color:'black';
     }
-    getValueList() { return ['evaluator','column','static-header'].includes(this.kind) ? [] : this.candidateReplacement ? null : this.valueList; }
+    getValueList() { return __arrayIncludes(['evaluator','column','static-header'],this.kind) ? [] : this.candidateReplacement ? null : this.valueList; }
     setValueList(value) {
-      if (['evaluator','column','static-header'].includes(this.kind)) return;
+      if (__arrayIncludes(['evaluator','column','static-header'],this.kind)) return;
       // Distribution XF200 swaps its text component; the 1.3.34 pin does not.
       // W01 version map + W12 fieldControls select the distribution contract.
       const replacement=this.kind==='screen' && !this.report && __functionType==='XF200' &&
@@ -754,7 +754,7 @@ export const fieldEnvironment = `
     load(value,fromRead=true) {
       // XF290:1174–1216 / XF390:1870–1908 have no CLOB/BINARY read
       // branch. These text components stay empty; their setters are no-ops too.
-      if(this.report && ['CLOB','BINARY','VARBINARY','BLOB'].includes(this.definition.type)) return;
+      if(this.report && __arrayIncludes(['CLOB','BINARY','VARBINARY','BLOB'],this.definition.type)) return;
       if(this.binaryTextComponent()) { this.raw=value===undefined?null:value;this.ruleAssigned=false;return; }
       if(this.byteaTextComponent()) {
         this.raw=value===undefined?null:value;this.ruleAssigned=false;
@@ -768,7 +768,7 @@ export const fieldEnvironment = `
         const object=__isNativeClob(value)?value:value==null?null:new NativeClob(value);
         this.raw=__isNativeClob(object)?object.text_:null;
         this.ruleAssigned=false;this.columnOrigin=fromRead?'read':'initialize';
-        this.clobCurrent=['screen','batch','static-header'].includes(this.kind)?null:fromRead?object===null?'':this.kind==='evaluator'?object:String(object):value;
+        this.clobCurrent=__arrayIncludes(['screen','batch','static-header'],this.kind)?null:fromRead?object===null?'':this.kind==='evaluator'?object:String(object):value;
         return;
       }
       // Editable components need raw wire values for UI/persistence, not a byte
@@ -783,11 +783,11 @@ export const fieldEnvironment = `
       if(this.isBlobType()) {
         this.ruleAssigned=false;this.floatRead=false;this.raw=value===undefined?null:value;
         const bytes=__bytesFromWire(this.raw), object=bytes===null?null:!fromRead || this.definition.type==='BLOB'?new NativeBlob(bytes):bytes;
-        this.binaryReadRejected=fromRead && ['batch','static-header'].includes(this.kind) && __isNativeByteArray(object);
+        this.binaryReadRejected=fromRead && __arrayIncludes(['batch','static-header'],this.kind) && __isNativeByteArray(object);
         // ResultSet.getObject distinguishes byte[] from Blob. List/detail reads
         // stringify either; Evaluator retains either; editable components reject
         // byte[] at their Blob cast, while raw storage remains byte-exact.
-        this.binaryValue=(this.kind==='column' || this.isDetail() || this.kind==='evaluator' && object===null) && fromRead ? object===null?'':String(object) : ['batch','static-header'].includes(this.kind) && !__isNativeBlob(object) ? null : object;
+        this.binaryValue=(this.kind==='column' || this.isDetail() || this.kind==='evaluator' && object===null) && fromRead ? object===null?'':String(object) : __arrayIncludes(['batch','static-header'],this.kind) && !__isNativeBlob(object) ? null : object;
         if(this.isDetail() || this.kind==='column') this.columnOrigin=fromRead?'read':'set';
         return;
       }
@@ -817,8 +817,8 @@ export const fieldEnvironment = `
       this.floatRead=false;
       if (this.isDetail()) this.columnOrigin=fromRead?'read':'set';
       if (this.kind==='evaluator' && value != null) {
-        if (['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) && Number.isSafeInteger(Number(value))) value=Number(value);
-        if (['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type)) {
+        if (__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) && Number.isSafeInteger(Number(value))) value=Number(value);
+        if (__arrayIncludes(['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],this.definition.type)) {
           // The source loads every FLOAT via Float.parseFloat, including large decimals.
           // Keep the exact DB value for persistence; only a deliberate setValue replaces it.
           this.floatValue=Math.fround(Number(value)); this.floatRead=true;
@@ -838,11 +838,11 @@ export const fieldEnvironment = `
         if(!(this.binaryReadNull && internal==='')) this.raw=this.byteaTextComponent() && !__isNativeByteArray(internal) ? '' : this.binaryTransfer(this.binaryValue);
       }
       if(!this.binaryPending && this.isBlobType() && !this.binaryTextComponent() && !(this.binaryReadRejected && !this.ruleAssigned) && this.kind!=='column' && !(this.isDetail() && !this.ruleAssigned && typeof this.binaryValue==='string') && !(this.definition.virtual && typeof this.binaryValue==='string' && this.binaryValue!=='')) this.raw=this.kind==='evaluator'?this.evaluatorTransfer():this.binaryTransfer(this.binaryValue);
-      return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,
+      return {value:this.raw,oldValue:__arrayIncludes(['column','static-header','batch'],this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,
         ...(this.kind==='column'?{replyValue:this.columnReplyValue(),columnOrigin:this.columnOrigin}:{}),
-        ...(['screen','detail110'].includes(this.kind)?{visible:this.isVisible()}:{}),
+        ...(__arrayIncludes(['screen','detail110'],this.kind)?{visible:this.isVisible()}:{}),
         // Script getWarning() has a batch resource prefix even when empty; UI state is raw.
-        warning:['column','static-header'].includes(this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
+        warning:__arrayIncludes(['column','static-header'],this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         // Candidate getter null is not permission to remove actual UI choices.
         valueList:this.candidateReplacement?this.valueList:this.getValueList()};
     }

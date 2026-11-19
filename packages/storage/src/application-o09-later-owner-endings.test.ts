@@ -111,14 +111,10 @@ async function observe(imported: boolean, item: AutomaticOwnerCase) {
       expect(after[key]).toEqual(before[key]);
     expect(after.pending).toEqual(item.durable.pending);
     expect(after.audit).toEqual(item.durable.audit);
-    if (item.action === 'script-error' && item.owner !== 'XF100') {
-      expect(state.status).toBe('failed');
-      expect(state.error).toContain('automatic owner AR failure');
-      expect(state.result).toBeUndefined();
-    } else {
-      expect(state.status, JSON.stringify(state)).toBe('completed');
-      expect(state.result).toEqual(item.callerReturn);
-    }
+    expect(state.status, JSON.stringify(state)).toBe('completed');
+    expect(state.result).toEqual(item.callerReturn);
+    if (item.action === 'script-error')
+      expect(state.logs.join('\n')).toContain('automatic owner AR failure');
     return { state, after };
   } finally {
     await store.closeExecutions();
@@ -145,7 +141,7 @@ for (const item of reference.binary.laterOwnerEndings) {
     },
   );
   if (item.action === 'script-error' && item.owner !== 'XF100')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-27 automatic AR catch returns99 and caller continues ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);

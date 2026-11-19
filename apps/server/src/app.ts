@@ -883,8 +883,8 @@ export function createApp(
         });
       return c.json({ ...state, plans });
     })
-    .get('/api/projects/:id/application/plan/:documentId', (c) =>
-      c.json(issuePlan(c.req.param('id'), c.req.param('documentId'))),
+    .get('/api/projects/:id/application/plan/:documentId', async (c) =>
+      c.json(await store.inspectApplicationPlan(c.req.param('id'), c.req.param('documentId'))),
     )
     .post('/api/projects/:id/application/apply', jsonBody(applyApplicationSchema), (c) => {
       const input = c.req.valid('json');

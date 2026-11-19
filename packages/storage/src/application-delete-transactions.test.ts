@@ -163,8 +163,9 @@ for (const imported of [false, true])
       expect(f.raw()).toEqual(before);
       const returned = await f.confirm(state);
       if (fail) {
-        expect(returned.status).toBe('failed');
-        expect(returned.error).toContain('parent after delete');
+        expect(returned.status).toBe('completed');
+        expect(returned.result?.RETURN_CODE).toBe('99');
+        expect(returned.logs.join('\n')).toContain('parent after delete');
       } else expect(returned.pending!.dialog.title).toBe('Parent after delete');
       expect(returned.commits).toBe(1);
       const checkpoint = f.raw();

@@ -193,8 +193,11 @@ test.each(['Web', 'imported'] as const)(
     const f = setup(route),
       before = f.snapshot();
     const done = await f.start('failure');
-    expect(done.status).toBe('failed');
-    expect(done.error).toContain('O09 late failure after successful definition operations');
+    expect(done.status).toBe('completed');
+    expect(done.result?.RETURN_CODE).toBe('99');
+    expect(done.logs.join('\n')).toContain(
+      'O09 late failure after successful definition operations',
+    );
     const after = f.snapshot();
     compareNativeVariant(after, 'failure');
     expect(after.session).toMatchObject({ BC: '2', AC: '1', BU: '1', AU: '1' });

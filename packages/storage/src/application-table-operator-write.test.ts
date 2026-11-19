@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newDocument, newField, newTable } from '@xtea/model';
+import { executionFixture } from '../../../tests/fixtures/execution';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -39,6 +40,206 @@ function setup(id: string) {
   }
   return { db, table, physical, run };
 }
+
+test.each(['ordinary-script', 'hostile-hook'])(
+  'RV-29 %s: XF000 TableOperator renders, commits and later matches typed SQL values',
+  async (kind) => {
+    const f = executionFixture('OperatorAtoms');
+    f.table.fields.push(
+      { ...newField('STAMP', 'Stamp'), type: 'VARCHAR', size: 64 },
+      { ...newField('LONG_TEXT', 'Exact Long'), type: 'VARCHAR', size: 32 },
+      { ...newField('FLAG', 'Flag'), type: 'BOOLEAN', size: 5 },
+      { ...newField('PAYLOAD', 'Bytes'), type: 'BYTEA' },
+    );
+    const hooks =
+      kind === 'hostile-hook'
+        ? `
+      const unexpected=()=>{throw Error('guest Date conversion hook called');};
+      Object.defineProperty(stamp,'toJSON',{get:unexpected,enumerable:true});
+      Date.prototype.getTime=Date.prototype.toISOString=Date.prototype.valueOf=unexpected;
+      Date.prototype[Symbol.toPrimitive]=unexpected;
+    `
+        : '';
+    const atoms = `
+      const stamp=new Date(0);
+      ${hooks}
+      const seed=instance.createTableOperator('Select','${f.table.id}');
+      seed.addKeyValue('ID',2);
+      if(!seed.next()) throw Error('Missing byte[] source');
+      const long=instance.parmMap.get('LONG_INPUT');
+      if(typeof long!=='object' || String(long)!=='9007199254740993') throw Error('Missing Long box');
+      const values={STAMP:stamp,COUNT:42,LONG_TEXT:long,
+        FLAG:true,NOTE:null,PAYLOAD:seed.getValueOf('PAYLOAD')};
+    `;
+    f.root.scripts[0]!.text = `
+      ${atoms}
+      const op=instance.createTableOperator('Insert','${f.table.id}');
+      op.setValueOf('ID',1);
+      for(const key of Object.keys(values)) op.setValueOf(key,values[key]);
+      instance.returnMap.put('SQL',op.getSqlText());
+      if(op.execute()!==1) throw Error('Insert did not affect one row');
+      instance.commit();
+    `;
+    f.child.scripts[0]!.text = `
+      ${atoms}
+      for(const key of Object.keys(values)) {
+        const op=instance.createTableOperator('Select','${f.table.id}');
+        op.addKeyValue(key,values[key]);
+        op.addKeyValue('ID',1);
+        if(key==='STAMP') instance.returnMap.put('SQL',op.getSqlText());
+        instance.returnMap.put(key,op.next()?op.getValueOf('ID'):null);
+      }
+    `;
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-operator-atoms-')));
+    const project = store.create({ name: 'TableOperator scalar writes' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const seedDb = openDatabase(join(store.root, project, 'data.sqlite3'));
+    try {
+      const physical = quote(physicalTable(seedDb, f.document.id, f.table.id));
+      seedDb.prepare(`INSERT INTO ${physical} (ID, COUNT, PAYLOAD) VALUES (2, 0, X'00ff80')`).run();
+    } finally {
+      seedDb.close();
+    }
+    const start = (functionId: string) =>
+      store.startExecution(
+        project,
+        functionId,
+        {
+          requestId: functionId,
+          definitionRevision: 1,
+          parameters: { LONG_INPUT: { $xteaLong: '9007199254740993' } },
+        },
+        'owner',
+      );
+    try {
+      const written = await start(f.root.id);
+      expect(written, written.logs.join('\n')).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { RETURN_CODE: '00' },
+      });
+      expect(written.result?.SQL).toContain("'1970-01-01T00:00:00.000Z'");
+      expect(written.result?.SQL).toContain("X'00ff80'");
+      const db = openDatabase(join(store.root, project, 'data.sqlite3'));
+      try {
+        const physical = quote(physicalTable(db, f.document.id, f.table.id));
+        expect(
+          db
+            .prepare(
+              `SELECT ID,STAMP,COUNT,LONG_TEXT,FLAG,NOTE,hex(PAYLOAD) AS HEX FROM ${physical} WHERE ID=1`,
+            )
+            .all(),
+        ).toEqual([
+          {
+            ID: 1,
+            STAMP: '1970-01-01T00:00:00.000Z',
+            COUNT: 42,
+            LONG_TEXT: '9007199254740993',
+            FLAG: 'true',
+            NOTE: null,
+            HEX: '00FF80',
+          },
+        ]);
+      } finally {
+        db.close();
+      }
+      const found = await start(f.child.id);
+      expect(found, found.logs.join('\n')).toMatchObject({
+        status: 'completed',
+        commits: 0,
+        result: {
+          RETURN_CODE: '00',
+          STAMP: '1',
+          COUNT: '1',
+          LONG_TEXT: '1',
+          FLAG: '1',
+          NOTE: '1',
+          PAYLOAD: '1',
+        },
+      });
+      expect(found.result?.SQL).toContain("'1970-01-01T00:00:00.000Z'");
+    } finally {
+      await store.closeExecutions();
+    }
+  },
+);
+
+test('RV-30 ordinary-script: invalid Date compares as text and cannot update NULL stamp rows', async () => {
+  const f = executionFixture('InvalidStamp');
+  f.table.fields.push({ ...newField('STAMP', 'Stamp'), type: 'VARCHAR', size: 64 });
+  f.root.scripts[0]!.text = `
+    const invalid=new Date('');
+    function count(key,value) {
+      const op=instance.createTableOperator('Select','${f.table.id}');
+      op.addKeyValue(key,value);
+      const sql=op.getSqlText(), direct=op.execute();
+      op.setSqlText(sql);
+      return {sql,direct,generated:op.execute()};
+    }
+    instance.returnMap.put('INVALID_EQ',count('STAMP',invalid));
+    instance.returnMap.put('INVALID_NE',count('STAMP <>',invalid));
+    instance.returnMap.put('NULL_EQ',count('STAMP =',null));
+    instance.returnMap.put('NULL_NE',count('STAMP !=',null));
+    instance.returnMap.put('VALID_EQ',count('STAMP',new Date(0)));
+    const update=instance.createTableOperator('Update','${f.table.id}');
+    update.setValueOf('NOTE','wrong update');
+    update.addKeyValue('STAMP',invalid);
+    const sql=update.getSqlText(), direct=update.execute();
+    update.setSqlText(sql);
+    instance.returnMap.put('UPDATE',{sql,direct,generated:update.execute()});
+    instance.commit();
+  `;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-invalid-stamp-')));
+  const project = store.create({ name: 'TableOperator invalid Date' }).id;
+  store.saveApplication(project, 0, f.definition);
+  store.applyApplication(project, 1, f.document.id);
+  const db = openDatabase(join(store.root, project, 'data.sqlite3'));
+  try {
+    const physical = quote(physicalTable(db, f.document.id, f.table.id));
+    db.prepare(
+      `INSERT INTO ${physical} (ID,COUNT,STAMP,NOTE) VALUES (1,0,NULL,'null stamp'),(2,0,?,'dated')`,
+    ).run('1970-01-01T00:00:00.000Z');
+    const snapshot = () => ({
+      rows: db.prepare(`SELECT * FROM ${physical} ORDER BY ID`).all(),
+      audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+    });
+    const before = snapshot();
+    const state = await store.startExecution(
+      project,
+      f.root.id,
+      { requestId: 'invalid-stamp', definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    expect(state, state.logs.join('\n')).toMatchObject({ status: 'completed', commits: 1 });
+    expect(snapshot()).toEqual(before);
+    expect(state.result).toMatchObject({
+      RETURN_CODE: '00',
+      INVALID_EQ: {
+        sql: expect.stringMatching(/STAMP\s*= 'Invalid Date'/),
+        direct: 0,
+        generated: 0,
+      },
+      INVALID_NE: {
+        sql: expect.stringMatching(/STAMP\s*<> 'Invalid Date'/),
+        direct: 1,
+        generated: 1,
+      },
+      NULL_EQ: { sql: expect.stringContaining('STAMP IS NULL'), direct: 1, generated: 1 },
+      NULL_NE: { sql: expect.stringContaining('STAMP IS NOT NULL'), direct: 1, generated: 1 },
+      VALID_EQ: {
+        sql: expect.stringContaining("'1970-01-01T00:00:00.000Z'"),
+        direct: 1,
+        generated: 1,
+      },
+      UPDATE: { sql: expect.stringMatching(/"STAMP"\s*= 'Invalid Date'/), direct: 0, generated: 0 },
+    });
+  } finally {
+    db.close();
+    await store.closeExecutions();
+  }
+});
 
 test('write overloads, SQL strings, typed expressions, addWhere and statement savepoints', () => {
   for (const id of ['Created', 'ImportedRenamed']) {
@@ -87,14 +288,14 @@ test('write overloads, SQL strings, typed expressions, addWhere and statement sa
         ).toBe(1);
         expect(
           run(
-            `const op=instance.createTableOperator('Insert','${table.id}');op.addValue('ID',1);op.addValue('NOTE','duplicate'); try {op.execute()}catch(e){} session.setAttribute('Result',JSON.stringify(1));`,
+            `const op=instance.createTableOperator('Insert','${table.id}');op.addValue('ID',1);op.addValue('NOTE','duplicate'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
           ),
-        ).toBe(1);
+        ).toBe(-1);
         expect(
           run(
-            `const op=instance.createTableOperator(${JSON.stringify(`INSERT INTO ${table.id} (ID,NOTE) VALUES (99,'partial'),(1,'duplicate')`)});try{op.execute()}catch(e){} session.setAttribute('Result',JSON.stringify(1));`,
+            `const op=instance.createTableOperator(${JSON.stringify(`INSERT INTO ${table.id} (ID,NOTE) VALUES (99,'partial'),(1,'duplicate')`)});session.setAttribute('Result',JSON.stringify(op.execute()));`,
           ),
-        ).toBe(1);
+        ).toBe(-1);
         expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(5);
         expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_versions').get()!.n).toBe(3);
         expect(

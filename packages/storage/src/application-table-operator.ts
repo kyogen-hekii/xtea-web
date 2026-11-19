@@ -62,6 +62,8 @@ export function executeTableOperator(
   functionId = '',
   options: {
     literalValues?: boolean;
+    /** Evaluator-generated writes own their error/rollback contract, unlike TableOperator.execute. */
+    throwWriteFailure?: boolean;
     rawRows?: boolean;
     /** Already validated and bound by compileFixedWhere; used only by Evaluator selects. */
     selectPredicate?: { sql: string; params: SQLInputValue[] };
@@ -562,6 +564,17 @@ export function executeTableOperator(
       return rows.length;
     } catch (error) {
       db.exec('ROLLBACK TO xtea_operator; RELEASE xtea_operator');
+      // XFTableOperator.execute returns -1 for a rejected SQL write; it does not
+      // cancel the owner. Restrict this to SQLite constraint failures: policy,
+      // compilation, resource and transaction failures must remain visible errors.
+      if (
+        !options.throwWriteFailure &&
+        error instanceof Error &&
+        'errcode' in error &&
+        typeof error.errcode === 'number' &&
+        (error.errcode & 0xff) === 19
+      )
+        return -1;
       throw error;
     }
   }

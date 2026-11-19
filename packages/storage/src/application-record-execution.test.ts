@@ -189,7 +189,9 @@ test('a saved child commits the shared transaction before a later parent failure
     const result = await f.reply(first, 'save', {
       'Commit_Rows.TITLE': failChild ? 'fatal' : 'saved',
     });
-    expect(result.status).toBe('failed');
+    expect(result.status).toBe('completed');
+    expect(result.result?.RETURN_CODE).toBe('99');
+    expect(result.logs.join('\n')).toContain('parent failure after child');
     expect(result.commits).toBe(failChild ? 0 : 1);
     expect(f.rows()[0]!.TITLE).toBe(failChild ? 'before' : 'saved');
     expect(f.rows(f.log).length).toBe(failChild ? 0 : 3);

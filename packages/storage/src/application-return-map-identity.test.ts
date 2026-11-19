@@ -3,7 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateApplication, type ExecutionState } from '@xtea/model';
+import {
+  executeQuerySchema,
+  newField,
+  newFunction,
+  newTable,
+  validateApplication,
+  type ExecutionState,
+} from '@xtea/model';
 import { exportRuntimeFunctionsXml } from '@xtea/legacy-import';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -11,17 +18,68 @@ import { returnMapIdentityFixture } from '../../../tests/fixtures/return-map-ide
 import { ProjectStore } from './index';
 import { headerRule } from '../../../tests/fixtures/header-execution';
 
-async function setup(f: ReturnType<typeof returnMapIdentityFixture>) {
+type IdentityFixture = ReturnType<typeof returnMapIdentityFixture>;
+const carrierTableId = 'IdentityCarrierRows';
+const carrierListId = 'IdentityCarrierList';
+
+// Use real JDBC-like values from ordinary operators and a BYTEA list field,
+// not the private constructors or the private byte decoder in the guest VM.
+function carrierFixture(f: IdentityFixture, needsWrapper = false) {
+  const table = newTable(carrierTableId, 'Carrier source');
+  table.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', size: 8, nullable: false },
+    { ...newField('EXACT', 'Exact decimal'), type: 'DECIMAL', size: 20, scale: 3 },
+    { ...newField('BYTES', 'Bytes'), type: 'BYTEA' },
+    { ...newField('DOCUMENT', 'Blob'), type: 'BLOB' },
+    { ...newField('TEXT_DATA', 'Clob'), type: 'CLOB' },
+  ];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  f.document.tables.push(table);
+  if (needsWrapper) {
+    const list = newFunction(carrierListId, table, 'XF100');
+    list.columns = [{ source: `${table.id}.BYTES`, caption: 'Bytes', visible: true, options: '' }];
+    list.scripts = [
+      {
+        ...headerRule(`instance.returnMap.put('WRAPPER', ${table.id}_BYTES.getValue());`, 'AR'),
+        phase: 'AR()',
+      },
+    ];
+    f.document.functions.push(list);
+  }
+  return {
+    operator: `
+      const source=instance.createTableOperator('Select','${table.id}');
+      source.addKeyValue('ID',1);
+      if(!source.next()) throw Error('missing carrier data');
+      const bytes=source.getValueOf('BYTES'), blob=source.getValueOf('DOCUMENT'), clob=source.getValueOf('TEXT_DATA');
+      const decimal=source.getValueOf('EXACT'), long=instance.parmMap.get('LONG_INPUT');
+    `,
+    wrapper: `
+      const carriers=session.executeFunction('${carrierListId}',new instance.parmMap.constructor());
+      const binary=carriers.get('WRAPPER');
+      if(!binary || binary.getInternalValue()!==null) throw Error('missing BYTEA field wrapper');
+    `,
+  };
+}
+
+async function setup(f: IdentityFixture) {
   expect(validateApplication(f.definition)).toEqual([]);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'r30-map-identity-')));
   const id = store.create({ name: 'Return Map identity' }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
+  const hasCarriers = f.document.tables.some(({ id }) => id === carrierTableId);
   const start = (functionId: string, parameters = {}) =>
     store.startExecution(
       id,
       functionId,
-      { requestId: randomUUID(), definitionRevision: 1, parameters },
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: hasCarriers
+          ? { LONG_INPUT: { $xteaLong: '9007199254740993' }, ...parameters }
+          : parameters,
+      },
       'owner',
     );
   expect((await start(f.seed.id)).status).toBe('completed');
@@ -36,29 +94,61 @@ async function setup(f: ReturnType<typeof returnMapIdentityFixture>) {
       { stepId: state.pending!.stepId, values: {}, cancel: false, ...payload },
       'owner',
     );
-  return { store, id, start, reply };
+  if (hasCarriers) {
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      const table = quoteIdentifier(physicalTable(db, f.document.id, carrierTableId));
+      db.prepare(
+        `INSERT INTO ${table} (ID, EXACT, BYTES, DOCUMENT, TEXT_DATA) VALUES (1, ?, X'00ff80', X'00ff80', ?)`,
+      ).run('12.300', '雪');
+    } finally {
+      db.close();
+    }
+  }
+  const startWithWrapper = async (functionId: string) => {
+    const waiting = await start(functionId);
+    expect(waiting.pending?.dialog, waiting.error ?? waiting.logs.join('\n')).toMatchObject({
+      kind: 'selection',
+      functionId: carrierListId,
+    });
+    const listed = await reply(waiting, {
+      action: 'selectionQuery',
+      query: executeQuerySchema.parse({}),
+    });
+    expect(listed.pending?.dialog, listed.error ?? listed.logs.join('\n')).toMatchObject({
+      kind: 'selection',
+      functionId: carrierListId,
+    });
+    return reply(listed, { cancel: true });
+  };
+  return { store, id, start, reply, startWithWrapper };
 }
 
 test.each(['direct', 'instance', 'session'] as const)(
-  'RV-09 %s XF000 wire values preserve Date and native data without conversion hooks',
+  'RV-09 hostile-hook %s XF000 wire values preserve Date and native data without conversion hooks',
   async (invocation) => {
     const f = returnMapIdentityFixture('XF000', 'instance', 'fresh');
+    const source = carrierFixture(f, true);
     f.target.scripts = [
       headerRule(
         `
+    ${source.operator}
+    ${source.wrapper}
     var date=new Date('2024-02-29T01:02:03.456Z');
     Date.prototype.toJSON=()=>{throw Error('guest Date toJSON');};
     Date.prototype.valueOf=()=>{throw Error('guest Date valueOf');};
     Date.prototype.toISOString=()=>{throw Error('guest Date ISO');};
     date.note='kept internally';
-    instance.returnMap.put('DATA',new ScriptMap({date,invalidDate:new Date(NaN),double:1.25,infinite:Infinity,
-      long:new LongBox('9007199254740993'), decimal:new DecimalBox('123.450'), text:'a', yes:true, nil:null,
-      array:[date,42,false,null], record:{item:'ok'}, bytes:__bytesFromWire('AP+A'),
-      byteArray:new XFByteArray(null), blob:new NativeBlob(__bytesFromWire('AP+A')), clob:new NativeClob('text')}));
-    const carriers=[ScriptMap,LongBox,DecimalBox,NativeByteArray,XFByteArray,NativeBlob,NativeClob,ScriptField,Date];
-    for(let i=0;i<carriers.length;i++) Object.defineProperty(carriers[i],Symbol.hasInstance,{value(){throw Error('guest hasInstance');}});
+    instance.returnMap.put('DATA',new instance.parmMap.constructor({date,invalidDate:new Date(NaN),double:1.25,infinite:Infinity,
+      long, decimal, text:'a', yes:true, nil:null,
+      array:[date,42,false,null], record:{item:'ok'}, bytes,
+      byteArray:binary, blob, clob}));
+    const cell=instance.createTableEvaluator('${carrierTableId}').getFieldOf('${carrierTableId}_ID');
+    const constructors=[instance.parmMap.constructor,long.constructor,decimal.constructor,bytes.constructor,
+      binary.constructor,blob.constructor,clob.constructor,Object.getPrototypeOf(Object.getPrototypeOf(cell)).constructor,Date];
+    for(let i=0;i<constructors.length;i++) Object.defineProperty(constructors[i],Symbol.hasInstance,{value(){throw Error('guest hasInstance');}});
     Array.prototype[Symbol.iterator]=()=>{throw Error('guest array iterator');};
-    if(__nativeStringify(__nativeParse('[1]'))!=='[1]') throw Error('primordial wire');
+    JSON.parse=JSON.stringify=()=>{throw Error('guest JSON method');};
   `,
         'execute',
       ),
@@ -75,9 +165,9 @@ test.each(['direct', 'instance', 'session'] as const)(
         'execute',
       ),
     ];
-    const { store, start } = await setup(f);
+    const { store, startWithWrapper } = await setup(f);
     try {
-      const state = await start(invocation === 'direct' ? f.target.id : f.root.id);
+      const state = await startWithWrapper(invocation === 'direct' ? f.target.id : f.root.id);
       expect(state.status, state.error).toBe('completed');
       expect(state.result?.DATA).toEqual({
         date: '2024-02-29T01:02:03.456Z',
@@ -85,7 +175,7 @@ test.each(['direct', 'instance', 'session'] as const)(
         double: 1.25,
         infinite: null,
         long: { $xteaLong: '9007199254740993' },
-        decimal: '123.450',
+        decimal: '12.300',
         text: 'a',
         yes: true,
         nil: null,
@@ -103,7 +193,7 @@ test.each(['direct', 'instance', 'session'] as const)(
 );
 
 test.each(['instance', 'session'] as const)(
-  'RV-09 %s restores the original Date in place before rebinding Map roots',
+  'RV-09 hostile-hook %s restores the original Date in place before rebinding Map roots',
   async (invocation) => {
     const f = returnMapIdentityFixture('XF000', invocation, 'fresh');
     f.target.scripts = [
@@ -123,7 +213,7 @@ test.each(['instance', 'session'] as const)(
       headerRule(
         `
       const original=new Date(1), invalid=new Date(NaN), becomesInvalid=new Date(3);
-      const local=new ScriptMap();local.put(original,'same key');
+      const local=new instance.parmMap.constructor();local.put(original,'same key');
       instance.parmMap.put('DATE',original);instance.parmMap.put('INVALID',invalid);
       instance.parmMap.put('BECOMES_INVALID',becomesInvalid);
       Date.prototype.setTime=()=>{throw Error('patched Date.setTime');};
@@ -192,7 +282,7 @@ const transferTagKeys = [
 ];
 
 test.each(['instance', 'session'] as const)(
-  'RV-11/RV-05 %s preserves tag-shaped keys and Date aliases without guest hooks',
+  'RV-11/RV-05 hostile-hook %s preserves tag-shaped keys and Date aliases without guest hooks',
   async (invocation) => {
     const f = returnMapIdentityFixture('XF000', invocation, 'fresh');
     f.target.scripts = [
@@ -222,7 +312,7 @@ test.each(['instance', 'session'] as const)(
     f.root.scripts = [
       headerRule(
         `
-      const when=new Date(42), detail={count:1}, map=new ScriptMap({key:'parent'}), ctx={when,detail,map};
+      const when=new Date(42), detail={count:1}, map=new instance.parmMap.constructor({key:'parent'}), ctx={when,detail,map};
       when.note='parent'; when.detail=detail; when.sharedMap=map; when.removed='remove me';
       const invalid=new Date(NaN), single=new Date(43), tags={};
       single.$xteaLong='42';
@@ -233,7 +323,7 @@ test.each(['instance', 'session'] as const)(
       instance.parmMap.put('CTX',ctx);instance.parmMap.put('DATE',when);instance.parmMap.put('INVALID',invalid);
       instance.parmMap.put('SINGLE',single);instance.parmMap.put('TAGS',tags);
       Date.prototype.toJSON=function(){instance.setProcessLog('Date toJSON ran');return 'changed by guest';};
-      Object.defineProperty(ScriptMap,Symbol.hasInstance,{value(){throw Error('parent guest hasInstance');}});
+      Object.defineProperty(map.constructor,Symbol.hasInstance,{value(){throw Error('parent guest hasInstance');}});
       const hook={runs:0};
       for(const method of ['has','add','delete']) Set.prototype[method]=()=>{hook.runs++;throw Error('guest Set.'+method);};
       ${invocation === 'instance' ? `instance.callFunction('${f.target.id}');const child=instance.returnMap;` : `const child=session.executeFunction('${f.target.id}',instance.parmMap);`}
@@ -244,7 +334,7 @@ test.each(['instance', 'session'] as const)(
       if(child.get('SINGLE')!==single || single.$xteaLong!=='43' || child.get('TAGS')!==tags) throw Error('tag reference identity');
       for(const key of ${JSON.stringify(transferTagKeys)}) if(when[key]!=='child:'+key || tags[key]!=='child:'+key) throw Error('returned key '+key);
       const fresh=child.get('NEW_TAG'), node=child.get('NEW_NODE');
-      if(fresh instanceof LongBox || fresh.$xteaLong!=='47' || node instanceof LongBox || node.t!=='long' || node.v!=='48') throw Error('ordinary return record interpreted as Long');
+      if(Object.getPrototypeOf(fresh)!==Object.prototype || fresh.$xteaLong!=='47' || Object.getPrototypeOf(node)!==Object.prototype || node.t!=='long' || node.v!=='48') throw Error('ordinary return record interpreted as Long');
       if(hook.runs!==0) throw Error('guest Set hook ran');
       instance.returnMap.put('RESULT',{when,note:when.note,single,invalid,fresh,node});
     `,
@@ -306,33 +396,38 @@ const supportedCallValues = [
   ['null', 'null', 'x===null'],
   [
     'long',
-    "new LongBox('9007199254740993')",
-    "x instanceof LongBox && x.text==='9007199254740993'",
+    'long',
+    "typeof x==='object' && x!==null && String(x)==='9007199254740993' && Number(x)===9007199254740992",
   ],
-  ['decimal', "new DecimalBox('12.300')", "x instanceof DecimalBox && x.text==='12.300'"],
-  ['bytes', "__bytesFromWire('AP+A')", 'x instanceof NativeByteArray && x.length===3 && x[1]===-1'],
+  [
+    'decimal',
+    'decimal',
+    "typeof x==='object' && x!==null && String(x)==='12.300' && Number(x)===12.3",
+  ],
+  [
+    'bytes',
+    'bytes',
+    'x instanceof Int8Array && x.length===3 && x[0]===0 && x[1]===-1 && x[2]===-128',
+  ],
   [
     'binary',
-    "new XFByteArray(__bytesFromWire('AP+A'))",
-    'x instanceof XFByteArray && x.getInternalValue()[1]===-1',
+    'binary',
+    "typeof x.getExternalValue==='function' && x.getInternalValue()===wire.get('bytes') && x.getInternalValue()[1]===-1",
   ],
-  [
-    'blob',
-    "new NativeBlob(__bytesFromWire('AP+A'))",
-    'x instanceof NativeBlob && x.getBytes(1,3)[1]===-1',
-  ],
-  ['clob', "new NativeClob('雪')", "x instanceof NativeClob && x.getSubString(1,1)==='雪'"],
+  ['blob', 'blob', 'x.length()===3 && x.getBytes(1,3)[1]===-1'],
+  ['clob', 'clob', "x.length()===1 && x.getSubString(1,1)==='雪'"],
   ['date', 'new Date(42)', 'x instanceof Date && x.getTime()===42'],
   ['invalidDate', 'new Date(NaN)', 'x instanceof Date && Number.isNaN(x.getTime())'],
   ['array', '[1,,false]', 'Array.isArray(x) && x.length===3 && !(1 in x) && x[2]===false'],
-  ['map', "new ScriptMap({key:'value'})", "x.get('key')==='value'"],
+  ['map', "new instance.parmMap.constructor({key:'value'})", "x.get('key')==='value'"],
   ['record', '({note:2})', 'Object.getPrototypeOf(x)===Object.prototype && x.note===2'],
 ] as const;
 
 test.each(['instance', 'session'] as const)(
-  'closed call wire %s preserves every listed value and shared reference',
+  'closed call wire ordinary-script %s preserves every listed value and shared reference',
   async (api) => {
     const f = returnMapIdentityFixture('XF000', api, 'fresh');
+    const source = carrierFixture(f, true);
     const check = supportedCallValues
       .map(
         ([key, , predicate]) => `{
@@ -355,7 +450,10 @@ test.each(['instance', 'session'] as const)(
     f.root.scripts = [
       headerRule(
         `
-    const wire=new ScriptMap(), date=new Date(1), record={};
+    ${source.operator}
+    ${source.wrapper}
+    binary.setInternalValue(bytes);
+    const wire=new instance.parmMap.constructor(), date=new Date(1), record={};
     ${supportedCallValues.map(([key, expression]) => `{const value=${expression};wire.put('${key}',value);date['${key}']=value;record['${key}']=value;}`).join('\n')}
     instance.parmMap.put('WIRE',wire);instance.parmMap.put('MEMBERS',date);instance.parmMap.put('RECORD',record);
     ${api === 'instance' ? `instance.callFunction('${f.target.id}');const result=instance.returnMap;` : `const result=session.executeFunction('${f.target.id}',instance.parmMap);`}
@@ -366,9 +464,9 @@ test.each(['instance', 'session'] as const)(
         'execute',
       ),
     ];
-    const { store, start } = await setup(f);
+    const { store, startWithWrapper } = await setup(f);
     try {
-      const state = await start(f.root.id);
+      const state = await startWithWrapper(f.root.id);
       expect(state.status, state.error).toBe('completed');
       expect(state.result?.OK).toBe(true);
     } finally {
@@ -424,20 +522,21 @@ for (const api of ['instance', 'session'] as const)
     ['named array member', 'Object.assign([],{extra:1})', 'named array member (D16(a))'],
     [
       'fabricated BLOB',
-      'Object.create(NativeBlob.prototype)',
+      'Object.create(Object.getPrototypeOf(blob))',
       'unsupported object prototype or carrier',
     ],
     [
       'byte array length hook',
-      "(()=>{const bytes=__bytesFromWire('AP+A');Object.defineProperty(bytes,'length',{get(){instance.setProcessLog('hook ran');return 0;}});return bytes;})()",
+      "Object.defineProperty(bytes,'length',{get(){instance.setProcessLog('hook ran');return 0;}})",
       'unsupported byte-array own property',
     ],
-  ])('RV-13 %s child result is terminal via ' + api, async (_kind, value, error) => {
+  ])('RV-13 hostile-hook %s child result is terminal via ' + api, async (kind, value, error) => {
     const f = returnMapIdentityFixture('XF000', api, 'fresh');
+    const source = kind === 'named array member' ? '' : carrierFixture(f).operator;
     const table = f.headerEdit.table;
     f.target.scripts = [
       headerRule(
-        `instance.createTableOperator("update ${table} set TITLE='child write' where TENANT=2026").execute();instance.returnMap.put('RESULT',${value});`,
+        `${source}instance.createTableOperator("update ${table} set TITLE='child write' where TENANT=2026").execute();instance.returnMap.put('RESULT',${value});`,
         'execute',
       ),
     ];
@@ -594,13 +693,15 @@ const refusedDateProperties = {
   'nested undefined': 'when.note={missing:undefined};',
   'nested cycle': 'const loop={};loop.self=loop;when.note=loop;',
   'named array member': 'when.note=[];when.note.extra=1;',
-  'Map with numeric key': "const map=new ScriptMap();map.put(7,'kept');when.note=map;",
+  'Map with numeric key':
+    "const map=new instance.parmMap.constructor();map.put(7,'kept');when.note=map;",
   'byte array length hook':
-    "const b=__bytesFromWire('AP+A');Object.defineProperty(b,'length',{get(){instance.setProcessLog('Date accessor ran');return 0;}});when.note=b;",
-  'fabricated BLOB': 'when.note=Object.create(NativeBlob.prototype);',
-  'fabricated Long': "when.note=Object.assign(Object.create(LongBox.prototype),{text:'42'});",
+    "when.note=Object.defineProperty(bytes,'length',{get(){instance.setProcessLog('Date accessor ran');return 0;}});",
+  'fabricated BLOB': 'when.note=Object.create(Object.getPrototypeOf(blob));',
+  'fabricated Long':
+    "when.note=Object.assign(Object.create(Object.getPrototypeOf(long)),{text:'42'});",
   'nested Map with numeric key':
-    "const map=new ScriptMap();map.put(7,'kept');when.note={nested:[new ScriptMap({map})]};",
+    "const map=new instance.parmMap.constructor();map.put(7,'kept');when.note={nested:[new instance.parmMap.constructor({map})]};",
 };
 
 for (const invocation of ['instance', 'session'] as const)
@@ -608,6 +709,9 @@ for (const invocation of ['instance', 'session'] as const)
     `RV-11 ${invocation} refuses a Date with %s before calling the child`,
     async (kind, property) => {
       const f = returnMapIdentityFixture('XF000', invocation, 'fresh');
+      const source = ['byte array length hook', 'fabricated BLOB', 'fabricated Long'].includes(kind)
+        ? carrierFixture(f).operator
+        : '';
       const table = f.document.tables.find(({ id }) => id === f.headerEdit.table)!;
       const write = (title: string) =>
         `instance.createTableOperator("update ${table.id} set TITLE='${title}' where TENANT=2026").execute();`;
@@ -623,6 +727,7 @@ for (const invocation of ['instance', 'session'] as const)
         if(instance.parmMap.get('CHECKPOINT')) { ${write('checkpoint')} instance.commit(); }
         else {
         ${write('uncommitted')}
+        ${source}
         const when=new Date(42); ${property}
         instance.parmMap.put('CTX',{when});
         try { ${invocation === 'instance' ? `instance.callFunction('${f.target.id}');` : `session.executeFunction('${f.target.id}',instance.parmMap);`} }

@@ -10,7 +10,7 @@ const {setValue:inputFieldSetValue,getValue:inputFieldGetValue,getStringNumber:i
 class OptionDialog {
   constructor() { this.options=[]; this.width=0; }
   clear() { this.options=[]; }
-  addOption(text) { this.options.push(String(text)); }
+  addOption(text) { __arrayPush(this.options,String(text)); }
   getOptionAt(index) {
     // Nashorn's Java int argument conversion is ToInt32, not RPC reply validation.
     const nativeIndex=Number(index)>>0;
@@ -22,7 +22,7 @@ class OptionDialog {
     // XFOptionDialog caches its first automatic width. Browser fonts replace Swing
     // FontMetrics: estimate 8px Latin / 16px wide glyphs, with the source's 30px margin.
     const payload=__adapterWire(()=>{
-      if(this.width===0) this.width=30+Math.max(0,...this.options.map(text=>Array.from(text).reduce((sum,ch)=>sum+(ch.codePointAt(0)>255?16:8),0)));
+      if(this.width===0) this.width=30+Math.max(0,...__arrayMap(this.options,text=>Array.from(text).reduce((sum,ch)=>sum+(ch.codePointAt(0)>255?16:8),0)));
       return {kind:'option',title:String(title),message:'',options:this.options,fields:[],width:this.width};
     });
     const reply=__xteaControl('dialog',payload);
@@ -32,9 +32,9 @@ class OptionDialog {
 class InputField {
   constructor(caption,type,area,key,parmID) {
     this.parmID=String(parmID);
-    if(!['ALPHA','KANJI','TEXTAREA','ZEROFILL','NUMERIC','DATE','LISTBOX','CHECKBOX','PASSWORD'].includes(String(type)))
+    if(!__arrayIncludes(['ALPHA','KANJI','TEXTAREA','ZEROFILL','NUMERIC','DATE','LISTBOX','CHECKBOX','PASSWORD'],String(type)))
       __refuseAdapter('未対応のInputDialog入力タイプです: '+type);
-    this.state={key,parmID:this.parmID,caption:String(caption),type:String(type),area:[-1,0,1].includes(area)?area:0,
+    this.state={key,parmID:this.parmID,caption:String(caption),type:String(type),area:__arrayIncludes([-1,0,1],area)?area:0,
       editable:true,size:10,decimal:0,value:type==='CHECKBOX'?false:type==='LISTBOX'?null:'',comment:'',items:[],...(type==='LISTBOX'?{itemIndex:-1}:{})};
   }
   getParmID() { return this.parmID; }
@@ -58,7 +58,7 @@ class InputField {
   getStringNumber(text) { return inputFieldStringNumber(text,this.state.decimal); }
   addItem(label,value) {
     if(this.state.type!=='LISTBOX')return;
-    this.state.items.push({label:String(label),value}); if(this.state.items.length===1){this.state.value=value;this.state.itemIndex=0;}
+    __arrayPush(this.state.items,{label:String(label),value}); if(this.state.items.length===1){this.state.value=value;this.state.itemIndex=0;}
   }
   getItem() {
     if(this.state.type!=='LISTBOX')return null;
@@ -67,7 +67,7 @@ class InputField {
   getItemCount() { return this.state.type==='LISTBOX'?this.state.items.length:0; }
   setComment(comment) { this.state.comment=String(comment); }
   setPrompter(functionId,sendFrom,sendTo,receiveFrom,receiveTo) {
-    if(!['ALPHA','ZEROFILL','NUMERIC'].includes(this.state.type))return;
+    if(!__arrayIncludes(['ALPHA','ZEROFILL','NUMERIC'],this.state.type))return;
     this.state.prompt={functionId:String(functionId),sendFrom:String(sendFrom),sendTo:String(sendTo),
       receiveFrom:String(receiveFrom),receiveTo:String(receiveTo)};
   }
@@ -83,7 +83,7 @@ class InputField {
     __refuseAdapter('InputDialog chooser approval requires an authorized host filesystem adapter. No native chooser is configured.');
   }
 }
-class InputFieldList extends Array {
+class InputFieldList extends globalThis.Array {
   size() { return this.length; }
   get(index) { if(!Number.isInteger(index)||index<0||index>=this.length)throw new Error('InputDialog field index out of range'); return this[index]; }
 }
@@ -103,13 +103,13 @@ class InputDialog {
   getSession() { return session; }
   addField(caption,type,area=0,parmID='') {
     const field=new InputField(caption,type,Number(area),String(this.fields.length),parmID);
-    this.fields.push(field); return field;
+    __arrayPush(this.fields,field); return field;
   }
-  getValueOfFieldByParmID(id) { return this.fields.find(field=>field.parmID===String(id))?.getValue() ?? null; }
+  getValueOfFieldByParmID(id) { return __arrayFind(this.fields,field=>field.parmID===String(id))?.getValue() ?? null; }
   request(title) {
     this.visible=true;
     try {
-      const payload=__adapterWire(()=>({kind:'input',title:String(title),message:this.message,width:this.width,messageHeight:this.messageHeight,options:[],fields:this.fields.map(f=>f.state)}));
+      const payload=__adapterWire(()=>({kind:'input',title:String(title),message:this.message,width:this.width,messageHeight:this.messageHeight,options:[],fields:__arrayMap(this.fields,f=>f.state)}));
       const reply=__xteaControl('dialog',payload);
       return __adapterWire(()=>{
         // Replies are validated drafts or trusted prompt setValue results. Do not format a
@@ -117,7 +117,7 @@ class InputDialog {
         for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key)) {
           field.state.value=reply.values[field.state.key];
           if(field.state.type==='LISTBOX') {
-            const index=reply.inputItems?.[field.state.key] ?? field.state.items.findIndex(item=>JSON.stringify(item.value)===JSON.stringify(field.state.value));
+            const index=reply.inputItems?.[field.state.key] ?? __arrayFindIndex(field.state.items,item=>__nativeStringify(item.value)===__nativeStringify(field.state.value));
             field.state.itemIndex=index;
             field.state.value=index<0?null:field.state.items[index].value;
           }

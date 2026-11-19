@@ -30,7 +30,7 @@ export function readGuestError(
 // revoked proxies. Error extraction reads own data descriptors only.
 export const guestExtractionBootstrap = `
   const [__nativeStringify,__nativeParse,__isGuestProxy,__readGuestError,__jsonUnchanged] = (()=>{
-    const originalJSON=JSON, global=globalThis, {stringify,parse}=JSON, own=Object.getOwnPropertyDescriptor;
+    const global=globalThis, originalJSON=global.JSON, {stringify,parse}=originalJSON, own=Object.getOwnPropertyDescriptor;
     const proto=Object.getPrototypeOf, define=Object.defineProperty, hasOwn=Object.hasOwn;
     const data=(object,key)=>{const d=own(object,key);return d && hasOwn(d,'value') ? d.value : undefined;};
     const nativeProxy=Proxy, revocable=Proxy.revocable, tracked=new WeakSet();

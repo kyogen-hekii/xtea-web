@@ -1,4 +1,9 @@
 import {
+  assembleScript,
+  retainedOwnerProgram,
+  scriptFunctionsText,
+} from './application-script-source';
+import {
   getQuickJS,
   newAsyncContext,
   type QuickJSContext,
@@ -10,7 +15,6 @@ import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-re
 import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
-  retainedScriptBindings,
   batchColumnEditable,
   batchFields,
   batchFieldEditable,
@@ -36,8 +40,18 @@ import {
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
-import { scriptHostEnvironment, type InitialReturnEdits } from './application-script-environment';
-import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
+import {
+  callGuestAsync,
+  guestIntrinsics,
+  publishScriptGlobals,
+  scriptHostEnvironment,
+  type InitialReturnEdits,
+} from './application-script-environment';
+import {
+  TableEvaluators,
+  type EvaluatorProgramRequest,
+  type EvaluatorRequest,
+} from './application-table-evaluator';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import {
   assertTransactionCheckpointAllowed,
@@ -93,7 +107,7 @@ const quickJS = await getQuickJS();
 /** Shared by initial close preparation and callback-free terminal finalization.
  * XF310:1074–1075 compares native text: Double99 is99.0, not String/Long99. */
 const retainsDeleteCode = `(code,longText)=> {
-  if(code==null || (typeof code==='number' && !Number.isFinite(code)) || (longText===undefined && !['string','number','boolean'].includes(typeof code)))
+  if(code==null || (typeof code==='number' && !Number.isFinite(code)) || (longText===undefined && !__arrayIncludes(['string','number','boolean'],typeof code)))
     throw Error('RETURN_CODE must be a non-null scalar (key missing, null or invalid).');
   return code==='99' || (longText!==undefined && BigInt(longText)===99n);
 }`;
@@ -143,6 +157,9 @@ export class RuleExecution {
     return this.document.functions.some((fn) => fn.id === this.functionId && fn.type === 'XF310');
   }
   private trustedParser?: QuickJSHandle;
+  private dynamicScripts = new Map<string, string>();
+  private dynamicTab: string | null = null;
+  private ownerCommand?: QuickJSHandle;
   private trustedErrorReader?: QuickJSHandle;
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
@@ -345,8 +362,8 @@ export class RuleExecution {
         ? vm.true
         : vm.false,
     );
-    vm.setProp(vm.global, '__nativeEvaluatorInsertAC', nativeEvaluatorInsertAC);
-    nativeEvaluatorInsertAC.dispose();
+    const bridgeHandles = new Map<string, QuickJSHandle>();
+    bridgeHandles.set('__nativeEvaluatorInsertAC', nativeEvaluatorInsertAC);
     const evaluators = new TableEvaluators(
       this.db,
       this.document,
@@ -374,15 +391,13 @@ export class RuleExecution {
           throw failure;
         }
       });
-      vm.setProp(vm.global, name, handle);
-      handle.dispose();
+      bridgeHandles.set(name, handle);
     };
     const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
       // Read only a plain string message through the VM, without guest coercion.
       this.terminalHostFailure ??= terminalHostError(adapterTransferError(vm, error));
     });
-    vm.setProp(vm.global, '__adapterRefusal', adapterRefusal);
-    adapterRefusal.dispose();
+    bridgeHandles.set('__adapterRefusal', adapterRefusal);
     const refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) => {
       try {
         throw terminalHostError(
@@ -395,21 +410,42 @@ export class RuleExecution {
         throw error;
       }
     });
-    vm.setProp(vm.global, '__refuseGuestTransport', refuseTransport);
-    refuseTransport.dispose();
+    bridgeHandles.set('__refuseGuestTransport', refuseTransport);
     bridge('__evaluator', (input: EvaluatorRequest) => evaluators.request(input));
-    bridge('__reportCompile', (text: string) =>
-      retainedScriptBindings(
-        text +
-          '\n' +
-          this.document.scripts
-            .filter(
-              (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
-            )
-            .map((script) => script.text)
-            .join('\n'),
-      ),
-    );
+    bridge('__evaluatorCompile', (input: EvaluatorProgramRequest) => evaluators.program(input));
+    const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
+    const shared = scriptFunctionsText(this.document.scripts);
+    const pending = new Map<number, { cache: string; source: string }>();
+    let nextProgram = 0;
+    bridge('__dynamicProgram', (input: string | number) => {
+      if (typeof input === 'number') {
+        const selected = pending.get(Math.abs(input));
+        pending.delete(Math.abs(input));
+        if (selected && input > 0 && !this.dynamicScripts.has(selected.cache))
+          this.dynamicScripts.set(selected.cache, selected.source);
+        return null;
+      }
+      const assembled = assembleScript(input, shared, ownerType === 'XF000');
+      if (assembled === undefined) return null;
+      const cache =
+        ownerType === 'XF100' || (ownerType === 'XF110' && !this.batchEditing)
+          ? 'list'
+          : (ownerType === 'XF300' || ownerType === 'XF390') && this.dynamicTab !== null
+            ? 'detail:' + this.dynamicTab
+            : undefined;
+      const saved = cache === undefined ? undefined : this.dynamicScripts.get(cache);
+      const source = saved ?? assembled;
+      const program =
+        ownerType === 'XF390'
+          ? {
+              ...retainedOwnerProgram(source, 'XF390 executeScript'),
+              binding: this.reportBinding ?? null,
+            }
+          : { text: source };
+      if (cache === undefined || saved !== undefined) return program;
+      pending.set(++nextProgram, { cache, source });
+      return { ...program, token: nextProgram };
+    });
     bridge('__session', (input: { name: string; args: unknown[] }) => {
       evaluators.assertActive();
       if (!Object.hasOwn(methods, input.name))
@@ -434,7 +470,11 @@ export class RuleExecution {
     bridge('__table', (input: OperatorRequest) => {
       evaluators.assertActive();
       const result = executeTableOperator(this.db, this.document, input, this.functionId);
-      if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
+      if (
+        ['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) &&
+        typeof result === 'number' &&
+        result > 0
+      )
         evaluators.noteWrite();
       return result;
     });
@@ -490,8 +530,7 @@ export class RuleExecution {
           }
         })();
       });
-      vm.setProp(vm.global, '__control', handle);
-      handle.dispose();
+      bridgeHandles.set('__control', handle);
     } else
       bridge('__control', (input: { action: string; args: unknown[] }) => {
         evaluators.assertActive();
@@ -521,7 +560,11 @@ export class RuleExecution {
           new Error('この実行場面で未対応のInstance APIです: ' + input.action),
         );
       });
-    this.serialize(`
+    const bridgeNames = [...bridgeHandles.keys()];
+    try {
+      using factory = this.unwrap(
+        vm.evalCode(`( (${[...bridgeNames, ...(!this.offerLog ? ['__processLog'] : [])].join(',')}) => {
+      ${guestIntrinsics}
       let __cells=Object.create(null);
       const __stageCells={main:__cells,sublist:Object.create(null)};
       const __scopes=Object.create(null);
@@ -530,44 +573,66 @@ export class RuleExecution {
       // Retained native Bindings are guest objects, never serialized snapshots.
       // Declaration lowering preserves ordinary JavaScript function-local scopes;
       // instance/Maps and inherited header cells stay actual shared guest objects.
-      const __reportBindings=Object.create(null);
-      let __reportBindingId=null;
+      const __reportBindings=Object.create(null), __nativeEval=eval, __reportApply=Reflect.apply;
+      const __reportCreate=Object.create, __reportAssign=Object.assign, __reportHasOwn=Object.hasOwn;
+      const __reportDelete=Reflect.deleteProperty, __reportGlobal=globalThis, __reportProxy=Proxy, __reportHas=Reflect.has;
+      const __newReportRunner=__nativeEval('(function(__reportScope){return function(__reportSource){with(__reportScope){return eval(__reportSource);}}})');
+      const __reportUnscopables=Symbol.unscopables;
       function __newReportBinding() {
-        const bindings=Object.assign(Object.create(null),__cells,{instance});
-        const proxy=new Proxy(bindings, {
-          has:(_,key)=>typeof key==='string' && !['__reportSource','eval'].includes(key),
-          get:(target,key)=>{
-            if(key===Symbol.unscopables) return undefined;
-            if(Object.hasOwn(target,key)) return target[key];
-            // Host adapters are lexical bindings, not global-object properties.
-            if(typeof key!=='string' || !/^[A-Za-z_$][\\w$]*$/.test(key)) return undefined;
-            try { return eval(key); } catch { return undefined; }
+        const __reportLocals=__reportAssign(__reportCreate(null),__cells,{instance});
+        const __reportDeclared=__reportCreate(null), __reportForwarded=__reportCreate(null);
+        let __reportEntering=false;
+        const __reportScope=new __reportProxy(__reportLocals, {
+          has:(target,key)=>{
+            if(key==='eval') return __reportEntering || __reportHas(__reportGlobal,key);
+            if(typeof key!=='string' || key==='__reportSource' || key==='__reportScope') return false;
+            if(__reportHasOwn(target,key)) return true;
+            if(__reportHas(__reportGlobal,key)){__reportForwarded[key]=true;return true;}
+            return !__reportForwarded[key];
           },
-          set:(target,key,value)=>{target[key]=value;return true;}
+          get:(target,key)=>{
+            if(key===__reportUnscopables) return undefined;
+            if(key==='eval') {
+              if(__reportEntering){__reportEntering=false;return __nativeEval;}
+              return __reportGlobal.eval;
+            }
+            if(__reportHasOwn(target,key)) return target[key];
+            if(__reportHas(__reportGlobal,key)) return __reportGlobal[key];
+            if(!__identifier(key)) return undefined;
+            try { return __nativeEval(key); } catch { return undefined; }
+          },
+          set:(target,key,value)=>{if(key==='eval') __reportGlobal.eval=value; else target[key]=value;return true;},
+          deleteProperty:(target,key)=>!__reportDeclared[key] && __reportDelete(key==='eval' || !__reportHasOwn(target,key) ? __reportGlobal : target,key)
         });
-        return {bindings,run:function(__reportSource){with(proxy){return eval(__reportSource);}}};
+        const __reportRun=__newReportRunner(__reportScope);
+        const __reportReceiver={bindings:__reportLocals};
+        return {bindings:__reportLocals,run(text,names){
+          for(let i=0;i<names.length;i++) {
+            const name=names[i]; __reportDeclared[name]=true;
+            if(!__reportHasOwn(__reportLocals,name)) __reportLocals[name]=undefined;
+          }
+          __reportEntering=true; try{return __reportApply(__reportRun,__reportReceiver,[text]);} finally {__reportEntering=false;}
+        }};
       }
       function __evalReportScript(id,text,names) {
         const binding=__reportBindings[id] ??= __newReportBinding();
-        __reportBindingId=id;
         __reportFieldBindings=binding.bindings;
-        for(const name of names) if(!Object.hasOwn(binding.bindings,name)) binding.bindings[name]=undefined;
-        return binding.run(text);
+        return binding.run(text,names);
       }
       ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type, this.transfer, this.initialReturn)}
       ${scriptDialogEnvironment}
-      __reportEvaluator=(text)=>{
-        const compiled=__nativeParse(__reportCompile(__nativeStringify(text)));
-        return __evalReportScript(__reportBindingId,compiled.text,compiled.names);
-      };
+      ${publishScriptGlobals}
+      __reportEvaluator=__evalReportScript;
       function __expose(cells,sublist) {
         // Remove the bindings actually exposed, including batch-only overlay names.
-        for (const [key,cell] of Object.entries(__cells)) if (globalThis[key]===cell) delete globalThis[key];
+        const prior=Object.keys(__cells);
+        for(let i=0;i<prior.length;i++) { const key=prior[i]; if(globalThis[key]===__cells[key]) delete globalThis[key]; }
         // XF310 public bindings prefer headers, but physical detail cells stay
         // independent in __scopes even when alias_field names collide.
         __cells=Object.assign(Object.create(null),cells,
           ${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF310' ? __headerCells : {},sublist ? __batchCells : {});
-        for (const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
+        const next=Object.keys(__cells);
+        for(let i=0;i<next.length;i++) globalThis[next[i]]=__cells[next[i]];
       }
       function __setBatchEditing(sublist) {
         __dynamicBatchEditing=sublist;
@@ -575,11 +640,10 @@ export class RuleExecution {
       }
       function __activate(id,entries,sublist,batchScope) {
         __dynamicBatchEditing=sublist;
-        if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF300' && Object.values(entries).some(spec=>spec.headerOwner)) __dynamicTab=null;
-        if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF390') __dynamicTab=Object.values(entries).some(spec=>spec.reportColumn) ? id : null;
         const cells=__scopes[id] ??= Object.create(null);
-        for (const spec of Object.values(entries)) {
-          const key=spec.alias+'_'+spec.definition.id;
+        const specifications=Object.values(entries);
+        for(let i=0;i<specifications.length;i++) {
+          const spec=specifications[i], key=spec.alias+'_'+spec.definition.id;
           let cell=cells[key];
           const fresh=!cell;
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
@@ -587,7 +651,7 @@ export class RuleExecution {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
             // Native byte snapshots must be captured after owner/report flags
             // and the current object have been initialized, not from wire text.
-            if (!inherited && !['BYTEA','BINARY','VARBINARY','BLOB','CLOB'].includes(spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
+            if (!inherited && !__arrayIncludes(['BYTEA','BINARY','VARBINARY','BLOB','CLOB'],spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
           if (spec.report && (!spec.header || spec.headerOwner)) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
           if (spec.reportColumn) { cell.reportColumn=true; cell.key=spec.reportKey; }
@@ -610,7 +674,7 @@ export class RuleExecution {
             // its origin/old; fresh/changed scalar inputs and ordinary list
             // columns still receive normal read coercion.
             const keepVirtualRead=spec.definition.virtual && spec.read===true &&
-              (native || !fresh && ['screen','batch','detail110','detail310'].includes(cell.kind) && cell.ruleAssigned && Object.is(cell.raw,spec.value));
+              (native || !fresh && __arrayIncludes(['screen','batch','detail110','detail310'],cell.kind) && cell.ruleAssigned && Object.is(cell.raw,spec.value));
             const initializedNativeColumn=fresh && native && spec.kind==='column' && spec.read===undefined && spec.value===null;
             if(keepVirtualRead) {
               if(fresh) cell.initializeCurrent();
@@ -625,8 +689,12 @@ export class RuleExecution {
             __headerCells[key]=cell;
           }
         }
-        for(const cell of Object.values(cells)) if(cell.binaryPendingColumn) {
-          cell.binaryValue.setTypeColumn(cell.binaryPendingColumn); cell.binaryPendingColumn=null;
+        const active=Object.values(cells);
+        for(let i=0;i<active.length;i++) {
+          const cell=active[i];
+          if(cell.binaryPendingColumn) {
+            cell.binaryValue.setTypeColumn(cell.binaryPendingColumn); cell.binaryPendingColumn=null;
+          }
         }
         // Batch phases must not replace the active detail row. SubList:531–543
         // exposes both binding sets for BC/reference/BU/AU/AC, with batch priority.
@@ -634,7 +702,20 @@ export class RuleExecution {
         // XF110:714–719 uses only its main columns, even when aliases coincide.
         __expose(__stageCells[sublist ? 'sublist' : 'main'],sublist);
       }
-    `).dispose();
+      return ((eval)=>(__trustedSource)=>eval(__trustedSource))(eval);
+    })`),
+        'environment',
+      );
+      this.ownerCommand = this.unwrap(
+        vm.callFunction(factory, vm.undefined, [
+          ...bridgeHandles.values(),
+          ...(!this.offerLog ? [vm.undefined] : []),
+        ]),
+        'environment',
+      );
+    } finally {
+      for (const handle of bridgeHandles.values()) handle.dispose();
+    }
     this.trustedErrorReader = this.serialize('__readGuestError');
     return vm;
   }
@@ -661,8 +742,18 @@ export class RuleExecution {
 
   /** The only synchronous gateway for host-authored guest work, including
    * binding, field collection, and Map serialization. Rule bodies use run(). */
+  private evalOwner(
+    text: string,
+    label: string,
+    turn: HostSerializationTurn | typeof ruleBodyTurn,
+  ) {
+    const vm = this.context(turn);
+    using source = vm.newString(text);
+    return this.unwrap(vm.callFunction(this.ownerCommand!, vm.undefined, source), label);
+  }
+
   private serialize(text: string, label = '') {
-    return this.serializeHost((turn) => this.unwrap(this.context(turn).evalCode(text), label));
+    return this.serializeHost((turn) => this.evalOwner(text, label, turn));
   }
 
   private serializeHost<T>(evaluate: (turn: HostSerializationTurn) => T): T {
@@ -890,7 +981,7 @@ export class RuleExecution {
   /** Select the XF300 detail-tab compiled-script namespace without replacing its VM. */
   setDynamicTab(tab: string | null) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.serialize(`__dynamicTab=${JSON.stringify(tab)}`).dispose();
+    this.dynamicTab = tab;
   }
 
   /** During an explicit reread, match existing DB rows without serializing guest objects.
@@ -1165,7 +1256,10 @@ export class RuleExecution {
         ? this.document.tables.find((item) => item.id === owner.table)
         : undefined;
     const scopeId = this.id(scope);
-    if (owner?.type === 'XF390') this.reportBinding = scopeId;
+    if (owner?.type === 'XF390') {
+      this.reportBinding = scopeId;
+      this.dynamicTab = this.reportDetailScopes.has(scope) ? String(scopeId) : null;
+    } else if (owner?.type === 'XF300' && table.id === owner.table) this.dynamicTab = null;
     const reportDetail = owner?.type === 'XF390' && this.reportDetailScopes.has(scope);
     const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
     if (owner?.type === 'XF310') {
@@ -1425,9 +1519,13 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     // Detail references are physical reads, even when SQL NULL equals the last
     // explicit assignment. Keep identity/control state but reset the value origin.
-    this.serialize(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
-      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell && !cell.definition.virtual && ((cell.isBytea() || cell.isBlobType() || cell.isClob()) ? ${JSON.stringify(readNative)} : cell.isDetail())) cell.load(value,true);
+    this.serialize(`{
+      const pairs=Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))});
+      for(let i=0;i<pairs.length;i++) {
+        const source=pairs[i][0], value=pairs[i][1];
+        const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+        if(cell && !cell.definition.virtual && ((cell.isBytea() || cell.isBlobType() || cell.isClob()) ? ${JSON.stringify(readNative)} : cell.isDetail())) cell.load(value,true);
+      }
     }`).dispose();
     this.setOld(
       scope,
@@ -1465,14 +1563,17 @@ export class RuleExecution {
     // The caller selects which readers ran: primary/XF110/XF300 readers include
     // virtual colors, but XF100 reference readers require result-set membership.
     // Keep color resets separate from S03's physical-value origin/null semantics.
-    this.trustedExpression`(()=>{for (const source of ${colorSources}) {
-      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell?.kind==='column') cell.setColor('black');
-    }
-    for (const source of ${sources}) {
-      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell?.kind==='column') cell.columnOrigin='read';
-    }})()`.dispose();
+    this.trustedExpression`(()=>{
+      const colors=${colorSources}, reads=${sources}, cells=__scopes[${this.id(scope)}];
+      for(let i=0;i<colors.length;i++) {
+        const cell=cells?.[colors[i].replace('.','_')];
+        if(cell?.kind==='column') cell.setColor('black');
+      }
+      for(let i=0;i<reads.length;i++) {
+        const cell=cells?.[reads[i].replace('.','_')];
+        if(cell?.kind==='column') cell.columnOrigin='read';
+      }
+    })()`.dispose();
   }
 
   /** After the native read/reference scripts, connect visible BYTEA fields to the
@@ -1485,7 +1586,8 @@ export class RuleExecution {
     const text = this.stringResult(
       () => this.trustedExpression`__hostWireJSON((()=>{
       const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={};
-      for(const field of fields) {
+      for(let i=0;i<fields.length;i++) {
+        const field=fields[i];
         if(field.definition.type!=='BYTEA' || !field.definition.attributes?.ByteaTypeField) continue;
         if(!field.binaryVisible && field.kind!=='detail110' && !field.report) continue;
         const type=fields.find(item=>item.definition.id===field.definition.attributes.ByteaTypeField);
@@ -1581,17 +1683,16 @@ export class RuleExecution {
     }
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const text = this.stringResult(() =>
-      this
-        .serialize(`__hostWireJSON(Object.fromEntries(Object.entries(${JSON.stringify(values)}).map(([source,value]) => {
+      this.serialize(`__hostWireJSON(__wireEntryMap(${JSON.stringify(values)},(value,source) => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if (!cell) return [source,value];
+      if (!cell) return value;
       const assigned=cell.ruleAssigned;
       cell.setValue(value);
       cell.ruleAssigned=assigned;
       // Keep exact numeric text; script getters alone can round Long/Double values.
       const transfer=cell.kind==='column' ? cell.columnReplyValue() : cell.raw;
-      return [source,transfer==null ? null : __transportText(transfer)];
-    })))`),
+      return transfer==null ? null : __transportText(transfer);
+    }))`),
     );
     Object.assign(scope, JSON.parse(text) as RecordValues);
   }
@@ -1612,10 +1713,14 @@ export class RuleExecution {
     const values = Object.fromEntries(
       Object.entries(snapshot).map(([source, value]) => [source.replace('.', '_'), value]),
     );
-    this.serialize(`for (const [key,value] of Object.entries(${JSON.stringify(values)})) {
-      const cell=__scopes[${this.id(scope)}]?.[key]; if (cell) {
-        if (${create} && cell.kind==='screen') cell.capturePrevious(cell.getNullValue(),true);
-        else cell.capturePrevious(value,${fromRead});
+    this.serialize(`{
+      const entries=Object.entries(${JSON.stringify(values)});
+      for(let i=0;i<entries.length;i++) {
+        const key=entries[i][0], value=entries[i][1];
+        const cell=__scopes[${this.id(scope)}]?.[key]; if (cell) {
+          if (${create} && cell.kind==='screen') cell.capturePrevious(cell.getNullValue(),true);
+          else cell.capturePrevious(value,${fromRead});
+        }
       }
     }`).dispose();
   }
@@ -1658,8 +1763,11 @@ export class RuleExecution {
   /** XF390_DetailColumn.initialize: reset local columns, never inherited headers. */
   initializeReportDetailColumns(scope: RecordValues) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
-      if(cell.kind==='column') {
+    this.serialize(`{
+      const fields=Object.values(__scopes[${this.id(scope)}] ?? {});
+      for(let i=0;i<fields.length;i++) {
+        const cell=fields[i];
+        if(cell.kind!=='column') continue;
         cell.color='black'; cell.columnOrigin='initialize'; cell.ruleAssigned=false;
         if(cell.isClob())cell.clobCurrent=null;
         if(cell.isBytea() || cell.isBlobType()) cell.binaryValue=null;
@@ -1702,7 +1810,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     return JSON.parse(
       this.stringResult(() =>
-        this.serialize(`__hostWireJSON(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+        this.serialize(`__hostWireJSON(__fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       const value=cell?.report ? cell.reportInternalValue() : cell?.kind==='column' ? cell.columnReplyValue() : null;
       // Raw/SQL/output snapshot, deliberately distinct from the XF390 sorted
@@ -1720,7 +1828,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     return JSON.parse(
       this.stringResult(() =>
-        this.serialize(`__hostWireJSON(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+        this.serialize(`__hostWireJSON(__fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(!cell) throw Error('PDF明細列が見つかりません: '+source);
       return [source,cell.reportColumnBufferValue()];
@@ -1839,12 +1947,14 @@ export class RuleExecution {
       if(!entry) return {};
       if(!__wireHasOwn(entry,'value')) __transportRefusal('INITIAL_MESSAGE accessor');
       const value=entry.value;
-      if(value!==null && typeof value!=='string') throw Error('INITIAL_MESSAGE must be a string or null.');
+      if(value!==null && typeof value!=='string') return {invalid:true};
       __deleteHostMapKey(map,'INITIAL_MESSAGE');
       return {message:value===null?'':value};
     })())`),
     );
-    return JSON.parse(text).message;
+    const result = JSON.parse(text) as { invalid?: true; message?: string };
+    if (result.invalid) throw new StorageError('INITIAL_MESSAGE must be a string or null.', 422);
+    return result.message;
   }
 
   removeMapKeys(name: 'parmMap' | 'returnMap', keys: readonly string[]) {
@@ -1919,6 +2029,16 @@ export class RuleExecution {
       const roots=__graphRoots(__nativeParse(${JSON.stringify(JSON.stringify(roots ?? null))}));
       const pairs=__wireEntries(__restoreMap(raw,roots));
       for(let i=0;i<pairs.length;i++) __putHostMapKey(instance.returnMap,pairs[i][0],pairs[i][1]);
+    }`).dispose();
+  }
+
+  /** Reattach the failed owner's already captured return Map, not its input copy. */
+  restoreCapturedReturnMap() {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      const map=__wireGet(__objects,__incomingGraph?.returnedMapId);
+      if(!__isScriptMap(map)) __transportRefusal('returnMap must be a Map');
+      instance.returnMap=map;
     }`).dispose();
   }
 
@@ -2136,7 +2256,10 @@ export class RuleExecution {
     for (const source of this.sources(scripts, event + '/' + phase)) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       try {
-        this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
+        this.unwrap(
+          await callGuestAsync(this.asyncVm, this.ownerCommand!, [source.text]),
+          source.label,
+        ).dispose();
         this.evaluators?.assertActive();
       } catch (error) {
         markRuleBodyError(error);
@@ -2223,8 +2346,7 @@ export class RuleExecution {
     for (const source of this.sources(scripts, label)) {
       // Native read scripts may commit/rollback; trusted host serializers may not.
       try {
-        const ruleBody = () =>
-          this.unwrap(this.context(ruleBodyTurn).evalCode(source.text), source.label);
+        const ruleBody = () => this.evalOwner(source.text, source.label, ruleBodyTurn);
         (this.syncControl ? ruleBody() : this.withSynchronousBudget(ruleBody)).dispose();
         this.evaluators?.assertActive();
       } catch (error) {
@@ -2237,8 +2359,8 @@ export class RuleExecution {
     if (scripts.length) this.scriptObserved = true;
     const binding = this.reportBinding;
     const wrap = (text: string) => {
-      if (binding === undefined) return '(0,eval)(' + JSON.stringify(text) + ')';
-      const lowered = retainedScriptBindings(text);
+      if (binding === undefined) return '__nativeEval(' + JSON.stringify(text) + ')';
+      const lowered = retainedOwnerProgram(text, 'XF390 ' + label);
       return (
         '__evalReportScript(' +
         binding +
@@ -2249,34 +2371,17 @@ export class RuleExecution {
         ')'
       );
     };
-    if (binding !== undefined) {
-      // XF390:1257–1277 appends ScriptFunctions to EACH actual rule eval.
-      const shared = this.document.scripts
-        .filter((script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T')
-        .map((script) => script.text)
-        .join('\n');
-      for (const script of scripts.filter((script) => script.text !== ''))
+    const shared = scriptFunctionsText(this.document.scripts);
+    for (const script of scripts) {
+      // All native owner evalScript methods append directly per nonempty body.
+      // Session.java:806–807 instead evaluates LoginScript by itself.
+      const source = assembleScript(script.text, script.event === 'LoginScript' ? '' : shared);
+      if (source !== undefined)
         yield {
-          text: wrap(script.text + '\n' + shared),
+          text: wrap(source),
           label: (script.name || script.id) + ' [' + label + ']',
         };
-      return;
     }
-    if (!this.sharedLoaded) {
-      this.sharedLoaded = true;
-      for (const shared of this.document.scripts.filter(
-        (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
-      ))
-        yield {
-          text: wrap(shared.text),
-          label: shared.name || shared.id,
-        };
-    }
-    for (const script of scripts)
-      yield {
-        text: wrap(script.text),
-        label: (script.name || script.id) + ' [' + label + ']',
-      };
   }
 
   close() {
@@ -2292,6 +2397,8 @@ export class RuleExecution {
       this.listBindingTemplates.clear();
       this.listBindingMetadata.clear();
       this.trustedParser?.dispose();
+      this.ownerCommand?.dispose();
+      this.ownerCommand = undefined;
       this.trustedErrorReader?.dispose();
       this.trustedParser = undefined;
       this.trustedErrorReader = undefined;

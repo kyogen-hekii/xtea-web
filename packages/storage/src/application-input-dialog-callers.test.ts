@@ -251,11 +251,9 @@ for (const mutation of ['insert', 'update', 'delete'] as const)
         promptFailures: true,
       });
       expect(result.count).toBe(mode === 'preview' ? 1 : 2);
-      expect(result.state.status, result.state.error).toBe(
-        mode === 'uncommitted' ? 'failed' : 'completed',
-      );
-      if (mode === 'uncommitted') expect(result.state.error).toContain('未確定');
-      else expect(result.state.result?.COUNT).toBe(mode === 'preview' ? 0 : 1);
+      expect(result.state.status, result.state.error).toBe('completed');
+      // Native XF000 publishes the valid Map; host cleanup discards unresolved SQL.
+      expect(result.state.result?.COUNT).toBe(mode === 'preview' ? 0 : 1);
       expect(result.state.commits).toBe(mode === 'save' ? 1 : 0);
       if (mode === 'save') {
         const after = h.snapshot();
@@ -377,10 +375,17 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         expect(failed.aggregateSaved).toBeUndefined();
         expect(failed.pending).toBeUndefined();
         expect(failed.logs.join('\n')).toContain(diagnosis);
+      } else if (kind === 'XF000') {
+        expect(failed).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { RETURN_CODE: '99' },
+        });
+        expect(failed.logs.join('\n')).toContain(diagnosis);
       } else
-        expect(
-          failed.error ?? failed.result?.RETURN_MESSAGE ?? failed.pending?.dialog.message,
-        ).toContain(diagnosis);
+        expect(failed.error ?? failed.pending?.dialog.message ?? failed.logs.join('\n')).toContain(
+          diagnosis,
+        );
       const rejected = h.snapshot();
       expect(rejected).toEqual({
         ...before,

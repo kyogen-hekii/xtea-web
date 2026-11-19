@@ -238,6 +238,7 @@ for (const type of ['XF110', 'XF310'] as const)
         }
         expect(s.pending?.dialog.title, s.error).toBe('After evaluator mutation');
         expect(h.snapshot()).toEqual(before);
+        const diagnostic = () => s.error ?? s.pending?.dialog.message ?? s.logs.join('\n');
         if (mode === 'stop') {
           s = await h.store.cancelExecution(h.id, s.id, 'owner');
           expect(s.status).toBe('cancelled');
@@ -273,7 +274,7 @@ for (const type of ['XF110', 'XF310'] as const)
             expect(s.pending?.dialog.title).toBe('After owner mutation');
             expect(h.snapshot()).toEqual(before);
             s = await h.reply(s, { checked: ['A', 'B'] });
-          }
+          } else expect(diagnostic()).toContain('checklist declined');
         } else {
           s = await h.reply(s, { checked: ['A', 'B'] });
           if (type === 'XF310') {
@@ -307,6 +308,12 @@ for (const type of ['XF110', 'XF310'] as const)
         expect(h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect).toBe(
           'pending',
         );
+        if (type === 'XF110' && child && mode !== 'stop')
+          expect(s).toMatchObject({
+            status: 'completed',
+            commits: 0,
+            result: { RETURN_CODE: '99', RETURN_MESSAGE: 'retained checklist complete' },
+          });
         if (type === 'XF310' && mode !== 'stop') {
           // BU/AR decline continues the UPDATE tail and stamps 20; AU throws out of it.
           expect(s).toMatchObject({

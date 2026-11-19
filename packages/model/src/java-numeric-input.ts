@@ -5,7 +5,10 @@ import { javaDoubleString } from './java-double-string';
  * stringify before the case-sensitive E gate; literal strings never change case.
  * Double grammar: Java SE Double.valueOf (decimal/hex, optional fFdD suffix, ASCII
  * trim, signed NaN/Infinity). A suffix does NOT first round a Double to Float. */
-export function createJavaNumericInput(doubleString: (value: number) => string) {
+export function createJavaNumericInput(
+  doubleString: (value: number) => string,
+  includes = (text: string, needle: string) => text.includes(needle),
+) {
   return {
     numberText(value: unknown): string {
       return typeof value === 'number' ? doubleString(value) : String(value ?? '');
@@ -17,7 +20,7 @@ export function createJavaNumericInput(doubleString: (value: number) => string) 
       while (end > start && text.charCodeAt(end - 1) <= 32) end--;
       const literal = text.slice(start, end);
       if (/^[+-]?NaN$/.test(literal)) return NaN;
-      if (/^[+-]?Infinity$/.test(literal)) return literal.startsWith('-') ? -Infinity : Infinity;
+      if (/^[+-]?Infinity$/.test(literal)) return literal[0] === '-' ? -Infinity : Infinity;
       if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fFdD]?$/.test(literal))
         return Number(literal.replace(/[fFdD]$/, ''));
       const hex =
@@ -91,7 +94,7 @@ export function createJavaNumericInput(doubleString: (value: number) => string) 
         const fraction = decimal.slice(-30).replace(/0+$/, '');
         expanded = decimal.slice(0, -30) + (fraction ? '.' + fraction : '');
       }
-      return (negative ? '-' : '') + expanded + (expanded.includes('.') ? '' : '.0');
+      return (negative ? '-' : '') + expanded + (includes(expanded, '.') ? '' : '.0');
     },
     /** XFTextField.getStringNumber for text fields with DIAL or ZIPNO. */
     textFieldNumber(value: string, zip: boolean): string {
@@ -103,7 +106,14 @@ export function createJavaNumericInput(doubleString: (value: number) => string) 
     },
     getStringNumber(value: unknown): string {
       const text = this.numberText(value);
-      if (!text.includes('E')) return text.replace(/[^-0-9.]/g, '');
+      if (!includes(text, 'E')) {
+        let result = '';
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i]!;
+          if (ch === '-' || ch === '.' || (ch >= '0' && ch <= '9')) result += ch;
+        }
+        return result;
+      }
       try {
         return this.formatExponent(this.parseDouble(text));
       } catch (error) {

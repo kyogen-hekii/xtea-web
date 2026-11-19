@@ -14,6 +14,12 @@ function protectedColumns(db: DatabaseSync, document: ModelDocument, table: Mode
   return new Set(credentialSqlColumns(db, document.id, table.id));
 }
 
+export class ProtectedFieldReadError extends StorageError {
+  constructor(message: string) {
+    super(message, 422);
+  }
+}
+
 /** Explicit requests are errors, not silently missing/NULL credential values.
  * SQLite independently enforces the same boundary for predicates/raw SQL/views. */
 export function assertRuntimeReadFields(
@@ -25,7 +31,7 @@ export function assertRuntimeReadFields(
   const protectedIds = protectedColumns(db, document, table);
   for (const id of requested)
     if (protectedIds.has(id.toLowerCase()))
-      throw new StorageError('access to ' + table.id + '.' + id + ' is prohibited', 422);
+      throw new ProtectedFieldReadError('access to ' + table.id + '.' + id + ' is prohibited');
 }
 
 /** The sole implicit-row rule: retain every physical column except protected

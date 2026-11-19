@@ -7,13 +7,18 @@ import { validateApplication } from '@xtea/model';
 import { mapIterationEpochFixture } from '../../../tests/fixtures/map-iteration-epoch';
 import { ProjectStore } from './index';
 import { getQuickJS } from 'quickjs-emscripten';
-import { scriptHostEnvironment } from './application-script-environment';
+import { guestIntrinsics, scriptHostEnvironment } from './application-script-environment';
 import { headerRule } from '../../../tests/fixtures/header-execution';
 
 async function probe(source: string) {
   const vm = (await getQuickJS()).newContext();
   try {
-    const result = vm.evalCode(scriptHostEnvironment('EpochProbe', []) + source);
+    const result = vm.evalCode(
+      guestIntrinsics +
+        'const __adapterRefusal=undefined, __refuseGuestTransport=detail=>{throw Error(detail);};' +
+        scriptHostEnvironment('EpochProbe', []) +
+        source,
+    );
     if (result.error) {
       const error = vm.dump(result.error);
       result.error.dispose();

@@ -454,13 +454,15 @@ test('XF000 autonomous variants survive guest cancellation, script exception and
     ]);
     expect(saved().history).toHaveLength(2);
     result = await run(change + `instance.cancelWithMessage('cancelled');`, 3);
-    expect(result.status).toBe('failed');
-    expect(result.error).toContain('cancelled');
+    expect(result.status).toBe('completed');
+    expect(result.result?.RETURN_CODE).toBe('99');
+    expect(result.logs.join('\n')).toContain('cancelled');
     expect(saved().rows).toMatchObject([{ counter: 2 }, { counter: 1 }]);
     expect(saved().history).toHaveLength(4);
     result = await run(change + `throw new Error('rule failed');`, 4);
-    expect(result.status).toBe('failed');
-    expect(result.error).toContain('rule failed');
+    expect(result.status).toBe('completed');
+    expect(result.result?.RETURN_CODE).toBe('99');
+    expect(result.logs.join('\n')).toContain('rule failed');
     expect(saved().rows).toMatchObject([{ counter: 3 }, { counter: 2 }]);
     expect(saved().history).toHaveLength(6);
     result = await run(change + `instance.commit();`, 5);
@@ -476,7 +478,8 @@ test('XF000 autonomous variants survive guest cancellation, script exception and
       `session.setSystemVariant('EXIST','after'); instance.cancelWithMessage('cancelled');`,
       6,
     );
-    expect(result.status).toBe('failed');
+    expect(result.status).toBe('completed');
+    expect(result.result?.RETURN_CODE).toBe('99');
     expect(saved().rows).toMatchObject([
       { id: 'EXIST', value: 'after', counter: 5 },
       { counter: 3 },

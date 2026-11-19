@@ -156,7 +156,12 @@ test('cancelling a launcher dialog leaves its provisional records unpublished', 
     .getByRole('dialog', { name: '処理の選択' })
     .getByRole('button', { name: 'キャンセル', exact: true })
     .click();
-  await expect(page.getByRole('alert')).toContainText('登録を取り消しました');
+  // Native XF000 cancellation marks99 but continues into the child. Cancel
+  // that input too; its rollback discards the unresolved work before root close.
+  const child = page.getByRole('dialog', { name: '更新内容', exact: true });
+  await expect(child).toBeVisible();
+  await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(page.getByText('登録を取り消しました。', { exact: true })).toBeVisible();
   expect(
     (await readRecords(page, base + '/execute/CancelFlow_List/records', { settle: true })).total,
   ).toBe(0);

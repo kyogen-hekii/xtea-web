@@ -442,8 +442,9 @@ test('RV-FIX-1106C-02 routed row re-read failure returns 99 and rolls back earli
   expect(state.status).toBe('waiting');
   const row = f.query(state).records[0]!;
   const done = await f.reply(state, { selection: { key: row.key, revision: row.revision } });
-  expect(done.status, done.error).toBe('failed');
-  expect(done.error).toContain('parent received reread 99');
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('99');
+  expect(done.logs.join('\n')).toContain('parent received reread 99');
   expect(done.pending).toBeUndefined();
   expect(snapshot()).toEqual(before);
 });

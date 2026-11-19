@@ -144,7 +144,7 @@ test.each([
   ['distinct-reference', 'direct', 'DISTINCT集約の件数上限'],
   ['like-depth', 'direct', 'LIKEの照合深度が安全上限'],
   ['like-work', 'direct', 'LIKEの照合量が安全上限'],
-  ['ordinary', 'direct', 'UNIQUE constraint failed'],
+  ['ordinary', 'direct', ''],
 ] as const)(
   'runtime SQL callback outcome %s (%s) preserves exact checkpoints',
   async (variant, route, diagnostic) => {
@@ -191,12 +191,12 @@ test.each([
       var ev=instance.createTableEvaluator('${f.table.id}');
       ev.addKeyValue('ID',1);ev.next();`
       : variant === 'ordinary'
-        ? 'insert(1);'
+        ? "instance.returnMap.put('DUPLICATE_COUNT',insert(1));"
         : `instance.createTableOperator(${JSON.stringify(query)}).execute();`;
     f.root.scripts[0]!.text = `
       function insert(id) {
         var op=instance.createTableOperator('Insert','${f.table.id}');
-        op.setValueOf('ID',id);op.setValueOf('COUNT',id*10);op.execute();
+        op.setValueOf('ID',id);op.setValueOf('COUNT',id*10);return op.execute();
       }
       insert(1);instance.commit();
       ${
@@ -284,7 +284,9 @@ test.each([
     expect(state.pending).toBeUndefined();
     if (variant === 'ordinary') {
       expect(state.status, state.error).toBe('completed');
-      expect(state.result?.CAUGHT).toContain(diagnostic);
+      // Ordinary constraint failures remain a native TableOperator -1, not a host refusal.
+      expect(state.result?.DUPLICATE_COUNT).toBe(-1);
+      expect(state.result).not.toHaveProperty('CAUGHT');
       expect(state.commits).toBe(2);
       const committed = snapshot();
       expect(committed.rows).toEqual([...prefix.rows, { ID: 2, COUNT: 20 }]);

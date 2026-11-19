@@ -179,9 +179,10 @@ for (const code of ['SQLITE_BUSY', 'SQLITE_IOERR'] as const)
             ),
           )
           .finally(() => mock.mockRestore());
-        expect(failed.status, failed.error).toBe('failed');
+        expect(failed.status, failed.error).toBe(implicitRollback ? 'failed' : 'completed');
+        if (!implicitRollback) expect(failed.result?.RETURN_CODE).toBe('99');
         expect(failed.commits).toBe(1);
-        expect(failed.error).toContain(code);
+        expect(failed.error ?? failed.logs.join('\n')).toContain(code);
         expect(db.isOpen).toBe(false);
         expect(c.observe()).toEqual(before);
         expect(store.activeApplication(c.id, 'owner').session.attributes).toEqual({

@@ -680,8 +680,9 @@ test('a real row-relist rule failure still fails the parent and rolls back rerea
     action: 'headerRow',
     selection: { key: row.key, revision: row.revision },
   });
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('row relist failed');
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('row relist failed');
   expect(f.snapshot()).toEqual(before);
 });
 
@@ -813,8 +814,9 @@ test('a failing non-selected tab read fails the frame and rolls back the re-read
   const beforeRows = before.snapshot();
   let state = await before.start({ CHILD_CODE: '20' });
   state = await before.reply(state, { action: 'headerButton', source: '0' });
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('log read failed');
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('log read failed');
   expect(before.snapshot()).toEqual(beforeRows);
 });
 
@@ -865,8 +867,9 @@ test('the 20-tab limit is explicit, tokens stay strict and the frame reaches the
   expect(state.status, state.error).toBe('completed');
 
   const malformed = await start({ DISABLED_TAB_LIST: ' 19' });
-  expect(malformed.status).toBe('failed');
-  expect(malformed.error).toContain('DISABLED_TAB_LIST');
+  expect(malformed.status).toBe('completed');
+  expect(malformed.result?.RETURN_CODE).toBe('99');
+  expect(malformed.logs.join('\n')).toContain('DISABLED_TAB_LIST');
   // A 21st detail is rejected at definition time; the original driver failed at runtime with
   // IndexOutOfBoundsException instead of truncating (see driver-header-tabs-reference.md).
   const oversized = headerTabsManyFixture('XMany21', 21);

@@ -125,28 +125,27 @@ export function listLinkedParameters(
   return result;
 }
 
+/** Display JSON without invoking a returned record's coercion properties. */
+function displayMapValue(value: unknown): string {
+  if (isLongTransfer(value)) return value.$xteaLong;
+  if (Array.isArray(value))
+    return value.map((item) => (item == null ? '' : displayMapValue(item))).join(',');
+  return value !== null && typeof value === 'object' ? '[object Object]' : String(value);
+}
+
 /** Source getMessageOfReturnCode fallback; explicit RETURN_MESSAGE (even empty) wins. */
 export function listChildMessage(returned: ScriptParameters) {
-  if (returned.RETURN_MESSAGE != null)
-    return isLongTransfer(returned.RETURN_MESSAGE)
-      ? returned.RETURN_MESSAGE.$xteaLong
-      : String(returned.RETURN_MESSAGE);
-  return (
-    (
-      {
-        '00': '処理は正常に完了しました。',
-        '01': '処理は取り消されました。',
-        '10': 'データは正常に登録されました。',
-        '11': '登録処理は取り消されました。',
-        '20': 'データは正常に更新されました。',
-        '21': '更新処理は取り消されました。',
-        '30': 'データは正常に削除されました。',
-        '99': '処理が異常終了しました。セッション情報のエラーログを確認してください。',
-      } as Record<string, string>
-    )[
-      isLongTransfer(returned.RETURN_CODE)
-        ? returned.RETURN_CODE.$xteaLong
-        : String(returned.RETURN_CODE)
-    ] ?? ''
-  );
+  if (returned.RETURN_MESSAGE != null) return displayMapValue(returned.RETURN_MESSAGE);
+  const messages: Record<string, string> = {
+    '00': '処理は正常に完了しました。',
+    '01': '処理は取り消されました。',
+    '10': 'データは正常に登録されました。',
+    '11': '登録処理は取り消されました。',
+    '20': 'データは正常に更新されました。',
+    '21': '更新処理は取り消されました。',
+    '30': 'データは正常に削除されました。',
+    '99': '処理が異常終了しました。セッション情報のエラーログを確認してください。',
+  };
+  const code = displayMapValue(returned.RETURN_CODE);
+  return Object.hasOwn(messages, code) ? messages[code]! : '';
 }

@@ -362,7 +362,8 @@ for (const outcome of ['revoke', 'cancel', 'close', 'rollback-write', 'commit'] 
       if (outcome === 'revoke') await f.store.revokeAuthenticatedSession(key);
       else await f.store.cancelExecution(f.id, state.id, one);
     } else {
-      expect(state.status, state.error).toBe(outcome === 'rollback-write' ? 'failed' : 'completed');
+      expect(state.status, state.error).toBe('completed');
+      if (outcome === 'rollback-write') expect(state.result?.RETURN_CODE).toBe('99');
       expect(state.commits).toBe(outcome === 'commit' ? 1 : 0);
       await f.store.revokeAuthenticatedSession(key);
     }

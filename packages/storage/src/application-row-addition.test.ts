@@ -487,7 +487,16 @@ for (const cancel of [false, true])
     });
     const call = await add({ action: 'call', button: 0, draft });
     if (cancel) await store.cancelExecution(id, call.child!.id, 'owner');
-    else expect(call.child!.status).toBe('failed');
+    else {
+      expect(call.child!.status, call.child!.error).toBe('completed');
+      expect(call.child!.logs.join('\n')).toContain('after commit');
+      expect(call.child!.result).toEqual({
+        OWNER: 'A',
+        RETURN_TO: model.edit.id,
+        RETURN_CODE: '99',
+      });
+      expect(call.child!.commits).toBe(1);
+    }
     await add({ action: 'finish', executionId: call.child!.id });
     expect(store.activeApplication(id, 'owner').session.attributes.Durable).toBe('yes');
     expect(store.activeApplication(id, 'owner').session.attributes.Transient).toBeUndefined();

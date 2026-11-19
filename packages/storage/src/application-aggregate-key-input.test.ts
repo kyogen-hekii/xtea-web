@@ -89,9 +89,11 @@ for (const native of [false, true]) {
           }
         }
         if (ending === 'failure') {
-          expect(s.status).toBe('failed');
-          expect(s.error).toContain('key BR failed');
+          expect(s.status).toBe('completed');
+          expect(s.result?.RETURN_CODE).toBe(invocation === 'instance' ? '99' : '00');
+          expect(s.logs.join('\n')).toContain('key BR failed');
           expect(s.logs).toContain('FAILURE_MAP_OK');
+          expect(s.result?.MAP_OK).toBe(true);
         } else {
           expect(s.status, s.error).toBe('completed');
           expect(s.result?.MAP_OK).toBe(true);

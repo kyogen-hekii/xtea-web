@@ -1,15 +1,18 @@
-import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
+import {
+  TableEvaluators,
+  type EvaluatorProgramRequest,
+  type EvaluatorRequest,
+} from './application-table-evaluator';
 import { randomUUID } from 'node:crypto';
 import { workspaceChooser, acceptWorkspaceChoice } from './workspace-files';
 import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
-import { newAsyncContext, type QuickJSHandle } from 'quickjs-emscripten';
+import { newAsyncContext, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
 import {
   scriptDialogSchema,
   parseTimerOption,
   timerOptionProblem,
   nextTimerTarget,
-  retainedScriptBindings,
   validateInputFieldValue,
   promptTarget,
   promptCall,
@@ -53,8 +56,17 @@ import {
   type ModelField,
   type RecordValues,
 } from '@xtea/model';
-import { scriptHostEnvironment, type InitialReturnEdits } from './application-script-environment';
-import { scriptDialogEnvironment } from './application-script-dialogs';
+import {
+  callGuestAsync,
+  xf000Environment,
+  type InitialReturnEdits,
+} from './application-script-environment';
+import { xf000TimerProgram } from './application-script-syntax';
+import {
+  functionStartIssues,
+  scriptFunctionsText,
+  startScriptSource,
+} from './application-script-source';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { missingReferenceValue } from './application-record-values';
 import { validateHeaderKeyDialogValue } from './application-header-key-input';
@@ -109,6 +121,7 @@ import {
   readGuestError,
 } from './application-offer-projection';
 import { CheckList } from './application-check-list';
+import { ProtectedFieldReadError } from './application-reference-table';
 import {
   isRuleBodyError,
   RuleExecution,
@@ -2886,7 +2899,11 @@ export class ScriptExecution {
         returnMap:
           snapshot || this.selectionRules ? maps.returnMap : { ...maps.returnMap, ...errorKeys },
         normalErrorReturn: true,
-        ...(afterWrite ? {} : { childError: message }),
+        ...(afterWrite
+          ? {}
+          : readError || isRuleBodyError(error)
+            ? { caughtScriptError: message }
+            : { childError: message }),
       };
     } finally {
       try {
@@ -4110,17 +4127,59 @@ export class ScriptExecution {
             checked = false;
             continue;
           }
-          const result = await frame.write(action, async () => {
-            const confirmation = await this.dialog({
-              kind: 'option',
-              title: '削除の確認',
-              message: 'このレコードを削除しますか？',
-              options: ['削除する', '削除しない'],
-              fields: [],
+          let confirmedDelete = false;
+          const result = await frame
+            .write(action, async () => {
+              const confirmation = await this.dialog({
+                kind: 'option',
+                title: '削除の確認',
+                message: 'このレコードを削除しますか？',
+                options: ['削除する', '削除しない'],
+                fields: [],
+              });
+              this.guard();
+              confirmedDelete = !confirmation.cancel && confirmation.choice === 0;
+              return confirmedDelete;
+            })
+            .catch((error: unknown) => {
+              if (
+                !confirmedDelete ||
+                !isRuleBodyError(error) ||
+                this.stopped ||
+                this.failedChild ||
+                this.terminalHostFailure ||
+                isTerminalHostError(error) ||
+                this.previewDepth ||
+                TableEvaluators.inOperation(this.db) ||
+                isTransactionCheckpointProhibited(this.db)
+              )
+                throw error;
+              return error;
             });
-            this.guard();
-            return !confirmation.cancel && confirmation.choice === 0;
-          });
+          if (result instanceof Error) {
+            // AD ran after confirmation and the write. Keep its live Map, but
+            // never repair malformed return data or mask a terminal refusal.
+            let maps: ReturnType<RuleExecution['snapshotMaps']>;
+            try {
+              validateReturnMap(frame.rules.snapshotMaps(true).returnMap, functionId);
+              maps = frame.rules.snapshotMaps(true, { RETURN_CODE: '99' });
+            } catch (error) {
+              this.terminalHostFailure ??= terminalHostError(error);
+              throw this.terminalHostFailure;
+            }
+            capture(maps.graph);
+            closingRecordGraphCaptured = true;
+            this.endBoundary(attempt, true);
+            this.endBoundary(boundary, true);
+            released = true;
+            this.rollback();
+            this.recordExceptionDiagnostic(result.message);
+            return {
+              parameters: maps.parameters,
+              returnMap: maps.returnMap,
+              normalErrorReturn: true,
+            };
+          }
           if (frame.isClosing) {
             this.endBoundary(attempt, true);
             this.endBoundary(boundary, true);
@@ -4498,17 +4557,23 @@ export class ScriptExecution {
       this.guard();
       if (this.failedChild || (result.returnMap.RETURN_CODE === '99' && !result.normalErrorReturn))
         throw new Error(
-          String(result.returnMap.RETURN_MESSAGE ?? '呼び出した処理が失敗しました。'),
+          result.returnMap.RETURN_MESSAGE == null
+            ? '呼び出した処理が失敗しました。'
+            : listChildMessage(result.returnMap),
         );
       // Session attributes are in-memory state, not JDBC writes. Ordinary
       // close and failure both preserve them; the SQL checkpoint still governs
       // rows, audit, versions and output publication.
-      if (this.dirty && result.returnMap.RETURN_CODE !== '99')
+      if (
+        this.dirty &&
+        result.returnMap.RETURN_CODE !== '99' &&
+        this.document.functions.find((fn) => fn.id === this.state.functionId)?.type !== 'XF000'
+      )
         throw new Error(
           '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
         );
       endTransaction(this.db, false);
-      if (result.returnMap.RETURN_CODE === '99') this.resetSession();
+      if (result.returnMap.RETURN_CODE === '99' || this.dirty) this.resetSession();
       this.publishSession(structuredClone(this.session), 'close');
       if (this.state.console) this.recordConsole();
       // Keep direct-launch error presentation separate from invocation semantics.
@@ -4748,22 +4813,26 @@ export class ScriptExecution {
           );
         }
         try {
-          result = await this.invoke(
+          const child = await this.invoke(
             String(input.args[0]),
             readCallWireParameters(input.args[1]),
             depth + 1,
             input.args[2] as MapTransfer | undefined,
           );
-          // XF290:145–161,315–369 / XF390:188–201,493–542 return their
-          // caught-error Map99. Its diagnostic is already logged separately:
-          // never turn that valid return back into an exception/commit poison.
-          // Other owners' existing diagnostic contracts are separate.
-          const childError = (result as { childError?: string }).childError;
+          // Native caught rule errors already carry a diagnostic separately
+          // from their Map99. Other child/setup failures keep their guards.
           const callerType = this.document.functions.find((fn) => fn.id === callerId)?.type;
-          const reportError = ['XF290', 'XF390'].includes(
-            this.document.functions.find((fn) => fn.id === String(input.args[0]))?.type ?? '',
-          );
-          if (childError && !reportError && callerType === 'XF000') throw new Error(childError);
+          const childType = this.document.functions.find(
+            (fn) => fn.id === String(input.args[0]),
+          )?.type;
+          if (
+            child.childError &&
+            callerType === 'XF000' &&
+            childType !== 'XF290' &&
+            childType !== 'XF390'
+          )
+            throw new Error(child.childError);
+          result = child;
         } catch (error) {
           this.rememberHostFailure(error);
           // No child work ran at a clean preview boundary; it is an actionable
@@ -4862,9 +4931,53 @@ export class ScriptExecution {
       let graph: MapTransfer | undefined = transfer
         ? { ...transfer, returned: { ...transfer.parameters }, returnedMapId: undefined }
         : undefined;
-      const result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
-        graph = value;
-      });
+      let captured = false;
+      let result;
+      try {
+        result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
+          graph = value;
+          captured = true;
+        });
+      } catch (error) {
+        const type = this.document.functions.find((fn) => fn.id === functionId)?.type;
+        if (
+          !captured ||
+          !graph ||
+          !['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(type ?? '') ||
+          this.stopped ||
+          this.failedChild ||
+          this.terminalHostFailure ||
+          this.previewDepth ||
+          TableEvaluators.inOperation(this.db) ||
+          isTransactionCheckpointProhibited(this.db) ||
+          isTerminalHostError(error) ||
+          error instanceof RuleVMError ||
+          (error instanceof StorageError &&
+            !(error instanceof RuleScriptError) &&
+            error.status !== 409)
+        )
+          throw error;
+        this.guard();
+        const recovery = new RuleExecution(this.db, this.document, functionId, parameters, graph);
+        try {
+          recovery.restoreCapturedReturnMap();
+          validateReturnMap(recovery.snapshotMaps(true).returnMap, functionId);
+          const maps = recovery.snapshotMaps(true, { RETURN_CODE: '99' });
+          graph = maps.graph;
+          result = {
+            parameters: maps.parameters,
+            returnMap: maps.returnMap,
+            normalErrorReturn: true,
+            caughtScriptError: error instanceof Error ? error.message : String(error),
+          };
+        } catch (recoveryError) {
+          throw terminalHostError(recoveryError);
+        } finally {
+          recovery.close();
+        }
+        this.rollback();
+        this.recordExceptionDiagnostic(error instanceof Error ? error.message : String(error));
+      }
       if (this.terminalHostFailure) throw this.terminalHostFailure;
       // A native caught-report diagnostic is not a failed invocation. Apply its
       // graph/current Map exactly as on any other valid return, including UI calls.
@@ -5007,6 +5120,11 @@ export class ScriptExecution {
         ? this.document.functions.find((item) => item.id === functionId)
         : prepared.fn;
     if (!fn) throw new Error('機能がありません: ' + functionId);
+    const startIssues = functionStartIssues(fn, this.document);
+    if (startIssues.length)
+      throw terminalHostError(
+        new Error(startIssues.map(({ target, message }) => `${target}: ${message}`).join('\n')),
+      );
     if (['XF290', 'XF390'].includes(fn.type)) {
       // A report under CHECK is an atomic preview, including its outputs and
       // caller tail. The normal CHECK publication must not promote that turn.
@@ -5778,19 +5896,11 @@ export class ScriptExecution {
     const scripts =
       ('status' in prepared ? undefined : prepared.scripts) ??
       fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T');
-    if (!scripts.length && !consoleMode)
-      throw new Error('起動時に実行するスクリプトがありません。');
-    const hasScript = scripts.some((script) => script.text !== '');
-    const sharedScripts = this.document.scripts.filter(
-      (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
-    );
+    const shared = scriptFunctionsText(this.document.scripts);
+    const source = startScriptSource(scripts, shared);
+    const hasScript = source !== undefined;
     const repeatedScript =
-      consoleMode === 'schedule' && hasScript
-        ? retainedScriptBindings(
-            [...scripts, ...sharedScripts].map((script) => script.text).join('\n'),
-            { preserveStrict: true },
-          )
-        : undefined;
+      consoleMode === 'schedule' && source !== undefined ? xf000TimerProgram(source) : undefined;
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
@@ -5811,11 +5921,28 @@ export class ScriptExecution {
     };
     const methods = sessionApi(this.db, this.document, undefined, noteWrite);
     const evaluators = new TableEvaluators(this.db, this.document, functionId, noteWrite);
+    // Only the original protected-field denial escaping the rule is terminal.
+    let protectedRead: QuickJSHandle | undefined;
     const evaluatorBridge = vm.newFunction('__evaluator', (request) =>
       this.hostTurn(() => {
         const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
         if (input.action !== 'abort') this.guard();
-        return vm.newString(JSON.stringify(evaluators.request(input)));
+        try {
+          return vm.newString(JSON.stringify(evaluators.request(input)));
+        } catch (error) {
+          if (!(error instanceof ProtectedFieldReadError)) throw error;
+          const exception = vm.newError(error.message);
+          try {
+            using message = vm.newString(error.message);
+            vm.unwrapResult(
+              vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
+            ).dispose();
+            return { error: exception };
+          } catch (registrationError) {
+            exception.dispose();
+            throw registrationError;
+          }
+        }
       }),
     );
     const sessionBridge = vm.newFunction('__session', (request) =>
@@ -5852,9 +5979,34 @@ export class ScriptExecution {
         evaluators.assertActive();
         const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
         const result = executeTableOperator(this.db, this.document, input, functionId);
-        if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
+        if (
+          ['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) &&
+          typeof result === 'number' &&
+          result > 0
+        )
           evaluators.noteWrite();
         return vm.newString(JSON.stringify(result));
+      }),
+    );
+    const evaluatorCompileBridge = vm.newFunction('__evaluatorCompile', (source) =>
+      this.hostTurn(() => {
+        this.guard();
+        evaluators.assertActive();
+        return vm.newString(
+          JSON.stringify(
+            evaluators.program(JSON.parse(vm.getString(source)) as EvaluatorProgramRequest),
+          ),
+        );
+      }),
+    );
+    const dynamicProgramBridge = vm.newFunction('__dynamicProgram', (source) =>
+      this.hostTurn(() => {
+        this.guard();
+        evaluators.assertActive();
+        // XF000.executeScript deliberately appends the native suffix even to an empty body.
+        return vm.newString(
+          JSON.stringify({ text: (JSON.parse(vm.getString(source)) as string) + shared }),
+        );
       }),
     );
     let cancelled = false;
@@ -5883,7 +6035,7 @@ export class ScriptExecution {
           // XF000.cancelWithMessage marks errorHasOccured but does not throw
           // or interrupt the remaining script (XF000.java:571–577,616–627).
           let result: unknown;
-          if (input.action === 'cancel' && (depth > 0 || consoleMode)) {
+          if (input.action === 'cancel') {
             cancelled = true;
             cancellationMessage = String(input.args[0] ?? '');
             if (cancellationMessage) {
@@ -5921,24 +6073,21 @@ export class ScriptExecution {
     const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
       this.rememberHostFailure(terminalHostError(adapterTransferError(vm, error)));
     });
-    for (const [name, handle] of [
-      ['__adapterRefusal', adapterRefusal],
-      ['__refuseGuestTransport', refuseTransport],
-      ['__session', sessionBridge],
-      ['__table', tableBridge],
-      ['__evaluator', evaluatorBridge],
-      // Native INSERT AC count recovery is owned by the enclosing XF110 detail BU,
-      // never by a separate XF000 caller VM.
-      ['__nativeEvaluatorInsertAC', vm.newFunction('__nativeEvaluatorInsertAC', () => vm.false)],
-      ['__control', controlBridge],
-    ] as const) {
-      vm.setProp(vm.global, name, handle);
-      handle.dispose();
-    }
+    const bridges = [
+      sessionBridge,
+      tableBridge,
+      evaluatorBridge,
+      evaluatorCompileBridge,
+      dynamicProgramBridge,
+      controlBridge,
+      refuseTransport,
+      adapterRefusal,
+      vm.newFunction('__nativeEvaluatorInsertAC', () => vm.false),
+    ];
     let errorReader: QuickJSHandle | undefined;
+    let owner: QuickJSHandle | undefined;
     try {
-      const evaluate = async (text: string, label: string) => {
-        const result = await vm.evalCodeAsync(text, label);
+      const unwrap = (result: ReturnType<QuickJSContext['evalCode']>, label: string) => {
         if (this.terminalHostFailure) {
           if (result.error) result.error.dispose();
           else result.value.dispose();
@@ -5948,6 +6097,17 @@ export class ScriptExecution {
         if (result.error) {
           let error: { name?: string; message?: string } = {};
           try {
+            if (protectedRead) {
+              const match = vm.callFunction(protectedRead, vm.undefined, result.error);
+              if (match.error) match.error.dispose();
+              else {
+                using message = match.value;
+                if (vm.typeof(message) === 'string') {
+                  evaluators.abortPending();
+                  throw terminalHostError(new StorageError(vm.getString(message), 422));
+                }
+              }
+            }
             if (errorReader) error = readGuestError(vm, errorReader, result.error);
           } finally {
             result.error.dispose();
@@ -5969,62 +6129,32 @@ export class ScriptExecution {
         }
         return result.value;
       };
-      (
-        await evaluate(
-          'const __cells={};' +
-            scriptHostEnvironment(functionId, Object.keys(methods), parameters, fn.type, transfer) +
-            scriptDialogEnvironment +
-            (repeatedScript
-              ? `
-              const __timerBindings=Object.create(null);
-              let __timerEntry=false;
-              const __timerScope=new Proxy(__timerBindings,{
-                has:(target,key)=>{
-                  if(key==='eval' && __timerEntry){__timerEntry=false;return false;}
-                  return Object.hasOwn(target,key);
-                },
-                get:(target,key)=>key===Symbol.unscopables ? undefined : target[key],
-                set:(target,key,value)=>{target[key]=value;return true;}
-              });
-              function __runTimerScript(text,names) {
-                for(const name of names) if(!Object.hasOwn(__timerBindings,name)) {
-                  try {__timerBindings[name]=(0,eval)(name);} catch {__timerBindings[name]=undefined;}
-                }
-                if(Object.hasOwn(__timerBindings,'instance')) __timerBindings.instance=instance;
-                if(Object.hasOwn(__timerBindings,'session')) __timerBindings.session=session;
-                __timerEntry=true;
-                try {return eval('(function(){with(__timerScope){return eval('+JSON.stringify(text)+')}})()');}
-                finally {__timerEntry=false;}
-              }
-            `
-              : ''),
+      try {
+        using factory = unwrap(
+          vm.evalCode(xf000Environment(functionId, Object.keys(methods), parameters, transfer)),
           'environment',
-        )
-      ).dispose();
-      errorReader = await evaluate('__readGuestError', 'host diagnostic bootstrap');
-      const readSnapshot = (update = '') =>
+        );
+        owner = unwrap(vm.callFunction(factory, vm.global, bridges), 'environment');
+        using errorCommand = vm.newString('errorReader');
+        errorReader = unwrap(vm.callFunction(owner, vm.undefined, errorCommand), 'environment');
+        using protectedCommand = vm.newString('protectedRead');
+        protectedRead = unwrap(
+          vm.callFunction(owner, vm.undefined, protectedCommand),
+          'environment',
+        );
+      } finally {
+        for (const bridge of bridges) bridge.dispose();
+      }
+      const command = (name: string) => {
+        using action = vm.newString(name);
+        return unwrap(vm.callFunction(owner!, vm.undefined, action), name);
+      };
+      const readSnapshot = (...updates: string[]) =>
         projectOffer(this.db, () => {
-          const result = vm.evalCode(update + '__hostRuntimeSnapshot()', 'result');
-          if (result.error) {
-            const error = result.error;
-            try {
-              if (this.terminalHostFailure) throw this.terminalHostFailure;
-              throw new Error(
-                readGuestError(vm, errorReader!, error).message ?? 'スクリプト転送エラー',
-              );
-            } finally {
-              error.dispose();
-            }
-          }
-          try {
-            return JSON.parse(primitiveGuestString(vm, result.value));
-          } finally {
-            result.value.dispose();
-          }
+          for (const update of updates) if (update) command(update).dispose();
+          using result = command('result');
+          return JSON.parse(primitiveGuestString(vm, result));
         });
-      if (!repeatedScript && (hasScript || !consoleMode) && (!depth || consoleMode))
-        for (const shared of sharedScripts)
-          (await evaluate(shared.text, shared.name || shared.id)).dispose();
       let stickyError = false;
       for (;;) {
         // A clean parent can carry an uncommitted in-memory session draft into a
@@ -6037,26 +6167,24 @@ export class ScriptExecution {
           deadline = Date.now() + stepMs;
         }
         if (repeatedScript) {
-          (
-            await evaluate(
-              `__runTimerScript(${JSON.stringify(repeatedScript.text)},${JSON.stringify(repeatedScript.names)})`,
+          unwrap(
+            await callGuestAsync(
+              vm,
+              owner,
+              ['timer', repeatedScript.text, repeatedScript.names],
               'timer script',
-            )
+            ),
+            'timer script',
           ).dispose();
         } else {
           try {
-            if (depth && !consoleMode)
-              for (const shared of sharedScripts)
-                (await evaluate(shared.text, shared.name || shared.id)).dispose();
-            for (const script of scripts)
-              (await evaluate(script.text, script.name || script.id)).dispose();
+            if (source !== undefined)
+              unwrap(await vm.evalCodeAsync(source, 'execute script'), 'execute script').dispose();
           } catch (error) {
-            // XF000.execute catches child script exceptions, rolls back and
-            // returns its Map99 (XF000.java:349–357,579–627; Session:2992–2999).
-            // External cancellation, invalid VMs/atomic cleanup and console
-            // ownership remain terminal rather than becoming a normal child map.
+            // Direct and child XF000.execute return Map99 for ordinary script
+            // exceptions (XF000.java:349–357,579–627). Console, external stop
+            // and actual host/VM failures remain separate.
             if (
-              !depth ||
               consoleMode ||
               this.stopped ||
               this.failedChild ||
@@ -6076,11 +6204,7 @@ export class ScriptExecution {
           }
         }
         {
-          let raw = readSnapshot(
-            cancelled && !consoleMode
-              ? '__putHostMapKey(instance.returnMap,"RETURN_CODE","99");'
-              : '',
-          );
+          let raw = readSnapshot(cancelled && !consoleMode ? 'returnCode' : '');
           // A child 99 affects the eventual status, but must not repair a malformed
           // return Map written by the caller (for ordinary and console frames).
           validateReturnMap(raw.returnMap, functionId);
@@ -6091,8 +6215,8 @@ export class ScriptExecution {
             // XF000.runScript:754–776 consumes a nonempty business message
             // before its default error/success summary, irrespective of cancellation.
             if (hasScript && message != null && message !== '') {
-              this.consoleLine(isLongTransfer(message) ? message.$xteaLong : String(message));
-              raw = readSnapshot('__deleteHostMapKey(instance.returnMap,"RETURN_MESSAGE");');
+              this.consoleLine(listChildMessage(raw.returnMap));
+              raw = readSnapshot('removeMessage');
               validateReturnMap(raw.returnMap, functionId);
             } else if (hasScript) {
               this.consoleLine(
@@ -6119,7 +6243,7 @@ export class ScriptExecution {
                 '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
               );
           } else if (raw.returnMap.RETURN_MESSAGE != null && raw.returnMap.RETURN_MESSAGE !== '') {
-            this.appendLog(String(raw.returnMap.RETURN_MESSAGE));
+            this.appendLog(listChildMessage(raw.returnMap));
             if (this.state.logs.length > 200) this.deleteLog(0);
           }
           capture(raw.graph);
@@ -6182,14 +6306,10 @@ export class ScriptExecution {
               // Human idle time is not guest CPU time; close gets its own budget.
               deadline = Date.now() + stepMs;
               const closeActions = [
-                ...(this.consoleReturnToMenu
-                  ? ['__putHostMapKey(instance.returnMap,"RETURN_TO","MENU");']
-                  : []),
-                ...(stickyError && raw.returnMap.RETURN_CODE !== '99'
-                  ? ['__putHostMapKey(instance.returnMap,"RETURN_CODE","99");']
-                  : []),
+                ...(this.consoleReturnToMenu ? ['returnToMenu'] : []),
+                ...(stickyError && raw.returnMap.RETURN_CODE !== '99' ? ['returnCode'] : []),
               ];
-              raw = readSnapshot(closeActions.join(''));
+              raw = readSnapshot(...closeActions);
               validateReturnMap(raw.returnMap, functionId);
               capture(raw.graph);
             }
@@ -6207,7 +6327,9 @@ export class ScriptExecution {
       try {
         evaluators.close();
       } finally {
+        owner?.dispose();
         errorReader?.dispose();
+        protectedRead?.dispose();
         vm.dispose();
       }
     }

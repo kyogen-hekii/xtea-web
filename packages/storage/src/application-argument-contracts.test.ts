@@ -279,6 +279,133 @@ test.each(['XF200', 'XF300'])(
   },
 );
 
+test.each(['instance', 'session'] as const)(
+  'RV11 ordinary-script XF200 inquiry EXIT preserves shared Date and signed zero via %s',
+  async (via) => {
+    const f = setup((m) => {
+      m.root.scripts = [
+        headerRule(
+          `
+        var p=instance.parmMap, date=new Date(42), member={negative:-0};date.member=member;date.negative=-0;
+        p.put('DATE',date);p.put('MEMBER',member);p.put('NEGATIVE',-0);
+        ${via === 'instance' ? `instance.callFunction('${m.edit.id}');var r=instance.returnMap;` : `var r=session.executeFunction('${m.edit.id}',p);`}
+        if(instance.parmMap!==p || p.containsKey('INITIAL_MESSAGE') || r.get('INITIAL_MESSAGE')!=='hello' || r.get('RETURN_CODE')!=='00') throw Error('inquiry close keys');
+        for(var map of [p,r]) if(map.get('DATE')!==date || map.get('MEMBER')!==member || !Object.is(map.get('NEGATIVE'),-0)) throw Error('inquiry Map identity or signed zero');
+        if(date.getTime()!==42 || date.member!==member || !Object.is(date.negative,-0) || !Object.is(member.negative,-0)) throw Error('inquiry Date state');
+        instance.returnMap.put('MATCH',true);instance.returnMap.put('ISO',r.get('DATE'));
+      `,
+          'execute',
+        ),
+      ];
+    });
+    try {
+      const waiting = await f.start(f.root.id, {
+        TENANT: 2026,
+        CODE: 'A',
+        INSTANCE_MODE: 'INQ',
+        INITIAL_MESSAGE: 'hello',
+      });
+      expect(waiting.pending?.dialog).toMatchObject({
+        kind: 'record',
+        mode: 'DISPLAY',
+        message: 'hello',
+      });
+      const done = await f.reply(waiting, { cancel: true });
+      expect(done.status, done.error ?? done.logs.join('\n')).toBe('completed');
+      expect(done.result, done.logs.join('\n')).toMatchObject({
+        RETURN_CODE: '00',
+        MATCH: true,
+        ISO: '1970-01-01T00:00:00.042Z',
+      });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each(['instance', 'session'] as const)(
+  'RV11 ordinary-script keyed XF300 EXIT preserves shared Date and signed zero via %s',
+  async (via) => {
+    const f = setup((m) => {
+      m.root.scripts = [
+        headerRule(
+          `
+        var p=instance.parmMap, member={n:-0}, date=new Date(42);date.member=member;date.n=-0;
+        p.put('DATE',date);p.put('MEMBER',member);p.put('NEGATIVE',-0);
+        ${via === 'instance' ? `instance.callFunction('${m.header.id}');var r=instance.returnMap;` : `var r=session.executeFunction('${m.header.id}',p);`}
+        if(instance.parmMap!==p || ['INITIAL_MESSAGE','DISABLED_TAB_LIST','DISABLED_BUTTON_LIST'].some(k=>p.containsKey(k) || !r.containsKey(k))) throw Error('owned argument keys');
+        for(var map of [p,r]) if(map.get('DATE')!==date || map.get('MEMBER')!==member || !Object.is(map.get('NEGATIVE'),-0)) throw Error('header Map identity or signed zero');
+        if(date.getTime()!==42 || date.member!==member || !Object.is(date.n,-0) || !Object.is(member.n,-0)) throw Error('header Date state');
+        instance.returnMap.put('MATCH',true);instance.returnMap.put('ISO',r.get('DATE'));
+      `,
+          'execute',
+        ),
+      ];
+    });
+    try {
+      const waiting = await f.start(f.root.id, {
+        TENANT: 2026,
+        CODE: 'A',
+        INITIAL_MESSAGE: 'hello',
+        DISABLED_TAB_LIST: '',
+        DISABLED_BUTTON_LIST: '8',
+      });
+      expect(waiting.pending?.dialog, waiting.error).toMatchObject({
+        kind: 'header',
+        message: 'hello',
+      });
+      const done = await f.reply(waiting, { action: 'headerButton', source: '3' });
+      expect(done.status, done.error ?? done.logs.join('\n')).toBe('completed');
+      expect(done.result, done.logs.join('\n')).toMatchObject({
+        MATCH: true,
+        ISO: '1970-01-01T00:00:00.042Z',
+      });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each(['instance', 'session'] as const)(
+  'RV11 ordinary-script XF100 search and close preserves Date aliases via %s',
+  async (via) => {
+    const f = setup((m) => {
+      m.root.scripts = [
+        headerRule(
+          `
+        var p=instance.parmMap, date=new Date(42), member={n:-0};date.member=member;
+        p.put('DATE',date);p.put('MEMBER',member);p.put('ZERO',-0);
+        ${via === 'instance' ? `instance.callFunction('${m.list.id}');var r=instance.returnMap;` : `var r=session.executeFunction('${m.list.id}',p);`}
+        if(instance.parmMap!==p || p.containsKey('INITIAL_MESSAGE') || r.containsKey('INITIAL_MESSAGE')) throw Error('owned keys');
+        for(var map of [p,r]) if(map.get('DATE')!==date || map.get('MEMBER')!==member || !Object.is(map.get('ZERO'),-0)) throw Error('owner Map identity or signed zero');
+        if(date.getTime()!==42 || date.member!==member || !Object.is(member.n,-0)) throw Error('owner Date state');
+        instance.returnMap.put('MATCH',true);
+      `,
+          'execute',
+        ),
+      ];
+    });
+    try {
+      let state = await f.start(f.root.id, { INITIAL_MESSAGE: 'initial' });
+      expect(state.pending?.dialog, state.error).toMatchObject({ kind: 'selection' });
+      state = await f.reply(state, {
+        action: 'selectionQuery',
+        query: { search: '', offset: 0, direction: 'asc' },
+      });
+      expect(state.pending?.dialog, state.error).toMatchObject({
+        kind: 'selection',
+        message: 'initial',
+        page: { records: [expect.any(Object)] },
+      });
+      const done = await f.reply(state, { cancel: true });
+      expect(done.status, done.error ?? done.logs.join('\n')).toBe('completed');
+      expect(done.result, done.logs.join('\n')).toMatchObject({ MATCH: true });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
 test.each([false, true])(
   'XF100 consumes INITIAL_MESSAGE from both maps only on a nonempty read (%s)',
   async (nonempty) => {
@@ -517,8 +644,11 @@ test.each([
     ];
   });
   const s = await f.start();
-  expect(s.status).toBe('failed');
-  expect(s.error).toMatch(/RETURN_CODE|Map value|Map key|Map.putAll/);
+  // putAll(null) throws in the body while leaving a valid Map: native XF000
+  // catches that ordinary script error. Truly malformed final Maps stay terminal.
+  expect(s.status).toBe(script === 'instance.returnMap.putAll(null);' ? 'completed' : 'failed');
+  if (script === 'instance.returnMap.putAll(null);') expect(s.result?.RETURN_CODE).toBe('99');
+  expect(s.error ?? s.logs.join('\n')).toMatch(/RETURN_CODE|Map value|Map key|Map.putAll/);
   expect(f.store.applicationList(f.id, f.list.id, {}, 'owner').records).toHaveLength(1);
 });
 

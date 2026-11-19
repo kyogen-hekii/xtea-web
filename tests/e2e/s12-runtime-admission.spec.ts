@@ -1445,6 +1445,57 @@ test('a damaged registry is quarantined on a verified restart and its stale mark
   }
 });
 
+for (const form of ['object message', 'unknown code'] as const)
+  test(`RV16 ordinary-script: a runtime login can complete with ${form}`, async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    const f = executionFixture(
+      form === 'object message' ? 'ObjectCompletion' : 'UnknownCodeCompletion',
+    );
+    f.root.name = 'Complete with record';
+    f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+    f.root.scripts[0]!.text = `
+    var dialog=session.getOptionDialog();dialog.addOption('Save result');dialog.request('Commit record');
+    var saved=instance.createTableOperator('Insert','${f.table.id}');
+    saved.setValueOf('ID',1);saved.setValueOf('COUNT',1);saved.execute();instance.commit();
+    ${form === 'object message' ? "instance.returnMap.put('RETURN_MESSAGE',{toString:'literal',valueOf:0,business:true});" : "instance.returnMap.put('RETURN_CODE','__proto__');"}
+  `;
+    const project = await provision(page, f.definition, f.document, 'Object completion', [
+      { id: 'alice', menuGrant: 'MAIN' },
+    ]);
+    const alice = await runtime(browser, baseURL!, project.id);
+    try {
+      const user = await alice.context.newPage();
+      await user.goto('/');
+      await user.getByRole('button', { name: /Complete with record/ }).click();
+      const response = user.waitForResponse(
+        (r) => r.url().endsWith('/reply') && r.request().method() === 'POST',
+      );
+      await user.getByRole('button', { name: 'Save result', exact: true }).click();
+      const reply = await response;
+      expect(reply.status()).toBe(200);
+      const done = await reply.json();
+      expect(done).toMatchObject({ status: 'completed', commits: 1 });
+      if (form === 'object message') {
+        expect(done.result).toMatchObject({
+          RETURN_MESSAGE: { toString: 'literal', valueOf: 0, business: true },
+        });
+        await expect(user.getByRole('status')).toHaveText('[object Object]');
+      } else {
+        expect(done.result).toEqual({ RETURN_CODE: '__proto__' });
+        await expect(user.getByRole('status')).toBeEmpty();
+      }
+      await expect(user.getByRole('combobox', { name: '実行メニュー' })).toBeVisible();
+      expect(
+        committedRows(project.id, f.document.id, [f.table.id], e2eDataRoot())[0]!.rows,
+      ).toMatchObject([{ ID: 1, COUNT: 1 }]);
+    } finally {
+      await alice.context.close();
+    }
+  });
+
 test('only request-matched pre-dispatch refusal unlocks a runtime start', async ({
   page,
   browser,

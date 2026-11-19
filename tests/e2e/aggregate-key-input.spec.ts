@@ -114,6 +114,11 @@ for (const native of [false, true]) {
             await page.request.get(base + '/execute/runs/' + original.id)
           ).json();
           expect(ended.logs).toContain('FAILURE_MAP_OK');
+          expect(ended.status).toBe('completed');
+          expect(ended.result).toMatchObject({
+            RETURN_CODE: invocation === 'instance' ? '99' : '00',
+            MAP_OK: true,
+          });
         } else
           await expect(
             page.getByRole('status').filter({ hasText: 'Caller Map preserved' }),

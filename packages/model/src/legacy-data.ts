@@ -5,7 +5,9 @@ export const LEGACY_DATA_BODY_LIMIT = 14 * 1024 * 1024;
 /** SQL CHAR pads with U+0020. This is not Java String.trim (native getters),
  * nor JS trimEnd: NBSP, ideographic spaces and line terminators are data. */
 export function unpadChar(value: string): string {
-  return value.replace(/ +$/, '');
+  let end = value.length;
+  while (end > 0 && value[end - 1] === ' ') end--;
+  return end === value.length ? value : value.slice(0, end);
 }
 
 /** Physical dimensions, independent of transfer identifiers and transport ceilings.

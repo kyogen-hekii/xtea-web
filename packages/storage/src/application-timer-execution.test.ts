@@ -109,6 +109,68 @@ function setup(
   };
 }
 
+for (const mode of ['CONSOLE', 'NOW', 'REPEAT(00:00,23:59,60)']) {
+  for (const [name, body, runsShared] of [
+    ['absent', null, false],
+    ['empty', '', false],
+    ['whitespace', ' ', true],
+    ['comment', '// body', false],
+    ['terminated', '// body\n', true],
+    ['hoisting', "instance.returnMap.put('HOIST',sharedValue());", true],
+    ['multiple', "instance.returnMap.put('FIRST',sharedValue()); // middle", true],
+    ['all empty', '', false],
+  ] as const) {
+    test(`RV04/RV07 ${mode} ${name} uses native runScript guard and Web line boundaries`, async () => {
+      const f = setup(body ?? '', mode, (model) => {
+        const original = model.root.scripts[0]!;
+        model.document.scripts = [
+          {
+            ...original,
+            id: 'shared-boundary',
+            event: 'ScriptFunctions',
+            text: "const base=1;let step=2;class Value {value(){return base+step;}}function sharedValue(){return 'yes';}instance.returnMap.put('BOUNDARY','yes');session.setAttribute('BOUNDARY',new Value().value());instance.commit();",
+          },
+        ];
+        if (body === null) model.root.scripts = [];
+        if (name === 'multiple' || name === 'all empty')
+          model.root.scripts.push({
+            ...original,
+            id: 'second-start',
+            text: name === 'multiple' ? "instance.returnMap.put('HOIST',sharedValue());" : '',
+          });
+      });
+      try {
+        const first = await f.start();
+        let after;
+        if (mode.startsWith('REPEAT')) {
+          after = await f.tick(await f.arm(first));
+          expect(after.status, after.error).toBe('waiting');
+          after = await f.store.stopTimer(
+            f.id,
+            after.id,
+            after.console!.schedule!.generation,
+            'owner',
+          );
+        } else after = await f.reply(first, 0);
+        expect(after.status, after.error).toBe('waiting');
+        const done = await f.reply(after, 1);
+        expect(done.status, done.error).toBe('completed');
+        expect(done.result?.RETURN_CODE).toBe('00');
+        expect(done.result?.BOUNDARY).toBe(runsShared ? 'yes' : undefined);
+        if (name === 'hoisting' || name === 'multiple') expect(done.result?.HOIST).toBe('yes');
+        if (name === 'multiple') expect(done.result?.FIRST).toBe('yes');
+        expect(f.store.activeApplication(f.id, 'owner').session.attributes.BOUNDARY).toBe(
+          runsShared ? '3' : undefined,
+        );
+        expect(done.commits).toBe(runsShared ? 1 : 0);
+        expect(f.rows()).toEqual([]);
+      } finally {
+        await f.store.closeExecutions();
+      }
+    });
+  }
+}
+
 test('R02 C2.18/C2.19/C2.22: serial ticks retain the guest instance, globals and Map aliases while lexical declarations are fresh', async () => {
   const f = setup(`
     var count=Number(instance.getVariant('count')||0)+1;instance.setVariant('count',count);
@@ -164,7 +226,7 @@ test('R02 C2.19: retained declarations coexist with global intrinsics and reboun
     var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
     if(typeof Date!=='function'||typeof session.getToday!=='function')throw Error('missing global');
     if(n===1){if(typeof eval!=='function')throw Error('missing eval');eval=function(){return 'retained';};}
-    else if(eval()!=='retained')throw Error('lost eval');
+    else if((0,eval)()!=='retained')throw Error('lost eval');
     instance.returnMap.put('N',n);
   `);
   const first = await f.start();

@@ -71,7 +71,7 @@ test('nested child commit survives parent browser cancel and reload; uncommitted
   dialog = page.getByRole('dialog', { name: '後続処理' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('後続を中止しました');
+  await expect(page.getByText('後続を中止しました', { exact: true })).toBeVisible();
   expect(rows()).toEqual([1, 2]);
   expect(errors).toEqual([]);
 });

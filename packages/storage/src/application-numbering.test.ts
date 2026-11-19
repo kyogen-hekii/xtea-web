@@ -1597,15 +1597,18 @@ test('XF000 numbering survives normal completion without commit, cancellation an
     store.saveApplication(id, 1, definition);
     store.applyApplication(id, 2, document.id);
     const cancelled = await start(2);
-    expect(cancelled.status).toBe('failed');
-    expect(cancelled.error).toContain('取消');
+    expect(cancelled.status).toBe('completed');
+    expect(cancelled.result?.RETURN_CODE).toBe('99');
+    expect(cancelled.logs.join('\n')).toContain('取消');
     expect(db.prepare('SELECT * FROM ' + physical).all()).toEqual([]);
     expect(controls().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 41 });
     launch.scripts[0]!.text = `session.setNextNumber('PLAIN',70); const ev=instance.createTableEvaluator('${table.id}'); ev.setValueOf('${table.id}_LABEL','確定'); ev.insert(); instance.commit(); const later=instance.createTableEvaluator('${table.id}'); later.setValueOf('${table.id}_LABEL','後続'); later.insert(); throw new Error('後続失敗');`;
     store.saveApplication(id, 2, definition);
     store.applyApplication(id, 3, document.id);
     const partial = await start(3);
-    expect(partial.status).toBe('failed');
+    expect(partial.status).toBe('completed');
+    expect(partial.result?.RETURN_CODE).toBe('99');
+    expect(partial.logs.join('\n')).toContain('後続失敗');
     expect(partial.commits).toBe(1);
     expect(db.prepare('SELECT ID,LABEL FROM ' + physical).all()).toEqual([
       { ID: 'P70'.padEnd(30), LABEL: '確定' },

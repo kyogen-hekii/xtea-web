@@ -41,6 +41,12 @@
   - スクリプト: ECMAScript 5の組み込みと、Nashornの拡張構文。
   - Java: String、StringBuilder、Math、数値の包み、BigDecimal、BigInteger、日付（Date、Calendar、SimpleDateFormat）、List・Map・Set・Iterator、DecimalFormat。
 - 例として合わせないもの: DerbyのXML関数、Javaのクラス・メソッドの網羅的な目録（上の標準と、ヘルプ・サンプル・取り込んだプロジェクトに現れるものを除く）。
+- S01/XF000: Webの複数の起動ルールで、最初の有効なルール以外に置いたディレクティブ・プロローグ（例: `'use strict';`）は区分3として、ルール番号・位置・理由を示して拒否する。定義は編集でき、適用と実行は処理開始前に拒否される。最初のルールのディレクティブおよび原版の単一スロット内の改行はそのまま扱う。
+- S01/XF000・XF390・TableEvaluator: 通常の関数の外にある `arguments` / `new.target` を、起動ルールや保持バインディングで実行するスクリプトでは区分3として拒否する。XF000起動では同じ範囲の `this` も拒否する。保存・編集は可能で、適用・起動または動的呼出時に位置を示して実行前に拒否する。XF390とTableEvaluatorの既存の `this` は変えない。
+- 保持バインディングとXF000起動コードでは、直接 `eval` は単一の文字列リテラルだけを受け付け、その内容にも同じ検査を再帰適用する。間接 `eval` と `Function` は対象外（ラッパーのローカル変数を継承しない）。内部予約名は `__` で始まる名前（ECMAScript標準の `__proto__`、`__defineGetter__`、`__defineSetter__`、`__lookupGetter__`、`__lookupSetter__` を除く）と、`inputNumericText`、`isLongTransfer`、`inputFieldSetValue`、`inputFieldGetValue`、`inputFieldStringNumber`、`inputFieldItemIndex`、`ScriptMap`、`ScriptMapView`、`ScriptMapKeys`、`ScriptField`、`EvaluatorField`、`EvaluatorReference`、`LongBox`、`NativeByteArray`、`NativeBlob`、`NativeClob`、`XFByteArray`。保存は可能。適用・起動または動的呼出では位置を示す区分3の拒否となる。
+- `instance.callFunction` / `Session.executeFunction` でVM間を移動できる引数・戻り値・入れ子の値は、文字列、数値（`-0`、`NaN`、`±Infinity` を含む）、真偽値、`null`、Long、既存のバイナリ型、Date、配列、文字列キーのScriptMap、およびそのVMの `Object.prototype` を直接のプロトタイプとするプレーンオブジェクトに限る。配列は添字の要素と組み込み `length` だけを持つリストに限り、名前付きの独自プロパティは区分3として拒否する。通常のオブジェクト・配列要素・Dateの独自プロパティは、列挙可能・設定変更可能・書込可能な文字列キーのデータプロパティで、値もこの一覧に限る（配列の組み込み `length` は別扱い）。Dateの時刻・メンバーと共有参照はVM間で保持し、公開JSONでは従来どおりISO文字列または無効日付の `null` とする。
+- 上記以外（`null`・独自プロトタイプのオブジェクト、一般のクラスインスタンス、組み込みSet/Map（プロトタイプを変更したものも含む）、Longやバイナリのプロトタイプだけを借りた擬似インスタンス、ボックス化したプリミティブ、`undefined`、関数、Symbol、BigInt、アクセサー、非列挙・読取専用・設定変更不可のプロパティ、Symbolキー、拡張不可、Proxyとそのプロトタイプ経由の使用、循環、非文字列のScriptMapキー）は区分3として拒否する。引数は子の起動前、子が生成した戻り値は呼出元への引き渡し前に検査し、例外を捕捉しても未確定の書込みは確定できない。定義の保存・編集・書き出しは可能。ScriptMapとプレーンオブジェクトの `__proto__` は通常の文字列キーとして引き継ぎ、公開結果JSONでも保持する。
+- D23(a)（2026-11-19決定、hostile-hook の追加対策は M1 後）: プレーンレコードの転送は列挙可能な独自データプロパティをコピーする。クラスインスタンスやジェネレータ等のプロトタイプを意図的に変更し、プレーンレコードに偽装した値は対応外。QuickJSではこれを一般に確実には検出できない。
 - 目録はS01（Java）とO02・S30（SQL関数）のタスク文書で管理する。取り込んだ定義、ヘルプ、サンプルで使われていると分かったら、新しい判断なしに作業に戻す。
 
 ## 守ること

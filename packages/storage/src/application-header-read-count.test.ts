@@ -600,7 +600,8 @@ test('failed or cancelled read waits roll back pending rule writes', async () =>
       failure === 'cancel'
         ? await f.store.cancelExecution(f.id, first.id, 'owner')
         : await f.reply(first, { choice: 0 });
-    expect(done.status).toBe(failure === 'cancel' ? 'cancelled' : 'failed');
+    expect(done.status).toBe(failure === 'cancel' ? 'cancelled' : 'completed');
+    if (failure !== 'cancel') expect(done.result?.RETURN_CODE).toBe('99');
     expect(
       f.store.applicationRecord(f.id, f.edit.id, { TENANT: '2026', CODE: 'A' }).values[
         f.table.id + '.TITLE'

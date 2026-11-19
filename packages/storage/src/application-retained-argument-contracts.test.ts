@@ -191,7 +191,9 @@ for (const type of ['XF110', 'XF310'] as const)
     const before = f.durable();
     const result = await f.start(f.root.id, { TENANT: 2026, CODE: 'A', INITIAL_MESSAGE: 0 });
     expect(['failed', 'completed']).toContain(result.status);
-    expect(result.error ?? result.result?.RETURN_MESSAGE).toContain('INITIAL_MESSAGE');
+    expect(result.error ?? result.result?.RETURN_MESSAGE ?? result.logs.join('\n')).toContain(
+      'INITIAL_MESSAGE',
+    );
     expect(result.commits).toBe(0);
     expect(f.durable()).toEqual(before);
     expect(f.store.activeApplication(f.id, 'owner').session.attributes.pending).toBe('discard');
@@ -317,3 +319,53 @@ for (const code of ['00', '10', '01', '99'])
     expect(done.commits).toBe(0);
     expect(f.durable()).toEqual(before);
   });
+
+for (const via of ['instance', 'session'] as const)
+  for (const type of ['XF110', 'XF310'] as const)
+    test(`RV11 ordinary-script ${type} search/read and close preserves Date aliases via ${via}`, async () => {
+      const f = await setup((m) => {
+        const owner = type === 'XF110' ? m.batch : m.aggregate;
+        const root = type === 'XF110' ? m.root : m.aggregateRoot;
+        owner.scripts = [
+          headerRule(
+            `
+          var p=instance.parmMap, r=instance.returnMap;
+          if(p.get('DATE')!==r.get('DATE') || !Object.is(p.get('ZERO'),-0) || !Object.is(r.get('ZERO'),-0)) throw Error('initial shallow copy');
+          r.put('READ',true);
+        `,
+            'AR',
+          ),
+        ];
+        owner.scripts[0]!.phase = 'AR()';
+        root.scripts = [
+          headerRule(
+            `
+          var p=instance.parmMap, member={n:-0}, date=new Date(42); date.member=member;
+          p.put('DATE',date);p.put('MEMBER',member);p.put('ZERO',-0);
+          ${via === 'instance' ? `instance.callFunction('${owner.id}');var r=instance.returnMap;` : `var r=session.executeFunction('${owner.id}',p);`}
+          if(instance.parmMap!==p || p.containsKey('INITIAL_MESSAGE') || r.get('INITIAL_MESSAGE')!=='initial' || r.get('READ')!==true) throw Error('owned keys/read');
+          for(var map of [p,r]) if(map.get('DATE')!==date || map.get('MEMBER')!==member || !Object.is(map.get('ZERO'),-0)) throw Error('owner Map identity or signed zero');
+          if(date.getTime()!==42 || date.member!==member || !Object.is(member.n,-0)) throw Error('owner Date state');
+          instance.returnMap.put('MATCH',true);
+        `,
+            'execute',
+          ),
+        ];
+      });
+      try {
+        let state = await f.start(type === 'XF110' ? f.root.id : f.aggregateRoot.id, {
+          TENANT: 2026,
+          CODE: 'A',
+          INITIAL_MESSAGE: 'initial',
+        });
+        expect(state.pending?.dialog, state.error).toMatchObject({
+          kind: type === 'XF110' ? 'batch' : 'aggregate',
+        });
+        if (type === 'XF110') state = await f.query(state);
+        const done = await f.reply(state, { cancel: true });
+        expect(done.status, done.error ?? done.logs.join('\n')).toBe('completed');
+        expect(done.result, done.logs.join('\n')).toMatchObject({ MATCH: true });
+      } finally {
+        await f.store.closeExecutions();
+      }
+    });

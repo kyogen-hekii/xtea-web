@@ -724,7 +724,7 @@ export type RecordValues = z.infer<typeof recordValuesSchema>;
 export type RecordWrite = z.infer<typeof recordWriteSchema>;
 export type DefinitionIssue = {
   /** Stable category for publication policy; do not dispatch on translated messages. */
-  code?: 'sql-predicate';
+  code?: 'sql-predicate' | 'start-script';
   document: string;
   target: string;
   severity: 'error' | 'warning';

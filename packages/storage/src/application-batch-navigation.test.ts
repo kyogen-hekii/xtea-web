@@ -782,8 +782,9 @@ test('source read-rule errors produce 99 and roll back pending parent writes', a
     f.batch.scripts[0]!.text = "throw new Error('source read failure')";
   });
   const state = await f.query(await f.start(f.root.id));
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('source read failure');
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.logs.join('\n')).toContain('source read failure');
   expect(
     f.store.applicationRecord(f.id, f.edit.id, { TENANT: '2026', ID: '1' }, 'owner').values[
       f.table.id + '.COUNT'

@@ -508,7 +508,7 @@ test('XF110 selected marks and edit-stage unsaved cells export without UPDATE or
 });
 
 test.each([false, true])(
-  'RV-FIX-1113a-1111A-02 XF110 NULL DATE columns are strings but BatchFields retain blank pending D18 imported=%s',
+  'RV-FIX-1113a-1111A-02 XF110 NULL DATE columns are strings but BatchFields retain blank under ADR 0009 imported=%s',
   async (imported) => {
     const m = await setup('XF110', 'DateWriterContext', (model) => {
       model.detail.fields.push({ ...newField('BATCH_DAY', 'Batch date'), type: 'DATE', size: 10 });
@@ -562,7 +562,7 @@ test.each([false, true])(
       sheet = inspectO09Xlsx(output.bytes);
     // These are two different native writer paths in the SAME retained workbook.
     // Column external NULL is string-empty; field internal NULL stays at the
-    // correct Web blank, not the original's clock-date bug (Finding33; ADR0009 proposed).
+    // correct Web blank, not the now-captured native clock-date bug (ADR 0009).
     expect(sheet.cells.C1).toMatchObject({ type: 'blank', value: '', format: '@' });
     const nativeCase = batchDateReference.binary.batchDateExports[0]!;
     const nativeAsset = batchDateReference.o09Provenance.artifacts.find(

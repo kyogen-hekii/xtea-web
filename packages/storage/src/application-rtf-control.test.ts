@@ -136,6 +136,7 @@ test('RTF shared XF000 script exception returns99 and resumes caller without los
     },
   ];
   f.root.scripts[0]!.text = `instance.callFunction('${f.child.id}');instance.returnMap.put('RESUMED',true);`;
+  f.child.scripts[0]!.text += "instance.returnMap.put('BODY_TAIL',true);";
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-rtf-shared-')));
   const id = store.create({ name: 'Shared child exception' }).id;
   store.saveApplication(id, 0, f.definition);
@@ -143,7 +144,7 @@ test('RTF shared XF000 script exception returns99 and resumes caller without los
   try {
     // XF000.java:742–750 evaluates script + shared functions under execute's
     // ScriptException catch (:349–357), returning its retained Map (:616–627).
-    const done = await store.startExecution(
+    const waiting = await store.startExecution(
       id,
       f.root.id,
       {
@@ -153,8 +154,22 @@ test('RTF shared XF000 script exception returns99 and resumes caller without los
       },
       'owner',
     );
+    expect(waiting.status, waiting.error).toBe('waiting');
+    expect(waiting.pending?.dialog).toMatchObject({ kind: 'input', title: '更新内容' });
+    const done = await store.replyExecution(
+      id,
+      waiting.id,
+      { stepId: waiting.pending!.stepId, cancel: false, values: { '0': '3', '1': 'answered' } },
+      'owner',
+    );
     expect(done.status, done.error).toBe('completed');
-    expect(done.result).toMatchObject({ RETURN_CODE: '99', KEPT: 'child value', RESUMED: true });
+    expect(done.result).toMatchObject({
+      RETURN_CODE: '99',
+      UPDATED: 0,
+      BODY_TAIL: true,
+      KEPT: 'child value',
+      RESUMED: true,
+    });
     expect(done.logs.join(' ')).toContain('shared failure');
     expect(done.commits).toBe(0);
   } finally {

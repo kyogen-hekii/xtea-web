@@ -1,6 +1,54 @@
 import { expect, test } from 'vitest';
-import { retainedScriptBindings } from './script-bindings';
+import { checkRetainedScope, retainedScriptBindings, RetainedScopeError } from './script-bindings';
 import { runInNewContext } from 'node:vm';
+
+test('retained scope distinguishes references, property names, bindings and nested function scope', () => {
+  expect(() =>
+    checkRetainedScope(
+      `var arguments; var {arguments: named}={arguments:1}; named.arguments;
+    function own(){return (()=>[arguments[0],new.target,this])();}
+    class C { [named]() {return arguments;} x=this; static { this.x=1; } }`,
+      true,
+    ),
+  ).not.toThrow();
+  expect(() => checkRetainedScope('this.x')).not.toThrow();
+  for (const source of [
+    '({arguments});',
+    'obj[arguments];',
+    '(()=>arguments)();',
+    'new.target;',
+    'eval("new.target");',
+  ])
+    expect(() => retainedScriptBindings(source), source).toThrow(RetainedScopeError);
+  expect(() => checkRetainedScope('\n  (()=>this.x)();', true)).toThrow('2:8: D16(a)');
+});
+
+test('retained scope checks direct eval literals recursively and reserves internal names in all scopes', () => {
+  for (const source of [
+    'eval()',
+    'eval(1)',
+    'eval(`1`)',
+    'eval("1", "2")',
+    'eval(...["1"])',
+    'function f(code) { eval(code); }',
+    'eval("eval(String(1))")',
+    'eval("eval(\\"__reportSource\\")")',
+    'function f(){ return __bindingTypeof; }',
+    'globalThis["__control"]',
+    'globalThis[`__reportCompile`]',
+    'eval("globalThis[`__evaluator`]")',
+    'var {"__cells": cells}=globalThis;',
+    'function f(){ eval("new.target; __reportSource"); }',
+  ])
+    expect(() => checkRetainedScope(source), source).toThrow(RetainedScopeError);
+  for (const source of [
+    'eval("eval(\\"1\\")")',
+    'function f(){ return eval("typeof new.target"); }',
+    '(0, eval)(code); globalThis.eval(code); eval?.(code); Function(code);',
+    '({__proto__: null}); ({foo:"__reportSource"});',
+  ])
+    expect(() => checkRetainedScope(source), source).not.toThrow();
+});
 
 test('retained binding lowering preserves declarations, closures, hoisting, loops, destructuring and nested function locals', () => {
   const bindings: Record<string, unknown> = {};
@@ -37,6 +85,19 @@ test('retained binding lowering preserves declarations, closures, hoisting, loop
   run('var early=hoisted(); function hoisted(){return data;}');
   expect(bindings.early).toBe(bindings.data);
   expect(() => retainedScriptBindings('var = invalid')).toThrow();
+});
+
+test('lowered var initializers preserve parenthesized sequences, including a for header and destructuring', () => {
+  const raw = `var n = (1, 2), [value] = ([0], [3]);
+    for (var i = (0, 4); i < 5; i++) n += i;`;
+  const lowered = retainedScriptBindings(raw);
+  const bindings = Object.fromEntries(lowered.names.map((name) => [name, undefined]));
+  runInNewContext('(function(){with(bindings){eval(__source)}})()', {
+    bindings,
+    __source: lowered.text,
+  });
+  expect(bindings).toEqual(runInNewContext(raw + ';({ n, value, i })'));
+  expect(bindings).toEqual({ n: 6, value: 3, i: 5 });
 });
 
 test('guarded typeof visits lowered initializers and nested scopes without changing native lexical/TDZ semantics', () => {

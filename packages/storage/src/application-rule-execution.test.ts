@@ -67,7 +67,7 @@ function setup(
     script(
       'ScriptFunctions',
       '',
-      `var sharedLoads=(typeof sharedLoads==='undefined'?0:sharedLoads)+1;
+      `\nvar sharedLoads=(typeof sharedLoads==='undefined'?0:sharedLoads)+1;
     function must(value,label) { if (!value) throw new Error(label); }`,
     ),
   ];
@@ -130,7 +130,7 @@ test('BR, reference phases and AR share field identities, variants, old snapshot
           `must(owner_LABEL.oldValue==='reference','stable reference old');
           must(${cell}.oldValue==='before' && ${cell}.isValueChanged(),'stable primary old');
           must(${trace}.oldValue==='remembered','explicit virtual old');
-          must(sharedLoads===1,'one shared initialization');
+          must(sharedLoads===4,'shared statements follow each preceding rule body');
           must(instance.getVariant('state').field===${cell},'variant identity');
           must(${cell}.getWarning()==='notice','warning retained');
           ${cell}.setError(false); must(${cell}.getWarning()==='','clear warning');
@@ -556,7 +556,7 @@ test('list rows retain their own field objects while sharing operation variants;
         f.store
           .applicationList(f.id, f.list.id, {})
           .records.map((row) => row.values['Rows_Row.TRACE']),
-      ).toEqual(['1:1', '2:1']);
+      ).toEqual(['1:1', '2:3']);
   } finally {
     f.db.close();
   }

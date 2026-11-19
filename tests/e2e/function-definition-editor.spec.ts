@@ -143,12 +143,10 @@ test('RV-02: UI deletes canonical native script and aggregate detail without res
     data: { requestId: crypto.randomUUID(), definitionRevision: 3, parameters: {} },
   });
   expect(execution.ok(), await execution.text()).toBe(true);
-  const unavailable = await execution.json();
-  expect(unavailable).toMatchObject({
-    status: 'failed',
-    error: '起動時に実行するスクリプトがありません。',
-  });
-  expect(unavailable.result?.EDITED).toBeUndefined();
+  // The deleted rule stays gone: the native empty slot completes without evaluating.
+  const completed = await execution.json();
+  expect(completed).toMatchObject({ status: 'completed', result: { RETURN_CODE: '00' } });
+  expect(completed.result.EDITED).toBeUndefined();
 });
 
 test('RV-01: metadata-free external reimport keeps unique owners mounted and refuses ambiguous IDs', async ({

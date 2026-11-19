@@ -148,9 +148,10 @@ async function scalar(imported: boolean, item: ScalarCase) {
   const result = {
     clockDayBefore,
     clockDayAfter: localDay(),
-    returned: state.status === 'completed',
+    // This is the scalar API body's return, not XF000.execute's Map99 return.
+    returned: state.status === 'completed' && state.result?.RETURN_CODE !== '99',
     value: state.result?.VALUE ?? null,
-    error: state.error ?? null,
+    error: state.error ?? (state.result?.RETURN_CODE === '99' ? state.logs.join('\n') : null),
   };
   mkdirSync('.scratch/o09-native/web-session-scalars', { recursive: true });
   writeFileSync(

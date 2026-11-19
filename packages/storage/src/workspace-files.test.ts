@@ -367,7 +367,11 @@ test('failed invocation and graceful server shutdown retain independently commit
       { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
       'owner',
     );
-    expect(state.status, state.error).toBe(fail ? 'failed' : 'waiting');
+    expect(state.status, state.error).toBe(fail ? 'completed' : 'waiting');
+    if (fail) {
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.logs.join('\n')).toContain('intentional failure');
+    }
     await store.closeExecutions();
     const restarted = new ProjectStore(store.root);
     expect(restarted.readWorkspaceFile(id, 'durable.bin').bytes).toEqual(

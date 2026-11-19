@@ -25,7 +25,8 @@ import {
 import { transactionReportKinds } from '../fixtures/report-transactions';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
-import { committedRows } from './support/business-snapshot';
+import { businessSnapshot, committedRows } from './support/business-snapshot';
+import { exhaustQuickJSHeap } from '../fixtures/quickjs-exhaustion';
 
 for (const kind of transactionReportKinds) {
   for (const placement of kind === 'XF290' ? ['header'] : ['header', 'detail'])
@@ -1332,6 +1333,99 @@ for (const type of ['XF110', 'XF310'] as const)
     ).toEqual(done);
     expect((await readRecords(page, rowsUrl, { settle: true })).records).toEqual(before.records);
   });
+
+test('RV17 ordinary-script synchronous XF100 query releases the wait on VM exhaustion', async ({
+  page,
+}) => {
+  const f = await install(page.request, 'QueryHeapLimit', (m) => {
+    m.root.scripts = [headerRule(`instance.callFunction('${m.list.id}');`, 'execute')];
+    m.list.scripts = [
+      headerRule(
+        `
+      instance.createTableOperator("update ${m.edit.table} set TITLE='query tail' where CODE='A'").execute();
+      ${exhaustQuickJSHeap}
+    `,
+        'AR',
+      ),
+    ];
+    m.list.scripts[0]!.phase = 'AR()';
+  });
+  const snapshot = () => businessSnapshot(f.project.id, f.document.id, [f.edit.table]);
+  const before = snapshot();
+  const started = await page.request.post(f.base + '/execute/' + f.root.id + '/start', {
+    data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+  });
+  expect(started.ok()).toBe(true);
+  const waiting = await started.json();
+  expect(waiting).toMatchObject({ status: 'waiting', pending: { dialog: { kind: 'selection' } } });
+  const run = f.base + '/execute/runs/' + waiting.id;
+  const query = await page.request.post(run + '/query', {
+    data: { stepId: waiting.pending.stepId, query: {} },
+  });
+  expect(query.ok()).toBe(false);
+  await expect.poll(async () => (await (await page.request.get(run)).json()).status).toBe('failed');
+  const done = await (await page.request.get(run)).json();
+  expect(done).toMatchObject({ commits: 0, error: expect.stringMatching(/out of memory/i) });
+  expect(done).not.toHaveProperty('pending');
+  expect(snapshot()).toEqual(before);
+});
+
+test('RV17 ordinary-script XF310 CALL_TO_ADD does not reopen editing after terminal child failure', async ({
+  page,
+}) => {
+  const f = await installRetained(page.request, 'AdditionTerminal', (m) => {
+    m.aggregate.scripts = [];
+    const detail = m.aggregate.details[0]!.table;
+    m.aggregate.buttons.push({
+      caption: 'Terminal child',
+      action: `CALL_TO_ADD(${m.child.id}) GET_FROM(SEQ) GET_TO(${detail}.SEQ)`,
+    });
+    m.child.scripts[0]!.text = `
+      instance.createTableOperator("update ${m.aggregate.table} set TITLE='child tail' where CODE='A'").execute();
+      instance.returnMap.put('INVALID',Object.assign([1],{label:'refuse'}));
+    `;
+  });
+  const snapshot = () =>
+    businessSnapshot(f.project.id, f.document.id, [
+      f.aggregate.table,
+      f.aggregate.details[0]!.table,
+    ]);
+  const before = snapshot();
+  const started = await page.request.post(f.base + '/execute/' + f.aggregate.id + '/start', {
+    data: {
+      requestId: crypto.randomUUID(),
+      definitionRevision: 1,
+      parameters: { TENANT: 2026, CODE: 'A' },
+    },
+  });
+  const waiting = await started.json();
+  expect(waiting).toMatchObject({ status: 'waiting', pending: { dialog: { kind: 'aggregate' } } });
+  const run = f.base + '/execute/runs/' + waiting.id;
+  const sent = {
+    stepId: waiting.pending.stepId,
+    cancel: false,
+    values: {},
+    action: 'aggregateAddition',
+    aggregateAddition: {
+      action: 'call',
+      key: waiting.pending.dialog.snapshot.header.key,
+      revision: waiting.pending.dialog.snapshot.revision,
+      button: 2,
+      draft: { header: { TITLE: 'parent draft' }, rows: [] },
+    },
+  };
+  const reply = await page.request.post(run + '/reply', { data: sent });
+  expect(reply.ok(), await reply.text()).toBe(true);
+  const done = await reply.json();
+  expect(done).toMatchObject({
+    status: 'failed',
+    commits: 0,
+    error: expect.stringMatching(/named array member.*D16/),
+  });
+  expect(done).not.toHaveProperty('pending');
+  expect(await (await page.request.post(run + '/reply', { data: sent })).json()).toEqual(done);
+  expect(snapshot()).toEqual(before);
+});
 
 for (const code of ['00', '10'])
   test(`retained XF310 CALL_TO_ADD ${code} maps only declared arguments/returns and keeps parent after reload/replay`, async ({
