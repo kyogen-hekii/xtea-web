@@ -192,7 +192,7 @@ export const mapTransferEnvironment = `
     const __validateCallWire=(()=>{
       const prototypeOf=Object.getPrototypeOf, extensible=Object.isExtensible, plain=Object.prototype, array=Array.prototype;
       const mapProto=ScriptMap.prototype, longProto=LongBox.prototype, decimalProto=DecimalBox.prototype,
-        bytesProto=NativeByteArray.prototype, byteArrayProto=XFByteArray.prototype, blobProto=NativeBlob.prototype, clobProto=NativeClob.prototype;
+        bytesProto=NativeByteArray.prototype, byteArrayProto=XFByteArray.prototype, blobProto=NativeBlob.prototype, clobProto=NativeClob.prototype, fieldProto=ScriptField.prototype;
       const brand=__wireBind(Object.prototype.toString), tag=Symbol.toStringTag;
       const mapSize=__wireMapSize, setSize=__wireBind(__wireDescriptor(Set.prototype,'size').get);
       // These built-ins can look like Object after prototype replacement.
@@ -231,6 +231,9 @@ export const mapTransferEnvironment = `
           } else if(__isXFByteArray(value) || __isNativeBlob(value) || __isNativeClob(value)) {
             if(proto!==(__isXFByteArray(value)?byteArrayProto:__isNativeBlob(value)?blobProto:clobProto)) __transportRefusal('Call wire: binary carrier prototype');
             members=__plainMembers(value,'Binary carrier');
+          } else if(__isScriptField(value)) {
+            if(proto!==fieldProto) __transportRefusal('Call wire: field carrier prototype');
+            members=__plainMembers(value,'Field carrier');
           } else {
             const isArray=__wireIsArray(value);
             if(isArray ? proto!==array : proto!==plain || __wireDescriptor(value,tag) || __wireDescriptor(plain,tag) || brand(value)!=='[object Object]' || nativeCollection(value))
