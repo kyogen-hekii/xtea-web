@@ -138,6 +138,10 @@ for (const imported of [false, true]) {
       const choice = runtime.getByRole('dialog', { name: '処理の選択' });
       await expect(choice).toBeVisible();
       await choice.getByRole('button', { name: 'キャンセル', exact: true }).click();
+      // XF000.java:571-577,616-628: cancelWithMessage only marks errorHasOccured, so the run continues into the child prompt; cancelling it ends the run with the shared rollback.
+      const mutation = runtime.getByRole('dialog', { name: '更新内容', exact: true });
+      await expect(mutation).toBeVisible();
+      await mutation.getByRole('button', { name: '閉じる' }).click();
       await settled(runtime);
       expect(
         committedRows(id, f.document.id, [f.users.id, f.categories.id, f.variants.id]),

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { executionFixture } from '../fixtures/execution';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('project user can authenticate, run granted menus and change password without owner access', async ({
   page,
@@ -60,6 +60,11 @@ test('project user can authenticate, run granted menus and change password witho
     await expect(choice).toBeVisible();
     await choice.getByRole('button', { name: 'キャンセル', exact: true }).click();
     await expect(choice).toHaveCount(0);
+    // XF000.java:571-577,616-628: cancelWithMessage only marks errorHasOccured, so the run continues into the child prompt; cancelling it ends the run with the shared rollback.
+    const mutation = user.getByRole('dialog', { name: '更新内容', exact: true });
+    await expect(mutation).toBeVisible();
+    await mutation.getByRole('button', { name: '閉じる' }).click();
+    await settled(user);
     await expect(user.getByRole('button', { name: '新規プロジェクト', exact: true })).toHaveCount(
       0,
     );
