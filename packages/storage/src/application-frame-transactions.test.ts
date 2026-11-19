@@ -115,7 +115,7 @@ const note = (prefix: string, day: number) =>
 
 for (const operation of ['commit', 'rollback'] as const)
   for (const serialization of ['warning', 'parameter'] as const)
-    test(`S09-RV01 recovery ${serialization} getter cannot ${operation} shared work; corrected retry preserves the last real checkpoint`, async () => {
+    test(`S09-RV01 recovery ${serialization} getter cannot ${operation} shared work; recovery preserves the last real checkpoint`, async () => {
       const prefix =
         (operation === 'commit' ? 'RecoveryCommit' : 'RecoveryRollback') + serialization;
       const f = aggregateSetup(
@@ -126,7 +126,7 @@ for (const operation of ['commit', 'rollback'] as const)
             script(
               `var armed=false;var consumed=0;var rejected=false;var warning='';var refusal='';var heldTitle=${prefix}_PROJECT_TITLE;
           var payload={};${serialization === 'warning' ? '' : "instance.parmMap.put('RECOVERY',payload);"}
-          Object.defineProperty(${serialization === 'warning' ? "heldTitle,'warning'" : "payload,'value'"},{enumerable:true,get:function(){if(armed && !consumed){consumed++;try{instance.${operation}();}catch(error){refusal=String(error);}}return warning+' consumed '+consumed;},set:function(value){warning=value;}});`,
+          Object.defineProperty(${serialization === 'warning' ? "heldTitle,'warning'" : "payload,'value'"},{enumerable:true,get:function(){if(armed && !consumed){consumed++;${serialization === 'parameter' ? "session.setAttribute('recoveryGetterRan',true);" : ''}try{instance.${operation}();}catch(error){refusal=String(error);}}return warning+' consumed '+consumed;},set:function(value){warning=value;}});`,
               'AR',
               'AR()',
             ),
@@ -144,16 +144,28 @@ for (const operation of ['commit', 'rollback'] as const)
       const checkpoint = f.raw();
       expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
       const failed = await f.reply(state, { action: 'save', aggregate: f.input(state, 'reject') });
+      if (serialization === 'parameter') {
+        expect(failed.status).toBe('failed');
+        expect(failed.error).toMatch(/Call wire: property value .*enumerable data/);
+        expect(failed.result).toBeUndefined();
+        expect(failed.commits).toBe(1);
+        expect(f.raw()).toEqual(checkpoint);
+        expect(f.session().checkpoint).toBe('kept');
+        expect(f.session().recoveryGetterRan).toBeUndefined();
+        expect(
+          await f.reply(state, { action: 'save', aggregate: f.input(state, 'reject') }),
+        ).toEqual(failed);
+        return;
+      }
       expect(f.dialog(failed).message).toContain('failed SAVE');
       expect(failed.commits).toBe(1);
       expect(f.raw()).toEqual(checkpoint);
       expect(f.session()).toMatchObject({ checkpoint: 'kept' });
       expect(f.session().pending).toBeUndefined();
       expect(f.session().parent).toBeUndefined();
-      if (serialization === 'warning')
-        expect(
-          f.dialog(failed).snapshot.header.fieldStates![prefix + '_PROJECT.TITLE']!.warning,
-        ).toContain('consumed 1');
+      expect(
+        f.dialog(failed).snapshot.header.fieldStates![prefix + '_PROJECT.TITLE']!.warning,
+      ).toContain('consumed 1');
       const saved = await f.reply(failed, {
         action: 'save',
         aggregate: f.input(failed, 'corrected'),
