@@ -1,5 +1,11 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { temporalFilterKey, type ModelField } from '@xtea/model';
+import {
+  sqlBinaryPlanRefusal,
+  sqlPredicateComparable,
+  sqlTypeBinary,
+  temporalFilterKey,
+  type ModelField,
+} from '@xtea/model';
 import { applicationSqlValue } from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
 import {
@@ -10,9 +16,31 @@ import {
 import { registerDerbyPredicateFunctions } from './application-derby-compare';
 import { bindSqlNativeFunctions } from './sql-native-functions';
 import { registerDerbyQueryAggregates } from './sql-query-aggregates';
-import { StorageError } from './errors';
+import { StorageError, terminalHostError } from './errors';
 
 export const decimalField = (field: ModelField) => ['DECIMAL', 'NUMERIC'].includes(field.type);
+export const characterDeduplicationType = (type: string) =>
+  ['CHAR', 'VARCHAR', 'TEXT'].includes(type.trim().toUpperCase());
+export const operatorComparisonRefusal = (type: string, operation: string) =>
+  sqlBinaryPlanRefusal(type, operation) ??
+  (!sqlTypeBinary(type) && !sqlPredicateComparable(type)
+    ? operation + ': この型は原本で重複比較できません。'
+    : undefined);
+export const derbyNullOrder = (descending: boolean): 'FIRST' | 'LAST' =>
+  descending ? 'FIRST' : 'LAST';
+/** The fixed-WHERE runtime registers the same Derby key on main and both
+ * bounded readers. -1 selects its variable-width SQLChar representation. */
+export function derbyCharacterOrder<T>(
+  value: T,
+  render: (name: string, kind: string, width: number, value: T) => T,
+): T {
+  return render('xtea_query_order', 'string', -1, value);
+}
+/** Blank-padding equality for duplicate elimination, not a Derby sort key.
+ * SQLite retains the projected value and decides NULL grouping per operator. */
+export const characterDeduplicationCollation = ' COLLATE RTRIM';
+export const characterDeduplicationExpression = (sql: string) =>
+  `(${sql})` + characterDeduplicationCollation;
 export function numberKey(value: string, scale: number): string {
   const [whole = '', fraction = ''] = value.replace(/^-/, '').split('.');
   const digits = whole.replace(/^0+/, '') || '0';
@@ -52,6 +80,41 @@ export function registerQueryFunctions(db: DatabaseSync) {
   registerExactRangeFunctions(db);
   registerDerbyQueryAggregates(db);
   registered.add(db);
+}
+/** Check original guest text, not the lowered SQL that legitimately calls these
+ * functions. Use SQLite's registration metadata rather than duplicating the
+ * predicate, aggregate and native function names here. */
+export function assertGuestOperatorFunctions(db: DatabaseSync, text: string) {
+  const parts = [
+    ...text.matchAll(
+      /--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*|\(|[^\s]/gu,
+    ),
+  ].filter(([token]) => !token.startsWith('--') && !token.startsWith('/*'));
+  const calls = parts.filter((_, index) => parts[index + 1]?.[0] === '(');
+  if (!calls.length) return;
+  registerQueryFunctions(db);
+  const registered = new Set(
+    db
+      .prepare('PRAGMA function_list')
+      .all()
+      .filter((row) => Number(row.builtin) === 0)
+      .map((row) => String(row.name).toUpperCase()),
+  );
+  for (const call of calls) {
+    const token = call[0];
+    const unquoted = /^['"`[]/.test(token)
+      ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!)
+      : token;
+    const name = unquoted.toUpperCase();
+    // The namespace is also reserved for compiler markers and functions that
+    // may be registered only inside a bounded read worker.
+    if (registered.has(name) || name.startsWith('XTEA_'))
+      throw terminalHostError(
+        new Error(
+          `TableOperator SQL: 内部関数 ${unquoted} は指定できません（位置 ${call.index + 1}）。`,
+        ),
+      );
+  }
 }
 export function bindQueryValue(field: ModelField, input: string): SQLInputValue {
   if (virtualFloatingField(field)) return virtualFloatingValue(field, input);

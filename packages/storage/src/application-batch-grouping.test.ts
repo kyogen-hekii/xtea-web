@@ -1293,7 +1293,8 @@ test('RV-02: batch BC script failure rolls back business/audit/session changes a
   const api = await apiBatch(f);
   expect(api.state().status).toBe('completed');
   expect(api.state().result!.RETURN_CODE).toBe('99');
-  expect(api.state().result!.RETURN_MESSAGE).toContain('batch BC failure');
+  expect(api.state().result).not.toHaveProperty('RETURN_MESSAGE');
+  expect(api.state().logs.join('\n')).toContain('batch BC failure');
   expect(f.store.activeApplication(f.id, 'owner').session.attributes.R11_PARTIAL).toBe('pending');
   const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
   try {
@@ -1531,7 +1532,8 @@ for (const owner of ['detail', 'batch'])
       } else {
         expect(api.state().status).toBe('completed');
         expect(api.state().result!.RETURN_CODE).toBe('99');
-        expect(api.state().result!.RETURN_MESSAGE).toContain('未対応です: unknown-phase');
+        expect(api.state().result).not.toHaveProperty('RETURN_MESSAGE');
+        expect(api.state().logs.join('\n')).toContain('未対応です: unknown-phase');
       }
     });
 

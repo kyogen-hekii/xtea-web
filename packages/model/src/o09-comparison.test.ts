@@ -1299,3 +1299,19 @@ test('O09 executed definition selectors require every exact expanded case once w
     )[0]!.passed,
   ).toBe(false);
 });
+
+test('FIX-1118b records all 24 findings34–41 scopes as ordinary assertions with only the two decided representation/value-loss differences', () => {
+  const comparisons = matrix.comparisons.filter((c) =>
+    /^1118-w(?:02|12|14)-(?:null-)?(?:3[4-9]|4[01])-/.test(c.id),
+  );
+  expect(comparisons).toHaveLength(24);
+  for (const comparison of comparisons) {
+    expect(comparison.expectedFailure, comparison.id).toBe(false);
+    if (comparison.id.startsWith('1118-w12-37-'))
+      expect(comparison.difference).toContain('ADR0007/D12(c)');
+    else if (comparison.id.startsWith('1118-w12-39-'))
+      expect(comparison.difference).toContain('ADR0009/D18(a)');
+    else expect(comparison.difference, comparison.id).toBeNull();
+  }
+  expect(comparisons.filter((c) => c.difference)).toHaveLength(8);
+});

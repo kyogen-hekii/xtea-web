@@ -247,10 +247,13 @@ test('sub-DB SQL uses uncommitted main separately, refuses stale/missing binding
     const query = compileOperatorRead(f.db, f.document, 'SELECT ID FROM REMOTE_A');
     const safeFallback = "SELECT ID FROM REMOTE_A WHERE LABEL NOT GLOB 'z*' ORDER BY ID";
     const decimalFallback = "SELECT ID FROM REMOTE_A WHERE AMOUNT NOT GLOB 'z*'";
-    expect(compileOperatorRead(f.db, f.document, safeFallback).parserFallback).toBe(true);
-    expect(f.run(safeFallback)).toEqual([{ ID: '1' }, { ID: '2' }]);
-    expect(compileOperatorRead(f.db, f.document, decimalFallback).parserFallback).toBe(true);
-    expect(() => f.run(decimalFallback)).toThrow(/DECIMAL/);
+    expect(() => compileOperatorRead(f.db, f.document, safeFallback)).toThrow('D16(3)');
+    expect(() => f.run(safeFallback)).toThrow('D16(3)');
+    const characterFallback = "SELECT ID FROM REMOTE_A WHERE LABEL NOT GLOB 'z*' AND LABEL='alpha'";
+    expect(() => compileOperatorRead(f.db, f.document, characterFallback)).toThrow(/空白補完/);
+    expect(() => f.run(characterFallback)).toThrow(/空白補完/);
+    expect(() => compileOperatorRead(f.db, f.document, decimalFallback)).toThrow('D16(3)');
+    expect(() => f.run(decimalFallback)).toThrow('D16(3)');
     const observer = observeUnparsedDecimalReads(f.db, f.document, query.remote);
     const target = query.remote[0]!;
     observer.onRead(target.physical, 'AMOUNT', target.schema);

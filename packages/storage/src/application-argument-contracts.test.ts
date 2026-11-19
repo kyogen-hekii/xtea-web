@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   disabledButtonNumbers,
   listChildMessage,
+  newField,
   type ExecutionReply,
   type ExecutionState,
   type ScriptParameters,
@@ -668,6 +669,62 @@ test.each(['XF200', 'XF300', 'XF100'])(
     } else {
       expect(s.status).toBe('failed');
       expect(s.error).toContain('INITIAL_MESSAGE');
+    }
+  },
+);
+
+test.each([
+  ['XF200', 'instance'],
+  ['XF200', 'session'],
+  ['XF300', 'instance'],
+  ['XF300', 'session'],
+] as const)(
+  'RV-05 %s inquiry opened through %s preserves untouched diagnostic replay',
+  async (type, api) => {
+    const f = setup((m) => {
+      m.table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+      const child = type === 'XF200' ? m.edit : m.header;
+      m.root.scripts = [
+        headerRule(
+          `
+      const p=instance.parmMap, ev=instance.createTableEvaluator('${m.table.id}');
+      ev.addKeyValue('AMOUNT >','0.1');
+      const sql=ev.getSQLToSelect();
+      if(!String(sql).includes('xtea_number_key')) throw Error('Missing typed helper in diagnostic fixture');
+      p.put('DIAGNOSTIC',sql);
+      ${api === 'instance' ? `instance.callFunction('${child.id}');` : `session.executeFunction('${child.id}',p);`}
+      if(p.get('DIAGNOSTIC')!==sql) throw Error('Inquiry replaced an untouched Map slot');
+      const count=instance.createTableOperator(p.get('DIAGNOSTIC')).execute();
+      instance.returnMap.put('READ_COUNT',count);
+      instance.returnMap.put('MESSAGE_CONSUMED',!p.containsKey('INITIAL_MESSAGE'));
+      instance.returnMap.put('BUTTONS_CONSUMED',!p.containsKey('DISABLED_BUTTON_LIST'));
+    `,
+          'execute',
+        ),
+      ];
+    });
+    try {
+      const waiting = await f.start(f.root.id, {
+        TENANT: 2026,
+        CODE: 'A',
+        INSTANCE_MODE: 'INQ',
+        INITIAL_MESSAGE: 'Inquiry replay',
+        DISABLED_BUTTON_LIST: '8',
+      });
+      expect(waiting.status, waiting.error).toBe('waiting');
+      expect(waiting.pending?.dialog).toMatchObject({
+        kind: type === 'XF200' ? 'record' : 'header',
+        message: 'Inquiry replay',
+      });
+      const done = await f.reply(waiting, { cancel: true });
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        READ_COUNT: 0,
+        MESSAGE_CONSUMED: true,
+        BUTTONS_CONSUMED: type === 'XF300',
+      });
+    } finally {
+      await f.store.closeExecutions();
     }
   },
 );

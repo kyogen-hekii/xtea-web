@@ -429,11 +429,23 @@ for (const mode of ['rebound', 'values', 'structure'] as const) {
 for (const invocation of ['instance', 'session', 'session-separate'] as const) {
   test(`RV-01 ${invocation}: key-input rebinding never clears or writes keys back to the caller's retained Map`, async () => {
     const f = setup((m) => {
+      m.table.fields.push({
+        ...newField('REPLAY_AMOUNT', 'Replay amount'),
+        type: 'DECIMAL',
+        size: 12,
+        scale: 2,
+      });
       m.root.scripts[0]!.text = `
         var owner=instance.parmMap, p=${invocation === 'session-separate' ? 'new owner.constructor()' : 'owner'}, held={token:'retained'};
+        const ev=instance.createTableEvaluator('${m.table.id}');ev.addKeyValue('REPLAY_AMOUNT >','0.1');
+        const sql=ev.getSQLToSelect();
+        p.put('SQL_UNCHANGED',sql);p.put('SQL_REPLACED',sql);p.put('SQL_REPLACED',String(sql));
+        p.put('SQL_DELETED',sql);p.remove('SQL_DELETED');
         p.put('KEEP','caller');p.put('HELD',held);var originalIterator=p.keySet().iterator();
         ${invocation === 'instance' ? `instance.callFunction('${m.header.id}');` : `var returned=session.executeFunction('${m.header.id}',p);if(returned.get('RETURN_CODE')!=='00')throw Error('child return');`}
-        if(owner!==instance.parmMap || ${invocation === 'session-separate' ? 'owner.size()!==0 ||' : ''} p.get('KEEP')!=='caller' || p.get('HELD')!==held || p.size()!==2 || p.containsKey('TENANT') || p.containsKey('CODE'))throw Error('caller Map overwritten');
+        if(owner!==instance.parmMap || ${invocation === 'session-separate' ? 'owner.size()!==0 ||' : ''} p.get('KEEP')!=='caller' || p.get('HELD')!==held || p.size()!==4 || p.containsKey('TENANT') || p.containsKey('CODE'))throw Error('caller Map overwritten');
+        if(p.get('SQL_UNCHANGED')!==sql || p.get('SQL_REPLACED')!==String(sql) || p.containsKey('SQL_DELETED'))throw Error('caller diagnostic slots changed');
+        if(instance.createTableOperator(p.get('SQL_UNCHANGED')).execute()!==0)throw Error('wrong diagnostic result');
         while(originalIterator.hasNext())originalIterator.next();
         instance.returnMap.put('PARENT_MAP_OK',true);
       `;

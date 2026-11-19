@@ -12,6 +12,7 @@ import { runtimeTableFields, assertRuntimeReadFields } from './application-refer
 import { boundValue } from './application-record-values';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { compileFixedWhere } from './application-fixed-where';
+import { compileGeneratedOperatorRead, preflightOperatorOrder } from './application-operator-sql';
 import { bindQueryValue, orderedExpression, registerQueryFunctions } from './application-sql';
 
 /** Render validated diagnostics for public Evaluator SQL APIs. Remote relations use
@@ -31,6 +32,37 @@ export function evaluatorDiagnostic(
     isToUpdate?: boolean;
   },
 ) {
+  let fixedWhere: string | undefined;
+  const text = renderEvaluatorDiagnostic(db, document, table, input, (sql) => {
+    fixedWhere = sql;
+  });
+  if (!text) return { text: '', query: null };
+  const compiled = compileGeneratedOperatorRead(db, document, text, fixedWhere);
+  // Keep the readable diagnostic projection/identifiers; replay always uses
+  // the resolved translated query. Explicit ordering must also be reflected
+  // in the display, so direct diagnostic readers see the same ordering.
+  const order =
+    input.kind === 'select' && input.order ? compiled.typedText.lastIndexOf(' ORDER BY ') : -1;
+  return {
+    text:
+      order >= 0
+        ? text.slice(0, text.lastIndexOf(' ORDER BY ')) + compiled.typedText.slice(order)
+        : fixedWhere
+          ? text + ' AND (' + fixedWhere + ')'
+          : text,
+    query: compiled.query,
+  };
+}
+
+function renderEvaluatorDiagnostic(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  input: Parameters<typeof evaluatorDiagnostic>[3],
+  captureFixedWhere: (sql: string) => void,
+) {
+  if (input.kind === 'select' && input.order)
+    preflightOperatorOrder(db, document, table, input.order, true);
   registerQueryFunctions(db);
   const from = (target: ModelTable) => {
     if (!target.attributes.DB) return quote(physicalTable(db, document.id, target.id));
@@ -99,8 +131,7 @@ export function evaluatorDiagnostic(
       const raw = input.values?.[source.includes('.') ? source : table.id + '.' + source] ?? null;
       return column(target, id) + ' = ' + valueOf(target, id, raw);
     });
-    for (const condition of [ref.attributes.FixedWhere])
-      if (condition) where.push('(' + fixed(target, condition) + ')');
+    if (ref.attributes.FixedWhere) captureFixedWhere(fixed(target, ref.attributes.FixedWhere));
     return (
       'SELECT ' +
       [...new Set(fields)].map((id) => column(target, id)).join(', ') +
@@ -221,12 +252,7 @@ export function evaluatorDiagnostic(
         if (!match) throw new Error('並べ替え項目を確認してください。');
         const id = match[1]!.trim();
         const name = column(table, id);
-        return (
-          orderedExpression(
-            table.fields.find((field) => field.id === id)!,
-            name,
-          ) + (/^(DESC|D)$/i.test(match[2] ?? match[3] ?? '') ? ' DESC' : ' ASC')
-        );
+        return name + (/^(DESC|D)$/i.test(match[2] ?? match[3] ?? '') ? ' DESC' : ' ASC');
       })
     : [];
   return (

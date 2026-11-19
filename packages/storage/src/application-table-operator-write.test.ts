@@ -1,16 +1,99 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newDocument, newField, newTable } from '@xtea/model';
+import { newDocument, newField, newFunction, newTable, type ModelTable } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import { executeTableOperator } from './application-table-operator';
+import { operatorParser } from './application-operator-input';
+import { __sqliteHelperTest } from './sqlite-helper';
 
-function setup(id: string) {
+test('RV-10 rejected replay INSERT leaves the DB unchanged and a child timer can run', async () => {
+  const f = executionFixture('ReplayTimer');
+  f.child.attributes.TimerOption = 'CONSOLE';
+  f.child.scripts[0]!.text = "instance.returnMap.put('TIMER_RAN',true);";
+  f.root.scripts[0]!.text = `
+    var op=instance.createTableOperator('Insert','${f.table.id}');
+    op.setValueOf('ID',1); op.setValueOf('COUNT',99);
+    op.setSqlText(op.getSqlText());
+    var count=op.execute();
+    if(count!==-1) throw Error('Expected rejected replay INSERT, got '+count);
+    instance.callFunction('${f.child.id}');
+    instance.returnMap.put('REPLAY_COUNT',count);
+  `;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-replay-timer-')));
+  const id = store.create({ name: f.document.id }).id;
+  const path = join(store.root, id, 'data.sqlite3');
+  const snapshot = () => {
+    const db = openDatabase(path, true);
+    try {
+      return {
+        rows: db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
+          .all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  try {
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(
+      id,
+      f.document.functions.find((fn) => fn.type === 'XF200')!.id,
+      'create',
+      {
+        definitionRevision: 1,
+        values: { ID: '1', COUNT: '7' },
+      },
+    );
+    const before = snapshot();
+    let state = await store.startExecution(
+      id,
+      f.root.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      },
+      'owner',
+    );
+    for (const choice of [0, 1]) {
+      expect(state.pending?.dialog.kind, state.error ?? state.logs.join('\n')).toBe('timerConsole');
+      expect(snapshot()).toEqual(before);
+      state = await store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          choice,
+        },
+        'owner',
+      );
+    }
+    expect(state).toMatchObject({
+      status: 'completed',
+      commits: 0,
+      result: { TIMER_RAN: true, REPLAY_COUNT: -1 },
+    });
+    expect(snapshot()).toEqual(before);
+  } finally {
+    await store.closeExecutions();
+  }
+});
+
+function setup(id: string, configure?: (table: ModelTable) => void, commitProbe = false) {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-write-')));
   const project = store.create({ name: id }).id;
   const document = newDocument('runtime', id, id);
@@ -22,7 +105,83 @@ function setup(id: string) {
     { ...newField('DAY', 'Day'), type: 'DATE', size: 10 },
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
+  configure?.(table);
   document.tables = [table];
+  if (commitProbe) {
+    const fn = newFunction('CommitProbe', table, 'XF000');
+    fn.scripts = [
+      {
+        id: 'probe',
+        name: 'probe',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `
+      instance.createTableOperator('INSERT INTO ${table.id} (ID) VALUES (99)').execute();
+      var p=instance.parmMap, op;
+      try {
+        if (p.get('MODE')==='ordinary') throw Error('ordinary caught error');
+        if (p.get('MODE')==='raw') op=instance.createTableOperator(p.get('SQL'));
+        else if (p.get('MODE')==='CopyDiagnostic') {
+          const ev=instance.createTableEvaluator('${table.id}');
+          ev.addKeyValue('AMOUNT >','0.1');
+          const diagnostic=ev.getSQLToSelect();
+          instance.createTableOperator(diagnostic).execute();
+          const copy=String(diagnostic);
+          instance.returnMap.put('HELPER_POS',copy.indexOf('xtea_number_key')+1);
+          op=instance.createTableOperator(copy);
+        } else if (p.get('MODE')==='CallDiagnostic' || p.get('MODE')==='SessionDiagnostic') {
+          const ev=instance.createTableEvaluator('${table.id}');
+          ev.addKeyValue('AMOUNT >','0.1');
+          const diagnostic=ev.getSQLToSelect();
+          p.put('DIAGNOSTIC',diagnostic);
+          p.put('CONTROL',diagnostic);
+          if(p.get('MODE')==='CallDiagnostic') instance.callFunction('DiagnosticChild');
+          else session.executeFunction('DiagnosticChild',p);
+          const mode=p.get('SQL');
+          instance.returnMap.put('UNCHANGED',p.get('DIAGNOSTIC')===diagnostic);
+          instance.returnMap.put('DELETED',!p.containsKey('DIAGNOSTIC'));
+          instance.returnMap.put('CHILD_ACK',p.get('CHILD_ACK'));
+          // An unrelated Map mutation must not invalidate a preserved slot.
+          instance.returnMap.put('CONTROL',p.get('CONTROL')===diagnostic);
+          if(mode!=='deleted') {
+            const read=instance.createTableOperator(p.get('DIAGNOSTIC'));
+            instance.returnMap.put('READ_COUNT',read.execute());
+          }
+        } else if (p.get('MODE').startsWith('Evaluator')) {
+          var evaluator=instance.createTableEvaluator('${table.id}');
+          evaluator.setOrderBy(p.get('SQL'));
+          if (p.get('MODE')==='EvaluatorDiagnostic') evaluator.getSQLToSelect();
+          else evaluator.select();
+        } else if (p.get('MODE')==='Order') {
+          op=instance.createTableOperator('Select','${table.id}');
+          op.setOrderBy(p.get('SQL'));
+        } else {
+          op=instance.createTableOperator(p.get('MODE'),'${table.id}');
+          if (p.get('MODE')==='Update') op.addValue('NOTE','changed');
+          op.addWhere(p.get('SQL'));
+        }
+        if (op) op.execute();
+      } catch (e) { instance.returnMap.put('CAUGHT', /ordinary caught error|DECIMALを浮動小数点/.test(String(e))); }
+      try { instance.commit(); } catch (e) {}
+    `,
+      },
+    ];
+    const child = newFunction('DiagnosticChild', table, 'XF000');
+    child.scripts = [
+      {
+        ...fn.scripts[0]!,
+        text: `
+        const p=instance.parmMap, sql=p.get('DIAGNOSTIC');
+        if(typeof sql!=='string' || !sql.includes('xtea_number_key')) throw Error('Child must receive display text only');
+        p.put('CHILD_ACK',true);
+        if(p.get('SQL')==='replaced') p.put('DIAGNOSTIC',sql);
+        if(p.get('SQL')==='deleted') p.remove('DIAGNOSTIC');
+      `,
+      },
+    ];
+    document.functions.push(fn, child);
+  }
   store.saveApplication(project, 0, { formatVersion: 2, documents: [document], mappings: [] });
   store.applyApplication(project, 1, document.id);
   const db = openDatabase(join(store.root, project, 'data.sqlite3'));
@@ -38,7 +197,18 @@ function setup(id: string) {
     });
     return JSON.parse(state.attributes.Result ?? 'null') as unknown;
   }
-  return { db, table, physical, run };
+  const start = (SQL: string, MODE = 'raw') =>
+    store.startExecution(
+      project,
+      'CommitProbe',
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: { SQL, MODE },
+      },
+      'owner',
+    );
+  return { db, table, document, physical, run, start, store };
 }
 
 test.each(['ordinary-script', 'hostile-hook'])(
@@ -114,7 +284,7 @@ test.each(['ordinary-script', 'hostile-hook'])(
       );
     try {
       const written = await start(f.root.id);
-      expect(written, written.logs.join('\n')).toMatchObject({
+      expect(written, JSON.stringify(written)).toMatchObject({
         status: 'completed',
         commits: 1,
         result: { RETURN_CODE: '00' },
@@ -355,3 +525,1017 @@ test('write overloads, SQL strings, typed expressions, addWhere and statement sa
     }
   }
 });
+
+test.each([false, true])(
+  'implicit INSERT follows installed physical columns, exact literals and atomic arity/constraint checks counter=%s',
+  (counter) => {
+    const { db, table, physical, run } = setup('Implicit', (table) => {
+      table.attributes.UpdateCounter = counter ? 'VERSION' : '*NONE';
+      table.fields.splice(1, 0, { ...newField('VIRTUAL', 'virtual'), virtual: true });
+    });
+    try {
+      const columns = db
+        .prepare('PRAGMA table_info(' + physical + ')')
+        .all()
+        .map((row) => String(row.name));
+      expect(columns).toEqual(
+        counter ? ['ID', 'AMOUNT', 'NOTE', 'DAY', 'VERSION'] : ['ID', 'AMOUNT', 'NOTE', 'DAY'],
+      );
+      const values = (id: number) => {
+        const literals: Record<string, string> = {
+          ID: String(id),
+          AMOUNT: '999999999999999999.13',
+          NOTE: "'implicit'",
+          DAY: 'NULL',
+          VERSION: '7',
+        };
+        return columns.map((column) => literals[column]).join(',');
+      };
+      const execute = (sql: string) =>
+        run(
+          `session.setAttribute('Result',JSON.stringify(instance.createTableOperator(${JSON.stringify(sql)}).execute()));`,
+        );
+      transaction(db, () => {
+        expect(execute(`INSERT INTO ${table.id} VALUES (${values(1)})`)).toBe(1);
+        expect(db.prepare(`SELECT * FROM ${physical}`).get()).toMatchObject({
+          ID: 1,
+          AMOUNT: '999999999999999999.13',
+          NOTE: 'implicit',
+          DAY: null,
+          ...(counter ? { VERSION: 7 } : {}),
+        });
+        expect(() => execute(`INSERT INTO ${table.id} VALUES (2)`)).toThrow('列数');
+        expect(execute(`INSERT INTO ${table.id} VALUES (${values(2)}),(${values(1)})`)).toBe(-1);
+        expect(db.prepare(`SELECT COUNT(*) AS n FROM ${physical}`).get()!.n).toBe(1);
+        expect(() => execute(`INSERT INTO ${table.id} SELECT * FROM ${table.id}`)).toThrow(
+          'VALUES',
+        );
+      });
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test.each(['VARBINARY', 'LONG VARCHAR FOR BIT DATA', 'BLOB'] as const)(
+  '%s keys, raw equality and IN share Derby padding for reads and write targets',
+  (type) => {
+    const { db, physical, table, run } = setup('BinCompare', (table) => {
+      table.fields.push({ ...newField('K', 'K'), type, size: 8 });
+    });
+    try {
+      db.exec(`INSERT INTO ${physical}(ID,K) VALUES (1,X'01'),(2,X'0120'),(3,X'0121'),(4,NULL)`);
+      const ids = (setup: string) =>
+        run(
+          `${setup}; var result=[]; while(op.next())result.push(Number(op.getValueOf('ID'))); session.setAttribute('Result',JSON.stringify(result));`,
+        );
+      expect(
+        ids(
+          `var op=instance.createTableOperator('Select','${table.id}'); op.addKeyValue('K','ASA=')`,
+        ),
+      ).toEqual([1, 2]);
+      for (const where of [
+        "K=X'0120'",
+        "K IN (X'0120',NULL)",
+        `K IN (SELECT K FROM ${table.id} WHERE ID=2)`,
+      ])
+        expect(
+          ids(
+            `var op=instance.createTableOperator(${JSON.stringify(`SELECT ID FROM ${table.id} WHERE ${where} ORDER BY ID`)})`,
+          ),
+        ).toEqual([1, 2]);
+      transaction(db, () => {
+        expect(
+          run(
+            `var op=instance.createTableOperator('Update','${table.id}'); op.addKeyValue('K','AQ==');op.addValue('NOTE','named');session.setAttribute('Result',JSON.stringify(op.execute()));`,
+          ),
+        ).toBe(2);
+        expect(
+          db.prepare(`SELECT ID FROM ${physical} WHERE NOTE='named' ORDER BY ID`).all(),
+        ).toEqual([{ ID: 1 }, { ID: 2 }]);
+        expect(
+          run(
+            `var op=instance.createTableOperator("UPDATE ${table.id} SET NOTE='raw' WHERE K IN (X'0120')");session.setAttribute('Result',JSON.stringify(op.execute()));`,
+          ),
+        ).toBe(2);
+        expect(db.prepare(`SELECT ID FROM ${physical} WHERE NOTE='raw' ORDER BY ID`).all()).toEqual(
+          [{ ID: 1 }, { ID: 2 }],
+        );
+      });
+      expect(db.prepare(`SELECT hex(K) AS K FROM ${physical} ORDER BY ID`).all()).toEqual([
+        { K: '01' },
+        { K: '0120' },
+        { K: '0121' },
+        { K: '' },
+      ]);
+      for (const sql of [
+        `SELECT ID FROM ${table.id} ORDER BY K`,
+        `SELECT DISTINCT K FROM ${table.id}`,
+        `SELECT K FROM ${table.id} GROUP BY K`,
+      ])
+        expect(() => run(`instance.createTableOperator(${JSON.stringify(sql)}).execute()`)).toThrow(
+          `位置 ${sql.lastIndexOf(' K') + 2}`,
+        );
+      for (const call of [
+        `var op=instance.createTableOperator('Select','${table.id}'); op.setOrderBy('K'); op.execute();`,
+        `var op=instance.createTableOperator('Select','${table.id}'); op.setDistinctFields('K'); op.execute();`,
+        `instance.createTableOperator('SELECT COUNT(DISTINCT K) AS N FROM ${table.id}').execute();`,
+        `instance.createTableOperator('SELECT MIN(DISTINCT K) AS N FROM ${table.id}').execute();`,
+      ])
+        expect(() => run(call)).toThrow(/binary.*D16/);
+      const snapshot = () =>
+        [physical, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+          db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
+        );
+      const before = snapshot();
+      const update = `  UPDATE ${table.id} SET NOTE='raw' WHERE K > X'01'`;
+      expect(() =>
+        transaction(db, () =>
+          run(
+            `instance.createTableOperator('INSERT INTO ${table.id} (ID) VALUES (99)').execute();try {instance.createTableOperator(${JSON.stringify(update)}).execute();}catch(e){}try{instance.commit();}catch(e){}`,
+          ),
+        ),
+      ).toThrow(`位置 ${update.lastIndexOf(' K') + 2}）`);
+      expect(snapshot()).toEqual(before);
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test('XF000 cannot commit after computed binary or translator budget refusals', async () => {
+  const { db, physical, table, start, store } = setup(
+    'ComputedBytes',
+    (table) => {
+      table.fields.push({ ...newField('K', 'K'), type: 'BLOB', size: 8 });
+    },
+    true,
+  );
+  try {
+    db.exec(`INSERT INTO ${physical}(ID,K) VALUES (1,X'01'),(2,X'0120')`);
+    const snapshot = () =>
+      [physical, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+        db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
+      );
+    const before = snapshot();
+    for (const [sql, token] of [
+      [`SELECT ID FROM ${table.id} ORDER BY K || X'20'`, 'K ||'],
+      [`SELECT COUNT(*) AS N FROM ${table.id} GROUP BY K || X'20'`, 'K ||'],
+      [`SELECT DISTINCT K || X'20' AS B FROM ${table.id}`, 'K ||'],
+      [`SELECT ID FROM ${table.id} WHERE K || X'20' = X'0120'`, 'K ||'],
+      [`SELECT ID FROM ${table.id} WHERE X'0120' IN (K || X'20')`, 'K ||'],
+      [`SELECT ID FROM ${table.id} WHERE COALESCE(K,X'20') = X'01'`, 'COALESCE('],
+      [`SELECT K || X'20' AS B FROM ${table.id}`, 'K ||'],
+      [`SELECT K FROM ${table.id} WHERE (K || X'20') IS NULL`, 'K ||'],
+      [`SELECT COUNT(K || X'20') AS N FROM ${table.id}`, 'K ||'],
+      [`SELECT CAST(NOTE AS BLOB) AS B FROM ${table.id}`, 'CAST('],
+      [`SELECT CASE WHEN ID=1 THEN K ELSE NULL END AS B FROM ${table.id}`, 'CASE '],
+      [`UPDATE ${table.id} SET NOTE='changed' WHERE (K || X'20') IS NOT NULL`, 'K ||'],
+      [`UPDATE ${table.id} SET K=K || X'20' WHERE ID=1`, 'K ||'],
+      [`UPDATE ${table.id} SET AMOUNT=CAST(AMOUNT AS REAL), K=K || X'20' WHERE ID=1`, 'K ||'],
+      [`SELECT CAST(AMOUNT AS REAL), K || X'20' FROM ${table.id}`, 'K ||'],
+      [
+        `WITH C(B) AS (SELECT K FROM ${table.id}) SELECT CAST(1 AS REAL), B || X'20' FROM C`,
+        'B ||',
+      ],
+      [`DELETE FROM ${table.id} WHERE (K || X'20') IS NULL`, 'K ||'],
+      [`UPDATE ${table.id} SET K=COALESCE(K,X'20') WHERE ID=1`, 'COALESCE('],
+      [`UPDATE ${table.id} SET K=CAST(NOTE AS BLOB) WHERE ID=1`, 'CAST('],
+      [`INSERT INTO ${table.id} (ID,K) VALUES (4,X'01' || X'20')`, "X'01' ||"],
+    ] as const) {
+      const position = sql.indexOf(token) + 1;
+      expect(await start(sql), sql).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringMatching(new RegExp(`computed binary.*位置 ${position}）`)),
+      });
+      expect(snapshot()).toEqual(before);
+    }
+    for (const mode of ['Select', 'Update']) {
+      const fragment = "AND (K || X'20') IS NOT NULL";
+      expect(fragment.indexOf('K') + 1).toBe(6);
+      expect(await start(fragment, mode)).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringMatching(/computed binary.*位置 6）/),
+      });
+      expect(snapshot()).toEqual(before);
+    }
+    expect(await start('   K', 'EvaluatorDiagnostic')).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringMatching(/ORDER BY.*位置 4）/),
+    });
+    expect(snapshot()).toEqual(before);
+    for (const mode of ['Order', 'Evaluator', 'EvaluatorDiagnostic']) {
+      expect(await start("  K || X'20'", mode)).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringMatching(/computed binary.*位置 3）/),
+      });
+      expect(snapshot()).toEqual(before);
+    }
+    const deepPrefix = `UPDATE ${table.id} SET NOTE='changed' WHERE `;
+    const deepRead = `  SELECT ID FROM ${table.id} WHERE `;
+    const deepWhere = ' AND  ';
+    const parens = '('.repeat(2048) + 'ID=1' + ')'.repeat(2048);
+    const wide = `UPDATE ${table.id} SET AMOUNT='bad' WHERE ID IN (${Array(260).fill(1).join(',')})`;
+    // Nine expression nodes precede the IN items, so item 248 is node 257.
+    const betweenThenIn = 'ID BETWEEN (1) AND 2 AND ID IN (' + '1,'.repeat(247) + ' 42,1)';
+    const laterPrefix = `UPDATE ${table.id} SET AMOUNT=CAST(AMOUNT AS REAL), NOTE=CASE WHEN ID IN (`;
+    const laterBudget =
+      laterPrefix +
+      '1,'.repeat(247) +
+      ' 42,' +
+      '1,'.repeat(11) +
+      "1) THEN 'changed' ELSE NOTE END WHERE ID=1";
+    const overBudget: [sql: string, mode: string, diagnostic: string, position: number][] = [
+      [deepRead + parens, 'raw', '式の入れ子がリソース制限', deepRead.length + 257],
+      [deepWhere + parens, 'Select', '式の入れ子がリソース制限', deepWhere.length + 257],
+      [deepWhere + parens, 'Update', '式の入れ子がリソース制限', deepWhere.length + 257],
+      [parens, 'Order', '式の入れ子がリソース制限', 257],
+      [parens, 'EvaluatorDiagnostic', '式の入れ子がリソース制限', 257],
+      ...[
+        "NOTE='a' || 'b' || 'c' || 'd'",
+        "AMOUNT='1' || '2' || '3' || '4'",
+        "K=K || X'20' || X'20' || X'20'",
+      ].map((assignment): [string, string, string, number] => {
+        const sql = `UPDATE ${table.id} SET ${assignment} WHERE ID=1`;
+        return [sql, 'raw', '連結式がリソース制限', sql.lastIndexOf('||') + 1];
+      }),
+      [
+        deepPrefix + '('.repeat(2048) + 'ID=1' + ')'.repeat(2048),
+        'raw',
+        '式の入れ子がリソース制限',
+        deepPrefix.length + 257,
+      ],
+      [
+        deepPrefix + 'CASE WHEN ID=1 THEN '.repeat(1500) + '1' + ' END'.repeat(1500),
+        'raw',
+        '式の入れ子がリソース制限',
+        deepPrefix.length + 'CASE WHEN ID=1 THEN '.length * 256 + 1,
+      ],
+      [wide, 'raw', '式がリソース制限', wide.indexOf('IN (') + 'IN ('.length + 253 * 2 + 1],
+      [laterBudget, 'raw', '式がリソース制限', laterBudget.indexOf('42,') + 1],
+      [
+        ' AND (ID IN (' + '1,'.repeat(253) + ' 42,1))',
+        'Update',
+        '式がリソース制限',
+        ' AND (ID IN ('.length + 253 * 2 + 2,
+      ],
+      ...(
+        [
+          [deepPrefix + betweenThenIn, 'raw'],
+          [' AND (' + betweenThenIn + ')', 'Update'],
+        ] as const
+      ).map(([sql, mode]): [string, string, string, number] => [
+        sql,
+        mode,
+        '式がリソース制限',
+        sql.indexOf('42,') + 1,
+      ]),
+      ['ID=1' + ' '.repeat(100_001), 'Update', '更新定義がリソース制限', 100_001],
+    ];
+    for (const [sql, mode, diagnostic, position] of overBudget) {
+      expect(await start(sql, mode)).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringMatching(new RegExp(`${diagnostic}.*位置 ${position}）`)),
+      });
+      expect(snapshot()).toEqual(before);
+    }
+    // Simulate unlocated V8 exhaustion on an input that passes the lexical cap.
+    // The guard must distinguish it from ordinary syntax in both stages.
+    const boundedRead = `SELECT ID FROM ${table.id} WHERE (ID=1)`;
+    for (const phase of ['astify', 'sqlify'] as const) {
+      const original = operatorParser[phase].bind(operatorParser);
+      const parserCall = vi
+        .spyOn(operatorParser, phase)
+        .mockImplementation(
+          (input: unknown, options?: Parameters<typeof operatorParser.astify>[1]) => {
+            if (
+              phase === 'astify'
+                ? typeof input === 'string' && input.endsWith(`ID FROM ${table.id} WHERE (ID=1)`)
+                : (input as { from?: { table: string }[] })?.from?.[0]?.table === table.id
+            )
+              throw new RangeError('Maximum call stack size exceeded');
+            return original(input as never, options) as never;
+          },
+        );
+      try {
+        expect(await start(boundedRead, 'raw'), phase).toMatchObject({
+          status: 'failed',
+          commits: 0,
+          error: expect.stringMatching(
+            new RegExp(`式の入れ子がリソース制限.*位置 ${boundedRead.indexOf('(') + 1}）`),
+          ),
+        });
+        expect(snapshot()).toEqual(before);
+      } finally {
+        parserCall.mockRestore();
+      }
+    }
+    expect(
+      await start(`UPDATE ${table.id} SET AMOUNT=CAST(AMOUNT AS REAL) WHERE ID=1`),
+    ).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      result: { CAUGHT: true },
+    });
+    const after = snapshot();
+    expect(after.map((rows, i) => rows.length - before[i]!.length)).toEqual([1, 1, 1]);
+    expect(db.prepare(`SELECT ID FROM ${physical} WHERE ID=99`).get()).toEqual({ ID: 99 });
+  } finally {
+    await store.closeExecutions();
+    db.close();
+  }
+});
+
+test.each(['CallDiagnostic', 'SessionDiagnostic'])(
+  'RV-05 %s preserves replay only for untouched diagnostic Map slots',
+  async (api) => {
+    const { db, physical, table, run, start, store } = setup(
+      'DiagnosticRoundTrip',
+      undefined,
+      true,
+    );
+    try {
+      db.prepare(`INSERT INTO ${physical}(ID,AMOUNT) VALUES(1,'1.00')`).run();
+      const snapshot = () =>
+        [physical, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+          db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
+        );
+      const before = snapshot();
+      const display = run(
+        `const ev=instance.createTableEvaluator('${table.id}');ev.addKeyValue('AMOUNT >','0.1');session.setAttribute('Result',JSON.stringify(ev.getSQLToSelect()));`,
+      );
+      const position = String(display).indexOf('xtea_number_key') + 1;
+      expect(position).toBeGreaterThan(1);
+      expect(await start('replaced', api)).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringMatching(new RegExp(`内部関数 xtea_number_key.*位置 ${position}）`)),
+      });
+      expect(snapshot()).toEqual(before);
+      // Successful controls each insert the same ID; clear that fixture row
+      // between calls without disturbing the parent's in-VM identity probe.
+      expect(await start('unchanged', api)).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { UNCHANGED: true, DELETED: false, CHILD_ACK: true, CONTROL: true, READ_COUNT: 1 },
+      });
+      db.prepare(`DELETE FROM ${physical} WHERE ID=99`).run();
+      expect(await start('deleted', api)).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { UNCHANGED: false, DELETED: true, CHILD_ACK: true, CONTROL: true },
+      });
+    } finally {
+      await store.closeExecutions();
+      db.close();
+    }
+  },
+);
+
+test('guest SQL cannot call registered helpers before or after catching a refusal', async () => {
+  const { db, physical, table, run, start, store } = setup(
+    'GuestHelpers',
+    (table) => {
+      table.fields.push({ ...newField('K', 'K'), type: 'BLOB', size: 8 });
+    },
+    true,
+  );
+  try {
+    db.function('registered_probe', () => 1);
+    db.exec(`INSERT INTO ${physical}(ID,K) VALUES (1,X'01'),(2,X'0120'),(3,NULL)`);
+    const snapshot = () =>
+      [physical, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+        db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
+      );
+    const before = snapshot();
+    for (const sql of [
+      `SELECT 'xtea_sql_binary_concat' AS Label, XTEA_SQL_BINARY_CONCAT(K,X'20') AS B FROM ${table.id}`,
+      `SELECT "xtea_sql_binary_compare" (K,X'20') AS B FROM ${table.id}`,
+      `SELECT xtea_fixed_unique(K,K) AS B FROM ${table.id}`,
+      `SELECT xtea_decimal_sum(AMOUNT) AS B FROM ${table.id}`,
+      `  UPDATE ${table.id} SET NOTE='xtea_upper' WHERE xtea_upper(NOTE) IS NULL`,
+      `UPDATE ${table.id} SET K=xtea_sql_binary_concat(K,X'20') WHERE ID=1`,
+    ]) {
+      const call = /"?(?:xtea_\w+|registered_probe)"?\s*\(/i.exec(sql)!;
+      expect(await start(sql), sql).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringMatching(new RegExp(`内部関数.*位置 ${call.index + 1}）`)),
+      });
+      expect(snapshot()).toEqual(before);
+    }
+    // Non-namespaced function lives only on this test connection.
+    expect(() =>
+      run(
+        `instance.createTableOperator('SELECT registered_probe() AS B FROM ${table.id}').execute();`,
+      ),
+    ).toThrow(/内部関数 registered_probe/);
+    // Even identical text is untrusted after coercion; first replay the
+    // authentic plan to rule out authorizing strings via a text-keyed cache.
+    const evalDisplay = run(
+      `const ev=instance.createTableEvaluator('${table.id}');ev.addKeyValue('AMOUNT >','0.1');session.setAttribute('Result',JSON.stringify(ev.getSQLToSelect()));`,
+    );
+    expect(evalDisplay).toEqual(expect.stringContaining('xtea_number_key'));
+    const helperPosition = String(evalDisplay).indexOf('xtea_number_key') + 1;
+    expect(await start('', 'CopyDiagnostic')).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringMatching(
+        new RegExp(`内部関数 xtea_number_key.*位置 ${helperPosition}）`),
+      ),
+    });
+    expect(snapshot()).toEqual(before);
+    expect(await start('AND xtea_sql_binary_key(K) IS NULL', 'Select')).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringMatching(/内部関数.*位置 5）/),
+    });
+    expect(snapshot()).toEqual(before);
+    for (const [condition, ids] of [
+      ["K=X'01'", [1, 2]],
+      ["K IN (X'01')", [1, 2]],
+      ['K IS NULL', [3]],
+      ['K IS NOT NULL', [1, 2]],
+    ] as const) {
+      const sql = `SELECT ID,'xtea_sql_binary_concat(K)' AS Label FROM ${table.id} WHERE ${condition} ORDER BY ID`;
+      expect(
+        run(
+          `var op=instance.createTableOperator(${JSON.stringify(sql)}); var ids=[];while(op.next())ids.push(Number(op.getValueOf('ID')));session.setAttribute('Result',JSON.stringify(ids));`,
+        ),
+      ).toEqual(ids);
+    }
+    transaction(db, () => {
+      expect(
+        run(
+          `var op=instance.createTableOperator("UPDATE ${table.id} SET NOTE='allowed' WHERE K IS NULL");session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(1);
+    });
+    expect(db.prepare(`SELECT ID FROM ${physical} WHERE NOTE='allowed'`).all()).toEqual([
+      { ID: 3 },
+    ]);
+  } finally {
+    await store.closeExecutions();
+    db.close();
+  }
+});
+
+test('unresolved branches retain the function position through CTEs and derived tables and roll back caught work', () => {
+  const { db, physical, table, run } = setup('UnknownBranch');
+  try {
+    db.exec(`INSERT INTO ${physical}(ID,NOTE,AMOUNT) VALUES(1,'a',1)`);
+    const snap = () =>
+      [physical, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+        db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
+      );
+    const before = snap();
+    for (const sql of [
+      `  SELECT 'mystery' AS marker,ID FROM ${table.id} WHERE (SELECT mystery(ID) AS val FROM ${table.id} UNION ALL SELECT AMOUNT FROM ${table.id})=1`,
+      `WITH q(v) AS (SELECT AMOUNT FROM ${table.id} UNION ALL SELECT mystery(ID) FROM ${table.id}) SELECT ID FROM ${table.id} WHERE (SELECT v FROM (SELECT v FROM q) d)=1`,
+      `SELECT SUM(DISTINCT ID) AS A, 'mystery' AS marker FROM ${table.id} WHERE 1 IN (SELECT mystery(ID) AS A FROM ${table.id} UNION ALL SELECT ID FROM ${table.id})`,
+      `SELECT 'mystery' AS marker FROM ${table.id} ORDER BY ID NULLS FIRST, mystery(ID)`,
+      `WITH d(v) AS (SELECT mystery(ID) FROM ${table.id} UNION SELECT AMOUNT FROM ${table.id}) SELECT v FROM d`,
+      `WITH q(ID) AS (SELECT ID FROM ${table.id} UNION ALL SELECT mystery(ID) FROM ${table.id}) SELECT a.ID FROM ${table.id} a JOIN q USING(ID)`,
+    ]) {
+      const position = sql.indexOf('mystery(') + 1;
+      expect(() =>
+        transaction(db, () =>
+          run(
+            `instance.createTableOperator('INSERT INTO ${table.id} (ID) VALUES (99)').execute();try{instance.createTableOperator(${JSON.stringify(sql)}).execute();}catch(e){}try{instance.commit();}catch(e){}`,
+          ),
+        ),
+      ).toThrow(`位置 ${position}）`);
+      expect(snap()).toEqual(before);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test.fails('expected-native S30-F1 plain VARCHAR MIN/MAX use Derby padded order', () => {
+  const { db, table, physical, document } = setup('TextExtrema', (table) => {
+    table.fields.find((f) => f.id === 'NOTE')!.type = 'VARCHAR';
+  });
+  try {
+    db.prepare(`INSERT INTO ${physical} (ID,NOTE) VALUES (1,?),(2,?)`).run('a', 'a\t');
+    const text = `SELECT MIN(NOTE) AS L,MAX(NOTE) AS H FROM ${table.id}`;
+    // Inspect raw rows so Driver's getValueOf trim does not hide the order.
+    expect(
+      executeTableOperator(
+        db,
+        document,
+        {
+          operation: 'Select',
+          table: table.id,
+          keys: [],
+          fields: '',
+          order: '',
+          distinct: false,
+          sqlText: text,
+        },
+        '',
+        { rawRows: true },
+      ),
+    ).toEqual([{ L: 'a\t', H: 'a' }]);
+  } finally {
+    db.close();
+  }
+});
+
+test.fails('expected-native S30-F2 plain binary MIN/MAX refuse under S30', () => {
+  const { db, table, physical, run } = setup('BinaryExtrema', (table) => {
+    table.fields.push({ ...newField('K', 'K'), type: 'VARBINARY', size: 8 });
+  });
+  try {
+    db.exec(`INSERT INTO ${physical} (ID,K) VALUES (1,X'01'),(2,X'0120')`);
+    expect(() =>
+      run(
+        `instance.createTableOperator('SELECT MIN(K) AS L,MAX(K) AS H FROM ${table.id}').execute();`,
+      ),
+    ).toThrow(/binary.*D16/);
+  } finally {
+    db.close();
+  }
+});
+
+test('non-comparable LONG VARCHAR refuses named and raw DISTINCT before pending writes can publish', () => {
+  const { db, physical, table, run } = setup('LongNotes', (table) => {
+    table.fields.find((field) => field.id === 'NOTE')!.type = 'LONG VARCHAR';
+  });
+  try {
+    db.exec(
+      `INSERT INTO ${physical}(ID,NOTE) VALUES (1,'a'),(2,'a '),(3,'a'||char(9)),(4,NULL),(5,NULL)`,
+    );
+    expect(
+      run(
+        `var op=instance.createTableOperator('SELECT COUNT(NOTE) AS N FROM ${table.id}'); op.next(); session.setAttribute('Result',JSON.stringify(Number(op.getValueOf('N'))));`,
+      ),
+    ).toBe(3);
+    const snapshot = () =>
+      [physical, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+        db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
+      );
+    const baseline = snapshot();
+    const joinSql = `SELECT a.NOTE FROM ${table.id} a JOIN ${table.id} b USING(NOTE)`;
+    const usingPosition = joinSql.indexOf('USING(NOTE)') + 'USING('.length + 1;
+    expect(() => run(`instance.createTableOperator(${JSON.stringify(joinSql)}).execute()`)).toThrow(
+      `位置 ${usingPosition}）`,
+    );
+    for (const call of [
+      `var op=instance.createTableOperator('Select','${table.id}'); op.setDistinctFields('NOTE'); op.addWhere('ID>3'); op.execute();`,
+      `instance.createTableOperator('SELECT COUNT(DISTINCT NOTE) AS N FROM ${table.id} WHERE ID>3').execute();`,
+      `instance.createTableOperator('WITH D(V) AS (SELECT NOTE FROM ${table.id}) SELECT COUNT(DISTINCT V) AS N FROM D').execute();`,
+      `instance.createTableOperator('SELECT DISTINCT * FROM ${table.id}').execute();`,
+      `instance.createTableOperator("SELECT COUNT(DISTINCT NULLIF(NOTE,'x')) AS N FROM ${table.id}").execute();`,
+      `var op=instance.createTableOperator('Select','${table.id}'); op.addKeyValue('NOTE','a'); op.execute();`,
+      `instance.createTableOperator("SELECT ID FROM ${table.id} WHERE NOTE='a'").execute();`,
+      `instance.createTableOperator('SELECT a.ID FROM ${table.id} a JOIN ${table.id} b USING(NOTE)').execute();`,
+      `instance.createTableOperator('SELECT COUNT(*) AS N FROM ${table.id} GROUP BY NOTE').execute();`,
+      `instance.createTableOperator('SELECT ID FROM ${table.id} ORDER BY NOTE').execute();`,
+      `instance.createTableOperator("SELECT CASE NOTE WHEN 'a' THEN 1 END AS K FROM ${table.id}").execute();`,
+      `instance.createTableOperator("SELECT ID FROM ${table.id} WHERE 'a' IN (NOTE,'b')").execute();`,
+      `instance.createTableOperator("SELECT ID FROM ${table.id} WHERE 'a' BETWEEN NOTE AND 'b'").execute();`,
+    ]) {
+      expect(() =>
+        transaction(db, () =>
+          run(
+            `instance.createTableOperator('INSERT INTO ${table.id} (ID) VALUES (99)').execute(); try { ${call} } catch(e) {}`,
+          ),
+        ),
+      ).toThrow('重複比較');
+      expect(snapshot()).toEqual(baseline);
+    }
+    expect(
+      run(
+        `var op=instance.createTableOperator("SELECT COUNT(DISTINCT NULLIF(CAST(NOTE AS VARCHAR(24)),'x')) AS N FROM ${table.id}"); op.next(); session.setAttribute('Result',JSON.stringify(Number(op.getValueOf('N'))));`,
+      ),
+    ).toBe(2);
+    expect(
+      run(
+        `var op=instance.createTableOperator('SELECT ID FROM ${table.id} WHERE NOTE IS NULL ORDER BY ID'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+      ),
+    ).toBe(2);
+    for (const sql of [
+      `SELECT ID FROM ${table.id} WHERE mystery(ID)=1`,
+      `SELECT DISTINCT mystery(ID) AS K FROM ${table.id}`,
+      `SELECT ID FROM ${table.id} ORDER BY mystery(ID)`,
+    ])
+      expect(() => run(`instance.createTableOperator(${JSON.stringify(sql)}).execute()`)).toThrow(
+        /D16\(3\).*位置 \d+/,
+      );
+  } finally {
+    db.close();
+  }
+});
+
+test.each(['CHAR', 'VARCHAR'] as const)(
+  '%s predicates share blank-padding across raw SELECT, aliases/CTEs/joins, UPDATE and DELETE without changing stored text',
+  (type) => {
+    const { db, document, table, physical, run } = setup('Pads', (table) => {
+      table.attributes.UpdateCounter = '*NONE';
+      table.fields.find((field) => field.id === 'NOTE')!.type = type;
+    });
+    try {
+      db.prepare(`INSERT INTO ${physical}(ID,NOTE) VALUES (?,?)`).run(1, 'a   ');
+      db.prepare(`INSERT INTO ${physical}(ID,NOTE) VALUES (?,?)`).run(2, 'a');
+      db.prepare(`INSERT INTO ${physical}(ID,NOTE) VALUES (?,?)`).run(3, null);
+      db.prepare(`INSERT INTO ${physical}(ID,NOTE) VALUES (?,?)`).run(4, 'a\t');
+      const ids = (sql: string) =>
+        run(
+          `var op=instance.createTableOperator(${JSON.stringify(sql)}),a=[];while(op.next())a.push(Number(op.getValueOf('ID')));session.setAttribute('Result',JSON.stringify(a));`,
+        );
+      for (const condition of [
+        "NOTE='a'",
+        "'a'=NOTE",
+        "NOTE IN ('a')",
+        "NOTE BETWEEN 'a' AND 'a'",
+        "NOTE NOT IN ('b') AND NOTE IS NOT NULL AND ID<3",
+        'NOTE IN (SELECT NOTE FROM Pads_T WHERE ID=2)',
+      ])
+        expect(ids(`SELECT ID FROM ${table.id} WHERE ${condition} ORDER BY ID`)).toEqual([1, 2]);
+      expect(
+        ids(
+          `WITH c AS (SELECT ID,NOTE AS K FROM ${table.id}) SELECT ID FROM c WHERE K='a' ORDER BY ID`,
+        ),
+      ).toEqual([1, 2]);
+      expect(
+        ids(
+          `SELECT a.ID FROM ${table.id} a JOIN ${table.id} b ON a.NOTE=b.NOTE WHERE b.ID=2 ORDER BY a.ID`,
+        ),
+      ).toEqual([1, 2]);
+      expect(
+        ids(
+          `SELECT a.ID FROM ${table.id} a JOIN ${table.id} b USING(NOTE) WHERE b.ID=2 ORDER BY a.ID`,
+        ),
+      ).toEqual([1, 2]);
+      expect(ids(`SELECT ID FROM ${table.id} WHERE NOTE <> 'a' ORDER BY ID`)).toEqual([4]);
+      expect(ids(`SELECT ID FROM ${table.id} WHERE NOTE NOT IN ('a',NULL) ORDER BY ID`)).toEqual(
+        [],
+      );
+      transaction(db, () => {
+        expect(
+          run(
+            `session.setAttribute('Result',JSON.stringify(instance.createTableOperator("UPDATE ${table.id} SET AMOUNT=1 WHERE NOTE='a'").execute()));`,
+          ),
+        ).toBe(2);
+        expect(db.prepare(`SELECT NOTE FROM ${physical} WHERE ID=1`).get()!.NOTE).toBe('a   ');
+        expect(
+          run(
+            `session.setAttribute('Result',JSON.stringify(instance.createTableOperator("DELETE FROM ${table.id} WHERE NOTE='a'").execute()));`,
+          ),
+        ).toBe(2);
+      });
+      expect(db.prepare(`SELECT ID FROM ${physical} ORDER BY ID`).all()).toEqual([
+        { ID: 3 },
+        { ID: 4 },
+      ]);
+
+      // No physical character column participates in these predicates. Type
+      // information must survive expressions, NULL, derived aliases and a CTE.
+      for (const condition of [
+        "'a' = 'a '",
+        "('a' || ' ') = 'a'",
+        "CASE WHEN ID>0 THEN 'a ' ELSE NULL END = 'a'",
+        "CASE 'a' WHEN NULL THEN 0 WHEN 'a ' THEN 1 ELSE 0 END = 1",
+        "NULLIF('a ', 'a') IS NULL",
+        "('a ' = NULL) IS NULL",
+      ])
+        expect(ids(`SELECT ID FROM ${table.id} WHERE ${condition} ORDER BY ID`), condition).toEqual(
+          [3, 4],
+        );
+      expect(
+        ids(
+          `SELECT K.ID FROM (SELECT ID, 'a ' AS label FROM ${table.id}) K WHERE K.label='a' ORDER BY K.ID`,
+        ),
+      ).toEqual([3, 4]);
+      expect(
+        ids(
+          `WITH c AS (SELECT ID, CASE WHEN ID=3 THEN NULL ELSE 'a ' END AS label FROM ${table.id}) SELECT ID FROM c WHERE label='a'`,
+        ),
+      ).toEqual([4]);
+      for (const projected of [
+        "'a '",
+        "'a' || ' '",
+        "'a ' AS label",
+        "CASE WHEN ID=3 THEN 'a ' ELSE NULL END",
+      ])
+        expect(
+          ids(
+            `SELECT ID FROM ${table.id} WHERE (SELECT ${projected} FROM ${table.id} WHERE ID=3)='a' ORDER BY ID`,
+          ),
+          projected,
+        ).toEqual([3, 4]);
+      expect(() =>
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT ('a' || ' ') FROM ${table.id} WHERE ID=3)='a'`,
+        ),
+      ).toThrow('空白補完');
+      for (const absent of ['NULL', "'a '"])
+        expect(
+          ids(
+            `SELECT ID FROM ${table.id} WHERE (SELECT ${absent} FROM ${table.id} WHERE ID=${absent === 'NULL' ? 3 : 0})='a'`,
+          ),
+        ).toEqual([]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT * FROM (SELECT 'a ' FROM ${table.id} WHERE ID=3) d)='a' ORDER BY ID`,
+        ),
+      ).toEqual([3, 4]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE 'a' IN (SELECT 'a ' FROM ${table.id} WHERE ID=3) ORDER BY ID`,
+        ),
+      ).toEqual([3, 4]);
+      for (const sql of [
+        `WITH c(num,label) AS (SELECT ID,NULL FROM ${table.id} WHERE ID=3 UNION ALL SELECT ID,'a ' FROM ${table.id} WHERE ID=4) SELECT num AS ID FROM c WHERE label='a'`,
+        `WITH c(num,label) AS (SELECT ID AS duplicate,'a ' AS duplicate FROM ${table.id}) SELECT num AS ID FROM c WHERE label='a' AND num=4`,
+        `SELECT q.ID FROM (SELECT ID, 'a ' AS label, 1 AS label FROM ${table.id}) q WHERE q.label='a' AND q.ID=4`,
+        `SELECT q.ID FROM (SELECT ID, 'a ' FROM ${table.id}) q WHERE q."'a '"='a' AND q.ID=4`,
+      ])
+        expect(ids(sql), sql).toEqual([4]);
+      expect(
+        ids(
+          `SELECT a.ID FROM ${table.id} a WHERE (SELECT 'a ' FROM ${table.id} b WHERE b.ID=a.ID AND b.ID=3)='a'`,
+        ),
+      ).toEqual([3]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT 'a ' FROM ${table.id} ORDER BY ID LIMIT 1)='a' ORDER BY ID`,
+        ),
+      ).toEqual([3, 4]);
+      expect(() =>
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT 'a ' FROM ${table.id} WHERE ID=3 UNION ALL SELECT NULL FROM ${table.id} WHERE ID=4)='a' ORDER BY ID`,
+        ),
+      ).toThrow('複数行');
+      expect(() =>
+        ids(`SELECT ID FROM ${table.id} WHERE (SELECT AMOUNT FROM ${table.id})=0`),
+      ).toThrow('複数行');
+      expect(() =>
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT 'a ' FROM ${table.id} WHERE ID=3 INTERSECT SELECT 'a ' FROM ${table.id} WHERE ID=4)='a' ORDER BY ID`,
+        ),
+      ).toThrow('空白補完');
+      for (const tail of [
+        `'a' IN (SELECT 'a ' FROM ${table.id} UNION ALL SELECT 'b' FROM ${table.id})`,
+        `'a' IN (SELECT * FROM (SELECT 'a ' FROM ${table.id}) d)`,
+      ])
+        expect(ids(`SELECT ID FROM ${table.id} WHERE ${tail} ORDER BY ID`)).toEqual([3, 4]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE 'z' NOT IN (SELECT 'a ' FROM ${table.id} UNION ALL SELECT NULL FROM ${table.id})`,
+        ),
+      ).toEqual([]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT 'a ' FROM ${table.id} UNION SELECT 'a' FROM ${table.id})='a' ORDER BY ID`,
+        ),
+      ).toEqual([3, 4]);
+      expect(() =>
+        ids(`SELECT ID FROM ${table.id} WHERE (SELECT 'a ', 1 FROM ${table.id})='a'`),
+      ).toThrow('列型を解決');
+      transaction(db, () => {
+        const execute = (sql: string) =>
+          run(
+            `session.setAttribute('Result',JSON.stringify(instance.createTableOperator(${JSON.stringify(sql)}).execute()));`,
+          );
+        expect(execute(`UPDATE ${table.id} SET AMOUNT=9 WHERE 'a' = 'a ' AND ID='003'`)).toBe(1);
+        expect(
+          execute(
+            `UPDATE ${table.id} SET AMOUNT=8 WHERE (CASE WHEN ID=3 THEN NULL ELSE 'a ' END)='a'`,
+          ),
+        ).toBe(1);
+        expect(execute(`DELETE FROM ${table.id} WHERE 'a ' = NULL`)).toBe(0);
+        for (const statement of [`UPDATE ${table.id} SET AMOUNT=99`, `DELETE FROM ${table.id}`])
+          expect(() =>
+            execute(`${statement} WHERE (SELECT 'a ' FROM ${table.id} WHERE ID=3)='a'`),
+          ).toThrow();
+        expect(db.prepare(`SELECT ID,AMOUNT FROM ${physical} ORDER BY ID`).all()).toEqual([
+          { ID: 3, AMOUNT: '9.00' },
+          { ID: 4, AMOUNT: '8.00' },
+        ]);
+        expect(
+          execute(`DELETE FROM ${table.id} WHERE (CASE WHEN ID=3 THEN NULL ELSE 'a' END)='a '`),
+        ).toBe(1);
+        expect(execute(`DELETE FROM ${table.id} WHERE 'a'='a '`)).toBe(1);
+      });
+      expect(db.prepare(`SELECT ID FROM ${physical}`).all()).toEqual([]);
+      db.prepare(
+        `INSERT INTO ${physical}(ID,NOTE) VALUES (1,'a'),(2,'a '),(3,'b'),(4,NULL),(5,NULL)`,
+      ).run();
+      const named = (where: string, fields = 'NOTE') =>
+        run(`
+        var op=instance.createTableOperator('Select','${table.id}');
+        op.setDistinctFields(${JSON.stringify(fields)});
+        op.addWhere(${JSON.stringify(where)});
+        var rows=[]; while(op.next()) rows.push(op.getValueOf('NOTE'));
+        session.setAttribute('Result',JSON.stringify(rows));`);
+      const count = (sql: string) =>
+        run(`
+        var op=instance.createTableOperator(${JSON.stringify(sql)});
+        if(!op.next()) throw Error('missing aggregate');
+        session.setAttribute('Result',JSON.stringify(Number(op.getValueOf('N'))));`);
+      for (const [where, expected, distinctCount] of [
+        ['ID<3', ['a'], 1],
+        ['ID<4', ['a', 'b'], 2],
+        ['ID>3', [''], 0],
+        ['ID>0', ['a', 'b', ''], 2],
+        ['ID<0', [], 0],
+      ] as const) {
+        expect(named(where), where).toEqual(expected);
+        expect(count(`SELECT COUNT(DISTINCT NOTE) AS N FROM ${table.id} WHERE ${where}`)).toBe(
+          distinctCount,
+        );
+      }
+      expect(named('ID<3', 'NOTE,ID')).toEqual(['a', 'a']);
+      db.prepare(`INSERT INTO ${physical}(ID,NOTE) VALUES (?,?)`).run(6, 'a\t');
+      for (const [direction, wanted] of [
+        ['ASC', [6, 2]],
+        ['DESC', [2, 6]],
+      ] as const) {
+        expect(
+          run(`var op=instance.createTableOperator('Select','${table.id}');
+          op.setDistinctFields('NOTE,ID'); op.setOrderBy('NOTE ${direction}'); op.addWhere('ID IN (2,6)');
+          var ids=[]; while(op.next()) ids.push(Number(op.getValueOf('ID'))); session.setAttribute('Result',JSON.stringify(ids));`),
+        ).toEqual(wanted);
+      }
+      expect(count(`SELECT COUNT(DISTINCT NOTE) AS N FROM ${table.id} WHERE ID IN (1,2,6)`)).toBe(
+        2,
+      );
+      db.prepare(`INSERT INTO ${physical}(ID,NOTE) VALUES (?,?),(?,?)`).run(7, '😀', 8, '\uFF10');
+      for (const [set, expected] of [
+        ['1,4', [1, 4]],
+        ['2,6', [6, 2]],
+        ['7,8', [7, 8]],
+        ['1,3', [1, 3]],
+      ] as const) {
+        for (const direction of ['ASC', 'DESC'] as const) {
+          const wanted = direction === 'ASC' ? expected : [...expected].reverse();
+          const where = `ID IN (${set})`;
+          const sql = `SELECT DISTINCT NOTE,ID FROM ${table.id} WHERE ${where} ORDER BY NOTE ${direction}`;
+          expect(ids(sql), sql).toEqual(wanted);
+          expect(
+            run(`var op=instance.createTableOperator('Select','${table.id}');
+            op.setDistinctFields('NOTE,ID'); op.setOrderBy('NOTE ${direction}'); op.addWhere('${where}');
+            var values=[];while(op.next())values.push(Number(op.getValueOf('ID')));session.setAttribute('Result',JSON.stringify(values));`),
+          ).toEqual(wanted);
+        }
+      }
+      db.prepare(`DELETE FROM ${physical} WHERE ID>=6`).run();
+      expect(
+        executeTableOperator(
+          db,
+          document,
+          {
+            operation: 'Select',
+            table: table.id,
+            fields: 'NOTE',
+            distinct: true,
+            order: '',
+            keys: [],
+            additionalWhere: 'ID=2 OR ID>3',
+          },
+          '',
+          { rawRows: true },
+        ),
+      ).toEqual([{ NOTE: 'a ' }, { NOTE: null }]);
+      expect(
+        count(
+          `SELECT COUNT(DISTINCT CASE WHEN ID<3 THEN NOTE ELSE NULL END) AS N FROM ${table.id}`,
+        ),
+      ).toBe(1);
+      expect(
+        count(
+          `WITH C(label) AS (SELECT NOTE FROM ${table.id} UNION ALL SELECT NOTE FROM ${table.id}) SELECT COUNT(DISTINCT label) AS N FROM C`,
+        ),
+      ).toBe(2);
+      expect(
+        count(`SELECT COUNT(DISTINCT D.NOTE) AS N FROM (SELECT NOTE FROM ${table.id}) D`),
+      ).toBe(2);
+      expect(
+        count(
+          `SELECT COUNT(NOTE) AS N FROM (SELECT NOTE FROM ${table.id} WHERE ID<3 UNION ALL SELECT NOTE FROM ${table.id} WHERE ID<3) D`,
+        ),
+      ).toBe(4);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT MAX(DISTINCT NOTE) AS M FROM ${table.id})='b' ORDER BY ID`,
+        ),
+      ).toEqual([1, 2, 3, 4, 5]);
+      const distinct = (where: string) => `(SELECT DISTINCT NOTE FROM ${table.id} WHERE ${where})`;
+      expect(ids(`SELECT ID FROM ${table.id} WHERE ${distinct('ID<3')}='a' ORDER BY ID`)).toEqual([
+        1, 2, 3, 4, 5,
+      ]);
+      for (const where of ['ID>3', 'ID<0'])
+        expect(
+          ids(`SELECT ID FROM ${table.id} WHERE ${distinct(where)} IS NULL ORDER BY ID`),
+        ).toEqual([1, 2, 3, 4, 5]);
+      for (const where of ['ID<4', 'ID<>3'])
+        expect(() => ids(`SELECT ID FROM ${table.id} WHERE ${distinct(where)}='a'`)).toThrow(
+          '異なる値',
+        );
+      expect(() =>
+        ids(`SELECT ID FROM ${table.id} WHERE (SELECT NOTE FROM ${table.id} WHERE ID<3)='a'`),
+      ).toThrow('複数行');
+      expect(() =>
+        ids(`SELECT ID FROM ${table.id} WHERE (SELECT NOTE FROM ${table.id} WHERE ID>3) IS NULL`),
+      ).toThrow('複数行');
+      expect(db.prepare(`SELECT NOTE FROM ${physical} WHERE ID=2`).get()!.NOTE).toBe('a ');
+      const sources = [
+        (where: string) =>
+          `SELECT D.NOTE FROM (SELECT DISTINCT NOTE FROM ${table.id} WHERE ${where}) D`,
+        (where: string) =>
+          `WITH C(v) AS (SELECT DISTINCT NOTE FROM ${table.id} WHERE ${where}) SELECT v FROM C`,
+        (where: string) => `SELECT NOTE FROM ${table.id} WHERE ${where} GROUP BY NOTE`,
+        (where: string) => `SELECT NOTE AS label FROM ${table.id} WHERE ${where} GROUP BY label`,
+        (where: string) => `SELECT NOTE FROM ${table.id} WHERE ${where} GROUP BY 1`,
+        (where: string) =>
+          `SELECT NULL AS NOTE FROM ${table.id} WHERE ID<0 UNION SELECT NOTE FROM ${table.id} WHERE ${where}`,
+        (where: string) =>
+          `SELECT * FROM (SELECT DISTINCT * FROM (SELECT NOTE FROM ${table.id} WHERE ${where}) P) D`,
+        (where: string) =>
+          `SELECT * FROM (SELECT * FROM (SELECT NOTE FROM ${table.id} WHERE ${where}) P GROUP BY 1) D`,
+        (where: string) =>
+          `SELECT NOTE FROM ${table.id} WHERE ${where} UNION ALL SELECT NOTE FROM ${table.id} WHERE ID<0 UNION SELECT NOTE FROM ${table.id} WHERE ID<0`,
+      ];
+      for (const relation of sources) {
+        const predicate = (where: string, tail: string) =>
+          `SELECT ID FROM ${table.id} WHERE (${relation(where)}) ${tail} ORDER BY ID`;
+        expect(ids(predicate('ID<3', "='a'")), relation('ID<3')).toEqual([1, 2, 3, 4, 5]);
+        expect(ids(predicate('ID>3', 'IS NULL'))).toEqual([1, 2, 3, 4, 5]);
+        expect(() => ids(predicate('ID<4', "='a'"))).toThrow('複数行');
+        expect(() => ids(predicate('ID<>3', "='a'"))).toThrow('複数行');
+      }
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE 'a' IN (SELECT 'a ' FROM ${table.id} UNION SELECT 'a' FROM ${table.id}) ORDER BY ID`,
+        ),
+      ).toEqual([1, 2, 3, 4, 5]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT DISTINCT NOTE FROM ${table.id} WHERE ID<3 LIMIT 1 OFFSET 1) IS NULL ORDER BY ID`,
+        ),
+      ).toEqual([1, 2, 3, 4, 5]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT D.label FROM (SELECT DISTINCT CASE WHEN ID=1 THEN 'a' ELSE 'a ' END AS label FROM ${table.id}) D)='a' ORDER BY ID`,
+        ),
+      ).toEqual([1, 2, 3, 4, 5]);
+      expect(
+        ids(
+          `SELECT ID FROM ${table.id} WHERE (SELECT DISTINCT NOTE AS label FROM ${table.id} WHERE ID=2) || 'x' = 'a x' ORDER BY ID`,
+        ),
+      ).toEqual([1, 2, 3, 4, 5]);
+      for (const [sql, diagnostic] of [
+        [
+          `SELECT ID FROM ${table.id} WHERE (SELECT 'a ' FROM ${table.id} UNION ALL SELECT NULL FROM ${table.id})='a'`,
+          '複数行',
+        ],
+        [`SELECT ID FROM ${table.id} WHERE ${distinct('ID<4')}='a'`, '異なる値'],
+        [`SELECT ID FROM ${table.id} WHERE 'a' IN (SELECT 'a ', ID FROM ${table.id})`, '列型'],
+        [
+          `SELECT ID FROM ${table.id} WHERE 'a' IN (SELECT 'a ' FROM ${table.id} UNION ALL SELECT ID FROM ${table.id})`,
+          '互換性',
+        ],
+        [`SELECT ID FROM ${table.id} WHERE (${sources[0]!('ID<4')})='a'`, '複数行'],
+        [`SELECT SUM(DISTINCT NOTE) AS N FROM ${table.id}`, '数値集約'],
+        [`SELECT AVG(DISTINCT NOTE) AS N FROM ${table.id}`, '数値集約'],
+        [`SELECT ID FROM ${table.id} WHERE (SELECT ('a' || ' ') FROM ${table.id})='a'`, '空白補完'],
+        [`UPDATE ${table.id} SET AMOUNT=99 WHERE (SELECT 'a ' FROM ${table.id})='a'`, '単一表'],
+        [`DELETE FROM ${table.id} WHERE NOTE IN (SELECT NOTE FROM ${table.id})`, '単一表'],
+      ] as const) {
+        const snapshot = () =>
+          ['xtea_app_history', 'xtea_app_versions', physical].map((relation) =>
+            db.prepare('SELECT * FROM ' + relation + ' ORDER BY rowid').all(),
+          );
+        const before = snapshot();
+        const runRefusal = () => {
+          expect(
+            () =>
+              transaction(db, () =>
+                run(`
+            instance.createTableOperator('INSERT INTO ${table.id} (ID,NOTE) VALUES (99,NULL)').execute();
+            try {instance.createTableOperator(${JSON.stringify(sql)}).execute();} catch(e) {}
+            instance.returnMap.put('ATTEMPTED_CONTINUE',true);
+          `),
+              ),
+            sql,
+          ).toThrow(diagnostic);
+          expect(snapshot()).toEqual(before);
+        };
+        runRefusal();
+        if (diagnostic === '複数行' || diagnostic === '異なる値') {
+          __sqliteHelperTest.fallbackOnce();
+          runRefusal();
+        }
+      }
+    } finally {
+      db.close();
+    }
+  },
+);

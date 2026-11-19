@@ -386,6 +386,10 @@ export const fieldEnvironment = `
           return exact.toString();
         }
         if(!/^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$/.test(number)) throw Error('数値形式を確認してください: '+text);
+        // A DOUBLE setter stores the coerced binary value, not the input's
+        // arbitrary decimal precision. DECIMAL/NUMERIC stay exact (ADR0009).
+        // Strip the display-only .0, as on the numeric DB-transfer path above.
+        if(['DOUBLE','DOUBLE PRECISION','REAL','FLOAT'].includes(this.definition.type)) return __javaNumeric.numberText(Number(number)).replace(/\\.0$/, '');
         return number;
       }
       return this.detailLiteral() ? this.detailTrim(value) : value;

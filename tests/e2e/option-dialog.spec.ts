@@ -391,6 +391,10 @@ for (const type of ['XF110', 'XF310'] as const)
             expect(done.aggregateSaved).toBeUndefined();
             expect(done.pending).toBeUndefined();
             expect(done.logs.join('\n')).toContain(diagnosis);
+          } else if (!atomic) {
+            expect(done).toMatchObject({ status: 'completed', result: { RETURN_CODE: '99' } });
+            expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
+            expect(done.logs.join('\n')).toContain(diagnosis);
           } else {
             expect(
               done.error ?? done.result?.RETURN_MESSAGE ?? done.pending?.dialog.message,

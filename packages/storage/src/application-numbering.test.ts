@@ -133,6 +133,60 @@ test('preview mirrors and pure rollback never claim an independent durable data 
   }
 });
 
+test('reversible CHECK mirrors remain visible across nested previews without publishing either counter', () => {
+  const f = setup('ReversiblePreview');
+  try {
+    const initial = f.rows();
+    const logs = () => f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all();
+    const versions = () => f.db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all();
+    const before = [logs(), versions()];
+    f.db.exec('BEGIN IMMEDIATE');
+    const end = beginNumberingPreview(f.db, 'reversible');
+    setNextNumber(f.db, f.document, 'PLAIN', 5);
+    const middle = f.rows();
+    expect(middle.find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 5 });
+    f.db.exec('SAVEPOINT inner_preview');
+    const nested = beginNumberingPreview(f.db);
+    expect(getNextNumber(f.db, f.document, 'PLAIN')).toBe('P5');
+    expect(f.rows().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 6 });
+    f.db.exec('ROLLBACK TO inner_preview; RELEASE inner_preview');
+    nested();
+    expect(f.rows()).toEqual(middle);
+    end(true);
+    endTransaction(f.db, true);
+    expect(f.rows()).toEqual(initial);
+    expect([logs(), versions()]).toEqual(before);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('reversible CHECK refuses control triggers and refuses to overwrite a changed live counter', () => {
+  const f = setup('ReversibleGuard');
+  try {
+    const initial = f.rows();
+    f.db.exec(
+      `CREATE TABLE mirror_effect(value INTEGER); CREATE TRIGGER observe_counter AFTER UPDATE ON ${f.physical} BEGIN INSERT INTO mirror_effect VALUES (NEW.NRCURRENT); END`,
+    );
+    f.db.exec('BEGIN IMMEDIATE');
+    const end = beginNumberingPreview(f.db, 'reversible');
+    expect(() => getNextNumber(f.db, f.document, 'PLAIN')).toThrow('仮採番');
+    end();
+    endTransaction(f.db, false);
+    expect(f.db.prepare('SELECT * FROM mirror_effect').all()).toEqual([]);
+    expect(f.rows()).toEqual(initial);
+    f.db.exec('DROP TRIGGER observe_counter; BEGIN IMMEDIATE');
+    const endConflict = beginNumberingPreview(f.db, 'reversible');
+    setNextNumber(f.db, f.document, 'PLAIN', 5);
+    f.db.prepare(`UPDATE ${f.physical} SET NRCURRENT=3 WHERE IDNUMBER=?`).run('PLAIN'.padEnd(16));
+    expect(() => endConflict(true)).toThrow('制御行が変更');
+    endTransaction(f.db, false);
+    expect(f.rows()).toEqual(initial);
+  } finally {
+    f.db.close();
+  }
+});
+
 test('a committed reservation is reported even when its first main-DB mirror fails; recovery is durable too', () => {
   const f = setup('FailedMirrorPersistence');
   const prepare = f.db.prepare;

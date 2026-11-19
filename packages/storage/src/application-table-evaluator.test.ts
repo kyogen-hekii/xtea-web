@@ -811,6 +811,39 @@ test('Evaluator diagnostic SQL is executable by the guest TableOperator with typ
   }
 });
 
+test('Evaluator diagnostic replay uses Derby padded VARCHAR ordering and NULL placement', () => {
+  const { db, physical, run } = setup('DiagnosticOrder', '*NONE', (_document, table) => {
+    table.fields.push({ ...newField('SORT', 'Sort'), type: 'VARCHAR', size: 12, nullable: true });
+  });
+  try {
+    const seed = db.prepare(`INSERT INTO ${physical}(ID,QUANTITY,LABEL,SORT) VALUES(?,1,'row',?)`);
+    for (const [id, value] of [
+      ['A', null],
+      ['B', 'a '],
+      ['C', 'a\t'],
+      ['D', 'a'],
+    ] as const)
+      seed.run(id.padEnd(8), value);
+    expect(
+      run(`
+      const ordered=[];
+      for (const order of ['SORT,ID','SORT(D),ID']) {
+        ev.setOrderBy(order);
+        const op=instance.createTableOperator(ev.getSQLToSelect()), ids=[];
+        op.execute(); while(op.next())ids.push(op.getValueOf('ID'));
+        ordered.push(ids);
+      }
+      session.setAttribute('Result',JSON.stringify(ordered));
+    `),
+    ).toEqual([
+      ['C', 'B', 'D', 'A'],
+      ['A', 'B', 'D', 'C'],
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
 test('detail/SK SQL diagnostics use the parent key and reject injected identifiers', () => {
   const { db, physical, run, rows } = setup('DiagnosticDetail', '*NONE', (_document, table) => {
     table.fields.push({ ...newField('ROW', '行'), type: 'INTEGER', size: 6, nullable: false });

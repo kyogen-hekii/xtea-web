@@ -1408,7 +1408,7 @@ test.each(['XTEA_SQ_1', 'xTeA_sQ_1'])(
           index: 0,
           values: { 'REQUEST.REF': String(id) },
         });
-        expect(db.prepare(sql).all()).toEqual(expected);
+        expect(db.prepare(sql.text).all()).toEqual(expected);
       }
     } finally {
       db.close();

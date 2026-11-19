@@ -89,6 +89,24 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       view.attributes = { DB: 'REMOTE', ModuleID: 'summary_rows' };
       doc.tables.push(remote, detail, view);
       const root = doc.functions.find((item) => item.id === f.root.id)!;
+      // Terminal SQL refusals belong to their own execution; a successful
+      // workflow must not proceed after catching an unresolved operand.
+      for (const [suffix, sql] of [
+        [
+          'Projection',
+          "instance.createTableOperator('SELECT secret FROM RemoteRecords').execute();",
+        ],
+        [
+          'Predicate',
+          "var op=instance.createTableOperator('Select','RemoteRecords');op.addWhere('secret IS NOT NULL');op.execute();",
+        ],
+      ] as const) {
+        const rejected = structuredClone(root);
+        rejected.id += suffix;
+        rejected.name = 'Unresolved ' + suffix;
+        rejected.scripts[0]!.text = `try { ${sql} } catch(e) {} try {instance.commit();} catch(e) {}`;
+        doc.functions.push(rejected);
+      }
       root.scripts[0]!.text = root.scripts[0]!.text.replace(
         "instance.parmMap.put('CONTEXT','keep');",
         `var refusedQuery=instance.parmMap.get('REFUSED_QUERY');
@@ -100,13 +118,10 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
          if(remote.execute()!==1 || !remote.next() || remote.getValueOf('name')!=='remote row') throw Error('wrong database');
          var count=instance.createTableOperator('Count','RemoteRecords');count.addWhere("RemoteRecords.id IN (SELECT id FROM RemoteMore WHERE label='detail row')");if(count.execute()!==1) throw Error('wrong count');
          var view=instance.createTableOperator('Select','RemoteView');view.addWhere('id=7');if(!view.next() || view.getValueOf('label')!=='detail row')throw Error('wrong view');
-         var hidden=false;try{var unsafe=instance.createTableOperator('Select','RemoteRecords');unsafe.addWhere('secret IS NOT NULL');unsafe.execute();}catch(e){hidden=true;}if(!hidden)throw Error('unsafe extra predicate');
          var raw=instance.createTableOperator('SELECT a.id AS rowid,b.label AS description FROM RemoteRecords a JOIN RemoteMore b ON a.id=b.id');
          if(!raw.next() || raw.getValueOf('description')!=='detail row') throw Error('wrong raw SQL');
          var cross=false;try {instance.createTableOperator('SELECT a.id FROM RemoteRecords a JOIN ${f.table.id} b ON a.id=b.ID').execute();} catch(e) {cross=String(e).includes('異なるDB');}
          if(!cross) throw Error('cross-DB SQL allowed');
-         var blocked=false;try {instance.createTableOperator('SELECT secret FROM RemoteRecords').execute();} catch(e) {blocked=true;}
-         if(!blocked) throw Error('unsafe SQL allowed');
          var denied=false;try {instance.createTableOperator('Update','RemoteRecords').execute();} catch(e) {denied=String(e).includes('REMOTE');}
          if(!denied) throw Error('sub-DB write allowed');
          instance.parmMap.put('CONTEXT','keep');`,
@@ -145,6 +160,16 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       const refused = await response.json();
       expect(refused).toMatchObject({ status: 'failed', commits: 0 });
       expect(refused.error).toContain('TableOperator SQL: 操作種別が不正です。');
+      expect(refused.result).toBeUndefined();
+    }
+    for (const suffix of ['Projection', 'Predicate']) {
+      const response = await page.request.post(base + '/execute/' + f.root.id + suffix + '/start', {
+        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      });
+      expect(response.ok()).toBe(true);
+      const refused = await response.json();
+      expect(refused).toMatchObject({ status: 'failed', commits: 0 });
+      expect(refused.error).toContain('列型を解決できません');
       expect(refused.result).toBeUndefined();
     }
     const checked = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
@@ -188,6 +213,9 @@ test('definition-driven SQL TableOperator read gates browser workflow for differ
        if(nulls.execute()!==4 || !nulls.next() || nulls.getValueOf('ID')!=='1') throw new Error('decimal NULL-safe IS');
        var grouped=instance.createTableOperator('SELECT COUNT(ID) AS N FROM ${f.table.id} GROUP BY AMOUNT ORDER BY AMOUNT');
        if(grouped.execute()!==2 || !grouped.next() || grouped.getValueOf('N')!=='3' || !grouped.next() || grouped.getValueOf('N')!=='1') throw new Error('grouped COUNT cursor');
+       var numbered=instance.createTableOperator('SELECT ROW_NUMBER() OVER () AS N FROM ${f.table.id} ORDER BY N');
+       var ranks=[];while(numbered.next()) ranks.push(numbered.getValueOf('N'));
+       if(JSON.stringify(ranks)!=='["1","2","3","4"]') throw new Error('ROW_NUMBER empty window');
        var range=instance.createTableOperator('SELECT ID,SUM(ID) OVER(ORDER BY CAST(ID AS DECIMAL) RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) AS N FROM ${f.table.id} ORDER BY ID');
        var totals=[];while(range.next()) totals.push(range.getValueOf('N'));
        if(JSON.stringify(totals)!=='["1","3","5","7"]') throw new Error('numeric RANGE distance');

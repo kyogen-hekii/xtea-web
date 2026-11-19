@@ -58,7 +58,7 @@ export const guestExtractionBootstrap = `
     };
     const apply=Reflect.apply;
     return [(value,replacer)=>apply(stringify,undefined,[value,replacer]),(text,reviver)=>apply(parse,undefined,[text,reviver]),has,readError,
-      ()=>data(global,'JSON')===originalJSON && data(originalJSON,'stringify')===stringify];
+      (approved=stringify)=>data(global,'JSON')===originalJSON && data(originalJSON,'stringify')===approved];
   })();
 `;
 

@@ -2,12 +2,13 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
   compileOperatorRead,
-  observeUnparsedDecimalReads,
+  preflightOperatorOrder,
   withOperatorReadAuthorization,
   type OperatorRemoteRead,
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { terminalHostError } from './errors';
+import type { SqlInput } from './application-operator-input';
 import { nativeFieldWriteValue } from './application-physical-values';
 import { compileOperatorWrite } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
@@ -17,6 +18,7 @@ import {
   newField,
   primaryKey,
   nativeBinaryType,
+  sqlTypeBinary,
   type ModelDocument,
 } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
@@ -27,8 +29,13 @@ import {
 } from './application-reference-table';
 import {
   bindQueryValue,
+  characterDeduplicationExpression,
+  characterDeduplicationType,
   decimalField,
   orderedExpression,
+  operatorComparisonRefusal,
+  derbyCharacterOrder,
+  derbyNullOrder,
   registerQueryFunctions,
 } from './application-sql';
 
@@ -55,6 +62,44 @@ export type OperatorRequest = {
   values?: Record<string, string | number | boolean | null>;
 };
 
+function compileAdditionalWhere<T>(
+  fragment: string,
+  prefix: string,
+  write: boolean,
+  compile: (sql: string, input: SqlInput) => T,
+): T {
+  const body = fragment.replace(/^\s*AND\s+/i, '');
+  return compile(prefix + body + ')', {
+    kind: 'where',
+    text: fragment,
+    write,
+    statementOffset: prefix.length - (fragment.length - body.length),
+  });
+}
+
+type OperatorWritePlan = ReturnType<typeof compileOperatorWrite>;
+export type OperatorReplay =
+  | {
+      operation: 'select' | 'count';
+      table: string;
+      query: ReturnType<typeof compileOperatorRead>;
+      params: SQLInputValue[];
+    }
+  | {
+      operation: 'insert' | 'update' | 'delete';
+      table: string;
+      write: OperatorWritePlan;
+      concatenates: boolean;
+    };
+
+export function evaluatorReadReplay(sql: {
+  query: ReturnType<typeof compileOperatorRead> | null;
+}): OperatorReplay {
+  const query = sql.query;
+  if (!query) throw new Error('TableOperator SQL: 診断SQLがありません。');
+  return { operation: 'select', table: query.sources[0] ?? '', query, params: [] };
+}
+
 export function executeTableOperator(
   db: DatabaseSync,
   document: ModelDocument,
@@ -65,19 +110,28 @@ export function executeTableOperator(
     /** Evaluator-generated writes own their error/rollback contract, unlike TableOperator.execute. */
     throwWriteFailure?: boolean;
     rawRows?: boolean;
+    capture?: (plan: OperatorReplay) => void;
+    replay?: OperatorReplay;
     /** Already validated and bound by compileFixedWhere; used only by Evaluator selects. */
     selectPredicate?: { sql: string; params: SQLInputValue[] };
   } = {},
 ) {
+  const replay = options.replay;
   const writeOperation = ['insert', 'update', 'delete'].includes(input.operation.toLowerCase());
-  if (input.sqlText && !writeOperation) {
-    if (!/^\s*(?:SELECT|WITH)\b/i.test(input.sqlText))
-      throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
+  if (
+    replay &&
+    (input.operation.toLowerCase() !== replay.operation ||
+      (!input.sqlConstructor &&
+        writeOperation &&
+        input.table.toUpperCase() !== replay.table.toUpperCase()))
+  )
+    throw new Error('TableOperator SQL: 操作種別またはテーブルが一致しません。');
+  if ((input.sqlText && !writeOperation) || (replay && 'query' in replay)) {
     registerQueryFunctions(db);
-    const query = compileOperatorRead(db, document, input.sqlText);
-    const unparsed = query.parserFallback
-      ? observeUnparsedDecimalReads(db, document, query.remote)
-      : null;
+    const query =
+      replay && 'query' in replay
+        ? replay.query
+        : compileOperatorRead(db, document, input.sqlText!);
     // Explicit SQL overrides the operation-name constructor's filters and projections.
     // Authorize the exact prepared statement before it leaves this connection.
     // Execution is isolated: a synchronous SQLite loop cannot be interrupted
@@ -99,10 +153,9 @@ export function executeTableOperator(
           throw new Error('TableOperator SQL: 同名の取得列には別名を指定してください。');
       },
       query.ctes,
-      unparsed?.onRead,
+      undefined,
       query.remote.length ? query.remote : undefined,
     );
-    unparsed?.assert();
     // Resolve physical owners only after the read authorizer is removed; schema
     // inspection inside the authorized callback is intentionally prohibited.
     for (const [index, column] of outputColumns.entries()) {
@@ -137,7 +190,7 @@ export function executeTableOperator(
     const rows = runBoundedOperatorRead(
       db,
       query.sql,
-      [],
+      replay && 'query' in replay ? replay.params : [],
       [...new Set(query.remote.map((item) => item.schema))],
     );
     // The constructor/operation name, not the SELECT projection, determines
@@ -160,14 +213,22 @@ export function executeTableOperator(
     );
   }
   const operation = input.operation.toLowerCase();
-  if (
-    writeOperation &&
-    ((input.sqlText?.length ?? 0) > 1_000_000 ||
-      (input.additionalWhere?.length ?? 0) > 100_000 ||
-      input.keys.length > 1_024 ||
-      Object.keys(input.values ?? {}).length > 1_024)
-  )
-    throw terminalHostError(new Error('TableOperatorの更新定義がリソース制限を超えました。'));
+  if (writeOperation) {
+    const excess = (
+      [
+        ['keys', input.keys.length, 1_024],
+        ['values', Object.keys(input.values ?? {}).length, 1_024],
+      ] as const
+    ).find(([, length, limit]) => length > limit);
+    if (excess) {
+      const [source, , limit] = excess;
+      throw terminalHostError(
+        new Error(
+          `TableOperatorの更新定義がリソース制限を超えました: ${source}（位置 ${limit + 1}）。`,
+        ),
+      );
+    }
+  }
   if (!['select', 'count', 'insert', 'update', 'delete'].includes(operation))
     throw terminalHostError(
       new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation),
@@ -175,9 +236,11 @@ export function executeTableOperator(
   // Resolve SQL constructors from the validated AST, never a guest regex:
   // quoted identifiers and SQLite's case-insensitive names are legal here.
   const explicit =
-    input.sqlText && writeOperation
-      ? compileOperatorWrite(db, document, input.sqlText, operation)
-      : null;
+    replay && 'write' in replay
+      ? replay.write
+      : input.sqlText && writeOperation
+        ? compileOperatorWrite(db, document, input.sqlText, operation)
+        : null;
   if (input.resolveTable && explicit) return explicit.table.id;
   if (
     explicit &&
@@ -187,6 +250,25 @@ export function executeTableOperator(
     throw new Error('TableOperator SQL: 操作対象テーブルが一致しません。');
   const table = explicit?.table ?? document.tables.find((item) => item.id === input.table);
   if (!table) throw new Error('テーブルがありません: ' + input.table);
+  if (input.order) preflightOperatorOrder(db, document, table, input.order);
+  const compiledExtra =
+    input.additionalWhere && !writeOperation
+      ? compileAdditionalWhere(
+          input.additionalWhere,
+          `SELECT 1 FROM ${quote(table.id)} WHERE (`,
+          false,
+          (sql, origin) => compileOperatorRead(db, document, sql, origin),
+        )
+      : null;
+  const extraWrite =
+    input.additionalWhere && writeOperation && !explicit
+      ? compileAdditionalWhere(
+          input.additionalWhere,
+          `DELETE FROM ${quote(table.id)} WHERE (`,
+          true,
+          (sql, origin) => compileOperatorWrite(db, document, sql, 'delete', origin),
+        )
+      : null;
   if (writeOperation) assertMainWrite(db, document.id, table, 'TableOperator');
   const remote =
     !writeOperation && table.attributes.DB ? resolveSubDbTable(db, document, table) : null;
@@ -266,6 +348,8 @@ export function executeTableOperator(
         throw new Error('NULLの比較は等号・不等号で指定してください。');
       condition = name + (operator === '=' ? ' IS NULL' : ' IS NOT NULL');
     } else if (operator === 'LIKE') {
+      const refusal = operatorComparisonRefusal(column.type, operator);
+      if (refusal) throw terminalHostError(new Error('TableOperator SQL: ' + refusal));
       if (!['CHAR', 'VARCHAR', 'TEXT'].includes(column.type))
         throw new Error('LIKEは文字項目で使用してください。');
       // GLOB keeps SQL-standard case-sensitive matching; escape its extra metacharacters.
@@ -275,9 +359,14 @@ export function executeTableOperator(
       params.push(pattern);
       condition = name + ' GLOB ?';
     } else {
+      const refusal = operatorComparisonRefusal(column.type, operator);
+      if (refusal) throw terminalHostError(new Error('TableOperator SQL: ' + refusal));
       params.push(bindQueryValue(column, value));
-      condition =
-        orderedExpression(column, name) + ' ' + operator + ' ' + orderedExpression(column, '?');
+      condition = sqlTypeBinary(column.type)
+        ? `xtea_sql_binary_compare(${name}, ?) ${operator} 0`
+        : characterDeduplicationType(column.type)
+          ? `xtea_sql_compare('string', ${name}, ?) ${operator} 0`
+          : orderedExpression(column, name) + ' ' + operator + ' ' + orderedExpression(column, '?');
     }
     expectingValue = false;
     const postfix = fragment(key.postfix);
@@ -300,22 +389,7 @@ export function executeTableOperator(
   });
   if (depth || (conditions.length && expectingValue))
     throw new Error('TableOperatorの条件式が完結していません。');
-  const compiledExtra =
-    input.additionalWhere && !writeOperation
-      ? compileOperatorRead(
-          db,
-          document,
-          'SELECT 1 FROM ' +
-            quote(table.id) +
-            ' WHERE (' +
-            input.additionalWhere.replace(/^\s*AND\s+/i, '') +
-            ')',
-        )
-      : null;
   const extra = compiledExtra?.sql ?? '';
-  const unparsed = compiledExtra?.parserFallback
-    ? observeUnparsedDecimalReads(db, document, compiledExtra.remote)
-    : null;
   const where =
     conditions.length || extra
       ? ' WHERE ' +
@@ -338,20 +412,11 @@ export function executeTableOperator(
   const selectParams = options.selectPredicate?.sql
     ? [...params, ...options.selectPredicate.params]
     : params;
-  if (['insert', 'update', 'delete'].includes(operation)) {
+  if (operation === 'insert' || operation === 'update' || operation === 'delete') {
     if (!input.renderSql && !db.isTransaction)
       throw new Error('TableOperatorの更新には実行中のトランザクションが必要です。');
     if (input.fields || input.order || input.distinct)
       throw new Error('更新操作に取得列や並べ替えは指定できません。');
-    const extraWrite =
-      input.additionalWhere && !explicit
-        ? compileOperatorWrite(
-            db,
-            document,
-            `DELETE FROM ${quote(table.id)} WHERE (${input.additionalWhere.replace(/^\s*AND\s+/i, '')})`,
-            'delete',
-          )
-        : null;
     const writeWhere = explicit
       ? explicit.where
       : extraWrite?.where
@@ -378,7 +443,20 @@ export function executeTableOperator(
         value = new Date().toISOString().replace('T', ' ').replace('Z', '');
       return value === null ? null : bindQueryValue(column, value);
     });
+    const sql =
+      explicit?.sql ??
+      (operation === 'insert'
+        ? `INSERT INTO ${from} (${entries.map(([id]) => quote(id)).join(',')}) VALUES (${entries.map(() => '?').join(',')})`
+        : operation === 'update'
+          ? `UPDATE ${from} SET ${entries.map(([id]) => quote(id) + ' = ?').join(',')}${writeWhere}`
+          : 'DELETE FROM ' + from + writeWhere);
     if (input.renderSql) {
+      options.capture?.({
+        operation,
+        table: table.id,
+        write: { table, sql, params: bound, where: writeWhere, whereParams: params },
+        concatenates: !!input.additionalWhere?.includes('||'),
+      });
       const renderedWhere = [
         renderedConditions.join(' '),
         extraWrite ? input.additionalWhere!.replace(/^\s*AND\s+/i, '') : '',
@@ -428,7 +506,9 @@ export function executeTableOperator(
             (value) =>
               (typeof value === 'string' &&
                 value.length >
-                  (label === '更新対象' && input.sqlText?.includes('||')
+                  (label === '更新対象' &&
+                  (input.sqlText?.includes('||') ||
+                    (replay && 'write' in replay && replay.concatenates))
                     ? 4_000_000
                     : 16_000_000)) ||
               (value instanceof Uint8Array && value.byteLength > 12_000_000),
@@ -472,7 +552,7 @@ export function executeTableOperator(
     const before = read
       ? collect(
           (function* () {
-            for (const raw of read.iterate(...(explicit ? [] : params))) {
+            for (const raw of read.iterate(...(explicit?.whereParams ?? params))) {
               const { [rowidAlias]: rowid, ...record } = raw;
               rowids.push(rowid as SQLInputValue);
               yield record;
@@ -481,23 +561,6 @@ export function executeTableOperator(
           '更新対象',
         )
       : [];
-    const sql =
-      explicit?.sql ??
-      (operation === 'insert'
-        ? 'INSERT INTO ' +
-          from +
-          ' (' +
-          entries.map(([id]) => quote(id)).join(',') +
-          ') VALUES (' +
-          entries.map(() => '?').join(',') +
-          ')'
-        : operation === 'update'
-          ? 'UPDATE ' +
-            from +
-            ' SET ' +
-            entries.map(([id]) => quote(id) + ' = ?').join(',') +
-            writeWhere
-          : 'DELETE FROM ' + from + writeWhere);
     // A caught statement failure must not leave a partial history/version update behind.
     db.exec('SAVEPOINT xtea_operator');
     try {
@@ -526,7 +589,7 @@ export function executeTableOperator(
               }
             } else {
               checkDeadline();
-              yield* statement!.iterate(...bound);
+              yield* statement!.iterate(...(explicit?.params ?? bound));
             }
           } else {
             for (const rowid of rowids) {
@@ -592,10 +655,25 @@ export function executeTableOperator(
       document,
       () => db.prepare(sql),
       compiledExtra?.ctes ?? [],
-      unparsed?.onRead,
+      undefined,
       authorized,
     );
-    unparsed?.assert();
+    if (options.capture) {
+      options.capture({
+        operation,
+        table: table.id,
+        query: {
+          sql,
+          ctes: compiledExtra?.ctes ?? [],
+          sources: [table.id],
+          remote: remote ? [{ ...authorized!, table }] : [],
+          decimalByName: new Set(),
+          decimalByPosition: [],
+        },
+        params,
+      });
+      return null;
+    }
     return Number(
       runBoundedOperatorRead(db, sql, params, remote ? [remote.schema] : [])[0]?.n ?? 0,
     );
@@ -614,22 +692,48 @@ export function executeTableOperator(
   );
   if (new Set(selected.map((item) => item.id)).size !== selected.length)
     throw new Error('取得する項目が重複しています。');
+  if (input.distinct)
+    for (const column of selected) {
+      const refusal = operatorComparisonRefusal(column.type, 'SELECT DISTINCT');
+      if (refusal)
+        throw terminalHostError(
+          new Error(
+            `TableOperator SQL: ${refusal}（位置 ${Math.max(0, input.fields.indexOf(column.id)) + 1}、DISTINCT取得項目）`,
+          ),
+        );
+    }
+  // The projected alias has RTRIM equality, not SQLChar order. Supply an
+  // independent UTF-16, blank-padded key for explicit ordering and tie breaks.
+  const orderValue = (column: (typeof selected)[number], descending = false) => {
+    const refusal = operatorComparisonRefusal(column.type, 'ORDER BY');
+    if (refusal)
+      throw terminalHostError(
+        new Error(
+          `TableOperator SQL: ${refusal}（位置 ${Math.max(0, input.order?.indexOf(column.id) ?? 0) + 1}、ORDER BY）`,
+        ),
+      );
+    const name = quote(column.id);
+    const value = characterDeduplicationType(column.type)
+      ? derbyCharacterOrder(
+          name,
+          (fn, kind, width, value) => `${fn}('${kind}', ${width}, ${value})`,
+        )
+      : orderedExpression(column, name);
+    return value + (descending ? ' DESC' : ' ASC') + ' NULLS ' + derbyNullOrder(descending);
+  };
   const order = input.order
     ? input.order.split(/[,;]/).map((entry) => {
         const match = /^(.*?)(?:\s+(ASC|DESC)|\((A|D)\))?$/i.exec(entry.trim())!;
         const column = field(match[1]!.trim());
         if (input.distinct && !selected.some((item) => item.id === column.id))
           throw new Error('DISTINCTの並べ替えには取得項目を指定してください。');
-        return (
-          orderedExpression(column, quote(column.id)) +
-          (/^(DESC|D)$/i.test(match[2] ?? match[3] ?? '') ? ' DESC' : ' ASC')
-        );
+        return orderValue(column, /^(DESC|D)$/i.test(match[2] ?? match[3] ?? ''));
       })
     : [];
   // Stable iteration for equal sort values; DISTINCT must not accidentally include primary keys.
   order.push(
     ...(input.distinct ? selected.map((item) => item.id) : primaryKey(table)).map((id) =>
-      orderedExpression(field(id), quote(id)),
+      orderValue(field(id)),
     ),
   );
   const sql =
@@ -638,7 +742,10 @@ export function executeTableOperator(
     selected
       .map((item) => {
         const name = quote(item.id);
-        if (!input.distinct || !decimalField(item)) return name;
+        if (!input.distinct) return name;
+        if (characterDeduplicationType(item.type))
+          return characterDeduplicationExpression(name) + ' AS ' + name;
+        if (!decimalField(item)) return name;
         const zero = '0' + (item.scale ? '.' + '0'.repeat(item.scale) : '');
         return (
           'CASE WHEN ' +
@@ -668,10 +775,29 @@ export function executeTableOperator(
     document,
     () => db.prepare(sql),
     compiledExtra?.ctes ?? [],
-    unparsed?.onRead,
+    undefined,
     authorized,
   );
-  unparsed?.assert();
+  if (options.capture) {
+    options.capture({
+      operation: 'select',
+      table: table.id,
+      query: {
+        sql,
+        ctes: compiledExtra?.ctes ?? [],
+        sources: [table.id],
+        remote: remote ? [{ ...authorized!, table }] : [],
+        decimalByName: new Set(
+          physicalFields
+            .filter((field) => ['DECIMAL', 'NUMERIC'].includes(field.type))
+            .map((field) => field.id.toUpperCase()),
+        ),
+        decimalByPosition: [],
+      },
+      params: selectParams,
+    });
+    return null;
+  }
   const rows = runBoundedOperatorRead(db, sql, selectParams, remote ? [remote.schema] : []);
   return rows.map((row) =>
     Object.fromEntries(

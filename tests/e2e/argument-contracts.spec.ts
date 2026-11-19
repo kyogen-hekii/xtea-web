@@ -2,7 +2,7 @@ import { e2eDataRoot } from './support/data-root';
 import { expect, test, type APIRequestContext, type Page } from './support/runtime-test';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
-import type { ExecutionState } from '@xtea/model';
+import { newField, type ExecutionState } from '@xtea/model';
 import {
   physicalTable,
   quoteIdentifier as quote,
@@ -1017,6 +1017,88 @@ async function install(
   ).toBe(true);
   return { ...m, base, project };
 }
+
+test('XF100 recoverable INITIAL_MESSAGE refusal allows browser re-search and close', async ({
+  page,
+}) => {
+  const f = await install(page.request, 'RecoverableSelection', (m) => {
+    m.list.attributes.InitialListing = 'F';
+    m.list.filters = [
+      { source: m.table.id + '.TITLE', caption: 'Title', visible: true, options: 'SCAN' },
+    ];
+    m.list.scripts = [
+      {
+        ...headerRule(
+          `
+      const p=instance.parmMap,r=instance.returnMap;
+      if(!instance.getVariant('SEARCHED')) {
+        instance.setVariant('SEARCHED',true);p.remove('REMOVE_ME');r.put('BUSINESS','kept');
+      } else {p.remove('INITIAL_MESSAGE');r.put('RECOVERED',true);}
+    `,
+          'BR',
+        ),
+        phase: 'BR()',
+      },
+    ];
+    m.root.scripts = [
+      headerRule(
+        `
+      const p=instance.parmMap;p.put('INITIAL_MESSAGE',null);p.put('REMOVE_ME','present');
+      instance.callFunction('${m.list.id}');
+      if(p.containsKey('REMOVE_ME') || p.containsKey('INITIAL_MESSAGE')) throw Error('Lost captured argument changes');
+      instance.returnMap.put('RETURN_MESSAGE','selection recovered');
+    `,
+        'execute',
+      ),
+    ];
+  });
+  await page.goto('/#/projects/' + f.project.id + '/run');
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  const picker = page.getByRole('dialog', { name: f.list.name });
+  await picker.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(
+    picker.getByText('INITIAL_MESSAGE must be a non-null string for XF100.'),
+  ).toBeVisible();
+  await picker.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(picker.getByRole('row').filter({ hasText: 'parent' })).toBeVisible();
+  await picker.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('selection recovered');
+});
+
+for (const api of ['instance', 'session'] as const)
+  test(`RV-08 XF200 displays diagnostic INITIAL_MESSAGE via ${api}`, async ({ page }) => {
+    const f = await install(page.request, 'DiagnosticMessage', (m) => {
+      m.table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+      m.root.scripts = [
+        headerRule(
+          `
+        const p=instance.parmMap;
+        p.put('TENANT','2026');p.put('CODE','A');p.put('INSTANCE_MODE','INQ');
+        const ev=instance.createTableEvaluator('${m.table.id}');ev.addKeyValue('AMOUNT >','0.1');
+        const sql=ev.getSQLToSelect();p.put('INITIAL_MESSAGE',sql);p.put('KEEP_SQL',sql);
+        ${api === 'instance' ? `instance.callFunction('${m.edit.id}');const result=instance.returnMap;` : `const result=session.executeFunction('${m.edit.id}',p);`}
+        if(p.containsKey('INITIAL_MESSAGE') || result.get('INITIAL_MESSAGE')!==String(sql)) throw Error('Wrong message ownership');
+        if(p.get('KEEP_SQL')!==sql) throw Error('Lost replay');
+        instance.createTableOperator(p.get('KEEP_SQL')).execute();
+        instance.returnMap.put('RETURN_MESSAGE','diagnostic displayed');
+      `,
+          'execute',
+        ),
+      ];
+    });
+    await page.goto('/#/projects/' + f.project.id + '/run');
+    const start = page.waitForResponse((r) => r.url().endsWith('/start') && r.ok());
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+    const state = await (await start).json();
+    const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
+    await expect(record.getByText(/xtea_number_key/)).toBeVisible();
+    const response = await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+      data: { stepId: state.pending.stepId, cancel: true, values: {} },
+    });
+    const done = await response.json();
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result.RETURN_MESSAGE).toBe('diagnostic displayed');
+  });
 
 test('live Map state survives header ADD, reload and reply replay without changing parent data', async ({
   page,

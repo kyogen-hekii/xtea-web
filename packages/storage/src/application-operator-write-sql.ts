@@ -1,14 +1,75 @@
-import sqlParser from 'node-sql-parser';
+import {
+  operatorParser as parser,
+  operatorLimit,
+  parseOperatorSql,
+  withGuestOperatorSql,
+  type SqlInput,
+  type SqlNode as Node,
+} from './application-operator-input';
+import { scanOperatorBinary } from './application-operator-binary-scan';
+import { locateWriteExpressions } from './application-operator-write-locations';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
-import { bindQueryValue } from './application-sql';
+import { assertGuestOperatorFunctions, bindQueryValue } from './application-sql';
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
 import { terminalHostError } from './errors';
 
-const parser = new sqlParser.Parser();
-type Node = Record<string, any>;
 const name = (value: unknown) => String(value).toUpperCase();
+const expressionLimit = 256;
+const literalTypes = new Set(['number', 'bigint', 'single_quote_string', 'null']);
+function preflightWriteExpressions(ast: Node) {
+  let nodes = 0;
+  function count(root: Node) {
+    const stack = [root];
+    while (stack.length) {
+      const expr = stack.pop();
+      if (!expr || typeof expr !== 'object') continue;
+      if (++nodes > expressionLimit)
+        operatorLimit('式がリソース制限を超えました', expr.sourceOffset);
+      // Follow the same expression edges as the grammar validator. Walk all
+      // write expressions before any of them can reach type conversion.
+      switch (expr.type) {
+        case 'binary_expr':
+          stack.push(expr.right, expr.left);
+          break;
+        case 'unary_expr':
+        case 'cast':
+          stack.push(expr.expr);
+          break;
+        case 'expr_list':
+          for (let i = expr.value.length - 1; i >= 0; i--) stack.push(expr.value[i]);
+          break;
+        case 'case':
+          for (let i = expr.args.length - 1; i >= 0; i--)
+            stack.push(expr.args[i].result, expr.args[i].cond);
+          stack.push(expr.expr);
+          break;
+        case 'function': {
+          const args = expr.args?.value ?? [];
+          for (let i = args.length - 1; i >= 0; i--) stack.push(args[i]);
+          break;
+        }
+      }
+    }
+  }
+  if (ast.where) count(ast.where);
+  if (Array.isArray(ast.set))
+    for (const { value } of ast.set) if (!literalTypes.has(value?.type)) count(value);
+  if (ast.values?.type === 'values')
+    for (const tuple of ast.values.values ?? [])
+      if (tuple.type === 'expr_list')
+        for (const value of tuple.value)
+          if (
+            ['binary_expr', 'unary_expr', 'function', 'case', 'cast'].includes(value.type) &&
+            !(
+              value.type === 'function' &&
+              !value.args &&
+              name(value.name?.name?.[0]?.value) === 'CURRENT_TIMESTAMP'
+            )
+          )
+            count(value);
+}
 
 // Unlike SELECT, a write SQL string is a single-table statement. Parse the entire
 // statement before touching the connection: no stacked statements, subqueries,
@@ -18,6 +79,42 @@ export function compileOperatorWrite(
   document: ModelDocument,
   text: string,
   operation: string,
+  input: SqlInput = { kind: 'write', text },
+) {
+  const leading = text.length - text.trimStart().length;
+  return withGuestOperatorSql(
+    input,
+    () => {
+      assertGuestOperatorFunctions(db, text);
+      if (/--|\/\*|\*\/|;|[?@:][$\w]*|\$[\w]+/.test(text.replace(/'(?:[^']|'')*'/g, "''")))
+        throw new Error('TableOperator SQL: コメント・複数文・外部パラメータは禁止です。');
+      const ast = parseOperatorSql(text.trimStart(), () => {
+        throw new Error('TableOperator SQL: 更新文を解析できません。');
+      });
+      if (Array.isArray(ast) || name(ast.type) !== name(operation))
+        throw new Error('TableOperator SQL: 操作種別と更新文が一致しません。');
+      locateWriteExpressions(ast, text);
+      return ast;
+    },
+    (ast, tokens) => {
+      preflightWriteExpressions(ast);
+      scanOperatorBinary(
+        ast,
+        new Map(document.tables.map((table) => [name(table.id), table])),
+        tokens,
+        (offset) => leading + offset,
+      );
+    },
+    (ast) => compileParsedWrite(db, document, text, operation, ast),
+  );
+}
+
+function compileParsedWrite(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  operation: string,
+  ast: Node,
 ): {
   table: ModelTable;
   sql: string;
@@ -26,16 +123,6 @@ export function compileOperatorWrite(
   whereParams: SQLInputValue[];
   insertRows?: { sql: string; params: SQLInputValue[] }[];
 } {
-  if (/--|\/\*|\*\/|;|[?@:][$\w]*|\$[\w]+/.test(text.replace(/'(?:[^']|'')*'/g, "''")))
-    throw new Error('TableOperator SQL: コメント・複数文・外部パラメータは禁止です。');
-  let ast: Node;
-  try {
-    ast = parser.astify(text, { database: 'sqlite' }) as Node;
-  } catch {
-    throw new Error('TableOperator SQL: 更新文を解析できません。');
-  }
-  if (Array.isArray(ast) || name(ast.type) !== name(operation))
-    throw new Error('TableOperator SQL: 操作種別と更新文が一致しません。');
   const relation = ast.table?.[0];
   if (
     ast.table?.length !== 1 ||
@@ -69,6 +156,7 @@ export function compileOperatorWrite(
         id: counter,
         type: 'INTEGER',
         size: 10,
+        scale: 0,
         nullable: false,
       } as ModelTable['fields'][number]);
   }
@@ -79,12 +167,13 @@ export function compileOperatorWrite(
   };
   // Expression grammar is deliberately narrower than SQLite's: this is the
   // validated write adapter, not an arbitrary SQL execution endpoint.
-  let expressionNodes = 0;
-  let concatenations = 0;
+  let diagnosticOnly = false;
   function validate(expr: Node): void {
     if (!expr || typeof expr !== 'object') throw new Error('TableOperator SQL: 不正な式です。');
-    if (++expressionNodes > 256)
-      throw terminalHostError(new Error('TableOperator SQL: 式がリソース制限を超えました。'));
+    if (expr.ast)
+      throw terminalHostError(
+        new Error('TableOperator SQL: 更新述語の副問合せは型付き単一表の範囲外です。'),
+      );
     switch (expr.type) {
       case 'double_quote_string':
         // node-sql-parser models quoted identifiers inside expressions as
@@ -106,16 +195,11 @@ export function compileOperatorWrite(
       case 'number':
       case 'bigint':
       case 'single_quote_string':
+      case 'hex_string':
       case 'null':
       case 'bool':
         return;
       case 'binary_expr':
-        // Concatenation can grow exponentially within a single synchronous
-        // SQLite step, before a RETURNING row can be inspected.
-        if (expr.operator === '||' && ++concatenations > 2)
-          throw terminalHostError(
-            new Error('TableOperator SQL: 連結式がリソース制限を超えました。'),
-          );
         if (
           ![
             '=',
@@ -155,6 +239,17 @@ export function compileOperatorWrite(
       case 'expr_list':
         for (const item of expr.value) validate(item);
         return;
+      case 'case':
+        if (expr.expr) validate(expr.expr);
+        for (const arm of expr.args) {
+          if (arm.cond) validate(arm.cond);
+          validate(arm.result);
+        }
+        return;
+      case 'cast':
+        diagnosticOnly = true;
+        validate(expr.expr);
+        return;
       case 'function':
         // The parser represents NOT (...) as a function rather than a unary node.
         if (name(expr.name?.name?.[0]?.value) === 'NOT' && expr.args?.value?.length === 1) {
@@ -162,7 +257,11 @@ export function compileOperatorWrite(
           return;
         }
         if (name(expr.name?.name?.[0]?.value) === 'CURRENT_TIMESTAMP' && !expr.args) return;
-        break;
+        // Resolve operand types for terminal refusals without admitting any
+        // new function into the write grammar.
+        diagnosticOnly = true;
+        for (const arg of expr.args?.value ?? []) validate(arg);
+        return;
       default:
         break;
     }
@@ -171,7 +270,12 @@ export function compileOperatorWrite(
   const physical = quote(physicalTable(db, document.id, table.id));
   const params: SQLInputValue[] = [];
   const whereParams: SQLInputValue[] = [];
-  function expression(expr: Node, decimalAssignment = false): string {
+  function expression(
+    expr: Node,
+    decimalAssignment = false,
+    clause: 'WHERE' | 'SET' | 'VALUES' = 'SET',
+  ): string {
+    diagnosticOnly = false;
     validate(expr);
     // SELECT's existing type transformer handles decimal comparisons and
     // arithmetic exactly, including large SQL numeric literals.
@@ -179,29 +283,34 @@ export function compileOperatorWrite(
       database: 'sqlite',
     }) as Node;
     wrapper.columns[0].expr = expr;
-    const source = parser.sqlify(wrapper as Parameters<typeof parser.sqlify>[0], {
-      database: 'sqlite',
-    });
     const typed = transformTypedOperatorSql(
       document,
-      source,
+      text,
       new Map([[name(table.id), table]]),
       decimalAssignment,
+      { query: wrapper, clause },
     );
+    if (diagnosticOnly)
+      throw new Error('TableOperator SQL: 副問合せ・関数・未対応の式は禁止です。');
     const match = /^SELECT\s+([\s\S]*?)\s+AS\s+[`"[]?xtea_result[`"\]]?\s+FROM\s/i.exec(typed);
     if (!match) throw new Error('TableOperator SQL: 型付き式を変換できません。');
     return match[1]!;
   }
-  const where = ast.where ? ' WHERE ' + expression(ast.where) : '';
+  const where = ast.where ? ' WHERE ' + expression(ast.where, false, 'WHERE') : '';
   if (operation === 'insert') {
-    if (
-      ast.values?.type !== 'values' ||
-      !Array.isArray(ast.columns) ||
-      !ast.columns.length ||
-      !ast.values.values?.length
-    )
-      throw new Error('TableOperator SQL: INSERTには列とVALUESを指定してください。');
-    const cols = ast.columns.map((id: string) => column(id));
+    if (ast.values?.type !== 'values' || !ast.values.values?.length)
+      throw new Error('TableOperator SQL: INSERTにはVALUESを指定してください。');
+    // Derby's omitted column list means the installed table's physical order,
+    // including its implicit update counter, not only the visible model fields.
+    const columns =
+      ast.columns ??
+      db
+        .prepare('PRAGMA table_info(' + physical + ')')
+        .all()
+        .map((field) => String(field.name));
+    if (!Array.isArray(columns) || !columns.length)
+      throw new Error('TableOperator SQL: INSERTの列を解決できません。');
+    const cols = columns.map((id: string) => column(id));
     if (new Set(cols.map((f: ModelTable['fields'][number]) => name(f.id))).size !== cols.length)
       throw new Error('TableOperator SQL: 列が重複しています。');
     const insertRows: { sql: string; params: SQLInputValue[] }[] = [];
@@ -220,8 +329,11 @@ export function compileOperatorWrite(
               cols[i]!.type === 'TIMESTAMP'
             )
               return 'CURRENT_TIMESTAMP';
-            if (!['number', 'bigint', 'single_quote_string', 'null'].includes(value.type))
+            if (!literalTypes.has(value.type)) {
+              if (['binary_expr', 'unary_expr', 'function', 'case', 'cast'].includes(value.type))
+                expression(value, false, 'VALUES'); // Diagnose computed binary, but never admit expressions here.
               throw new Error('TableOperator SQL: VALUESには定数のみ指定してください。');
+            }
             params.push(
               value.type === 'null' ||
                 (['DATE', 'TIME', 'TIMESTAMP'].includes(cols[i]!.type) && value.value === '')
@@ -258,7 +370,7 @@ export function compileOperatorWrite(
       if (entry.table) throw new Error('TableOperator SQL: 外部テーブル参照は禁止です。');
       const field = column(entry.column);
       const value = entry.value as Node;
-      if (['number', 'bigint', 'single_quote_string', 'null'].includes(value.type)) {
+      if (literalTypes.has(value.type)) {
         params.push(
           value.type === 'null' ||
             (['DATE', 'TIME', 'TIMESTAMP'].includes(field.type) && value.value === '')

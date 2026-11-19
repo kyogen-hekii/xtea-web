@@ -47,6 +47,8 @@ test.each(['XF200', 'XF300'] as const)(
       var n=instance.parmMap.get('LongRows.ID');
       if(typeof n!=='object' || String(n)!=='9007199254740993' || n+0!==9007199254740992)
         throw Error('Long box was lost');
+      if(JSON.stringify(n)!=='9007199254740993' || JSON.stringify({n:n})!=='{"n":9007199254740993}')
+        throw Error('exact Long JSON was lost');
       instance.returnMap.put('COPIED',n);
       instance.returnMap.put('RETURN_TO','OUTER');
     `,

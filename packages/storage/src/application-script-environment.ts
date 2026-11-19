@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import type { QuickJSAsyncContext, QuickJSHandle } from 'quickjs-emscripten';
 import { mapTransferEnvironment, type MapTransfer } from './application-map-transfer';
+import { exactLongJsonEnvironment } from './application-json-environment';
 import { guestExtractionBootstrap } from './application-offer-projection';
 
 /** Host-owned edits to the new return Map, relative to its shallow argument copy. */
@@ -182,6 +183,35 @@ export function scriptHostEnvironment(
   return `
     ${guestExtractionBootstrap}
     ${fieldEnvironment}
+    // The display value behaves like a boxed Java string; only identity in this
+    // private map can replay its host plan. Coercion, copying or edits lose trust.
+    const __sqlReplay=(()=>{
+      const evaluator=globalThis.__mintEvaluatorSql, named=globalThis.__mintNamedSql;
+      delete globalThis.__mintEvaluatorSql; delete globalThis.__mintNamedSql;
+      const plans=new WeakMap(), get=plans.get.bind(plans), set=plans.set.bind(plans);
+      const Box=String, freeze=Object.freeze, parse=JSON.parse, stringify=JSON.stringify;
+      const unbox=Function.call.bind(String.prototype.valueOf);
+      const wrap=info=>{
+        if(info==='') return '';
+        const value=freeze(new Box(info[0]));
+        set(value,info);
+        return value;
+      };
+      return freeze({
+        evaluator:request=>wrap(evaluator(stringify(request),'')),
+        named:(request,display)=>wrap(named(stringify(request),display)),
+        has:value=>!!get(value),
+        display:value=>get(value)?.[0],
+        transfer:value=>get(value)?unbox(value):value,
+        operation:value=>get(value)?.[1],
+        table:value=>get(value)?.[2],
+        execute:op=>{
+          const info=get(op.sqlText);
+          if(!info) throw Error('TableOperator SQL: 診断SQLがありません。');
+          return parse(info[3](Box(op.operation),Box(op.table),op.sqlConstructor?1:0));
+        },
+      });
+    })();
     ${evaluatorEnvironment}
     let __deniedFieldBindings=Object.create(null);
     const __deniedFieldGlobals=new Map();
@@ -231,7 +261,7 @@ export function scriptHostEnvironment(
       return value;
     }));
     class TableOperator {
-      constructor(operation, table) { this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=String(operation); const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; } else { this.operation=operation; this.table=table; } this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false; }
+      constructor(operation, table) { this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=__sqlReplay.has(operation)?operation:String(operation); if(__sqlReplay.has(operation)){this.operation=__sqlReplay.operation(operation);this.table=__sqlReplay.table(operation);}else{ const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) __refuseAdapter('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; }} else { this.operation=operation; this.table=table; } this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false; }
       addKeyValue(...args) {
         this.sqlText='';
         if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1] instanceof LongBox?args[1].toString():args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
@@ -244,11 +274,11 @@ export function scriptHostEnvironment(
       setSelectFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=false; }
       setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
       addWhere(value) { this.additionalWhere=String(value); }
-      setSqlText(value) { this.sqlText=String(value); }
+      setSqlText(value) { this.sqlText=__sqlReplay.has(value)?value:String(value); }
       getSqlText() {
         if (this.sqlText) return this.sqlText;
         if (__arrayIncludes(['insert','update','delete'],String(this.operation).toLowerCase()))
-          return __adapterBridge(__table,()=>__hostWireJSON({...__operatorPayload(this),renderSql:true}),__nativeParse);
+          return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),'');
         const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*';
         const keys=__arrayMap(this.keys,k=>{
           const value=__operatorAtom(k.value);
@@ -259,9 +289,10 @@ export function scriptHostEnvironment(
             : k.field+(comparison?'':' =')+' '+(value===null?'NULL':"'"+String(value).replaceAll("'","''")+"'");
           return k.prefix+' '+condition+' '+k.postfix;
         }).join(' ');
-        return 'select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:'');
+        const display='select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:'');
+        return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),display);
       }
-      execute() { const result=__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse); if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
+      execute() { const result=__sqlReplay.has(this.sqlText)?__sqlReplay.execute(this):__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse); if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
       next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
@@ -316,7 +347,7 @@ export function scriptHostEnvironment(
     class LongBox {
       #brand;
       static branded(value) { return !!value && typeof value==='object' && #brand in value; }
-      constructor(text) { this.text=text; }
+      constructor(text) { this.text=text; if(new.target===LongBox) __wrapJsonLong.brand(this); }
       toString() { return this.text; }
       valueOf() { return Number(this.text); }
       [Symbol.toPrimitive](hint) { return hint==='string' ? this.text : Number(this.text); }
@@ -361,6 +392,9 @@ export function scriptHostEnvironment(
     };
     const __stringify = value => __nativeStringify(value,__encodeLong);
     const __transportRefusal = __refuseGuestTransport;
+    const __jsonCompatibilityRefusal = __transportRefusal;
+    ${exactLongJsonEnvironment()}
+    const __approvedStringify=JSON.stringify;
     // Adapter-specific refusals (dialogs, field transfer and Evaluator wire)
     // latch before guest catch, without inspecting an arbitrary thrown value.
     const __markAdapterRefusal = __adapterRefusal;
@@ -469,7 +503,7 @@ export function scriptHostEnvironment(
     const __snapshotField = (()=>{
       const snapshot=Function.prototype.call.bind(ScriptField.prototype.toJSON);
       return (field,origin)=>{
-        if(__functionType==='XF310' && !__jsonUnchanged()) __transportRefusal('JSON.stringify');
+        if(__functionType==='XF310' && !__jsonUnchanged(__approvedStringify)) __transportRefusal('JSON.stringify');
         __assertTransportObject(field);
         const value=snapshot(field);
         const texts=[value.warning,value.error,value.color];
@@ -657,7 +691,8 @@ export function scriptHostEnvironment(
         // A native owner may rebind its parameter reference (XF300 key input).
         // Restore shared objects, but never copy a different Map into our retained one.
         if(!child.graph?.parametersMapId || child.graph.parametersMapId===(parameterId??__wireWeakGet(__objectIds,parameters)))
-          __replaceMapData(parameters,__restoreMap(child.parameters,__graphRoots(child.graph?.parameters)));
+          child.graph?.parametersMapId ? __restoreMapObject(child.parameters,child.graph,'parameters') :
+            __replaceMapData(parameters,__restoreMap(child.parameters,null));
         this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');
       },
       setProcessLog: (text) => typeof __processLog === 'function'
@@ -705,7 +740,8 @@ export function scriptHostEnvironment(
       const child=__callControl('sessionCall',String(id),map);
       __restoreGraph(child.graph);
       if(!child.graph?.parametersMapId || child.graph.parametersMapId===__wireWeakGet(__objectIds,map))
-        __replaceMapData(map,__restoreMap(child.parameters,__graphRoots(child.graph?.parameters)));
+        child.graph?.parametersMapId ? __restoreMapObject(child.parameters,child.graph,'parameters') :
+          __replaceMapData(map,__restoreMap(child.parameters,null));
       return __restoreMapObject(child.returnMap,child.graph,'returned');
     };
     Object.defineProperties(session, {

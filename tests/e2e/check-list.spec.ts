@@ -501,7 +501,10 @@ for (const schedule of [false, true])
       expect(observe()).toEqual(baseline);
       await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
       await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
-      for (const title of deleteCheckListTitles.slice(0, 6)) await answer(title, baseline);
+      // The successful CHECK admitted those rows before confirmation; consume
+      // that queue without reopening either BD checklist on DELETE.
+      for (const title of deleteCheckListTitles.slice(outcome === 'save' ? 2 : 0, 6))
+        await answer(title, baseline);
       if (outcome === 'rollback') {
         await expectClosed('delete boundary rollback', 0);
         await reloadSettled(page);

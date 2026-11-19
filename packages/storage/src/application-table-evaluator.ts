@@ -314,6 +314,18 @@ export class TableEvaluators {
     return values;
   }
 
+  diagnostic(input: EvaluatorRequest) {
+    this.assertActive();
+    const entry = input.id == null ? undefined : this.entries[input.id];
+    if (!entry) throw new Error('TableEvaluatorが見つかりません。');
+    return evaluatorDiagnostic(
+      this.db,
+      this.document,
+      entry.table,
+      input.args[0] as Parameters<typeof evaluatorDiagnostic>[3],
+    );
+  }
+
   request(input: EvaluatorRequest): unknown {
     if (input.action === 'transportRefusal')
       throw terminalHostError(new StorageError(String(input.args[0]), 422));
@@ -391,13 +403,7 @@ export class TableEvaluators {
     )
       throw new ProtectedFieldReadError(entry.deniedFields[arg]!);
     if (input.action === 'compile') throw new Error('未対応のTableEvaluator操作です: compile');
-    if (input.action === 'diagnostic')
-      return evaluatorDiagnostic(
-        this.db,
-        this.document,
-        table,
-        arg as Parameters<typeof evaluatorDiagnostic>[3],
-      );
+    if (input.action === 'diagnostic') return this.diagnostic(input).text;
     if (input.action === 'log') {
       console.error('[TableEvaluator] ' + String(arg));
       return null;

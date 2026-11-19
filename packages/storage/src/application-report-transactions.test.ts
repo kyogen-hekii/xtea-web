@@ -114,6 +114,151 @@ function setupReport(
   return { ...f, store, id, start, reply, raw, session, input, liveSession };
 }
 
+test.each(['direct', 'instance', 'session'] as const)(
+  'RV-07 %s XF310 detail removal checkpoints BD without publishing its CHECK report',
+  async (api) => {
+    const f = setupReport((f) => {
+      const detail = f.document.tables.find((table) => table.id === f.parent.details[0]!.table)!;
+      detail.scripts.push(
+        reportRule(
+          'audit removal',
+          'BD',
+          '',
+          `${f.note('BD')}session.setAttribute('admission','BD');instance.setVariant('removed',true);`,
+        ),
+      );
+      f.root.scripts[0]!.text =
+        api === 'instance'
+          ? `instance.callFunction('${f.parent.id}');`
+          : `const result=session.executeFunction('${f.parent.id}',instance.parmMap);instance.returnMap.putAll(result);`;
+      f.parent.scripts.push(
+        reportRule(
+          'CHECK report',
+          'BU',
+          'AS()',
+          `
+        if(instance.getVariant('removed')) {
+        const p=instance.parmMap;p.put('KEY','one');
+        ${api === 'session' ? `const result=session.executeFunction('${f.report.id}',p);` : `instance.callFunction('${f.report.id}');const result=instance.returnMap;`}
+        const name=result.get('FILE_NAME');
+        if(result.get('RETURN_CODE')!=='99' || !String(name).endsWith('.pdf')) throw Error('Expected rendered report99');
+        instance.returnMap.put('RETURN_CODE','00');
+        instance.returnMap.put('PREVIEW_NAME',name);
+        }
+      `,
+        ),
+      );
+      f.table.scripts = [
+        reportRule(
+          'report effects',
+          'AR',
+          'AR()',
+          `${f.note('REPORT')}session.setAttribute('admission','report');session.setAttribute('report','discard');${f.wait('Removal CHECK report')}instance.returnMap.put('RETURN_CODE','99');`,
+        ),
+      ];
+    });
+    try {
+      const before = f.raw();
+      const editor = await f.start(api === 'direct' ? f.parent.id : f.root.id);
+      expect(editor.pending?.dialog.kind, editor.error).toBe('aggregate');
+      const input = f.input(editor, 'before');
+      expect(input.rows).toHaveLength(1);
+      const report = await f.reply(editor, {
+        action: 'check',
+        aggregate: { ...input, rows: input.rows.map((row) => ({ ...row, operation: 'delete' })) },
+      });
+      expect(report.pending?.dialog.title, report.error).toBe('Removal CHECK report');
+      expect(f.raw()).toEqual(before);
+      const checked = await f.reply(report, { choice: 0 });
+      expect(checked.pending?.dialog.kind, checked.error).toBe('aggregate');
+      expect(checked.commits).toBe(1);
+      expect(checked.outputs ?? []).toEqual([]);
+      const after = f.raw();
+      expect(after.tables[1]).toMatchObject([{ CODE: 'BD' }]);
+      expect(after.tables.filter((_, i) => i !== 1)).toEqual(
+        before.tables.filter((_, i) => i !== 1),
+      );
+      expect(after.history).toHaveLength(before.history.length + 1);
+      expect(after.versions).toHaveLength(before.versions.length + 1);
+      expect(f.session()).toMatchObject({ admission: 'BD' });
+      expect(f.session()).not.toHaveProperty('report');
+      const done = await f.reply(checked, { cancel: true });
+      expect(done.status, done.error).toBe('completed');
+      const name = String(done.result?.PREVIEW_NAME);
+      expect(name).toMatch(/^report-[0-9a-f-]+\.pdf$/);
+      expect(done.outputs ?? []).toEqual([]);
+      expect(() => f.store.executionOutput(f.id, done.id, name.slice(7, -4), 'owner')).toThrow();
+      expect(f.raw()).toEqual(after);
+      expect(f.session()).toMatchObject({ admission: 'BD' });
+      expect(f.session()).not.toHaveProperty('report');
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test('RV-09 XF310 ordinary detail-add BC sees the report99 Session attribute before it resumes', async () => {
+  const f = setupReport((f) => {
+    const detail = f.document.tables.find((table) => table.id === f.parent.details[0]!.table)!;
+    detail.scripts.push(
+      reportRule(
+        'price class',
+        'BC',
+        'AR()',
+        `
+        if(${detail.id}_LABEL.getValue()==='manual') {
+          if(session.getAttribute('priceClass')!==null) throw Error('Expected no price class before report');
+          ${f.call}
+          if(instance.returnMap.get('RETURN_CODE')!=='99' || !String(instance.returnMap.get('FILE_NAME')).endsWith('.pdf')) throw Error('Expected rendered report99');
+          const priceClass=session.getAttribute('priceClass');
+          if(priceClass!=='discount') throw Error('Lost report price class before BC resumed');
+          ${detail.id}_LABEL.setValue(priceClass);
+        }
+      `,
+      ),
+    );
+    f.table.scripts = [
+      reportRule(
+        'report99',
+        'AR',
+        'AR()',
+        `
+        ${f.note('REPORT')}
+        session.setAttribute('priceClass','discount');
+        ${f.wait('Detail BC report')}
+        instance.returnMap.put('RETURN_CODE','99');
+      `,
+      ),
+    ];
+  });
+  try {
+    const before = f.raw();
+    const editor = await f.start(f.parent.id);
+    expect(editor.pending?.dialog.kind, editor.error).toBe('aggregate');
+    const rowId = randomUUID();
+    const values = { SEQ: '2', LABEL: 'manual' };
+    const input = f.input(editor, 'before');
+    const report = await f.reply(editor, {
+      action: 'aggregateRow',
+      aggregate: { ...input, rows: [...input.rows, { operation: 'create', rowId, values }] },
+      row: { rowId, version: 1, values },
+    });
+    expect(report.pending?.dialog.title, report.error).toBe('Detail BC report');
+    expect(f.raw()).toEqual(before);
+    const added = await f.reply(report, { choice: 0 });
+    expect(added.pending?.dialog.kind, JSON.stringify(added)).toBe('aggregate');
+    const dialog = added.pending!.dialog as AggregateDialog;
+    expect(dialog.previews[rowId]?.values[f.parent.details[0]!.table + '.LABEL']).toBe('discount');
+    expect(f.liveSession(added).priceClass).toBe('discount');
+    expect(added.commits).toBe(0);
+    const done = await f.reply(added, { cancel: true });
+    expect(done.outputs ?? []).toEqual([]);
+    expect(f.raw()).toEqual(before);
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
 for (const kind of transactionReportKinds) {
   const setup = (change?: Parameters<typeof setupReport>[0], imported = false) =>
     setupReport(change, imported, kind);

@@ -3,7 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BatchDialog, ExecutionReply, ExecutionState, ScriptParameters } from '@xtea/model';
+import {
+  newField,
+  type BatchDialog,
+  type ExecutionReply,
+  type ExecutionState,
+  type ScriptParameters,
+} from '@xtea/model';
+import { physicalTable, quoteIdentifier } from './application-store';
+import { openDatabase } from './sqlite';
 import { retainedArgumentsFixture } from '../../../tests/fixtures/retained-arguments';
 import { headerRule } from '../../../tests/fixtures/header-execution';
 import { ProjectStore } from './index';
@@ -159,6 +167,267 @@ test('XF110 seeds the first list VM after a pre-search self-addressed filter pro
     await f.store.closeExecutions();
   }
 });
+
+test.each(['direct', 'instance', 'session'] as const)(
+  'RV-08 %s XF200 displays a SQL diagnostic and consumes only the argument key',
+  async (api) => {
+    const f = await setup((m) => {
+      const table = m.document.tables.find((table) => table.id === m.headerEdit.table)!;
+      table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+      const diagnostic = `const ev=instance.createTableEvaluator('${table.id}');
+        ev.addKeyValue('AMOUNT >','0.1'); const sql=ev.getSQLToSelect();`;
+      m.headerEdit.scripts.push(
+        headerRule(
+          `
+        const p=instance.parmMap,r=instance.returnMap;
+        if(p.get('CHECK_DIAGNOSTIC')) {
+          ${api === 'direct' ? `${diagnostic}p.put('INITIAL_MESSAGE',sql);r.put('INITIAL_MESSAGE',String(sql));` : "if(typeof p.get('INITIAL_MESSAGE')!=='string') throw Error('Expected display argument');"}
+          if(typeof r.get('INITIAL_MESSAGE')!=='string') throw Error('Expected display copy');
+          if(p.get('TRY_COPY')) instance.createTableOperator(r.get('INITIAL_MESSAGE')).execute();
+          if(p.get('TRY_GETTER')) Object.defineProperty(p.data,'INITIAL_MESSAGE',{
+            enumerable:false,configurable:true,get(){throw Error('Guest getter ran');},set:undefined,
+          });
+        }
+      `,
+          'AR',
+        ),
+      );
+      m.root.scripts = [
+        headerRule(
+          `
+        ${diagnostic}
+        const p=instance.parmMap;p.put('INITIAL_MESSAGE',sql);p.put('KEEP_SQL',sql);
+        ${api === 'session' ? `const result=session.executeFunction('${m.headerEdit.id}',p);` : `instance.callFunction('${m.headerEdit.id}'); const result=instance.returnMap;`}
+        if(p.containsKey('INITIAL_MESSAGE') || result.get('INITIAL_MESSAGE')!==String(sql)) throw Error('Wrong message ownership');
+        if(p.get('KEEP_SQL')!==sql || instance.createTableOperator(p.get('KEEP_SQL')).execute()!==0) throw Error('Lost issuing replay');
+        instance.returnMap.put('INITIAL_MESSAGE',result.get('INITIAL_MESSAGE'));
+        instance.returnMap.put('REPLAY_CHECKED',true);
+      `,
+          'execute',
+        ),
+      ];
+    });
+    try {
+      const owner = api === 'direct' ? f.headerEdit.id : f.root.id;
+      const keys = { TENANT: '2026', CODE: 'A', INSTANCE_MODE: 'INQ', CHECK_DIAGNOSTIC: true };
+      const before = f.durable();
+      const state = await f.start(owner, keys);
+      expect(state.pending?.dialog.kind, state.error).toBe('record');
+      const message = state.pending!.dialog.message;
+      expect(message).toContain('xtea_number_key');
+      expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+      const done = await f.reply(state, { cancel: true });
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result?.INITIAL_MESSAGE).toBe(message);
+      if (api !== 'direct') expect(done.result?.REPLAY_CHECKED).toBe(true);
+      const copied = await f.start(owner, { ...keys, TRY_COPY: true });
+      expect(copied).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringContaining('xtea_number_key'),
+      });
+      const getter = await f.start(owner, { ...keys, TRY_GETTER: true });
+      expect(getter).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringContaining('INITIAL_MESSAGE accessor'),
+      });
+      expect(getter.error).not.toContain('Guest getter ran');
+      expect(f.durable()).toEqual(before);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each([
+  ['XF110', 'instance', 1, false, undefined],
+  ['XF110', 'session', 1, false, 'business'],
+  ['XF110', 'instance', 2, false, ''],
+  ['XF110', 'session', 2, false, null],
+  ['XF110', 'instance', 2, true, undefined],
+  ['XF100', 'instance', 1, false, 'business'],
+  ['XF100', 'session', 2, false, undefined],
+] as const)(
+  '%s %s search %i error returns current Map or refuses an unexportable Map (%s; message %s)',
+  async (type, api, failingSearch, unexportable, businessMessage) => {
+    const f = await setup((m) => {
+      const table = m.document.tables.find((table) => table.id === m.headerEdit.table)!;
+      table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+      const owner = type === 'XF100' ? m.list : m.batch;
+      m.headerEdit.scripts.push(
+        headerRule(
+          `
+      const p=instance.parmMap, ev=instance.createTableEvaluator('${table.id}');
+      ev.addKeyValue('AMOUNT >','0.1'); const sql=ev.getSQLToSelect();
+      for(const key of ['KEEP_SQL','REPLACE_SQL','DELETE_SQL']) p.put(key,sql);
+      ${api === 'instance' ? `instance.callFunction('${owner.id}'); const result=instance.returnMap;` : `const result=session.executeFunction('${owner.id}',p);`}
+      if(result.get('RETURN_CODE')!=='99' || result.get('READ_MARK')!=='current') throw Error('Expected current child Map with code 99');
+      ${businessMessage === undefined ? "if(result.containsKey('RETURN_MESSAGE')) throw Error('Read exception created business message');" : `if(!result.containsKey('RETURN_MESSAGE') || result.get('RETURN_MESSAGE')!==${JSON.stringify(businessMessage)}) throw Error('Read exception replaced business message');`}
+      if(p.containsKey('DELETE_SQL') || p.get('REPLACE_SQL')!==String(sql) || p.get('KEEP_SQL')!==sql) throw Error('Read failure returned stale arguments');
+      if(instance.createTableOperator(p.get('KEEP_SQL')).execute()!==0) throw Error('Wrong diagnostic result');
+      instance.returnMap.put('REPLAY_CHECKED',true);
+    `,
+          'AR',
+        ),
+      );
+      const read = headerRule(
+        `
+      if(${m.table.id}_ID.getValue()===3) {
+        const searches=(instance.getVariant('SEARCHES')||0)+1;
+        instance.setVariant('SEARCHES',searches);
+        if(searches===${failingSearch}) {
+        const p=instance.parmMap;
+        p.put('REPLACE_SQL',p.get('REPLACE_SQL')); p.remove('DELETE_SQL');
+        instance.returnMap.put('READ_MARK','current');
+        ${businessMessage === undefined ? '' : `instance.returnMap.put('RETURN_MESSAGE',${JSON.stringify(businessMessage)});`}
+        const op=instance.createTableOperator('Update','${table.id}');
+        op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.addValue('TITLE','pending');op.execute();
+        ${unexportable ? "const cycle={};cycle.self=cycle;p.put('CYCLE',cycle);" : ''}
+          throw Error('read failure after mutation');
+        }
+      }
+    `,
+        'AR',
+      );
+      read.phase = 'AR()';
+      owner.scripts = [read];
+    });
+    const snapshot = () => {
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+      try {
+        const table = quoteIdentifier(physicalTable(db, f.document.id, f.headerEdit.table));
+        return [table, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
+          db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
+        );
+      } finally {
+        db.close();
+      }
+    };
+    try {
+      const before = snapshot();
+      let state = await f.start(f.headerEdit.id, { TENANT: 2026, CODE: 'A', INSTANCE_MODE: 'INQ' });
+      for (let i = 0; i < failingSearch; i++) {
+        expect(state.pending?.dialog.kind, state.error).toBe(
+          type === 'XF100' ? 'selection' : 'batch',
+        );
+        state =
+          type === 'XF110'
+            ? await f.query(state)
+            : await f.reply(state, {
+                action: 'selectionQuery',
+                query: { search: '', direction: 'asc', offset: 0, refresh: randomUUID() },
+              });
+      }
+      if (unexportable) {
+        expect(state).toMatchObject({
+          status: 'failed',
+          commits: 0,
+          error: expect.stringContaining('Map value cannot be serialized (cycle)'),
+        });
+      } else {
+        expect(state.pending?.dialog.kind, state.error).toBe('record');
+        const done = await f.reply(state, { cancel: true });
+        expect(done.status, done.error).toBe('completed');
+        expect(done.result?.REPLAY_CHECKED).toBe(true);
+        expect(done.logs.join('\n')).toContain('read failure after mutation');
+        expect(done.commits).toBe(0);
+      }
+      expect(snapshot()).toEqual(before);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each([
+  ['query', true],
+  ['reply', true],
+  ['reply', false],
+] as const)(
+  'XF100 %s refusal preserves live Maps through cancel (re-search=%s)',
+  async (transport, reSearch) => {
+    const f = await setup((m) => {
+      const table = m.document.tables.find((item) => item.id === m.headerEdit.table)!;
+      table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+      m.list.scripts = [
+        headerRule(
+          `
+      const p=instance.parmMap,r=instance.returnMap;
+      if(!instance.getVariant('FIRST')) {
+        instance.setVariant('FIRST',true);p.remove('DELETE_SQL');p.put('REPLACE_SQL',p.get('REPLACE_SQL'));
+        r.put('BUSINESS','kept');
+        const ev=instance.createTableEvaluator('${table.id}');ev.addKeyValue('AMOUNT >','0.1');
+        const own=ev.getSQLToSelect();r.put('LOCAL_SQL',own);instance.setVariant('LOCAL_SQL',own);
+      } else {
+        if(r.get('LOCAL_SQL')!==instance.getVariant('LOCAL_SQL') || !r.get('LOCAL_SQL').includes('xtea_number_key')) throw Error('Lost live return Map');
+        instance.createTableOperator(r.get('LOCAL_SQL')).execute();
+        p.remove('INITIAL_MESSAGE');r.put('RECOVERED',true);
+      }
+    `,
+          'BR',
+        ),
+      ];
+      m.list.scripts[0]!.phase = 'BR()';
+      m.root.scripts = [
+        headerRule(
+          `
+      const p=instance.parmMap,ev=instance.createTableEvaluator('${table.id}');ev.addKeyValue('AMOUNT >','0.1');
+      const sql=ev.getSQLToSelect();for(const key of ['KEEP_SQL','REPLACE_SQL','DELETE_SQL'])p.put(key,sql);
+      instance.callFunction('${m.list.id}');
+      if(p.containsKey('DELETE_SQL') || p.get('REPLACE_SQL')!==String(sql) || p.get('KEEP_SQL')!==sql) throw Error('Lost caller argument slots');
+      instance.createTableOperator(p.get('KEEP_SQL')).execute();
+      instance.returnMap.put('REPLAY_CHECKED',true);
+    `,
+          'execute',
+        ),
+      ];
+    });
+    try {
+      let state = await f.start(f.root.id, { INITIAL_MESSAGE: null });
+      expect(state.pending?.dialog.kind).toBe('selection');
+      const query = () => ({
+        search: '',
+        direction: 'asc' as const,
+        offset: 0,
+        refresh: randomUUID(),
+      });
+      if (transport === 'query') {
+        expect(() =>
+          f.store.queryExecution(f.id, state.id, state.pending!.stepId, query(), 'owner'),
+        ).toThrow('non-null string for XF100');
+        expect(
+          f.store.queryExecution(f.id, state.id, state.pending!.stepId, query(), 'owner').records
+            .length,
+        ).toBeGreaterThan(0);
+      } else {
+        state = await f.reply(state, { action: 'selectionQuery', query: query() });
+        expect(state.status, state.error).toBe('waiting');
+        expect(state.pending?.dialog).toMatchObject({
+          kind: 'selection',
+          actionError: expect.stringContaining('non-null string for XF100'),
+        });
+        if (reSearch) {
+          state = await f.reply(state, { action: 'selectionQuery', query: query() });
+          expect(state.pending?.dialog).toMatchObject({
+            kind: 'selection',
+            actionError: '',
+            page: { records: expect.any(Array) },
+          });
+        }
+      }
+      state = await f.reply(state, { cancel: true });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        BUSINESS: 'kept',
+        REPLAY_CHECKED: true,
+      });
+      expect(state.result?.RECOVERED).toBe(reSearch ? true : undefined);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
 
 test('XF110 no editable filter retains INITIAL_MESSAGE even when its value is not a String', async () => {
   const f = await setup((m) => {

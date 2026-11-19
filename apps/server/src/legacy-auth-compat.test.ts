@@ -518,6 +518,161 @@ test.each([false, true])(
   30000,
 );
 
+test.each([false, true])(
+  'RV-S12-CP3-1102B-01 shared safe rows preserve Evaluator, undeclared rule fields and XF310 show/check/save/reload (imported=%s)',
+  async (imported) => {
+    const h = await fixture(imported, false, true);
+    try {
+      const evaluate = await h.request('/EvaluateWork/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      });
+      expect(evaluate.status, await evaluate.clone().text()).toBe(200);
+      const evaluated = await evaluate.json();
+      expect(evaluated, evaluated.error).toMatchObject({
+        status: 'completed',
+        result: { NAME: 'Alice' },
+      });
+      const started = await h.request('/' + h.fn.id + '/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      });
+      expect(started.status, await started.clone().text()).toBe(200);
+      const run = await started.json();
+      const listed = await h.request('/runs/' + run.id + '/query', 'POST', {
+        stepId: run.pending.stepId,
+        query: {},
+      });
+      expect(listed.status, await listed.clone().text()).toBe(200);
+      expect((await listed.json()).records[0].values).toMatchObject({
+        'OwnerInfo.TXNAME': 'Alice',
+        'AssignedWork.ECHO': 'alice@example.test',
+      });
+      expect((await h.request('/runs/' + run.id, 'DELETE', {})).status).toBe(200);
+      const loaded = await h.request('/EditWork/aggregate', 'POST', { ID: '1' });
+      expect(loaded.status, await loaded.clone().text()).toBe(200);
+      const snapshot = await loaded.json();
+      expect(snapshot.rows[0].values['OwnerInfo.TXNAME']).toBe('Alice');
+      expect(Object.keys(snapshot.rows[0].values)).not.toContain('OwnerInfo.TXPASSWORD');
+      const payload = {
+        key: { ID: '1' },
+        definitionRevision: 1,
+        revision: snapshot.revision,
+        header: {},
+        rows: snapshot.rows.map((row: { key: object; revision: string }) => ({
+          operation: 'update',
+          key: row.key,
+          revision: row.revision,
+          values: { NOTE: 'saved safely' },
+        })),
+      };
+      const checked = await h.request('/EditWork/aggregate/check', 'POST', payload);
+      expect(checked.status, await checked.clone().text()).toBe(200);
+      const saved = await h.request('/EditWork/aggregate', 'PUT', payload);
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      const reloaded = await h.request('/EditWork/aggregate', 'POST', { ID: '1' });
+      expect(reloaded.status, await reloaded.clone().text()).toBe(200);
+      expect((await reloaded.json()).rows[0].values).toMatchObject({
+        'OwnerInfo.TXNAME': 'Alice',
+        'AssignedWork.NOTE': 'saved safely',
+      });
+      const db = new DatabaseSync(h.file);
+      try {
+        expect(
+          db
+            .prepare(
+              'SELECT TXPASSWORD FROM ' +
+                quote(physicalTable(db, h.document.id, h.document.attributes.UserTable!)),
+            )
+            .get()?.TXPASSWORD,
+        ).toBe('5f4dcc3b5aa765d61d8327deb882cf99');
+      } finally {
+        db.close();
+      }
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test.each([false, true])(
+  'RV-S12-CP3-1102B-01 safe UserTable primary reads/search/diagnostic SQL and explicit output/SQL denial (imported=%s)',
+  async (imported) => {
+    const h = await fixture(imported, false, true);
+    try {
+      const users = h.document.tables.find(
+        (table) => table.id === h.document.attributes.UserTable,
+      )!;
+      const list = newFunction('ReadAccountNames', users, 'XF100');
+      list.columns = list.columns.filter((field) => field.source.endsWith('.TXNAME'));
+      const evaluate = h.document.functions.find((fn) => fn.id === 'EvaluateWork')!;
+      evaluate.scripts[0]!.text = `var ev=instance.createTableEvaluator('${users.id}'); if(!ev.next()) throw Error('Missing account'); var sql=instance.createTableOperator(ev.getSQLToSelect()); if(!sql.next()) throw Error('Missing diagnostic row'); instance.returnMap.put('NAME',sql.getValueOf('TXNAME')); var denied=0; try {ev.getValueOf('${users.id}_TXPASSWORD');} catch(e) {if(String(e).indexOf('prohibited')>=0) denied++;} try {var op=instance.createTableOperator('Select','${users.id}'); op.setSelectFields('TXPASSWORD'); op.execute();} catch(e) {if(String(e).indexOf('prohibited')>=0) denied++;} try {instance.createTableOperator('SELECT TXPASSWORD FROM ${users.id}').execute();} catch(e) {if(String(e).indexOf('prohibited')>=0) denied++;} instance.returnMap.put('DENIED',String(denied));`;
+      const report = newFunction('ProtectedAccountReport', users, 'XF290');
+      report.attributes.PageSize = 'A4';
+      report.phrases = [
+        {
+          id: 'credential',
+          attributes: {
+            Block: 'PARAGRAPH',
+            Value: '&DataSource(' + users.id + '.TXPASSWORD)',
+            FontID: 'BODY',
+            FontSize: '12',
+          },
+        },
+      ];
+      h.document.editorSystem!.printFonts.push({
+        id: 'BODY',
+        attributes: { ID: 'BODY', PDFFontName: 'Helvetica', PDFEncoding: 'Cp1252' },
+      });
+      h.document.functions.push(list, report);
+      for (const fn of [list, report]) {
+        h.document.menus[0]!.functions.push(fn.id);
+        h.document.menus[0]!.options!.push({
+          functionId: fn.id,
+          index: String(h.document.menus[0]!.options!.length + 1),
+        });
+      }
+      h.store.saveApplication(h.id, 1, h.definition);
+      h.store.applyApplication(h.id, 2, h.document.id);
+      const before = readFileSync(h.file);
+      const evaluated = await h.request('/EvaluateWork/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 2,
+        parameters: {},
+      });
+      const evaluation = await evaluated.json();
+      expect(evaluation, evaluation.error).toMatchObject({
+        status: 'completed',
+        result: { NAME: 'Alice', DENIED: '3' },
+      });
+      const names = await h.request('/' + list.id + '/records?search=Alice');
+      expect(names.status, await names.clone().text()).toBe(200);
+      const page = await names.json();
+      expect(page.records[0].values[users.id + '.TXNAME']).toBe('Alice');
+      expect(Object.keys(page.records[0].values)).not.toContain(users.id + '.TXPASSWORD');
+      const output = await h.request('/' + report.id + '/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 2,
+        parameters: { IDUSER: 'alice' },
+      });
+      const result = await output.json();
+      expect(result, result.error).toMatchObject({
+        status: 'failed',
+        error: expect.stringMatching(/TXPASSWORD.*prohibited/),
+      });
+      expect(JSON.stringify(result)).not.toContain('5f4dcc3b');
+      expect(result.outputs ?? []).toHaveLength(0);
+      expect(readFileSync(h.file)).toEqual(before);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
 test.each(
   [false, true].flatMap((imported) =>
     (['sync state read', 'async reply'] as const).flatMap((mode) =>

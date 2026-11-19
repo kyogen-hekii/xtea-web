@@ -16,7 +16,7 @@ import { evaluateLoginScript } from './application-rules';
 import { subDbPath } from './subdb';
 import { TableEvaluators } from './application-table-evaluator';
 import { compileFixedWhere } from './application-fixed-where';
-import { executeTableOperator } from './application-table-operator';
+import { evaluatorReadReplay, executeTableOperator } from './application-table-operator';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { referenceTable } from './application-reference-table';
 import { runBoundedOperatorRead } from './application-operator-isolate';
@@ -967,6 +967,11 @@ function setup(
     });
     return JSON.parse(session.attributes.Result ?? 'null');
   };
+  const referenceSql = (value = '1') => `(()=>{
+    const evaluator=instance.createTableEvaluator(${JSON.stringify(rows.id)});
+    evaluator.setValueOf(${JSON.stringify(rows.id + '_REF')},${JSON.stringify(value)});
+    return evaluator.getReferTableList()[0].getSelectSQL();
+  })()`;
   return {
     root,
     store,
@@ -974,6 +979,7 @@ function setup(
     db,
     document,
     rows,
+    referenceSql,
     lookup,
     owner,
     session,
@@ -1014,7 +1020,7 @@ test('S30 K1/K2 REAL and character coercion replay identically in main/persisten
       const persistent = () => {
         try {
           return f.run(
-            `var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();var rows=[];while(op.next())rows.push({ID:String(op.getValueOf('ID')),LABEL:String(op.getValueOf('LABEL')),FLAG:String(op.getValueOf('FLAG')),NREAL:String(op.getValueOf('NREAL'))});session.setAttribute('Result',JSON.stringify({count,rows}));`,
+            `var op=instance.createTableOperator(${f.referenceSql()});var count=op.execute();var rows=[];while(op.next())rows.push({ID:String(op.getValueOf('ID')),LABEL:String(op.getValueOf('LABEL')),FLAG:String(op.getValueOf('FLAG')),NREAL:String(op.getValueOf('NREAL'))});session.setAttribute('Result',JSON.stringify({count,rows}));`,
           );
         } catch (error) {
           throw new Error(where + '\n' + sql, { cause: error });
@@ -1031,10 +1037,9 @@ test('S30 K1/K2 REAL and character coercion replay identically in main/persisten
             order: '',
             fields: '',
             distinct: false,
-            sqlText: sql,
           },
           '',
-          { rawRows: true },
+          { rawRows: true, replay: evaluatorReadReplay(sql) },
         );
       if (fail) {
         expect(main, where).toThrow();
@@ -1174,10 +1179,9 @@ test.each(['TIMESTAMP', 'BOOLEAN'] as const)(
             order: '',
             fields: '',
             distinct: false,
-            sqlText: sql,
           },
           '',
-          { rawRows: true },
+          { rawRows: true, replay: evaluatorReadReplay(sql) },
         );
         expect(Array.isArray(rows)).toBe(true);
         if (Array.isArray(rows))
@@ -1189,6 +1193,29 @@ test.each(['TIMESTAMP', 'BOOLEAN'] as const)(
     }
   },
 );
+
+test('SubDB Evaluator diagnostic replay applies Derby VARCHAR order and NULL placement', () => {
+  const f = setup('DiagnosticOrder', { texts: true });
+  try {
+    expect(
+      f.run(`
+      const ev=instance.createTableEvaluator('${f.lookup.id}'), ordered=[];
+      for (const order of ['LABEL,ID','LABEL(D),ID']) {
+        ev.setOrderBy(order);
+        const op=instance.createTableOperator(ev.getSQLToSelect()), ids=[];
+        op.execute(); while(op.next()) ids.push(op.getValueOf('ID'));
+        ordered.push(ids);
+      }
+      session.setAttribute('Result',JSON.stringify(ordered));
+    `),
+    ).toEqual([
+      ['2', '5', '3', '1', '4'],
+      ['4', '1', '3', '5', '2'],
+    ]);
+  } finally {
+    f.db.close();
+  }
+});
 
 test('RV-S30-1106B-05 expression BETWEEN diagnostics replay with aligned binds in both bounded SQL children', () => {
   const f = setup('BetweenReplay');
@@ -1209,7 +1236,7 @@ test('RV-S30-1106B-05 expression BETWEEN diagnostics replay with aligned binds i
         values: { [f.rows.id + '.REF']: '1' },
       });
       const persistent = f.run(`
-        var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();
+        var op=instance.createTableOperator(${f.referenceSql()});var count=op.execute();
         var rows=[];while(op.next())rows.push({ID:String(op.getValueOf('ID')),LABEL:op.getValueOf('LABEL')});
         session.setAttribute('Result',JSON.stringify({count,rows}));
       `);
@@ -1225,10 +1252,9 @@ test('RV-S30-1106B-05 expression BETWEEN diagnostics replay with aligned binds i
           order: '',
           fields: '',
           distinct: false,
-          sqlText: sql,
         },
         '',
-        { rawRows: true },
+        { rawRows: true, replay: evaluatorReadReplay(sql) },
       );
       expect(Array.isArray(oneShot)).toBe(true);
       if (Array.isArray(oneShot))
@@ -1325,7 +1351,7 @@ test('1106c full native catalog registration replays typed functions in main, pe
       let persistent: unknown;
       try {
         persistent = f.run(
-          `var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();var rows=[];while(op.next()){var r={};${fields.map((name) => `r.${name}=String(op.getValueOf('${name}'));`).join('')}rows.push(r);}session.setAttribute('Result',JSON.stringify({count,rows}));`,
+          `var op=instance.createTableOperator(${f.referenceSql()});var count=op.execute();var rows=[];while(op.next()){var r={};${fields.map((name) => `r.${name}=String(op.getValueOf('${name}'));`).join('')}rows.push(r);}session.setAttribute('Result',JSON.stringify({count,rows}));`,
         );
       } catch (error) {
         throw new Error(where, { cause: error });
@@ -1341,10 +1367,9 @@ test('1106c full native catalog registration replays typed functions in main, pe
           order: '',
           fields: '',
           distinct: false,
-          sqlText: sql,
         },
         '',
-        { rawRows: true },
+        { rawRows: true, replay: evaluatorReadReplay(sql) },
       );
       expect(Array.isArray(oneShot)).toBe(true);
       if (Array.isArray(oneShot))
@@ -1373,7 +1398,7 @@ test('1106c full native catalog registration replays typed functions in main, pe
       values: { [f.rows.id + '.REF']: '1' },
     });
     expect(() =>
-      f.run(`var op=instance.createTableOperator(${JSON.stringify(diagnostic)});op.execute();`),
+      f.run(`var op=instance.createTableOperator(${f.referenceSql()});op.execute();`),
     ).toThrow('範囲外');
     expect(() =>
       executeTableOperator(
@@ -1386,10 +1411,9 @@ test('1106c full native catalog registration replays typed functions in main, pe
           order: '',
           fields: '',
           distinct: false,
-          sqlText: diagnostic,
         },
         '',
-        { rawRows: true },
+        { rawRows: true, replay: evaluatorReadReplay(diagnostic) },
       ),
     ).toThrow('範囲外');
     expect(f.snapshots.map((path) => readFileSync(path))).toEqual(before);
@@ -1428,7 +1452,7 @@ test.each(['BIG', 'EXACT'])(
         });
         const persistent = () =>
           f.run(`
-          var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();
+          var op=instance.createTableOperator(${f.referenceSql()});var count=op.execute();
           var rows=[];while(op.next())rows.push({ID:String(op.getValueOf('ID')),LABEL:op.getValueOf('LABEL')});
           session.setAttribute('Result',JSON.stringify({count,rows}));
         `);
@@ -1443,10 +1467,9 @@ test.each(['BIG', 'EXACT'])(
               order: '',
               fields: '',
               distinct: false,
-              sqlText: sql,
             },
             '',
-            { rawRows: true },
+            { rawRows: true, replay: evaluatorReadReplay(sql) },
           );
         if (conflict) {
           expect(main, where).toThrow('異なる値');
@@ -1531,7 +1554,7 @@ test('RV-S30-1106B-02 main and both bounded children share O02 LIKE/ESCAPE and p
       });
       const persistent = () =>
         f.run(`
-        var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();
+        var op=instance.createTableOperator(${f.referenceSql(String(id))});var count=op.execute();
         var rows=[];while(op.next())rows.push({ID:String(op.getValueOf('ID')),LABEL:op.getValueOf('LABEL')});
         session.setAttribute('Result',JSON.stringify({count,rows}));
       `);
@@ -1546,10 +1569,9 @@ test('RV-S30-1106B-02 main and both bounded children share O02 LIKE/ESCAPE and p
             order: '',
             fields: '',
             distinct: false,
-            sqlText: sql,
           },
           '',
-          { rawRows: true },
+          { rawRows: true, replay: evaluatorReadReplay(sql) },
         );
       if (typeof accepted === 'string') {
         expect(main, where).toThrow(accepted);
@@ -1617,7 +1639,7 @@ test('merged O02 binary DECIMAL width uses the single numeric executor in main a
       });
       const persistent = () =>
         f.run(
-          `var op=instance.createTableOperator(${JSON.stringify(sql)});var count=op.execute();op.next();session.setAttribute('Result',JSON.stringify({count,label:op.getValueOf('LABEL')}));`,
+          `var op=instance.createTableOperator(${f.referenceSql()});var count=op.execute();op.next();session.setAttribute('Result',JSON.stringify({count,label:op.getValueOf('LABEL')}));`,
         );
       const oneShot = () =>
         executeTableOperator(
@@ -1630,10 +1652,9 @@ test('merged O02 binary DECIMAL width uses the single numeric executor in main a
             order: '',
             fields: '',
             distinct: false,
-            sqlText: sql,
           },
           '',
-          { rawRows: true },
+          { rawRows: true, replay: evaluatorReadReplay(sql) },
         );
       if (failure) {
         expect(main, where).toThrow('範囲外');

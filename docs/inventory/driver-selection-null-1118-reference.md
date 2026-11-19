@@ -19,3 +19,7 @@ The new caller intentionally has **no RETURN_TO routing request**, allowing actu
 ## Verification
 
 Final suite/type/check counts in `docs/tasks/O09.md`. No product/gate/build/Playwright, independent review, main merge, deployment, push or capability/progress promotion. Remaining W12/W14 engineering and exact GUI procedure gaps are listed in `docs/inventory/o09-open-slices-1118.md`.
+
+## FIX-1118b disposition (2026-11-18)
+
+The original native checkpoint is unchanged. Inspection found that its Web reader replied NULL without executing the separate public listing request, so the shared BR content had never established live10/99. The native producer explicitly lists first. Correcting that setup (one real `queryExecution` before NULL, with an offered-row assertion) makes all41 statuses ordinary and passing, including full maps, pending-only99 rollback, committed prefixes and replay. The existing NULL helper/runtime already leaves RETURN_CODE unchanged; no production NULL behavior was changed or special-cased. This is a corrected comparison, not a waiver of wrong commits. Caller initial99 is still ordinary native failure semantics, distinct from unassigned earlier owner findings.

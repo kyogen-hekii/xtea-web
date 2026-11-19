@@ -213,24 +213,10 @@ async function observeHeader(imported: boolean, item: HeaderOwnerCase) {
     const durable = f.snapshot();
     state = await f.reply({ cancel: true });
     expect(state.status, state.error).toBe('completed');
-    if (item.case.endsWith('explicit-padded-keys')) {
-      expect(durable).toEqual(item.durable);
-      expect(stages.after).toEqual(originalHeaderState(item.after));
-      expect(stages.revisit).toEqual(originalHeaderState(item.revisit));
-      expect(state.result?.TRACE).toBe(item.revisit.trace);
-    } else if (item.case.endsWith('explicit-columns')) {
-      // Body/commit runs; compare the admitted INSERT and unrelated table separately from CHAR predicates.
-      expect(durable.lookup).toEqual(item.before.lookup);
-      expect(durable.rows!.filter((r) => String(r.SEQ).trim() === '2')).toEqual(
-        item.durable.rows.filter((r) => r.SEQ.trim() === '2'),
-      );
-      expect(typeof state.result?.TRACE).toBe('string');
-    } else {
-      // Independent atomicity/visible-error controls; NOT a claim of native child/reentry equality.
-      expect(durable).toEqual(item.before);
-      expect(afterDialog.message).not.toBe('');
-      expect(typeof state.result?.TRACE).toBe('string');
-    }
+    expect(durable).toEqual(item.durable);
+    expect(stages.after).toEqual(originalHeaderState(item.after));
+    expect(stages.revisit).toEqual(originalHeaderState(item.revisit));
+    expect(state.result?.TRACE).toBe(item.revisit.trace);
     return { stages, durable, trace: state.result?.TRACE };
   } finally {
     await f.close();
@@ -284,7 +270,7 @@ async function observeMixed(imported: boolean, item: MixedOwnerCase) {
       aggregate(state);
       state = await f.reply({ action: 'save', aggregate: request });
     }
-    expect(state.status, state.error).toBe('completed');
+    expect(state.status, JSON.stringify(state)).toBe('completed');
     expect(f.snapshot()).toEqual(item.durable);
     expect(state.result?.RETURN_CODE).toBe(item.after.returnMap.RETURN_CODE);
     expect(typeof removedTrace).toBe('string');
@@ -314,7 +300,7 @@ for (const item of reference.binary.headerOwnerEvents) {
     },
   );
   if (item.case.endsWith('implicit-columns'))
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-34 native implicit INSERT child commits and reenters ${item.case} imported=%s`,
       async (imported) => {
         const result = await observedHeader(imported, item);
@@ -333,7 +319,7 @@ for (const item of reference.binary.headerOwnerEvents) {
 for (const item of reference.binary.headerOwnerEvents.filter((item) =>
   item.case.endsWith('explicit-columns'),
 )) {
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113B-36 native CHAR predicates affect padded rows ${item.case} imported=%s`,
     async (imported) => {
       const result = await observedHeader(imported, item);
@@ -352,7 +338,7 @@ for (const item of reference.binary.mixedOwnerEvents) {
       await observedMixed(imported, item);
     },
   );
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113B-35 native row removal and queued BD event order ${item.case} imported=%s`,
     async (imported) => {
       expect(await observedMixed(imported, item)).toEqual({

@@ -53,6 +53,7 @@ export type MapTransfer = {
         map?: boolean;
         /** Monotonic structural mutation history for this shared Map identity. */
         mapEpoch?: number;
+        diagnosticSlots?: Record<string, string>;
         long?: string;
         decimal?: string;
         date?: string | null;
@@ -145,7 +146,63 @@ export const mapTransferEnvironment = `
         __transportRefusal(dateMember ? path : 'Map value cannot be serialized: '+path);
       return value;
     };
-    const __wireReference=(value,key)=>__reference(__validateMapValue(value,key));
+    // Only the issuing VM has the plan; the internal graph carries a slot
+    // marker, never the capability. Child writes (even equal strings) break it.
+    const __sqlSlots=(()=>{
+      const boxes=new __WireWeakMap(), imports=new __WireWeakMap();
+      let serial=0;
+      const imported=(data,key,d)=>{
+        const slots=__wireWeakGet(imports,data), slot=slots && __wireGet(slots,key);
+        return slot && d?.get===slot.get && d?.set===slot.set ? slot : undefined;
+      };
+      return {
+        imported,
+        capture:data=>{
+          const keys=__wireKeys(data), result=__wireCreate(null);
+          let any=false;
+          for(let i=0;i<keys.length;i++) {
+            const key=keys[i], d=__wireDescriptor(data,key), value=d.value;
+            if(__sqlReplay.has(value)) {
+              let token=__wireWeakGet(boxes,value);
+              if(!token) {
+                token=__mapNonce+':sql:'+(++serial);
+                __wireWeakSet(boxes,value,token);
+              }
+              result[key]=token;any=true;
+            } else {
+              const slot=imported(data,key,d);
+              if(slot) {result[key]=slot.token;any=true;}
+            }
+          }
+          return any?result:undefined;
+        },
+        replay:(data,key,token)=>{
+          const value=__wireDescriptor(data,key)?.value;
+          return __sqlReplay.has(value) && __wireWeakGet(boxes,value)===token ? value : undefined;
+        },
+        define:(data,key,value,token,slots)=>{
+          const plain=next=>__wireDefine(data,key,{__proto__:null,value:next,writable:true,enumerable:true,configurable:true});
+          if(typeof value!=='string' || !token) return plain(value);
+          const get=()=>value, set=next=>{__wireDelete(slots,key);plain(next);};
+          __wireSet(slots,key,{get,set,token,value});
+          __wireDefine(data,key,{__proto__:null,get,set,enumerable:true,configurable:true});
+        },
+        reset:data=>{const slots=new __WireMap();__wireWeakSet(imports,data,slots);return slots;},
+      };
+    })();
+    // Read only the display of this registered slot; never dispatch a getter
+    // or infer provenance from a matching string.
+    const __readInitialMessageEntry=map=>{
+      const key='INITIAL_MESSAGE', data=__mapBacking(map), entry=__wireDescriptor(data,key);
+      if(!entry) return undefined;
+      if(!__wireHasOwn(entry,'value')) {
+        const slot=__sqlSlots.imported(data,key,entry);
+        if(!slot) __transportRefusal('INITIAL_MESSAGE accessor');
+        return {value:slot.value};
+      }
+      return __sqlReplay.has(entry.value)?{value:__sqlReplay.display(entry.value)}:entry;
+    };
+    const __wireReference=(value,key)=>__sqlReplay.has(value)?__sqlReplay.display(value):__reference(__validateMapValue(value,key));
     const __refuseMapCycle=path=>__transportRefusal('Map value cannot be serialized (cycle): '+path);
     // Date members are hidden by public ISO projection but still participate
     // in cycle detection. Special numbers use the same encoder at every depth.
@@ -169,7 +226,7 @@ export const mapTransferEnvironment = `
     };
     // Date properties travel only in the graph. Refuse unsupported descriptors
     // before handing control to the child: a getter must never be read here.
-    const __plainMembers=(value,label,array=false)=>{
+    const __plainMembers=(value,label,array=false,map=false)=>{
       const descriptors=__wireDescriptors(value), keys=__wireOwnKeys(descriptors), members=__wireCreate(null);
       for(let i=0;i<keys.length;i++) {
         const key=keys[i], d=descriptors[key];
@@ -179,6 +236,8 @@ export const mapTransferEnvironment = `
         }
         if(array && !__arrayIndex(key)) __transportRefusal('named array member (D16(a))');
         if(typeof key!=='string') __transportRefusal(label+': symbol key');
+        const slot=map && __sqlSlots.imported(value,key,d);
+        if(slot && d.enumerable && d.configurable) {members[key]=slot.value;continue;}
         if(!__wireHasOwn(d,'value') || !d.enumerable || !d.configurable || !d.writable)
           __transportRefusal(label+': property '+key+' is not writable, configurable, enumerable data');
         members[key]=__validateMapValue(d.value,label+': property '+key+' has an unsupported value',true);
@@ -204,7 +263,7 @@ export const mapTransferEnvironment = `
         const active=new __WireSet(), checked=new __WireSet();
         const visit=(value,path)=>{
           __validateMapValue(value,path);
-          if(value===null || typeof value!=='object') return;
+          if(value===null || typeof value!=='object' || __sqlReplay.has(value)) return;
           if(__wireSetHas(active,value)) __refuseMapCycle(path);
           if(__wireSetHas(checked,value)) return;
           __assertTransportObject(value);
@@ -217,7 +276,7 @@ export const mapTransferEnvironment = `
             const epoch=shape.version;
             if(proto!==mapProto || names.length!==3 || !epoch || !__wireHasOwn(epoch,'value') || !__wireSafeInteger(epoch.value) || epoch.value<0 || !epoch.writable)
               __transportRefusal('Call wire: invalid Map structure');
-            members=__plainMembers(__mapTransferBacking(value),'Call wire');
+            members=__plainMembers(__mapTransferBacking(value),'Call wire',false,true);
           }
           else if(__transportDate(value)!==undefined) members=__dateMembers(value);
           else if(__isNativeByteArray(value)) {
@@ -273,7 +332,7 @@ export const mapTransferEnvironment = `
       if(!listOnly) __wireSet(__transferObjects,id,value);
       return __tag('ref',id);
     };
-    const __replaceMapData=(map,values,epoch)=> {
+    const __replaceMapData=(map,values,epoch,diagnostics)=> {
       if(epoch!==undefined && (!__wireSafeInteger(epoch) || epoch<0)) throw Error('Transferred Map structural epoch is invalid');
       const data=__mapBacking(map);
       const keys=__wireKeys(data), pairs=__wireEntries(values);
@@ -282,8 +341,21 @@ export const mapTransferEnvironment = `
       // Merge absolute epochs, never replay increments or rewind a local change.
       // Balanced edits invalidate old iterators; duplicate/value-only restores do not.
       map.version=__wireMax(map.version+(changed?1:0),epoch??0);
+      // Match the issuing object in its original live slot, not a token lookup
+      // or an equal primitive supplied by another owner.
+      if(diagnostics) for(let i=0;i<pairs.length;i++) {
+        const pair=pairs[i], key=pair[0];
+        if(typeof pair[1]==='string' && __wireHasOwn(diagnostics,key)) {
+          const original=__sqlSlots.replay(data,key,diagnostics[key]);
+          if(original && __sqlReplay.display(original)===pair[1]) pair[1]=original;
+        }
+      }
       for(let i=0;i<keys.length;i++) delete data[keys[i]];
-      for(let i=0;i<pairs.length;i++) __wireDefine(data,pairs[i][0],{__proto__:null,value:pairs[i][1],writable:true,enumerable:true,configurable:true});
+      const slots=__sqlSlots.reset(data);
+      for(let i=0;i<pairs.length;i++) {
+        const key=pairs[i][0];
+        __sqlSlots.define(data,key,pairs[i][1],diagnostics && __wireHasOwn(diagnostics,key)?diagnostics[key]:undefined,slots);
+      }
     };
     const __restoreGraph=graph=> {
       if(!graph) return;
@@ -322,7 +394,7 @@ export const mapTransferEnvironment = `
           continue;
         }
         if(t==='boxed') continue;
-        if(t==='map') { __replaceMapData(object,__wireEntryMap(values,__deref),node.mapEpoch); continue; }
+        if(t==='map') { __replaceMapData(object,__wireEntryMap(values,__deref),node.mapEpoch,node.diagnosticSlots); continue; }
         __mapWireKind(object);
         const value=__mapWireBody(object);
         if(t==='bytes') {
@@ -366,7 +438,11 @@ export const mapTransferEnvironment = `
       if(!__isScriptMap(map)) throw Error('Transferred '+kind+' Map identity is invalid');
       // Wire keys/codes may have been transformed by the owning frame after graph
       // capture. Reconcile on the existing Map so every alias sees those changes.
-      __replaceMapData(map,__restoreMap(raw,__graphRoots(graph?.[kind])));
+      const root=__graphRoots(graph?.[kind]);
+      const node=id===undefined?undefined:graph.nodes[id]?.v;
+      const diagnostics=__wireEntryMap(node?.diagnosticSlots??{},(token,key)=>
+        root && __wireHasOwn(root,key) && raw[key]===root[key] ? token : undefined);
+      __replaceMapData(map,__restoreMap(raw,root),undefined,diagnostics);
       return map;
     };
     // A terminal snapshot must not stringify live objects after it captured its
@@ -440,7 +516,7 @@ export const mapTransferEnvironment = `
         const long=__isLongBox(value), decimal=__isDecimalBox(value), map=__isScriptMap(value), bytes=__isNativeByteArray(value);
         const text=long?values.text:undefined;
         if(long && typeof text!=='string') throw Error('Map numeric object cannot be serialized');
-        graph.nodes[id]=__encodeGraphNode({...scalar,array:__wireIsArray(value),length:__wireIsArray(value)?value.length:undefined,map,mapEpoch:map?value.version:undefined,long:decimal?undefined:text,decimal:decimal?text:undefined,bytes:bytes?__bytesToWire(value):undefined,byteIdentity:bytes?__wireWeakGet(__byteIdentities,value):undefined,byteArray:__isXFByteArray(value),blob:__isNativeBlob(value),clob:__isNativeClob(value),field:__isScriptField(value)},long?{}:values);
+        graph.nodes[id]=__encodeGraphNode({...scalar,array:__wireIsArray(value),length:__wireIsArray(value)?value.length:undefined,map,mapEpoch:map?value.version:undefined,diagnosticSlots:map?__sqlSlots.capture(body(value)):undefined,long:decimal?undefined:text,decimal:decimal?text:undefined,bytes:bytes?__bytesToWire(value):undefined,byteIdentity:bytes?__wireWeakGet(__byteIdentities,value):undefined,byteArray:__isXFByteArray(value),blob:__isNativeBlob(value),clob:__isNativeClob(value),field:__isScriptField(value)},long?{}:values);
       });
       __validateDatePropertyGraphs(graph,dates);
       const project=(value,path,seen)=> {
@@ -484,7 +560,8 @@ export const mapTransferEnvironment = `
         // Repeated child calls revisit many retained Maps. The allocation brand
         // lets us validate their backing once and skip unrelated carrier checks.
         if(__isScriptMap(value)) {
-          graph.nodes[id]=__encodeGraphNode({array:false,map:true},__wireEntryMap(__mapTransferBacking(value),__wireReference));
+          const data=__mapTransferBacking(value);
+          graph.nodes[id]=__encodeGraphNode({array:false,map:true,diagnosticSlots:__sqlSlots.capture(data)},__wireEntryMap(data,__wireReference));
           return;
         }
         const scalar=__mapWireKind(value);

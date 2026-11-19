@@ -30,6 +30,9 @@ function createPredicateFunctions(dependencies: {
     db.function('xtea_fixed_scalar_error', () => {
       throw failure('固定検索条件: スカラー副問合せが複数行を返しました。');
     });
+    db.function('xtea_operator_scalar_error', () => {
+      throw failure('TableOperator SQL: スカラー副問合せが複数行を返しました。');
+    });
     // OnceResultSet.UNIQUE_CARDINALITY_CHECK: keep the first typed value, accept
     // repeated equal values (including NULL), fail on any different second key.
     const encode = (value: unknown) =>

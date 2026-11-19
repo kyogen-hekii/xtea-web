@@ -138,7 +138,7 @@ for (const item of reference.binary.numericContracts) {
     },
   );
   if (item.input.javaClass === 'java.lang.Long')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-38 numeric lifecycle Long JSON remains numeric ${item.case} imported=%s`,
       async (imported) => {
         expect(await observed(imported, item)).toEqual(JSON.parse(item.observation));

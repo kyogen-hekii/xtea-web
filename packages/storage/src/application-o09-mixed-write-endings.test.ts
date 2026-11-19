@@ -894,7 +894,7 @@ for (const item of removal.binary.removalEndings) {
       const readAfter = 'H/BU/BR()|H/BU/BR(HR)|H/BU/AR(HR)|H/BU/AR()|';
       const checkedDetail = 'D/BU/BR()|D/BU/BR(DR)|D/BU/AR(DR)|D/BU/AR()|H/BU/AS()|D/BU/AS()|';
       expect(expected.TRACE).toBe(before + removalTrace + readAfter + checkedDetail);
-      const webTrace = before + readAfter + removalTrace + (fatal ? '' : checkedDetail);
+      const webTrace = fatal ? before + removalTrace : expected.TRACE;
       expect(r.state.status).toBe(publishes ? 'waiting' : 'completed');
       if (fatal)
         expect(r.state.logs).toEqual([expect.stringContaining('[BD/AS()]: removal BD AS failure')]);
@@ -922,12 +922,20 @@ for (const item of removal.binary.removalEndings) {
       );
     },
   );
-  test.fails.each([false, true])(
-    `O09-1113B-35 original removal BD AS precedes follow-up CHECK ${item.case} imported=%s`,
-    async (imported) => {
-      expect((await removed(imported, item)).final.result!.TRACE).toBe(item.callerReturn.TRACE);
-    },
-  );
+  if (fatal)
+    test.fails.each([false, true])(
+      `O09-1113B-35 original removal BD AS continues CHECK after exception ${item.case} imported=%s`,
+      async (imported) => {
+        expect((await removed(imported, item)).final.result!.TRACE).toBe(item.callerReturn.TRACE);
+      },
+    );
+  else
+    test.each([false, true])(
+      `O09-1113B-35 original removal BD AS precedes follow-up CHECK ${item.case} imported=%s`,
+      async (imported) => {
+        expect((await removed(imported, item)).final.result!.TRACE).toBe(item.callerReturn.TRACE);
+      },
+    );
   if (publishes)
     test.each([false, true])(
       `O09-1113B-57 original removal follow-up CHECK publishes audit ${item.case} imported=%s`,

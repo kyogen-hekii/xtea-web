@@ -14,6 +14,12 @@ type ReadResult = {
 function assertReadBudget(result: ReadResult) {
   if (typeof result.resourceRefusal?.message === 'string')
     throw new SqliteResourceRefusal(result.resourceRefusal.message);
+  const diagnostic = result.error?.replace(/^Error: /, '');
+  if (
+    diagnostic === 'TableOperator SQL: スカラー副問合せが複数行を返しました。' ||
+    diagnostic === '固定検索条件: DISTINCTスカラー副問合せが複数の異なる値を返しました。'
+  )
+    throw terminalHostError(new Error(result.error));
 }
 function snapshotLimit() {
   return terminalHostError(

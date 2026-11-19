@@ -1,8 +1,29 @@
-import sqlParser from 'node-sql-parser';
-import type { ModelDocument, ModelTable } from '@xtea/model';
-import { exactDecimalOperation } from './application-decimal';
+import {
+  operatorParser as parser,
+  operatorSqlTokens,
+  rethrowOperatorStack,
+  parseOperatorSql,
+  withGuestOperatorSql,
+  type SqlInput,
+  type SqlToken,
+} from './application-operator-input';
+import {
+  generatesOperatorBinaryFunction,
+  operatorPredicateComparisons as predicateComparisons,
+  scanOperatorBinary,
+} from './application-operator-binary-scan';
+import { sqlTypeBinary, type ModelDocument, type ModelTable } from '@xtea/model';
+import { terminalHostError } from './errors';
+import {
+  characterDeduplicationCollation,
+  characterDeduplicationType,
+  operatorComparisonRefusal,
+  derbyCharacterOrder,
+  derbyNullOrder,
+} from './application-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
+import { exactDecimalOperation } from './application-decimal';
 const nativeFunctions = new Set(
   [...sqlNativeFunctionNames(), ...sqlQueryAggregateNames].map((name) => name.toUpperCase()),
 );
@@ -12,8 +33,33 @@ const nativeFunctions = new Set(
 // node-sql-parser retains decimal literals as strings; JS Number must never
 // touch a numeric literal in an expression involving a DECIMAL column.
 type Node = Record<string, any>;
-type ValueType = 'decimal' | 'other' | 'unknown';
-type Relation = Map<string, ValueType>;
+type ValueType =
+  | 'decimal'
+  | 'character'
+  | 'binary'
+  | 'computedBinary'
+  | 'nonComparable'
+  | 'null'
+  | 'other'
+  | 'unknown';
+const isBinaryValue = (kind: ValueType) => kind === 'binary' || kind === 'computedBinary';
+function declaredValueType(type: string): ValueType {
+  if (sqlTypeBinary(type) && !operatorComparisonRefusal(type, '=')) return 'binary';
+  if (operatorComparisonRefusal(type, 'SELECT DISTINCT')) return 'nonComparable';
+  if (['DECIMAL', 'NUMERIC'].includes(type)) return 'decimal';
+  return characterDeduplicationType(type) ? 'character' : 'other';
+}
+type ProjectedColumn = { name?: string; kind: ValueType; scale?: number; unresolved?: Node };
+const unresolvedOrigin = new WeakMap<Node, Node>();
+function unresolvedIn(node: Node): Node | undefined {
+  return unresolvedOrigin.get(node);
+}
+// Name lookup addresses columns, but scalar/compound/declared CTE projections
+// are ordered even when a value has no name (or names are duplicated).
+type Relation = Map<string, ValueType> & { positions?: ProjectedColumn[] };
+const scalarOperands = new WeakMap<Node, { query: Node; kind: ValueType }>();
+const positionsOf = (relation: Relation): ProjectedColumn[] =>
+  relation.positions ?? [...relation].map(([name, kind]) => ({ name, kind }));
 type Scope = {
   bindings: Map<string, Relation>;
   parent?: Scope;
@@ -23,13 +69,13 @@ type Scope = {
   preferAlias?: boolean;
 };
 const key = (name: unknown) => String(name).toUpperCase();
-const parser = new sqlParser.Parser();
 
 /** node-sql-parser omits SQLite LIMIT/OFFSET scalar expressions. The predicate
  * compiler emits only this private five-literal bound ABI. Mask that finite
  * grammar, not arbitrary expressions/reads; resolved authorization still sees
  * the restored call. Markers avoid original numeric values and quoted data. */
-function encodeRowBounds(text: string) {
+function encodeRowBounds(source: SqlSource) {
+  const text = source.sql;
   const tokens = sqlTokens(text),
     calls = new Map<string, string>();
   const numeric = new Set(
@@ -69,9 +115,11 @@ function encodeRowBounds(text: string) {
     while (numeric.has(marker) || text.includes(String(marker))) marker++;
     const id = String(marker++);
     calls.set(id, tokens.slice(i, end + 1).join(''));
+    const start = tokens.slice(0, i).join('').length;
+    source.replace(start, start + calls.get(id)!.length, id);
     tokens.splice(i, end - i + 1, id);
   }
-  return { sql: tokens.join(''), calls };
+  return calls;
 }
 function restoreRowBounds(text: string, calls: Map<string, string>): string {
   const tokens = sqlTokens(text);
@@ -96,7 +144,7 @@ function restoreRowBounds(text: string, calls: Map<string, string>): string {
 function sqlTokens(text: string): string[] {
   return (
     text.match(
-      /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_]*|\s+|./gu,
+      /[xX]'[0-9a-fA-F]*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_]*|\s+|./gu,
     ) ?? []
   );
 }
@@ -123,15 +171,11 @@ function restoreBareProjectionIdentifiers(expr: Node, source: string): string | 
   return undefined;
 }
 
-/** The SQLite parser does not expose projection source locations. Tag SELECT
- * lists before lowering so the AST can pair each projection with its original
- * spelling, including projections in CTEs, scalar subqueries and UNION arms. */
-function labelProjections(text: string) {
+/** Collect original SELECT lists without inserting AST sentinels. An added
+ * projection changes the parser's scalar-subquery grammar. */
+function projectionLists(text: string) {
   const tokens = sqlTokens(text);
-  let tag = 'xtea_projection_source_';
-  while (text.toLowerCase().includes(tag)) tag += '_';
-  const lists = new Map<string, string[][]>();
-  const prefixes = new Map<number, string>();
+  const lists: string[][][] = [];
   const active = new Map<number, { parts: string[][]; start: number }>();
   const ends = new Set([
     'FROM',
@@ -165,22 +209,41 @@ function labelProjections(text: string) {
       let at = i + 1;
       while (/^\s+$/.test(tokens[at] ?? '')) at++;
       if (['ALL', 'DISTINCT'].includes(key(tokens[at]))) at++;
-      const marker = tag + lists.size;
       const parts: string[][] = [];
-      lists.set(marker, parts);
-      prefixes.set(at, ` 0 AS ${marker}, `);
+      lists.push(parts);
       active.set(depth, { parts, start: at });
     }
   }
   finish(tokens.length, false);
-  return { sql: tokens.map((token, i) => (prefixes.get(i) ?? '') + token).join(''), lists };
+  return lists;
 }
-function encodeAggregateDistinct(text: string) {
-  const tokens = sqlTokens(text);
-  let prefix = 'XTEA_DISTINCT_MARKER_';
-  const original = key(text);
-  while (original.includes(prefix)) prefix += '_';
-  const names = new Map<string, string>();
+class SqlSource {
+  private offsets: number[];
+  constructor(public sql: string) {
+    this.offsets = Array.from({ length: sql.length + 1 }, (_, i) => i);
+  }
+  original(offset: number): number {
+    return this.offsets[offset] ?? this.offsets.at(-1)!;
+  }
+  replace(start: number, end: number, replacement: string, origin = this.original(start)) {
+    this.sql = this.sql.slice(0, start) + replacement + this.sql.slice(end);
+    this.offsets = [
+      ...this.offsets.slice(0, start),
+      ...Array<number>(replacement.length).fill(origin),
+      ...this.offsets.slice(end),
+    ];
+  }
+}
+function tokenOffsets(tokens: string[]) {
+  let offset = 0;
+  return tokens.map((token) => {
+    const start = offset;
+    offset += token.length;
+    return start;
+  });
+}
+function parseDialectAggregateDistinct(source: SqlSource) {
+  const tokens = sqlTokens(source.sql);
   const next = (at: number) => {
     let i = at + 1;
     while (i < tokens.length && /^\s+$/.test(tokens[i]!)) i++;
@@ -202,23 +265,25 @@ function encodeAggregateDistinct(text: string) {
       if (tokens[end] === ')') depth--;
     }
     if (depth) return fail('DISTINCT集約の括弧が不正です。');
-    const marker = prefix + names.size;
-    names.set(marker, name);
     change.set(i, 'COUNT');
-    before.set(arg, `${marker}(` + (before.get(arg) ?? ''));
+    before.set(arg, `xtea_marker_${name}(` + (before.get(arg) ?? ''));
     before.set(end - 1, ')' + (before.get(end - 1) ?? ''));
   }
-  return {
-    sql: tokens.map((token, i) => (before.get(i) ?? '') + (change.get(i) ?? token)).join(''),
-    names,
-  };
+  const offsets = tokenOffsets(tokens);
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const offset = offsets[i]!;
+    if (change.has(i)) source.replace(offset, offset + tokens[i]!.length, change.get(i)!);
+    if (before.has(i)) source.replace(offset, offset, before.get(i)!);
+  }
 }
 
 // node-sql-parser also omits SQLite's NULLS FIRST/LAST order suffix. Encode
 // only the grammar as an adjacent ORDER BY marker; expression types still come
 // from the scoped AST, and the suffix is restored after SQL generation.
-function encodeNullOrdering(text: string) {
-  const tokens = sqlTokens(text);
+function encodeNullOrdering(source: SqlSource) {
+  const tokens = sqlTokens(source.sql);
+  const offsets = tokenOffsets(tokens);
+  const edits: { start: number; end: number; marker: string }[] = [];
   const markers: { marker: string; placement: 'FIRST' | 'LAST' }[] = [];
   for (let i = 0; i < tokens.length; i++) {
     if (key(tokens[i]) !== 'NULLS') continue;
@@ -226,13 +291,14 @@ function encodeNullOrdering(text: string) {
     while (end < tokens.length && /^\s+$/.test(tokens[end]!)) end++;
     const placement = key(tokens[end]);
     if (placement !== 'FIRST' && placement !== 'LAST') continue;
-    const marker = `xtea_null_order_marker_${markers.length}`;
+    let marker = `xtea_null_order_marker_${markers.length}`;
+    while (source.sql.toUpperCase().includes(key(marker))) marker += '_';
     markers.push({ marker, placement });
-    tokens[i] = `, ${marker}()`;
-    for (let j = i + 1; j <= end; j++) tokens[j] = '';
+    edits.push({ start: offsets[i]!, end: offsets[end]! + tokens[end]!.length, marker });
     i = end;
   }
-  return { sql: tokens.join(''), markers };
+  for (const { start, end, marker } of edits.reverse()) source.replace(start, end, `, ${marker}()`);
+  return { markers };
 }
 function restoreNullOrdering(
   text: string,
@@ -247,8 +313,72 @@ function restoreNullOrdering(
   return result;
 }
 
-function encodeWindowFrames(text: string) {
-  const tokens = sqlTokens(text);
+function encodeDerbyWindows(source: SqlSource) {
+  const tokens = sqlTokens(source.sql);
+  const offsets = tokenOffsets(tokens);
+  const previous = (i: number) => {
+    while (--i >= 0 && /^\s+$/.test(tokens[i]!)) {}
+    return i;
+  };
+  const next = (i: number) => {
+    while (++i < tokens.length && /^\s+$/.test(tokens[i]!)) {}
+    return i;
+  };
+  let marker = 'xtea_derby_rn';
+  while (source.sql.toUpperCase().includes(key(marker))) marker += '_';
+  const edits: [number, number][] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (key(tokens[i]) !== 'OVER' || tokens[previous(i)] !== ')') continue;
+    const close = previous(i),
+      callOpen = previous(close),
+      name = previous(callOpen);
+    const open = next(i),
+      end = next(open);
+    if (
+      key(tokens[name]) !== 'ROW_NUMBER' ||
+      tokens[callOpen] !== '(' ||
+      tokens[previous(name)] === '.' ||
+      tokens[open] !== '(' ||
+      tokens[end] !== ')'
+    ) {
+      // The frame bridge handles aggregates. Keep the finite ranking/offset
+      // boundary and report the location in the original guest text.
+      let depth = 1;
+      let argumentOpen = close - 1;
+      for (; argumentOpen >= 0; argumentOpen--) {
+        if (tokens[argumentOpen] === ')') depth++;
+        if (tokens[argumentOpen] === '(' && --depth === 0) break;
+      }
+      const aggregate = key(tokens[previous(argumentOpen)]);
+      let nesting = 0;
+      let hasFrame = false;
+      for (let j = open; tokens[j] !== undefined; j++) {
+        if (tokens[j] === '(') nesting++;
+        if (tokens[j] === ')' && --nesting === 0) break;
+        if (nesting === 1 && ['ROWS', 'RANGE', 'GROUPS'].includes(key(tokens[j]))) hasFrame = true;
+      }
+      if (
+        !['SUM', 'AVG', 'COUNT', 'TOTAL', 'MIN', 'MAX', 'GROUP_CONCAT'].includes(aggregate) ||
+        tokens[open] !== '(' ||
+        tokens[end] === ')' ||
+        (!hasFrame && !(aggregate === 'COUNT' && key(tokens[end]) === 'PARTITION'))
+      )
+        return typeRefusal(
+          `D16(3) この窓関数は対応していません（ROW_NUMBER() OVER () は使用可能、位置 ${source.original(offsets[i]!) + 1}）。`,
+        );
+      continue;
+    }
+    edits.push([offsets[name]!, offsets[end]! + 1]);
+  }
+  for (const [start, end] of edits.reverse()) source.replace(start, end, `${marker}()`);
+  return { marker, used: edits.length !== 0 };
+}
+function encodeWindowFrames(source: SqlSource) {
+  const tokens = sqlTokens(source.sql);
+  const offsets = tokenOffsets(tokens);
+  const edits: { start: number; end: number; text: string }[] = [];
+  let prefix = 'xtea_window_frame_marker_';
+  while (source.sql.toLowerCase().includes(prefix)) prefix += '_';
   const frames: { marker: string; text: string; hadOrder: boolean }[] = [];
   const next = (at: number) => {
     let i = at + 1;
@@ -274,34 +404,36 @@ function encodeWindowFrames(text: string) {
     const start = next(open);
     const missingPartition = key(tokens[start]) !== 'PARTITION';
     if (frame >= 0) {
-      const marker = `xtea_window_frame_marker_${frames.length}`;
+      const marker = prefix + frames.length;
       const original = tokens
         .slice(frame, close - 1)
         .join('')
         .trim();
       frames.push({ marker, text: original, hadOrder: hasOrder });
-      tokens[frame] =
-        (missingPartition && start === frame ? 'PARTITION BY 1 ' : '') +
-        (hasOrder ? `, ${marker}()` : ` ORDER BY ${marker}()`);
-      for (let j = frame + 1; j < close - 1; j++) tokens[j] = '';
+      edits.push({
+        start: offsets[frame]!,
+        end: offsets[close - 1]!,
+        text:
+          (missingPartition && start === frame ? 'PARTITION BY 1 ' : '') +
+          (hasOrder ? `, ${marker}()` : ` ORDER BY ${marker}()`),
+      });
     }
-    if (missingPartition && start !== frame) tokens[start] = 'PARTITION BY 1 ' + tokens[start];
-    i = close - 1;
+    if (missingPartition && start !== frame)
+      edits.push({ start: offsets[start]!, end: offsets[start]!, text: 'PARTITION BY 1 ' });
   }
-  return { sql: tokens.join(''), frames };
+  for (const { start, end, text } of edits.sort((a, b) => b.start - a.start))
+    source.replace(start, end, text);
+  return frames;
 }
 
-function restoreWindowFrames(
-  text: string,
-  frames: ReturnType<typeof encodeWindowFrames>['frames'],
-): string {
+function restoreWindowFrames(text: string, frames: ReturnType<typeof encodeWindowFrames>): string {
   let result = text;
   for (const frame of frames) {
     const marker = frame.marker + String.raw`\s*\(\s*\)`;
     const prefix = frame.hadOrder ? String.raw`,\s*` : String.raw`ORDER\s+BY\s+`;
     const pattern = new RegExp(prefix + marker + String.raw`\s*(?:ASC|DESC)?`, 'gi');
     if (!pattern.test(result)) return fail('窓関数のフレームを復元できません。');
-    result = result.replace(pattern, ' ' + frame.text);
+    result = result.replace(pattern, () => ' ' + frame.text);
   }
   return result;
 }
@@ -377,6 +509,21 @@ function decimalKey(node: Node): Node {
 function decimalComparison(left: Node, right: Node): Node {
   return expression('xtea_decimal_cmp', [exactOperand(left), exactOperand(right)]);
 }
+function binaryComparison(left: Node, right: Node): Node {
+  return expression('xtea_sql_binary_compare', [left, right]);
+}
+function binaryKey(value: Node): Node {
+  return expression('xtea_sql_binary_key', [value]);
+}
+function characterComparison(left: Node, right: Node): Node {
+  // Same blank-padded Derby comparison as the shared FixedWhere compiler.
+  // Do not trim the stored/projected value or use a per-operator SQL rewrite.
+  return expression('xtea_sql_compare', [
+    { type: 'single_quote_string', value: 'string' },
+    left,
+    right,
+  ]);
+}
 function decimalTruthy(node: Node): Node {
   return {
     type: 'binary_expr',
@@ -390,6 +537,17 @@ function decimalTruthy(node: Node): Node {
 function exactOperand(node: Node): Node {
   if (!node || typeof node !== 'object') return node;
   if (node.ast) {
+    const source = scalarOperands.get(node);
+    if (source) {
+      if (source.kind !== 'decimal')
+        for (let part: Node | undefined = source.query; part; part = part._next) {
+          const columns = part.columns as Node[] | undefined;
+          if (columns?.length !== 1 || columns[0]!.expr?.column === '*')
+            return typeRefusal('DECIMALスカラー副問合せは明示的な一列を指定してください。');
+          columns[0]!.expr = exactOperand(columns[0]!.expr);
+        }
+      return node;
+    }
     const columns = node.ast.columns as Node[] | undefined;
     if (!columns || columns.length !== 1) return fail('DECIMALの副問合せは一列を返してください。');
     columns[0]!.expr = exactOperand(columns[0]!.expr);
@@ -446,18 +604,110 @@ function exactOperand(node: Node): Node {
 function fail(message: string): never {
   throw new Error('TableOperator SQL: ' + message);
 }
-function fieldType(scope: Scope, name: string, qualifier?: string | null): ValueType {
+function typeRefusal(message: string): never {
+  throw terminalHostError(new Error('TableOperator SQL: ' + message));
+}
+type QueryVisitor = ((query: Node, scope: Scope) => Relation) & {
+  check?: (kind: ValueType | undefined, operation: string, operand: Node) => void;
+  rowNumberMarker?: string;
+  frames?: ReturnType<typeof encodeWindowFrames>;
+  nullOrder?: ReturnType<typeof encodeNullOrdering>['markers'];
+  rememberUnresolved?: (node: Node) => void;
+};
+function checkComparison(
+  visitQuery: QueryVisitor,
+  kind: ValueType | undefined,
+  operation: string,
+  operand: Node,
+) {
+  visitQuery.check?.(kind, operation, operand);
+}
+function characterOrderKey(node: Node) {
+  return derbyCharacterOrder(node, (fn, kind, width, operand) =>
+    expression(fn, [{ type: 'single_quote_string', value: kind }, integer(width), operand]),
+  );
+}
+
+// Give an unnamed result a fixed column name *outside* its projected query;
+// do not modify names or ordering in any branch, wildcard, or inner CTE.
+function wrapOperatorSubquery(node: Node, mode: 'scalar' | 'in', kind: ValueType) {
+  const inner = node.ast as Node;
+  const distinct = mode === 'scalar' && inner.distinct === 'DISTINCT' && !inner._next;
+  if (distinct && kind === 'unknown')
+    return typeRefusal('DISTINCTスカラー副問合せの列型を解決できません。');
+  const equalityKey =
+    kind === 'character'
+      ? 'xtea_fixed_char_key(v)'
+      : kind === 'decimal'
+        ? 'xtea_decimal_canonical(v, -1)'
+        : 'v';
+  const source =
+    mode === 'in'
+      ? kind === 'binary'
+        ? 'xtea_sql_binary_key(v)'
+        : 'xtea_fixed_char_key(v)'
+      : distinct
+        ? `xtea_fixed_unique_value(xtea_fixed_unique(v, ${equalityKey}))`
+        : 'CASE count(*) WHEN 0 THEN NULL WHEN 1 THEN max(v) ELSE xtea_operator_scalar_error() END';
+  let name = 'xtea_operator_values';
+  const used = parser
+    .sqlify(inner as Parameters<typeof parser.sqlify>[0], { database: 'sqlite' })
+    .toLowerCase();
+  while (used.includes(name)) name += '_';
+  const countRows = mode === 'scalar' && !distinct;
+  const select = countRows ? 'SELECT * FROM (SELECT 1) LIMIT 2' : 'SELECT 1';
+  const wrapper = parser.astify(`WITH ${name}(v) AS (${select}) SELECT ${source} FROM ${name}`, {
+    database: 'sqlite',
+  }) as Node;
+  if (countRows) wrapper.with[0].stmt.ast.from[0].expr.ast = inner;
+  else wrapper.with[0].stmt.ast = inner;
+  if (mode === 'scalar') scalarOperands.set(node, { query: inner, kind });
+  node.ast = wrapper;
+  node.parentheses = true;
+  return kind;
+}
+
+// Restore a private, single-argument AST marker after sqlification. The
+// parser cannot represent COLLATE on arbitrary expressions. Keep literals
+// and identifiers opaque, and handle nested markers in one token pass.
+function restorePaddingInputs(text: string, marker: string) {
+  const tokens = sqlTokens(text);
+  const padded: boolean[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    if (key(tokens[index]) === marker && tokens[index + 1] === '(') {
+      tokens[index] = '';
+      padded.push(true);
+      index++;
+    } else if (tokens[index] === '(') padded.push(false);
+    else if (tokens[index] === ')' && padded.pop())
+      tokens[index] += characterDeduplicationCollation;
+  }
+  return tokens.join('');
+}
+
+function fieldType(
+  scope: Scope,
+  name: string,
+  qualifier?: string | null,
+  operand?: Node,
+): ValueType {
+  const type = (relation: Relation) => {
+    const kind = relation.get(key(name)) ?? 'unknown';
+    const origin = relation.positions?.find((column) => column.name === key(name))?.unresolved;
+    if (kind === 'unknown' && operand && origin) unresolvedOrigin.set(operand, origin);
+    return kind;
+  };
   for (let current: Scope | undefined = scope; current; current = current.parent) {
     if (qualifier) {
       const source = current.bindings.get(key(qualifier));
-      if (source) return source.get(key(name)) ?? 'unknown';
+      if (source) return type(source);
     } else {
       const alias = current.aliases.get(key(name));
-      if (current.preferAlias && alias) return alias;
+      if (current.preferAlias && alias) return type(current.aliases);
       const found = [...current.bindings.values()].filter((source) => source.has(key(name)));
       if (found.length > 1) return 'unknown'; // SQLite reports the ambiguous column.
-      if (found.length) return found[0]!.get(key(name))!;
-      if (alias) return alias;
+      if (found.length) return type(found[0]!);
+      if (alias) return type(current.aliases);
     }
   }
   return 'unknown';
@@ -469,12 +719,54 @@ function functionName(node: Node): string {
 function visitExpr(
   node: Node,
   scope: Scope,
-  visitQuery: (query: Node, scope: Scope) => Relation,
+  visitQuery: QueryVisitor,
+  subqueryMode: 'scalar' | 'set' = 'scalar',
+): ValueType {
+  const kind = resolveExpr(node, scope, visitQuery, subqueryMode);
+  if (kind === 'computedBinary') checkComparison(visitQuery, kind, 'SQL式', node);
+  if (node && kind === 'unknown' && !unresolvedIn(node)) {
+    const children = [
+      node.left,
+      node.right,
+      node.expr,
+      ...(node.type === 'expr_list' ? node.value : []),
+      ...(node.type === 'case' ? node.args.map((arm: Node) => arm.result) : []),
+      ...(node.args?.type === 'expr_list' ? node.args.value : []),
+    ];
+    unresolvedOrigin.set(node, children.filter(Boolean).map(unresolvedIn).find(Boolean) ?? node);
+  }
+  if (node && kind === 'unknown' && node.column !== '*') visitQuery.rememberUnresolved?.(node);
+  return kind;
+}
+function resolveExpr(
+  node: Node,
+  scope: Scope,
+  visitQuery: QueryVisitor,
+  subqueryMode: 'scalar' | 'set',
 ): ValueType {
   if (!node || typeof node !== 'object') return 'unknown';
   if (node.ast) {
-    const result = visitQuery(node.ast, scope);
-    return result.values().next().value ?? 'unknown';
+    const expr = node.ast.columns?.[0]?.expr;
+    if (
+      subqueryMode === 'scalar' &&
+      node.ast.columns?.length === 1 &&
+      expr?.parentheses &&
+      expr.type === 'binary_expr' &&
+      expr.operator === '||'
+    )
+      return typeRefusal(
+        'D16(3) スカラー副問合せの括弧付き連結は空白補完・型付き比較を保証できません。',
+      );
+    const positions = positionsOf(visitQuery(node.ast, scope));
+    if (positions.length === 1 && positions[0]!.unresolved)
+      unresolvedOrigin.set(node, positions[0]!.unresolved!);
+    if (subqueryMode === 'set') return positions.length === 1 ? positions[0]!.kind : 'unknown';
+    if (positions.length !== 1) {
+      checkComparison(visitQuery, 'unknown', 'スカラー副問合せ', node);
+      return 'unknown';
+    }
+    const kind = positions[0]!.kind;
+    return wrapOperatorSubquery(node, 'scalar', kind);
   }
   switch (node.type) {
     case 'column_ref': {
@@ -488,11 +780,16 @@ function visitExpr(
         else node.table = merged.join.includes('RIGHT') ? merged.right : merged.left;
         return merged.type;
       }
-      return fieldType(scope, node.column, node.table);
+      return fieldType(scope, node.column, node.table, node);
     }
     case 'number':
     case 'bigint':
+    case 'bool':
+    case 'star':
+    case 'param':
       return 'other';
+    case 'hex_string':
+      return 'binary';
     case 'double_quote_string': {
       if (scope.using?.has(key(node.value))) {
         Object.assign(node, { type: 'column_ref', table: null, column: node.value });
@@ -501,23 +798,41 @@ function visitExpr(
       }
       // The parser emits a string for SQLite's double-quoted identifiers. SQLite
       // resolves these as columns when the binding exists (DQS otherwise).
-      const kind = fieldType(scope, node.value);
-      if (kind !== 'unknown') {
+      const kind = fieldType(scope, node.value, undefined, node);
+      if (kind !== 'unknown' || unresolvedIn(node)) {
         Object.assign(node, { type: 'column_ref', table: null, column: node.value });
         delete node.value;
       }
-      return kind === 'unknown' ? 'other' : kind;
+      return kind === 'unknown' && !unresolvedIn(node) ? 'character' : kind;
     }
-    case 'null':
     case 'string':
     case 'single_quote_string':
-      return 'other';
+      return 'character';
+    case 'null':
+      return 'null';
     case 'expr_list': {
-      const kinds = (node.value as Node[]).map((item) => visitExpr(item, scope, visitQuery));
-      return kinds.includes('decimal') ? 'decimal' : 'other';
+      const kinds = (node.value as Node[]).map((item) =>
+        visitExpr(item, scope, visitQuery, subqueryMode),
+      );
+      return kinds.includes('unknown')
+        ? 'unknown'
+        : kinds.includes('nonComparable')
+          ? 'nonComparable'
+          : kinds.includes('computedBinary')
+            ? 'computedBinary'
+            : kinds.includes('binary')
+              ? 'binary'
+              : kinds.includes('decimal')
+                ? 'decimal'
+                : kinds.includes('unknown')
+                  ? 'unknown'
+                  : kinds.includes('character')
+                    ? 'character'
+                    : 'other';
     }
     case 'unary_expr': {
       const kind = visitExpr(node.expr, scope, visitQuery);
+      if (isBinaryValue(kind)) return 'computedBinary';
       if (kind === 'decimal' && key(node.operator) === 'NOT') {
         node.expr = decimalTruthy(node.expr);
         return 'other';
@@ -532,10 +847,104 @@ function visitExpr(
       return kind;
     }
     case 'binary_expr': {
-      const left = visitExpr(node.left, scope, visitQuery);
-      const right = visitExpr(node.right, scope, visitQuery);
       const op = key(node.operator);
-      if (left !== 'decimal' && right !== 'decimal') return 'other';
+      const left = visitExpr(node.left, scope, visitQuery);
+      const right = visitExpr(
+        node.right,
+        scope,
+        visitQuery,
+        ['IN', 'NOT IN'].includes(op) ? 'set' : 'scalar',
+      );
+      if (op === '||')
+        return left === 'unknown' || right === 'unknown'
+          ? 'unknown'
+          : [left, right].some(isBinaryValue)
+            ? 'computedBinary'
+            : left === 'nonComparable' || right === 'nonComparable'
+              ? 'nonComparable'
+              : 'character';
+      if (predicateComparisons.has(op) && !((op === 'IS' || op === 'IS NOT') && right === 'null')) {
+        checkComparison(visitQuery, left, op, node.left);
+        checkComparison(visitQuery, right, op, node.right);
+      }
+      if (
+        (left === 'binary' || right === 'binary') &&
+        predicateComparisons.has(op) &&
+        !((op === 'IS' || op === 'IS NOT') && right === 'null')
+      ) {
+        if (![left, right].every((kind) => kind === 'binary' || kind === 'null'))
+          checkComparison(
+            visitQuery,
+            'nonComparable',
+            op,
+            left === 'binary' ? node.right : node.left,
+          );
+        if (comparison.has(op)) {
+          node.left = binaryComparison(node.left, node.right);
+          node.right = integer(0);
+        } else if (op === 'IN' || op === 'NOT IN') {
+          node.left = binaryKey(node.left);
+          if (node.right.type !== 'expr_list')
+            checkComparison(visitQuery, 'unknown', op, node.right);
+          node.right.value = node.right.value.map((value: Node) => {
+            if (!value.ast) return binaryKey(value);
+            wrapOperatorSubquery(value, 'in', 'binary');
+            return value;
+          });
+        }
+        return 'other';
+      }
+      if (!predicateComparisons.has(op) && [left, right].some(isBinaryValue))
+        return 'computedBinary';
+      if (left !== 'decimal' && right !== 'decimal') {
+        if (
+          (left === 'character' && right === 'unknown') ||
+          (left === 'unknown' && right === 'character')
+        )
+          if (comparison.has(op) || ['IN', 'NOT IN', 'BETWEEN', 'NOT BETWEEN'].includes(op))
+            return typeRefusal(
+              '文字列比較の列型を解決できません。副問合せの列と別名を確認してください。',
+            );
+        // Do not force text comparison against a known nontext value (for
+        // example an INTEGER column compared to a quoted numeric literal).
+        if (left === 'character' && right === 'character') {
+          if (comparison.has(op)) {
+            node.left = characterComparison(node.left, node.right);
+            node.right = integer(0);
+          } else if (op === 'IN' || op === 'NOT IN') {
+            node.left = expression('xtea_fixed_char_key', [node.left]);
+            if (node.right.type !== 'expr_list') return typeRefusal('文字列INの式が不正です。');
+            node.right.value = node.right.value.map((value: Node) => {
+              if (value.ast) {
+                wrapOperatorSubquery(value, 'in', 'character');
+                return value;
+              }
+              return expression('xtea_fixed_char_key', [value]);
+            });
+          } else if (op === 'BETWEEN' || op === 'NOT BETWEEN') {
+            if (node.right.type !== 'expr_list' || node.right.value.length !== 2)
+              return typeRefusal('文字列BETWEENの式が不正です。');
+            const [lower, upper] = node.right.value;
+            Object.assign(node, {
+              type: 'binary_expr',
+              operator: op === 'BETWEEN' ? 'AND' : 'OR',
+              left: {
+                type: 'binary_expr',
+                operator: op === 'BETWEEN' ? '>=' : '<',
+                left: characterComparison(node.left, lower),
+                right: integer(0),
+              },
+              right: {
+                type: 'binary_expr',
+                operator: op === 'BETWEEN' ? '<=' : '>',
+                left: characterComparison(node.left, upper),
+                right: integer(0),
+              },
+            });
+          }
+        }
+        return 'other';
+      }
       if (arithmetic.has(op)) {
         Object.assign(
           node,
@@ -592,24 +1001,84 @@ function visitExpr(
     }
     case 'aggr_func':
     case 'function': {
-      const name = functionName(node);
+      let name = functionName(node);
+      if (name === key(visitQuery.rowNumberMarker)) return 'other';
+      if (name === 'ROW_NUMBER' && !node.over)
+        checkComparison(visitQuery, 'unknown', 'ROW_NUMBER() OVER ()', node);
+      if (
+        node.type === 'aggr_func' &&
+        name === 'COUNT' &&
+        node.args?.distinct &&
+        node.args.expr?.type === 'function'
+      ) {
+        const marker = functionName(node.args.expr);
+        if (/^XTEA_MARKER_(SUM|AVG|TOTAL|MIN|MAX)$/.test(marker)) {
+          name = marker.slice('XTEA_MARKER_'.length);
+          node.name = name;
+          node.args.expr = node.args.expr.args.value[0];
+        }
+      }
       const args =
         node.args?.type === 'expr_list'
           ? (node.args.value as Node[])
           : node.args?.expr
             ? [node.args.expr as Node]
             : [];
-      const kinds = args.map((arg) => visitExpr(arg, scope, visitQuery));
+      const kinds = args.map((arg) =>
+        visitExpr(arg, scope, visitQuery, name === 'EXISTS' ? 'set' : 'scalar'),
+      );
+      if (
+        generatesOperatorBinaryFunction(
+          name,
+          node.type === 'aggr_func',
+          kinds.some(isBinaryValue),
+          kinds[0] === 'binary',
+        )
+      )
+        return 'computedBinary';
+      if (name === 'NULLIF' && args.length === 2) {
+        for (const [i, kind] of kinds.entries()) checkComparison(visitQuery, kind, name, args[i]!);
+      }
+      if (node.type === 'aggr_func' && node.args?.distinct && args.length === 1) {
+        checkComparison(visitQuery, kinds[0], name + ' DISTINCT', args[0]!);
+        if (name === 'COUNT' && kinds[0] === 'character') {
+          const { pad } = visitQuery as typeof visitQuery & { pad: (value: Node) => Node };
+          if (node.over) return typeRefusal('窓関数のDISTINCTはSQLiteでサポートされません。');
+          node.args.expr = pad(args[0]!);
+          node.name = 'xtea_query_distinct_count';
+          return 'other';
+        }
+        if (kinds[0] === 'character') {
+          if (['SUM', 'AVG', 'TOTAL'].includes(name))
+            return typeRefusal(name + ' DISTINCT: 数値集約には型付き数値式を指定してください。');
+          if (['MIN', 'MAX'].includes(name) && !node.over) {
+            // DISTINCT does not change extrema. Use Derby ordering rather than
+            // applying the equality-only RTRIM collation as a sort key.
+            Object.assign(
+              node,
+              expression('xtea_query_result', [
+                expression('xtea_query_' + name.toLowerCase(), [
+                  {
+                    type: 'single_quote_string',
+                    value: JSON.stringify({ kind: 'string', distinct: false }),
+                  },
+                  args[0]!,
+                ]),
+              ]),
+            );
+            return 'character';
+          }
+        }
+      }
       if (node.over) {
-        for (const part of node.over.partitionby ?? [])
-          if (visitExpr(part.expr, scope, visitQuery) === 'decimal')
-            part.expr = decimalKey(part.expr);
-        const context = visitQuery as typeof visitQuery & {
-          frames?: ReturnType<typeof encodeWindowFrames>['frames'];
-          nullOrder?: ReturnType<typeof encodeNullOrdering>['markers'];
-        };
-        const frames = context.frames ?? [];
-        const nullMarkers = context.nullOrder ?? [];
+        for (const part of node.over.partitionby ?? []) {
+          const kind = visitExpr(part.expr, scope, visitQuery);
+          checkComparison(visitQuery, kind, 'PARTITION BY', part.expr);
+          if (kind === 'decimal') part.expr = decimalKey(part.expr);
+          else if (kind === 'character') part.expr = characterOrderKey(part.expr);
+        }
+        const frames = visitQuery.frames ?? [];
+        const nullMarkers = visitQuery.nullOrder ?? [];
         const frame = frames.find((item) =>
           node.over.orderby?.some((order: Node) => functionName(order.expr) === key(item.marker)),
         );
@@ -619,11 +1088,14 @@ function visitExpr(
             !nullMarkers.some((item) => functionName(order.expr) === key(item.marker)),
         );
         let numericOrder: Node | undefined;
-        for (const order of ordered)
-          if (visitExpr(order.expr, scope, visitQuery) === 'decimal') {
+        for (const order of ordered) {
+          const kind = visitExpr(order.expr, scope, visitQuery);
+          checkComparison(visitQuery, kind, 'ORDER BY', order.expr);
+          if (kind === 'decimal') {
             numericOrder = order.expr;
             order.expr = decimalKey(order.expr);
-          }
+          } else if (kind === 'character') order.expr = characterOrderKey(order.expr);
+        }
         if (frame && numericOrder) {
           const bounds = numericRangeBounds(frame.text);
           if (bounds) {
@@ -685,6 +1157,9 @@ function visitExpr(
           }
         }
       }
+      // Byte-producing scalar expressions must not inherit plain-byte permits.
+      // Leave the existing plain MIN/MAX path unchanged (S30-F2).
+      if (kinds.includes('computedBinary')) return 'computedBinary';
       // Already typed/lowered by the shared Derby catalog. Never send their
       // UTF-16 or exact-number carriers through another SQLite conversion.
       if (nativeFunctions.has(name)) return 'other';
@@ -704,17 +1179,106 @@ function visitExpr(
         return 'other';
       if (name === 'XTEA_DECIMAL_CANONICAL') return 'decimal';
       if (node.type === 'aggr_func' && name === 'COUNT' && node.args?.distinct && !node.over) {
-        if (kinds.includes('decimal'))
+        if (kinds.includes('decimal')) {
           node.args.expr = expression('xtea_decimal_canonical', [
             exactOperand(args[0]!),
             integer(-1),
           ]);
-        // SQLite still applies DISTINCT using the existing equality/collation;
-        // the aggregate only counts non-NULL distinct inputs and enforces the cap.
+        }
         node.name = 'xtea_query_distinct_count';
         return 'other';
       }
-      if (!kinds.includes('decimal')) return 'other';
+      if (
+        !kinds.includes('decimal') &&
+        kinds.includes('character') &&
+        name === 'NULLIF' &&
+        args.length === 2
+      ) {
+        Object.assign(node, {
+          type: 'case',
+          expr: null,
+          args: [
+            {
+              type: 'when',
+              cond: {
+                type: 'binary_expr',
+                operator: '=',
+                left: characterComparison(args[0]!, args[1]!),
+                right: integer(0),
+              },
+              result: { type: 'null', value: null },
+            },
+            { type: 'else', result: args[0]! },
+          ],
+        });
+        return 'character';
+      }
+      if (
+        kinds.includes('nonComparable') &&
+        ['COALESCE', 'IFNULL', 'NULLIF', 'IIF', 'MIN', 'MAX'].includes(name)
+      )
+        return 'nonComparable';
+      if (!kinds.includes('decimal')) {
+        const values = name === 'IIF' ? kinds.slice(1) : kinds;
+        if (['COALESCE', 'IFNULL', 'NULLIF', 'IIF', 'MIN', 'MAX'].includes(name)) {
+          if (values.includes('unknown')) return 'unknown';
+          if (values.includes('binary')) return 'binary';
+          if (values.includes('character')) return 'character';
+          return values.every((kind) => kind === 'null') ? 'null' : 'other';
+        }
+        if (
+          [
+            'TRIM',
+            'LTRIM',
+            'RTRIM',
+            'UPPER',
+            'LOWER',
+            'SUBSTR',
+            'SUBSTRING',
+            'REPLACE',
+            'XTEA_UPPER',
+            'PRINTF',
+            'FORMAT',
+            'GROUP_CONCAT',
+            'STRING_AGG',
+          ].includes(name)
+        )
+          return 'character';
+        if (
+          [
+            'COUNT',
+            'SUM',
+            'AVG',
+            'TOTAL',
+            'ABS',
+            'ROUND',
+            'LENGTH',
+            'INSTR',
+            'SIGN',
+            'UNICODE',
+            'ROW_NUMBER',
+            'DENSE_RANK',
+            'RANK',
+            'NTILE',
+            'PERCENT_RANK',
+            'CUME_DIST',
+            'EXISTS',
+            'NOT',
+            'XTEA_FIXED_CHAR_KEY',
+            'XTEA_FIXED_UNIQUE',
+            'XTEA_FIXED_UNIQUE_VALUE',
+            'XTEA_NUMBER_KEY',
+            'XTEA_QUERY_BOUND',
+            'XTEA_TIMESTAMP_KEY',
+            'XTEA_DECIMAL_KEY',
+            'XTEA_DECIMAL_TRUTHY',
+          ].includes(name)
+        )
+          return 'other';
+        if (['LEAD', 'LAG', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'].includes(name))
+          return kinds[0] ?? 'unknown';
+        return 'unknown';
+      }
       // Evaluator diagnostics already render a typed comparison as a sortable
       // fixed-scale key. It returns text, not a DECIMAL expression to recast.
       if (
@@ -814,6 +1378,7 @@ function visitExpr(
     case 'cast': {
       const kind = visitExpr(node.expr, scope, visitQuery);
       const target = key(node.target?.[0]?.dataType);
+      if (isBinaryValue(kind) || sqlTypeBinary(target)) return 'computedBinary';
       if (['DECIMAL', 'NUMERIC'].includes(target)) {
         const scale = node.target?.[0]?.scale;
         Object.assign(
@@ -825,17 +1390,32 @@ function visitExpr(
         );
         return 'decimal';
       }
-      if (kind === 'decimal' && !['TEXT', 'CHAR', 'VARCHAR'].includes(target))
+      if (kind === 'decimal' && !characterDeduplicationType(target))
         return fail('DECIMALを浮動小数点/整数へCASTすると精度を失います。');
-      return 'other';
+      return declaredValueType(target);
     }
     case 'case': {
       const selector = node.expr;
       const selectorType = selector ? visitExpr(selector, scope, visitQuery) : 'other';
       let decimal = false;
-      for (const arm of node.args ?? []) {
+      let character = false;
+      let nonComparable = false,
+        binary = false,
+        unknown = false;
+      const arms = (node.args ?? []) as Node[];
+      const conditions = arms.map((arm) =>
+        arm.cond ? visitExpr(arm.cond, scope, visitQuery) : 'other',
+      );
+      if (selector) {
+        checkComparison(visitQuery, selectorType, 'CASE', selector);
+        for (const [i, kind] of conditions.entries())
+          if (arms[i]?.cond) checkComparison(visitQuery, kind, 'CASE', arms[i]!.cond);
+      }
+      const characterSelector =
+        selector && (selectorType === 'character' || conditions.includes('character'));
+      for (const [index, arm] of arms.entries()) {
         if (arm.cond) {
-          const conditionType = visitExpr(arm.cond, scope, visitQuery);
+          const conditionType = conditions[index];
           if (selector && (selectorType === 'decimal' || conditionType === 'decimal')) {
             arm.cond = {
               type: 'binary_expr',
@@ -844,16 +1424,34 @@ function visitExpr(
               right: integer(0),
             };
             node.expr = null;
+          } else if (characterSelector) {
+            arm.cond = {
+              type: 'binary_expr',
+              operator: '=',
+              left: characterComparison(selector, arm.cond),
+              right: integer(0),
+            };
+            node.expr = null;
           } else if (!selector && conditionType === 'decimal') arm.cond = decimalTruthy(arm.cond);
         }
-        if (arm.result && visitExpr(arm.result, scope, visitQuery) === 'decimal') decimal = true;
+        if (arm.result) {
+          const kind = visitExpr(arm.result, scope, visitQuery);
+          if (kind === 'decimal') decimal = true;
+          if (kind === 'character') character = true;
+          if (kind === 'nonComparable') nonComparable = true;
+          if (isBinaryValue(kind)) binary = true;
+          if (kind === 'unknown') unknown = true;
+        }
       }
+      if (nonComparable) return 'nonComparable';
+      if (unknown) return 'unknown';
+      if (binary) return 'computedBinary';
       if (decimal)
         for (const arm of node.args ?? []) if (arm.result) arm.result = exactOperand(arm.result);
-      return decimal ? 'decimal' : 'other';
+      return decimal ? 'decimal' : character ? 'character' : 'other';
     }
     case 'exists':
-      if (node.expr) visitExpr(node.expr, scope, visitQuery);
+      if (node.expr) visitExpr(node.expr, scope, visitQuery, 'set');
       return 'other';
     default: {
       // Inspect parsed children using resolved bindings, not a token/name match.
@@ -872,7 +1470,7 @@ function visitExpr(
           return fail('式の型を解決できません: ' + node.type);
         pending.push(...Object.values(child));
       }
-      return 'other';
+      return 'unknown';
     }
   }
 }
@@ -886,80 +1484,352 @@ export function transformTypedOperatorSql(
   ),
   /** The assignment target is DECIMAL even when the RHS mentions no DECIMAL column. */
   decimalAssignment = false,
-  /** Capture types for the JDBC result adapter before SQLite erases expression metadata. */
-  onProjection?: (
-    named: ReadonlyMap<string, ValueType>,
-    ordinal: readonly ValueType[] | undefined,
-  ) => void,
+  /** Write expressions have already been parsed and checked in their original statement. */
+  prepared?: { query: Node; clause: 'WHERE' | 'SET' | 'VALUES' },
+  guest?: {
+    input?: SqlInput;
+    validate?: (sql: string) => void;
+    normalize?: (tokens: SqlToken[]) => string;
+    scanOnly?: boolean;
+    syntax?: (error: Error) => never;
+    projection?: ReadProjection;
+  },
 ): string {
-  let ast: Node;
-  const original = labelProjections(text);
-  const distinct = encodeAggregateDistinct(original.sql);
-  const nullOrder = encodeNullOrdering(distinct.sql);
-  const window = encodeWindowFrames(nullOrder.sql);
-  const bounds = encodeRowBounds(window.sql);
+  if (prepared)
+    return typeParsedSql(
+      text,
+      resolvedTables,
+      decimalAssignment,
+      parseTypedSql(text, prepared.query),
+      prepared,
+    );
+  return withGuestOperatorSql(
+    guest?.input ?? { kind: 'read', text },
+    (tokens) => {
+      const sql = guest?.normalize?.(tokens) ?? text;
+      guest?.validate?.(sql);
+      return parseTypedSql(sql, undefined, guest?.syntax);
+    },
+    ({ ast, source }, tokens) =>
+      scanOperatorBinary(ast, resolvedTables, tokens, (offset) => source.original(offset)),
+    (parsed) =>
+      guest?.scanOnly
+        ? ''
+        : typeParsedSql(
+            text,
+            resolvedTables,
+            decimalAssignment,
+            parsed,
+            undefined,
+            guest?.projection,
+          ),
+  );
+}
+
+/** Generated source has already validated its operands/fragments, not yet
+ * their SQL types. Never run guest checks on its host-generated helper calls. */
+type ReadProjection = (named: ReadonlyMap<string, ValueType>, ordinal: ValueType[]) => void;
+
+export function transformGeneratedOperatorRead(
+  text: string,
+  tables: ReadonlyMap<string, ModelTable>,
+  projection?: ReadProjection,
+) {
   try {
-    ast = parser.astify(bounds.sql, {
-      database: 'sqlite',
-    }) as unknown as Node;
+    const parsed = parseTypedSql(text);
+    scanOperatorBinary(parsed.ast, tables, operatorSqlTokens(text), (offset) =>
+      parsed.source.original(offset),
+    );
+    return typeParsedSql(text, tables, false, parsed, undefined, projection);
   } catch (error) {
-    return fail('SQL式を解析できません: ' + String(error));
+    rethrowOperatorStack(error, 0);
+    throw error;
   }
-  if (Array.isArray(ast) || ast.type !== 'select') return fail('SELECT読取のみ対応します。');
-  const projections = new WeakMap<Node, { label: string; original: string; column?: string }>();
-  const quotedColumns = new WeakSet<Node>();
-  const walk = (node: unknown, visit: (node: Node) => void) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      for (const child of node) walk(child, visit);
-    } else {
-      visit(node);
-      for (const child of Object.values(node)) walk(child, visit);
-    }
-  };
-  walk(ast, (query) => {
-    if (query.type !== 'select' || !Array.isArray(query.columns)) return;
-    const parts = original.lists.get(query.columns[0]?.as);
-    if (!parts || parts.length !== query.columns.length - 1)
-      return fail('SQL式を解析できません: 取得式の範囲を特定できません。');
-    query.columns.shift();
-    query.columns.forEach((entry: Node, i: number) => {
-      if (!entry.as) {
-        const expr = entry.expr;
-        const column = expr.type === 'column_ref' && !expr.collate ? expr.column : undefined;
-        projections.set(entry, { label: parts[i]!.join('').trim(), original: '', column });
-        if (expr.type === 'double_quote_string') quotedColumns.add(entry);
+}
+
+function walkSqlNodes(node: unknown, visit: (node: Node) => void) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) walkSqlNodes(child, visit);
+  } else {
+    visit(node as Node);
+    for (const child of Object.values(node)) walkSqlNodes(child, visit);
+  }
+}
+function sqlShape(expr: Node) {
+  return JSON.stringify(expr, (name, value) => (name === 'loc' ? undefined : value));
+}
+
+function parseTypedSql(text: string, prepared?: Node, syntax?: (error: Error) => never) {
+  const source = new SqlSource(text);
+  // node-sql-parser trims the input before reporting locations.
+  source.replace(0, text.length - text.trimStart().length, '');
+  const labels = prepared ? undefined : projectionLists(source.sql);
+  const window = prepared ? { marker: '', used: false } : encodeDerbyWindows(source);
+  if (!prepared) parseDialectAggregateDistinct(source);
+  const nullOrder = prepared
+    ? { markers: [] as ReturnType<typeof encodeNullOrdering>['markers'] }
+    : encodeNullOrdering(source);
+  const frames = prepared ? [] : encodeWindowFrames(source);
+  const bounds = prepared ? new Map<string, string>() : encodeRowBounds(source);
+  const ast =
+    prepared ??
+    parseOperatorSql(
+      source.sql,
+      syntax ??
+        ((error) => {
+          const offset =
+            (error as Error & { location?: { start?: { offset?: number } } }).location?.start
+              ?.offset ?? 0;
+          return typeRefusal(
+            `D16(3) SQL式を解析できません（位置 ${source.original(offset) + 1}）。空白補完・型付き比較を保証できません: ${String(error)}`,
+          );
+        }),
+    );
+  // Restore parser-only DISTINCT markers before taking the projection snapshot.
+  if (!prepared)
+    walkSqlNodes(ast, (node) => {
+      if (
+        node.type !== 'aggr_func' ||
+        functionName(node) !== 'COUNT' ||
+        !node.args?.distinct ||
+        node.args.expr?.type !== 'function'
+      )
+        return;
+      const marker = /^XTEA_MARKER_(SUM|AVG|TOTAL|MIN|MAX)$/.exec(functionName(node.args.expr));
+      if (marker) {
+        node.name = marker[1];
+        node.args.expr = node.args.expr.args.value[0];
       }
     });
-  });
-  if (distinct.names.size) {
-    // Undo the DISTINCT grammar bridge before taking any projection snapshot.
-    // The typed visitor must compare against SUM(DISTINCT ...) rather than
-    // COUNT(DISTINCT marker(...)); only actual lowering should add an alias.
-    walk(ast, (node) => {
-      if (node.type !== 'aggr_func' || functionName(node) !== 'COUNT' || !node.args?.distinct)
-        return;
-      const wrapper = node.args.expr;
-      if (wrapper?.type !== 'function') return;
-      const name = distinct.names.get(functionName(wrapper));
-      if (!name) return;
-      node.name = name;
-      node.args.expr = wrapper.args.value[0];
+  const projections = new WeakMap<Node, { label: string; original: string; column?: string }>();
+  const quotedColumns = new WeakSet<Node>();
+  if (labels) {
+    const queries: Node[] = [];
+    const collect = (node: unknown) => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const child of node) collect(child);
+      } else {
+        const item = node as Node;
+        // WITH bodies precede the owning SELECT; compound arms follow it.
+        if (item.type === 'select') {
+          collect(item.with);
+          queries.push(item);
+        }
+        for (const [property, child] of Object.entries(item))
+          if (item.type !== 'select' || property !== 'with') collect(child);
+      }
+    };
+    collect(ast);
+    if (queries.length !== labels.length)
+      return typeRefusal('SQL式: 取得式の範囲を特定できません（位置 1）。');
+    queries.forEach((query, ordinal) => {
+      if (!Array.isArray(query.columns)) return;
+      const parts = labels[ordinal]!;
+      if (parts.length !== query.columns.length)
+        return typeRefusal('SQL式: 取得式の範囲を特定できません（位置 1）。');
+      query.columns.forEach((entry: Node, index: number) => {
+        if (entry.as) return;
+        const expr = entry.expr;
+        projections.set(entry, {
+          label: parts[index]!.join('').trim(),
+          original: sqlShape(expr),
+          column: expr.type === 'column_ref' && !expr.collate ? expr.column : undefined,
+        });
+        if (expr.type === 'double_quote_string') quotedColumns.add(entry);
+      });
     });
   }
-  // Projection sentinels are gone too. Frame, NULLS and row-bound markers
-  // remain unchanged in both trees and are restored after serialization.
-  walk(ast, (entry) => {
-    const source = projections.get(entry);
-    if (source) source.original = JSON.stringify(entry.expr);
-  });
+  return { ast, source, window, nullOrder, frames, bounds, projections, quotedColumns };
+}
+
+function typeParsedSql(
+  text: string,
+  tables: ReadonlyMap<string, ModelTable>,
+  decimalAssignment: boolean,
+  {
+    ast,
+    source,
+    window,
+    nullOrder,
+    frames,
+    bounds,
+    projections,
+    quotedColumns,
+  }: ReturnType<typeof parseTypedSql>,
+  prepared?: { clause: 'WHERE' | 'SET' | 'VALUES' },
+  projection?: ReadProjection,
+): string {
+  if (Array.isArray(ast) || ast.type !== 'select') return fail('SELECT読取のみ対応します。');
   const retainProjectionLabel = (entry: Node) => {
     const source = projections.get(entry);
-    if (entry.as || !source?.label || source.original === JSON.stringify(entry.expr)) return;
+    if (entry.as || !source?.label || source.original === sqlShape(entry.expr)) return;
     entry.as = source.column ?? source.label;
     entry.xteaProjectionLabel = true;
   };
-  const tables = resolvedTables;
+  const bareProjection = (entry: Node) => {
+    const authored = projections.get(entry);
+    if (
+      entry.as ||
+      !authored ||
+      authored.column ||
+      !['binary_expr', 'aggr_func', 'function'].includes(entry.expr.type) ||
+      authored.original !== sqlShape(entry.expr)
+    )
+      return undefined;
+    return restoreBareProjectionIdentifiers(entry.expr, authored.label);
+  };
+  let paddingMarker = 'XTEA_DEDUP_PADDING';
+  const inputText = text.toUpperCase();
+  const originalTokens = sqlTokens(text);
+  const offsets = tokenOffsets(originalTokens);
+  const usingOffsets = new WeakMap<Node, number>();
+  // The SQLite parser omits locations on USING identifiers. Bind each parsed
+  // list to its own lexical list before resolving scopes (which visits FROM
+  // before SELECT expressions, unlike source order).
+  const usingLists: { name: string; offset: number }[][] = [];
+  const tokens = originalTokens.flatMap((token, i) =>
+    /^\s+$/.test(token) ? [] : [{ token, offset: offsets[i]! }],
+  );
+  const identifier = (token: string) => key(token.replace(/^["`[]|["`\]]$/g, ''));
+  for (let i = 0; i < tokens.length; i++) {
+    if (key(tokens[i]!.token) !== 'USING' || tokens[i + 1]?.token !== '(') continue;
+    const list: { name: string; offset: number }[] = [];
+    for (let j = i + 2; j < tokens.length && tokens[j]!.token !== ')'; j += 2) {
+      list.push({ name: identifier(tokens[j]!.token), offset: tokens[j]!.offset });
+      if (tokens[j + 1]?.token !== ',') break;
+    }
+    usingLists.push(list);
+  }
+  let usingIndex = 0;
+  function bindUsingPositions(node: unknown) {
+    if (!node || typeof node !== 'object') return;
+    for (const [property, child] of Object.entries(node)) {
+      if (property === 'using' && Array.isArray(child) && child.length) {
+        const list = usingLists[usingIndex++];
+        if (
+          list?.length !== child.length ||
+          !child.every((column, i) => key(column.value) === list[i]!.name)
+        )
+          return typeRefusal(
+            `JOIN USING: 列の位置を解決できません（位置 ${(list?.[0]?.offset ?? 0) + 1}）。`,
+          );
+        child.forEach((column, i) => usingOffsets.set(column, list[i]!.offset));
+      } else bindUsingPositions(child);
+    }
+  }
+  if (usingLists.length) bindUsingPositions(ast);
+  function operandOffset(operand: Node, operation: string) {
+    if (Number.isInteger(operand.loc?.start.offset))
+      return source.original(operand.loc.start.offset);
+    if (operand.sourceOffset !== undefined) return operand.sourceOffset;
+    let start = operand;
+    while (true) {
+      const first = start.left ?? (start.type === 'expr_list' ? start.value[0] : undefined);
+      if (!first) break;
+      start = first;
+    }
+    if (Number.isInteger(start.loc?.start.offset)) return source.original(start.loc.start.offset);
+    const token =
+      start.column ??
+      (start.name
+        ? functionName(start).split('.').at(-1)
+        : ['cast', 'case'].includes(start.type)
+          ? start.type
+          : undefined);
+    // Some SQLite AST leaves have no loc. For a concatenation, anchor the
+    // unlocated left input to its operator, not to a projection or SET target
+    // that happens to repeat the same column name.
+    const binaryLiteral = start.type === 'hex_string' ? `X'${start.value}'` : undefined;
+    const leftToken = start.column ?? binaryLiteral;
+    if (operand.operator === '||' && leftToken) {
+      const after = prepared
+        ? (offsets[originalTokens.findIndex((value) => key(value) === prepared.clause)] ?? 0)
+        : 0;
+      const index = tokens.findIndex(
+        ({ token, offset }, i) =>
+          offset >= after &&
+          identifier(token) === key(leftToken) &&
+          tokens[i + 1]?.token === '|' &&
+          tokens[i + 2]?.token === '|',
+      );
+      if (index >= 0) return tokens[tokens[index - 1]?.token === '.' ? index - 2 : index]!.offset;
+    }
+    const clause = prepared
+      ? (offsets[originalTokens.findIndex((value) => key(value) === prepared.clause)] ?? 0)
+      : ['GROUP BY', 'ORDER BY', 'SELECT DISTINCT'].includes(operation)
+        ? inputText.indexOf(operation)
+        : predicateComparisons.has(operation)
+          ? inputText.indexOf('WHERE')
+          : -1;
+    const index =
+      typeof token === 'string'
+        ? originalTokens.findIndex(
+            (value, i) =>
+              offsets[i]! >= clause && key(value.replace(/^["`[]|["`\]]$/g, '')) === key(token),
+          )
+        : -1;
+    return index >= 0 ? offsets[index]! : Math.max(0, inputText.indexOf(operation));
+  }
+  function check(kind: ValueType | undefined, operation: string, operand: Node) {
+    if (kind === 'computedBinary')
+      return typeRefusal(
+        `D16(a)区分3 ${operation}: computed binary の生成は許可されません（位置 ${operandOffset(operand, operation) + 1}）。`,
+      );
+    if (kind === 'nonComparable')
+      return typeRefusal(
+        `${operation}: この型は原本で比較・重複比較できません（位置 ${operandOffset(operand, operation) + 1}）。`,
+      );
+    if (kind === 'binary') {
+      const refusal = operatorComparisonRefusal(
+        'VARBINARY',
+        operation === 'JOIN USING' ? '=' : operation,
+      );
+      if (refusal)
+        return typeRefusal(`${refusal}（位置 ${operandOffset(operand, operation) + 1}）`);
+    }
+    if (kind && kind !== 'unknown') return;
+    const offset = operandOffset(unresolvedIn(operand) ?? operand, operation);
+    return typeRefusal(
+      `D16(3) ${operation}: 列型を解決できません（位置 ${Math.min(text.length, offset) + 1}）。`,
+    );
+  }
+  function defaultNullOrder(orders: Node[], index: number) {
+    if (
+      nullOrder.markers.some(
+        ({ marker }) => functionName(orders[index + 1]?.expr ?? {}) === key(marker),
+      )
+    )
+      return;
+    let marker = `xtea_operator_null_${nullOrder.markers.length}`;
+    while (inputText.includes(key(marker))) marker += '_';
+    nullOrder.markers.push({
+      marker,
+      placement: derbyNullOrder(key(orders[index]!.type) === 'DESC'),
+    });
+    orders.splice(index + 1, 0, { expr: expression(marker, []), type: 'ASC' });
+  }
+  while (inputText.includes(paddingMarker)) paddingMarker += '_';
+  const paddingInputs = new WeakSet<Node>();
+  let paddedOutput = false;
+  function pad(value: Node) {
+    paddedOutput = true;
+    return expression(paddingMarker, [value]);
+  }
+  function padDeduplicationInput(entry: Node) {
+    if (paddingInputs.has(entry)) return;
+    const expr = entry.expr as Node;
+    if (!entry.as) {
+      const sql = parser.exprToSQL(expr as Parameters<typeof parser.exprToSQL>[0], {
+        database: 'sqlite',
+      });
+      entry.as = expr.type === 'column_ref' ? expr.column : sql.replaceAll('"', '""');
+    }
+    // RTRIM is equality on blank-padded text without altering the selected value.
+    entry.expr = pad(expr);
+    paddingInputs.add(entry);
+  }
   const relationScales = new WeakMap<Relation, Map<string, number>>();
   const queryKinds = new WeakMap<Node, ValueType[]>();
   function scaleOf(node: Node, scope: Scope): number | undefined {
@@ -983,8 +1853,13 @@ export function transformTypedOperatorSql(
     projection?: (result: Relation) => void,
     compoundChild = false,
     declaredNames?: string[],
+    inheritedUnion?: boolean,
   ): Relation {
     if (query.type !== 'select') return fail('SELECT読取のみ対応します。');
+    let deduplicatingUnion = inheritedUnion ?? false;
+    if (inheritedUnion === undefined)
+      for (let arm = query; !deduplicatingUnion && arm._next; arm = arm._next)
+        deduplicatingUnion = key(arm.set_op) === 'UNION';
     const ctes = new Map<string, Relation>();
     const inherited: Scope = { bindings: new Map(), ctes, parent: outer, aliases: new Map() };
     for (const item of query.with ?? []) {
@@ -998,25 +1873,21 @@ export function transformTypedOperatorSql(
         inherited,
         (columns) => {
           const aliases = item.columns as Node[] | null;
-          const names = [...columns];
+          const positions = positionsOf(columns);
           const scales = new Map<string, number>();
-          if (aliases?.length) {
-            const kinds = queryKinds.get(body) ?? [];
-            for (let index = 0; index < aliases.length; index++) {
-              const id = key(aliases[index]!.column);
-              declared.set(
-                id,
-                names.length === aliases.length ? names[index]![1] : (kinds[index] ?? 'unknown'),
-              );
-              const scale = names[index] && relationScales.get(columns)?.get(names[index]![0]);
-              if (scale !== undefined) scales.set(id, scale);
-            }
-          } else
-            for (const [column, kind] of names) {
-              declared.set(column, kind);
-              const scale = relationScales.get(columns)?.get(column);
-              if (scale !== undefined) scales.set(column, scale);
-            }
+          declared.clear();
+          declared.positions = aliases?.length
+            ? aliases.map((alias, index) => ({
+                kind: 'unknown',
+                ...positions[index],
+                name: key(alias.column),
+              }))
+            : positions;
+          for (const { name, kind, scale } of declared.positions) {
+            if (name === undefined || declared.has(name)) continue;
+            declared.set(name, kind);
+            if (scale !== undefined) scales.set(name, scale);
+          }
           relationScales.set(declared, scales);
         },
         false,
@@ -1044,10 +1915,7 @@ export function transformTypedOperatorSql(
             ? new Map(
                 table.fields
                   .filter((field) => !field.virtual)
-                  .map((field) => [
-                    key(field.id),
-                    ['DECIMAL', 'NUMERIC'].includes(field.type) ? 'decimal' : 'other',
-                  ]),
+                  .map((field) => [key(field.id), declaredValueType(field.type)]),
               )
             : new Map());
         if (table && !binding) {
@@ -1070,25 +1938,50 @@ export function transformTypedOperatorSql(
       if (source.on && visitExpr(source.on, scope, visitQuery) === 'decimal')
         source.on = decimalTruthy(source.on);
       if (source.using?.length) {
-        const names = (source.using as Node[]).map((column) => key(column.value));
+        const columns = source.using as Node[];
+        const names = columns.map((column) => key(column.value));
         const leftOf = (name: string) => previous.filter(([, relation]) => relation.has(name));
-        const decimal = names.some(
+        const typed = names.some(
           (name: string) =>
-            fields.get(name) === 'decimal' ||
-            leftOf(name).some(([, relation]) => relation.get(name) === 'decimal'),
+            [
+              'decimal',
+              'character',
+              'binary',
+              'computedBinary',
+              'nonComparable',
+              'unknown',
+            ].includes(fields.get(name) ?? '') ||
+            leftOf(name).some(([, relation]) =>
+              [
+                'decimal',
+                'character',
+                'binary',
+                'computedBinary',
+                'nonComparable',
+                'unknown',
+              ].includes(relation.get(name) ?? ''),
+            ),
         );
-        if (decimal) {
-          for (const name of names) {
+        if (typed) {
+          for (const [index, name] of names.entries()) {
             const left = leftOf(name);
             if (left.length !== 1 || !fields.has(name))
-              return fail('DECIMAL JOIN USINGの列を一意に解決できません: ' + name);
+              return typeRefusal('型付き JOIN USING の列を一意に解決できません: ' + name);
             const lhs = scope.using?.get(name)?.left ?? left[0]![0];
-            const lhsRef = { type: 'column_ref', table: lhs, column: name };
-            const rhsRef = { type: 'column_ref', table: alias, column: name };
+            const sourceOffset = usingOffsets.get(columns[index]!);
+            const lhsRef = { type: 'column_ref', table: lhs, column: name, sourceOffset };
+            const rhsRef = { type: 'column_ref', table: alias, column: name, sourceOffset };
+            // Resolve through the same relation lineage as authored column refs.
+            check(fieldType(scope, name, lhs, lhsRef), 'JOIN USING', lhsRef);
+            check(fieldType(scope, name, alias, rhsRef), 'JOIN USING', rhsRef);
             const kind: ValueType =
               fields.get(name) === 'decimal' || left[0]![1].get(name) === 'decimal'
                 ? 'decimal'
-                : 'other';
+                : fields.get(name) === 'binary' || left[0]![1].get(name) === 'binary'
+                  ? 'binary'
+                  : fields.get(name) === 'character' || left[0]![1].get(name) === 'character'
+                    ? 'character'
+                    : 'other';
             const condition: Node =
               kind === 'decimal'
                 ? {
@@ -1097,7 +1990,21 @@ export function transformTypedOperatorSql(
                     left: decimalComparison(lhsRef, rhsRef),
                     right: integer(0),
                   }
-                : { type: 'binary_expr', operator: '=', left: lhsRef, right: rhsRef };
+                : kind === 'character'
+                  ? {
+                      type: 'binary_expr',
+                      operator: '=',
+                      left: characterComparison(lhsRef, rhsRef),
+                      right: integer(0),
+                    }
+                  : kind === 'binary'
+                    ? {
+                        type: 'binary_expr',
+                        operator: '=',
+                        left: binaryComparison(lhsRef, rhsRef),
+                        right: integer(0),
+                      }
+                    : { type: 'binary_expr', operator: '=', left: lhsRef, right: rhsRef };
             source.on = source.on
               ? { type: 'binary_expr', operator: 'AND', left: source.on, right: condition }
               : condition;
@@ -1117,9 +2024,11 @@ export function transformTypedOperatorSql(
           }
       }
     }
-    const decimalUsing = [...scope.using!.values()].some((binding) => binding.type === 'decimal');
+    const decimalUsing = [...scope.using!.values()].some((binding) =>
+      ['decimal', 'character', 'binary'].includes(binding.type),
+    );
     if (
-      (query.distinct || decimalUsing) &&
+      (query.distinct || decimalUsing || deduplicatingUnion) &&
       query.columns?.some((entry: Node) => entry.expr?.column === '*')
     ) {
       query.columns = query.columns.flatMap((entry: Node) => {
@@ -1128,12 +2037,20 @@ export function transformTypedOperatorSql(
         const sources: [string, Relation | undefined][] = entry.expr.table
           ? [[key(entry.expr.table), scope.bindings.get(key(entry.expr.table))]]
           : [...scope.bindings];
-        const hasDecimal = sources.some(
-          ([, fields]) => fields && [...fields.values()].includes('decimal'),
+        const needsExpansion = sources.some(
+          ([, fields]) =>
+            fields &&
+            positionsOf(fields).some(
+              ({ kind }) =>
+                (query.distinct && kind === 'decimal') ||
+                (kind === 'character' && (query.distinct || deduplicatingUnion)),
+            ),
         );
-        if (!(unqualified && decimalUsing) && !(query.distinct && hasDecimal)) return [entry];
-        if (sources.some(([, fields]) => !fields?.size))
-          return fail('DECIMALの*取得列を解決できません。');
+        if (!(unqualified && decimalUsing) && !needsExpansion) return [entry];
+        if (
+          sources.some(([, fields]) => !fields?.size || positionsOf(fields).length !== fields.size)
+        )
+          return typeRefusal('型付きの重複比較に必要な*取得列を解決できません。');
         return sources.flatMap(([alias, fields]) =>
           [...fields!.keys()].flatMap((name) => {
             const merged = unqualified ? scope.using?.get(name) : undefined;
@@ -1151,6 +2068,9 @@ export function transformTypedOperatorSql(
     const output: Relation = new Map();
     const outputScales = new Map<string, number>();
     const projectedKinds: ValueType[] = [];
+    const positions: ProjectedColumn[] = [];
+    const positionExpressions: (Node | undefined)[] = [];
+    output.positions = positions;
     let wildcard = false;
     for (const [columnIndex, entry] of (query.columns ?? []).entries()) {
       let expr = entry.expr as Node;
@@ -1162,6 +2082,11 @@ export function transformTypedOperatorSql(
       )
         entry.as = expr.column;
       let kind = visitExpr(expr, scope, visitQuery);
+      const authored = projections.get(entry);
+      if (authored && expr.type === 'column_ref' && !expr.collate && quotedColumns.has(entry)) {
+        authored.column = expr.column;
+        authored.original = sqlShape(expr);
+      }
       // The RHS may have no DECIMAL source column (constant or INTEGER
       // arithmetic). Its destination still requires exact decimal evaluation.
       // Leave already transformed DECIMAL expressions alone: re-visiting a
@@ -1179,35 +2104,76 @@ export function transformTypedOperatorSql(
         !declaredNames?.[columnIndex]
       )
         return fail('CTE/副問合せのDECIMAL計算列にはAS別名を指定してください。');
-      // A quoted identifier may be reclassified by the parser bridge, but is
-      // still the same direct column as far as SQLite naming is concerned.
-      const source = projections.get(entry);
-      if (source && expr.type === 'column_ref' && !expr.collate && quotedColumns.has(entry)) {
-        source.original = JSON.stringify(expr);
-        source.column = expr.column;
-      }
       projectedKinds.push(kind);
       const scale = scaleOf(expr, scope);
       if (query.distinct && kind === 'decimal') {
-        // A column expanded from * has no original projection of its own.
-        if (!entry.as && !source && expr.type === 'column_ref') entry.as = expr.column;
+        if (!entry.as && !authored && expr.type === 'column_ref') entry.as = expr.column;
         entry.expr = expression('xtea_decimal_canonical', [expr, integer(scale ?? -1)]);
       }
       retainProjectionLabel(entry);
       if (expr.type === 'column_ref' && expr.column === '*') {
         wildcard = true;
-        const selected = expr.table ? scope.bindings.get(key(expr.table)) : null;
-        for (const fields of selected ? [selected] : scope.bindings.values())
-          for (const [name, type] of fields) output.set(name, type);
+        const sources = expr.table
+          ? ([[key(expr.table), scope.bindings.get(key(expr.table))]] as const)
+          : [...scope.bindings];
+        for (const [alias, fields] of sources) {
+          if (!fields) continue;
+          const columns = positionsOf(fields);
+          const names = new Set<string>(),
+            ambiguous = new Set<string>();
+          if (query.groupby)
+            for (const { name } of columns) {
+              if (!name) continue;
+              if (names.has(name)) ambiguous.add(name);
+              names.add(name);
+            }
+          for (const column of columns) {
+            if (!expr.table && column.name && scope.using?.get(column.name)?.right === alias)
+              continue;
+            positions.push(column);
+            positionExpressions.push(
+              column.name && names.has(column.name) && !ambiguous.has(column.name)
+                ? { type: 'column_ref', table: alias, column: column.name }
+                : undefined,
+            );
+            if (column.name && !output.has(column.name)) output.set(column.name, column.kind);
+          }
+        }
       } else {
-        const name = entry.as ?? (expr.type === 'column_ref' ? expr.column : null);
-        if (name) {
+        const bare = bareProjection(entry);
+        const name =
+          entry.as ??
+          (bare
+            ? sqlTokens(bare)
+                .filter((token) => !/^\s+$/.test(token))
+                .join(' ')
+            : undefined) ??
+          (expr.type === 'column_ref'
+            ? expr.column
+            : ['single_quote_string', 'string'].includes(expr.type)
+              ? parser.exprToSQL(expr as Parameters<typeof parser.exprToSQL>[0], {
+                  database: 'sqlite',
+                })
+              : null);
+        positions.push({
+          name: name ? key(name) : undefined,
+          kind,
+          scale,
+          unresolved: kind === 'unknown' ? (unresolvedIn(expr) ?? expr) : undefined,
+        });
+        positionExpressions.push(expr);
+        if (name && !output.has(key(name))) {
           output.set(key(name), kind);
           scope.aliases.set(key(name), kind);
+          scope.aliases.positions = positions;
           if (scale !== undefined) outputScales.set(key(name), scale);
         }
       }
+      if (query.distinct && kind === 'character') padDeduplicationInput(entry);
     }
+    if (query.distinct)
+      for (const [index, { kind }] of positions.entries())
+        check(kind, 'SELECT DISTINCT', positionExpressions[index] ?? query);
     relationScales.set(output, outputScales);
     queryKinds.set(query, projectedKinds);
     projection?.(output);
@@ -1225,16 +2191,36 @@ export function transformTypedOperatorSql(
     };
     if (query.groupby)
       for (const group of query.groupby.columns ?? query.groupby) {
+        // GROUP BY positions and output aliases must inherit the projected
+        // type, but source columns take precedence over unqualified aliases.
+        const position =
+          group.type === 'number' && Number.isInteger(Number(group.value))
+            ? Number(group.value) - 1
+            : -1;
+        const kind =
+          position >= 0 ? positions[position]?.kind : visitExpr(group, scope, visitQuery);
+        check(kind, 'GROUP BY', group);
         const ordinal = ordinalDecimal(group);
         if (ordinal) Object.assign(group, decimalKey(structuredClone(ordinal)));
-        else if (visitExpr(group, scope, visitQuery) === 'decimal')
-          Object.assign(group, decimalKey(structuredClone(group)));
+        else if (kind === 'decimal') Object.assign(group, decimalKey(structuredClone(group)));
+        else if (kind === 'character') {
+          const source = position >= 0 ? positionExpressions[position] : group;
+          if (!source) return typeRefusal('文字列GROUP BYの位置指定に必要な列を解決できません。');
+          Object.assign(group, expression('xtea_fixed_char_key', [structuredClone(source)]));
+        }
       }
     if (query.having && visitExpr(query.having, scope, visitQuery) === 'decimal')
       query.having = decimalTruthy(query.having);
     scope.preferAlias = true; // ORDER BY resolves output aliases before source fields.
-    if (query.orderby)
-      for (const order of query.orderby) {
+    if (query.orderby && !compoundChild && !query._next)
+      for (let i = query.orderby.length - 1; i >= 0; i--) {
+        const order = query.orderby[i]!;
+        if (nullOrder.markers.some(({ marker }) => functionName(order.expr) === key(marker)))
+          continue;
+        const position = order.expr?.type === 'number' ? Number(order.expr.value) - 1 : -1;
+        const kind =
+          position >= 0 ? positions[position]?.kind : visitExpr(order.expr, scope, visitQuery);
+        check(kind, 'ORDER BY', order.expr);
         const ordinal = ordinalDecimal(order.expr);
         const alias =
           order.expr?.type === 'column_ref' && !order.expr.table ? key(order.expr.column) : null;
@@ -1248,13 +2234,79 @@ export function transformTypedOperatorSql(
             : null;
         if (ordinal) order.expr = decimalKey(structuredClone(ordinal));
         else if (projected) order.expr = decimalKey(structuredClone(projected.expr));
-        else if (visitExpr(order.expr, scope, visitQuery) === 'decimal')
-          order.expr = decimalKey(order.expr);
+        else if (kind === 'decimal') order.expr = decimalKey(order.expr);
+        else if (kind === 'character') {
+          const value = position >= 0 ? positionExpressions[position] : order.expr;
+          if (!value) return typeRefusal('ORDER BY: 文字列の取得位置を解決できません。');
+          if (alias) {
+            const entryIndex = positions.findIndex(({ name }) => name === alias);
+            order.expr = characterOrderKey(
+              structuredClone(positionExpressions[entryIndex] ?? value),
+            );
+          } else order.expr = characterOrderKey(structuredClone(value));
+        }
+        defaultNullOrder(query.orderby, i);
       }
     scope.preferAlias = false;
     if (query._next) {
       const following = query._next as Node;
-      visitQuery(following, inherited, undefined, true);
+      const followingPositions = positionsOf(
+        visitQuery(following, inherited, undefined, true, undefined, deduplicatingUnion),
+      );
+      if (key(query.set_op) !== 'UNION ALL')
+        for (const column of [...positions, ...followingPositions])
+          check(column.kind, key(query.set_op), column.unresolved ?? query);
+      if (
+        !['UNION', 'UNION ALL'].includes(key(query.set_op)) &&
+        [...positions, ...followingPositions].some((column) => column.kind === 'character')
+      )
+        return typeRefusal(
+          '文字列の集合演算は重複比較の空白補完を保証できません。UNION ALLまたは固定検索条件を使用してください。',
+        );
+      if (positions.length === followingPositions.length) {
+        const exposed = new Set<string>();
+        for (let index = 0; index < positions.length; index++) {
+          const first = positions[index]!,
+            next = followingPositions[index]!;
+          let kind = first.kind;
+          if (kind === 'unknown' || next.kind === 'unknown') kind = 'unknown';
+          else if (kind === 'computedBinary' || next.kind === 'computedBinary')
+            kind = 'computedBinary';
+          else if (kind === 'null' || next.kind === 'nonComparable') kind = next.kind;
+          else if (kind !== 'nonComparable' && next.kind === 'binary') kind = 'binary';
+          else if (
+            kind !== 'nonComparable' &&
+            next.kind !== 'null' &&
+            kind !== next.kind &&
+            (kind === 'character' || next.kind === 'character')
+          )
+            return typeRefusal(
+              '集合演算の同じ位置に互換性のない文字列型があります。明示的なCASTを指定してください。',
+            );
+          else if (kind !== 'nonComparable' && next.kind === 'decimal') kind = 'decimal';
+          positions[index] = { ...first, kind, unresolved: first.unresolved ?? next.unresolved };
+          if (first.name && !exposed.has(first.name)) {
+            output.set(first.name, kind);
+            exposed.add(first.name);
+          }
+        }
+      }
+      if (deduplicatingUnion && !compoundChild) {
+        for (const [index, column] of positions.entries()) {
+          if (column.kind !== 'character') continue;
+          // A leftmost NULL still supplies the output column's collation.
+          // Mark all arms to cover compound collation selection without
+          // altering UNION ALL's row multiplicity.
+          for (let arm: Node | undefined = query; arm; arm = arm._next) {
+            if (
+              arm.columns.length !== positions.length ||
+              arm.columns.some((entry: Node) => entry.expr?.column === '*')
+            )
+              return typeRefusal('文字列UNIONの取得位置を解決できません。');
+            padDeduplicationInput(arm.columns[index]!);
+          }
+        }
+      }
       const nextKinds = queryKinds.get(following) ?? [];
       const first = query.columns as Node[];
       const second = following.columns as Node[];
@@ -1273,7 +2325,14 @@ export function transformTypedOperatorSql(
           return fail('DECIMALの集合演算は同じ数の明示的な列を指定してください。');
       } else
         for (let index = 0; index < first.length; index++) {
-          if (projectedKinds[index] !== 'decimal' && nextKinds[index] !== 'decimal') continue;
+          if (
+            positions[index]?.kind === 'unknown' ||
+            positions[index]?.kind === 'computedBinary' ||
+            (projectedKinds[index] !== 'decimal' && nextKinds[index] !== 'decimal')
+          )
+            continue;
+          if (!first[index]!.as && first[index]!.expr?.type === 'column_ref')
+            first[index]!.as = first[index]!.expr.column;
           if (projectedKinds[index] !== 'decimal')
             first[index]!.expr = exactOperand(first[index]!.expr);
           if (nextKinds[index] !== 'decimal')
@@ -1291,7 +2350,7 @@ export function transformTypedOperatorSql(
           }
           retainProjectionLabel(first[index]!);
           retainProjectionLabel(second[index]!);
-          const name = first[index]!.as ?? projections.get(first[index]!)?.column;
+          const name = first[index]!.as;
           if (name) output.set(key(name), 'decimal');
           for (const order of last.orderby ?? []) {
             if (
@@ -1312,10 +2371,41 @@ export function transformTypedOperatorSql(
             }
           }
         }
+      if (!compoundChild && last.orderby) {
+        for (let i = last.orderby.length - 1; i >= 0; i--) {
+          const order = last.orderby[i]!;
+          const expr = order.expr as Node;
+          if (nullOrder.markers.some(({ marker }) => functionName(expr) === key(marker))) continue;
+          if (functionName(expr) !== 'XTEA_DECIMAL_KEY') {
+            const index =
+              expr.type === 'number'
+                ? Number(expr.value) - 1
+                : expr.type === 'column_ref' && !expr.table
+                  ? positions.findIndex(({ name }) => name === key(expr.column))
+                  : -1;
+            if (index >= 0) {
+              const column = positions[index]!;
+              check(column.kind, 'ORDER BY', column.unresolved ?? expr);
+              if (column.kind === 'character') {
+                if (
+                  !column.name ||
+                  positions.filter((item) => item.name === column.name).length !== 1
+                )
+                  return typeRefusal(
+                    'ORDER BY: 集合演算の文字列には一意のAS別名を指定してください。',
+                  );
+                order.expr = characterOrderKey({ type: 'column_ref', column: column.name });
+                keyedOrder = true;
+              }
+            } else check('unknown', 'ORDER BY', expr);
+          }
+          defaultNullOrder(last.orderby, i);
+        }
+      }
       if (keyedOrder && !compoundChild) {
         const order = structuredClone(last.orderby);
         const limit = structuredClone(last.limit);
-        const inner = { ...query };
+        const inner = structuredClone(query);
         let innerLast = inner;
         while (innerLast._next) innerLast = innerLast._next;
         innerLast.orderby = null;
@@ -1329,6 +2419,9 @@ export function transformTypedOperatorSql(
         for (const property of Object.keys(query)) delete query[property];
         Object.assign(query, wrapper);
       }
+      // Recursive CTEs need the leading arm before visiting the body; publish
+      // the final compound positions again for consumers outside the CTE.
+      projection?.(output);
     }
     return output;
   }
@@ -1339,34 +2432,43 @@ export function transformTypedOperatorSql(
     }
     return undefined;
   }
-  Object.assign(visitQuery, { frames: window.frames, nullOrder: nullOrder.markers });
-  const result = visitQuery(ast);
-  // A wildcard can expand to multiple physical columns, so do not apply
-  // its AST positions to SQLite's expanded output. Named/physical types
-  // cover that form without guessing offsets.
-  const kinds = queryKinds.get(ast);
-  onProjection?.(
-    result,
-    kinds && !ast.columns?.some((entry: Node) => entry.expr?.column === '*') ? kinds : undefined,
-  );
-  // sqlify quotes the alias but does not double embedded double quotes.
-  // Escape only at serialization, after the visitor has resolved alias names.
-  walk(ast, (entry) => {
-    if (entry.xteaProjectionLabel) entry.as = entry.as.replaceAll('"', '""');
-    const source = projections.get(entry);
-    if (!entry.as && source && !source.column && source.original === JSON.stringify(entry.expr)) {
-      const expression = restoreBareProjectionIdentifiers(entry.expr, source.label);
-      if (expression !== undefined) entry.expr = { type: 'origin', value: expression };
-    }
+  let unresolved: Node | undefined;
+  Object.assign(visitQuery, {
+    rowNumberMarker: window.marker,
+    frames,
+    nullOrder: nullOrder.markers,
+    pad,
+    check,
+    rememberUnresolved: (node: Node) => {
+      unresolved ??= node;
+    },
   });
-  return restoreNullOrdering(
+  const relation = visitQuery(ast);
+  projection?.(
+    relation,
+    positionsOf(relation).map((column) => column.kind),
+  );
+  if (unresolved) check('unknown', 'SQL式', unresolved);
+  walkSqlNodes(ast, (entry) => {
+    if (entry.xteaProjectionLabel) entry.as = entry.as.replaceAll('"', '""');
+    const expression = bareProjection(entry);
+    if (expression !== undefined) entry.expr = { type: 'origin', value: expression };
+  });
+  const compiled = parser.sqlify(ast as Parameters<typeof parser.sqlify>[0], {
+    database: 'sqlite',
+  });
+  const restored = restoreNullOrdering(
     restoreWindowFrames(
       restoreRowBounds(
-        parser.sqlify(ast as Parameters<typeof parser.sqlify>[0], { database: 'sqlite' }),
-        bounds.calls,
+        paddedOutput ? restorePaddingInputs(compiled, paddingMarker) : compiled,
+        bounds,
       ),
-      window.frames,
+      frames,
     ),
     nullOrder.markers,
   );
+  if (!window.used) return restored;
+  return sqlTokens(restored)
+    .map((token) => (key(token) === key(window.marker) ? 'ROW_NUMBER() OVER ' : token))
+    .join('');
 }

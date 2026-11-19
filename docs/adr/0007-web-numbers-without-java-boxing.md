@@ -23,6 +23,7 @@ Webのスクリプト実行（QuickJS）は、ECMAScriptの数値を1種類で�
 - Webの数値は1種類とする。`0`・`0.0`・`Number(0)`は同じ値で、MapやScriptMapのキーでも同じキーになる。
 - 「未入力か」の判定（XF300の見出しキーなど）は、数値の0を未入力として扱う。原版の`Integer`の場合と同じである。原版で`Double`の`0.0`を渡したときだけ、結果が原版と違う。文字列の`"0"`は入力済みとする。
 - 整数値の数値を文字列にするときは、Webの数値の表記（`1`）を使う。原版で`Double`だった値（`1.0`）とは表記が違う。
+- 安全に数値として保持できる物理INTEGER/BIGINTの値も、Webでは数値にする。原版のJava Longの`typeof object`やLong0の`===0`がfalseになる区別は再現しない（O09-1113B-37、2026-11-18のユーザー指定）。値・DB型・NULL・保存精度はこの仕様差に含めない。
 - 原版の`Integer`/`Double`の区別を再現する作業（U17）は行わない。値の由来を推測するための目印を、通常の値や利用者のキーに付けることもしない。
 
 ## 許容しない差
@@ -30,7 +31,8 @@ Webのスクリプト実行（QuickJS）は、ECMAScriptの数値を1種類で�
 この決定は、整数・小数の「種類」の区別だけを対象にする。次は引き続き許容しない。
 
 - 値・計算結果・業務上の丸め・保存精度の不一致。
-- DBの型（INTEGER/BIGINT/DECIMAL/DOUBLE）による保存・変換・精度の扱い。exact Longの扱い（`application-long-transfer`）も含む。
+- DBの型（INTEGER/BIGINT/DECIMAL/DOUBLE）による保存・変換・精度の扱い。exact Longの扱い（`application-long-transfer`）も含む。安全な数値の表現差37は、正確なLongを丸める許可ではない。O09-1113B-38の`JSON.stringify`は、既存のexact Longオブジェクトと内部転送envelopeを維持し、原版同様に正確な数値トークンを出す。数値への変換や文字列への引用による別のJSONにはしない。
+- `JSON.stringify`の配列replacerでもQuickJSのプロパティ選択・順番をそのまま使い、`toJSON`の後に実際の出力位置へ届いたexact Longを正確な数値トークンに置き換える。getterも`toJSON`も再実行しない。関数replacerと同じトークン検証を通し、衝突等があれば未確定更新を戻す。通常のJSON例外は捕捉でき、内部転送envelopeは変更しない。
 - NULLの扱い。
 - 整数配列の-0（D4で決定済み。Webでは-0のまま）。
 

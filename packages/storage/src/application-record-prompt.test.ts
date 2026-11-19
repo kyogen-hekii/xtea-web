@@ -285,6 +285,46 @@ test('XF200 closeFunction preserves DISPLAY 00 and non-00 codes, upgrades only 0
         expect(frame.closed().RETURN_TO).toBeUndefined();
         expect(frame.promptReturnTo('MENU')).toBe(true);
         expect(frame.closed().RETURN_TO).toBe('MENU');
+        frame.rules.run(
+          [
+            {
+              id: 'sql-before-close',
+              name: '',
+              event: 'execute',
+              phase: '',
+              attributes: {},
+              text: `
+            const ev=instance.createTableEvaluator('${f.table.id}'), map=instance.returnMap;
+            ev.addKeyValue('COST >','0.1');
+            const sql=ev.getSQLToSelect();
+            instance.setVariant('CLOSE_SQL',sql);
+            map.put('KEEP_SQL',sql);
+            map.put('REPLACED_SQL',String(sql));
+            map.put('DELETED_SQL',sql); map.remove('DELETED_SQL');
+          `,
+            },
+          ],
+          'replay setup',
+        );
+        expect((await frame.afterCall({ RETURN_TO: 'MENU', RETURN_CODE: '01' })).close).toBe(true);
+        frame.rules.run(
+          [
+            {
+              id: 'sql-after-close',
+              name: '',
+              event: 'execute',
+              phase: '',
+              attributes: {},
+              text: `
+            const sql=instance.getVariant('CLOSE_SQL'), map=instance.returnMap;
+            if(map.get('KEEP_SQL')!==sql || map.get('REPLACED_SQL')!==String(sql) || map.containsKey('DELETED_SQL'))
+              throw Error('Routed close replaced an unowned slot');
+            instance.createTableOperator(map.get('KEEP_SQL')).execute();
+          `,
+            },
+          ],
+          'replay check',
+        );
       } finally {
         frame.close();
       }

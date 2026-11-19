@@ -3,7 +3,12 @@ import { withSqlPolicy } from './connection-sql-policy';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable, subDbSchema } from './subdb';
-import { transformTypedOperatorSql } from './application-operator-typed-sql';
+import {
+  transformGeneratedOperatorRead,
+  transformTypedOperatorSql,
+} from './application-operator-typed-sql';
+import type { SqlInput } from './application-operator-input';
+import { assertGuestOperatorFunctions } from './application-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
 import { terminalHostError } from './errors';
@@ -12,7 +17,7 @@ import { terminalHostError } from './errors';
 function tokenize(text: string): string[] {
   const tokens: string[] = [];
   const token =
-    /\s+|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|<=|>=|<>|!=|\|\||[-+*/%<>=(),.]|./gu;
+    /\s+|[xX]'[0-9a-fA-F]*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|<=|>=|<>|!=|\|\||[-+*/%<>=(),.]|./gu;
   for (const part of text.matchAll(token)) {
     const value = part[0];
     if (/^\s+$/.test(value)) continue;
@@ -52,11 +57,101 @@ const identifier = (token: string | undefined) =>
 const idText = (token: string) =>
   /^["`[]/.test(token) ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!) : token;
 
+/** The named APIs deliberately accept a column list, not SQL expressions.
+ * Parse the guest fragment for limits and byte provenance before applying
+ * that legacy grammar. Legacy (A)/(D) suffixes are length-preserving edits. */
+export function preflightOperatorOrder(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  text: string,
+  checkComparability = false,
+) {
+  const prefix = `SELECT 1 FROM ${quote(table.id)} ORDER BY `;
+  transformTypedOperatorSql(document, prefix + text, undefined, false, undefined, {
+    input: { kind: 'order', text, statementOffset: prefix.length },
+    normalize: (tokens) => {
+      const parts = text.split('');
+      for (const [i, token] of tokens.entries()) {
+        const offset = token.offset - prefix.length;
+        if (token.text === ';') parts[offset] = ',';
+        if (
+          token.text === '(' &&
+          /^[AD]$/i.test(tokens[i + 1]?.text ?? '') &&
+          tokens[i + 2]?.text === ')' &&
+          (!tokens[i + 3] || [',', ';'].includes(tokens[i + 3]!.text))
+        )
+          parts.fill(' ', offset, tokens[i + 2]!.offset - prefix.length + 1);
+      }
+      return prefix + parts.join('');
+    },
+    validate: (sql) => {
+      assertGuestOperatorFunctions(db, prefix + text);
+      tokenize(sql);
+    },
+    scanOnly: !checkComparability,
+    syntax: () => {
+      throw new Error('TableOperator SQL: 並べ替えには物理項目を指定してください。');
+    },
+  });
+}
+
+/** Only the shared type translator can produce this plan input. */
+class TranslatedReadSql {
+  private constructor(
+    readonly text: string,
+    readonly decimalByName: Set<string>,
+    readonly decimalByPosition: boolean[],
+  ) {}
+
+  private static compile(
+    transform: (
+      projection: (named: ReadonlyMap<string, string>, ordinal: string[]) => void,
+    ) => string,
+  ) {
+    const names = new Set<string>();
+    const positions: boolean[] = [];
+    const text = transform((named, ordinal) => {
+      for (const [name, kind] of named) if (kind === 'decimal') names.add(name);
+      for (const kind of ordinal) positions.push(kind === 'decimal');
+    });
+    return new TranslatedReadSql(text, names, positions);
+  }
+
+  static guest(
+    db: DatabaseSync,
+    document: ModelDocument,
+    tables: ReadonlyMap<string, ModelTable>,
+    text: string,
+    input: SqlInput,
+  ) {
+    return TranslatedReadSql.compile((projection) =>
+      transformTypedOperatorSql(document, text, tables, false, undefined, {
+        input,
+        projection,
+        validate: () => {
+          assertGuestOperatorFunctions(db, text);
+          const tokens = tokenize(text.trim());
+          if (!['SELECT', 'WITH'].includes(word(tokens[0])))
+            throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
+        },
+      }),
+    );
+  }
+
+  static generated(text: string, tables: ReadonlyMap<string, ModelTable>, fixedWhere?: string) {
+    return TranslatedReadSql.compile((projection) => {
+      const typed = transformGeneratedOperatorRead(text, tables, projection);
+      // The reference FixedWhere independently passed the Derby predicate compiler.
+      return fixedWhere ? typed + ' AND (' + fixedWhere + ')' : typed;
+    });
+  }
+}
+
 export type OperatorRemoteRead = { schema: string; physical: string; fields: string[] };
 type ResolvedRemoteRead = OperatorRemoteRead & { table: ModelTable };
 
-export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, text: string) {
-  tokenize(text.trim()); // Reject comments, parameters and multiple statements before AST normalization.
+function operatorTables(db: DatabaseSync, document: ModelDocument) {
   // Bind installed physical names to the same definition as logical table IDs.
   // Evaluator diagnostic SQL uses the physical name; both routes must receive
   // identical DECIMAL typing before either SQLite preparation or execution.
@@ -79,49 +174,47 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
       throw new Error('TableOperator SQL: 物理名とテーブルIDが競合しています: ' + row.physical);
     tables.set(name, table);
   }
-  let normalized: string;
-  let parserFallback = false;
-  let decimalByName = new Set<string>();
-  let decimalByPosition: boolean[] | undefined;
-  try {
-    normalized = transformTypedOperatorSql(
-      document,
-      text.trim(),
-      tables,
-      false,
-      (named, ordinal) => {
-        decimalByName = new Set(
-          [...named].filter(([, type]) => type === 'decimal').map(([name]) => name),
-        );
-        decimalByPosition = ordinal?.map((type) => type === 'decimal');
-      },
-    );
-  } catch (error) {
-    if (!String(error).includes('SQL式を解析できません:')) throw error;
-    // Keep the previously supported SQLite syntax when it reads no DECIMAL
-    // column. The authorizer's resolved-column callback verifies this before
-    // any statement can run. Never fall back to SQLite REAL for a DECIMAL read.
-    normalized = text.trim();
-    parserFallback = true;
-  }
-  const tokens = tokenize(normalized);
-  if (
-    parserFallback &&
-    tokens.some(
-      (token, i) =>
-        word(token) === 'DISTINCT' && tokens[i - 1] === '(' && identifier(tokens[i - 2]),
-    )
-  )
-    throw terminalHostError(
-      new Error('TableOperator SQL: DISTINCT集約を解析できないため実行しません。'),
-    );
-  if (
-    parserFallback &&
-    tokens.some(
-      (token, i) => word(token) === 'AS' && ['DECIMAL', 'NUMERIC'].includes(word(tokens[i + 1])),
-    )
-  )
-    throw new Error('TableOperator SQL: 型付きDECIMAL CASTを解析できないため実行しません。');
+  return tables;
+}
+
+export function compileOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  input: SqlInput = { kind: 'read', text },
+) {
+  const tables = operatorTables(db, document);
+  // User SQL must pass the typed transformation. Unparsed SQL never reaches
+  // SQLite, even when its physical tables would otherwise be authorized.
+  return resolveTranslatedOperatorRead(
+    db,
+    document,
+    TranslatedReadSql.guest(db, document, tables, text, input),
+    tables,
+  );
+}
+
+export function compileGeneratedOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  fixedWhere?: string,
+) {
+  const tables = operatorTables(db, document);
+  const translated = TranslatedReadSql.generated(text, tables, fixedWhere);
+  return {
+    typedText: translated.text,
+    query: resolveTranslatedOperatorRead(db, document, translated, tables),
+  };
+}
+
+function resolveTranslatedOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  translated: TranslatedReadSql,
+  tables = operatorTables(db, document),
+) {
+  const tokens = tokenize(translated.text);
   if (!['SELECT', 'WITH'].includes(word(tokens[0])))
     throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
   const ctes = new Set<string>();
@@ -329,21 +422,15 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
   if (!main) throw new Error('TableOperator SQL: SELECTが必要です。');
   if (!sources.length) throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
   const sql = tokens.join(' ');
-  return {
-    sql,
-    sources,
-    ctes: [...ctes],
-    parserFallback,
-    remote,
-    decimalByName,
-    decimalByPosition,
-  };
+  const { decimalByName, decimalByPosition } = translated;
+  return { sql, sources, ctes: [...ctes], remote, decimalByName, decimalByPosition };
 }
 
 export function observeUnparsedDecimalReads(
   db: DatabaseSync,
   document: ModelDocument,
   remote: readonly ResolvedRemoteRead[] = [],
+  compareCharacters = false,
 ) {
   const key = (schema: string, table: string) => schema.toLowerCase() + '\0' + table.toLowerCase();
   const sources = remote.length
@@ -360,7 +447,15 @@ export function observeUnparsedDecimalReads(
       key(schema, physical),
       new Set(
         table.fields
-          .filter((field) => ['DECIMAL', 'NUMERIC'].includes(field.type))
+          .filter((field) =>
+            [
+              'DECIMAL',
+              'NUMERIC',
+              ...(compareCharacters
+                ? ['CHAR', 'VARCHAR', 'TEXT', 'LONGVARCHAR', 'LONG VARCHAR']
+                : []),
+            ].includes(field.type),
+          )
           .map((field) => field.id.toLowerCase()),
       ),
     ]),
@@ -371,10 +466,12 @@ export function observeUnparsedDecimalReads(
       if (fields.get(key(schema, table))?.has(column.toLowerCase())) decimal = true;
     },
     assert: () => {
-      if (decimal)
-        throw new Error(
-          'TableOperator SQL: このSQLite方言のDECIMAL式を解析できません。精度を失う実行は拒否しました。',
+      if (decimal) {
+        const error = new Error(
+          'TableOperator SQL: このSQLite方言のDECIMAL/文字列式を解析できません。精度・空白補完比較を失う実行は拒否しました。',
         );
+        throw error;
+      }
     },
   };
 }
@@ -494,6 +591,7 @@ export function withOperatorReadAuthorization<T>(
     ...sqlQueryAggregateNames,
     'xtea_fixed_char_key',
     'xtea_fixed_scalar_error',
+    'xtea_operator_scalar_error',
     'xtea_fixed_unique',
     'xtea_fixed_unique_value',
     'xtea_derby_integer',

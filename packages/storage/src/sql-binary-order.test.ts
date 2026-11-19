@@ -297,46 +297,42 @@ test('RV07 retained byte equality passes the real typed TableOperator parser and
       .prepare('INSERT INTO xtea_table_bindings VALUES(?,?,?,?)')
       .run(f.doc.id, f.table.id, 'F', JSON.stringify(f.table));
     for (const where of ["B=X'01'", 'B IN(SELECT B FROM F WHERE ID=2)']) {
-      const q = f.compile(where);
-      let offset = 0;
-      const sql =
-        'SELECT r.* FROM F r WHERE ' +
-        q.sql.replace(/\?/g, () => {
-          const value = q.params[offset++]!;
-          return value === null
-            ? 'NULL'
-            : value instanceof Uint8Array
-              ? "X'" + Buffer.from(value).toString('hex') + "'"
-              : "'" + String(value).replaceAll("'", "''") + "'";
-        }) +
-        ' ORDER BY ID';
-      expect(offset).toBe(q.params.length);
-      const run = () =>
+      const selectPredicate = compileFixedWhere(
+        f.db,
+        f.table,
+        where,
+        'F',
+        { logicalTables: true },
+        f.doc,
+      );
+      const run = (generated: boolean) =>
         executeTableOperator(
           f.db,
           f.doc,
           {
             operation: 'Select',
-            table: '',
+            table: 'F',
             keys: [],
-            order: '',
+            order: 'ID',
             fields: '',
             distinct: false,
-            sqlText: sql,
+            sqlText: generated ? undefined : `SELECT F.* FROM F WHERE ${where} ORDER BY ID`,
           },
           '',
-          { rawRows: true },
+          { rawRows: true, selectPredicate: generated ? selectPredicate : undefined },
         );
       const expected = [
           { ID: '1', B: 'AQ==' },
           { ID: '2', B: 'ASA=' },
         ],
         counts = helper.counts();
-      expect(run()).toEqual(expected);
-      expect(helper.counts().fallbacks).toBe(counts.fallbacks);
-      helper.fallbackOnce();
-      expect(run()).toEqual(expected);
-      expect(helper.counts().fallbacks).toBe(counts.fallbacks + 1);
+      for (const [index, generated] of [false, true].entries()) {
+        expect(run(generated)).toEqual(expected);
+        expect(helper.counts().fallbacks).toBe(counts.fallbacks + index);
+        helper.fallbackOnce();
+        expect(run(generated)).toEqual(expected);
+        expect(helper.counts().fallbacks).toBe(counts.fallbacks + index + 1);
+      }
     }
   } finally {
     f.close();

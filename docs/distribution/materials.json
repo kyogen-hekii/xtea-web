@@ -7657,6 +7657,26 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Web-specific persistent credential column policy composed with temporary SQL read authorizers; metadata-driven and separate from original business data."
     },
+    "packages/storage/src/application-sql-replay.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Private Web runtime bridge for replaying compiled SQL without trusting guest text."
+    },
+    "packages/storage/src/application-operator-write-locations.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Web runtime maps SQLite parser write expressions to original SQL token offsets."
+    },
+    "packages/storage/src/application-operator-input.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Web runtime preflight and positioned resource diagnostics for guest SQL input."
+    },
+    "packages/storage/src/application-operator-binary-scan.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Pure SQL byte-provenance preflight for the Web runtime's typed operator adapter."
+    },
     "packages/storage/src/application-operator-sql.ts": {
       "classification": "ported",
       "originals": [
@@ -7830,6 +7850,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-json-environment.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored Nashorn Long token adapter around primordial QuickJS JSON serialization. Keeps the Long object boundary and internal wire envelope; no original Java or engine serializer copied."
     },
     "packages/storage/src/application-script-environment.ts": {
       "classification": "ported",

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   headerRestrictions,
+  newField,
   newFunction,
   headerButtons,
   headerCallTarget,
@@ -1172,6 +1173,62 @@ test('ADD shares insertion/removal in parmMap while HEADER and CALL isolate them
     expect(state.result?.REMOVE_ME).toBe(row.state.returned.REMOVE_ME);
   }
 });
+
+test.each(['unchanged', 'replaced', 'deleted'])(
+  'RV-05 XF300 detail ADD reconciles diagnostic slot: %s',
+  async (mutation) => {
+    const f = setup((m) => {
+      m.table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+      m.header.scripts.push(
+        headerRule(
+          `
+        const ev=instance.createTableEvaluator('${m.table.id}');
+        ev.addKeyValue('AMOUNT >','0.1');
+        instance.setVariant('ORIGINAL_SQL',ev.getSQLToSelect());
+        instance.parmMap.put('SQL',instance.getVariant('ORIGINAL_SQL'));
+      `,
+          'AR',
+        ),
+      );
+      m.child.scripts = [
+        headerRule(
+          `
+        const p=instance.parmMap, sql=p.get('SQL');
+        if(typeof sql!=='string' || !sql.includes('xtea_number_key')) throw Error('Child must see only display text');
+        p.put('ADD_DONE',true);
+        ${mutation === 'replaced' ? "p.put('SQL',sql);" : mutation === 'deleted' ? "p.remove('SQL');" : ''}
+      `,
+          'execute',
+        ),
+      ];
+      m.header.details[0]!.scripts.push(
+        headerRule(
+          `
+        const p=instance.parmMap, value=p.get('SQL');
+        if(p.get('ADD_DONE')) {
+          const result=!p.containsKey('SQL')?'deleted':value===instance.getVariant('ORIGINAL_SQL')?'unchanged':typeof value==='string'?'replaced':'unexpected';
+          if(result==='unchanged' && instance.createTableOperator(value).execute()!==0) throw Error('Wrong diagnostic result');
+          instance.returnMap.put('SQL_SLOT',result);
+        }
+      `,
+          'BR',
+        ),
+      );
+    });
+    try {
+      let state = await f.start();
+      state = await f.reply(state, { action: 'headerButton', source: '1' });
+      dialog(state);
+      state = await f.reply(state, { action: 'headerQuery', query: { refresh: randomUUID() } });
+      dialog(state);
+      state = await f.reply(state, { cancel: true });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.SQL_SLOT).toBe(mutation);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
 
 test('RETURN_ROWS joins rows in listing order even when the reply checks them out of order', async () => {
   const f = setup((m) => {

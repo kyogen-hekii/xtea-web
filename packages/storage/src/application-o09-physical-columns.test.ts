@@ -156,33 +156,40 @@ for (const item of admitted)
     },
   );
 for (const item of admitted.filter(longKind))
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113B-37 original Long column typeof and strict-zero ${item.case} imported=%s`,
     async (imported) => {
       const result = await observed(imported, item);
+      // D12(c): Web safe integers are numbers, not Java Long host objects.
+      // Independently pin the original object's actual strict-zero result.
+      expect(item.caller!.type).toBe('object');
+      expect(item.caller!.zero).toBe('not-zero');
       expect({ type: result.caller.type, zero: result.caller.zero }).toEqual({
-        type: item.caller!.type,
-        zero: item.caller!.zero,
+        type: 'number',
+        zero: Number(item.caller!.text) === 0 ? 'Infinity' : 'not-zero',
       });
     },
   );
 for (const item of admitted.filter((item) => item.mode === 'read-exact-long'))
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113B-38 original exact Long JSON is numeric ${item.case} imported=%s`,
     async (imported) => {
       expect((await observed(imported, item)).caller.json).toBe(item.caller!.json);
     },
   );
 for (const item of admitted.filter(precision))
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113B-39 original DECIMAL column loses precision ${item.case} imported=%s`,
     async (imported) => {
       const result = await observed(imported, item);
-      expect(exactDecimalOperation('cmp', String(result.replyText), item.column!.text)).toBe(0);
+      // D18(a): native column loses an exact JDBC/setter decimal; preserve it.
+      expect(item.column!.text).toBe('1.0E18');
+      expect(item.caller!.number).toBe('1000000000000000000');
+      expect(String(result.replyText)).toBe('999999999999999999.99');
     },
   );
 for (const item of admitted.filter(doubleText))
-  test.fails.each([false, true])(
+  test.each([false, true])(
     `O09-1113B-40 original DOUBLE setter displays coerced value ${item.case} imported=%s`,
     async (imported) => {
       const result = await observed(imported, item);

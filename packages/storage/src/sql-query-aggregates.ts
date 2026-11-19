@@ -148,9 +148,34 @@ function createQueryAggregates(dependencies: {
         if (kind === 'TIMESTAMP') return helpers.timestamp(text);
         if (kind !== 'string') return text;
         const size = Number(width);
-        if (Number.isInteger(size) && size > 1000000)
-          throw new SqliteResourceRefusal('ORDER BYの文字幅が範囲外です。');
-        if (!Number.isInteger(size) || size < 0 || text.length > size)
+        if (size === -1) {
+          // Variable-width key for SQLChar's infinite blank padding. Each
+          // non-space unit starts a block: below-space sorts before the end
+          // marker, above-space after it. Leading spaces in the block delay
+          // a below-space unit (sort later), or an above-space unit (earlier).
+          const bytes = Buffer.alloc(text.length * 4 + 1);
+          let cursor = 0,
+            spaces = 0;
+          for (let at = 0; at < text.length; at++) {
+            const unit = text.charCodeAt(at);
+            if (unit === 32) {
+              spaces++;
+              continue;
+            }
+            const below = unit < 32;
+            bytes[cursor++] = below ? 0 : 2;
+            while (spaces > 0) {
+              bytes[cursor++] = below ? 1 : 0;
+              spaces--;
+            }
+            bytes[cursor++] = below ? 0 : 1;
+            bytes.writeUInt16BE(unit, cursor);
+            cursor += 2;
+          }
+          bytes[cursor++] = 1;
+          return bytes.subarray(0, cursor);
+        }
+        if (!Number.isInteger(size) || size < 0 || size > 1000000 || text.length > size)
           throw new Error('ORDER BYの文字幅が範囲外です。');
         const bytes = Buffer.alloc(size * 2);
         for (let at = 0; at < size; at++)

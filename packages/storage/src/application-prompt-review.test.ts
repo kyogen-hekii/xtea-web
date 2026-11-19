@@ -674,3 +674,219 @@ for (const kind of ['references', 'header-primary', 'detail-primary', 'noncollis
       if (state.status === 'waiting') await store.cancelExecution(id, state.id, 'owner');
     }
   });
+
+function probeRoutingSlots(table: Parameters<typeof newFunction>[1], selection = false) {
+  table.fields.push({
+    ...newField('REPLAY_AMOUNT', 'Replay amount'),
+    type: 'DECIMAL',
+    size: 12,
+    scale: 2,
+  });
+  table.scripts.push(
+    {
+      ...script(`
+      if(!instance.getVariant('ORIGINAL_SQL')) {
+        const ev=instance.createTableEvaluator('${table.id}');
+        ev.addKeyValue('REPLAY_AMOUNT >','0.1');
+        const sql=ev.getSQLToSelect(), map=instance.returnMap;
+        instance.setVariant('ORIGINAL_SQL',sql);
+        map.put('SQL_UNCHANGED',sql);
+        map.put('SQL_REPLACED',sql);map.put('SQL_REPLACED',String(sql));
+        map.put('SQL_DELETED',sql);map.remove('SQL_DELETED');
+      }
+    `),
+      id: 'replay-before-route',
+      event: 'AR',
+    },
+    {
+      ...script(`
+      const sql=instance.getVariant('ORIGINAL_SQL'), map=instance.returnMap;
+      if(${selection ? "!map.containsKey('RETURN_TO')" : 'true'}) {
+        if(map.get('SQL_UNCHANGED')!==sql || map.get('SQL_REPLACED')!==String(sql) || map.containsKey('SQL_DELETED'))
+          throw Error('Host routing changed unowned SQL slots');
+        if(instance.createTableOperator(map.get('SQL_UNCHANGED')).execute()!==0) throw Error('Wrong diagnostic result');
+        map.put('REPLAY_CHECKED',true);
+      }
+    `),
+      id: 'replay-after-route',
+      event: selection ? 'AR' : 'AU',
+    },
+  );
+}
+
+type RoutedCaller = { api: 'instance' | 'session'; prompt: 'filter' | 'field' | 'cell' };
+
+async function replayBatchSetup(
+  child: (functionId: string) => string,
+  replay = false,
+  filter = false,
+  routedCaller?: RoutedCaller,
+) {
+  const f = batchGroupingFixture('ReviewBatch');
+  f.batch.scripts = [];
+  if (replay) probeRoutingSlots(f.table);
+  const parent = routedCaller ? newFunction('BatchReplayParent', f.table, 'XF000') : undefined;
+  if (parent && routedCaller) {
+    f.table.fields.push({
+      ...newField('REPLAY_AMOUNT', 'Replay amount'),
+      type: 'DECIMAL',
+      size: 12,
+      scale: 2,
+    });
+    f.batch.scripts = [
+      {
+        ...script(`
+      const p=instance.parmMap;
+      if(!p.get('DID_MUTATE')) {
+        for (const key of ['KEEP_SQL','REPLACE_SQL','DELETE_SQL'])
+          if(typeof p.get(key)!=='string' || !p.get(key).includes('xtea_number_key')) throw Error('Expected child display text');
+        p.put('REPLACE_SQL',p.get('REPLACE_SQL'));
+        p.remove('DELETE_SQL');p.put('DID_MUTATE',true);
+      }
+    `),
+        event: 'AR',
+        phase: 'AR()',
+      },
+    ];
+    parent.scripts = [
+      script(`
+      const p=instance.parmMap, ev=instance.createTableEvaluator('${f.table.id}');
+      ev.addKeyValue('REPLAY_AMOUNT >','0.1'); const sql=ev.getSQLToSelect();
+      for(const key of ['KEEP_SQL','REPLACE_SQL','DELETE_SQL'])p.put(key,sql);
+      ${routedCaller.api === 'instance' ? `instance.callFunction('${f.batch.id}'); const result=instance.returnMap;` : `const result=session.executeFunction('${f.batch.id}',p);`}
+      if(result.get('RETURN_TO')!=='MENU')throw Error('Expected prompt-routed close');
+      if(!p.get('DID_MUTATE') || p.containsKey('DELETE_SQL') || p.get('REPLACE_SQL')!==String(sql) || p.get('KEEP_SQL')!==sql)
+        throw Error('Prompt close did not return the live argument Map');
+      if(instance.createTableOperator(p.get('KEEP_SQL')).execute()!==0)throw Error('Wrong diagnostic result');
+      instance.returnMap.put('REPLAY_CHECKED',true);
+    `),
+    ];
+    f.document.functions.push(parent);
+  }
+  f.follow.scripts = [script(child(f.batch.id))];
+  const mappings = (source: string) =>
+    `PROMPT_CALL(${f.follow.id}),PROMPT_CALL_TO_PUT(${source}),PROMPT_CALL_TO_PUT_TO(INPUT),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${source})`;
+  f.batch.columns.find((field) => field.source === f.table.id + '.NOTE')!.options = mappings(
+    f.table.id + '.NOTE',
+  );
+  f.batch.batchFields!.find((field) => field.source === f.header.id + '.COMMENT')!.options =
+    mappings(f.header.id + '.COMMENT');
+  if (filter || routedCaller?.prompt === 'filter')
+    f.batch.filters.push({
+      source: f.table.id + '.NOTE',
+      caption: 'Note',
+      visible: true,
+      options: mappings(f.table.id + '.NOTE'),
+    });
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-prompt-review-')));
+  const id = store.create({ name: 'Review' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  const start = (functionId: string, parameters = {}) =>
+    store.startExecution(
+      id,
+      functionId,
+      { requestId: randomUUID(), definitionRevision: 1, parameters },
+      'owner',
+    );
+  await start(f.seed.id);
+  const reply = replies(store, id);
+  let state = await start(parent?.id ?? f.batch.id, { RETURN_TO: 'Kept' });
+  state = await reply(state, {
+    action: 'batchQuery',
+    query: { search: '', direction: 'asc', offset: 0 },
+  });
+  const row = batch(state).page!.records.find((row) => row.key.ID === '1')!;
+  if (filter) state = await reply(state, { action: 'batchPrompt', source: f.table.id + '.NOTE' });
+  if (routedCaller?.prompt !== 'filter')
+    state = await reply(state, {
+      action: 'batchButton',
+      source: batch(state).buttons.find((button) => button.action === 'NEXT')!.id,
+      selections: [{ key: row.key, revision: row.revision }],
+    });
+  const record = (key: typeof row.key) => {
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      bindSession(db, newRuntimeSession(db, f.document, 1), f.document);
+      return applicationRecord(db, f.edit.id, key);
+    } finally {
+      db.close();
+    }
+  };
+  return { ...f, store, id, reply, state, record };
+}
+
+test('RV-05 XF100 selection requery keeps the live return Map after self-routing', async () => {
+  const f = batchGroupingFixture('ReviewSelection');
+  probeRoutingSlots(f.table, true);
+  const list = newFunction('ReviewSelectionList', f.table, 'XF100');
+  const source = f.table.id + '.NOTE';
+  list.filters = [
+    {
+      source,
+      caption: 'Note',
+      visible: true,
+      options: `PROMPT_CALL(${f.follow.id}),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${source})`,
+    },
+  ];
+  f.follow.scripts = [
+    script(
+      `instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_TO','${list.id}');`,
+    ),
+  ];
+  f.document.functions.push(list);
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-selection-replay-')));
+  const id = store.create({ name: 'Selection replay' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  const start = (functionId: string, parameters = {}) =>
+    store.startExecution(
+      id,
+      functionId,
+      { requestId: randomUUID(), definitionRevision: 1, parameters },
+      'owner',
+    );
+  const reply = replies(store, id);
+  const query = () => ({
+    action: 'selectionQuery' as const,
+    query: { offset: 0, search: '', direction: 'asc' as const, refresh: randomUUID() },
+  });
+  try {
+    expect((await start(f.seed.id)).status).toBe('completed');
+    let state = await start(list.id, { RETURN_TO: 'Kept' });
+    state = await reply(state, query());
+    state = await reply(state, { action: 'selectionPrompt', source });
+    state = await reply(state, query());
+    const done = await reply(state, { cancel: true });
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result?.REPLAY_CHECKED).toBe(true);
+    expect(done.result).not.toHaveProperty('RETURN_TO');
+  } finally {
+    await store.closeExecutions();
+  }
+});
+
+test('RV-05 XF110 filter prompt routes self without rewriting diagnostic slots', async () => {
+  const f = await replayBatchSetup(
+    (id) => `
+    instance.returnMap.put('RETURN_CODE','99');
+    instance.returnMap.put('RETURN_TO','${id}');
+  `,
+    true,
+    true,
+  );
+  try {
+    expect(batch(f.state).stage).toBe('edit');
+    const done = await f.reply(f.state, {
+      action: 'batchButton',
+      source: batch(f.state).buttons.find((button) => button.action === 'UPDATE')!.id,
+      batchFollowUp: false,
+      batchValues: { [f.header.id + '.COMMENT']: 'batch draft' },
+    });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '20', REPLAY_CHECKED: true });
+    expect(done.result).not.toHaveProperty('RETURN_TO');
+  } finally {
+    await f.store.closeExecutions();
+  }
+});

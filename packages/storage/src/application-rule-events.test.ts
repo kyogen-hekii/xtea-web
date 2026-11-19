@@ -441,14 +441,15 @@ for (const retained of [false, true])
       .map((phase) => 'D:AR,BU/' + phase + '|D:BU/' + phase + '|')
       .join('');
     const initial = 'H:BR|' + hb + ('D:BR|' + db).repeat(2) + 'H:AR,BU/AS()|H:BU/AS()|';
-    const before =
-      hb + db + d('BD') + 'H:BD/AS()|' + d('BC') + 'H:AR,BU/AS()|H:BU/AS()|D:BU/AS()|D:BC/AS()|';
-    // header AU is deferred until all row after-events; CHECK has none.
+    // Native removeRow queues a single BD before automatic CHECK. SAVE repeats
+    // validation of current/new rows, not removal, and only SAVE runs after-events.
+    const removal = d('BD') + 'H:BD/AS()|';
+    const validation = hb + db + d('BC') + 'H:AR,BU/AS()|H:BU/AS()|D:BU/AS()|D:BC/AS()|';
     header.scripts.push(
       rule(
         'AU',
         '',
-        `var expected=${JSON.stringify(initial + before.repeat(2) + 'D:AD|D:AU|D:AC|')};if(instance.getVariant('events')!==expected) throw Error('event order: '+instance.getVariant('events'));instance.returnMap.put('ORDER_OK',true);`,
+        `var expected=${JSON.stringify(initial + removal + validation.repeat(2) + 'D:AD|D:AU|D:AC|')};if(instance.getVariant('events')!==expected) throw Error('event order: '+instance.getVariant('events'));instance.returnMap.put('ORDER_OK',true);`,
       ),
     );
     store.saveApplication(id, 1, definition);

@@ -105,6 +105,7 @@ import {
   loadAggregateAsync,
   applicationFieldOptions,
   validateAggregateAdditionDraft,
+  aggregateSqlChanges,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering } from './numbering-journal';
@@ -129,7 +130,12 @@ import {
   RuleVMError,
   adapterTransferError,
 } from './application-rule-execution';
-import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
+import {
+  consumeInitialMessage,
+  SelectionInitialMessageError,
+  validateReturnMap,
+} from './application-argument-contracts';
+import { installSqlReplay } from './application-sql-replay';
 import {
   readCallWireParameters,
   type MapTransfer,
@@ -213,6 +219,7 @@ type Boundary = {
   dirty: boolean;
   active: boolean;
   outputs: Set<string>;
+  sqlCheckpoint?: number;
 };
 
 /** One VM stack per invocation; a dialog suspends it without repeating previous side effects. */
@@ -353,6 +360,7 @@ export class ScriptExecution {
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
   private reportPreviewGeneration = 0;
+  private removalCheckpointPreview?: Boundary;
   private aggregateParked = false;
   /** Runtime requests may use another connection only during a clean top-level aggregate wait. */
   get runtimeIdleAggregate() {
@@ -408,11 +416,14 @@ export class ScriptExecution {
 
   private rebaseBoundaries(checkpoint = true) {
     this.assertTransactionOwner();
+    let sqlCheckpoint: number | undefined;
     for (const boundary of this.boundaries) {
       if (checkpoint) {
         boundary.session = structuredClone(this.session);
         boundary.dirty = this.dirty;
         boundary.outputs = new Set(this.outputs.keys());
+        if (boundary.sqlCheckpoint !== undefined)
+          boundary.sqlCheckpoint = sqlCheckpoint ??= aggregateSqlChanges(this.db);
       }
       this.db.exec('SAVEPOINT ' + boundary.name);
     }
@@ -898,6 +909,35 @@ export class ScriptExecution {
       return combined;
     } catch (error) {
       this.endBoundary(boundary, true);
+      if (error instanceof SelectionInitialMessageError) {
+        const rules = this.selectionRules;
+        if (rules && this.selectionContract) {
+          const recovery = this.boundary();
+          const endPreview = beginTransactionPreview(this.db);
+          this.previewDepth++;
+          try {
+            const snapshot = rules.snapshotMaps();
+            this.selectionContract.parameters = snapshot.parameters;
+            this.selectionContract.returned = snapshot.returnMap;
+            this.selectionContract.graph = snapshot.graph;
+          } catch (captureError) {
+            this.closeSelectionRules();
+            throw terminalHostError(captureError);
+          } finally {
+            this.previewDepth--;
+            endPreview();
+            this.endBoundary(recovery, true);
+          }
+        }
+        this.selectionPage = this.selectionAllPage = selectionDialog.page = undefined;
+        this.selectionLastQuery = selectionDialog.lastQuery = undefined;
+        this.selectionReadCount = 0;
+        this.offered.clear();
+        this.offeredOrder.clear();
+        this.selectionReadSnapshot.clear();
+        recoverNumbering(this.db);
+        throw error;
+      }
       const fatal = error instanceof RuleScriptError || !(error instanceof StorageError);
       let snapshot: SelectionReadError['snapshot'];
       try {
@@ -2885,10 +2925,9 @@ export class ScriptExecution {
       const message = error instanceof Error ? error.message : String(error);
       const readError = error instanceof SelectionReadError;
       const afterWrite = error instanceof BatchAfterWriteError;
-      const errorKeys =
-        readError || afterWrite
-          ? { RETURN_CODE: '99' }
-          : { RETURN_CODE: '99', RETURN_MESSAGE: message };
+      // The exception belongs to the diagnostic log, not the business Map,
+      // including failures in SubList CHECK/UPDATE and routed prompts.
+      const errorKeys = { RETURN_CODE: '99' };
       this.selectionRules?.mergeReturnMap(errorKeys);
       const snapshot = readError ? error.snapshot : undefined;
       if (snapshot) capture(snapshot.graph);
@@ -3272,6 +3311,58 @@ export class ScriptExecution {
           dispose();
         };
         if (check) this.previewDepth++;
+        let removalRow: Boundary | undefined;
+        let automaticRemovalCheck = false;
+        let removalCheckpointed = false;
+        const ownsRemovalCheckpoint = () =>
+          reply.action === 'check' &&
+          this.previewDepth === 1 &&
+          !TableEvaluators.inOperation(this.db);
+        const endRemovalRow = (rollback: boolean) => {
+          if (!removalRow) return;
+          if (this.removalCheckpointPreview === removalRow)
+            this.removalCheckpointPreview = undefined;
+          this.endBoundary(removalRow, rollback);
+          removalRow = undefined;
+        };
+        const removalWrites: { invalidate: () => void; commits: number }[] = [];
+        const removalTurn = {
+          checkpointChanges: () => attempt.sqlCheckpoint,
+          onWrite: (invalidate: () => void) => {
+            removalWrites.push({ invalidate, commits: this.state.commits });
+            if (!ownsRemovalCheckpoint() || closing || this.stopped) return;
+            // XF310 queues and checkpoints each removal gesture separately.
+            // Only the host may checkpoint the row. Guest CHECK remains dry.
+            endPreview?.();
+            this.previewDepth--;
+            try {
+              this.commit();
+              removalCheckpointed = true;
+            } finally {
+              endPreview = beginTransactionPreview(this.db);
+              this.previewDepth++;
+            }
+          },
+          beforeRow: () => {
+            if (!check) return;
+            removalRow = this.boundary();
+            if (ownsRemovalCheckpoint()) this.removalCheckpointPreview = removalRow;
+          },
+          beforeAutomaticCheck: () => {
+            automaticRemovalCheck = true;
+          },
+          afterRow: (admitted: boolean) => {
+            automaticRemovalCheck = false;
+            endRemovalRow(!admitted);
+          },
+        };
+        const endAttempt = (rollback: boolean) => {
+          endRemovalRow(true);
+          this.endBoundary(attempt, rollback);
+          if (rollback)
+            for (const effect of removalWrites)
+              if (effect.commits === this.state.commits) effect.invalidate();
+        };
         let reconciliationAttempted = false;
         let beforeUpdateFault: RuleScriptError | undefined;
         let checkHeaderFailed = false;
@@ -3302,7 +3393,7 @@ export class ScriptExecution {
             throw this.terminalHostFailure;
           }
           if (closeMessage) this.appendLog(closeMessage);
-          this.endBoundary(attempt, true);
+          endAttempt(true);
           finishEdit(true);
           this.endBoundary(boundary, true);
           // The CHECK turn is already discarded. Leave its preview before
@@ -3348,7 +3439,7 @@ export class ScriptExecution {
               if (keepAdmissionSql) endPreview?.(true);
               endMappedPreview?.(true);
             }
-            this.endBoundary(attempt, rollback);
+            endAttempt(rollback);
           } finally {
             if (endRecoveryPreview) this.previewDepth--;
             endRecoveryPreview?.();
@@ -3660,6 +3751,7 @@ export class ScriptExecution {
             continue;
           }
           const deleting = reply.action === 'delete';
+          attempt.sqlCheckpoint = aggregateSqlChanges(this.db);
           if (deleting) {
             const confirmation = await this.dialog({
               kind: 'option',
@@ -3691,12 +3783,21 @@ export class ScriptExecution {
           let publishCheck = false;
           if (!deleting) {
             const result = await frame.writeAsync(reply.aggregate!, check, {
-              onBeforeUpdateFault,
+              // SAVE also needs the explicit-commit watermark so a retry
+              // does not replay BD whose SQL was already checkpointed.
+              removalTurn: reply.aggregate!.rows.some((row) => row.operation === 'delete')
+                ? removalTurn
+                : undefined,
+              onBeforeUpdateFault: check ? undefined : onBeforeUpdateFault,
               onCheckHeaderFault: (error, restoreNumbers) => {
-                if (!isOrdinaryScriptFault(error) || this.stopped) throw error;
+                // The removal boundary already owns this automatic CHECK and
+                // can refuse just its row without closing the retained editor.
+                if (automaticRemovalCheck || !isOrdinaryScriptFault(error) || this.stopped)
+                  throw error;
                 // Leave the numbering/preview stack in order before rolling back
                 // and rebasing the still-live edit and caller savepoints.
                 restoreNumbers();
+                endRemovalRow(true);
                 finishPreview();
                 if (
                   !this.previewDepth &&
@@ -3747,6 +3848,7 @@ export class ScriptExecution {
           if (check) {
             if (
               publishCheck &&
+              !removalCheckpointed &&
               this.previewDepth === 1 &&
               this.reportPreviewGeneration === reportPreviewBefore &&
               !TableEvaluators.inOperation(this.db)
@@ -3816,6 +3918,18 @@ export class ScriptExecution {
           if (endRejectedWriteTail) throw terminalHostError(error);
           if (this.stopped || exportingRoutedClose) throw error;
           if (
+            removalRow &&
+            automaticRemovalCheck &&
+            !ordinaryCancel() &&
+            isOrdinaryScriptFault(error)
+          ) {
+            // Automatic CHECK is still inside this removal's admission savepoint.
+            // A fault refuses this gesture, not the retained owner or earlier rows.
+            endAttempt(true);
+            message = error.message;
+            continue;
+          }
+          if (
             ordinaryCancel() &&
             isOrdinaryScriptFault(error) &&
             (reply.action === 'aggregateRow' || reply.action === 'aggregateAddition')
@@ -3823,7 +3937,7 @@ export class ScriptExecution {
             // A fault after BC has already closed cannot replace the live
             // cancellation Map. Host refusals escaped above and stay terminal.
             this.recordExceptionDiagnostic(error.message);
-            this.endBoundary(attempt, true);
+            endAttempt(true);
             return cancelledResult();
           }
           if (
@@ -3871,7 +3985,7 @@ export class ScriptExecution {
         } finally {
           cleanup(() => {
             try {
-              this.endBoundary(attempt, true);
+              endAttempt(true);
             } finally {
               stopFaultPreview?.();
               endMappedPreview?.();
@@ -5044,13 +5158,17 @@ export class ScriptExecution {
         depth > 0 && ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(ownerType ?? '');
       this.endBoundary(boundary, result.returnMap.RETURN_CODE === '99' && !pendingRead);
       if (renderedReport) {
-        // XF290:138–145,418–425 renders even for an ordinary 99. Keep its bytes
-        // separate from the unchanged child-99 SQL/session rollback. Parent frame
-        // cancellation/rejection still discards them through its output boundary.
-        this.outputs.set(renderedReport.id, renderedReport);
-        // An enclosing atomic Evaluator still owns all nested non-SQL effects.
-        if (TableEvaluators.inOperation(this.db))
-          TableEvaluators.onRollback(this.db, () => this.outputs.delete(renderedReport.id));
+        // XF290:138–145,418–425 renders even for an ordinary 99. Outside a
+        // preview, retain the bytes separately from the child-99 SQL rollback.
+        // Only a removal CHECK can commit while admitting the previewed row.
+        // In other previews, the caller still sees changes to shared attributes.
+        if (this.removalCheckpointPreview) this.session.attributes = boundary.session.attributes;
+        if (!this.previewDepth) {
+          this.outputs.set(renderedReport.id, renderedReport);
+          // An enclosing atomic Evaluator still owns all nested non-SQL effects.
+          if (TableEvaluators.inOperation(this.db))
+            TableEvaluators.onRollback(this.db, () => this.outputs.delete(renderedReport.id));
+        }
       }
       return result;
     } catch (error) {
@@ -5436,7 +5554,19 @@ export class ScriptExecution {
           const reply = await waiting;
           if (reply.action === 'selectionQuery') {
             if (reply.selections !== undefined) selected = structuredClone(reply.selections);
-            await this.querySelection(listing, reply.query!, depth);
+            try {
+              await this.querySelection(listing, reply.query!, depth);
+            } catch (error) {
+              if (!(error instanceof SelectionInitialMessageError)) throw error;
+              parameters = this.selectionContract.parameters;
+              returned = this.selectionContract.returned;
+              normalErrorReturn = returned.RETURN_CODE === '99';
+              actionError = error.message;
+              selected = [];
+              repeated = true;
+              continue;
+            }
+            actionError = '';
             selected = selected.filter(
               (selection) =>
                 this.offered.get(this.rowKey(selection.key))?.revision === selection.revision,
@@ -5971,6 +6101,12 @@ export class ScriptExecution {
         )
           deadline += Date.now() - began;
         return response;
+      }),
+    );
+    installSqlReplay(vm, this.db, this.document, functionId, evaluators, (run) =>
+      this.hostTurn(() => {
+        this.guard();
+        return run();
       }),
     );
     const tableBridge = vm.newFunction('__table', (request) =>

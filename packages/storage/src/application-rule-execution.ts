@@ -58,6 +58,7 @@ import {
   beginCheckpointProhibition,
 } from './application-transaction-preview';
 import type { MapTransfer, MapTransferRoots } from './application-map-transfer';
+import { installSqlReplay } from './application-sql-replay';
 import {
   isOfferProjection,
   primitiveGuestString,
@@ -466,6 +467,16 @@ export class RuleExecution {
       )
         this.deadline += Date.now() - began;
       return result;
+    });
+    installSqlReplay(vm, this.db, this.document, this.functionId, evaluators, (run) => {
+      if (this.terminalHostFailure) throw this.terminalHostFailure;
+      this.countApi();
+      try {
+        return run();
+      } catch (error) {
+        this.rememberHostFailure(error);
+        throw error;
+      }
     });
     bridge('__table', (input: OperatorRequest) => {
       evaluators.assertActive();
@@ -1943,9 +1954,8 @@ export class RuleExecution {
     const text = this.stringResult(() =>
       this.serialize(`__hostWireJSON((() => {
       const map=instance.parmMap;
-      const entry=__wireDescriptor(__mapBacking(map),'INITIAL_MESSAGE');
+      const entry=__readInitialMessageEntry(map);
       if(!entry) return {};
-      if(!__wireHasOwn(entry,'value')) __transportRefusal('INITIAL_MESSAGE accessor');
       const value=entry.value;
       if(value!==null && typeof value!=='string') return {invalid:true};
       __deleteHostMapKey(map,'INITIAL_MESSAGE');
@@ -1976,7 +1986,7 @@ export class RuleExecution {
       const graph=__nativeParse(${JSON.stringify(JSON.stringify(graph ?? null))});
       __restoreGraph(graph);
       if(graph?.parametersMapId && graph.parametersMapId===${JSON.stringify(sent?.parametersMapId)})
-        __replaceMapData(instance.parmMap,__restoreMap(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__graphRoots(graph.parameters)));
+        __restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),graph,'parameters');
     }`).dispose();
   }
 

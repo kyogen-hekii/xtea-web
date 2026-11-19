@@ -125,7 +125,9 @@ for (const schedule of [false, true])
       const start = s;
       const first = await h.begin(start);
       s = first;
-      for (const title of deleteCheckListTitles) {
+      // CHECK already admitted both removals. Native queued rows proceed to AD,
+      // not a second BD/checklist; cancelling header confirmation keeps the queue.
+      for (const title of deleteCheckListTitles.slice(2)) {
         expect(h.snapshot()).toEqual(before);
         s = await h.answer(s, title);
       }
@@ -136,7 +138,7 @@ for (const schedule of [false, true])
         TRACE:
           [
             ...deleteCheckListTitles.slice(0, 2),
-            ...deleteCheckListTitles.filter((title) => title !== 'Delete child'),
+            ...deleteCheckListTitles.slice(2).filter((title) => title !== 'Delete child'),
           ].join('|') + '|',
       });
       const after = h.snapshot();

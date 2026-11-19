@@ -741,7 +741,8 @@ test('CHECK rejects explicit commit without leaking business changes; cancel rem
   let s = await f.enter();
   s = await f.reply(s, { action: 'batchCheck', edits: f.edits(s, ['7', '7']) });
   expect(s.result?.RETURN_CODE).toBe('99');
-  expect(String(s.result?.RETURN_MESSAGE)).toContain('確定できません');
+  expect(s.result).not.toHaveProperty('RETURN_MESSAGE');
+  expect(s.logs.join('\n')).toContain('確定できません');
   expect(f.record().values[f.table.id + '.COUNT']).toBe('1');
   s = await f.enter();
   s = await f.reply(s, { cancel: true });

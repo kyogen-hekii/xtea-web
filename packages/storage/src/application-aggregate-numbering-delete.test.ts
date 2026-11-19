@@ -1,15 +1,16 @@
 import { expect, test, vi } from 'vitest';
-import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   newTable,
   newField,
   newFunction,
   executionReplySchema,
   type AggregateDialog,
+  type AppAggregate,
   type AggregateWrite,
   type ExecutionState,
   type ModelScript,
@@ -23,6 +24,8 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { AggregateFrame, stageAggregateAddition } from './application-runtime';
 import { bindSession, newRuntimeSession } from './application-session';
+import { isTerminalHostError } from './errors';
+import { numberingJournalPath } from './numbering-journal';
 const script = (id: string, event: string, phase: string, text: string): ModelScript => ({
   id,
   name: id,
@@ -96,7 +99,9 @@ function dialog(state: ExecutionState) {
   return state.pending!.dialog as AggregateDialog;
 }
 function input(state: ExecutionState): AggregateWrite {
-  const snapshot = dialog(state).snapshot;
+  return draftFromSnapshot(dialog(state).snapshot);
+}
+function draftFromSnapshot(snapshot: AppAggregate): AggregateWrite {
   return {
     key: snapshot.header.key,
     revision: snapshot.revision,
@@ -111,6 +116,97 @@ function input(state: ExecutionState): AggregateWrite {
     })),
   };
 }
+
+test.each([false, true])(
+  'RV-11 explicit CHECK publishes with an already queued removal (sync=%s)',
+  async (sync) => {
+    const f = setup();
+    const audit = newTable('CheckAudit', 'Check audit');
+    audit.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 8, nullable: false }];
+    audit.keys = [{ type: 'PK', fields: ['ID'] }];
+    f.document.tables.push(audit);
+    f.aggregate.details[0]!.scripts.push(
+      script(
+        'bd-audit',
+        'BD',
+        'BR()',
+        `
+    if(instance.createTableOperator('INSERT INTO ${audit.id} (ID) VALUES (1)').execute()!==1)
+      throw Error('BD replayed');`,
+      ),
+    );
+    f.aggregate.scripts.push(
+      script(
+        'check-audit',
+        'BU',
+        'AS()',
+        `
+    if(${f.header.id}_TITLE.value==='checked' &&
+        instance.createTableOperator('INSERT INTO ${audit.id} (ID) VALUES (2)').execute()!==1)
+      throw Error('CHECK write rejected');`,
+      ),
+    );
+    const revision = f.apply();
+    const before = f.raw();
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'), !sync);
+    let frame: AggregateFrame | undefined;
+    try {
+      const rows = () =>
+        db
+          .prepare(
+            'SELECT ID FROM ' + quote(physicalTable(db, f.document.id, audit.id)) + ' ORDER BY ID',
+          )
+          .all();
+      let state: ExecutionState | undefined;
+      let draft: AggregateWrite;
+      let syncCommits = 0;
+      if (sync) {
+        bindSession(db, newRuntimeSession(db, f.document, revision), f.document);
+        frame = new AggregateFrame(db, f.aggregate.id, f.key);
+        draft = draftFromSnapshot(frame.offer);
+      } else {
+        state = await f.start();
+        draft = input(state);
+      }
+      draft.rows[0]!.operation = 'delete';
+      const check = async (count: number) => {
+        if (frame) {
+          frame.write(draft, true, () => syncCommits++);
+          expect(syncCommits).toBe(count);
+        } else {
+          state = await f.reply(state!, { action: 'check', aggregate: draft });
+          const offer = dialog(state);
+          expect(offer.message).toContain('まだ保存');
+          draft.offerRevision = offer.snapshot.offerRevision;
+          expect(state.commits).toBe(count);
+        }
+      };
+      await check(1);
+      expect(rows()).toEqual([{ ID: 1 }]);
+      draft.header = { TITLE: 'checked' };
+      await check(2);
+      expect(rows()).toEqual([{ ID: 1 }, { ID: 2 }]);
+      if (state) {
+        const done = await f.reply(state, { cancel: true });
+        expect(done.status).toBe('completed');
+      }
+      expect(rows()).toEqual([{ ID: 1 }, { ID: 2 }]);
+      const after = f.raw();
+      expect(after.header).toEqual(before.header);
+      expect(after.rows).toEqual(before.rows);
+      expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+      expect(after.history.slice(before.history.length).map((row) => row.operation)).toEqual([
+        'operator-insert',
+        'operator-insert',
+      ]);
+      expect(after.versions.filter((row) => row.table_id === audit.id)).toHaveLength(2);
+    } finally {
+      if (frame) frame.close();
+      else db.close();
+      await f.store.closeExecutions();
+    }
+  },
+);
 
 test('aggregate sub-DB header or changed detail refuses save and delete before events or audit', async () => {
   for (const target of ['header', 'detail'] as const) {
@@ -2043,3 +2139,710 @@ test('empty header DELETE supplies initialized detail/alias bindings and wildcar
   expect(state.status, JSON.stringify(state)).toBe('completed');
   expect(state.result!.RETURN_CODE).toBe('30');
 });
+
+test('removed-row admission survives repeated CHECK/save, but edited input and undo revalidate without stale vetoes', async () => {
+  const f = setup(false, 2);
+  f.aggregate.details[0]!.scripts.push(
+    script(
+      'count-removal',
+      'BD',
+      'BR()',
+      `
+    instance.returnMap.put('BD_COUNT',Number(instance.returnMap.get('BD_COUNT')||0)+1);
+    if(Entries_TEXT.value==='protected') Entries_TEXT.setError('changed removal veto');`,
+    ),
+  );
+  f.aggregate.scripts.push(
+    script(
+      'count-at-check',
+      'BU',
+      'AS()',
+      `
+    instance.getFieldObjectByID('${f.header.id}','TITLE').setWarning(String(instance.returnMap.get('BD_COUNT')||0));`,
+    ),
+  );
+  f.apply();
+  let state = await f.start();
+  const request = input(state);
+  const beforeRows = f.raw().rows.length;
+  request.rows[0]!.operation = 'delete';
+  const check = async () => {
+    state = await f.reply(state, { action: 'check', aggregate: request });
+    request.offerRevision = dialog(state).snapshot.offerRevision;
+    return dialog(state);
+  };
+  for (let i = 0; i < 2; i++) {
+    const d = await check();
+    expect(d.message).toContain('まだ保存');
+    expect(d.snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning).toBe('1');
+  }
+  request.rows[0]!.values.TEXT = 'protected';
+  expect((await check()).message).toContain('changed removal veto');
+  request.rows[0]!.values.TEXT = 'allowed';
+  expect((await check()).message).toContain('まだ保存');
+  expect(dialog(state).snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning).toBe('3');
+  request.rows[0]!.operation = 'update';
+  request.rows[1]!.operation = 'delete';
+  expect((await check()).message).toContain('まだ保存');
+  expect(dialog(state).snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning).toBe('4');
+  state = await f.reply(state, { action: 'save', aggregate: request });
+  expect(state.status, JSON.stringify(state)).toBe('completed');
+  expect(state.result!.BD_COUNT).toBe(4);
+  expect(f.raw().rows).toHaveLength(beforeRows - 1);
+});
+
+for (const route of [
+  'save',
+  'cancel',
+  'check-retry',
+  'save-retry',
+  'commit-retry',
+  'sync-save',
+] as const)
+  test(`RV-FIX-1118b-1111A-01 effectful row removal ${route}: checkpoint or invalidate together`, async () => {
+    const f = setup(false, 2);
+    const log = newTable('RemovalEffects', 'Removal effects');
+    log.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 9, nullable: false }];
+    log.keys = [{ type: 'PK', fields: ['ID'] }];
+    log.attributes.UpdateCounter = '*NONE';
+    f.document.tables.push(log);
+    const insert = (id: number) =>
+      `instance.createTableOperator('INSERT INTO ${log.id} VALUES (${id})').execute();`;
+    f.aggregate.details[0]!.scripts.push(
+      script(
+        'remove-effect',
+        'BD',
+        'BR()',
+        `
+      ${insert(1)}
+      ${route === 'commit-retry' ? 'instance.commit();' : ''}
+      instance.setVariant('removed',true);
+      instance.returnMap.put('BD_RUNS',Number(instance.returnMap.get('BD_RUNS')||0)+1);`,
+      ),
+    );
+    f.aggregate.scripts.push(
+      script(
+        'tail-effect',
+        'BU',
+        'AS()',
+        `
+      if(instance.getVariant('removed') && !instance.getVariant('tail')) {
+        ${insert(2)}
+        instance.setVariant('tail',true);
+      }
+      if(instance.getVariant('removed') && ${route.endsWith('-retry')} && ${f.header.id}_TITLE.value==='original')
+        ${f.header.id}_TITLE.setError('correct header to retry');`,
+      ),
+    );
+    const revision = f.apply();
+    const readEffects = () => {
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'), true);
+      try {
+        return db
+          .prepare(
+            'SELECT ID FROM ' + quote(physicalTable(db, f.document.id, log.id)) + ' ORDER BY ID',
+          )
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    const initial = f.raw();
+    if (route === 'sync-save') {
+      const snapshot = f.store.applicationAggregate(f.id, 'Aggregate', f.key, 'owner');
+      const draft: AggregateWrite = {
+        key: snapshot.header.key,
+        revision: snapshot.revision,
+        definitionRevision: revision,
+        offerRevision: snapshot.offerRevision,
+        header: {},
+        rows: snapshot.rows.map((row, i) => ({
+          operation: i === 0 ? 'delete' : 'update',
+          key: row.key,
+          revision: row.revision,
+          values: {},
+        })),
+      };
+      expect(f.store.writeApplicationAggregate(f.id, 'Aggregate', draft, 'owner', true)).toEqual({
+        checked: true,
+      });
+      expect(readEffects()).toEqual([{ ID: 1 }, { ID: 2 }]);
+      expect(f.raw().header).toEqual(initial.header);
+      expect(f.raw().rows).toEqual(initial.rows);
+      expect(f.raw().history).toHaveLength(initial.history.length + 2);
+      expect(f.raw().versions.filter((row) => row.table_id === log.id)).toHaveLength(2);
+      expect(f.store.writeApplicationAggregate(f.id, 'Aggregate', draft, 'owner').updated).toBe(
+        true,
+      );
+      expect(readEffects()).toEqual([{ ID: 1 }, { ID: 2 }]);
+      expect(f.raw().rows).toHaveLength(initial.rows.length - 1);
+      return;
+    }
+    let state = await f.start();
+    const draft = input(state);
+    draft.definitionRevision = revision;
+    draft.rows[0]!.operation = 'delete';
+    const turn = async (action: 'check' | 'save') => {
+      state = await f.reply(state, { action, aggregate: draft });
+      if (state.pending?.dialog.kind === 'aggregate')
+        draft.offerRevision = state.pending.dialog.snapshot.offerRevision;
+    };
+    const first = route === 'save-retry' || route === 'commit-retry' ? 'save' : 'check';
+    await turn(first);
+    if (route.endsWith('-retry')) {
+      expect(dialog(state).message).toContain('correct header to retry');
+      expect(readEffects()).toEqual(
+        route === 'save-retry'
+          ? []
+          : route === 'check-retry'
+            ? [{ ID: 1 }, { ID: 2 }]
+            : [{ ID: 1 }],
+      );
+      expect(state.commits).toBe(route === 'save-retry' ? 0 : 1);
+      expect(f.raw().header).toEqual(initial.header);
+      expect(f.raw().rows).toEqual(initial.rows);
+      draft.header = { TITLE: 'corrected' };
+      await turn(first);
+    }
+    if (first === 'check') {
+      expect(dialog(state).message).toContain('まだ保存');
+      expect(state.commits).toBe(1);
+      expect(readEffects()).toEqual([{ ID: 1 }, { ID: 2 }]);
+      expect(f.raw().header).toEqual(initial.header);
+      expect(f.raw().rows).toEqual(initial.rows);
+      expect(f.raw().history).toHaveLength(initial.history.length + 2);
+      expect(f.raw().versions.filter((row) => row.table_id === log.id)).toHaveLength(2);
+      if (route === 'cancel') state = await f.reply(state, { cancel: true });
+      else {
+        // Rechecking and then saving must both leave the durable BD untouched.
+        await turn('check');
+        expect(state.commits).toBe(1);
+        expect(readEffects()).toEqual([{ ID: 1 }, { ID: 2 }]);
+        await turn('save');
+      }
+    }
+    expect(state.status, JSON.stringify(state)).toBe('completed');
+    expect(state.result?.BD_RUNS).toBe(route === 'save-retry' ? 2 : 1);
+    expect(readEffects()).toEqual(first === 'check' ? [{ ID: 1 }, { ID: 2 }] : [{ ID: 1 }]);
+    expect(f.raw().rows).toHaveLength(initial.rows.length - (route === 'cancel' ? 0 : 1));
+  });
+
+for (const sync of [false, true])
+  for (const refuse of [0, 1, 2])
+    test(`RV-01 per-row SQL, audit and versions: sync=${sync}, refuse=${refuse}`, async () => {
+      const f = setup(false, 2);
+      const log = newTable('RemovalLog', 'Removal log');
+      log.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 9, nullable: false }];
+      log.keys = [{ type: 'PK', fields: ['ID'] }];
+      log.attributes.UpdateCounter = '*NONE';
+      f.document.tables.push(log);
+      f.aggregate.details[0]!.scripts.push(
+        script(
+          'bd-write',
+          'BD',
+          'BR()',
+          `
+        var n=Number(Entries_POS.value);
+        instance.createTableOperator('INSERT INTO ${log.id} VALUES ('+n+')').execute();
+        instance.returnMap.put('runs'+n,Number(instance.returnMap.get('runs'+n)||0)+1);
+        if(n===${refuse} && Entries_TEXT.value!=='corrected') Entries_TEXT.setError('refuse '+n);
+      `,
+        ),
+      );
+      const revision = f.apply(),
+        initial = f.raw();
+      const observe = () => {
+        const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'), true);
+        try {
+          return db
+            .prepare(
+              'SELECT ID FROM ' + quote(physicalTable(db, f.document.id, log.id)) + ' ORDER BY ID',
+            )
+            .all();
+        } finally {
+          db.close();
+        }
+      };
+      let state = sync ? undefined : await f.start();
+      const snapshot = sync
+        ? f.store.applicationAggregate(f.id, 'Aggregate', f.key, 'owner')
+        : dialog(state!).snapshot;
+      const draft: AggregateWrite = {
+        key: snapshot.header.key,
+        revision: snapshot.revision,
+        definitionRevision: revision,
+        offerRevision: snapshot.offerRevision,
+        header: {},
+        rows: snapshot.rows.map((row) => ({
+          operation: 'delete',
+          key: row.key,
+          revision: row.revision,
+          values: {},
+        })),
+      };
+      const turn = async (action: 'check' | 'save', refusal?: string) => {
+        if (sync) {
+          const run = () =>
+            action === 'check'
+              ? f.store.writeApplicationAggregate(f.id, 'Aggregate', draft, 'owner', true)
+              : f.store.writeApplicationAggregate(f.id, 'Aggregate', draft, 'owner');
+          if (refusal) expect(run).toThrow(refusal);
+          else
+            expect(run()).toMatchObject(action === 'check' ? { checked: true } : { updated: true });
+        } else {
+          state = await f.reply(state!, { action, aggregate: draft });
+          if (action === 'check') {
+            expect(dialog(state!).message).toContain(refusal ?? 'まだ保存');
+            draft.offerRevision = dialog(state!).snapshot.offerRevision;
+          } else expect(state!.status, JSON.stringify(state)).toBe('completed');
+        }
+      };
+      const afterCheck = (ids: number[]) => {
+        const database = f.raw();
+        expect(observe()).toEqual(ids.map((ID) => ({ ID })));
+        expect(database.header).toEqual(initial.header);
+        expect(database.rows).toEqual(initial.rows);
+        expect(database.history.slice(0, initial.history.length)).toEqual(initial.history);
+        expect(
+          database.history
+            .slice(initial.history.length)
+            .map((row) => JSON.parse(String(row.after_json)).rows[0].ID)
+            .map(Number),
+        ).toEqual(ids);
+        expect(database.versions.filter((row) => row.table_id !== log.id)).toEqual(
+          initial.versions,
+        );
+        expect(database.versions.filter((row) => row.table_id === log.id)).toHaveLength(ids.length);
+        return database;
+      };
+      await turn('check', refuse ? 'refuse ' + refuse : undefined);
+      const prefix = afterCheck(refuse === 0 ? [1, 2] : refuse === 2 ? [1] : []);
+      if (!sync) expect(state!.commits).toBe(refuse === 0 ? 2 : refuse === 2 ? 1 : 0);
+      if (refuse) {
+        draft.rows[refuse - 1]!.values.TEXT = 'corrected';
+        await turn('check');
+      }
+      const admitted = afterCheck([1, 2]);
+      if (!sync) expect(state!.commits).toBe(2);
+      expect(admitted.history.slice(0, prefix.history.length)).toEqual(prefix.history);
+      expect(
+        admitted.versions.filter((row) => row.table_id === log.id).slice(0, refuse === 2 ? 1 : 0),
+      ).toEqual(
+        prefix.versions.filter((row) => row.table_id === log.id).slice(0, refuse === 2 ? 1 : 0),
+      );
+      await turn('save');
+      expect(observe()).toEqual([{ ID: 1 }, { ID: 2 }]);
+      expect(f.raw().rows).toHaveLength(initial.rows.length - 2);
+      expect(f.raw().history.slice(0, admitted.history.length)).toEqual(admitted.history);
+      if (!sync)
+        expect(state!.result).toMatchObject({
+          runs1: refuse === 1 ? 2 : 1,
+          runs2: refuse === 2 ? 2 : 1,
+        });
+      await f.store.closeExecutions();
+    });
+
+for (const sync of [false, true])
+  test(`RV-01 automatic BU exception rolls back only its pending removal sync=${sync}`, async () => {
+    const f = setup(false, 2),
+      log = newTable('RemovalAutoCheck', 'Removal auto CHECK');
+    const { numbers } = numberingFixture('RemovalDry');
+    f.document.tables.push(numbers);
+    f.document.attributes.NumberingTable = numbers.id;
+    f.document.functions.push(newFunction('RemovalControl', numbers, 'XF200'));
+    log.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 9, nullable: false }];
+    log.keys = [{ type: 'PK', fields: ['ID'] }];
+    log.attributes.UpdateCounter = '*NONE';
+    f.document.tables.push(log);
+    f.aggregate.details[0]!.scripts.push(
+      script(
+        'bd-write',
+        'BD',
+        'BR()',
+        `
+      var id=Number(Entries_POS.value);
+      instance.createTableOperator('INSERT INTO ${log.id} VALUES ('+id+')').execute();
+      instance.setVariant('pendingRemoval',id);
+      instance.setVariant('handledAutomatic',false);
+    `,
+      ),
+    );
+    f.aggregate.scripts.push(
+      script(
+        'check-error',
+        'BU',
+        'BR()',
+        `
+      var id=instance.getVariant('pendingRemoval');
+      if(id && !instance.getVariant('handledAutomatic')) {
+        instance.setVariant('handledAutomatic',true);
+        var controlSql="SELECT NRCURRENT,UPDCOUNTER FROM ${numbers.id} WHERE IDNUMBER='PLAIN'";
+        var baseline=instance.createTableOperator(controlSql);
+        if(!baseline.next()) throw Error('missing control row');
+        var before=Number(baseline.getValueOf('UPDCOUNTER'));
+        var first=session.getNextNumber('PLAIN');
+        var control=instance.createTableOperator(controlSql);
+        if(!control.next() || Number(control.getValueOf('NRCURRENT'))!==2)
+          throw Error('raw SELECT missed provisional numbering');
+        var seen=Number(control.getValueOf('NRCURRENT'));
+        var counter=Number(control.getValueOf('UPDCOUNTER'));
+        if(counter!==before+1) throw Error('raw SELECT missed provisional update counter');
+        var second=session.getNextNumber('PLAIN');
+        var named=instance.createTableOperator('Select','${numbers.id}');
+        named.addKeyValue('IDNUMBER','PLAIN');
+        if(!named.next() || Number(named.getValueOf('NRCURRENT'))!==3 || Number(named.getValueOf('UPDCOUNTER'))!==counter+1)
+          throw Error('named SELECT missed provisional numbering');
+        if(first!=='N001' || second!=='N002') throw Error('incorrect dry allocations');
+        instance.createTableOperator('INSERT INTO ${log.id} VALUES ('+(seen*5+id)+')').execute();
+        ${f.header.id}_TITLE.value='unsaved BU value';
+        if(id===2 && !instance.getVariant('failed')) {
+          instance.setVariant('failed',true);throw Error('second automatic CHECK failed');
+        }
+      }
+    `,
+      ),
+    );
+    const revision = f.apply();
+    f.store.writeApplicationRecord(f.id, 'RemovalControl', 'create', {
+      definitionRevision: revision,
+      values: { IDNUMBER: 'PLAIN', NRCURRENT: '1', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+    });
+    const counter = () =>
+      f.store.applicationRecord(f.id, 'RemovalControl', { IDNUMBER: 'PLAIN' }).values[
+        numbers.id + '.NRCURRENT'
+      ];
+    const baseline = f.raw();
+    const controlValues = () => {
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'), true);
+      try {
+        return db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, numbers.id)))
+          .get();
+      } finally {
+        db.close();
+      }
+    };
+    const initialControl = controlValues();
+    let state = sync ? undefined : await f.start();
+    const snapshot = sync
+      ? f.store.applicationAggregate(f.id, 'Aggregate', f.key, 'owner')
+      : dialog(state!).snapshot;
+    const draft: AggregateWrite = {
+      key: snapshot.header.key,
+      revision: snapshot.revision,
+      definitionRevision: revision,
+      offerRevision: snapshot.offerRevision,
+      header: {},
+      rows: snapshot.rows.map((row) => ({
+        operation: 'delete',
+        key: row.key,
+        revision: row.revision,
+        values: {},
+      })),
+    };
+    const check = () => f.store.writeApplicationAggregate(f.id, 'Aggregate', draft, 'owner', true);
+    if (sync) expect(check).toThrow('second automatic CHECK failed');
+    else {
+      state = await f.reply(state!, { action: 'check', aggregate: draft });
+      expect(state.commits, JSON.stringify(state)).toBe(1);
+      expect(JSON.stringify(state)).toContain('second automatic CHECK failed');
+    }
+    const after = f.raw();
+    expect(after.rows).toEqual(baseline.rows);
+    expect(after.header).toEqual(baseline.header);
+    expect(
+      after.history
+        .slice(baseline.history.length)
+        .map((row) => JSON.parse(String(row.after_json)).rows[0]!.ID),
+    ).toEqual(['1', '11']);
+    expect(after.versions.filter((row) => row.table_id === log.id)).toHaveLength(2);
+    expect(counter()).toBe('1');
+    expect(controlValues()).toEqual(initialControl);
+    expect(after.versions.filter((row) => row.table_id === numbers.id)).toEqual(
+      baseline.versions.filter((row) => row.table_id === numbers.id),
+    );
+    const physicalIds = () => {
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'), true);
+      try {
+        return db
+          .prepare(
+            'SELECT ID FROM ' + quote(physicalTable(db, f.document.id, log.id)) + ' ORDER BY ID',
+          )
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    expect(physicalIds()).toEqual([{ ID: 1 }, { ID: 11 }]);
+    // In either owner, row 1's unique insert must not replay on retry.
+    if (sync) expect(check()).toEqual({ checked: true });
+    else {
+      expect(dialog(state!).message).toContain('second automatic CHECK failed');
+      state = await f.reply(state!, { action: 'check', aggregate: draft });
+      expect(dialog(state).message).toContain('まだ保存');
+      expect(state.commits).toBe(2);
+      await f.reply(state, { cancel: true });
+    }
+    expect(physicalIds()).toEqual([{ ID: 1 }, { ID: 2 }, { ID: 11 }, { ID: 12 }]);
+    expect(counter()).toBe('1');
+    expect(controlValues()).toEqual(initialControl);
+    expect(f.raw().versions.filter((row) => row.table_id === numbers.id)).toEqual(
+      baseline.versions.filter((row) => row.table_id === numbers.id),
+    );
+    expect(f.raw().history).toHaveLength(baseline.history.length + 4);
+    expect(f.raw().header).toEqual(baseline.header);
+    expect(f.raw().history.slice(0, after.history.length)).toEqual(after.history);
+    const finalVersions = f.raw().versions.filter((row) => row.table_id === log.id);
+    expect(finalVersions).toHaveLength(4);
+    expect(finalVersions).toEqual(
+      expect.arrayContaining(after.versions.filter((row) => row.table_id === log.id)),
+    );
+    await f.store.closeExecutions();
+  });
+
+test.each(['retained', 'sync', 'nested'] as const)(
+  'RV-01 restore conflict is terminal after a normal BU return (%s)',
+  async (owner) => {
+    const f = setup(false, 2);
+    const { numbers } = numberingFixture('RestoreControl');
+    const log = newTable('RestoreEffects', 'Restore effects');
+    log.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 9, nullable: false }];
+    log.keys = [{ type: 'PK', fields: ['ID'] }];
+    log.attributes.UpdateCounter = '*NONE';
+    f.document.tables.push(numbers, log);
+    f.document.attributes.NumberingTable = numbers.id;
+    f.document.functions.push(newFunction('RestoreNumbers', numbers, 'XF200'));
+    const insert = (id: number | string) =>
+      `instance.createTableOperator('INSERT INTO ${log.id} VALUES ('+(${id})+')').execute()`;
+    const diagnostic = '確認中に仮採番の制御行が変更されました。';
+    f.aggregate.details[0]!.scripts.push(
+      script(
+        'capture-row',
+        'BD',
+        'BR()',
+        `
+      var id=Number(Entries_POS.value); ${insert('id')}; instance.setVariant('pending',id);
+    `,
+      ),
+    );
+    f.aggregate.scripts.push(
+      script(
+        'restore-conflict',
+        'BU',
+        'BR()',
+        `
+      var pending=instance.getVariant('pending');
+      if(pending) {
+        instance.setVariant('pending',0);
+        if(session.getNextNumber('PLAIN')!=='N001') throw Error('expected first provisional number');
+        if(pending===2) {
+          var changed=instance.createTableOperator("UPDATE ${numbers.id} SET NRCURRENT=29 WHERE NRCURRENT=2").execute();
+          if(changed!==1) throw Error('expected visible provisional counter update');
+        }
+        ${insert('10+pending')};
+        if(pending===2) {
+          var cell=${f.header.id}_TITLE, original=cell.toJSON, recoveryWarning=cell.warning;
+          var readingRecovery=false, consumed=false;
+          cell.toJSON=function(key) {
+            readingRecovery=arguments.length===0;
+            try { return Reflect.apply(original,this,arguments); }
+            finally { readingRecovery=false; }
+          };
+          Object.defineProperty(cell,'warning',{
+            get:function(){
+              if(readingRecovery && !consumed) { consumed=true; throw Error('one-shot recovery getter'); }
+              return recoveryWarning;
+            },
+            set:function(value){ recoveryWarning=value; }
+          });
+        }
+      }
+    `,
+      ),
+    );
+    if (owner === 'nested') {
+      const parent = newFunction('RestoreParent', f.header, 'XF000');
+      parent.scripts = [
+        script(
+          'catch-commit',
+          'execute',
+          '',
+          `
+        ${insert(99)};
+        try {instance.callFunction('Aggregate',instance.parmMap);} catch(e) {}
+        try {instance.commit();} catch(e) {}
+      `,
+        ),
+      ];
+      f.document.functions.push(parent);
+    }
+    const revision = f.apply();
+    f.store.writeApplicationRecord(f.id, 'RestoreNumbers', 'create', {
+      definitionRevision: revision,
+      values: { IDNUMBER: 'PLAIN', NRCURRENT: '1', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+    });
+    const capture = () => {
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'), true);
+      const journal = new DatabaseSync(numberingJournalPath(db), { readOnly: true });
+      try {
+        const rows = (table: string) =>
+          db
+            .prepare(
+              'SELECT * FROM ' + quote(physicalTable(db, f.document.id, table)) + ' ORDER BY rowid',
+            )
+            .all();
+        return {
+          counters: rows(numbers.id),
+          effects: rows(log.id),
+          events: journal.prepare('SELECT * FROM events ORDER BY sequence').all(),
+        };
+      } finally {
+        journal.close();
+        db.close();
+      }
+    };
+    const before = f.raw(),
+      counters = capture();
+    try {
+      if (owner === 'sync') {
+        const snapshot = f.store.applicationAggregate(f.id, 'Aggregate', f.key, 'owner');
+        const aggregate: AggregateWrite = {
+          key: snapshot.header.key,
+          revision: snapshot.revision,
+          definitionRevision: revision,
+          offerRevision: snapshot.offerRevision,
+          header: {},
+          rows: snapshot.rows.map((row) => ({
+            key: row.key,
+            revision: row.revision,
+            operation: 'delete',
+            values: {},
+          })),
+        };
+        const error = (() => {
+          try {
+            f.store.writeApplicationAggregate(f.id, 'Aggregate', aggregate, 'owner', true);
+          } catch (err) {
+            return err;
+          }
+          return undefined;
+        })();
+        expect(isTerminalHostError(error)).toBe(true);
+        expect(error).toMatchObject({ status: 409, message: expect.stringContaining(diagnostic) });
+      } else {
+        const state = await f.start(f.key, {}, owner === 'nested' ? 'RestoreParent' : 'Aggregate');
+        const draft = input(state);
+        if (owner === 'retained') draft.rows[0]!.operation = 'delete';
+        draft.rows[1]!.operation = 'delete';
+        const result = await f.reply(state, { action: 'check', aggregate: draft });
+        expect(result).toMatchObject({
+          status: 'failed',
+          error: expect.stringContaining(diagnostic),
+          commits: owner === 'nested' ? 0 : 1,
+        });
+        expect(result.pending).toBeUndefined();
+        expect(result.error).not.toContain('one-shot recovery getter');
+      }
+      const after = f.raw();
+      expect(after.rows).toEqual(before.rows);
+      expect(after.header).toEqual(before.header);
+      expect(after.versions.filter((row) => row.table_id !== log.id)).toEqual(before.versions);
+      expect(
+        after.versions.filter((row) => row.table_id === log.id).map((row) => row.record_key),
+      ).toEqual(owner === 'nested' ? [] : ['["1"]', '["11"]']);
+      expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+      expect(
+        after.history
+          .slice(before.history.length)
+          .map((row) => JSON.parse(String(row.after_json)).rows[0].ID),
+      ).toEqual(owner === 'nested' ? [] : ['1', '11']);
+      expect(capture()).toEqual({
+        ...counters,
+        effects: owner === 'nested' ? [] : [{ ID: 1 }, { ID: 11 }],
+      });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+for (const kind of ['root', 'retained', 'ordinary', 'SELECT', 'UPDATE', 'DELETE'] as const)
+  test(`RV-02/RV-03 JSON and typed SQL preserve the commit boundary (${kind})`, async () => {
+    const f = setup(false, 1),
+      routine = newFunction('JsonRoot', f.header, 'XF000');
+    const log = newTable('JsonEffects', 'JSON effects');
+    log.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 9, nullable: false }];
+    log.keys = [{ type: 'PK', fields: ['ID'] }];
+    log.attributes.UpdateCounter = '*NONE';
+    f.document.tables.push(log);
+    const predicate = `(SELECT 'a ' FROM ${f.header.id} UNION ALL SELECT NULL FROM ${f.header.id})='a'`;
+    const query = {
+      SELECT: `SELECT TITLE FROM ${f.header.id} WHERE ${predicate}`,
+      UPDATE: `UPDATE ${f.header.id} SET TITLE='must not write' WHERE ${predicate}`,
+      DELETE: `DELETE FROM ${f.header.id} WHERE ${predicate}`,
+    };
+    const sql =
+      kind === 'SELECT' || kind === 'UPDATE' || kind === 'DELETE' ? query[kind] : undefined;
+    const body = `
+      instance.createTableOperator('INSERT INTO ${log.id} VALUES (1)').execute();
+      try {
+        ${
+          sql
+            ? `instance.createTableOperator(${JSON.stringify(sql)}).execute();`
+            : kind === 'ordinary'
+              ? 'JSON.stringify({n:1n},["n"]);'
+              : `var actual=JSON.stringify({n:${kind === 'root' ? 'instance.parmMap.get("EXACT")' : '{toJSON:function(){return instance.parmMap.get("EXACT");}}'}},["n"]);
+                 if(actual!=='{"n":9007199254740993}') throw Error('expected exact Long, got '+actual);`
+        }
+      } catch(e) { ${
+        sql
+          ? ''
+          : kind === 'ordinary'
+            ? `if(!(e instanceof TypeError)) throw e;
+        instance.createTableOperator('INSERT INTO ${log.id} VALUES (2)').execute();`
+            : 'throw e;'
+      } }
+      ${kind === 'retained' ? '' : 'try {instance.commit();} catch(e) {}'}
+    `;
+    if (kind === 'retained')
+      f.aggregate.details[0]!.scripts.push(script('json', 'BD', 'BR()', body));
+    else {
+      routine.scripts = [script('json', 'execute', '', body)];
+      f.document.functions.push(routine);
+    }
+    f.apply();
+    const baseline = f.raw();
+    let state = await f.start(
+      f.key,
+      { EXACT: { $xteaLong: '9007199254740993' } },
+      kind === 'retained' ? 'Aggregate' : 'JsonRoot',
+    );
+    if (kind === 'retained') {
+      const draft = input(state);
+      draft.rows[0]!.operation = 'delete';
+      state = await f.reply(state, { action: 'check', aggregate: draft });
+    }
+    if (!sql) {
+      if (kind === 'retained') {
+        expect(dialog(state).message).toContain('まだ保存');
+        await f.reply(state, { cancel: true });
+      } else expect(state.status, state.error).toBe('completed');
+      const after = f.raw();
+      expect(after.versions.filter((row) => row.table_id === log.id)).toHaveLength(
+        kind === 'ordinary' ? 2 : 1,
+      );
+      expect(
+        after.history
+          .slice(baseline.history.length)
+          .map((row) => JSON.parse(String(row.after_json)).rows[0]!.ID),
+      ).toEqual(kind === 'ordinary' ? ['1', '2'] : ['1']);
+    } else {
+      expect(state).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringContaining(kind === 'SELECT' ? '複数行' : '単一表'),
+      });
+      expect(f.raw()).toEqual(baseline);
+    }
+    await f.store.closeExecutions();
+  });

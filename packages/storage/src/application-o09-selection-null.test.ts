@@ -126,6 +126,10 @@ async function observe(imported: boolean, item: Case) {
     );
     expect(state.status, JSON.stringify(state)).toBe('waiting');
     expect(state.pending!.dialog.kind).toBe('selection');
+    // The native probe lists before NULL. Web listing is a separate public
+    // request; execute the same BR/read path before asserting its live code.
+    const page = store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
+    expect(page.records).toHaveLength(1);
     const waiting = structuredClone(state);
     state = await store.replyExecution(
       id,
@@ -211,12 +215,12 @@ for (const item of menu.binary.selectionNullMenu) {
     async (imported) => {
       const value = await observed(imported, item);
       expect(value.map?.RETURN_TO).toBe('MENU');
-      if (item.initialCode !== '00') expect(value.map?.RETURN_CODE).toBe('00');
-      expect(value.pending).toEqual([{ ID: 7 }]);
+      expect(value.map?.RETURN_CODE).toBe(item.initialCode);
+      expect(value.pending).toEqual(item.durablePending);
     },
   );
   if (item.initialCode !== '00')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-41 original NULL MENU retains live non00 code and commit policy ${item.case} imported=%s`,
       async (imported) => {
         expect(await observed(imported, item)).toEqual({
@@ -234,7 +238,7 @@ for (const item of reference.binary.selectionNull) {
     },
   );
   if (item.initialCode !== '00')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-41 original NULL retains live non00 code and commit policy ${item.case} imported=%s`,
       async (imported) => {
         expect(await observed(imported, item)).toEqual({

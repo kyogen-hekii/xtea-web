@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type ExecutionReply, type ExecutionState, type ScriptParameters } from '@xtea/model';
+import {
+  newField,
+  type ExecutionReply,
+  type ExecutionState,
+  type ScriptParameters,
+} from '@xtea/model';
 import {
   aggregateKeyInputFixture,
   aggregateUiAddFixture,
@@ -136,7 +141,29 @@ for (const native of [false, true]) {
 
 for (const invocation of ['instance', 'session'] as const) {
   test(`R22 nested ${invocation}: owned Map survives a waiting child and RETURN follows the call API`, async () => {
-    const f = setup(false, (f) => keyNestedCase(f, invocation));
+    const f = setup(false, (f) => {
+      keyNestedCase(f, invocation);
+      f.header.fields.push({
+        ...newField('REPLAY_AMOUNT', 'Replay amount'),
+        type: 'DECIMAL',
+        size: 12,
+        scale: 2,
+      });
+      const root = f.root.scripts[0]!;
+      root.text = root.text.replace('owner.size()!==1', 'owner.size()!==3').replace(
+        `instance.callFunction('${f.aggregate.id}');`,
+        `
+        const ev=instance.createTableEvaluator('${f.header.id}');ev.addKeyValue('REPLAY_AMOUNT >','0.1');
+        const sql=ev.getSQLToSelect();
+        owner.put('SQL_UNCHANGED',sql);owner.put('SQL_REPLACED',sql);owner.put('SQL_REPLACED',String(sql));
+        owner.put('SQL_DELETED',sql);owner.remove('SQL_DELETED');
+        instance.callFunction('${f.aggregate.id}');
+        if(owner.get('SQL_UNCHANGED')!==sql || owner.get('SQL_REPLACED')!==String(sql) || owner.containsKey('SQL_DELETED'))
+          throw Error('caller diagnostic slots changed');
+        if(instance.createTableOperator(owner.get('SQL_UNCHANGED')).execute()!==0) throw Error('wrong diagnostic result');
+      `,
+      );
+    });
     let s = await f.start();
     input(s);
     s = await f.reply(s, { values: f.key });

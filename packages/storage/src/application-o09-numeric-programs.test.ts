@@ -203,17 +203,15 @@ function common(value: unknown, item: Case, key = ''): unknown {
   const object = value as Record<string, unknown>;
   key = typeof object.key === 'string' ? object.key : key;
   const excluded =
-    item.family === 'long'
-      ? ['json']
-      : key === 'shadow/array-signed-zero'
-        ? ['zero']
-        : key === 'shadow/array-signed-reciprocal'
-          ? ['text', 'number', 'plus', 'minus', 'times', 'divide']
-          : key === 'shadow/java-numeric-keys-size'
-            ? ['text', 'number', 'plus', 'minus', 'times', 'divide', 'json']
-            : key === 'shadow/java-numeric-keys-integer'
-              ? ['text', 'plus', 'json']
-              : [];
+    key === 'shadow/array-signed-zero'
+      ? ['zero']
+      : key === 'shadow/array-signed-reciprocal'
+        ? ['text', 'number', 'plus', 'minus', 'times', 'divide']
+        : key === 'shadow/java-numeric-keys-size'
+          ? ['text', 'number', 'plus', 'minus', 'times', 'divide', 'json']
+          : key === 'shadow/java-numeric-keys-integer'
+            ? ['text', 'plus', 'json']
+            : [];
   return Object.fromEntries(
     Object.entries(object)
       .filter(([k]) => !excluded.includes(k))
@@ -244,7 +242,7 @@ for (const item of reference.binary.numericPrograms) {
             ? '46'
             : null;
   if (alarm === '38')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-38 grouped desired-native Long JSON ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);

@@ -181,6 +181,7 @@ export const evaluatorEnvironment = `
       this.#fieldData[this.#fieldCount++]={cell,alias,id:metadata.id,type:metadata.type};
     }
     #request(action,args=[]) {
+      if(action==='diagnostic') return __sqlReplay.evaluator({id:this.#id,action,args});
       return __adapterBridge(__evaluator,()=>'{"id":'+this.#id+',"action":'+__evaluatorQuote(action)+',"args":'+__wireJSON(args)+'}',__evaluatorParse);
     }
     request(action,...args) {

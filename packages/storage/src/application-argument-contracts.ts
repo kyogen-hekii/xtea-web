@@ -17,6 +17,13 @@ export function validateReturnMap(values: ScriptParameters, functionId = ''): Sc
   return values;
 }
 
+/** Recoverable XF100 search refusal; neither transport should close the owner. */
+export class SelectionInitialMessageError extends StorageError {
+  constructor() {
+    super('INITIAL_MESSAGE must be a non-null string for XF100.', 422);
+  }
+}
+
 /** INITIAL_MESSAGE is a String cast, not a generic toString, in the owning runtimes. */
 export function consumeInitialMessage(
   parameters: ScriptParameters,
@@ -24,13 +31,10 @@ export function consumeInitialMessage(
 ): string | undefined {
   if (!Object.hasOwn(parameters, 'INITIAL_MESSAGE')) return undefined;
   const value = parameters.INITIAL_MESSAGE;
-  if ((!allowNull && value === null) || (value !== null && typeof value !== 'string'))
-    throw new StorageError(
-      allowNull
-        ? 'INITIAL_MESSAGE must be a string or null.'
-        : 'INITIAL_MESSAGE must be a non-null string for XF100.',
-      422,
-    );
+  if ((!allowNull && value === null) || (value !== null && typeof value !== 'string')) {
+    if (!allowNull) throw new SelectionInitialMessageError();
+    throw new StorageError('INITIAL_MESSAGE must be a string or null.', 422);
+  }
   delete parameters.INITIAL_MESSAGE;
   return value ?? '';
 }

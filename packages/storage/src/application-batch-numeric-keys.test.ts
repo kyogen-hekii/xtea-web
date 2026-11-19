@@ -378,8 +378,9 @@ for (const route of ['authored', 'imported'] as const) {
       const done = await f.next();
       expect(done.status).toBe('completed');
       expect(done.result?.RETURN_CODE).toBe('99');
-      expect(done.result?.RETURN_MESSAGE).toContain('有効桁数が15桁を超え');
-      expect(done.result?.RETURN_MESSAGE).toContain(f.table.id + '.GROUP');
+      expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
+      expect(done.logs.join('\n')).toContain('有効桁数が15桁を超え');
+      expect(done.logs.join('\n')).toContain(f.table.id + '.GROUP');
       expect(done.result?.BC_CALLS).toBeUndefined();
       expect(f.snapshot()).toEqual(before);
     } finally {
