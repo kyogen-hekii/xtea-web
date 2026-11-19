@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
-import { newField, newTable } from '@xtea/model';
+import { newField, newFunction, newTable } from '@xtea/model';
 
 test('I04 real-applied calendar and system-variant controls read snapshots but cannot write them', async ({
   page,
@@ -114,8 +114,27 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
     f.table.attributes = { DB: 'READ', ModuleID: 'source_rows' };
     f.root.scripts[0]!.text = `var e=instance.createTableEvaluator('${f.table.id}');e.addKeyValue('ID',1);if(!e.next()) throw Error('missing snapshot');
       var raw=instance.createTableOperator('SELECT NOTE FROM ${f.table.id} WHERE ID=1');if(!raw.next() || raw.getValueOf('NOTE')!=='snapshot row')throw Error('wrong raw snapshot');
-      var denied=false;try {instance.createTableOperator('SELECT SECRET FROM ${f.table.id}').execute();}catch(error){denied=true;}if(!denied)throw Error('undeclared column allowed');
       instance.returnMap.put('RETURN_MESSAGE','Applied remote: '+e.getValueOf('${f.table.id}_NOTE'));`;
+    // FIX-1118b's accepted terminal typed-SQL refusal (ADR 0008/D16(a)): an unresolved column type refuses visibly and atomically, and stays terminal across a guest catch.
+    const probe = {
+      ...newFunction(f.document.id + '_Probe', f.table, 'XF000'),
+      table: '',
+      fields: [],
+      columns: [],
+      filters: [],
+      scripts: [
+        {
+          id: 'probe',
+          name: 'probe',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `try { instance.createTableOperator('SELECT SECRET FROM ${f.table.id}').execute(); } catch (error) {}
+      instance.returnMap.put('RETURN_MESSAGE','undeclared column allowed');`,
+        },
+      ],
+    };
+    f.document.functions.push(probe);
     const { project } = await (
       await page.request.post('/api/projects', { data: { name: 'Real sub-DB apply' } })
     ).json();
@@ -193,6 +212,24 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
       settle: true,
     });
     expect(rows.records[0].values[f.table.id + '.NOTE']).toBe('snapshot row');
+    const probeState = await (
+      await page.request.post(base + '/execute/' + probe.id + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(probeState.status, probeState.error).toBe('failed');
+    expect(probeState.error).toContain('列型を解決できません');
+    expect(probeState.commits).toBe(0);
+    expect(probeState.result).toBeUndefined();
+    const afterProbe = await readRecords(
+      page,
+      base + '/execute/' + f.document.id + '_List/records',
+      {
+        settle: true,
+      },
+    );
+    expect(afterProbe.records).toHaveLength(rows.records.length);
+    expect(afterProbe.records[0].values[f.table.id + '.NOTE']).toBe('snapshot row');
     const denied = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
       data: { definitionRevision: 1, values: { ID: '2', COUNT: '4', NOTE: 'denied' } },
     });
