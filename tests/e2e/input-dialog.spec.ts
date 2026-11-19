@@ -693,8 +693,11 @@ for (const owner of ['atomic', 'preview'] as const)
       if (menu) {
         await expect(parent).toHaveCount(0);
         if (owner === 'atomic') {
-          expect(reply.status).toBe('failed');
-          expect(reply.error).toContain('Input declined');
+          // XF000.java:349-357,579-627 (accepted G8 decision): an ordinary script exception in a direct XF000 root returns Map99 with the diagnostic logged.
+          expect(reply.status).toBe('completed');
+          expect(reply.result).toMatchObject({ RETURN_CODE: '99' });
+          expect(reply.commits).toBe(0);
+          expect(reply.logs.join('\n')).toContain('Input declined');
         }
       } else {
         await expect(parent.locator('.input-dialog-message')).toHaveText(message);
