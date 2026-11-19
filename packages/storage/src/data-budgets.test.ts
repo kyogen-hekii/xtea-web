@@ -138,8 +138,9 @@ test.each([
   ['range', 'one-shot', 'RANGEの転送上限'],
   ['distinct', 'persistent', 'DISTINCT集約の件数上限'],
   ['distinct', 'one-shot', 'DISTINCT集約の件数上限'],
-  ['distinct-fallback', 'persistent', 'DISTINCT集約を解析できない'],
-  ['distinct-fallback', 'one-shot', 'DISTINCT集約を解析できない'],
+  // D16(a): error-detail text is a specification difference, so the typed-SQL grammar's D16(3) parse refusal replaced the distinct-specific diagnostic.
+  ['distinct-fallback', 'persistent', 'D16(3) SQL式を解析できません'],
+  ['distinct-fallback', 'one-shot', 'D16(3) SQL式を解析できません'],
   ['record-open', 'direct', 'DISTINCT集約の件数上限'],
   ['distinct-reference', 'direct', 'DISTINCT集約の件数上限'],
   ['like-depth', 'direct', 'LIKEの照合深度が安全上限'],
