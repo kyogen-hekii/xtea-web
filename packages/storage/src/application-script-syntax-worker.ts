@@ -1,6 +1,7 @@
 /** Fixed worker entry. Submitted text is data and is only parsed/compiled, never evaluated. */
 import { parentPort, workerData } from 'node:worker_threads';
-import { getQuickJS, type QuickJSContext } from 'quickjs-emscripten';
+import { getQuickJS, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
+import { primitiveGuestString } from './application-offer-projection';
 import { parseNativeScript, scriptPosition } from '@xtea/model';
 import { syntaxSelection, type ScriptSyntaxResult } from './application-script-syntax';
 
@@ -16,18 +17,31 @@ async function compile(text: string): Promise<ScriptSyntaxResult> {
     if (result.error) {
       const error = result.error;
       try {
-        const dumped = vm.dump(error) as { name?: string; message?: string };
-        if (dumped.name !== 'SyntaxError')
+        // The compiler created this error in a fresh realm; user text was not evaluated.
+        const property = <T>(key: string, extract: (handle: QuickJSHandle) => T) => {
+          const handle = vm!.getProp(error, key);
+          try {
+            return extract(handle);
+          } finally {
+            handle.dispose();
+          }
+        };
+        const textProperty = (key: string) =>
+          property(key, (handle) =>
+            vm!.typeof(handle) === 'string' ? primitiveGuestString(vm!, handle) : undefined,
+          );
+        const numberProperty = (key: string) =>
+          property(key, (handle) =>
+            vm!.typeof(handle) === 'number' ? vm!.getNumber(handle) : undefined,
+          );
+        const name = textProperty('name');
+        if (name !== 'SyntaxError')
           return {
             status: 'unavailable',
             message: 'Webコンパイラの制限により構文検査を完了できませんでした。',
           };
-        const lineHandle = vm.getProp(error, 'lineNumber'),
-          columnHandle = vm.getProp(error, 'columnNumber');
-        const rawLine = vm.dump(lineHandle),
-          rawColumn = vm.dump(columnHandle);
-        lineHandle.dispose();
-        columnHandle.dispose();
+        const rawLine = numberProperty('lineNumber'),
+          rawColumn = numberProperty('columnNumber');
         const line =
           typeof rawLine === 'number' && Number.isInteger(rawLine) && rawLine > 0 ? rawLine : null;
         const column =
@@ -36,7 +50,7 @@ async function compile(text: string): Promise<ScriptSyntaxResult> {
             : null;
         const selection = syntaxSelection(text, line, column);
         const message =
-          [dumped.name, dumped.message].filter(Boolean).join(': ') || 'スクリプトの構文エラー';
+          [name, textProperty('message')].filter(Boolean).join(': ') || 'スクリプトの構文エラー';
         if (native.status === 'invalid')
           return {
             status: 'invalid',

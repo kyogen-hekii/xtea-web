@@ -11,6 +11,8 @@ import {
 import { StorageError } from './errors';
 import { webProjectRoot } from './application-system-variants';
 
+import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
+
 /** Logical project namespace only. Never pass a guest path to node:fs. */
 export function workspacePath(value: unknown, directory = false): string {
   if (typeof value !== 'string') throw new StorageError('作業領域のパスは文字列です。', 422);
@@ -224,6 +226,9 @@ export function workspaceOperation(
   source: unknown,
   target?: unknown,
 ): boolean {
+  // The workspace opener can initialize a separate DB even for exists.
+  // A host refusal must escape the native boolean failure adapter below.
+  if (typeof main !== 'string') assertOfferAllowsIndependentWrite(main, 'workspace.' + operation);
   // Java file operations return booleans on ordinary filesystem failures. Invalid
   // host/foreign/traversal paths also fail closed, without probing the host.
   try {

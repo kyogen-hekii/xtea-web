@@ -208,8 +208,16 @@ for (const phase of ['confirmation', 'detail-BD', 'header-BD', 'header-AD'] as c
     expect(f.session().rule).toBe(phase === 'confirmation' ? undefined : 'discard');
   });
 
+function expectClosedFault(state: ExecutionState, diagnostic: string, commits: number) {
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('99');
+  expect(state.pending).toBeUndefined();
+  expect(state.logs.join('\n')).toContain(diagnostic);
+  expect(state.commits).toBe(commits);
+}
+
 for (const operation of ['commit', 'rollback'] as const)
-  test(`DELETE explicit ${operation} before header persistence; late error and corrected retry keep the actual shared boundary`, async () => {
+  test(`DELETE explicit ${operation} before header persistence; late error closes and keeps the actual shared boundary`, async () => {
     const f = setup(
       false,
       (f) =>
@@ -224,34 +232,39 @@ for (const operation of ['commit', 'rollback'] as const)
     const state = await f.start();
     const before = f.raw();
     const failed = await f.confirm(state);
-    expect(f.dialog(failed).message).toContain('delete after checkpoint');
+    expectClosedFault(failed, 'delete after checkpoint', operation === 'commit' ? 2 : 1);
     const checkpoint = f.raw();
     expect(checkpoint.tables[0]).toEqual(before.tables[0]);
     if (operation === 'commit') {
       expect(checkpoint.tables[1]).toEqual([]); // the child checkpoint published queued detail deletion too
-      expect(checkpoint.tables[2]).toMatchObject([{ ID: '1' }, { ID: '2' }, { ID: '3' }]);
-      expect(checkpoint.history.length).toBe(before.history.length + 3);
+      expect(checkpoint.tables[2]).toMatchObject([
+        { ID: '1', TEXT: 'note 1' },
+        { ID: '2', TEXT: 'note 2' },
+        { ID: '3', TEXT: 'note 3' },
+      ]);
+      expect(checkpoint.history.slice(0, before.history.length)).toEqual(before.history);
+      expect(checkpoint.history.slice(before.history.length).map((row) => row.operation)).toEqual([
+        'operator-insert',
+        'delete',
+        'operator-insert',
+      ]);
+      expect(checkpoint.versions.slice(before.versions.length)).toMatchObject([
+        { table_id: 'Journal', record_key: '["2"]' },
+        { table_id: 'Journal', record_key: '["3"]' },
+      ]);
       expect(f.session()).toMatchObject({ checkpoint: 'kept', parent: 'kept', rule: 'kept' });
-      const stale = await f.confirm(failed);
-      expect(f.dialog(stale).message).toContain('別の画面');
-      expect(f.raw()).toEqual(checkpoint);
-      const reload = await f.reply(stale, { action: 'aggregateReload' });
-      expect(f.dialog(reload).snapshot.rows).toEqual([]);
-      const done = await f.confirm(reload);
-      expect(done.status, done.error).toBe('completed');
-    } else {
-      expect(checkpoint).toEqual(before);
-      expect(f.session().parent).toBeUndefined();
-      expect(f.session().rule).toBeUndefined();
-      const done = await f.confirm(failed);
-      expect(done.status, done.error).toBe('completed');
-    }
-    expect(f.session().pending).toBe('discard');
-    expect(f.raw().tables[0]).toEqual([]);
-    expect(f.raw().tables[1]).toEqual([]);
+    } else expect(checkpoint).toEqual(before);
+    // Session.java:3289–3291,4297–4299: JDBC rollback does not undo attributes.
+    expect(f.session()).toEqual({
+      checkpoint: 'kept',
+      parent: 'kept',
+      rule: 'kept',
+      pending: 'discard',
+    });
+    expect(f.raw()).toEqual(checkpoint);
   });
 
-test('DELETE child SAVE commits earlier parent and detail writes; later AD exception rejects stale retry and parent cancel preserves only that checkpoint', async () => {
+test('DELETE child SAVE commits earlier parent and detail writes; later AD exception closes and preserves only that checkpoint', async () => {
   const f = setup(
     false,
     (f) => {
@@ -276,17 +289,34 @@ test('DELETE child SAVE commits earlier parent and detail writes; later AD excep
     action: 'save',
     values: { 'Journal.ID': '2', 'Journal.TEXT': 'child saved' },
   });
-  expect(f.dialog(failed).message).toContain('after child SAVE');
+  expectClosedFault(failed, 'after child SAVE', 1);
+  expect(
+    await f.reply(child, {
+      action: 'save',
+      values: { 'Journal.ID': '2', 'Journal.TEXT': 'child saved' },
+    }),
+  ).toEqual(failed);
   const checkpoint = f.raw();
-  expect(checkpoint.tables).toMatchObject([[], [], [{ ID: '1' }, { ID: '2' }]]);
-  expect(checkpoint.history.length).toBe(before.history.length + 4);
-  expect(checkpoint.versions.length).toBe(before.versions.length + 2);
-  expect(f.session()).toMatchObject({ parent: 'kept', child: 'kept' });
-  expect(f.session().pending).toBeUndefined();
-  const stale = await f.confirm(failed);
-  expect(f.dialog(stale).message).toContain('別の画面');
-  expect(f.raw()).toEqual(checkpoint);
-  await f.store.cancelExecution(f.id, stale.id, 'owner');
+  expect(checkpoint.tables).toMatchObject([
+    [],
+    [],
+    [
+      { ID: '1', TEXT: 'note 1' },
+      { ID: '2', TEXT: 'child saved' },
+    ],
+  ]);
+  expect(checkpoint.history.slice(0, before.history.length)).toEqual(before.history);
+  expect(checkpoint.history.slice(before.history.length).map((row) => row.operation)).toEqual([
+    'operator-insert',
+    'delete',
+    'delete',
+    'create',
+  ]);
+  expect(checkpoint.versions.slice(before.versions.length)).toMatchObject([
+    { table_id: 'Journal', record_key: '["1"]' },
+    { table_id: 'Journal', record_key: '["2"]' },
+  ]);
+  expect(f.session()).toEqual({ parent: 'kept', child: 'kept', pending: 'discard' });
   expect(f.raw()).toEqual(checkpoint);
 });
 
@@ -474,7 +504,7 @@ for (const checkOnly of [false, true])
     });
 
 for (const phase of ['detail-BD', 'header-AD'] as const)
-  test(`RV-S09-DELETE-01 ${phase} field refusal is attempt-local, not header BD shared rollback`, async () => {
+  test(`RV-S09-DELETE-01 ${phase} field error: queued BD refusal stays open, header AD commits`, async () => {
     const f = setup(
       false,
       (f) => {
@@ -486,18 +516,41 @@ for (const phase of ['detail-BD', 'header-AD'] as const)
     );
     const state = await f.start();
     const before = f.raw();
-    const failed = await f.confirm(state);
-    expect(f.dialog(failed).message).toContain('attempt veto');
-    expect(f.raw()).toEqual(before);
-    const done = await f.confirm(failed);
+    let done = await f.confirm(state);
+    if (phase === 'detail-BD') {
+      expect(f.dialog(done).message).toContain('attempt veto');
+      expect(f.raw()).toEqual(before);
+      done = await f.confirm(done);
+    }
     expect(done.status, done.error).toBe('completed');
+    expect(done.result?.RETURN_CODE).toBe('30');
+    expect(done.commits).toBe(2);
+    expect(done.pending).toBeUndefined();
     const after = f.raw();
-    expect(after.tables).toMatchObject([[], [], [{ ID: '1' }, { ID: '2' }]]);
-    expect(after.history.length).toBe(before.history.length + 3);
+    expect(after.tables).toMatchObject([
+      [],
+      [],
+      [
+        { ID: '1', TEXT: 'note 1' },
+        { ID: '2', TEXT: 'note 2' },
+        ...(phase === 'header-AD' ? [{ ID: '3', TEXT: 'note 3' }] : []),
+      ],
+    ]);
+    expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+    expect(after.history.slice(before.history.length).map((row) => row.operation)).toEqual([
+      'operator-insert',
+      'delete',
+      'delete',
+      ...(phase === 'header-AD' ? ['operator-insert'] : []),
+    ]);
+    expect(after.versions.slice(before.versions.length)).toMatchObject([
+      { table_id: 'Journal', record_key: '["2"]' },
+      ...(phase === 'header-AD' ? [{ table_id: 'Journal', record_key: '["3"]' }] : []),
+    ]);
     expect(f.session()).toEqual({ checkpoint: 'kept', parent: 'kept', vetoPending: 'discard' });
   });
 
-test('DELETE veto/error attempts discard pending rule work; retained VM correction retries once without leaking audit/session', async () => {
+test('DELETE header AD field error commits its tail; a thrown AD error closes and rolls it back', async () => {
   for (const veto of [true, false]) {
     const f = setup(false, (f) =>
       f.aggregate.scripts.push(
@@ -509,16 +562,28 @@ test('DELETE veto/error attempts discard pending rule work; retained VM correcti
     );
     const state = await f.start();
     const before = f.raw();
-    const failed = await f.confirm(state);
-    expect(f.dialog(failed).message).toContain(veto ? 'delete veto' : 'delete exception');
-    expect(f.raw()).toEqual(before);
-    expect(f.session().pending).toBeUndefined();
-    const done = await f.confirm(failed);
+    const done = await f.confirm(state);
+    if (!veto) {
+      expectClosedFault(done, 'delete exception', 0);
+      expect(f.raw()).toEqual(before);
+      expect(f.session()).toEqual({ pending: 'discard' });
+      continue;
+    }
     expect(done.status, done.error).toBe('completed');
     expect(done.result!.RETURN_CODE).toBe('30');
     expect(done.commits).toBe(1);
-    expect(f.raw().tables).toEqual([[], [], []]);
-    expect(f.raw().history.length).toBe(before.history.length + 2);
+    expect(done.pending).toBeUndefined();
+    const after = f.raw();
+    expect(after.tables).toMatchObject([[], [], [{ ID: '2', TEXT: 'note 2' }]]);
+    expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+    expect(after.history.slice(before.history.length).map((row) => row.operation)).toEqual([
+      'delete',
+      'delete',
+      'operator-insert',
+    ]);
+    expect(after.versions.slice(before.versions.length)).toMatchObject([
+      { table_id: 'Journal', record_key: '["2"]' },
+    ]);
     expect(f.session().pending).toBe('discard');
   }
 });
@@ -566,7 +631,7 @@ test('DELETE child normal 99 rolls back shared pending work but cannot undo its 
   }
 });
 
-test('DELETE late failure/cancel restores business checkpoints without returning independently journaled numbers', async () => {
+test('DELETE late failure closes and restores business checkpoints without returning independently journaled numbers', async () => {
   const numbers = numberingFixture('DeleteNumbers').numbers;
   const f = setup(false, (f) => {
     f.document.tables.push(numbers);
@@ -597,13 +662,11 @@ test('DELETE late failure/cancel restores business checkpoints without returning
   const before = f.raw();
   const reservations = journal();
   const failed = await f.confirm(state);
-  expect(f.dialog(failed).message).toContain('delete number failure');
-  const checkpoint = f.raw();
-  expect(checkpoint).toEqual(before); // SQL reflection of the durable reservation is still pending in the run.
-  expect(f.session().number).toBeUndefined();
+  expectClosedFault(failed, 'delete number failure', 0);
+  expect(f.session()).toEqual({ number: 'P0008' });
+  expect(journal().slice(0, reservations.length)).toEqual(reservations);
   expect(journal().length).toBe(reservations.length + 1);
   const reserved = journal();
-  await f.store.cancelExecution(f.id, failed.id, 'owner');
   const recovered = f.raw();
   expect(recovered.tables.slice(0, 3)).toEqual(before.tables.slice(0, 3));
   expect(recovered.history.filter((row) => row.operation !== 'number-reservation')).toEqual(

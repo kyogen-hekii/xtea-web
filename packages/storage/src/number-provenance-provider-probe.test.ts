@@ -219,8 +219,11 @@ test('actual shared RuleExecution and ScriptMap expose only ordinary values afte
     expect(rules.parameterMap()).toEqual({ external: 0, integer: 0, decimal: 0, dynamic: 0 });
     expect(rules.returnMap()).toEqual({ external: 0, RETURN_CODE: '00', copy: 0 });
     const graph = rules.mapGraph();
-    expect(graph.parameters).toEqual({ external: 0, integer: 0, decimal: 0, dynamic: 0 });
-    rules.replaceParameters(rules.parameterMap(), graph);
+    expect(graph.parameters).toEqual({
+      t: 'props',
+      v: { external: 0, integer: 0, decimal: 0, dynamic: 0 },
+    });
+    rules.reconcileChildParameters(rules.parameterMap(), graph, graph);
     expect(rules.parameterMap()).toEqual({ external: 0, integer: 0, decimal: 0, dynamic: 0 });
   } finally {
     rules.close();

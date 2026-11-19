@@ -132,7 +132,8 @@ for (const owner of ['batch', 'edit'] as const)
     expect(state.status).toBe(owner === 'batch' ? 'completed' : 'failed');
     if (owner === 'batch') {
       expect(state.result?.RETURN_CODE).toBe('99');
-      expect(state.result?.RETURN_MESSAGE).toContain('owner read failure');
+      expect(state.result?.RETURN_MESSAGE).toBe('answer / retained');
+      expect(state.errorDiagnostics?.join('\n')).toContain('owner read failure');
     } else expect(state.error).toContain('owner read failure');
     expect(logs()).toEqual(['before', 'child']);
   });
@@ -530,7 +531,8 @@ test.each(cancellationCases)(
     expect(completed.status, completed.error).toBe('completed');
     expect(completed.pending).toBeUndefined();
     expect(completed.result).toMatchObject({
-      RETURN_CODE: '21',
+      // Native SAVE cancellation reports 20; admission, CHECK and reload do not.
+      RETURN_CODE: path === 'save' ? '20' : '21',
       ...(nested ? { ROOT_RESUMED: 'once' } : {}),
     });
     expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');

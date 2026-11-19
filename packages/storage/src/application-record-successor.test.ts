@@ -304,16 +304,12 @@ for (const type of ['XF290', 'XF390'] as const)
         const replayed = state;
         expect(await f.reply(waiting, { choice: 0 })).toEqual(replayed);
         expect(() => f.reply(waiting, { cancel: true })).toThrow();
-        const failed = ['99', 'error', 'commitError', 'renderError'].includes(outcome);
+        const failed = ['error', 'commitError', 'renderError'].includes(outcome);
         if (failed) {
           expect(state.pending?.dialog.title, JSON.stringify(state)).toBe('登録後の処理');
           expect(state.pending?.dialog.message).toContain('登録は完了');
           expect(state.pending?.dialog.message).toContain(
-            outcome === '99'
-              ? '正常に終了しませんでした'
-              : outcome === 'renderError'
-                ? 'フォント'
-                : 'report successor failed',
+            outcome === 'renderError' ? 'フォント' : 'report successor failed',
           );
           state = await f.reply(state, { choice: 0 });
           expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });

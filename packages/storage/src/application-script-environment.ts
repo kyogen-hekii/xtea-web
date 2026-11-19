@@ -4,6 +4,10 @@ import { fieldEnvironment } from './application-field-environment';
 import { mapEnvironment } from './application-map-environment';
 import { randomUUID } from 'node:crypto';
 import { mapTransferEnvironment, type MapTransfer } from './application-map-transfer';
+import { guestExtractionBootstrap } from './application-offer-projection';
+
+/** Host-owned edits to the new return Map, relative to its shallow argument copy. */
+export type InitialReturnEdits = { put: Record<string, unknown>; remove: string[] };
 
 export function scriptHostEnvironment(
   functionId: string,
@@ -11,8 +15,10 @@ export function scriptHostEnvironment(
   parameters: Record<string, unknown> = {},
   functionType = 'XF000',
   transfer?: MapTransfer,
+  initialReturn?: InitialReturnEdits,
 ): string {
   return `
+    ${guestExtractionBootstrap}
     ${fieldEnvironment}
     ${evaluatorEnvironment}
     let __deniedFieldBindings=Object.create(null);
@@ -33,7 +39,7 @@ export function scriptHostEnvironment(
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     const __operatorAtom=value=> {
-      if(value instanceof LongBox) return value.toString();
+      if(value instanceof LongBox || value instanceof DecimalBox) return value.toString();
       if(value instanceof NativeClob) { value.check();return value.text_; }
       if(value instanceof XFByteArray) value=value.getInternalValue();
       if(value instanceof NativeBlob) { value.check();value=value.bytes_; }
@@ -41,6 +47,7 @@ export function scriptHostEnvironment(
     };
     const __operatorPayload=op=>({...op,keys:op.keys.map(key=>({...key,value:__operatorAtom(key.value)})),values:Object.fromEntries(Object.entries(op.values).map(([key,value])=>[key,__operatorAtom(value)]))});
     const __operatorRows=rows=>rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>{
+      if(value && typeof value==='object' && typeof value.$xteaDecimal==='string')return [key,new DecimalBox(value.$xteaDecimal)];
       if(value && typeof value==='object' && typeof value.$xteaNativeClob==='string')return [key,new NativeClob(value.$xteaNativeClob)];
       if(value && typeof value==='object' && typeof value.$xteaNativeBytes==='string' && ['blob','bytes'].includes(value.kind)) {
         const bytes=__bytesFromWire(value.$xteaNativeBytes);return [key,value.kind==='blob'?new NativeBlob(bytes):bytes];
@@ -113,31 +120,291 @@ export function scriptHostEnvironment(
     // arithmetic with JS Number operands uses numeric coercion (Double precision).
     // A native bigint changes +, / and typeof across the safe-integer boundary.
     class LongBox {
+      #brand;
+      static branded(value) { return !!value && typeof value==='object' && #brand in value; }
       constructor(text) { this.text=text; }
       toString() { return this.text; }
       valueOf() { return Number(this.text); }
       [Symbol.toPrimitive](hint) { return hint==='string' ? this.text : Number(this.text); }
     }
-    const __decodeLong = (key,value) => value && typeof value==='object' &&
-      !Array.isArray(value) && Object.keys(value).length===1 &&
-      typeof value.$xteaLong==='string' && /^-?(?:0|[1-9]\\d*)$/.test(value.$xteaLong) &&
-      BigInt(value.$xteaLong)>=-9223372036854775808n &&
-      BigInt(value.$xteaLong)<=9223372036854775807n ? new LongBox(value.$xteaLong) : value;
-    const __encodeLong = (key,value) => value instanceof LongBox ?
-      {$xteaLong:value.text} : value instanceof NativeByteArray ? {$xteaBytes:__bytesToWire(value)} :
-      value instanceof XFByteArray ? {$xteaByteArray:true} : value instanceof NativeBlob ? {$xteaBlob:true} : value instanceof NativeClob ? {$xteaClob:true} : value;
-    const __parse = text => JSON.parse(text,__decodeLong);
-    const __stringify = value => JSON.stringify(value,__encodeLong);
+    // DECIMAL keeps its JDBC text for exact writes/String(), while script
+    // arithmetic and JSON use the one ECMAScript Number representation.
+    class DecimalBox extends LongBox {
+      #brand;
+      static branded(value) { return !!value && typeof value==='object' && #brand in value; }
+      toJSON() { return Number(this.text); }
+    }
+    const __decodeLong = (()=>{
+      const isArray=Array.isArray, keys=Object.keys, own=Object.getOwnPropertyDescriptor,
+        exec=Function.prototype.call.bind(RegExp.prototype.exec), integer=BigInt;
+      return (_key,value)=>{
+        if(!value || typeof value!=='object' || isArray(value) || keys(value).length!==1) return value;
+        const text=own(value,'$xteaLong')?.value;
+        if(typeof text!=='string' || !exec(/^-?(?:0|[1-9]\\d*)$/,text)) return value;
+        const n=integer(text);
+        return n>=-9223372036854775808n && n<=9223372036854775807n?new LongBox(text):value;
+      };
+    })();
+    const __encodeLong = function(key,value) {
+      // JSON.stringify calls toJSON before the replacer. The trusted transport
+      // needs the exact DECIMAL text; guest JSON.stringify still emits a number.
+      // Read the data descriptor, not the property (do not replay accessors).
+      const original=Object.getOwnPropertyDescriptor(this,key)?.value;
+      if(__isDecimalBox(original)) return original.text;
+      return __isLongBox(value) ? {$xteaLong:value.text} :
+        __isNativeByteArray(value) ? {$xteaBytes:__bytesToWire(value)} :
+        __isXFByteArray(value) ? {$xteaByteArray:true} : __isNativeBlob(value) ? {$xteaBlob:true} : __isNativeClob(value) ? {$xteaClob:true} : value;
+    };
+    const __parse = text => __nativeParse(text,__decodeLong);
+    // Decode public envelopes only when there is no matching graph alias.
+    const __decodePublicValue=(key,value)=>{
+      if(value===null || typeof value!=='object') return value;
+      const decoded=__decodeLong(key,value);
+      if(decoded!==value) return decoded;
+      const pairs=__wireEntries(value);
+      for(let i=0;i<pairs.length;i++) __wireDefine(value,pairs[i][0],{__proto__:null,value:__decodePublicValue(pairs[i][0],pairs[i][1]),enumerable:true,writable:true,configurable:true});
+      return value;
+    };
+    const __stringify = value => __nativeStringify(value,__encodeLong);
+    const __transportRefusal = globalThis.__refuseGuestTransport;
+    const __assertTransportObject = (()=>{
+      const prototypeOf=Object.getPrototypeOf;
+      return value=>{
+        if(value===null || (typeof value!=='object' && typeof value!=='function')) return;
+        for(let object=value;object!==null;object=prototypeOf(object))
+          if(__isGuestProxy(object)) __transportRefusal('Proxy');
+      };
+    })();
+    const __isLongBox=LongBox.branded, __isDecimalBox=DecimalBox.branded;
+    const __isNativeByteArray=NativeByteArray.branded, __isXFByteArray=XFByteArray.branded,
+      __isNativeBlob=NativeBlob.branded, __isNativeClob=NativeClob.branded, __isScriptField=ScriptField.branded;
+    const [__assertOrdinaryStore,__mapBacking,__mapTransferBacking,__mapExtraSize,__deleteHostMapKey,__putHostMapKey,__transportDate,__newTransportDate,__updateTransportDate] = (()=>{
+      const prototypeOf=Object.getPrototypeOf, own=Object.getOwnPropertyDescriptor,
+        hasOwn=Object.hasOwn, isArray=Array.isArray, define=Object.defineProperty,
+        remove=Reflect.deleteProperty, apply=Reflect.apply;
+      const objectPrototype=Object.prototype, arrayPrototype=Array.prototype;
+      const NativeDate=Date, datePrototype=Date.prototype, getTime=Date.prototype.getTime, setTime=Date.prototype.setTime, iso=Date.prototype.toISOString, parseDate=Date.parse;
+      const finite=Number.isFinite, safeInteger=Number.isSafeInteger;
+      const ordinary=value=>{
+        if(value===null || typeof value!=='object') __transportRefusal('Map storage');
+        __assertTransportObject(value);
+        const prototype=prototypeOf(value);
+        if(isArray(value) ? prototype!==arrayPrototype && prototype!==null : prototype!==objectPrototype && prototype!==null)
+          __transportRefusal('Map storage / unsupported object');
+        return value;
+      };
+      const storage=(owner,key)=>{
+        const descriptor=own(owner,key);
+        if(!descriptor || !hasOwn(descriptor,'value')) __transportRefusal('Map storage accessor');
+        __assertTransportObject(descriptor.value);
+        return descriptor.value;
+      };
+      const backing=map=>{
+        __assertTransportObject(map);
+        const data=storage(map,'data'), extra=storage(map,'extra'), allocated=__allocatedMapBacking(map);
+        if(!allocated || data!==allocated.data || extra!==allocated.extra)
+          __transportRefusal('Map storage replacement');
+        const entries=storage(extra,'entries');
+        if(entries!==allocated.entries) __transportRefusal('Map storage replacement');
+        ordinary(data);
+        ordinary(entries);
+        return allocated;
+      };
+      const advance=map=>{
+        const epoch=own(map,'version');
+        if(!epoch || !hasOwn(epoch,'value') || !safeInteger(epoch.value) || epoch.value<0 || !epoch.writable)
+          __transportRefusal('Map structural epoch');
+        define(map,'version',{__proto__:null,value:epoch.value+1});
+      };
+      const deleteKey=(map,key)=>{
+        const object=backing(map).data;
+        if(!own(object,key)) return;
+        if(!remove(object,key)) __transportRefusal('Map key cannot be removed');
+        advance(map);
+      };
+      const putKey=(map,key,value)=>{
+        const object=backing(map).data;
+        if(!own(object,key)) advance(map);
+        define(object,key,{__proto__:null,value,writable:true,configurable:true,enumerable:true});
+      };
+      const date=value=>{
+        __assertTransportObject(value);
+        if(prototypeOf(value)!==datePrototype) return undefined;
+        let time;
+        try {time=apply(getTime,value,[]);} catch {__transportRefusal('Date');}
+        return finite(time)?apply(iso,value,[]):null;
+      };
+      const milliseconds=text=>text===null?NaN:parseDate(text);
+      const updateDate=(value,text)=>{
+        __assertTransportObject(value);
+        try { apply(setTime,value,[milliseconds(text)]); }
+        catch { __transportRefusal('Transferred Date identity'); }
+      };
+      const transferBacking=map=>{
+        const store=backing(map);
+        if(own(store.entries,'length').value) __transportRefusal('Map key cannot be serialized: runtime arguments/returns require string keys');
+        return store.data;
+      };
+      return [ordinary,map=>backing(map).data,transferBacking,map=>own(backing(map).entries,'length').value,
+        deleteKey,putKey,date,text=>new NativeDate(milliseconds(text)),updateDate];
+    })();
+    const __transportText = value => {
+      const type=typeof value;
+      if(type!=='string' && type!=='number' && type!=='boolean' && type!=='bigint') __transportRefusal('文字列');
+      return __wireString(value);
+    };
+    const __snapshotField = (()=>{
+      const snapshot=Function.prototype.call.bind(ScriptField.prototype.toJSON);
+      return (field,origin)=>{
+        if(__functionType==='XF310' && !__jsonUnchanged()) __transportRefusal('JSON.stringify');
+        __assertTransportObject(field);
+        const value=snapshot(field);
+        const texts=[value.warning,value.error,value.color];
+        for (let i=0;i<texts.length;i++) {
+          const text=texts[i];
+          __assertTransportObject(text);
+          if(text!=null && typeof text!=='string') __transportRefusal('文字列');
+        }
+        if(origin) value.ruleAssigned=field.ruleAssigned;
+        return value;
+      };
+    })();
+    // Native stringify only sees arrays/records created here, without inherited
+    // toJSON or accessors. Never reflect on a script-created Proxy.
+    const __hostWireJSON = (()=>{
+      const own=Object.getOwnPropertyDescriptors, keys=Object.keys, create=Object.create,
+        define=Object.defineProperty, setPrototypeOf=Object.setPrototypeOf, array=Array.isArray;
+      const hasOwn=Object.hasOwn, descriptor=Object.getOwnPropertyDescriptor, arrayPrototype=Array.prototype;
+      const NativeSet=Set, {has,add,delete:remove}=Set.prototype, apply=Reflect.apply;
+      // QuickJS's native stringifier maintains an internal array of ancestors.
+      // Its first indexed write can call a guest setter even on a clean input.
+      const encode=(value)=>{
+        if(value===null || typeof value!=='object') return __nativeStringify(value);
+        if(array(value)) {
+          let text='[';
+          for(let i=0;i<value.length;i++) text+=(i===0?'':',')+(encode(value[i])??'null');
+          return text+']';
+        }
+        let text='{', separator='';
+        const names=keys(value);
+        for(let i=0;i<names.length;i++) {
+          const key=names[i], encoded=encode(value[key]);
+          if(encoded===undefined) continue;
+          text+=separator+__nativeStringify(key)+':'+encoded;
+          separator=',';
+        }
+        return text+'}';
+      };
+      return value=>{
+        const seen=new NativeSet();
+        const clone=(value)=>{
+          if(value===null || typeof value!=='object') {
+            const type=typeof value;
+            if(type==='function' || type==='symbol' || type==='bigint') __transportRefusal('JSON');
+            return value;
+          }
+          __assertTransportObject(value);
+          if(apply(has,seen,[value])) __refuseMapCycle('JSON');
+          apply(add,seen,[value]);
+          const descriptors=own(value), result=array(value)?setPrototypeOf([],null):create(null);
+          if(array(value)) result.length=descriptors.length.value;
+          const names=keys(descriptors);
+          for(let i=0;i<names.length;i++) {
+            const key=names[i], descriptor=descriptors[key];
+            if(!descriptor.enumerable) continue;
+            if(!hasOwn(descriptor,'value')) __transportRefusal('アクセサー');
+            define(result,key,{__proto__:null,value:clone(descriptor.value),enumerable:true});
+          }
+          apply(remove,seen,[value]);
+          return result;
+        };
+        const wire=clone(value);
+        return descriptor(arrayPrototype,'0') ? encode(wire) : __nativeStringify(wire);
+      };
+    })();
+    const __hostMapValues = (()=>{
+      const entries=Object.entries, isArray=Array.isArray, own=Object.getOwnPropertyDescriptor;
+      const apply=Reflect.apply, define=Object.defineProperty, make=Object.create, setPrototypeOf=Object.setPrototypeOf;
+      const NativeSet=Set, {has,add,delete:remove}=Set.prototype;
+      const boxed=[Number.prototype.valueOf,String.prototype.valueOf,Boolean.prototype.valueOf];
+      const boxedPrototypes=[Number.prototype,String.prototype,Boolean.prototype], prototypeOf=Object.getPrototypeOf;
+      return map=>{
+        const seen=new NativeSet();
+        const convert=(value,path)=>{
+          __assertTransportObject(value);
+          __validateMapValue(value,path);
+          if(value===null || typeof value!=='object') return value;
+          if(__isDecimalBox(value)) return __transportText(value.text);
+          if(__isLongBox(value)) return {$xteaLong:__transportText(value.text)};
+          if(__isNativeByteArray(value)) return {$xteaBytes:__bytesToWire(value)};
+          if(__isXFByteArray(value)) return {$xteaByteArray:true};
+          if(__isNativeBlob(value)) return {$xteaBlob:true};
+          if(__isNativeClob(value)) return {$xteaClob:true};
+          if(__isScriptField(value)) return convert(__snapshotField(value,false),path);
+          const date=__transportDate(value);
+          if(date!==undefined) return date;
+          const prototype=prototypeOf(value);
+          for(let i=0;i<boxed.length;i++) if(prototype===boxedPrototypes[i]) {
+            try {return apply(boxed[i],value,[]);} catch {__transportRefusal('boxed scalar');}
+          }
+          if(apply(has,seen,[value])) __refuseMapCycle(path);
+          apply(add,seen,[value]);
+          const source=__isScriptMap(value)?__mapTransferBacking(value):__assertOrdinaryStore(value);
+          const pairs=entries(source), result=isArray(source)?setPrototypeOf([],null):make(null);
+          if(isArray(source)) result.length=own(source,'length').value;
+          for(let i=0;i<pairs.length;i++) {
+            const key=pairs[i][0];
+            define(result,key,{__proto__:null,value:convert(pairs[i][1],path+'.'+key),enumerable:true});
+          }
+          apply(remove,seen,[value]);
+          return result;
+        };
+        // Keep the existing Map validation pass before materializing its wire
+        // values. Neither pass dispatches arbitrary toJSON methods.
+        __assertTransportObject(map);
+        if (__isScriptMap(map)) convert(map,'');
+        return convert(map,'');
+      };
+    })();
+    const __hostMapJSON=map=>__hostWireJSON(__hostMapValues(map));
+    const __hostRuntimeSnapshot = () => {
+      return __hostWireJSON({
+        graph:__exportGraph(instance.parmMap,instance.returnMap),
+        parameters:__hostMapValues(instance.parmMap),
+        returnMap:__hostMapValues(instance.returnMap),
+      });
+    };
     const __mapNonce=${JSON.stringify(randomUUID())};
     ${mapTransferEnvironment}
-    const __incomingGraph=__parse(${JSON.stringify(JSON.stringify(transfer ?? null))});
+    const __incomingGraph=__nativeParse(${JSON.stringify(JSON.stringify(transfer ?? null))});
+    const __callWireOwner=__incomingGraph?.callWire===true;
     __restoreGraph(__incomingGraph);
-    const __parameters = __restoreMap(__parse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph?.parameters);
+    const __parameterMap=__restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph,'parameters');
+    const __parameters=__mapBacking(__parameterMap);
     const __xteaControl = (action,...args) => __parse(__control(__stringify({action,args})));
+    const __callControl = (action,id,parameters,returned) => {
+      if(!__isScriptMap(parameters) || returned!==undefined && !__isScriptMap(returned))
+        __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
+      const graph=__exportGraph(parameters,returned??{},true);
+      graph.callWire=true;
+      return __nativeParse(__control(__hostWireJSON({action,args:[id,__hostMapValues(parameters),graph]})));
+    };
+    const __initialReturn = new ScriptMap({...__parameters,RETURN_CODE:'00'});
+    ${
+      initialReturn
+        ? `
+    {
+      const remove=__nativeParse(${JSON.stringify(JSON.stringify(initialReturn.remove))});
+      const pairs=__wireEntries(__decodePublicValue('',__nativeParse(${JSON.stringify(JSON.stringify(initialReturn.put))})));
+      for(let i=0;i<remove.length;i++) __deleteHostMapKey(__initialReturn,remove[i]);
+      for(let i=0;i<pairs.length;i++) __putHostMapKey(__initialReturn,pairs[i][0],pairs[i][1]);
+    }`
+        : ''
+    }
     const instance = {
       functionID: ${JSON.stringify(functionId)},
-      parmMap: __restoreMapObject(__parameters,__incomingGraph,'parameters'),
-      returnMap: new ScriptMap({...__parameters,RETURN_CODE:'00'}),
+      parmMap: __parameterMap,
+      returnMap: __initialReturn,
       getFunctionID() { return this.functionID; },
       getUserValueOf: (source) => session.getFilterValue(${JSON.stringify(functionId)},String(source)),
       setUserValueOf: (source,value) => session.setFilterValue(${JSON.stringify(functionId)},String(source),value == null ? null : String(value)),
@@ -160,16 +427,18 @@ export function scriptHostEnvironment(
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
       executeScript: (text) => { __runDynamicScript(text); },
       callFunction(id) {
-        const functionId=String(id), values=this.parmMap.toJSON(), graph=__exportGraph(this.parmMap,this.returnMap);
-        const child=__xteaControl('call',functionId,values,graph);
+        const parameters=this.parmMap;
+        const parameterId=__wireWeakGet(__objectIds,parameters);
+        const child=__callControl('call',String(id),parameters,this.returnMap);
         __restoreGraph(child.graph);
         // A native owner may rebind its parameter reference (XF300 key input).
         // Restore shared objects, but never copy a different Map into our retained one.
-        if(!child.graph?.parametersMapId || child.graph.parametersMapId===graph.parametersMapId)
-          __replaceMapData(this.parmMap,__restoreMap(child.parameters,child.graph?.parameters));
+        if(!child.graph?.parametersMapId || child.graph.parametersMapId===(parameterId??__wireWeakGet(__objectIds,parameters)))
+          __replaceMapData(parameters,__restoreMap(child.parameters,__graphRoots(child.graph?.parameters)));
         this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');
       },
-      setProcessLog: (text) => __xteaControl('log',String(text)),
+      setProcessLog: (text) => typeof __processLog === 'function'
+        ? __parse(__processLog(__stringify(String(text)))) : __xteaControl('log',String(text)),
       setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
     };
     const session = new Proxy({ createTableOperator: instance.createTableOperator }, {
@@ -208,12 +477,12 @@ export function scriptHostEnvironment(
     }
     session.executeFunction = (id,parameters=null) => {
       const map=parameters===null?new ScriptMap():parameters;
-      if(!(map instanceof ScriptMap)) throw new Error('Session.executeFunction requires a Map or null');
-      const functionId=String(id), values=map.toJSON(), graph=__exportGraph(map,{});
-      const child=__xteaControl('sessionCall',functionId,values,graph);
+      __assertTransportObject(map);
+      if(!__isScriptMap(map)) __transportRefusal('Session.executeFunction requires a registered Map or null');
+      const child=__callControl('sessionCall',String(id),map);
       __restoreGraph(child.graph);
-      if(!child.graph?.parametersMapId || child.graph.parametersMapId===graph.parametersMapId)
-        __replaceMapData(map,__restoreMap(child.parameters,child.graph?.parameters));
+      if(!child.graph?.parametersMapId || child.graph.parametersMapId===__wireWeakGet(__objectIds,map))
+        __replaceMapData(map,__restoreMap(child.parameters,__graphRoots(child.graph?.parameters)));
       return __restoreMapObject(child.returnMap,child.graph,'returned');
     };
     Object.defineProperties(session, {

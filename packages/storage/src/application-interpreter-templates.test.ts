@@ -310,7 +310,7 @@ test('cached state getter turns remain interruptible and all native function han
           event: '',
           phase: '',
           attributes: {},
-          text: 'ITEMS_TITLE.toJSON=()=>{for(;;){}};',
+          text: "Object.defineProperty(ITEMS_TITLE,'color',{get(){for(;;){}}});",
         },
       ],
       'getter',

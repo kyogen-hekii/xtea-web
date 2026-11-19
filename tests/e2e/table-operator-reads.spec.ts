@@ -161,7 +161,9 @@ test('definition-driven SQL TableOperator read gates browser workflow for differ
        var money=instance.createTableOperator('SELECT ID FROM ${f.table.id} WHERE AMOUNT > 1 ORDER BY AMOUNT DESC');
        if(money.execute()!==1 || !money.next() || money.getValueOf('ID')!=='1') throw new Error('decimal comparison/order');
        var sum=instance.createTableOperator('SELECT SUM(AMOUNT) AS N FROM ${f.table.id}');
-       if(!sum.next() || sum.getValueOf('N')!=='999999999999999999.99') throw new Error('decimal aggregate');
+       if(!sum.next()) throw new Error('decimal aggregate row');
+       var total=sum.getValueOf('N');
+       if(typeof total!=='object' || String(total)!=='999999999999999999.99' || typeof JSON.parse(JSON.stringify(total))!=='number') throw new Error('decimal aggregate');
        var nulls=instance.createTableOperator('SELECT ID FROM ${f.table.id} WHERE A IS B ORDER BY ID');
        if(nulls.execute()!==4 || !nulls.next() || nulls.getValueOf('ID')!=='1') throw new Error('decimal NULL-safe IS');
        var grouped=instance.createTableOperator('SELECT COUNT(ID) AS N FROM ${f.table.id} GROUP BY AMOUNT ORDER BY AMOUNT');

@@ -74,10 +74,7 @@ test.each([false, true])(
       // rolls back; :815–818 closes with99, without commit (:833–837), and
       // execute returns the Map normally at :506.
       expect(state.status).toBe('completed');
-      expect(state.result).toMatchObject({
-        RETURN_CODE: '99',
-        RETURN_MESSAGE: expect.stringContaining('after checklist'),
-      });
+      expect(state.result).toEqual({ RETURN_CODE: '99', FAIL: true });
       expect(state.logs.some((line) => line.includes('after checklist'))).toBe(true);
       expect(state.pending).toBeUndefined();
       expect(state.commits).toBe(0);

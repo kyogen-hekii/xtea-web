@@ -586,11 +586,9 @@ test.each(
       expect(done).toMatchObject({ status: 'completed', result: { RETURN_CODE: '99' } });
       if (parent === 'business')
         expect(done.result.RETURN_MESSAGE).toBe('Independent business message');
-      else {
-        expect(done.result.RETURN_MESSAGE).toContain('terminal read [redacted] failed');
-        if (parent === 'contextual') expect(done.result.RETURN_MESSAGE).toMatch(/^Parent: /);
-        if (parent === 'copy') expect(done.result.RETURN_MESSAGE).toMatch(/^Copied: /);
-      }
+      else if (parent === 'contextual') expect(done.result.RETURN_MESSAGE).toBe('Parent: null');
+      else if (parent === 'copy') expect(done.result.RETURN_MESSAGE).toBe('Copied: null');
+      else expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
       if (parent !== 'direct') {
         expect(done.result.BUSINESS_MESSAGE).toBe('ordinary business');
         expect(done.result.DATA).toEqual({

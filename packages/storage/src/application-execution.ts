@@ -3,10 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { workspaceChooser, acceptWorkspaceChoice } from './workspace-files';
 import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
-import { newAsyncContext } from 'quickjs-emscripten';
+import { newAsyncContext, type QuickJSHandle } from 'quickjs-emscripten';
 import {
   scriptDialogSchema,
-  scriptParametersSchema,
   parseTimerOption,
   timerOptionProblem,
   nextTimerTarget,
@@ -54,7 +53,7 @@ import {
   type ModelField,
   type RecordValues,
 } from '@xtea/model';
-import { scriptHostEnvironment } from './application-script-environment';
+import { scriptHostEnvironment, type InitialReturnEdits } from './application-script-environment';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { missingReferenceValue } from './application-record-values';
@@ -88,6 +87,7 @@ import {
   RecordInvocation,
   HeaderInvocation,
   AggregateFrame,
+  AggregateStorageWriteError,
   loadAggregateAsync,
   applicationFieldOptions,
   validateAggregateAdditionDraft,
@@ -99,10 +99,25 @@ import {
   isTransactionCheckpointProhibited,
   beginTransactionPreview,
 } from './application-transaction-preview';
+import {
+  isOfferProjection,
+  primitiveGuestString,
+  projectOffer,
+  readGuestError,
+} from './application-offer-projection';
 import { CheckList } from './application-check-list';
-import { RuleExecution, RuleScriptError, RuleVMError } from './application-rule-execution';
+import {
+  isRuleBodyError,
+  RuleExecution,
+  RuleScriptError,
+  RuleVMError,
+} from './application-rule-execution';
 import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
-import type { MapTransfer } from './application-map-transfer';
+import {
+  readCallWireParameters,
+  type MapTransfer,
+  type MapTransferRoots,
+} from './application-map-transfer';
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
@@ -130,7 +145,10 @@ const deferred = <T>() => {
 
 /** Distinguish a poisoned read VM from input rejection or an action's child error. */
 class SelectionReadError extends Error {
-  constructor(error: unknown) {
+  constructor(
+    error: unknown,
+    readonly snapshot?: ReturnType<RuleExecution['finalizeReportReturn']>,
+  ) {
     super(error instanceof Error ? error.message : String(error), { cause: error });
   }
 }
@@ -264,7 +282,7 @@ export class ScriptExecution {
   private timer?: ReturnType<typeof setTimeout>;
   private offered = new Map<string, AppRecord>();
   /** Private VM references never cross the browser boundary with an offered row. */
-  private offeredNativeColumns = new WeakMap<AppRecord, MapTransfer['returned']>();
+  private offeredNativeColumns = new WeakMap<AppRecord, MapTransferRoots>();
   private offeredOrder = new Map<string, number>();
   private selectionQuery = '';
   private selectionPage?: ReturnType<typeof applicationList>;
@@ -280,6 +298,7 @@ export class ScriptExecution {
   private selectionContract?: {
     parameters: ScriptParameters;
     returned: ScriptParameters;
+    initialReturn?: InitialReturnEdits;
     message?: string;
     graph?: MapTransfer;
   };
@@ -412,6 +431,33 @@ export class ScriptExecution {
       }
   }
 
+  private postVetoRefusal(action: string) {
+    return terminalHostError(
+      new StorageError(
+        `Web では XF310 の見出し削除が拒否された後の終了待ち状態で ${action} は実行できません。未確定の変更を取り消します。`,
+        422,
+      ),
+    );
+  }
+
+  private refusePostVetoAction(action: string, reply?: ExecutionReply) {
+    const failure = this.postVetoRefusal(action);
+    this.rememberHostFailure(failure);
+    const waiter = this.pending!;
+    this.pending = undefined;
+    this.next = deferred<ExecutionState>();
+    const result = this.next.promise;
+    this.state = {
+      ...this.state,
+      status: 'running',
+      pending: undefined,
+      sequence: ++this.stateSequence,
+    };
+    if (reply) this.replies.set(reply.stepId, { input: structuredClone(reply), result });
+    waiter.reject(failure);
+    return { failure, result };
+  }
+
   outputExcel(input: ExcelOutputInput) {
     this.authorize?.('output');
     const pending = this.state.pending;
@@ -422,6 +468,8 @@ export class ScriptExecution {
       pending.stepId !== input.stepId
     )
       throw new StorageError('この出力要求は終了しています。', 409);
+    if (pending.dialog.kind === 'aggregate' && pending.dialog.closingAfterDeleteVeto)
+      throw this.refusePostVetoAction('OUTPUT').failure;
     const output = applicationExcelOutput(
       this.document,
       pending.dialog.kind === 'header' && this.headerFrame
@@ -452,7 +500,8 @@ export class ScriptExecution {
     } catch (error) {
       // /query is synchronous, but the suspended invocation owns terminal read
       // failures. Reject its waiter so the same frame unwinds as async reads.
-      if (error instanceof SelectionReadError) {
+      if (error instanceof SelectionReadError || isTerminalHostError(error)) {
+        this.rememberHostFailure(error);
         const waiter = this.pending;
         this.pending = undefined;
         // The previous offer already resolved its notification. Fatal synchronous
@@ -468,7 +517,8 @@ export class ScriptExecution {
         // The marker is private owner control, not a new HTTP error category.
         // Preserve an already-safe StorageError's status/field and scoped server
         // redaction; native/unclassified exceptions keep the generic response.
-        if (error.cause instanceof StorageError) throw error.cause;
+        if (error instanceof SelectionReadError && error.cause instanceof StorageError)
+          throw error.cause;
       }
       throw error;
     }
@@ -641,6 +691,7 @@ export class ScriptExecution {
             selectionDialog.functionId,
             this.selectionContract?.parameters,
             this.selectionContract?.graph,
+            this.selectionContract?.initialReturn,
           )
         : undefined;
     const boundary = this.boundary();
@@ -785,8 +836,10 @@ export class ScriptExecution {
       }
       const rules = this.selectionRules ?? freshRules;
       if (this.selectionContract && rules) {
-        const parameters = rules.parameterMap();
-        const returned = rules.returnMap();
+        const batchMaps =
+          this.batchFrame?.fn.id === selectionDialog.functionId ? rules.snapshotMaps() : undefined;
+        const parameters = batchMaps?.parameters ?? rules.parameterMap();
+        const returned = batchMaps?.returnMap ?? rules.returnMap();
         // XF100's nonempty-list path consumes from BOTH maps; zero rows consume neither.
         if (
           combined.records.length > 0 &&
@@ -796,15 +849,15 @@ export class ScriptExecution {
           const message = consumeInitialMessage(parameters, false);
           if (message !== undefined) {
             delete returned.INITIAL_MESSAGE;
+            rules.removeMapKeys('parmMap', ['INITIAL_MESSAGE']);
+            rules.removeMapKeys('returnMap', ['INITIAL_MESSAGE']);
             this.selectionContract.message = message;
             selectionDialog.message = message;
           }
         }
-        rules.replaceParameters(parameters);
-        rules.replaceReturnMap(returned);
         this.selectionContract.parameters = parameters;
         this.selectionContract.returned = returned;
-        this.selectionContract.graph = rules.mapGraph();
+        this.selectionContract.graph = batchMaps?.graph ?? rules.mapGraph();
       }
       this.endBoundary(boundary);
       if (!selectionDialog.referenceId) this.graphOwner = this.selectionRules;
@@ -823,21 +876,55 @@ export class ScriptExecution {
       return combined;
     } catch (error) {
       this.endBoundary(boundary, true);
-      freshRules?.close();
-      if (continuation) {
-        // The DB savepoint can roll back writes, but not the JS VM's global state.
-        this.selectionRules?.close();
-        this.selectionRules = undefined;
-        this.selectionPage = undefined;
-        this.selectionReadCount = 0;
-        this.offered.clear();
-        selectionDialog.page = undefined;
+      const fatal = error instanceof RuleScriptError || !(error instanceof StorageError);
+      let snapshot: SelectionReadError['snapshot'];
+      try {
+        const rules = this.selectionRules;
+        if (
+          fatal &&
+          rules &&
+          !selectionDialog.referenceId &&
+          !this.stopped &&
+          !this.terminalHostFailure &&
+          !isTerminalHostError(error) &&
+          !(error instanceof RuleVMError) &&
+          (this.document.functions.find((fn) => fn.id === selectionDialog.functionId)?.type ===
+            'XF100' ||
+            this.batchFrame?.fn.id === selectionDialog.functionId)
+        ) {
+          // Snapshot the live Map before retiring the poisoned VM. Even an accessor
+          // cannot checkpoint while the failed read is being unwound.
+          const recovery = this.boundary();
+          const endPreview = beginTransactionPreview(this.db);
+          this.previewDepth++;
+          try {
+            if (this.batchFrame?.fn.id === selectionDialog.functionId) {
+              // XF110 reports the read exception separately from its business Map.
+              snapshot = rules.snapshotMaps(false, { RETURN_CODE: '99' });
+            } else {
+              rules.setReportReturnCode('99');
+              snapshot = rules.finalizeReportReturn();
+            }
+          } catch (captureError) {
+            throw terminalHostError(captureError);
+          } finally {
+            this.previewDepth--;
+            endPreview();
+            this.endBoundary(recovery, true);
+          }
+        }
+      } finally {
+        if (continuation) {
+          this.selectionPage = undefined;
+          this.selectionReadCount = 0;
+          this.offered.clear();
+          selectionDialog.page = undefined;
+        }
+        this.closeSelectionRules();
       }
       recoverNumbering(this.db);
-      // A failed retained VM cannot safely replay its earlier read side effects.
-      this.closeSelectionRules();
-      if (error instanceof RuleScriptError || !(error instanceof StorageError))
-        throw new SelectionReadError(error);
+      if (fatal && !isTerminalHostError(error) && !(error instanceof RuleVMError))
+        throw new SelectionReadError(error, snapshot);
       throw error;
     }
   }
@@ -872,11 +959,6 @@ export class ScriptExecution {
             },
             () => this.markWrite(),
           );
-          if (
-            this.document.functions.find((fn) => fn.id === dialog.functionId)?.type === 'XF110' &&
-            this.selectionContract
-          )
-            read.rules.replaceReturnMap(this.selectionContract.returned);
         }
         step = steps.next(
           await applicationListAsync(this.db, read.functionId, read.query, read.rules, true),
@@ -1084,17 +1166,38 @@ export class ScriptExecution {
         throw new StorageError('同じ入力IDで異なる内容は送信できません。', 409);
       return repeated.result;
     }
+    const originalInput = input;
+    const pending = this.state.pending;
+    if (!pending || pending.stepId !== input.stepId || !this.pending)
+      throw new StorageError('この入力要求は終了しています。', 409);
+    const dialog = pending.dialog;
+    // This execution-only restriction precedes request validation and draft
+    // adoption. Reject the owner's waiter so even guest catch cannot commit.
+    if (
+      dialog.kind === 'aggregate' &&
+      dialog.closingAfterDeleteVeto &&
+      !(input.cancel && !input.action)
+    ) {
+      const action = input.action ?? 'save';
+      const label = {
+        save: 'UPDATE',
+        check: 'CHECK',
+        delete: 'DELETE',
+        aggregateRowPrepare: 'ADD_ROW',
+        aggregateRemove: 'REMOVE_ROW',
+        aggregateOutput: 'OUTPUT',
+        aggregateRow: Object.hasOwn(dialog.previews, input.row?.rowId ?? '') ? 'row BC' : 'ADD_ROW',
+        aggregateAddition:
+          input.aggregateAddition?.action === 'call' ? 'CALL_TO_ADD' : '候補行操作',
+      };
+      return this.refusePostVetoAction(label[action as keyof typeof label] ?? action, input).result;
+    }
     // Already consumed replies above stay idempotent even after files change.
     // Fresh submission of an approved path rechecks its listed identity/grant.
     for (const [key, choice] of this.hostChoices) {
       if (!input.cancel && choice.step === input.stepId && input.values[key] === choice.path)
         choice.validate();
     }
-    const originalInput = input;
-    const pending = this.state.pending;
-    if (!pending || pending.stepId !== input.stepId || !this.pending)
-      throw new StorageError('この入力要求は終了しています。', 409);
-    const dialog = pending.dialog;
     if (dialog.kind === 'timerConsole') {
       const schedule = this.state.console?.schedule;
       if (
@@ -1429,16 +1532,23 @@ export class ScriptExecution {
             'aggregateRowPrepare',
             'aggregateRowDiscard',
             'aggregateReload',
+            'aggregateRemove',
+            'aggregateOutput',
             'aggregateAddition',
             'delete',
             'prompt',
           ].includes(input.action ?? 'save')
         )
           throw new StorageError('この一括編集では実行できない操作です。', 422);
+        const refusalAction =
+          input.action === 'aggregateRemove' || input.action === 'aggregateOutput';
+        if (refusalAction && !dialog.closingAfterDeleteVeto)
+          throw new StorageError('この一括編集では実行できない操作です。', 422);
         if (input.action === 'aggregateRowDiscard' && (!input.row || !input.aggregate))
           throw new StorageError('破棄する行の確認と最新の入力が必要です。', 422);
         if (
           input.action !== 'aggregateReload' &&
+          !refusalAction &&
           (input.action === 'aggregateAddition'
             ? !input.aggregateAddition
             : input.action === 'aggregateRow' || input.action === 'aggregateRowPrepare'
@@ -1909,6 +2019,13 @@ export class ScriptExecution {
       this.deleteLog(index);
   }
 
+  private scriptProcessLog(message: string) {
+    this.guard();
+    this.appendLog(message);
+    if (!this.state.console && !this.retainedConsoleRecord)
+      while (this.state.logs.length > 200) this.deleteLog(0);
+  }
+
   /** All console-owned process messages share a bounded, visibly truncated log. */
   private appendLog(message: string) {
     if (!this.state.console && !this.retainedConsoleRecord) {
@@ -2196,6 +2313,17 @@ export class ScriptExecution {
     validateReturnMap(returnMap, functionId);
     if (returnMap.RETURN_CODE !== '99' && !TableEvaluators.inOperation(this.db)) this.commit();
   }
+  /** Export the live graph before an automatic checkpoint, not in post-commit cleanup. */
+  private captureBeforeCheckpoint(rules: RuleExecution, capture?: (graph: MapTransfer) => void) {
+    try {
+      const graph = rules.mapGraph();
+      capture?.(graph);
+      return graph;
+    } catch (error) {
+      this.terminalHostFailure ??= terminalHostError(error);
+      throw this.terminalHostFailure;
+    }
+  }
   private markWrite() {
     TableEvaluators.noteWrite(this.db, () => {
       this.dirty = true;
@@ -2249,6 +2377,24 @@ export class ScriptExecution {
       (key) => currentApplicationRevision(this.db, functionId, key),
     );
     this.batchFrame = frame;
+    const closeMaps = () => {
+      if (this.selectionRules) {
+        try {
+          const { graph, ...maps } = this.selectionRules.snapshotMaps();
+          capture(graph);
+          return maps;
+        } catch (error) {
+          this.terminalHostFailure ??= terminalHostError(error);
+          throw this.terminalHostFailure;
+        }
+      }
+      const contract = this.selectionContract;
+      if (contract?.graph && contract.graph !== transfer) capture(contract.graph);
+      return {
+        parameters: contract?.parameters ?? parameters,
+        returnMap: contract?.returned ?? { ...parameters, RETURN_CODE: '21' },
+      };
+    };
     const guardWriteTargets = () => {
       assertMainWrite(this.db, this.document.id, table, 'XF110 detail');
       frame.grouping.assertWritable();
@@ -2270,6 +2416,7 @@ export class ScriptExecution {
       this.selectionContract = {
         parameters,
         returned: { ...parameters, RETURN_CODE: '21' },
+        initialReturn: { put: { RETURN_CODE: '21' }, remove: [] },
         graph: transfer,
       };
       // XF110 consumes only on the editable-filter branch (execute:426–445).
@@ -2280,7 +2427,15 @@ export class ScriptExecution {
             ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
           ),
       );
-      let message = hasEditableFilter ? (consumeInitialMessage(parameters) ?? '') : '';
+      const consumedMessage = hasEditableFilter ? consumeInitialMessage(parameters) : undefined;
+      const initialReturn = this.selectionContract.initialReturn!;
+      if (consumedMessage !== undefined)
+        initialReturn.put.INITIAL_MESSAGE = this.selectionContract.returned.INITIAL_MESSAGE;
+      const routeReturnTo = (target: unknown) => {
+        if (this.selectionRules) this.selectionRules.routeReturnTo(target);
+        else if (String(target ?? '') === functionId) initialReturn.remove = ['RETURN_TO'];
+      };
+      let message = consumedMessage ?? '';
       const metadata = applicationFilterMetadata(this.db, functionId, JSON.stringify(filters));
       const listing = (): Extract<ScriptDialog, { kind: 'selection' }> => ({
         kind: 'selection',
@@ -2295,14 +2450,9 @@ export class ScriptExecution {
       if (batchListsOnOpen(fn)) await this.querySelection(listing(), { offset: 0 }, depth);
       for (;;) {
         if (frame.close) {
-          const returned = this.selectionRules?.returnMap() ?? this.selectionContract.returned;
           if (frame.close.message) this.appendLog(frame.close.message);
-          this.selectionRules?.replaceReturnMap(returned);
-          return {
-            parameters: this.selectionRules?.parameterMap() ?? parameters,
-            returnMap: returned,
-            normalErrorReturn: returned.RETURN_CODE === '99',
-          };
+          const maps = closeMaps();
+          return { ...maps, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' };
         }
         const dialog: BatchDialog = {
           kind: 'batch',
@@ -2337,15 +2487,13 @@ export class ScriptExecution {
             ? dialog.buttons.find((button) => button.id === reply.source)
             : undefined;
         if (reply.cancel || button?.action === 'EXIT') {
-          const rules = this.selectionRules as RuleExecution | undefined;
-          const returned = rules?.returnMap() ?? this.selectionContract.returned;
-          if (reply.cancel && reply.source === 'MENU') returned.RETURN_TO = 'MENU';
+          if (reply.cancel && reply.source === 'MENU') {
+            if (this.selectionRules) this.selectionRules.routeReturnTo('MENU');
+            else this.selectionContract.returned.RETURN_TO = 'MENU';
+          }
           // XF110.closeFunction only logs/closes. Navigation must not commit caller writes.
-          return {
-            parameters: rules?.parameterMap() ?? parameters,
-            returnMap: returned,
-            normalErrorReturn: returned.RETURN_CODE === '99',
-          };
+          const maps = closeMaps();
+          return { ...maps, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' };
         }
         frame.accept(reply);
         for (const edit of reply.edits ?? []) {
@@ -2409,11 +2557,11 @@ export class ScriptExecution {
               this.selectionRules?.returnMap() ?? this.selectionContract.returned,
               child.returnMap.RETURN_TO,
             );
-            this.selectionRules?.replaceReturnMap(routed.returnMap);
+            routeReturnTo(child.returnMap.RETURN_TO);
             this.selectionContract.returned = routed.returnMap;
             if (routed.close) {
               this.endBoundary(attempt);
-              return { parameters, returnMap: routed.returnMap };
+              return closeMaps();
             }
             const mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
             for (const [index, filter] of fn.filters.entries())
@@ -2459,11 +2607,11 @@ export class ScriptExecution {
               this.selectionRules?.returnMap() ?? this.selectionContract.returned,
               child.returnMap.RETURN_TO,
             );
-            this.selectionRules?.replaceReturnMap(routed.returnMap);
+            routeReturnTo(child.returnMap.RETURN_TO);
             this.selectionContract.returned = routed.returnMap;
             if (routed.close) {
               this.endBoundary(attempt);
-              return { parameters, returnMap: routed.returnMap };
+              return closeMaps();
             }
             await frame.grouping.applyPrompt(reply.source!, child.returnMap);
             message = String(child.returnMap.RETURN_MESSAGE ?? '');
@@ -2514,11 +2662,11 @@ export class ScriptExecution {
               this.selectionRules?.returnMap() ?? this.selectionContract.returned,
               child.returnMap.RETURN_TO,
             );
-            this.selectionRules?.replaceReturnMap(routed.returnMap);
+            routeReturnTo(child.returnMap.RETURN_TO);
             this.selectionContract.returned = routed.returnMap;
             if (routed.close) {
               this.endBoundary(attempt);
-              return { parameters, returnMap: routed.returnMap };
+              return closeMaps();
             }
             // XF110_SubList:5538–5567: cells, unlike main-list filters, exchange only 00.
             const mapped = promptResult(call, child.returnMap, this.document, target, '00');
@@ -2635,15 +2783,14 @@ export class ScriptExecution {
                   return child;
                 },
               );
-              const returned = {
-                ...rules.returnMap(),
+              rules.mergeReturnMap({
                 RETURN_CODE: '20',
                 RETURN_MESSAGE: `${frame.rows.length}件の${table.name}を更新しました。`,
-              };
-              rules.replaceReturnMap(returned);
+              });
+              const maps = closeMaps();
               this.endBoundary(attempt);
-              this.commitReturn(returned, functionId);
-              return { parameters: rules.parameterMap(), returnMap: returned };
+              this.commitReturn(maps.returnMap, functionId);
+              return maps;
             }
             checkCompleted = checking;
           } catch (error) {
@@ -2677,23 +2824,30 @@ export class ScriptExecution {
           message = '編集値を実行中の画面に保持しました。業務データは未保存です。';
       }
     } catch (error) {
-      if (this.stopped) throw error;
+      if (this.stopped || this.terminalHostFailure || isTerminalHostError(error)) throw error;
       // XF110 and SubList script/read exceptions explicitly roll back the shared transaction.
       this.rollback();
       const message = error instanceof Error ? error.message : String(error);
-      const returned = {
-        ...(this.selectionRules?.returnMap() ?? this.selectionContract?.returned ?? parameters),
-        RETURN_CODE: '99',
-        RETURN_MESSAGE: message,
-      };
-      this.selectionRules?.replaceReturnMap(returned);
+      const readError = error instanceof SelectionReadError;
+      const errorKeys = readError
+        ? { RETURN_CODE: '99' }
+        : { RETURN_CODE: '99', RETURN_MESSAGE: message };
+      this.selectionRules?.mergeReturnMap(errorKeys);
+      const snapshot = readError ? error.snapshot : undefined;
+      if (snapshot) capture(snapshot.graph);
+      const maps = snapshot ?? closeMaps();
       this.recordExceptionDiagnostic(message);
-      return { parameters, returnMap: returned, normalErrorReturn: true, childError: message };
+      return {
+        parameters: maps.parameters,
+        returnMap:
+          snapshot || this.selectionRules ? maps.returnMap : { ...maps.returnMap, ...errorKeys },
+        normalErrorReturn: true,
+        childError: message,
+      };
     } finally {
       try {
-        if (this.selectionRules) capture(this.selectionRules.mapGraph());
-      } finally {
         this.closeSelectionRules();
+      } finally {
         Object.assign(this, outer);
         this.batchFrame = parentFrame;
       }
@@ -2739,27 +2893,42 @@ export class ScriptExecution {
     const parentGraph = this.graphOwner;
     this.graphOwner = rules;
     let frame: AggregateFrame | undefined;
+    let editBoundary: Boundary | undefined;
+    const finishEdit = (rollback = false) => {
+      if (editBoundary) this.endBoundary(editBoundary, rollback);
+    };
     let draft: ExecutionReply['aggregate'];
     let closing = false;
     let closeMessage = '';
     let message = '';
     let closingGraph: MapTransfer | undefined;
     let deleteFinalizationStarted = false;
+    // A DELETE BD veto leaves isClosing set without closing (:1919–1947).
+    // Re-offer the diagnostic and let only explicit close finish the owner.
+    let closingAfterDeleteVeto = false;
+    const ordinaryCancel = () => closing && !closingAfterDeleteVeto;
+    const propagateTerminal = (error: unknown) => {
+      this.rememberHostFailure(error);
+      if (this.terminalHostFailure) throw this.terminalHostFailure;
+    };
+    const cleanup = (work: () => void) => {
+      try {
+        work();
+      } catch (error) {
+        propagateTerminal(error);
+        throw error;
+      }
+    };
     const closedResult = (code?: string, extra: ScriptParameters = {}) => {
+      const serialization = this.boundary();
       const endPreview = beginTransactionPreview(this.db);
       this.previewDepth++;
       try {
         const result = {
           parameters: rules.parameterMap(),
-          returnMap: validateReturnMap(
-            {
-              ...rules.returnMap(),
-              ...(code === undefined ? {} : { RETURN_CODE: code }),
-              ...extra,
-            },
-            functionId,
-          ),
+          returnMap: validateReturnMap({ ...rules.returnMap(), ...extra }, functionId),
         };
+        if (code !== undefined) result.returnMap.RETURN_CODE = code;
         const graph = rules.mapGraph();
         frame?.refreshOffer();
         if (draft) draft = frame!.restoreDraft(draft);
@@ -2768,12 +2937,16 @@ export class ScriptExecution {
       } finally {
         this.previewDepth--;
         endPreview();
+        this.endBoundary(serialization, true);
       }
     };
-    const cancelledResult = () => {
+    const cancelledResult = (discardRead = false) => {
       const result = closedResult();
       if (closeMessage) this.appendLog(closeMessage);
-      this.endBoundary(boundary, true);
+      // An entry read is noncommitting, so a nested caller still owns its SQL.
+      // A cancelled edit/BC/reload discards the owner's tail, not its checkpoints.
+      finishEdit(true);
+      this.endBoundary(boundary, !depth || discardRead || frame !== undefined);
       return result;
     };
     try {
@@ -2787,8 +2960,9 @@ export class ScriptExecution {
           return this.control(input, depth, functionId);
         },
         () => this.markWrite(),
+        (text) => this.scriptProcessLog(text),
       );
-      rules.replaceReturnMap({ ...parameters, RETURN_CODE: '21' });
+      rules.mergeReturnMap({ RETURN_CODE: '21' });
       const fn = this.document.functions.find((item) => item.id === functionId)!;
       const table = this.document.tables.find((item) => item.id === fn.table)!;
       const keys = fn.headerKeys.length
@@ -2816,7 +2990,7 @@ export class ScriptExecution {
         if (keyInputRequired) {
           // XF310:10267–10280 clears the reusable dialog Map, not the borrowed
           // caller Map. Controls keep their values when a failed read re-shows it.
-          if (ownsKeyInputMap) rules.replaceParameters({});
+          if (ownsKeyInputMap) rules.clearOwnedParameters();
           const supplied = await this.dialog({
             kind: 'input',
             title: fn.name + '・見出しキー',
@@ -2868,7 +3042,7 @@ export class ScriptExecution {
           }
           // XF310:1194 rebinds exactly as XF300:1294. The existing graph-return
           // guards preserve caller Map identity while still restoring shared nodes.
-          if (ownsKeyInputMap) rules.replaceParameters(key);
+          if (ownsKeyInputMap) rules.putEnteredKeys(key);
           else {
             rules.rebindParameters(key);
             ownsKeyInputMap = true;
@@ -2885,9 +3059,23 @@ export class ScriptExecution {
         );
         try {
           if (emptyKey) throw new StorageError('見出しのキーを入力してください。', 422);
-          snapshot = await loadAggregateAsync(this.db, rules, functionId, key);
+          snapshot = await loadAggregateAsync(
+            this.db,
+            rules,
+            functionId,
+            key,
+            undefined,
+            () => closing,
+          );
           break;
         } catch (error) {
+          if (
+            closing &&
+            error instanceof StorageError &&
+            error.status === 404 &&
+            !isTerminalHostError(error)
+          )
+            return cancelledResult(true);
           if (error instanceof StorageError && error.status === 404 && !keyInputRequired) {
             const result = closedResult('01');
             this.endBoundary(boundary, true);
@@ -2919,27 +3107,29 @@ export class ScriptExecution {
             buttons: ReturnType<typeof aggregateButtons>;
           }
         | undefined;
-      const reconcileControls = () => {
-        try {
-          const parameters = rules.parameterMap();
-          cachedControls = {
-            parameters,
-            operations: aggregateOperations(this.document, fn, parameters),
-            buttons: aggregateButtons(this.document, fn, parameters),
-          };
-        } finally {
-          // Serialization is guest execution too. Even a throwing getter keeps
-          // its calculations with its consumed flags, inside the same boundary.
-          frame!.refreshOffer();
-          if (draft) draft = frame!.restoreDraft(draft);
-        }
-      };
+      const reconcileControls = () =>
+        rules.projectOffer(() => {
+          try {
+            const parameters = rules.parameterMap();
+            cachedControls = {
+              parameters,
+              operations: aggregateOperations(this.document, fn, parameters),
+              buttons: aggregateButtons(this.document, fn, parameters),
+            };
+          } finally {
+            // Keep calculated field state with its consumed flags, but never
+            // retain SQL from serializing the Web offer.
+            frame!.refreshOffer();
+            if (draft) draft = frame!.restoreDraft(draft);
+          }
+        });
       reconcileControls();
+      // Pending entry-read SQL is part of the caller's transaction (48).
+      // The editable screen owns a separate rollback boundary, rebased on commits.
+      editBoundary = this.boundary();
       for (;;) {
-        // Every acknowledged action (including row BC, reload and reconciliation)
-        // reaches this point before another offer. Cancellation is terminal even
-        // when the action succeeded; never publish a wait for a closed owner.
-        if (closing) return cancelledResult();
+        // Keep the existing ordinary-cancel behavior outside the DELETE-veto path.
+        if (ordinaryCancel()) return cancelledResult();
         const choices = applicationFieldOptions(this.db, functionId);
         const addition = aggregateRowAddition(frame);
         const offered = { ...frame.restore(), rowAddition: addition.state() };
@@ -2958,6 +3148,7 @@ export class ScriptExecution {
           input: draft,
           previews: Object.fromEntries([...frame.rowPreviews].map(([id, row]) => [id, row.offer])),
           previewIntent: frame.rowPreviewIntent,
+          closingAfterDeleteVeto: closingAfterDeleteVeto || undefined,
         });
         this.aggregateParked = false;
         this.guard();
@@ -2972,7 +3163,8 @@ export class ScriptExecution {
             undefined,
             reply.source === 'MENU' ? { RETURN_TO: 'MENU' } : {},
           );
-          this.endBoundary(boundary, true);
+          finishEdit(true);
+          this.endBoundary(boundary, !depth);
           return result;
         }
         if (reply.aggregate) draft = structuredClone(reply.aggregate);
@@ -2989,6 +3181,8 @@ export class ScriptExecution {
           for (const open of this.boundaries) open.session = structuredClone(published);
         }
         const attempt = this.boundary();
+        const manualAdmission =
+          reply.action === 'aggregateRow' && !frame.rowPreviews.get(reply.row!.rowId)?.initialized;
         const check =
           reply.action === 'check' ||
           reply.action === 'aggregateRow' ||
@@ -2997,9 +3191,54 @@ export class ScriptExecution {
           (reply.action === 'aggregateAddition' &&
             !['call', 'prompt'].includes(reply.aggregateAddition?.action ?? ''));
         const failedBefore = this.failedChild;
-        const endPreview = check ? beginTransactionPreview(this.db) : undefined;
+        let headerVetoed = false;
+        const keepAdmissionSql = manualAdmission || reply.aggregateAddition?.action === 'select';
+        const endPreview = check
+          ? beginTransactionPreview(this.db, keepAdmissionSql ? 'reversible' : 'mirror')
+          : undefined;
+        let endMappedPreview: ((restore?: boolean) => void) | undefined;
         if (check) this.previewDepth++;
         let reconciliationAttempted = false;
+        let beforeUpdateFault: RuleScriptError | undefined;
+        let stopFaultPreview: (() => void) | undefined;
+        const isOrdinaryScriptFault = (error: unknown): error is RuleScriptError =>
+          isRuleBodyError(error) &&
+          !this.terminalHostFailure &&
+          !isTerminalHostError(error) &&
+          this.failedChild === failedBefore;
+        const onBeforeUpdateFault = (error: unknown) => {
+          if (!isOrdinaryScriptFault(error)) throw error;
+          beforeUpdateFault ??= error;
+          // Native continues the action after the BU handler with closing set.
+          // Run the remaining events, but no tail checkpoint may commit failed work.
+          stopFaultPreview ??= beginTransactionPreview(this.db);
+        };
+        const finishWriteClose = (code?: string, cancellation = false) => {
+          let result: ReturnType<typeof closedResult>;
+          try {
+            result = closedResult(cancellation ? undefined : code);
+            // UPDATE stamps the ordinary cancel code, not a deliberately adopted tail.
+            if (cancellation && code === '20' && result.returnMap.RETURN_CODE === '21')
+              result.returnMap.RETURN_CODE = '20';
+          } catch (error) {
+            // A terminal return cannot fall back to a fresh 99 if a live Map
+            // accessor or validation fails while materializing the result.
+            this.terminalHostFailure ??= terminalHostError(error);
+            throw this.terminalHostFailure;
+          }
+          if (closeMessage) this.appendLog(closeMessage);
+          this.endBoundary(attempt, true);
+          finishEdit(true);
+          this.endBoundary(boundary, true);
+          if (
+            !cancellation &&
+            !check &&
+            !TableEvaluators.inOperation(this.db) &&
+            !isTransactionCheckpointProhibited(this.db)
+          )
+            this.rollback();
+          return result;
+        };
         // CALL_TO_ADD invokes returnTo before mapping, but native execution still
         // finishes mapped-row BC (which may itself suspend) after closing the screen.
         let additionRoute: string | undefined;
@@ -3025,6 +3264,12 @@ export class ScriptExecution {
             // Terminal Map capture/validation must include reconciliation getters,
             // while both the action and invocation still own their rollback boundaries.
             finalize?.();
+            if (!rollback) {
+              // Undo only the counter columns while the attempt still owns
+              // rollback; publish the admitted business SQL only afterwards.
+              if (keepAdmissionSql) endPreview?.(true);
+              endMappedPreview?.(true);
+            }
             this.endBoundary(attempt, rollback);
           } finally {
             if (endRecoveryPreview) this.previewDepth--;
@@ -3047,9 +3292,14 @@ export class ScriptExecution {
                 functionId,
                 key,
                 frame.snapshot.header.values,
+                () => closing,
               );
             } finally {
               endRetention();
+            }
+            if (closing) {
+              finishAttempt();
+              return cancelledResult();
             }
             frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot: refreshed });
             draft = undefined;
@@ -3144,13 +3394,14 @@ export class ScriptExecution {
                 rules.returnMap(),
                 child.returnMap.RETURN_TO,
               );
-              rules.replaceReturnMap(routed.returnMap);
+              rules.routeReturnTo(child.returnMap.RETURN_TO);
               if (routed.close) {
                 // returnTo changes only routing, not the caller's typed code.
                 // Once closed, a malformed final Map is terminal, not a prompt error.
                 exportingRoutedClose = true;
                 const result = closedResult();
                 finishAttempt(true);
+                finishEdit(true);
                 this.endBoundary(boundary, true);
                 return result;
               }
@@ -3186,6 +3437,7 @@ export class ScriptExecution {
               finishAttempt();
               message = '';
             } catch (error) {
+              propagateTerminal(error);
               if (this.stopped || exportingRoutedClose) throw error;
               this.failedChild = failedBefore;
               draft = input;
@@ -3229,8 +3481,7 @@ export class ScriptExecution {
               state = await addition.completePrompt(child.returnMap);
               if (state.returnTo) {
                 additionRoute = state.returnTo;
-                if (additionRoute === 'MENU')
-                  rules.replaceReturnMap({ ...rules.returnMap(), RETURN_TO: 'MENU' });
+                if (additionRoute === 'MENU') rules.mergeReturnMap({ RETURN_TO: 'MENU' });
               }
             } else if (operation.action === 'call') {
               const call = addition.prepareCall(operation.button, operation.draft);
@@ -3244,21 +3495,18 @@ export class ScriptExecution {
                     422,
                   );
               } catch (error) {
+                propagateTerminal(error);
                 if (this.stopped || error instanceof StorageError) throw error;
                 throw new StorageError(error instanceof Error ? error.message : String(error), 422);
               }
               const route = String(child.returnMap.RETURN_TO ?? '');
               if (route) {
-                const returned = rules.returnMap();
-                if (route === functionId) delete returned.RETURN_TO;
-                else {
-                  additionRoute = route;
-                  // XF310.returnTo consumes ancestor targets; only MENU is copied.
-                  if (route === 'MENU') returned.RETURN_TO = 'MENU';
-                }
-                rules.replaceReturnMap(returned);
+                if (route !== functionId) additionRoute = route;
+                rules.routeReturnTo(route);
               }
-              // Only the real child may commit. Mapped-row BC is always speculative.
+              // Only the real child may checkpoint. Keep admitted BC business
+              // SQL, but never materialize a provisional counter in that tail.
+              endMappedPreview = beginTransactionPreview(this.db, 'reversible');
               this.previewDepth++;
               try {
                 // The owner consumed RETURN_TO above, including native empty/no target.
@@ -3278,11 +3526,13 @@ export class ScriptExecution {
                 header: state.draft.header,
                 rows: state.draft.rows,
               };
-            finishAttempt(true);
-            if (closing) return cancelledResult();
+            const closes = ordinaryCancel();
+            finishAttempt(closes || !['select', 'call'].includes(operation.action));
+            if (closes) return cancelledResult();
             if (additionRoute) {
               exportingRoutedClose = true;
               const result = closedResult();
+              finishEdit(true);
               this.endBoundary(boundary, true);
               return result;
             }
@@ -3327,7 +3577,7 @@ export class ScriptExecution {
               draft?.rows,
             );
             if (row.version > previousVersion) addition.observePreview(row.rowId, preview);
-            finishAttempt(true);
+            finishAttempt(!manualAdmission || closing);
             message = '';
             continue;
           }
@@ -3346,6 +3596,7 @@ export class ScriptExecution {
               continue;
             }
             await frame.deleteAsync(reply.aggregate!, () => {
+              headerVetoed = true;
               if (
                 !this.stopped &&
                 !this.previewDepth &&
@@ -3358,14 +3609,16 @@ export class ScriptExecution {
                 this.rollback();
               }
             });
-          } else await frame.writeAsync(reply.aggregate!, check);
-          if (closing) {
-            const result = closedResult();
-            if (closeMessage) this.appendLog(closeMessage);
-            finishAttempt(true);
-            this.endBoundary(boundary, true);
-            return result;
+          } else await frame.writeAsync(reply.aggregate!, check, onBeforeUpdateFault);
+          if (beforeUpdateFault) {
+            this.recordExceptionDiagnostic(beforeUpdateFault.message);
+            stopFaultPreview?.();
+            return finishWriteClose('20');
           }
+          // Confirmed DELETE commits with the native deleted flag even if a
+          // detail AD or header BD/AD rule has already requested close.
+          if (closing && !deleting) return finishWriteClose(!check ? '20' : undefined, true);
+          if (closing && closeMessage) this.appendLog(closeMessage);
           if (check) {
             finishAttempt(true);
             message = '入力内容を確認しました。まだ保存していません。';
@@ -3391,30 +3644,63 @@ export class ScriptExecution {
             finalParameters = snapshot!.parameters;
           } else {
             returned = { ...rules.returnMap(), RETURN_CODE: '20' };
-            graph = rules.mapGraph();
+            graph = this.captureBeforeCheckpoint(rules);
             finishAttempt();
             finalParameters = cachedControls!.parameters;
           }
           // SAVE leaves the loop, so it also needs the post-reconciliation guard
           // before releasing its cancellation boundary or sharing a checkpoint.
-          if (closing) return cancelledResult();
+          if (closing && !deleting) return cancelledResult();
           closingGraph = graph;
+          finishEdit();
           this.endBoundary(boundary);
           // XF310 update and ordinary child saves use the shared Session checkpoint,
           // rebasing every suspended parent rather than deferring the child's save.
           if (deleting) {
             validateReturnMap(returned, functionId);
             if (!TableEvaluators.inOperation(this.db)) this.commit();
-          } else this.commitReturn(returned, functionId);
+          } else {
+            this.commitReturn(returned, functionId);
+            if (!depth) this.state.aggregateSaved = true;
+          }
           return { parameters: finalParameters, returnMap: returned };
         } catch (error) {
+          propagateTerminal(error);
           if (this.stopped || exportingRoutedClose) throw error;
+          if (
+            ordinaryCancel() &&
+            isOrdinaryScriptFault(error) &&
+            (reply.action === 'aggregateRow' || reply.action === 'aggregateAddition')
+          ) {
+            // A fault after BC has already closed cannot replace the live
+            // cancellation Map. Host refusals escaped above and stay terminal.
+            this.recordExceptionDiagnostic(error.message);
+            this.endBoundary(attempt, true);
+            return cancelledResult();
+          }
+          if (
+            (isOrdinaryScriptFault(error) || error instanceof AggregateStorageWriteError) &&
+            (reply.action === 'save' ||
+              reply.action === 'delete' ||
+              reply.action === 'check' ||
+              reply.action === 'aggregateRow' ||
+              reply.action === 'aggregateAddition')
+          ) {
+            this.recordExceptionDiagnostic(error.message);
+            return finishWriteClose('99');
+          }
           if (!(error instanceof StorageError) || ![422, 409].includes(error.status)) throw error;
+          if (beforeUpdateFault) {
+            this.recordExceptionDiagnostic(beforeUpdateFault.message);
+            stopFaultPreview?.();
+            return finishWriteClose('20');
+          }
           this.failedChild = failedBefore;
           message = error.message;
           try {
             finishAttempt(true);
           } catch (recoveryError) {
+            propagateTerminal(recoveryError);
             if (
               this.stopped ||
               !(recoveryError instanceof StorageError) ||
@@ -3423,46 +3709,57 @@ export class ScriptExecution {
               throw recoveryError;
             message += '\n' + recoveryError.message;
           }
-          if (closing || additionRoute) {
-            // A recoverable BC/mapping error cannot reopen a screen already closed or cancelled.
+          if (closing && headerVetoed) closingAfterDeleteVeto = true;
+          if (ordinaryCancel() || additionRoute) {
+            // A recoverable BC/mapping error cannot reopen an ordinarily cancelled owner.
             this.appendLog(message);
-            if (closing) return cancelledResult();
+            if (ordinaryCancel()) return cancelledResult();
             const result = closedResult();
+            finishEdit(true);
             this.endBoundary(boundary, true);
             return result;
           }
         } finally {
+          cleanup(() => {
+            try {
+              this.endBoundary(attempt, true);
+            } finally {
+              stopFaultPreview?.();
+              endMappedPreview?.();
+              if (check) this.previewDepth--;
+              endPreview?.();
+            }
+          });
+        }
+      }
+    } catch (error) {
+      propagateTerminal(error);
+      throw error;
+    } finally {
+      cleanup(() => {
+        this.aggregateParked = false;
+        const recoveringGraph =
+          !closingGraph && !deleteFinalizationStarted && !this.terminalHostFailure;
+        const endPreview = recoveringGraph ? beginTransactionPreview(this.db) : undefined;
+        if (endPreview) this.previewDepth++;
+        try {
+          // An unfinished DELETE or terminal failure has no graph to publish.
+          // Do not invoke guest getters while unwinding that failure.
+          if (recoveringGraph) capture(rules.mapGraph());
+          else if (closingGraph && !this.terminalHostFailure) capture(closingGraph);
+        } finally {
           try {
-            this.endBoundary(attempt, true);
+            finishEdit(true);
+            this.endBoundary(boundary, true);
           } finally {
-            if (check) this.previewDepth--;
+            if (endPreview) this.previewDepth--;
             endPreview?.();
+            frame?.finishRowPreview();
+            this.graphOwner = parentGraph;
+            rules.close();
           }
         }
-      }
-    } finally {
-      this.aggregateParked = false;
-      const endPreview =
-        closingGraph || deleteFinalizationStarted ? undefined : beginTransactionPreview(this.db);
-      if (endPreview) this.previewDepth++;
-      try {
-        // Export before releasing the invocation boundary, never after SAVE's
-        // commit. Fatal recovery is rollback-owned just like action recovery.
-        // A failed DELETE finalization has no result to transfer. Never retry its
-        // getters during unwind: that can mask the original terminal diagnostic.
-        if (closingGraph) capture(closingGraph);
-        else if (!deleteFinalizationStarted) capture(rules.mapGraph());
-      } finally {
-        try {
-          this.endBoundary(boundary, true);
-        } finally {
-          if (endPreview) this.previewDepth--;
-          endPreview?.();
-          frame?.finishRowPreview();
-          this.graphOwner = parentGraph;
-          rules.close();
-        }
-      }
+      });
     }
   }
 
@@ -3479,6 +3776,7 @@ export class ScriptExecution {
     const parentGraphOwner = this.graphOwner;
     this.graphOwner = frame.rules;
     this.recordFrame = frame;
+    let closingRecordGraphCaptured = false;
     try {
       await frame.rules.enableAsync(
         (input) => {
@@ -3494,7 +3792,7 @@ export class ScriptExecution {
       );
       await frame.open();
       if (frame.isClosing) {
-        this.endBoundary(boundary, true);
+        this.endBoundary(boundary, !depth);
         return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
       }
       let message: string | undefined;
@@ -3504,7 +3802,7 @@ export class ScriptExecution {
         const reply = await this.dialog(frame.dialog(message, checked ? 'success' : 'error'));
         this.guard();
         if (reply.cancel) {
-          this.endBoundary(boundary, true);
+          this.endBoundary(boundary, !depth);
           return {
             parameters: frame.rules.parameterMap(),
             returnMap: frame.cancelled(),
@@ -3543,6 +3841,8 @@ export class ScriptExecution {
           action === 'aggregateRowPrepare' ||
           action === 'aggregateRowDiscard' ||
           action === 'aggregateReload' ||
+          action === 'aggregateRemove' ||
+          action === 'aggregateOutput' ||
           action === 'aggregateAddition'
         )
           throw new Error('単票では行返信を実行できません。');
@@ -3703,15 +4003,39 @@ export class ScriptExecution {
             message = '入力内容を確認しました。まだ保存していません。';
             checked = true;
           } else {
+            const after = action === 'save' ? frame.afterInsert() : undefined;
+            const offerContinue = after?.continueAdd && !after.functionId;
+            const saveSnapshot = (ending?: ScriptParameters) => {
+              try {
+                const maps = frame.rules.snapshotMaps(true, ending);
+                capture(maps.graph);
+                closingRecordGraphCaptured = true;
+                return maps;
+              } catch (error) {
+                this.terminalHostFailure ??= terminalHostError(error);
+                throw this.terminalHostFailure;
+              }
+            };
+            let successorParameters: ScriptParameters | undefined;
+            try {
+              // Refuse an unrepresentable AC component before committing the INSERT.
+              if (after?.functionId) successorParameters = frame.afterInsertParameters();
+            } catch (error) {
+              this.terminalHostFailure ??= terminalHostError(error);
+              throw this.terminalHostFailure;
+            }
+            let snapshot = saveSnapshot(offerContinue ? undefined : (result ?? undefined));
             this.endBoundary(attempt);
             this.endBoundary(boundary);
             released = true;
-            // XF200 completes its own save by committing the shared Session transaction.
-            this.commitReturn(result!, functionId);
-            const after = action === 'save' ? frame.afterInsert() : undefined;
-            if (after?.functionId) {
-              await this.afterInsert(after.functionId, after.parameters, depth + 1);
-            } else if (after?.continueAdd) {
+            // With ContinueAdd, the INSERT commits before the choice, but does not
+            // set the live return code until the user finishes (XF200.java:1610–1635).
+            if (offerContinue) {
+              if (!TableEvaluators.inOperation(this.db)) this.commit();
+            } else this.commitReturn(snapshot.returnMap, functionId);
+            if (after?.functionId && successorParameters) {
+              await this.afterInsert(after.functionId, successorParameters, depth + 1);
+            } else if (offerContinue) {
               const choice = await this.dialog({
                 kind: 'option',
                 title: '続けて登録',
@@ -3722,12 +4046,14 @@ export class ScriptExecution {
               this.guard();
               if (!choice.cancel && choice.choice === 1) {
                 boundary = this.boundary();
+                closingRecordGraphCaptured = false;
                 message = frame.continueAdding();
                 checked = true;
                 continue;
               }
+              snapshot = saveSnapshot(result ?? undefined);
             }
-            return { parameters: frame.rules.parameterMap(), returnMap: result! };
+            return { parameters: snapshot.parameters, returnMap: snapshot.returnMap };
           }
         } catch (error) {
           if (released) throw error;
@@ -3760,7 +4086,8 @@ export class ScriptExecution {
         this.recordFrame = parentFrame;
         this.graphOwner = parentGraphOwner;
         try {
-          capture(frame.rules.mapGraph());
+          if (!closingRecordGraphCaptured && !this.terminalHostFailure)
+            capture(frame.rules.mapGraph());
         } finally {
           frame.close();
         }
@@ -3774,28 +4101,26 @@ export class ScriptExecution {
     // post-insert child: neither prior parent dirtiness nor child writes imply
     // failure, and recovery must not destroy the enclosing atomic savepoint.
     const atomic = TableEvaluators.inOperation(this.db);
-    const boundary = atomic ? this.boundary() : undefined;
+    const boundary = atomic || depth === 1 ? this.boundary() : undefined;
     try {
       const result = await this.invoke(functionId, parameters, depth);
       this.guard();
-      // Common owners may close normally with 99 (e.g. XF110 read/script failure).
-      // Only the failure diagnostic crosses back: never merge the child's maps into XF200.
-      if (
-        this.failedChild !== failedBefore ||
-        String(result.returnMap.RETURN_CODE) === '99' ||
-        result.childError ||
-        (!atomic && this.dirty)
-      )
+      // A returned code is not a thrown dispatch failure. A normal successor may
+      // leave pending writes for the caller; never merge the successor's return Map.
+      if (this.failedChild !== failedBefore || result.childError || result.caughtScriptError)
         throw new Error(
           String(
             result.childError ??
+              result.caughtScriptError ??
               result.returnMap.RETURN_MESSAGE ??
               '後続機能が正常に終了しませんでした。',
           ),
         );
-      if (boundary) this.endBoundary(boundary);
+      // A standalone registration has no original caller to own this tail.
+      // Keep child checkpoints, but discard unsaved work without a notification.
+      if (boundary) this.endBoundary(boundary, !atomic);
     } catch (error) {
-      if (this.stopped) throw error;
+      if (this.stopped || this.terminalHostFailure || isTerminalHostError(error)) throw error;
       // Outside an Evaluator the parent insertion is already committed and
       // explicit child commits remain durable. Inside one, discard only the
       // post-insert child's pending work. XF200 ignores the child's return map.
@@ -3844,6 +4169,14 @@ export class ScriptExecution {
     this.graphOwner = frame.rules;
     this.headerFrame = frame;
     const boundary = this.boundary();
+    let closingHeaderGraphCaptured = false;
+    const finish = (result: ReturnType<HeaderInvocation['result']>) => {
+      this.captureBeforeCheckpoint(frame.rules, capture);
+      closingHeaderGraphCaptured = true;
+      this.endBoundary(boundary);
+      this.commitReturn(result.returnMap, functionId);
+      return result;
+    };
     try {
       await frame.rules.enableAsync(
         (input) => {
@@ -3857,27 +4190,12 @@ export class ScriptExecution {
         () => this.markWrite(),
       );
       let message = await frame.open();
-      if (frame.closedAtEntry) {
-        const result = frame.result();
-        this.endBoundary(boundary);
-        this.commitReturn(result.returnMap, functionId);
-        return result;
-      }
+      if (frame.closedAtEntry) return finish(frame.result());
       for (;;) {
-        if (frame.closedAtEntry) {
-          const result = frame.result();
-          this.endBoundary(boundary);
-          this.commitReturn(result.returnMap, functionId);
-          return result;
-        }
+        if (frame.closedAtEntry) return finish(frame.result());
         const reply = await this.dialog(frame.dialog(message));
         this.guard();
-        if (reply.cancel) {
-          const result = frame.result();
-          this.endBoundary(boundary);
-          this.commitReturn(result.returnMap, functionId);
-          return result;
-        }
+        if (reply.cancel) return finish(frame.result());
         if (reply.action === 'headerTab') {
           await frame.selectTab(reply.source!);
           message = '';
@@ -3902,16 +4220,11 @@ export class ScriptExecution {
               );
             const close = frame.applyFilterPrompt(target, result.returnMap);
             this.endBoundary(attempt);
-            if (close) {
-              const returned = frame.result();
-              this.endBoundary(boundary);
-              this.commitReturn(returned.returnMap, functionId);
-              return returned;
-            }
+            if (close) return finish(frame.result());
             message = String(result.returnMap.RETURN_MESSAGE ?? '');
           } catch (error) {
             this.endBoundary(attempt, true);
-            if (this.stopped) throw error;
+            if (this.stopped || this.terminalHostFailure || isTerminalHostError(error)) throw error;
             this.failedChild = failedBefore;
             message =
               '候補の呼出を終了しました: ' +
@@ -3932,16 +4245,11 @@ export class ScriptExecution {
                 String(result.returnMap.RETURN_MESSAGE ?? 'リンク先の処理が失敗しました。'),
               );
             this.endBoundary(attempt);
-            if (frame.afterLinkedChild(result.returnMap)) {
-              const returned = frame.result();
-              this.endBoundary(boundary);
-              this.commitReturn(returned.returnMap, functionId);
-              return returned;
-            }
+            if (frame.afterLinkedChild(result.returnMap)) return finish(frame.result());
             // Unlike processRow, linked calls do not replace messages or refresh the parent.
           } catch (error) {
             this.endBoundary(attempt, true);
-            if (this.stopped) throw error;
+            if (this.stopped || this.terminalHostFailure || isTerminalHostError(error)) throw error;
             this.failedChild = failedBefore;
             message =
               'リンク先の処理を終了しました: ' +
@@ -3957,12 +4265,7 @@ export class ScriptExecution {
         }
         if (reply.action === 'headerRow' && reply.selection) {
           const action = frame.rowAction(reply.selection);
-          if (!action.call) {
-            const result = frame.result();
-            this.endBoundary(boundary);
-            this.commitReturn(result.returnMap, functionId);
-            return result;
-          }
+          if (!action.call) return finish(frame.result());
           const attempt = this.boundary();
           const failedBefore = this.failedChild;
           let result;
@@ -3983,32 +4286,18 @@ export class ScriptExecution {
             this.appendLog(message);
             continue;
           }
-          if (await frame.afterRowChild(result.returnMap, result.graph)) {
-            const returned = frame.result();
-            this.endBoundary(boundary);
-            this.commitReturn(returned.returnMap, functionId);
-            return returned;
-          }
+          if (await frame.afterRowChild(result.returnMap, result.graph))
+            return finish(frame.result());
           message = listChildMessage(result.returnMap);
           continue;
         }
         if (reply.action === 'headerRows' && reply.selections) {
-          if (frame.rowsReturn(reply.selections)) {
-            const result = frame.result();
-            this.endBoundary(boundary);
-            this.commitReturn(result.returnMap, functionId);
-            return result;
-          }
+          if (frame.rowsReturn(reply.selections)) return finish(frame.result());
           message = '選択行を返信しました。';
           continue;
         }
         const button = frame.button(reply.source!);
-        if (button.action === 'EXIT') {
-          const result = frame.result(true);
-          this.endBoundary(boundary);
-          this.commitReturn(result.returnMap, functionId);
-          return result;
-        }
+        if (button.action === 'EXIT') return finish(frame.result(true));
         const target = frame.target(reply.source!);
         const attempt = this.boundary();
         const failedBefore = this.failedChild;
@@ -4029,7 +4318,11 @@ export class ScriptExecution {
               !result.graph?.parametersMapId ||
               result.graph.parametersMapId === sharedArguments?.parametersMapId
             )
-              frame.rules.replaceParameters(result.parameters, result.graph);
+              frame.rules.reconcileChildParameters(
+                result.parameters,
+                result.graph,
+                sharedArguments,
+              );
             else frame.rules.applyGraph(result.graph);
           }
           if (this.failedChild !== failedBefore || String(result.returnMap.RETURN_CODE) === '99')
@@ -4046,12 +4339,7 @@ export class ScriptExecution {
           this.appendLog(message);
           continue;
         }
-        if (await frame.afterChild(button.action, result.returnMap)) {
-          const returned = frame.result();
-          this.endBoundary(boundary);
-          this.commitReturn(returned.returnMap, functionId);
-          return returned;
-        }
+        if (await frame.afterChild(button.action, result.returnMap)) return finish(frame.result());
         message = listChildMessage(result.returnMap);
       }
     } finally {
@@ -4061,7 +4349,8 @@ export class ScriptExecution {
         this.headerFrame = parentFrame;
         this.graphOwner = parentGraphOwner;
         try {
-          capture(frame.rules.mapGraph());
+          if (!closingHeaderGraphCaptured && !this.terminalHostFailure)
+            capture(frame.rules.mapGraph());
         } finally {
           frame.close();
         }
@@ -4326,7 +4615,7 @@ export class ScriptExecution {
         try {
           result = await this.invoke(
             String(input.args[0]),
-            scriptParametersSchema.parse(input.args[1]),
+            readCallWireParameters(input.args[1]),
             depth + 1,
             input.args[2] as MapTransfer | undefined,
           );
@@ -4387,9 +4676,7 @@ export class ScriptExecution {
           this.consoleLine(String(input.args[0]), !!input.args[1]);
         } else {
           if (input.action === 'status' && input.args[1]) this.replaceLastStatusLog();
-          this.appendLog(String(input.args[0]));
-          if (!this.state.console && !this.retainedConsoleRecord)
-            while (this.state.logs.length > 200) this.deleteLog(0);
+          this.scriptProcessLog(String(input.args[0]));
         }
         break;
       default:
@@ -4470,6 +4757,7 @@ export class ScriptExecution {
     returnMap: ScriptParameters;
     normalErrorReturn?: boolean;
     childError?: string;
+    caughtScriptError?: string;
   }> {
     const selection = depth ? this.selectionState() : undefined;
     if (selection) this.resetSelection();
@@ -4501,7 +4789,12 @@ export class ScriptExecution {
         transfer,
         capture,
       );
-      this.endBoundary(boundary, result.returnMap.RETURN_CODE === '99');
+      const ownerType = this.document.functions.find((fn) => fn.id === functionId)?.type;
+      // Read screen closures with an ordinary 99 merely skip the checkpoint.
+      // A caught read exception rolls back at the owning screen, not here.
+      const pendingRead =
+        depth > 0 && ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(ownerType ?? '');
+      this.endBoundary(boundary, result.returnMap.RETURN_CODE === '99' && !pendingRead);
       if (renderedReport) {
         // XF290:138–145,418–425 renders even for an ordinary 99. Keep its bytes
         // separate from the unchanged child-99 SQL/session rollback. Parent frame
@@ -4565,6 +4858,7 @@ export class ScriptExecution {
     returnMap: ScriptParameters;
     normalErrorReturn?: boolean;
     childError?: string;
+    caughtScriptError?: string;
     renderedReport?: ReportOutput;
   }> {
     this.guard();
@@ -4844,11 +5138,19 @@ export class ScriptExecution {
       const outer = this.selectionState();
       this.resetSelection();
       this.selectionContract = { parameters, returned, graph: transfer };
+      let closingSelectionGraphCaptured = false;
+      const commitSelectionReturn = (value: ScriptParameters) => {
+        const rules = this.selectionRules as RuleExecution | undefined;
+        if (rules) {
+          this.captureBeforeCheckpoint(rules, capture);
+          closingSelectionGraphCaptured = true;
+        }
+        this.commitReturn(value, functionId);
+      };
       try {
         for (;;) {
           this.selectionContract.parameters = parameters;
           this.selectionContract.returned = returned;
-          (this.selectionRules as RuleExecution | undefined)?.replaceReturnMap(returned);
           const listing: Extract<ScriptDialog, { kind: 'selection' }> = {
             kind: 'selection',
 
@@ -4898,7 +5200,7 @@ export class ScriptExecution {
           message = this.selectionContract.message ?? message;
           this.selectionContract.message = undefined;
           if (reply.cancel) {
-            this.commitReturn(returned, functionId);
+            commitSelectionReturn(returned);
             return { parameters, returnMap: returned, normalErrorReturn };
           }
           if (reply.action === 'selectionPrompt') {
@@ -4938,10 +5240,13 @@ export class ScriptExecution {
               // XF100's filter caller routes first, without adopting the child's map/code.
               // Normal 99 still routes; it only suppresses GET exchange. Exceptions differ.
               const routed = xf100ReturnTo(functionId, returned, child.returnMap.RETURN_TO);
+              (this.selectionRules as RuleExecution | undefined)?.routeReturnTo(
+                child.returnMap.RETURN_TO,
+              );
               returned = routed.returnMap;
               if (routed.close) {
                 this.endBoundary(attempt);
-                this.commitReturn(returned, functionId);
+                commitSelectionReturn(returned);
                 return { parameters, returnMap: returned, normalErrorReturn };
               }
               mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
@@ -4949,7 +5254,8 @@ export class ScriptExecution {
               this.endBoundary(attempt);
             } catch (error) {
               this.endBoundary(attempt, true);
-              if (this.stopped) throw error;
+              if (this.stopped || this.terminalHostFailure || isTerminalHostError(error))
+                throw error;
               this.failedChild = failedBefore;
               message =
                 '候補の呼出を終了しました: ' +
@@ -4995,7 +5301,7 @@ export class ScriptExecution {
               ? listButtons(this.document, fn).find((item) => item.id === reply.source)
               : undefined;
           if (button?.action === 'EXIT') {
-            this.commitReturn(returned, functionId);
+            commitSelectionReturn(returned);
             return { parameters, returnMap: returned, normalErrorReturn };
           }
           const linked = reply.action === 'selectionLink';
@@ -5056,7 +5362,7 @@ export class ScriptExecution {
             // row map into a child; row keys and mappings remain server-owned.
             const ownerRules = this.selectionRules;
             const rowRefs = row ? (this.offeredNativeColumns.get(row) ?? {}) : {};
-            const childRefs: MapTransfer['parameters'] = {};
+            const childRefs: MapTransferRoots = {};
             if (linked) {
               for (const pair of listLinkedCall(column!.options)!.put) {
                 const ref = rowRefs[pair.from];
@@ -5079,7 +5385,7 @@ export class ScriptExecution {
             const transfer = graph
               ? {
                   ...graph,
-                  parameters: { ...graph.parameters, ...childRefs },
+                  parameters: { t: 'props' as const, v: { ...graph.parameters.v, ...childRefs } },
                   parametersMapId: undefined,
                 }
               : undefined;
@@ -5190,15 +5496,17 @@ export class ScriptExecution {
                 normalErrorReturn = child.returnMap.RETURN_CODE === '99';
               }
               const routed = xf100ReturnTo(functionId, returned, route);
+              (this.selectionRules as RuleExecution | undefined)?.routeReturnTo(route);
               returned = routed.returnMap;
               if (routed.close) {
-                this.commitReturn(returned, functionId);
+                commitSelectionReturn(returned);
                 return { parameters, returnMap: returned, normalErrorReturn };
               }
             }
             continue;
           }
           returned = { ...returned, ...reply.values };
+          (this.selectionRules as RuleExecution | undefined)?.mergeReturnMap(reply.values);
           // XF100 row column maps retain their actual XFByteArray objects. The
           // browser sends only a row key; resolve trusted VM references from the
           // offered snapshot and merge them into the graph, never from client data.
@@ -5217,19 +5525,20 @@ export class ScriptExecution {
               Object.keys(selected).map((source) => [source, { $xteaByteArray: true }]),
             );
             if (Object.keys(objects).length) {
-              this.selectionRules.mergeReturnMap(objects, selected);
+              this.selectionRules.mergeReturnMap(objects, { t: 'props', v: selected });
               Object.assign(returned, objects);
             }
           }
           if (!multiple || reply.action === 'returnNull') {
-            this.commitReturn(returned, functionId);
+            commitSelectionReturn(returned);
             return { parameters, returnMap: returned, normalErrorReturn };
           }
           selected = reply.selections!;
           const routed = xf100ReturnTo(functionId, returned, returned.RETURN_TO);
+          (this.selectionRules as RuleExecution | undefined)?.routeReturnTo(returned.RETURN_TO);
           returned = routed.returnMap;
           if (routed.close) {
-            this.commitReturn(returned, functionId);
+            commitSelectionReturn(returned);
             return { parameters, returnMap: returned };
           }
           message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
@@ -5246,12 +5555,20 @@ export class ScriptExecution {
         // Native cancelWithScriptException displays its diagnostic before returning
         // 99. Keep it visible even if a caller ignores/replaces the child's Map.
         this.recordExceptionDiagnostic(message);
-        returned = { ...returned, RETURN_CODE: '99', RETURN_MESSAGE: message };
-        return { parameters, returnMap: returned, normalErrorReturn: true };
+        if (error.snapshot) {
+          capture(error.snapshot.graph);
+          return { ...error.snapshot, normalErrorReturn: true };
+        }
+        return {
+          parameters,
+          returnMap: { ...returned, RETURN_CODE: '99' },
+          normalErrorReturn: true,
+        };
       } finally {
         try {
           const rules = this.selectionRules as RuleExecution | undefined;
-          if (rules) capture(rules.mapGraph());
+          if (rules && !closingSelectionGraphCaptured && !this.terminalHostFailure)
+            capture(rules.mapGraph());
         } finally {
           this.closeSelectionRules();
           Object.assign(this, outer);
@@ -5351,13 +5668,14 @@ export class ScriptExecution {
     vm.runtime.setInterruptHandler(
       () => this.stopped || (pendingHostControls === 0 && Date.now() > deadline),
     );
-    const methods = sessionApi(this.db, this.document, undefined, () => this.markWrite());
-    const evaluators = new TableEvaluators(this.db, this.document, functionId, () =>
-      this.markWrite(),
-    );
+    const noteWrite = () => {
+      if (!isOfferProjection(this.db)) this.markWrite();
+    };
+    const methods = sessionApi(this.db, this.document, undefined, noteWrite);
+    const evaluators = new TableEvaluators(this.db, this.document, functionId, noteWrite);
     const evaluatorBridge = vm.newFunction('__evaluator', (request) =>
       this.hostTurn(() => {
-        const input = JSON.parse(vm.getString(request)) as EvaluatorRequest;
+        const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
         if (input.action !== 'abort') this.guard();
         return vm.newString(JSON.stringify(evaluators.request(input)));
       }),
@@ -5366,7 +5684,10 @@ export class ScriptExecution {
       this.hostTurn(() => {
         this.guard();
         evaluators.assertActive();
-        const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
+        const input = JSON.parse(primitiveGuestString(vm, request)) as {
+          name: string;
+          args: unknown[];
+        };
         if (!Object.hasOwn(methods, input.name))
           throw new Error('未対応のSession APIです: ' + input.name);
         const began = Date.now();
@@ -5391,7 +5712,7 @@ export class ScriptExecution {
       this.hostTurn(() => {
         this.guard();
         evaluators.assertActive();
-        const input = JSON.parse(vm.getString(request)) as OperatorRequest;
+        const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
         const result = executeTableOperator(this.db, this.document, input, functionId);
         if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
           evaluators.noteWrite();
@@ -5399,13 +5720,19 @@ export class ScriptExecution {
       }),
     );
     let cancelled = false;
+    let caughtScriptError: string | undefined;
     let cancellationMessage = '';
     const controlBridge = vm.newAsyncifiedFunction('__control', (request) => {
       // Refused calls must not suspend or replenish the guest's budget.
       const input = this.hostTurn(() => {
         this.guard();
         evaluators.assertActive();
-        const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+        const input = JSON.parse(primitiveGuestString(vm, request)) as {
+          action: string;
+          args: unknown[];
+        };
+        if (isOfferProjection(this.db))
+          throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
         if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         return input;
@@ -5444,7 +5771,17 @@ export class ScriptExecution {
         }
       })();
     });
+    const refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) =>
+      this.hostTurn(() => {
+        throw terminalHostError(
+          new Error(
+            'Webのスクリプト転送ではこの値を読み取れません: ' + primitiveGuestString(vm, detail),
+          ),
+        );
+      }),
+    );
     for (const [name, handle] of [
+      ['__refuseGuestTransport', refuseTransport],
       ['__session', sessionBridge],
       ['__table', tableBridge],
       ['__evaluator', evaluatorBridge],
@@ -5453,6 +5790,7 @@ export class ScriptExecution {
       vm.setProp(vm.global, name, handle);
       handle.dispose();
     }
+    let errorReader: QuickJSHandle | undefined;
     try {
       const evaluate = async (text: string, label: string) => {
         const result = await vm.evalCodeAsync(text, label);
@@ -5463,8 +5801,12 @@ export class ScriptExecution {
           throw this.terminalHostFailure;
         }
         if (result.error) {
-          const error = vm.dump(result.error) as { name?: string; message?: string };
-          result.error.dispose();
+          let error: { name?: string; message?: string } = {};
+          try {
+            if (errorReader) error = readGuestError(vm, errorReader, result.error);
+          } finally {
+            result.error.dispose();
+          }
           // An interrupted guest may never run TableEvaluator.write's catch.
           // Host unwind precedes invokeFunction's ancestor-savepoint rollback.
           evaluators.abortPending();
@@ -5514,6 +5856,27 @@ export class ScriptExecution {
           'environment',
         )
       ).dispose();
+      errorReader = await evaluate('__readGuestError', 'host diagnostic bootstrap');
+      const readSnapshot = (update = '') =>
+        projectOffer(this.db, () => {
+          const result = vm.evalCode(update + '__hostRuntimeSnapshot()', 'result');
+          if (result.error) {
+            const error = result.error;
+            try {
+              if (this.terminalHostFailure) throw this.terminalHostFailure;
+              throw new Error(
+                readGuestError(vm, errorReader!, error).message ?? 'スクリプト転送エラー',
+              );
+            } finally {
+              error.dispose();
+            }
+          }
+          try {
+            return JSON.parse(primitiveGuestString(vm, result.value));
+          } finally {
+            result.value.dispose();
+          }
+        });
       if (!repeatedScript && (hasScript || !consoleMode) && (!depth || consoleMode))
         for (const shared of sharedScripts)
           (await evaluate(shared.text, shared.name || shared.id)).dispose();
@@ -5562,18 +5925,17 @@ export class ScriptExecution {
               throw error;
             this.guard();
             this.authorize?.('dispatch');
-            this.recordExceptionDiagnostic(error instanceof Error ? error.message : String(error));
+            caughtScriptError = error instanceof Error ? error.message : String(error);
+            this.recordExceptionDiagnostic(caughtScriptError);
             cancelled = true;
           }
         }
-        if (cancelled && !consoleMode)
-          (await evaluate('instance.returnMap.put("RETURN_CODE","99")', 'error close')).dispose();
-        const output = await evaluate(
-          '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
-          'result',
-        );
-        try {
-          let raw = JSON.parse(vm.getString(output));
+        {
+          let raw = readSnapshot(
+            cancelled && !consoleMode
+              ? '__putHostMapKey(instance.returnMap,"RETURN_CODE","99");'
+              : '',
+          );
           // A child 99 affects the eventual status, but must not repair a malformed
           // return Map written by the caller (for ordinary and console frames).
           validateReturnMap(raw.returnMap, functionId);
@@ -5585,19 +5947,8 @@ export class ScriptExecution {
             // before its default error/success summary, irrespective of cancellation.
             if (hasScript && message != null && message !== '') {
               this.consoleLine(isLongTransfer(message) ? message.$xteaLong : String(message));
-              (
-                await evaluate('instance.returnMap.remove("RETURN_MESSAGE")', 'console message')
-              ).dispose();
-              const updated = await evaluate(
-                '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
-                'console result',
-              );
-              try {
-                raw = JSON.parse(vm.getString(updated));
-                validateReturnMap(raw.returnMap, functionId);
-              } finally {
-                updated.dispose();
-              }
+              raw = readSnapshot('__deleteHostMapKey(instance.returnMap,"RETURN_MESSAGE");');
+              validateReturnMap(raw.returnMap, functionId);
             } else if (hasScript) {
               this.consoleLine(
                 raw.returnMap.RETURN_CODE === '99' || stickyError
@@ -5686,32 +6037,24 @@ export class ScriptExecution {
               // Human idle time is not guest CPU time; close gets its own budget.
               deadline = Date.now() + stepMs;
               const closeActions = [
-                ...(this.consoleReturnToMenu ? ['instance.returnMap.put("RETURN_TO","MENU")'] : []),
+                ...(this.consoleReturnToMenu
+                  ? ['__putHostMapKey(instance.returnMap,"RETURN_TO","MENU");']
+                  : []),
                 ...(stickyError && raw.returnMap.RETURN_CODE !== '99'
-                  ? ['instance.returnMap.put("RETURN_CODE","99")']
+                  ? ['__putHostMapKey(instance.returnMap,"RETURN_CODE","99");']
                   : []),
               ];
-              (await evaluate(closeActions.join(';'), 'console close')).dispose();
-              const final = await evaluate(
-                '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
-                'console result',
-              );
-              try {
-                raw = JSON.parse(vm.getString(final));
-                validateReturnMap(raw.returnMap, functionId);
-                capture(raw.graph);
-              } finally {
-                final.dispose();
-              }
+              raw = readSnapshot(closeActions.join(''));
+              validateReturnMap(raw.returnMap, functionId);
+              capture(raw.graph);
             }
           }
           return {
-            parameters: scriptParametersSchema.parse(raw.parameters),
-            returnMap: scriptParametersSchema.parse(raw.returnMap),
+            parameters: readCallWireParameters(raw.parameters),
+            returnMap: readCallWireParameters(raw.returnMap),
             normalErrorReturn: raw.returnMap.RETURN_CODE === '99',
+            caughtScriptError,
           };
-        } finally {
-          output.dispose();
         }
       }
     } finally {
@@ -5719,6 +6062,7 @@ export class ScriptExecution {
       try {
         evaluators.close();
       } finally {
+        errorReader?.dispose();
         vm.dispose();
       }
     }

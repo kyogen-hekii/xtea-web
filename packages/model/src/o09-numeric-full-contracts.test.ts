@@ -142,8 +142,7 @@ function check(value: typeof map) {
       const indexes = typed.binary.numericContracts.flatMap((c, i) => (c.id === id ? [i] : []));
       const input = typed.binary.numericContracts[indexes[0]!]!.input;
       // These are per-input alarms exercised by the typed reader in both prefix states.
-      difference =
-        input.javaClass === 'java.lang.Long' ? 'O09-1113B-38' : id === 'N' ? 'O09-1113B-42' : null;
+      difference = input.javaClass === 'java.lang.Long' ? 'O09-1113B-38' : null;
       expect(indexes).toHaveLength(2);
       exact(
         fresh.pointers,

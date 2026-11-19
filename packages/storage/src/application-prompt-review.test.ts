@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
+  newField,
   newFunction,
+  newTable,
   type AggregateDialog,
   type BatchDialog,
   type ExecutionReply,
@@ -19,6 +21,7 @@ import { RuleExecution } from './application-rule-execution';
 import { openDatabase } from './sqlite';
 import { bindSession, newRuntimeSession } from './application-session';
 import { applicationRecord } from './application-runtime';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
 
 const script = (text: string): ModelScript => ({
   id: 'prompt',
@@ -45,9 +48,36 @@ function replies(store: ProjectStore, id: string) {
       'owner',
     );
 }
-async function batchSetup(child: (functionId: string) => string) {
+type BatchClose = { api: 'instance' | 'session'; path: 'filter' | 'field' | 'cell' | 'error' };
+
+async function batchSetup(child: (functionId: string) => string, close?: BatchClose) {
   const f = batchGroupingFixture('ReviewBatch');
   f.batch.scripts = [];
+  const parent = close ? newFunction('BatchCloseParent', f.table, 'XF000') : undefined;
+  if (parent && close) {
+    f.batch.scripts = [
+      {
+        ...script(`
+      const p=instance.parmMap, alias=p.get('ALIAS');
+      alias.note='live';p.remove('DELETE');p.put('NEW',alias);
+      instance.returnMap.put('LIVE',alias);
+      ${close.path === 'error' ? "throw Error('batch read error');" : ''}
+    `),
+        event: 'AR',
+        phase: 'AR()',
+      },
+    ];
+    parent.scripts = [
+      script(`
+      const p=instance.parmMap, alias=new Date(42);alias.note='entry';
+      p.put('ALIAS',alias);p.put('DELETE','entry');
+      ${close.api === 'instance' ? `instance.callFunction('${f.batch.id}');const result=instance.returnMap;` : `const result=session.executeFunction('${f.batch.id}',p);`}
+      if(p!==instance.parmMap || p.containsKey('DELETE') || p.get('NEW')!==alias || result.get('LIVE')!==alias || alias.note!=='live' || result.get('RETURN_TO')!=='MENU') throw Error('incoherent batch close');
+      instance.returnMap.put('CLOSE_OK',true);
+    `),
+    ];
+    f.document.functions.push(parent);
+  }
   f.follow.scripts = [script(child(f.batch.id))];
   const mappings = (source: string) =>
     `PROMPT_CALL(${f.follow.id}),PROMPT_CALL_TO_PUT(${source}),PROMPT_CALL_TO_PUT_TO(INPUT),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${source})`;
@@ -56,6 +86,13 @@ async function batchSetup(child: (functionId: string) => string) {
   );
   f.batch.batchFields!.find((field) => field.source === f.header.id + '.COMMENT')!.options =
     mappings(f.header.id + '.COMMENT');
+  if (close?.path === 'filter')
+    f.batch.filters.push({
+      source: f.table.id + '.NOTE',
+      caption: 'Note',
+      visible: true,
+      options: mappings(f.table.id + '.NOTE'),
+    });
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-prompt-review-')));
   const id = store.create({ name: 'Review' }).id;
   store.saveApplication(id, 0, f.definition);
@@ -69,11 +106,27 @@ async function batchSetup(child: (functionId: string) => string) {
     );
   await start(f.seed.id);
   const reply = replies(store, id);
-  let state = await start(f.batch.id, { RETURN_TO: 'Kept' });
+  // Exercise the real XF110 read error as its ordinary owner; nested XF000 read
+  // exceptions still follow the separate childError contract.
+  let state = await start(
+    close?.path === 'error' ? f.batch.id : (parent?.id ?? f.batch.id),
+    close?.path === 'error' ? { ALIAS: { note: 'entry' }, DELETE: 'entry' } : { RETURN_TO: 'Kept' },
+  );
   state = await reply(state, {
     action: 'batchQuery',
     query: { search: '', direction: 'asc', offset: 0 },
   });
+  if (close?.path === 'error' || close?.path === 'filter')
+    return {
+      ...f,
+      store,
+      id,
+      reply,
+      state,
+      record: (_key: Record<string, string | null>) => {
+        throw Error('Not an edit-stage fixture');
+      },
+    };
   const row = batch(state).page!.records.find((row) => row.key.ID === '1')!;
   state = await reply(state, {
     action: 'batchButton',
@@ -91,6 +144,176 @@ async function batchSetup(child: (functionId: string) => string) {
   };
   return { ...f, store, id, reply, state, record };
 }
+
+for (const api of ['instance', 'session'] as const)
+  for (const path of ['filter', 'field', 'cell'] as const)
+    test(`RV-11 XF110 ${path} closes with matching live arguments and graph via ${api}`, async () => {
+      const f = await batchSetup(() => "instance.returnMap.put('RETURN_TO','MENU');", {
+        api,
+        path,
+      });
+      try {
+        const row = batch(f.state).rows[0];
+        const done = await f.reply(f.state, {
+          action:
+            path === 'filter'
+              ? 'batchPrompt'
+              : path === 'field'
+                ? 'batchFieldPrompt'
+                : 'batchCellPrompt',
+          source: path === 'field' ? f.header.id + '.COMMENT' : f.table.id + '.NOTE',
+          selection: path === 'cell' && row ? { key: row.key, revision: row.revision } : undefined,
+        });
+        expect(done.status, done.error).toBe('completed');
+        expect(done.result?.CLOSE_OK).toBe(true);
+        expect(done.commits).toBe(0);
+      } finally {
+        await f.store.closeExecutions();
+      }
+    });
+
+test('RV-11 XF110 read error captures its live return before closing the VM', async () => {
+  const f = await batchSetup(() => '', { api: 'instance', path: 'error' });
+  try {
+    expect(f.state.status, f.state.error).toBe('completed');
+    expect(f.state.result).toMatchObject({ RETURN_CODE: '99', LIVE: { note: 'live' } });
+    expect(f.state.logs.join('\n')).toContain('batch read error');
+    expect(f.state.commits).toBe(0);
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
+test.each([
+  ['instance', 'first', 'business'],
+  ['session', 'first', 'absent'],
+  ['instance', 'again', 'absent'],
+  ['session', 'again', 'business'],
+  ['session', 'first', 'resource'],
+] as const)(
+  'RV-11 XF110 %s %s read failure returns to its XF200 caller (%s)',
+  async (api, timing, ending) => {
+    const f = batchGroupingFixture('BatchReadError');
+    const audit = newTable('BatchReadAudit', 'Read writes');
+    audit.fields = [{ ...newField('ID', 'ID'), size: 20, nullable: false }];
+    audit.keys = [{ type: 'PK', fields: ['ID'] }];
+    f.document.tables.push(audit);
+    // Force the explicit browser query path, including a separate refresh.
+    f.batch.scripts = [
+      {
+        ...script(`
+      (()=>{
+      if(String(${f.table.id}_ID.value)!=='1') return;
+      const p=instance.parmMap, r=instance.returnMap, shared=p.get('SHARED');
+      const search=(instance.getVariant('search')||0)+1;instance.setVariant('search',search);
+      const write=instance.createTableOperator('Insert','${audit.id}');write.addValue('ID','read-'+search);write.execute();
+      if(search<${timing === 'first' ? 1 : 2}) return;
+      p.remove('DROP');r.remove('DROP');p.put('ARG_ALIAS',shared);r.put('RET_ALIAS',shared);
+      shared.note='failed read';
+      ${ending === 'absent' ? "r.remove('RETURN_MESSAGE');" : "r.put('RETURN_MESSAGE','business message');"}
+      ${ending === 'resource' ? `function recurse(){return 1+recurse();}recurse();` : `throw Error('XF110 read diagnostic');`}
+      })();
+    `),
+        event: 'AR',
+        phase: 'AR()',
+      },
+    ];
+    f.edit.scripts = [
+      {
+        ...script(`
+      function write(id){const op=instance.createTableOperator('Insert','${audit.id}');op.addValue('ID',id);op.execute();}
+      write('checkpoint');instance.commit();write('parent tail');
+      const p=instance.parmMap, shared={note:'entry'};
+      p.put('SHARED',shared);p.put('DROP','entry');p.put('RETURN_MESSAGE','entry');
+      let result;
+      try {
+        ${api === 'instance' ? `instance.callFunction('${f.batch.id}');result=instance.returnMap;` : `result=session.executeFunction('${f.batch.id}',p);`}
+      } catch(error) {instance.commit();throw error;}
+      if(result.get('RETURN_CODE')!=='99'||p.containsKey('DROP')||result.containsKey('DROP')||p.get('ARG_ALIAS')!==shared||result.get('RET_ALIAS')!==shared||shared.note!=='failed read') throw Error('incoherent failed read graph');
+      if(${ending === 'absent' ? "result.containsKey('RETURN_MESSAGE')" : "result.get('RETURN_MESSAGE')!=='business message'"}) throw Error('incorrect business message');
+      session.setAttribute('readResult','received');
+    `),
+        event: 'AR',
+        phase: 'AR()',
+      },
+    ];
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-batch-read-error-')));
+    const id = store.create({ name: 'Review' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const start = (functionId: string, parameters = {}) =>
+      store.startExecution(
+        id,
+        functionId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters },
+        'owner',
+      );
+    const reply = replies(store, id);
+    const snapshot = () => {
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      try {
+        return {
+          rows: db
+            .prepare(
+              'SELECT ID FROM ' +
+                quote(physicalTable(db, f.document.id, audit.id)) +
+                ' ORDER BY ID',
+            )
+            .all()
+            .map((row) => row.ID),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    try {
+      await start(f.seed.id);
+      let state = await start(f.edit.id, { TENANT: '2026', ID: '1', INSTANCE_MODE: 'EDIT' });
+      expect(batch(state).functionId).toBe(f.batch.id);
+      const checkpoint = snapshot();
+      expect(checkpoint.rows).toEqual(['checkpoint']);
+      if (timing === 'again') {
+        state = await reply(state, {
+          action: 'batchQuery',
+          query: { search: '', direction: 'asc', offset: 0 },
+        });
+        expect(batch(state).page!.records.length).toBeGreaterThan(0);
+        expect(snapshot()).toEqual(checkpoint);
+      }
+      const waiting = state;
+      const input = {
+        action: 'batchQuery',
+        query: {
+          search: '',
+          direction: 'asc',
+          offset: 0,
+          refresh: timing === 'again' ? 'repeat' : undefined,
+        },
+      } as const;
+      state = await reply(state, input);
+      expect(state.commits).toBe(1);
+      expect(snapshot()).toEqual(checkpoint);
+      expect(await reply(waiting, input)).toEqual(state);
+      if (ending === 'resource') {
+        expect(state.status).toBe('failed');
+        expect(state.error).toMatch(/stack overflow/i);
+        expect(state.result).toBeUndefined();
+      } else {
+        expect(state.status, state.error).toBe('waiting');
+        expect(state.pending?.dialog).toMatchObject({ kind: 'record', functionId: f.edit.id });
+        expect(state.logs.join('\n')).toContain('XF110 read diagnostic');
+        state = await reply(state, { cancel: true });
+        expect(state.status, state.error).toBe('completed');
+        expect(store.activeApplication(id, 'owner').session.attributes.readResult).toBe('received');
+        expect(snapshot()).toEqual(checkpoint);
+      }
+    } finally {
+      await store.closeExecutions();
+    }
+  },
+);
 
 for (const caller of ['batch-field', 'batch-cell'] as const)
   for (const route of ['', 'self', 'MENU', 'Ancestor'])

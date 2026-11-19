@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   autoNumberId,
+  driverPromptTrim,
   primaryKey,
   unpadChar,
   type ModelDocument,
@@ -10,6 +11,7 @@ import {
 import { assertMainWrite, physicalTable } from './application-store';
 import { boundValue } from './application-record-values';
 import { reserveNumber, type NumberState } from './numbering-journal';
+import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 
 class NegativeCheckCharacter extends Error {}
 import { StorageError } from './errors';
@@ -47,7 +49,7 @@ export function formatNextNumber(state: NumberState) {
     }, 0);
     check = String(10 - (sum % 10));
   }
-  return state.TXPREFIX.trim() + text + check;
+  return driverPromptTrim(state.TXPREFIX) + text + check;
 }
 
 function target(db: DatabaseSync, document: ModelDocument, numberId: unknown) {
@@ -88,6 +90,7 @@ export function getNextNumber(
   document: ModelDocument,
   numberId: unknown,
 ): string {
+  assertOfferAllowsIndependentWrite(db);
   try {
     return reserveNumber(
       db,
@@ -119,6 +122,7 @@ export function setNextNumber(
   numberId: unknown,
   value: unknown,
 ): null {
+  assertOfferAllowsIndependentWrite(db);
   const next = integer(value, '次の番号');
   return reserveNumber(db, target(db, document, numberId), (state) => {
     validState(state);

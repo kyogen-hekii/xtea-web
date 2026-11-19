@@ -221,6 +221,8 @@ export type AggregateDialog = ExecutionMessagePresentation & {
   previews: Record<string, AppRecord>;
   /** Script-free row intent; only this turn may be discarded, never executed BC. */
   previewIntent?: { rowId: string; version: number };
+  /** A confirmed DELETE veto left the native closing mark on this owner. */
+  closingAfterDeleteVeto?: boolean;
   choices: { header: FieldChoiceMap; details: Record<string, FieldChoiceMap> };
 };
 /** Session.getExtention: only a non-leading basename dot starts an extension.
@@ -365,6 +367,8 @@ export const executionReplySchema = z
         'aggregateRowPrepare',
         'aggregateRowDiscard',
         'aggregateReload',
+        'aggregateRemove',
+        'aggregateOutput',
         'aggregateAddition',
       ])
       .optional(),
@@ -450,6 +454,8 @@ export type ExecutionState = {
   aggregateOwner?: { functionId: string; key: RecordValues };
   /** Ordinary retained XF310 key also survives nested child dialogs on reload. */
   aggregateKey?: RecordValues;
+  /** The root XF310 SAVE completed; cancel and write-fault closes can also return 20. */
+  aggregateSaved?: true;
   id: string;
   functionId: string;
   status: 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';

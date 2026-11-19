@@ -274,15 +274,15 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
     event: 'BC',
     phase: 'AR()',
     attributes: {},
-    text: `if(!instance.getVariant('previewRejected')) { instance.setVariant('previewRejected',true); throw Error('New preview rejected'); }`,
+    text: `if(!instance.getVariant('previewRejected')) { instance.setVariant('previewRejected',true); CHILD_TASK_LABEL.setError('New preview rejected'); }`,
   });
   fn.details[0]!.scripts.push({
     id: 'later',
     name: '',
-    event: 'AU',
-    phase: '',
+    event: 'BU',
+    phase: 'AS()',
     attributes: {},
-    text: `if(CHILD_TASK_LABEL.value==='fail') throw Error('Later row rejected');`,
+    text: `if(CHILD_TASK_LABEL.value==='fail') CHILD_TASK_LABEL.setError('Later row rejected');`,
   });
   const root = newFunction('COMMON_ROOT', document.tables[0]!, 'XF000');
   root.name = '共通の一括編集';
@@ -349,7 +349,9 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
   await third.getByLabel('作業番号', { exact: true }).fill('3');
   await third.getByLabel('作業名', { exact: true }).fill('new');
   await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-  await expect(editor.getByRole('alert')).toContainText('Later row rejected');
+  await expect(
+    editor.getByRole('region', { name: '明細行 2', exact: true }).getByRole('alert'),
+  ).toHaveText('Later row rejected');
   await settled(page);
   expect(snapshot()).toEqual(beforeFailure);
   await reloadSettled(page);
@@ -362,7 +364,9 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
   await expect(second.getByLabel('作業名', { exact: true })).toHaveValue('fail');
   await second.getByLabel('作業名', { exact: true }).fill('corrected');
   await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
-  await expect(editor.getByRole('alert')).toContainText('まだ保存していません');
+  await expect(
+    editor.getByText('入力内容を確認しました。まだ保存していません。', { exact: true }),
+  ).toBeVisible();
   await settled(page);
   expect(snapshot()).toEqual(beforeFailure);
   await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();

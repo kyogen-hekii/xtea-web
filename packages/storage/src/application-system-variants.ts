@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { primaryKey, type ModelDocument } from '@xtea/model';
 import { reserveIndependentRecord, recoverNumbering } from './numbering-journal';
+import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 import {
   assertMainWrite,
   controlKeyEquals,
@@ -62,6 +63,7 @@ export function setSystemVariant(
   id: unknown,
   value: unknown,
 ): null {
+  assertOfferAllowsIndependentWrite(db);
   if (!db.isTransaction) return transaction(db, () => setSystemVariant(db, document, id, value));
   if (
     typeof id !== 'string' ||

@@ -700,7 +700,7 @@ test('Evaluator diagnostic SQL is executable by the guest TableOperator with typ
       function rows(sql) {
         const op=instance.createTableOperator(sql);
         const count=op.execute();
-        const values=[]; while(op.next()) values.push(op.getValueOf('AMOUNT') ?? op.getValueOf('PRICE'));
+        const values=[]; while(op.next()) values.push(String(op.getValueOf('AMOUNT') ?? op.getValueOf('PRICE')));
         return {count,values};
       }
       const select=rows(ev.getSQLToSelect());
@@ -712,7 +712,7 @@ test('Evaluator diagnostic SQL is executable by the guest TableOperator with typ
         ev.getSQLToSelect().match(/\\bFROM\\s+(\\S+)/i)[1] + ' WHERE AMOUNT > 0.1');
       const typedCount=typed.execute(); typed.next();
       session.setAttribute('Result',JSON.stringify({select,unique,referenceCount,
-        price:reference.getValueOf('PRICE'),typedCount,sum:typed.getValueOf('SUM')}));
+        price:String(reference.getValueOf('PRICE')),typedCount,sum:String(typed.getValueOf('SUM'))}));
     `) as {
       select: { count: number; values: string[] };
       unique: { count: number; values: string[] };

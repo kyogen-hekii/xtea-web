@@ -196,7 +196,7 @@ for (const type of ['XF110', 'XF310'] as const)
           }
         }
         expect(titles, JSON.stringify(s)).toEqual(
-          outcome === 'check' || outcome === 'decline' || checkpoint
+          outcome === 'check' || ((outcome === 'decline' || checkpoint) && type === 'XF110')
             ? ['Before write', 'After write']
             : ['Before write', 'After write', 'After owner write'],
         );
@@ -217,20 +217,33 @@ for (const type of ['XF110', 'XF310'] as const)
         } else {
           expect(snapshot()).toEqual(baseline);
           expect(store.activeApplication(id, 'owner').session.attributes.OptionOwnerEffect).toBe(
-            checkpoint || type === 'XF110' ? 'pending' : undefined,
+            outcome === 'check' && type === 'XF310' ? undefined : 'pending',
           );
           if (outcome === 'check')
             expect(s.pending?.dialog.kind, JSON.stringify(s)).toBe(
               type === 'XF110' ? 'batch' : 'aggregate',
             );
-          else
-            expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
+          else {
+            const diagnosis =
               outcome === 'failure'
                 ? 'late owner failure'
                 : checkpoint
                   ? 'after shared rollback'
-                  : 'option declined',
-            );
+                  : 'option declined';
+            if (type === 'XF310') {
+              expect(s).toMatchObject({
+                status: 'completed',
+                commits: checkpoint ? 1 : 0,
+                result: { RETURN_CODE: outcome === 'failure' ? '99' : '20' },
+              });
+              expect(s.aggregateSaved).toBeUndefined();
+              expect(s.pending).toBeUndefined();
+              expect(s.logs.join('\n')).toContain(diagnosis);
+            } else
+              expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
+                diagnosis,
+              );
+          }
           if (s.status === 'waiting') await store.cancelExecution(id, s.id, 'owner');
           expect(snapshot()).toEqual(baseline);
         }

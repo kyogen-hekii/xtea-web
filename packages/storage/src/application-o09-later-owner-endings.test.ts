@@ -117,21 +117,7 @@ async function observe(imported: boolean, item: AutomaticOwnerCase) {
       expect(state.result).toBeUndefined();
     } else {
       expect(state.status, JSON.stringify(state)).toBe('completed');
-      if (lostPending(item)) {
-        const { CALLER_INSIDE, ...actual } = state.result!;
-        const { CALLER_INSIDE: nativeInside, ...expected } = item.callerReturn;
-        if (item.owner === 'XF310' && item.action === 'cancel')
-          actual.TRACE = String(actual.TRACE).replace(/H\/AR\/AS\(\)\|H\/BU\/AS\(\)\|$/, '');
-        expect(actual).toEqual(expected);
-        expect(JSON.parse(String(CALLER_INSIDE)).pending).toEqual(JSON.parse(nativeInside).pending);
-      } else if (item.action === 'script-error') {
-        const { BODY_BEFORE, RETURN_MESSAGE, ...actual } = state.result!;
-        const { BODY_BEFORE: nativeBefore, ...expected } = item.callerReturn;
-        expect(actual).toEqual(expected);
-        expect(nativeBefore).toBe('yes');
-        expect(BODY_BEFORE).toBeUndefined();
-        expect(String(RETURN_MESSAGE)).toContain('automatic owner AR failure');
-      } else expect(state.result).toEqual(item.callerReturn);
+      expect(state.result).toEqual(item.callerReturn);
     }
     return { state, after };
   } finally {
@@ -168,14 +154,14 @@ for (const item of reference.binary.laterOwnerEndings) {
       },
     );
   if (item.action === 'script-error' && item.owner === 'XF100')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-49 original fatal AR list preserves live return members ${item.case} imported=%s`,
       async (imported) => {
         expect((await observed(imported, item)).state.result).toEqual(item.callerReturn);
       },
     );
   if (lostPending(item))
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-48 original noncommitting AR close retains pending read effects ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);
@@ -185,7 +171,7 @@ for (const item of reference.binary.laterOwnerEndings) {
       },
     );
   if (item.owner === 'XF310' && item.action === 'cancel')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-50 original closing AR header skips detail AS ${item.case} imported=%s`,
       async (imported) => {
         expect((await observed(imported, item)).state.result!.TRACE).toBe(item.callerReturn.TRACE);

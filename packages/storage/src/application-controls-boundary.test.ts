@@ -31,7 +31,7 @@ for (const nested of [false, true])
           event: 'AR',
           phase: 'AR()',
           attributes: {},
-          text: `var retainedTitle=${title};var reads=0;var used=0;var probe={};Object.defineProperty(probe,'read',{enumerable:true,get:function(){if(++reads===3){used++;session.getNextNumber('PLAIN');session.setAttribute('AccessorLeak','uncommitted');var op=instance.createTableOperator('Insert','${f.dictionary.id}');op.addValue('STATE','G');op.addValue('DESCRIPTION','getter SQL');op.execute();retainedTitle.setWarning('accessor SQL ran once');${failure === 'accessor' ? "throw Error('accessor rejected');" : ''}}return reads;}});instance.parmMap.put('Probe',probe);`,
+          text: `var retainedTitle=${title};var reads=0;var used=0;var probe={};Object.defineProperty(probe,'read',{enumerable:true,get:function(){if(++reads===3){used++;session.setAttribute('AccessorLeak','uncommitted');var op=instance.createTableOperator('Insert','${f.dictionary.id}');op.addValue('STATE','G');op.addValue('DESCRIPTION','getter SQL');op.execute();retainedTitle.setWarning('accessor SQL ran once');${failure === 'accessor' ? "throw Error('accessor rejected');" : ''}}return reads;}});instance.parmMap.put('Probe',probe);`,
         });
         f.detail.scripts.push({
           id: 'acknowledged-rule',
@@ -162,14 +162,29 @@ for (const nested of [false, true])
             aggregate: dialog().input,
             ...(action === 'aggregateRow' ? { row: { ...row, version: 2 } } : {}),
           });
+          if (failure === 'rule') {
+            expect(state.commits).toBe(0);
+            if (nested) {
+              expect(state.status).toBe('failed');
+              expect(state.error).toContain('Call wire: property read');
+            } else {
+              expect(state).toMatchObject({ status: 'completed', result: { RETURN_CODE: '99' } });
+            }
+            expect(state.pending).toBeUndefined();
+            expect(state.logs.join('\n')).toContain('rule rejected');
+            expect(raw()).toEqual(original);
+            expect(journal.prepare('SELECT * FROM events ORDER BY sequence').all()).toEqual(
+              originalEvents,
+            );
+            expect(store.activeApplication(id, 'owner').session.attributes.AccessorLeak).toBe(
+              'uncommitted',
+            );
+            return;
+          }
           if (action === 'aggregateRow' && failure === 'none') expect(dialog().message).toBe('');
           else
             expect(dialog().message).toContain(
-              failure === 'rule'
-                ? 'rule rejected'
-                : failure === 'accessor'
-                  ? 'accessor rejected'
-                  : 'まだ保存していません',
+              failure === 'accessor' ? 'accessor rejected' : 'まだ保存していません',
             );
           expect(dialog().snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning).toContain(
             'accessor SQL ran once',
@@ -183,6 +198,19 @@ for (const nested of [false, true])
           // No rule rejects/cleans the marker SQL: SAVE must really succeed
           // without committing any artifact from the preceding acknowledged turn.
           const saved = await reply({ action: 'save', aggregate: dialog().input });
+          if (nested) {
+            expect(saved.status, JSON.stringify(saved)).toBe('failed');
+            expect(saved.error).toContain('Call wire: property read');
+            expect(saved.commits).toBe(0);
+            expect(raw()).toEqual(original);
+            expect(journal.prepare('SELECT * FROM events ORDER BY sequence').all()).toEqual(
+              originalEvents,
+            );
+            expect(store.activeApplication(id, 'owner').session.attributes.AccessorLeak).toBe(
+              'uncommitted',
+            );
+            return;
+          }
           expect(saved.status, JSON.stringify(saved)).toBe('completed');
           expect(saved.result?.RETURN_CODE).toBe('20');
           expect(raw().unrelated).toEqual(original.unrelated);
@@ -195,7 +223,7 @@ for (const nested of [false, true])
           expect(raw().history).toHaveLength(original.history.length + 2);
           expect(raw().versions).toHaveLength(original.versions.length + 1);
           expect(store.activeApplication(id, 'owner').session.attributes.AccessorLeak).toBe(
-            action !== 'save' || failure === 'rule' ? 'uncommitted' : undefined,
+            'uncommitted',
           );
         } finally {
           serialization.mockRestore();

@@ -1,53 +1,6 @@
 {
   "provenance/ordinary": {},
-  "provenance/negative-zero": {
-    "map-call/negative-zero": [
-      {
-        "path": "before/copied/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      },
-      {
-        "path": "before/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      },
-      {
-        "path": "child/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      },
-      {
-        "path": "after/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      }
-    ],
-    "literal/negative-zero": [
-      {
-        "path": "child/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      },
-      {
-        "path": "after/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      }
-    ],
-    "operator/unary-minus-zero": [
-      {
-        "path": "child/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      },
-      {
-        "path": "after/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
-      }
-    ]
-  },
+  "provenance/negative-zero": {},
   "provenance/long": {
     "map-call/exact-host-Long": [
       {
@@ -204,70 +157,7 @@
       }
     ]
   },
-  "provenance/decimal": {
-    "db-script/DECIMAL-zero-identity": [
-      {
-        "path": "before/copied/json",
-        "native": "0.0",
-        "web": "\"0.0\""
-      },
-      {
-        "path": "before/copied/plus",
-        "native": "1",
-        "web": "0.01"
-      },
-      {
-        "path": "before/copied/type",
-        "native": "object",
-        "web": "string"
-      },
-      {
-        "path": "before/value/json",
-        "native": "0.0",
-        "web": "\"0.0\""
-      },
-      {
-        "path": "before/value/plus",
-        "native": "1",
-        "web": "0.01"
-      },
-      {
-        "path": "before/value/type",
-        "native": "object",
-        "web": "string"
-      },
-      {
-        "path": "child/value/json",
-        "native": "0.0",
-        "web": "\"0.0\""
-      },
-      {
-        "path": "child/value/plus",
-        "native": "1",
-        "web": "0.01"
-      },
-      {
-        "path": "child/value/type",
-        "native": "object",
-        "web": "string"
-      },
-      {
-        "path": "after/value/json",
-        "native": "0.0",
-        "web": "\"0.0\""
-      },
-      {
-        "path": "after/value/plus",
-        "native": "1",
-        "web": "0.01"
-      },
-      {
-        "path": "after/value/type",
-        "native": "object",
-        "web": "string"
-      }
-    ]
-  },
+  "provenance/decimal": {},
   "shadow/ordinary": {
     "shadow/array-signed-zero": [
       {
@@ -279,23 +169,20 @@
         "path": "before/value/zero",
         "native": "Infinity",
         "web": "-Infinity"
-      }
-    ]
-  },
-  "shadow/negative-zero": {
-    "shadow/negative-zero": [
+      },
       {
         "path": "child/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
+        "native": "Infinity",
+        "web": "-Infinity"
       },
       {
         "path": "after/value/zero",
-        "native": "-Infinity",
-        "web": "Infinity"
+        "native": "Infinity",
+        "web": "-Infinity"
       }
     ]
   },
+  "shadow/negative-zero": {},
   "shadow/nonfinite": {
     "shadow/array-signed-reciprocal": [
       {
@@ -359,26 +246,64 @@
         "web": "-Infinity"
       },
       {
-        "path": "child",
-        "native": "observed",
-        "web": "not-reached"
+        "path": "child/value/divide",
+        "native": "Infinity",
+        "web": "-Infinity"
       },
       {
-        "path": "after",
-        "native": "observed",
-        "web": "not-reached"
-      }
-    ],
-    "shadow/scalar-signed-reciprocal": [
-      {
-        "path": "child",
-        "native": "observed",
-        "web": "not-reached"
+        "path": "child/value/minus",
+        "native": "Infinity",
+        "web": "-Infinity"
       },
       {
-        "path": "after",
-        "native": "observed",
-        "web": "not-reached"
+        "path": "child/value/number",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "child/value/plus",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "child/value/text",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "child/value/times",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "after/value/divide",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "after/value/minus",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "after/value/number",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "after/value/plus",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "after/value/text",
+        "native": "Infinity",
+        "web": "-Infinity"
+      },
+      {
+        "path": "after/value/times",
+        "native": "Infinity",
+        "web": "-Infinity"
       }
     ]
   },

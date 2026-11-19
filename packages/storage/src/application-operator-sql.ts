@@ -80,8 +80,21 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
   }
   let normalized: string;
   let parserFallback = false;
+  let decimalByName = new Set<string>();
+  let decimalByPosition: boolean[] | undefined;
   try {
-    normalized = transformTypedOperatorSql(document, text.trim(), tables);
+    normalized = transformTypedOperatorSql(
+      document,
+      text.trim(),
+      tables,
+      false,
+      (named, ordinal) => {
+        decimalByName = new Set(
+          [...named].filter(([, type]) => type === 'decimal').map(([name]) => name),
+        );
+        decimalByPosition = ordinal?.map((type) => type === 'decimal');
+      },
+    );
   } catch (error) {
     if (!String(error).includes('SQL式を解析できません:')) throw error;
     // Keep the previously supported SQLite syntax when it reads no DECIMAL
@@ -305,7 +318,15 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
   if (!main) throw new Error('TableOperator SQL: SELECTが必要です。');
   if (!sources.length) throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
   const sql = tokens.join(' ');
-  return { sql, sources, ctes: [...ctes], parserFallback, remote };
+  return {
+    sql,
+    sources,
+    ctes: [...ctes],
+    parserFallback,
+    remote,
+    decimalByName,
+    decimalByPosition,
+  };
 }
 
 export function observeUnparsedDecimalReads(

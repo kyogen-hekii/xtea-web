@@ -277,9 +277,9 @@ test('XF200 closeFunction preserves DISPLAY 00 and non-00 codes, upgrades only 0
         expect(frame.rules.returnMap().RETURN_CODE).toBe(initial);
         expect(frame.promptReturnTo('other-function')).toBe(true);
         expect(frame.closed()).toMatchObject({ RETURN_CODE: initial, RETURN_TO: 'incoming' });
-        frame.rules.replaceReturnMap({ ...frame.rules.returnMap(), RETURN_CODE: '10' });
+        frame.rules.mergeReturnMap({ RETURN_CODE: '10' });
         expect(frame.closed().RETURN_CODE).toBe('10');
-        frame.rules.replaceReturnMap({ ...frame.rules.returnMap(), RETURN_CODE: '00' });
+        frame.rules.mergeReturnMap({ RETURN_CODE: '00' });
         expect(frame.closed().RETURN_CODE).toBe(initial);
         expect(frame.promptReturnTo(f.form.id)).toBe(false);
         expect(frame.closed().RETURN_TO).toBeUndefined();

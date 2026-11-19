@@ -31,6 +31,14 @@ import {
   registerQueryFunctions,
 } from './application-sql';
 
+function scriptOperatorValue(value: string, type?: string) {
+  if (type === 'DECIMAL' || type === 'NUMERIC') return { $xteaDecimal: driverPromptTrim(value) };
+  if (type === 'CLOB') return { $xteaNativeClob: value };
+  if (nativeBinaryType(type ?? ''))
+    return { $xteaNativeBytes: value, kind: type === 'BLOB' ? 'blob' : 'bytes' };
+  return driverPromptTrim(value);
+}
+
 export type OperatorRequest = {
   operation: string;
   table: string;
@@ -94,8 +102,16 @@ export function executeTableOperator(
     unparsed?.assert();
     // Resolve physical owners only after the read authorizer is removed; schema
     // inspection inside the authorized callback is intentionally prohibited.
-    for (const column of outputColumns) {
-      if (!column.table || !column.column) continue;
+    for (const [index, column] of outputColumns.entries()) {
+      if (!column.table || !column.column) {
+        if (
+          (query.decimalByPosition?.length === outputColumns.length &&
+            query.decimalByPosition[index]) ||
+          query.decimalByName.has(column.name.toUpperCase())
+        )
+          nativeColumns.set(column.name, 'DECIMAL');
+        continue;
+      }
       const table = query.remote.length
         ? (query.remote.find(
             (item) => item.schema === column.database && item.physical === column.table,
@@ -111,8 +127,9 @@ export function executeTableOperator(
               !item.attributes.DB && physicalTable(db, document.id, item.id) === column.table,
           );
       const field = table?.fields.find((item) => item.id === column.column);
-      if (field && (nativeBinaryType(field.type) || field.type === 'CLOB'))
-        nativeColumns.set(column.name, field.type);
+      if (field) nativeColumns.set(column.name, field.type);
+      else if (query.decimalByName.has(column.name.toUpperCase()))
+        nativeColumns.set(column.name, 'DECIMAL');
     }
     const rows = runBoundedOperatorRead(
       db,
@@ -134,14 +151,7 @@ export function executeTableOperator(
               : ''
             : options.rawRows
               ? value
-              : nativeColumns.get(key) === 'CLOB'
-                ? { $xteaNativeClob: value }
-                : nativeColumns.has(key)
-                  ? {
-                      $xteaNativeBytes: value,
-                      kind: nativeColumns.get(key) === 'BLOB' ? 'blob' : 'bytes',
-                    }
-                  : driverPromptTrim(value),
+              : scriptOperatorValue(value, nativeColumns.get(key)),
         ]),
       ),
     );
@@ -653,15 +663,7 @@ export function executeTableOperator(
             : ''
           : options.rawRows
             ? value
-            : selected.find((item) => item.id === key)?.type === 'CLOB'
-              ? { $xteaNativeClob: value }
-              : nativeBinaryType(selected.find((item) => item.id === key)?.type ?? '')
-                ? {
-                    $xteaNativeBytes: value,
-                    kind:
-                      selected.find((item) => item.id === key)?.type === 'BLOB' ? 'blob' : 'bytes',
-                  }
-                : driverPromptTrim(value),
+            : scriptOperatorValue(value, selected.find((item) => item.id === key)?.type),
       ]),
     ),
   );

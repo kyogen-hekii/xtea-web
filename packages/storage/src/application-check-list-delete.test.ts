@@ -178,25 +178,31 @@ for (const mode of ['decline', 'stop', 'exception'] as const)
           mode === 'decline'
             ? await h.reply(s, { cancel: true, checked: [] })
             : await h.answer(s, title);
-        // XF000:349–357,579–627 returns99 after shared rollback. XF310's
-        // header BD resumes (:1905–1955), but its details now exist again.
-        expect(h.aggregate(s).message).toContain(
-          title === 'Delete child'
-            ? '明細から参照されているため削除できません。'
-            : mode === 'decline'
-              ? 'delete checklist declined'
-              : 'delete checklist exception',
-        );
-        if (title === 'Delete child')
+        if (title === 'Delete child') {
+          // XF000 returns 99 after shared rollback. The Web reference guard
+          // then sees the restored detail rows, rather than a rule exception.
+          expect(h.aggregate(s).message).toContain('明細から参照されているため削除できません。');
           expect(s.logs.join('\n')).toContain(
             mode === 'decline' ? 'delete child declined' : 'delete checklist exception',
           );
-        expect(h.aggregate(s).input?.rows.map((row) => row.operation)).toEqual([
-          'delete',
-          'delete',
-        ]);
-        expect(h.snapshot()).toEqual(before);
-        await h.reply(s, { cancel: true });
+          expect(h.aggregate(s).input?.rows.map((row) => row.operation)).toEqual([
+            'delete',
+            'delete',
+          ]);
+          expect(h.snapshot()).toEqual(before);
+          await h.reply(s, { cancel: true });
+        } else {
+          expect(s.status, s.error).toBe('completed');
+          expect(s.result).toMatchObject({
+            RETURN_CODE: '99',
+            RETURN_MESSAGE: 'delete checklist complete',
+          });
+          expect(s.pending).toBeUndefined();
+          expect(s.commits).toBe(0);
+          expect(s.logs.join('\n')).toContain(
+            mode === 'decline' ? 'delete checklist declined' : 'delete checklist exception',
+          );
+        }
       }
       expect(h.snapshot()).toEqual(before);
       expect(h.store.activeApplication(h.id, 'owner').session.attributes.DeleteCheckEffect).toBe(
@@ -214,11 +220,15 @@ for (const boundary of ['commit', 'rollback'] as const)
       s = await h.answer(s, title);
     }
     if (boundary === 'rollback') {
-      expect(h.aggregate(s).message).toContain('delete boundary rollback');
+      expect(s.status, s.error).toBe('completed');
+      expect(s.result?.RETURN_CODE).toBe('99');
+      expect(s.pending).toBeUndefined();
+      expect(s.commits).toBe(0);
+      expect(s.logs.join('\n')).toContain('delete boundary rollback');
       expect(h.snapshot()).toEqual(before);
-      expect(
-        h.store.activeApplication(h.id, 'owner').session.attributes.DeleteCheckEffect,
-      ).toBeUndefined();
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.DeleteCheckEffect).toBe(
+        'pending',
+      );
     } else {
       expect(s.pending?.dialog.title, s.error).toBe('Header AD');
       const checkpoint = h.snapshot();
@@ -233,9 +243,11 @@ for (const boundary of ['commit', 'rollback'] as const)
         ),
       ).toHaveLength(3);
       s = await h.answer(s, 'Header AD');
-      expect(h.aggregate(s).message).toContain('delete checklist exception');
-      expect(h.snapshot()).toEqual(checkpoint);
-      await h.reply(s, { cancel: true });
+      expect(s.status, s.error).toBe('completed');
+      expect(s.result?.RETURN_CODE).toBe('99');
+      expect(s.pending).toBeUndefined();
+      expect(s.commits).toBe(1);
+      expect(s.logs.join('\n')).toContain('delete checklist exception');
       expect(h.snapshot()).toEqual(checkpoint);
       expect(h.store.activeApplication(h.id, 'owner').session.attributes.DeleteCheckEffect).toBe(
         'pending',

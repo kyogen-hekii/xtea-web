@@ -67,8 +67,8 @@ for (const child of [false, true])
         phase: '',
         attributes: {},
         text: `
-        if(${detail.id}_SEQ.value===2 && ${detail.id}_LABEL.value==='reject') throw Error('late rollback');
         if(${detail.id}_WIDE!==instance.getVariant('row'+${detail.id}_SEQ.value)) throw Error('AU object replaced');
+        if(${detail.id}_SEQ.value===2 && ${detail.id}_LABEL.value==='reject') throw Error('late rollback');
       `,
       },
     );
@@ -136,9 +136,23 @@ for (const child of [false, true])
         { stepId: state.pending!.stepId, cancel: false, values: {}, action, aggregate: input },
         'owner',
       );
-    state = await send('save');
-    expect(view(state).message).toContain('late rollback');
-    expect(store.executionState(id, state.id, 'owner')).toEqual(state);
+    const closed = await send('save');
+    expect(closed).toMatchObject({
+      status: 'completed',
+      commits: 0,
+      result: { RETURN_CODE: '99' },
+    });
+    expect(closed.pending).toBeUndefined();
+    expect(closed.logs.join('\n')).toContain('late rollback');
+    expect(closed.logs.join('\n')).not.toContain('object replaced');
+    expect(store.executionState(id, closed.id, 'owner')).toEqual(closed);
+    state = await store.startExecution(
+      id,
+      child ? root.id : fn.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: { TENANT: '2026', CODE: 'A' } },
+      'owner',
+    );
+    expect(view(state).snapshot).toEqual(original);
     input.rows[1]!.values = { LABEL: 'after' };
     state = await send('check');
     expect(view(state).message).toContain('まだ保存');

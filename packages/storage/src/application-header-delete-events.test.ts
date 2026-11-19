@@ -304,8 +304,10 @@ for (const failure of [
   'AD-veto',
   'AD-throw',
 ] as const)
-  test(`S02 header DELETE ${failure}: no later events, rollback, correction and retry`, async () => {
+  test(`S02 header DELETE ${failure}${failure === 'detail-throw' ? ' (Web adapter BD)' : ''}: field veto, committed AD diagnostic or exception close`, async () => {
     const f = setup();
+    const trace = (event: string) =>
+      log(event) + "instance.returnMap.put('LOG',instance.getVariant('log'));";
     const reject = "instance.getVariant('reject')";
     // Initial read resets only this test's switch, not runtime diagnostics or event state.
     f.aggregate.scripts.push(
@@ -316,20 +318,25 @@ for (const failure of [
         'bd',
         'BD',
         'BR()',
-        log("'dBD'+Entries_POS.value") +
+        trace("'dBD'+Entries_POS.value") +
           (failure.startsWith('detail-')
             ? `if(${reject} && Entries_POS.value===1) { instance.setVariant('reject',false); ${failure === 'detail-throw' ? "throw Error('event exception');" : "Entries_TEXT.setError('event veto');"} }`
             : ''),
       ),
-      rule('clear', 'BD', 'AR()', 'Entries_TEXT.setError(false);'),
-      rule('ad', 'AD', '', log("'dAD'+Entries_POS.value")),
+      rule(
+        'clear',
+        'BD',
+        'AR()',
+        trace("'clear'+Entries_POS.value") + 'Entries_TEXT.setError(false);',
+      ),
+      rule('ad', 'AD', '', trace("'dAD'+Entries_POS.value")),
     );
     f.aggregate.scripts.push(
       rule(
         'summary',
         'BD',
         'AS()',
-        log("'AS'+Entries_POS.value") +
+        trace("'AS'+Entries_POS.value") +
           (failure === 'summary-veto'
             ? `if(${reject}) { instance.setVariant('reject',false); Documents_TITLE.setError('event veto'); }`
             : '') +
@@ -339,7 +346,7 @@ for (const failure of [
         'header-before',
         'BD',
         'BR(wild)',
-        log("'hBD'") +
+        trace("'hBD'") +
           (failure.startsWith('BD-')
             ? `if(${reject}) { instance.setVariant('reject',false); ${failure === 'BD-throw' ? "throw Error('event exception');" : "Documents_TITLE.setError('event veto');"} }`
             : ''),
@@ -348,7 +355,7 @@ for (const failure of [
         'header-after',
         'AD',
         '',
-        log("'hAD'") +
+        trace("'hAD'") +
           (failure.startsWith('AD-')
             ? `if(${reject}) { instance.setVariant('reject',false); ${failure === 'AD-throw' ? "throw Error('event exception');" : "Documents_TITLE.setError('event veto');"} }`
             : '') +
@@ -361,21 +368,58 @@ for (const failure of [
     const before = f.raw();
     state = await f.reply(state, { action: 'delete', aggregate: request });
     state = await f.reply(state, { choice: 0 });
-    expect(dialog(state).message).toContain(
-      failure.endsWith('throw') ? 'event exception' : 'event veto',
-    );
+    if (failure.endsWith('throw')) {
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.pending).toBeUndefined();
+      expect(state.commits).toBe(0);
+      expect(state.logs.join('\n')).toContain('event exception');
+      expect(state.result?.LOG).toBe(
+        failure === 'detail-throw'
+          ? 'dBD1|'
+          : 'dBD1|clear1|AS1|dBD2|clear2|AS2|dAD1|dAD2|AS2|hBD|' +
+              (failure === 'AD-throw' ? 'hAD|' : ''),
+      );
+      expect(f.raw()).toEqual(before);
+      return;
+    }
+    if (failure === 'AD-veto') {
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '30',
+        LOG: 'dBD1|clear1|AS1|dBD2|clear2|AS2|dAD1|dAD2|AS2|hBD|hAD|',
+      });
+      expect(state.pending).toBeUndefined();
+      expect(state.commits).toBe(1);
+      const after = f.raw();
+      expect(after.tables).toEqual([[], []]);
+      expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+      expect(after.history.slice(before.history.length).map((row) => row.operation)).toEqual([
+        'delete',
+        'delete',
+        'delete',
+      ]);
+      expect(after.versions.map((row) => row.record_key)).toEqual(
+        before.versions.map((row) => row.record_key),
+      );
+      expect(
+        after.versions.every((row) => !before.versions.some((prior) => prior.token === row.token)),
+      ).toBe(true);
+      return;
+    }
+    expect(dialog(state).message).toContain('event veto');
     expect(f.raw()).toEqual(before);
     // Retry starts a distinct attempt; the VM retains the log, so forbidden after-events are observable.
     state = await f.reply(state, { action: 'delete', aggregate: request });
     state = await f.reply(state, { choice: 0 });
     expect(state.status, state.error).toBe('completed');
     const failedLog =
-      failure === 'detail-throw'
-        ? 'dBD1|'
-        : failure === 'detail-veto' || failure === 'summary-veto'
-          ? 'dBD1|AS1|'
-          : 'dBD1|AS1|dBD2|AS2|dAD1|dAD2|AS2|hBD|' + (failure.startsWith('AD-') ? 'hAD|' : '');
-    expect(state.result!.LOG).toBe(failedLog + 'dBD1|AS1|dBD2|AS2|dAD1|dAD2|AS2|hBD|hAD|');
+      failure === 'detail-veto' || failure === 'summary-veto'
+        ? 'dBD1|clear1|AS1|'
+        : 'dBD1|clear1|AS1|dBD2|clear2|AS2|dAD1|dAD2|AS2|hBD|';
+    expect(state.result!.LOG).toBe(
+      failedLog + 'dBD1|clear1|AS1|dBD2|clear2|AS2|dAD1|dAD2|AS2|hBD|hAD|',
+    );
     expect(f.raw().tables).toEqual([[], []]);
   });
 

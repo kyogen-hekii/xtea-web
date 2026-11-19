@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serve } from '@hono/node-server';
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
@@ -12,7 +12,7 @@ import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 
 const rmSync = runtimeRootRemover();
-test('real admitted HTTP start can commit before projection returns unmarked 409', async () => {
+test('RV15 ordinary-script: a real runtime HTTP reply publishes literal result keys after one commit', async () => {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-admitted-http-'));
   const store = new ProjectStore(root);
@@ -27,6 +27,9 @@ test('real admitted HTTP start can commit before projection returns unmarked 409
     const f = executionFixture('AdmittedHttpProjection');
     f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
     f.root.scripts[0]!.text = `
+      var dialog=session.getOptionDialog();dialog.addOption('Save');dialog.request('Confirm write');
+      instance.returnMap.put('__proto__','business');
+      instance.returnMap.put('DATA',JSON.parse('{"__proto__":"nested business","constructor":"not a constructor"}'));
       var saved=instance.createTableOperator('Insert','${f.table.id}');
       saved.setValueOf('ID',1);saved.setValueOf('COUNT',1);saved.execute();instance.commit();
     `;
@@ -56,39 +59,46 @@ test('real admitted HTTP start can commit before projection returns unmarked 409
     expect(login.status).toBe(200);
     const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
     const lifetime = (await login.json()).runtimeLifetime as string;
-    const original = store.startExecution.bind(store);
-    // Fault injection occurs only after the real start committed. The actual
-    // projector and production HTTP admission/handler produce the 409; this is
-    // not a naturally occurring application output or a browser interception.
-    const fault = vi.spyOn(store, 'startExecution').mockImplementation(async (...args) => {
-      const state = await original(...args);
-      return {
-        ...state,
-        result: { ...state.result, DATA: Object.fromEntries([['__proto__', 'business']]) },
-      };
-    });
-    const requestId = randomUUID();
-    const response = await fetch(origin + `/api/projects/${project}/execute/${f.root.id}/start`, {
+    const headers = {
+      origin,
+      cookie,
+      'content-type': 'application/json',
+      'x-xtea-tab': randomUUID(),
+      'x-xtea-runtime-lifetime': lifetime,
+    };
+    const base = origin + `/api/projects/${project}/execute`;
+    const response = await fetch(base + `/${f.root.id}/start`, {
       method: 'POST',
-      headers: {
-        origin,
-        cookie,
-        'content-type': 'application/json',
-        'x-xtea-tab': randomUUID(),
-        'x-xtea-runtime-lifetime': lifetime,
-      },
-      body: JSON.stringify({ requestId, definitionRevision: 1, parameters: {} }),
+      headers,
+      body: JSON.stringify({ requestId: randomUUID(), definitionRevision: 1, parameters: {} }),
     });
-    expect(response.status).toBe(409);
-    expect(await response.json()).not.toHaveProperty('start');
-    expect(fault).toHaveBeenCalledOnce();
+    expect(response.status, await response.clone().text()).toBe(200);
+    headers.cookie += '; ' + response.headers.get('set-cookie')!.split(';')[0]!;
+    const waiting = await response.json();
+    expect(waiting).toMatchObject({ status: 'waiting', commits: 0 });
+    const path = base + `/runs/${waiting.id}`;
+    const input = JSON.stringify({ stepId: waiting.pending.stepId, choice: 0, values: {} });
+    const send = () => fetch(path + '/reply', { method: 'POST', headers, body: input });
+    const reply = await send();
+    expect(reply.status, await reply.clone().text()).toBe(200);
+    const done = await reply.json();
+    expect(done).toMatchObject({ status: 'completed', commits: 1, result: { RETURN_CODE: '00' } });
+    expect(Object.hasOwn(done.result, '__proto__')).toBe(true);
+    expect(done.result.__proto__).toBe('business');
+    expect(Object.hasOwn(done.result.DATA, '__proto__')).toBe(true);
+    expect(done.result.DATA.__proto__).toBe('nested business');
+    expect(done.result.DATA.constructor).toBe('not a constructor');
+    expect(await (await send()).json()).toEqual(done);
+    expect(await (await fetch(path, { headers })).json()).toEqual(done);
+    expect(
+      (await fetch(path, { headers: { ...headers, 'x-xtea-tab': randomUUID() } })).status,
+    ).toBe(404);
     expect(
       store
         .applicationList(project, f.document.functions.find((fn) => fn.type === 'XF100')!.id, {})
         .records.map((row) => row.key.ID),
     ).toEqual(['1']);
   } finally {
-    vi.restoreAllMocks();
     await store.closeExecutions();
     if ('closeAllConnections' in server) server.closeAllConnections();
     await new Promise<void>((resolveClose, reject) =>

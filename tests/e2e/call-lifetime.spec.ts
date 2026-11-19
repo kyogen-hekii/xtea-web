@@ -1202,13 +1202,35 @@ for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header
     const completed = await (await terminal).json();
     expect(completed.status, completed.error).toBe('completed');
     expect(completed.result).toMatchObject({
-      RETURN_CODE: '21',
+      RETURN_CODE: phase === 'number-BC' ? '21' : '30',
       TURNS: 1,
       NUMBER: phase === 'number-BC' ? '2' : '1',
     });
     expect(completed.logs).toContain('lifetime parent cancelled');
-    expect(completed.commits).toBe(phase === 'number-BC' ? 0 : 1);
-    expect(raw()).toEqual(checkpoint);
+    expect(completed.commits).toBe(phase === 'number-BC' ? 0 : 2);
+    const final = raw();
+    if (phase === 'number-BC') expect(final).toEqual(checkpoint);
+    else {
+      expect(final.tables).toMatchObject([
+        [],
+        [],
+        [{ ID: 'durable' }, { ID: 'parent-tail', TEXT: 'parent-tail' }],
+      ]);
+      const deletes = phase === 'detail-BD' ? 2 : phase === 'header-AD' ? 0 : 1;
+      expect(final.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+      expect(final.history.slice(checkpoint.history.length).map((row) => row.operation)).toEqual([
+        'operator-insert',
+        ...Array(deletes).fill('delete'),
+      ]);
+      expect(final.versions).toHaveLength(checkpoint.versions.length + 1);
+      expect(final.versions.at(-1)).toMatchObject({
+        table_id: f.log.id,
+        record_key: '["parent-tail"]',
+      });
+      expect(final.versions.filter((row) => row.table_id === f.log.id).slice(0, -1)).toEqual(
+        checkpoint.versions.filter((row) => row.table_id === f.log.id),
+      );
+    }
     await expect(editor).toHaveCount(0);
     const session = await (await page.request.get(base + '/execute')).json();
     expect(session.session.attributes.LifetimeTail).toBe('pending');
@@ -1285,14 +1307,20 @@ test('R22 header AD native child99 after explicit commit survives reload and par
   );
   await after.getByRole('button', { name: '確定', exact: true }).click();
   const completed = await (await terminal).json();
-  // XF000.java:349–357,579–627 returns99; XF310 cancellation then returns21.
+  // The child returns 99, then header AD cancels with the deleted flag set.
+  // XF310.java:1070–1091,1932–1935 closes as 30 and commits the AD tail.
   expect(completed.status, completed.error).toBe('completed');
-  expect(completed.result.RETURN_CODE).toBe('21');
+  expect(completed.result.RETURN_CODE).toBe('30');
   expect(completed.logs.join(' ')).toContain('child lifetime failure');
-  expect(completed.commits).toBe(1);
+  expect(completed.commits).toBe(2);
   expect(completed.logs).toContain('retained header-AD / 1 / 1');
   await expect(editor).toHaveCount(0);
-  expect(raw()).toEqual(checkpoint);
+  const saved = raw();
+  expect(saved.tables.slice(0, 2)).toEqual(checkpoint.tables.slice(0, 2));
+  expect(saved.tables[2]).toMatchObject([{ ID: 'child-before' }, { ID: 'parent-tail' }]);
+  expect(saved.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+  expect(saved.history).toHaveLength(checkpoint.history.length + 1);
+  expect(saved.versions).toHaveLength(checkpoint.versions.length + 1);
 });
 
 for (const ending of ['99', 'rollback'] as const)
@@ -1354,7 +1382,7 @@ for (const ending of ['99', 'rollback'] as const)
     expect(errors).toEqual([]);
   });
 
-for (const path of ['row-input', 'row-call', 'reload'] as const)
+for (const path of ['row-input', 'row-call', 'reload', 'save'] as const)
   test(`RV-04: ordinary XF310 ${path} cancellation after browser reload closes the owner, preserving the saved child`, async ({
     page,
   }) => {
@@ -1377,7 +1405,9 @@ for (const path of ['row-input', 'row-call', 'reload'] as const)
       await page.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
     else {
       await page.getByLabel('見出し名', { exact: true }).fill('unsaved');
-      await page.getByRole('button', { name: '行を追加', exact: true }).click();
+      await page
+        .getByRole('button', { name: path === 'save' ? 'まとめて保存' : '行を追加', exact: true })
+        .click();
     }
     const wait = page.getByRole('dialog', {
       name: path === 'row-call' ? 'cancel owner after child wait' : 'cancel owner after rule wait',
@@ -1395,7 +1425,8 @@ for (const path of ['row-input', 'row-call', 'reload'] as const)
     const completed = await (await terminal).json();
     expect(completed.status, completed.error).toBe('completed');
     expect(completed.pending).toBeUndefined();
-    expect(completed.result).toMatchObject({ RETURN_CODE: '21' });
+    expect(completed.result).toMatchObject({ RETURN_CODE: path === 'save' ? '20' : '21' });
+    expect(completed.aggregateSaved).toBeUndefined();
     expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');
     expect(completed.logs).toContain('aggregate parent cancelled');
     expect(completed.commits).toBe(1);

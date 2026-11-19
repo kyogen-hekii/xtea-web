@@ -166,7 +166,7 @@ test('a real runtime start can commit before its return projection fails with 40
       const state = await start(...args);
       return {
         ...state,
-        result: { ...state.result, DATA: Object.fromEntries([['__proto__', 'business']]) },
+        result: { ...state.result, DATA: 1n },
       };
     });
     const requestId = randomUUID();

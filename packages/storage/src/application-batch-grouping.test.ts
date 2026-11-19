@@ -153,7 +153,7 @@ test('batch and detail sub-DB targets refuse CHECK and UPDATE before rule or dat
     try {
       f.db.exec('BEGIN IMMEDIATE');
       await f.grouping.initialize(f.rows, f.rules);
-      f.rules.replaceReturnMap({ RETURN_CODE: '00', EVENTS: '' });
+      f.rules.mergeReturnMap({ RETURN_CODE: '00', EVENTS: '' });
       const before = {
         headers: f.headers(),
         details: f.details(),
@@ -362,7 +362,7 @@ for (const prefix of ['Groups', 'Unrelated'])
             )
             .get()!.NRCURRENT,
         ).toBe(100);
-        f.rules.replaceReturnMap({ RETURN_CODE: '00', EVENTS: '' });
+        f.rules.mergeReturnMap({ RETURN_CODE: '00', EVENTS: '' });
         const calls: unknown[] = [];
         await f.grouping.update(f.rules, f.rows, f.update, async (id, parameters) => {
           expect(id).toBe(f.follow.id);
@@ -435,11 +435,11 @@ test('RV-02: batch Order 100 precedes 20 and activates a hidden prior-alias comp
       const selected = f.rows.filter(
         (row) => row.values[f.table.id + '.GROUP']?.trimEnd() === code,
       );
-      f.rules.replaceReturnMap({ RETURN_CODE: '00', EVENTS: '', NAMES: '' });
+      f.rules.mergeReturnMap({ RETURN_CODE: '00', EVENTS: '', NAMES: '' });
       await f.grouping.initialize(selected, f.rules);
       expect(f.rules.returnMap().EVENTS).toBe('hiddenBR,hiddenAR,shownBR,shownAR,');
       expect(f.rules.returnMap().NAMES).toBe(name + ',');
-      f.rules.replaceReturnMap({ RETURN_CODE: '00', EVENTS: '', NAMES: '' });
+      f.rules.mergeReturnMap({ RETURN_CODE: '00', EVENTS: '', NAMES: '' });
       await f.grouping.check(f.rules, selected);
       expect(f.rules.returnMap().EVENTS).toBe('hiddenBR,hiddenAR,shownBR,shownAR,');
       expect(f.rules.returnMap().NAMES).toBe(name + ',');

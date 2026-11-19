@@ -313,7 +313,7 @@ for (const type of ['XF110', 'XF310'] as const)
           ).total;
         const replyURL = base + '/execute/runs/' + started.id + '/reply';
         const titles =
-          outcome === 'check' || outcome === 'decline' || outcome === 'cancel'
+          outcome === 'check' || (outcome === 'decline' && type === 'XF110') || outcome === 'cancel'
             ? ['Before write', 'After write']
             : ['Before write', 'After write', 'After owner write'];
         for (const title of titles) {
@@ -370,11 +370,23 @@ for (const type of ['XF110', 'XF310'] as const)
           expect(done.pending.dialog.kind).toBe(type === 'XF110' ? 'batch' : 'aggregate');
           await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
         } else if (outcome !== 'cancel') {
-          expect(
-            done.error ?? done.result?.RETURN_MESSAGE ?? done.pending?.dialog.message,
-          ).toContain(outcome === 'failure' ? 'late owner failure' : 'option declined');
-          if (done.status === 'waiting')
-            await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
+          const diagnosis = outcome === 'failure' ? 'late owner failure' : 'option declined';
+          if (type === 'XF310') {
+            expect(done).toMatchObject({
+              status: 'completed',
+              commits: 0,
+              result: { RETURN_CODE: outcome === 'failure' ? '99' : '20' },
+            });
+            expect(done.aggregateSaved).toBeUndefined();
+            expect(done.pending).toBeUndefined();
+            expect(done.logs.join('\n')).toContain(diagnosis);
+          } else {
+            expect(
+              done.error ?? done.result?.RETURN_MESSAGE ?? done.pending?.dialog.message,
+            ).toContain(diagnosis);
+            if (done.status === 'waiting')
+              await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
+          }
         }
         // The ordinary XF310 launcher automatically opens the saved header again.
         const reopened = await active();
@@ -599,15 +611,19 @@ for (const alternate of [false, true])
         }
       } else {
         if (outcome !== 'cancel') {
-          expect(done.pending?.dialog.message ?? done.error).toContain(
+          expect(done.status, done.error).toBe('completed');
+          expect(done.pending).toBeUndefined();
+          expect(done.result.RETURN_CODE).toBe('99');
+          // The outer check-only evaluator did not commit the failed DELETE;
+          // its root still runs its own empty commit after the child returns.
+          expect(done.commits).toBe(mode === 'atomicCheck' ? 1 : 0);
+          expect(done.logs.join('\n')).toContain(
             mode === 'rollback'
               ? 'explicit option rollback'
               : outcome === 'decline'
                 ? 'option declined: ' + stop
                 : 'option failure: ' + stop,
           );
-          if (done.status === 'waiting')
-            await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
         }
         expect(snapshot()).toEqual(baseline);
       }

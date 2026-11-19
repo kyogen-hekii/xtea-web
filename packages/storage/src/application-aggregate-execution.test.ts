@@ -1,4 +1,8 @@
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
+import { RuleExecution } from './application-rule-execution';
+import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,15 +16,21 @@ import {
   type ExecutionState,
 } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { filterHistoryFixture } from '../../../tests/fixtures/filter-history';
+import { bindSession, newRuntimeSession } from './application-session';
+import { getFilterValueMap } from './application-filter-history';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
-function setup(prefix = 'Atomic') {
+function setup(prefix = 'Atomic', authenticated = false) {
   const definition = headerDetailFixture(prefix);
   const document = definition.documents[0]!;
   const fn = document.functions.find((fn) => fn.type === 'XF310')!;
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-aggregate-run-')));
+  const store = new ProjectStore(
+    mkdtempSync(join(tmpdir(), 'xtea-aggregate-run-')),
+    authenticated ? () => ({ ID: 'owner', Name: 'Owner' }) : undefined,
+  );
   const id = store.create({ name: prefix }).id;
   const apply = () => {
     const revision = store.application(id).revision;
@@ -38,8 +48,8 @@ function setup(prefix = 'Atomic') {
       definitionRevision: revision,
       values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'before ' + seq },
     });
-  const raw = () => {
-    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  const raw = (live?: DatabaseSync) => {
+    const db = live ?? openDatabase(join(store.root, id, 'data.sqlite3'));
     try {
       return {
         header: db
@@ -63,7 +73,7 @@ function setup(prefix = 'Atomic') {
         versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
       };
     } finally {
-      db.close();
+      if (!live) db.close();
     }
   };
   const start = (functionId = fn.id, rev = store.application(id).activeRevision!) =>
@@ -110,6 +120,382 @@ function input(state: ExecutionState): AggregateWrite {
     })),
   };
 }
+
+const script = (id: string, event: string, phase: string, text: string) => ({
+  id,
+  name: id,
+  event,
+  phase,
+  text,
+  attributes: {},
+});
+const note = (table: string, day: number, marker: string) => `{
+  const op=instance.createTableOperator('Insert','${table}');
+  op.setValueOf('DAY','2026-01-${String(day).padStart(2, '0')}');
+  op.setValueOf('REF','A');op.setValueOf('TEXT','${marker}');op.execute();
+}`;
+function observeOwner() {
+  let live: DatabaseSync | undefined;
+  const states = RuleExecution.prototype.states;
+  const spy = vi.spyOn(RuleExecution.prototype, 'states').mockImplementation(function (
+    this: RuleExecution,
+    ...args
+  ) {
+    live = (this as unknown as { db: DatabaseSync }).db;
+    return states.apply(this, args);
+  });
+  return { live: () => live!, close: () => spy.mockRestore() };
+}
+
+test.each(['prompt', 'check', 'save'] as const)(
+  'RV-05 first field collection after %s discards getter SQL only',
+  async (action) => {
+    const h = setup('RenderCollection');
+    const [header, , notes] = h.document.tables;
+    const title = header!.id + '_TITLE';
+    const lookup = newFunction('RenderPrompt', header!, 'XF000');
+    lookup.table = '';
+    lookup.scripts = [
+      script(
+        'prompt',
+        'execute',
+        '',
+        `${note(notes!.id, 1, 'rule')} instance.returnMap.put('PICK','chosen');`,
+      ),
+    ];
+    h.document.functions.push(lookup);
+    h.fn.fields.find((field) => field.source === header!.id + '.TITLE')!.options =
+      `PROMPT_CALL(${lookup.id}),PROMPT_CALL_TO_GET(PICK),PROMPT_CALL_TO_GET_TO(${header!.id}.TITLE)`;
+    h.fn.scripts.push(
+      script(
+        'offer-getter',
+        'AR',
+        'AR()',
+        `
+    var once=false, field=${title}, warning=field.warning;
+    Object.defineProperty(field,'warning',{get:function(){
+      if (!once && field.value==='chosen') {once=true;${note(notes!.id, 2, 'getter')}return 'getter ran';}
+      return once?'getter ran':warning;
+    },set:function(value){warning=value;}});
+  `,
+      ),
+      script(
+        'before-save',
+        'BU',
+        'AR()',
+        `
+    if (${title}.value==='chosen' && !instance.getVariant('marked')) {
+      instance.setVariant('marked',true); ${action === 'prompt' ? '' : note(notes!.id, 1, 'rule')}
+    }
+  `,
+      ),
+      script(
+        'after-save',
+        'AU',
+        '',
+        `
+    var op=instance.createTableOperator('Select','${notes!.id}');
+    if (!op.next() || op.getValueOf('TEXT')!=='rule' || op.next()) throw Error('bad owning SQL');
+  `,
+      ),
+    );
+    const revision = h.apply();
+    const before = h.raw();
+    const owner = observeOwner();
+    try {
+      let state = await h.start(h.fn.id, revision);
+      let write = input(state);
+      if (action === 'prompt') {
+        state = await h.store.replyExecution(
+          h.id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            values: {},
+            action: 'prompt',
+            source: header!.id + '.TITLE',
+            aggregate: write,
+          },
+          'owner',
+        );
+        expect(dialog(state).input!.header.TITLE).toBe('chosen');
+        const live = h.raw(owner.live());
+        expect(live.notes.map((row) => row.TEXT)).toEqual(['rule']);
+        expect(live.history).toHaveLength(before.history.length + 1);
+        expect(live.versions).toHaveLength(before.versions.length + 1);
+        expect(h.raw()).toEqual(before);
+        write = dialog(state).input!;
+      } else write.header.TITLE = 'chosen';
+      if (action === 'check') {
+        state = await h.send(state, write, 'check');
+        expect(dialog(state).message).toContain('まだ保存');
+        expect(h.raw(owner.live())).toEqual(before);
+        expect(h.raw()).toEqual(before);
+        // Start a fresh owner for the SAVE control: CHECK consumed its VM flag.
+        await h.store.cancelExecution(h.id, state.id, 'owner');
+        state = await h.start(h.fn.id, revision);
+        write = input(state);
+        write.header.TITLE = 'chosen';
+      }
+      state = await h.send(state, write);
+      expect(state.status, state.error ?? state.logs.join(' ')).toBe('completed');
+      expect(state.aggregateSaved).toBe(true);
+      const after = h.raw();
+      expect(after.header[0]!.TITLE).toBe('chosen');
+      expect(after.notes.map((row) => row.TEXT)).toEqual(['rule']);
+      expect(after.history).toHaveLength(before.history.length + 4);
+      expect(after.versions).toHaveLength(before.versions.length + 1);
+    } finally {
+      owner.close();
+      await h.store.closeExecutions();
+    }
+  },
+);
+
+const rendererRefusals = [
+  ['variant', "session.setSystemVariant('RENDER_VARIANT','bad');", '独立した更新'],
+  ['file', "session.deleteFile('checkpoint.txt');", 'workspace.delete'],
+  [
+    'history',
+    "session.setFilterValue('RenderHistory_List','RenderHistory_Rows.NOTE','bad');",
+    'setFilterValue',
+  ],
+  ['external', "session.executeProgram('unlisted');", 'executeProgram'],
+  [
+    'http',
+    "session.createWebServiceRequest('https://example.invalid').execute();",
+    'createWebServiceRequest',
+  ],
+] as const;
+const transportCases = (['object', 'json', 'proxy'] as const).flatMap((kind) =>
+  (['check', 'save', 'prompt'] as const).map(
+    (action) =>
+      [
+        kind,
+        '',
+        kind === 'object' ? '文字列' : kind === 'json' ? 'JSON.stringify' : 'Proxy',
+        action,
+      ] as const,
+  ),
+);
+test.each([...rendererRefusals.map((item) => [...item, 'check'] as const), ...transportCases])(
+  'RV-05/06 %s (%s / %s) from %s is terminal before side effects',
+  async (mode, operation, diagnostic, action) => {
+    const h = setup('RenderRefusal', true);
+    const [header, , notes] = h.document.tables;
+    const title = header!.id + '_TITLE';
+    const variants = systemVariantsFixture('RenderVariant');
+    h.document.tables.push(variants.table);
+    h.document.functions.push(...variants.document.functions);
+    h.document.attributes.VariantsTable = variants.table.id;
+    const history = filterHistoryFixture('RenderHistory');
+    h.document.tables.push(history.history, history.table);
+    h.document.functions.push(history.list);
+    h.document.attributes.UserFilterValueTable = history.history.id;
+    const filter = `${history.table.id}.NOTE`;
+    const changeHistory = `session.setFilterValue('${history.list.id}','${filter}','bad');`;
+    const injection = `instance.setProcessLog('transport hook entered');${note(notes!.id, 4, 'getter')}
+      try { session.setSystemVariant('RENDER_VARIANT','bad'); } catch(e) {}
+      try { session.deleteFile('checkpoint.txt'); } catch(e) {}
+      try { ${changeHistory} } catch(e) {}
+      try { instance.commit(); } catch(e) {}`;
+    const attack =
+      mode === 'json'
+        ? `JSON.stringify=function(){instance.setProcessLog('transport hook entered');return {toString(){${injection} return '{}';}};};`
+        : mode === 'object'
+          ? `Object.defineProperty(${title},'warning',{value:{toString(){${injection}return 'fake';}}});`
+          : mode === 'proxy'
+            ? `Object.defineProperty(${title},'warning',{value:new Proxy({}, {get(){${injection}},ownKeys(){${injection}return [];}})});`
+            : '';
+    const caller = newFunction('RenderCaller', header!, 'XF000');
+    caller.table = '';
+    caller.scripts = [
+      script(
+        'caller',
+        'execute',
+        '',
+        `
+    ${note(notes!.id, 1, 'checkpoint')} session.copyFile('checkpoint.txt','real-rule.txt');
+    session.setFilterValue('${history.list.id}','${filter}','preserve');
+    instance.commit(); ${note(notes!.id, 2, 'pending')}
+    try { instance.callFunction('${h.fn.id}'); } catch(e) {}
+    try { instance.commit(); } catch(e) {}
+  `,
+      ),
+    ];
+    h.document.functions.push(caller);
+    if (action === 'prompt') {
+      const lookup = newFunction('RefusalPrompt', header!, 'XF000');
+      lookup.table = '';
+      lookup.scripts = [script('pick', 'execute', '', "instance.returnMap.put('PICK','trigger');")];
+      h.document.functions.push(lookup);
+      h.fn.fields.find((field) => field.source === header!.id + '.TITLE')!.options =
+        `PROMPT_CALL(${lookup.id}),PROMPT_CALL_TO_GET(PICK),PROMPT_CALL_TO_GET_TO(${header!.id}.TITLE)`;
+      // The lookup mapping writes the retained component through applyInput.
+      // Arm the transport value from its normal field assignment, not a child hook.
+      h.fn.scripts.push(
+        script(
+          'arm',
+          'AR',
+          'AR()',
+          `
+        var cell=${title}, assign=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(cell),'value').set;
+        var original=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(cell),'value').get;
+        Object.defineProperty(cell,'value',{get(){return original.call(this);},set(value){assign.call(this,value);if(value==='trigger'){${attack}}}});
+        var load=cell.load;
+        cell.load=function(value,read){load.call(this,value,read);if(value==='trigger'){${attack}}};
+      `,
+        ),
+      );
+    }
+    h.fn.scripts.push(
+      script(
+        'bu',
+        'BU',
+        'AR()',
+        `
+    if (${title}.value==='trigger') {
+      ${note(notes!.id, 3, 'rule')}
+      ${
+        attack ||
+        `var field=${title}, warning=field.warning, armed=true;
+      Object.defineProperty(field,'warning',{get:function(){
+        if (armed) { armed=false; ${note(notes!.id, 4, 'getter')}
+          try { ${operation} } catch(e) { try { instance.commit(); } catch(ignored) {} }
+        } return warning;
+      },set:function(value){warning=value;}});`
+      }
+    }
+  `,
+      ),
+    );
+    const revision = h.apply();
+    h.store.writeApplicationRecord(h.id, variants.document.functions[0]!.id, 'create', {
+      definitionRevision: revision,
+      values: {
+        IDVARIANT: 'RENDER_VARIANT',
+        TXNAME: 'Render',
+        TXTYPE: 'STRING',
+        TXVALUE: 'before',
+      },
+    });
+    const file = join(h.store.root, h.id, 'data.sqlite3');
+    h.store.putWorkspaceFile(h.id, 0, 'checkpoint.txt', Buffer.from('preserve').toString('base64'));
+    const variantsSnapshot = () => {
+      const db = openDatabase(file);
+      try {
+        return db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, h.prefix, variants.table.id)))
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    const readHistory = () => {
+      const db = openDatabase(file);
+      try {
+        const session = newRuntimeSession(db, h.document, revision);
+        session.user = { ID: 'owner' };
+        // ProjectStore's legacy trusted-user resolver uses the runtime namespace.
+        bindSession(db, session, h.document);
+        return getFilterValueMap(db, h.document, history.list.id);
+      } finally {
+        db.close();
+      }
+    };
+    try {
+      const state = await h.start(caller.id, revision);
+      expect(state.commits).toBe(1);
+      expect(readHistory()).toEqual({ [filter]: 'preserve' });
+      const filters = readFileSync(file + '.filters');
+      expect(Buffer.from(h.store.readWorkspaceFile(h.id, 'real-rule.txt').bytes).toString()).toBe(
+        'preserve',
+      );
+      const checkpoint = h.raw(),
+        controls = variantsSnapshot();
+      const journal = readFileSync(file + '.numbers'),
+        workspace = readFileSync(file + '.workspace');
+      expect(checkpoint.notes.map((row) => row.TEXT)).toEqual(['checkpoint']);
+      const write = input(state);
+      if (action !== 'prompt') write.header.TITLE = 'trigger';
+      const result =
+        action === 'prompt'
+          ? await h.store.replyExecution(
+              h.id,
+              state.id,
+              {
+                stepId: state.pending!.stepId,
+                cancel: false,
+                values: {},
+                action: 'prompt',
+                source: header!.id + '.TITLE',
+                aggregate: write,
+              },
+              'owner',
+            )
+          : await h.send(state, write, action);
+      expect(result).toMatchObject({
+        status: 'failed',
+        commits: 1,
+        error: expect.stringContaining(diagnostic),
+      });
+      expect(result.pending).toBeUndefined();
+      expect(result.logs).not.toContain('transport hook entered');
+      expect(h.raw()).toEqual(checkpoint);
+      expect(variantsSnapshot()).toEqual(controls);
+      expect(readFileSync(file + '.numbers')).toEqual(journal);
+      expect(readFileSync(file + '.workspace')).toEqual(workspace);
+      expect(readFileSync(file + '.filters')).toEqual(filters);
+      expect(readHistory()).toEqual({ [filter]: 'preserve' });
+      expect(h.apply()).toBe(revision + 1);
+    } finally {
+      await h.store.closeExecutions();
+    }
+  },
+);
+
+test('RV-08 ordinary XF310 rule and getter share the rolling log and diagnostic indices', async () => {
+  const h = setup('RenderLog');
+  const header = h.document.tables[0]!;
+  const child = newFunction('RenderLogChild', header, 'XF000');
+  child.table = '';
+  child.scripts = [script('diagnostic', 'execute', '', "throw Error('tracked diagnostic');")];
+  h.document.functions.push(child);
+  h.fn.scripts.push(
+    script(
+      'logger',
+      'AR',
+      'AR()',
+      `
+    for (let i=0;i<205;i++) instance.setProcessLog('rule '+i);
+    try { session.executeFunction('${child.id}',instance.parmMap); } catch(e) {}
+    var field=${header.id}_TITLE, warning=field.warning, armed=true;
+    Object.defineProperty(field,'warning',{get:function(){
+      if (armed) {armed=false;for(let i=0;i<5;i++)instance.setProcessLog('getter '+i);}return warning;
+    },set:function(value){warning=value;}});
+  `,
+    ),
+  );
+  const revision = h.apply();
+  try {
+    const state = await h.start(h.fn.id, revision);
+    expect(state.logs).toHaveLength(200);
+    expect(state.logs[0]).toBe('rule 11');
+    expect(state.logs.slice(-5)).toEqual([
+      'getter 0',
+      'getter 1',
+      'getter 2',
+      'getter 3',
+      'getter 4',
+    ]);
+    expect(state.errorLogIndices).toEqual([194]);
+    expect(state.logs[194]).toContain('tracked diagnostic');
+    expect(state.errorDiagnostics).toContain(state.logs[194]);
+  } finally {
+    await h.store.closeExecutions();
+  }
+});
 
 test('ordinary XF310 and common child retain CHECK, interactive rule waits, old values and reply replay with mixed changes', async () => {
   for (const prefix of ['Atomic', 'Unrelated']) {
@@ -176,7 +562,7 @@ test('ordinary XF310 and common child retain CHECK, interactive rule waits, old 
   }
 });
 
-test('a child save checkpoints before later-row failure; uncommitted aggregate writes roll back and correction retries the held VM', async () => {
+test('detail AU exception closes with 99 and rolls back the aggregate tail after a child save', async () => {
   const f = setup('Children');
   const child = newFunction('ChildEdit', f.document.tables[2]!, 'XF200');
   f.document.functions.push(child);
@@ -222,29 +608,25 @@ test('a child save checkpoints before later-row failure; uncommitted aggregate w
     },
     'owner',
   );
-  expect(dialog(rejected).message).toContain('later row failure');
+  expect(rejected.status, rejected.error).toBe('completed');
+  expect(rejected.result?.RETURN_CODE).toBe('99');
+  expect(rejected.pending).toBeUndefined();
+  expect(rejected.logs.join('\n')).toContain('later row failure');
+  expect(rejected.commits).toBe(1);
   const checkpoint = f.raw();
   expect(checkpoint.header).toEqual(before.header);
   expect(checkpoint.rows).toEqual(before.rows);
-  expect(checkpoint.notes).toMatchObject([{ TEXT: 'child checkpoint' }]);
-  expect(checkpoint.history.length).toBe(before.history.length + 1);
-  expect(checkpoint.versions.length).toBe(before.versions.length + 1);
-  const corrected = structuredClone(request);
-  corrected.header = { TITLE: 'corrected' };
-  corrected.rows[1]!.values = { LABEL: 'corrected' };
-  const checked = await f.send(rejected, corrected, 'check');
-  expect(f.raw()).toEqual(checkpoint);
-  const saved = await f.send(checked, corrected);
-  expect(saved.status, saved.error).toBe('completed');
-  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
-  expect(
-    db
-      .prepare(
-        'SELECT COUNT(*) AS n FROM ' + quote(physicalTable(db, f.prefix, f.document.tables[2]!.id)),
-      )
-      .get()!.n,
-  ).toBe(1);
-  db.close();
+  expect(checkpoint.notes.map((row) => [row.DAY, String(row.REF).trimEnd(), row.TEXT])).toEqual([
+    ['2026-10-01', 'A', 'child checkpoint'],
+  ]);
+  expect(checkpoint.history.slice(0, before.history.length)).toEqual(before.history);
+  expect(checkpoint.history.slice(before.history.length)).toMatchObject([
+    { function_id: child.id, operation: 'create' },
+  ]);
+  expect(checkpoint.versions.slice(0, before.versions.length)).toEqual(before.versions);
+  expect(checkpoint.versions.slice(before.versions.length)).toMatchObject([
+    { table_id: child.table, record_key: '["2026-10-01"]' },
+  ]);
 });
 
 test('parked ordinary aggregate detects collection races and reload/cancel restores the current baseline', async () => {

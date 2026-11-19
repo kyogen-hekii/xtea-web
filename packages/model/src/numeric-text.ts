@@ -1,4 +1,5 @@
 import { javaNumericInput } from './java-numeric-input';
+import { driverPromptTrim } from './prompt-list';
 
 /** XFInputDialogField.setValue -> XFUtility.getFormattedInteger/FloatValue.
  * Keep Web text ungrouped, but preserve integer truncation and DecimalFormat's
@@ -52,4 +53,97 @@ export function inputNumericText(
   numeric = javaNumericInput,
 ): string {
   return createInputNumericText(numeric)(value, decimal, floating);
+}
+
+export type NativeTextFieldType =
+  | 'INTEGER'
+  | 'FLOAT'
+  | 'DATE'
+  | 'TIME'
+  | 'DATETIME'
+  | 'STRING'
+  | 'BYTEA';
+
+/** Programmatic XFTextField.setValue → getInternalValue, not document/focus editing.
+ * Input is what setValueToEditableField has already passed to the component. */
+export function nativeTextFieldInternalValue(
+  value: string | number | null,
+  {
+    type,
+    size,
+    scale,
+    options = [],
+    filter = false,
+    previousText,
+  }: {
+    type: NativeTextFieldType;
+    size: number;
+    scale: number;
+    options?: readonly string[];
+    filter?: boolean;
+    previousText?: string;
+  },
+): string {
+  const zip = options.includes('ZIPNO');
+  const digits = (size || 10) + (options.includes('PERCENT') ? 1 : 0); // constructor:4808–4817
+  const getStringNumber = (text: string) => {
+    // XFUtility.java:5054–5093. Empty input bypasses ZIPNO, even when replaced by zero.
+    if (javaNumericInput.getStringNumber(text)) return javaNumericInput.textFieldNumber(text, zip);
+    if (!filter && type === 'INTEGER') return '0';
+    if (!filter && type === 'FLOAT' && scale >= 0 && scale <= 6)
+      return scale ? '0.' + '0'.repeat(scale) : '0';
+    return '';
+  };
+  const getFormattedNumber = (text: string) => {
+    // XFTextField:5178–5194. Filter the input BEFORE formatting, then getInternalValue
+    // filters the resulting component text a second time (notably for numeric ZIPNO).
+    const number = getStringNumber(text);
+    let formatted: string;
+    if (type === 'INTEGER') {
+      // XFUtility:212–296. Group separators in the default branch are omitted
+      // here because the internal getter always filters them back out.
+      const whole = number.split('.')[0]!.replace(/[-%]/g, '');
+      const prefix = number.startsWith('-') ? '-' : '';
+      const suffix = number.endsWith('-') ? '-' : '';
+      const int32 = () => {
+        if (!/^\d+$/.test(whole) || Number(whole) > 2147483647)
+          throw new Error('XFTextField integer mask exceeds Java int range');
+        return Number(whole);
+      };
+      if (options.includes('NO_EDIT')) {
+        formatted =
+          int32() === 0 ? '0'.repeat(digits) : prefix + whole.padStart(digits, '0') + suffix;
+      } else if (options.includes('ZERO_SUPPRESS')) {
+        formatted = prefix + whole + suffix;
+      } else if (options.includes('HH_MM')) {
+        const hour = Math.floor(int32() / 100);
+        formatted = String(hour).padStart(2, '0') + ':' + whole.slice(-2).padStart(2, '0');
+      } else {
+        if (whole && (!/^\d+$/.test(whole) || BigInt(whole) > 9223372036854775807n))
+          throw new Error('XFTextField integer formatter exceeds Java Long range');
+        formatted = prefix + (whole ? BigInt(whole).toString() : '') + suffix;
+        if (options.includes('PERCENT')) formatted += '%';
+      }
+    } else {
+      // XFUtility:302–355. The shared formatter supplies binary64 HALF_EVEN
+      // and the invalid-magnitude zero fallback. Refuse unsupported scales.
+      formatted = inputNumericText(number, scale, true);
+    }
+    return filter && text === '' ? '' : formatted;
+  };
+
+  // XFTextField:5144–5174. Advance through the setter in source order.
+  let text = value === null ? previousText : javaNumericInput.numberText(value);
+  if (text === undefined) throw new Error('XFTextField previous text is not retained');
+  if (value !== null) {
+    if (type === 'INTEGER' && text !== '*AUTO') text = getFormattedNumber(text);
+    if (type === 'FLOAT') text = getFormattedNumber(text);
+    // DATE and TIME set text without conversion.
+    if (type === 'DATETIME') text = text.replaceAll('-', '/');
+    if (type === 'STRING' || type === 'BYTEA') text = driverPromptTrim(text);
+  }
+  // XFTextField:5098–5112. *AUTO bypasses even the numeric getter.
+  if (type === 'INTEGER' || type === 'FLOAT' || options.includes('DIAL') || zip)
+    return text === '*AUTO' ? text : getStringNumber(text);
+  return text;
 }

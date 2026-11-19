@@ -63,6 +63,26 @@ export function deleteArgumentsFixture(
       var option=session.getOptionDialog();option.addOption('Continue');option.request('AD Map wait');
       if(p!==instance.parmMap || r!==instance.returnMap || view.contains('BD_ZERO')) throw Error('AD wait identity');
       r.put('AD_EMPTY','');r.put('AD_NULL',null);
+      ${
+        ['extraProxyStorage', 'transferHasInstance'].includes(outcome)
+          ? `
+        for(const carrier of [ScriptMap,LongBox,DecimalBox,NativeByteArray,XFByteArray,NativeBlob,NativeClob,ScriptField])
+          Object.defineProperty(carrier,Symbol.hasInstance,{value(){instance.setProcessLog('hasInstance ran');throw Error('hasInstance ran');}});
+      `
+          : ''
+      }
+      ${
+        outcome === 'transferDateSetter'
+          ? `
+        const when=new Date(42);when.note='internal';
+        r.put('DATE_TEST',{when,invalid:new Date(NaN)});
+        const setterError=new Error('array setter ran');
+        Object.defineProperty(Array.prototype,'0',{set(){throw setterError;},configurable:true});
+      `
+          : ''
+      }
+      ${['extraProxyStorage', 'transferIterator'].includes(outcome) ? "Array.prototype[Symbol.iterator]=()=>{instance.setProcessLog('iterator ran');throw Error('iterator ran');};" : ''}
+      ${outcome === 'proxyStorage' ? "p.data=new Proxy(p.data,{ownKeys(){instance.setProcessLog('trap ran');throw Error('trap ran');}});" : outcome === 'extraProxyStorage' ? "p.extra=new Proxy(p.extra,{get(){instance.setProcessLog('trap ran');throw Error('trap ran');}});" : ''}
       ${outcome === 'missing' ? "r.remove('RETURN_CODE');" : outcome === 'null' ? "r.put('RETURN_CODE',null);" : outcome === 'object' ? "r.put('RETURN_CODE',{});" : outcome === 'string99' ? "r.put('RETURN_CODE','99');" : outcome === 'numeric99' ? "r.put('RETURN_CODE',99);" : outcome === 'long99' ? "r.put('RETURN_CODE',p.get('LONG99'));" : outcome === 'float99' ? `r.put('RETURN_CODE',${f.header.id}_FLOAT_CODE.value);` : outcome === 'invalidMap' ? 'instance.returnMap={};' : outcome === 'invalidMap99' ? "session.setAttribute('DELETE_PENDING','discard');instance.returnMap={RETURN_CODE:'99',RETURN_MESSAGE:''};" : outcome === 'cancel' ? "instance.cancelWithMessage('delete cancelled');" : outcome === 'error' ? "throw Error('delete script error');" : ''}
       ${
         [

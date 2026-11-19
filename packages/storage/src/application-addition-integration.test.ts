@@ -10,7 +10,7 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
 for (const nested of [false, true])
-  test(`integrated ${nested ? 'common child' : 'ordinary'} additions share async BC waits, speculative SQL, accepted versions and the atomic SAVE`, async () => {
+  test(`integrated ${nested ? 'common child' : 'ordinary'} additions share async BC waits, retained SQL, accepted versions and the atomic SAVE`, async () => {
     const f = rowAdditionFixture(nested ? 'NestedAddition' : 'OrdinaryAddition');
     f.detail.scripts.push({
       id: 'BC',
@@ -18,7 +18,7 @@ for (const nested of [false, true])
       event: 'BC',
       phase: 'BR()',
       attributes: {},
-      text: `if(!instance.getVariant('BCWait')) { instance.setVariant('BCWait',true); const d=session.getOptionDialog();d.addOption('OK');d.request('BC wait'); } var op=instance.createTableOperator('Insert','${f.dictionary.id}');op.setValueOf('STATE','Z');op.setValueOf('DESCRIPTION','speculative');op.execute();if(${f.header.id}_TITLE.getOldValue()!=='before')throw Error('old header lost');${f.header.id}_TITLE.value='calculated';`,
+      text: `if(!instance.getVariant('BCWait')) { instance.setVariant('BCWait',true); const d=session.getOptionDialog();d.addOption('OK');d.request('BC wait'); var op=instance.createTableOperator('Insert','${f.dictionary.id}');op.setValueOf('STATE','Z');op.setValueOf('DESCRIPTION','admitted BC');op.execute(); } if(${f.header.id}_TITLE.getOldValue()!=='before')throw Error('old header lost');${f.header.id}_TITLE.value='calculated';`,
     });
     const root = newFunction('AdditionRoot', f.header, 'XF000');
     root.table = '';
@@ -132,7 +132,13 @@ for (const nested of [false, true])
     expect(db.prepare('SELECT LABEL FROM ' + table(f.detail.id)).get()!.LABEL).toBe('edited');
     expect(
       db.prepare('SELECT * FROM ' + table(f.dictionary.id) + " WHERE STATE='Z'").all(),
+    ).toMatchObject([{ STATE: 'Z', DESCRIPTION: 'admitted BC' }]);
+    expect(
+      db.prepare("SELECT * FROM xtea_app_history WHERE operation='operator-insert'").all(),
     ).toHaveLength(1);
+    expect(
+      db.prepare('SELECT * FROM xtea_app_versions WHERE table_id=?').all(f.dictionary.id),
+    ).toHaveLength(2);
     db.close();
   });
 

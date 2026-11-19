@@ -318,7 +318,7 @@ for (const kind of transactionReportKinds) {
 
   for (const caller of ['XF200', 'XF310'] as const)
     for (const phase of ['rule', 'finalization'] as const)
-      test(`RV-S09-REPORT-01: ${kind} ${caller} handles normal report 99 at ${phase} and saves prior pending work without shared rollback`, async () => {
+      test(`RV-S09-REPORT-01 / D16(a): ${kind} ${caller} ${phase === 'rule' ? 'handles normal report 99' : 'refuses an accessor at report finalization'}`, async () => {
         const f = setup((f) => {
           const parent =
             caller === 'XF310'
@@ -359,6 +359,16 @@ for (const kind of transactionReportKinds) {
             ? { action: 'save', aggregate: f.input(parent, 'handled') }
             : { action: 'save', values: { [f.prefix + 'Parent_PROJECT.TITLE']: 'handled' } };
         const handled = await f.reply(parent, save);
+        if (phase === 'finalization') {
+          expect(handled.status).toBe('failed');
+          expect(handled.error).toContain('Call wire: property value');
+          expect(handled.commits).toBe(1);
+          expect(handled.outputs ?? []).toHaveLength(0);
+          expect(f.raw()).toEqual(checkpoint);
+          expect(f.session().checkpoint).toBe('kept');
+          expect(f.session().handled99).toBeUndefined();
+          return;
+        }
         expect(handled.status, JSON.stringify(handled)).toBe('waiting');
         expect(handled.pending!.dialog.title, JSON.stringify(handled)).toBe('Handled report 99');
         expect(handled.commits).toBe(1);
@@ -398,7 +408,7 @@ for (const kind of transactionReportKinds) {
       });
 
   for (const mode of ['error', 'commitError', 'output', '99'] as const)
-    test(`${kind} ${mode}: ${mode === '99' ? 'parent rejection is attempt-local' : 'error performs shared rollback'}, held retry preserves real checkpoints`, async () => {
+    test(`${kind} ${mode}: ${mode === '99' ? 'parent rejects a normal report return' : 'report fails'}, XF310 closes and preserves only real checkpoints`, async () => {
       const f = setup((f) => {
         f.root.scripts[0]!.text = `${f.pending}instance.callFunction('${f.parent.id}');`;
         f.parent.scripts.push(
@@ -426,8 +436,14 @@ for (const kind of transactionReportKinds) {
       const parent = await f.start();
       expect(parent.pending?.dialog.kind, JSON.stringify(parent)).toBe('aggregate');
       const failed = await f.reply(parent, { action: 'save', aggregate: f.input(parent, 'fail') });
-      expect(failed.status, failed.error).toBe('waiting');
-      expect(failed.pending!.dialog.kind).toBe('aggregate');
+      expect(failed).toMatchObject({
+        status: 'completed',
+        commits: mode === 'commitError' ? 1 : 0,
+        result: { RETURN_CODE: '20' },
+      });
+      expect(failed.pending).toBeUndefined();
+      expect(failed.aggregateSaved).toBeUndefined();
+      expect(failed.logs.join('\n')).toContain('report 99');
       const checkpoint = f.raw();
       if (mode === 'commitError') {
         expect(checkpoint.tables[1]).toMatchObject([{ CODE: 'PARENT' }, { CODE: 'REPORT' }]);
@@ -436,36 +452,15 @@ for (const kind of transactionReportKinds) {
         expect(f.session()).toMatchObject({ parent: 'pending', report: 'kept' });
       } else {
         expect(checkpoint).toEqual(before);
-        expect(f.session().parent).toBeUndefined();
-        expect(f.session().report).toBeUndefined();
       }
-      expect(f.session().pending).toBeUndefined();
-      const saved = await f.reply(failed, {
-        action: 'save',
-        aggregate: f.input(failed, 'corrected'),
-      });
-      expect(saved.status, saved.error).toBe('completed');
-      expect(saved.outputs).toHaveLength(1);
-      expect(
-        (
-          await inspectPdf(
-            f.store.executionOutput(f.id, saved.id, saved.outputs![0]!.id, 'owner').bytes,
-          )
-        ).text,
-      ).toContain('before');
-      const after = f.raw();
-      if (mode === '99') {
-        // The parent deliberately rejects a normal return, so only its failed
-        // attempt is discarded. Earlier root work must survive for corrected SAVE.
-        expect(after.tables[1]).toMatchObject([{ CODE: 'PARENT' }]);
-        expect(after.history.length).toBe(checkpoint.history.length + 3);
-        expect(f.session().parent).toBe('pending');
-      } else {
-        expect(after.tables[1]).toEqual(checkpoint.tables[1]);
-        expect(after.history.length).toBe(checkpoint.history.length + 2);
-      }
-      expect(after.versions).not.toEqual(checkpoint.versions);
+      expect(checkpoint.tables[2]).toEqual(before.tables[2]);
+      expect(f.session().parent).toBe('pending');
+      expect(f.session().report).toBe(mode === 'commitError' ? 'kept' : 'discard');
       expect(f.session().pending).toBe(mode === 'commitError' ? 'discard' : undefined);
+      expect(await f.reply(parent, { action: 'save', aggregate: f.input(parent, 'fail') })).toEqual(
+        failed,
+      );
+      expect(f.raw()).toEqual(checkpoint);
     });
 
   for (const save of [false, true])

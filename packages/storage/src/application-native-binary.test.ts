@@ -462,7 +462,7 @@ test('SQL NULL and zero-length BYTEA expose different script values without chan
   }
 });
 
-test('retained XF200 BYTEA bytes and field reference survive an actual child call, wait, recovery and save', async () => {
+test('retained XF200 BYTEA bytes survive the child call and the field stays in its owner through recovery and save', async () => {
   const document = definition(false),
     table = document.tables[0]!;
   const edit = document.functions[0]!;
@@ -476,8 +476,8 @@ test('retained XF200 BYTEA bytes and field reference survive an actual child cal
       phase: '',
       attributes: {},
       text: `
-    const bytes=instance.parmMap.get('BYTES'),field=instance.parmMap.get('FIELD'),blob=instance.parmMap.get('BLOB');
-    if(!(bytes instanceof Int8Array) || field.getValue()!==bytes || bytes[1]!==-1 || blob!==instance.parmMap.get('BLOB_AGAIN'))throw Error('child bytes, Blob or field identity');
+    const bytes=instance.parmMap.get('BYTES'),blob=instance.parmMap.get('BLOB');
+    if(!(bytes instanceof Int8Array) || bytes[1]!==-1 || blob!==instance.parmMap.get('BLOB_AGAIN'))throw Error('child bytes, Blob or field identity');
     const replacement=blob.getBytes(1,1);replacement[0]=7;blob.setBytes(1,replacement);
     bytes[0]=-127;
   `,
@@ -502,7 +502,7 @@ test('retained XF200 BYTEA bytes and field reference survive an actual child cal
       text: `
     const field=RECORDS_RAW,bytes=field.getValue();
     const read=instance.createTableOperator('Select','RECORDS');read.addKeyValue('ID','A');read.next();const blob=read.getValueOf('BLOBVALUE');
-    instance.setVariant('heldBinary',bytes);instance.parmMap.put('BYTES',bytes);instance.parmMap.put('FIELD',field);instance.parmMap.put('BLOB',blob);instance.parmMap.put('BLOB_AGAIN',blob);
+    instance.setVariant('heldBinary',bytes);instance.parmMap.put('BYTES',bytes);instance.parmMap.put('BLOB',blob);instance.parmMap.put('BLOB_AGAIN',blob);
     instance.callFunction('CHILD');
     if(field.getValue()!==bytes || bytes[0]!==-127 || blob.getBytes(1,1)[0]!==7 || blob!==instance.parmMap.get('BLOB'))throw Error('child did not merge in place');
     const dialog=session.getOptionDialog();dialog.addOption('OK');dialog.request('Binary wait');

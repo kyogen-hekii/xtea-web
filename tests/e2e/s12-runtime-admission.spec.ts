@@ -12,9 +12,10 @@ import { reportFixture } from '../fixtures/report-pdf';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { runtimePreloadFixture } from '../fixtures/runtime-preload';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
 import { assetImageFixture } from '../fixtures/project-assets';
 import { e2eDataRoot } from './support/data-root';
-import { committedRows } from './support/business-snapshot';
+import { businessSnapshot, committedRows } from './support/business-snapshot';
 import { reloadSettled } from './support/settle';
 import { localOwner, loginOwner, testOwnerId, testOwnerPassword } from './support/owner-auth';
 
@@ -2817,6 +2818,115 @@ test('ungranted nested aggregate child is usable only through its live parent', 
     ).toEqual(before);
   } finally {
     await close([alice.context, bob.context]);
+  }
+});
+
+test('runtime authority refuses row undo after XF310 DELETE veto without changing the draft', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const f = aggregateNumberingDeleteFixture();
+  f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.aggregate.id] }];
+  f.aggregate.details[0]!.scripts.push({
+    id: 'close-on-ad',
+    name: '',
+    event: 'AD',
+    phase: '',
+    attributes: {},
+    text: "Documents_TITLE.setError('marked by detail AD');instance.cancelWithMessage('');",
+  });
+  f.aggregate.scripts.push({
+    id: 'active-bd',
+    name: '',
+    event: 'BD',
+    phase: '',
+    attributes: {},
+    text: "instance.setProcessLog('header BD');",
+  });
+  const project = await provision(page, f.definition, f.document, 'Runtime DELETE veto', [
+    { id: 'alice', menuGrant: 'MAIN' },
+  ]);
+  for (const [fn, values] of [
+    ['HeaderEdit', { ...f.key, TITLE: 'original' }],
+    ['LineEdit', { ...f.rowLinks(f.key), TEXT: 'original detail' }],
+  ] as const) {
+    const seeded = await page.request.post(project.base + '/execute/' + fn + '/records', {
+      data: { definitionRevision: 1, values },
+    });
+    expect(seeded.status(), await seeded.text()).toBe(201);
+  }
+  const snapshot = () => businessSnapshot(project.id, f.document.id, [f.header.id, f.line.id]);
+  const before = snapshot();
+  const alice = await runtime(browser, baseURL!, project.id);
+  let releaseReply!: () => void;
+  const heldReply = new Promise<void>((resolve) => (releaseReply = resolve));
+  try {
+    const user = await alice.context.newPage();
+    await user.addInitScript((tab) => sessionStorage.setItem('xtea-runtime-tab', tab), alice.tab);
+    await user.goto('/');
+    await user.getByRole('button', { name: new RegExp(f.aggregate.name) }).click();
+    const keyDialog = user.getByRole('dialog').filter({ hasText: '見出しキー' });
+    await keyDialog.getByRole('textbox', { name: 'REGION', exact: true }).fill(f.key.REGION!);
+    await keyDialog.getByRole('textbox', { name: 'DOC', exact: true }).fill(f.key.DOC!);
+    await keyDialog.getByRole('button', { name: '確定', exact: true }).click();
+    const editor = user.locator('.aggregate-editor');
+    await editor.getByRole('button', { name: '行を削除', exact: true }).click();
+    const isReply = (request: { url(): string; method(): string }) =>
+      request.method() === 'POST' && /\/runs\/[^/]+\/reply$/.test(request.url());
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    const veto = user.waitForResponse((response) => {
+      const request = response.request();
+      return isReply(request) && request.postDataJSON().choice === 0;
+    });
+    await user
+      .getByRole('dialog', { name: '見出し削除の確認', exact: true })
+      .getByRole('button', { name: '削除する', exact: true })
+      .click();
+    const offered = await (await veto).json();
+    expect(offered).toMatchObject({
+      status: 'waiting',
+      commits: 0,
+      pending: {
+        dialog: {
+          kind: 'aggregate',
+          closingAfterDeleteVeto: true,
+          input: { rows: [{ operation: 'delete' }] },
+        },
+      },
+    });
+    expect(snapshot()).toEqual(before);
+    await expect(editor.locator('.notice[role="alert"]')).toHaveText('marked by detail AD');
+    const undo = editor.getByRole('button', { name: '削除を取り消す', exact: true });
+    await user.route('**/runs/*/reply', async (route) => {
+      if (route.request().postDataJSON().action !== 'aggregateRemove') return route.continue();
+      await heldReply;
+      await route.continue();
+    });
+    const isUndo = (request: Parameters<typeof isReply>[0] & { postDataJSON(): unknown }) =>
+      isReply(request) &&
+      (request.postDataJSON() as { action?: string }).action === 'aggregateRemove';
+    const sent = user.waitForRequest(isUndo);
+    const refused = user.waitForResponse((response) => isUndo(response.request()));
+    await undo.click();
+    expect((await sent).postDataJSON()).toEqual({
+      stepId: offered.pending.stepId,
+      action: 'aggregateRemove',
+      values: {},
+    });
+    await expect(undo).toBeVisible();
+    await expect(editor.getByText('行 1・削除予定', { exact: true })).toBeVisible();
+    releaseReply();
+    const ended = await (await refused).json();
+    expect(ended).toMatchObject({ status: 'failed', commits: 0 });
+    expect(ended.error).toContain('REMOVE_ROW');
+    expect(ended.pending).toBeUndefined();
+    await expect(editor).toHaveCount(0);
+    await expect(user.getByText(ended.error, { exact: true }).first()).toBeVisible();
+    expect(snapshot()).toEqual(before);
+  } finally {
+    releaseReply();
+    await alice.context.close();
   }
 });
 

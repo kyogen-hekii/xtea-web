@@ -111,9 +111,9 @@ test('raw SELECT and Count use a bound sub-DB, with aliases, joins, CTEs, typed 
       f.run(
         'SELECT ID,AMOUNT FROM REMOTE_A WHERE AMOUNT>999999999999999999.12 ORDER BY AMOUNT DESC',
       ),
-    ).toEqual([{ ID: '2', AMOUNT: '999999999999999999.13' }]);
+    ).toEqual([{ ID: '2', AMOUNT: { $xteaDecimal: '999999999999999999.13' } }]);
     expect(f.run('SELECT SUM(AMOUNT) AS TOTAL FROM REMOTE_A')).toEqual([
-      { TOTAL: '1999999999999999998.25' },
+      { TOTAL: { $xteaDecimal: '1999999999999999998.25' } },
     ]);
     expect(
       f.run(

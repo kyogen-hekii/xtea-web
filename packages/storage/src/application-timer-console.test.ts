@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { newFunction } from '@xtea/model';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutionState } from '@xtea/model';
@@ -9,13 +11,18 @@ import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
-function setup(mode: 'CONSOLE' | 'NOW', script: string) {
+function setup(
+  mode: 'CONSOLE' | 'NOW',
+  script: string,
+  configure?: (model: ReturnType<typeof executionFixture>) => void,
+) {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-console-')));
   const id = store.create({ name: 'Console owner' }).id;
   const model = executionFixture('TimerOwner');
   model.root.attributes.TimerOption = mode;
   model.root.attributes.TimerMessage = 'Custom notice';
   model.root.scripts[0]!.text = script.replaceAll('$TABLE', model.table.id);
+  configure?.(model);
   store.saveApplication(id, 0, model.definition);
   store.applyApplication(id, 1, model.document.id);
   const start = (parameters: Record<string, unknown> = { INITIAL: 'original' }) =>
@@ -65,6 +72,74 @@ function setup(mode: 'CONSOLE' | 'NOW', script: string) {
   };
   return { store, id, model, start, reply, rows, assertNoLock };
 }
+
+test('RV-06 host console message consumption does not dispatch the script Map remove hook', async () => {
+  const numbers = numberingFixture('TimerProjection').numbers;
+  const f = setup(
+    'NOW',
+    `
+    function insert(id){const op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',id);op.setValueOf('COUNT',0);op.execute();}
+    insert(1);instance.commit();insert(2);
+    instance.returnMap.put('RETURN_MESSAGE','display once');
+    instance.returnMap.remove=function(key){
+      instance.setProcessLog('remove hook ran');
+      try { session.getNextNumber('PLAIN'); } catch(e) {}
+      try { session.deleteFile('kept.txt'); } catch(e) {}
+      try { instance.commit(); } catch(e) {}
+    };
+    // Keep the method non-enumerable: it is not a public Map entry.
+    Object.defineProperty(instance.returnMap,'remove',{enumerable:false});
+  `,
+    (model) => {
+      model.document.tables.push(numbers);
+      model.document.attributes.NumberingTable = numbers.id;
+      model.document.functions.push(newFunction('TimerProjectionControl', numbers, 'XF200'));
+    },
+  );
+  f.store.writeApplicationRecord(f.id, 'TimerProjectionControl', 'create', {
+    definitionRevision: 1,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '7', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+  });
+  f.store.putWorkspaceFile(f.id, 0, 'kept.txt', Buffer.from('kept').toString('base64'));
+  const path = join(f.store.root, f.id, 'data.sqlite3');
+  const journal = readFileSync(path + '.numbers'),
+    workspace = readFileSync(path + '.workspace');
+  const snapshot = () => {
+    const db = openDatabase(path);
+    try {
+      return {
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        control: db
+          .prepare(
+            'SELECT * FROM ' + quoteIdentifier(physicalTable(db, f.model.document.id, numbers.id)),
+          )
+          .all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const before = snapshot();
+  try {
+    const failed = await f.reply(await f.start(), 0);
+    expect(failed.status, failed.error).toBe('failed');
+    expect(failed.error).toContain('未確定');
+    expect(failed.commits).toBe(1);
+    expect(failed.logs).not.toContain('remove hook ran');
+    expect(f.rows()).toEqual([{ ID: 1 }]);
+    const after = snapshot();
+    expect(after.history.slice(0, -1)).toEqual(before.history);
+    expect(after.history.at(-1)?.operation).toBe('operator-insert');
+    expect(after.versions.slice(0, -1)).toEqual(before.versions);
+    expect(after.versions.at(-1)?.record_key).toBe('["1"]');
+    expect(after.control).toEqual(before.control);
+    expect(readFileSync(path + '.numbers')).toEqual(journal);
+    expect(readFileSync(path + '.workspace')).toEqual(workspace);
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
 
 for (const mode of ['CONSOLE', 'NOW'] as const) {
   test(`R02 C2.2/C2.23 ${mode}: open waits for Start, Exit before Start returns the mode-specific code, without a transaction lock`, async () => {

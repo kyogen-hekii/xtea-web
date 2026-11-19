@@ -85,5 +85,8 @@ export function cancellationMapTiming(
       'execute',
     ),
   ];
-  return { immediateCode, finalCode };
+  // The XF310 UPDATE handler stamps 20 for its ordinary cancel close, while
+  // the API-time Map still shows 21 and deliberate later tails are preserved.
+  const closeCode = path === 'aggregateWrite' && finalCode === '21' ? '20' : finalCode;
+  return { immediateCode, finalCode: closeCode };
 }

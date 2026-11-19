@@ -167,17 +167,34 @@ for (const alternate of [false, true])
         if (title === stop) break;
       }
       if (outcome !== 'finish' || mode === 'rollback') {
-        expect((s.pending?.dialog as AggregateDialog | undefined)?.message ?? s.error).toContain(
+        expect(s.status, s.error).toBe('completed');
+        expect(s.pending).toBeUndefined();
+        expect(s.result?.RETURN_CODE).toBe('99');
+        expect(s.logs.join('\n')).toContain(
           mode === 'rollback'
             ? 'explicit option rollback'
             : outcome === 'decline'
               ? 'option declined: ' + stop
               : 'option failure: ' + stop,
         );
-        expect(snapshot()).toEqual(baseline);
-        expect(store.activeApplication(id, 'owner').session.attributes).toEqual({});
-        if (s.status === 'waiting') await store.cancelExecution(id, runId, 'owner');
-        expect(snapshot()).toEqual(baseline);
+        const after = snapshot();
+        if (mode === 'atomicWrite') {
+          expect(after.tables.slice(0, 2)).toEqual(baseline.tables.slice(0, 2));
+          expect(after.tables[2]).toMatchObject([{ ID: 90, TEXT: 'atomic' }]);
+          expect(after.history.slice(0, -1)).toEqual(baseline.history);
+          expect(after.history.at(-1)?.operation).toBe('operator-insert');
+          expect(after.versions.slice(0, -1)).toEqual(baseline.versions);
+          expect(after.versions.at(-1)).toMatchObject({
+            table_id: f.effects.id,
+            record_key: '["90"]',
+          });
+        } else expect(after).toEqual(baseline);
+        expect(s.commits).toBe(mode === 'atomicCheck' || mode === 'atomicWrite' ? 1 : 0);
+        expect(store.activeApplication(id, 'owner').session.attributes).toEqual(
+          mode === 'rollback' || ['Header BD after write', 'Header AD'].includes(stop ?? '')
+            ? { OptionDelete: 'pending' }
+            : {},
+        );
       } else {
         expect(s.status, s.error).toBe('completed');
         expect(s.result).toMatchObject({

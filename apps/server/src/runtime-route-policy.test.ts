@@ -560,7 +560,7 @@ test('real runtime route handlers distinguish a direct function named runs from 
         const result = await originalStart(...args);
         return {
           ...result,
-          result: { ...result.result, DATA: Object.fromEntries([['__proto__', 'business']]) },
+          result: { ...result.result, DATA: 1n },
         };
       });
     const failedProjection = await production.request(

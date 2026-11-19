@@ -28,7 +28,7 @@ for (const nested of [false, true])
           event: 'AR',
           phase: 'AR()',
           attributes: {},
-          text: `var retainedTitle=${title};var armed=false;var consumed=0;var getterNumber='';var warning='';var rejected=false;Object.defineProperty(retainedTitle,'warning',{get:function(){if(armed && !consumed){consumed++;getterNumber=session.getNextNumber('PLAIN');${getterThrows ? "throw Error('getter recovery rejected');" : ''}}return warning+(consumed?'getter numbered '+getterNumber:'');},set:function(value){warning=value;}});`,
+          text: `var retainedTitle=${title};var armed=false;var consumed=0;var getterNumber='';var warning='';var rejected=false;Object.defineProperty(retainedTitle,'warning',{get:function(){if(armed && !consumed){consumed++;var control=instance.createTableOperator('Select','${numbers.id}');if(!control.next())throw Error('missing numbering control');getterNumber='P'+control.getValueOf('NRCURRENT');${getterThrows ? "throw Error('getter recovery rejected');" : ''}}return warning+(consumed?'getter saw '+getterNumber:'');},set:function(value){warning=value;}});`,
         });
         const child = newFunction('NumberChild', f.header, 'XF000');
         child.scripts = [
@@ -178,12 +178,43 @@ for (const nested of [false, true])
           expect(control()).toEqual(originalControl);
           expect(events()).toEqual(originalEvents);
           await reply({ action: 'save', aggregate: dialog().input });
-          expect(dialog().message).toContain(
-            getterThrows ? 'getter recovery rejected' : 'rule rejected once',
-          );
           const realCount = realReservation === 'none' ? 0 : 1;
+          if (!getterThrows) {
+            // An ordinary BC exception closes the screen; no recovery projection
+            // or second SAVE may run in that VM.
+            expect(state).toMatchObject({
+              status: 'completed',
+              commits: 0,
+              result: { RETURN_CODE: '99' },
+            });
+            expect(state.pending).toBeUndefined();
+            expect(state.logs.join('\n')).toContain('rule rejected once');
+            expect(business()).toEqual(originalBusiness);
+            expect(control()).toEqual(
+              originalControl.map((record) => ({
+                ...record,
+                NRCURRENT: Number(record.NRCURRENT) + realCount,
+                UPDCOUNTER: Number(record.UPDCOUNTER) + realCount,
+              })),
+            );
+            const terminalEvents = events();
+            expect(terminalEvents).toHaveLength(originalEvents.length + realCount);
+            const terminalReservations = reservations();
+            expect(terminalReservations.history).toHaveLength(
+              originalReservations.history.length + realCount,
+            );
+            if (!realCount) expect(terminalReservations).toEqual(originalReservations);
+            else {
+              const event = terminalEvents.at(-1)!;
+              expect(JSON.parse(String(event.before_state)).NRCURRENT).toBe('8');
+              expect(JSON.parse(String(event.after_state)).NRCURRENT).toBe('9');
+              expect(terminalReservations.versions[0]!.token).toBe(event.id);
+            }
+            return;
+          }
+          expect(dialog().message).toContain('getter recovery rejected');
           expect(dialog().snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning).toContain(
-            'getter numbered P' + (8 + realCount),
+            'getter saw P' + (8 + realCount),
           );
           expect(dialog().input!.rows[0]!.rowId).toBe(rowId);
           expect(business()).toEqual(originalBusiness);

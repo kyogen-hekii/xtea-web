@@ -453,11 +453,21 @@ for (const schedule of [false, true])
         }
       };
       const baseline = observe();
+      const expectClosed = async (reason: string, commits: number) => {
+        await expect(editor).toHaveCount(0);
+        await settled(page);
+        await expect(page.getByRole('status')).toContainText('delete checklist complete');
+        const done = await (await page.request.get(base + '/execute/runs/' + runId)).json();
+        expect(done).toMatchObject({ status: 'completed', commits, result: { RETURN_CODE: '99' } });
+        expect(done.pending).toBeUndefined();
+        expect(done.logs.join('\n')).toContain(reason);
+      };
       await page.goto('/#/projects/' + project.id + '/run');
       await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
       await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
       const editor = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
       await expect(editor.getByRole('region', { name: /^明細行 / })).toHaveCount(2);
+      const runId = (await (await page.request.get(base + '/execute')).json()).execution.id;
       for (const region of await editor.getByRole('region', { name: /^明細行 / }).all())
         await region.getByRole('button', { name: '行を削除', exact: true }).click();
       const answer = async (
@@ -493,15 +503,9 @@ for (const schedule of [false, true])
       await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
       for (const title of deleteCheckListTitles.slice(0, 6)) await answer(title, baseline);
       if (outcome === 'rollback') {
-        await expect(editor.getByRole('alert')).toContainText('delete boundary rollback');
+        await expectClosed('delete boundary rollback', 0);
         await reloadSettled(page);
-        expect(observe()).toEqual(baseline);
-        await expect(
-          editor.getByRole('button', { name: '削除を取り消す', exact: true }),
-        ).toHaveCount(2);
-        await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
-        await settled(page);
-        await expect(page.getByRole('status')).toContainText('delete checklist complete');
+        await expect(editor).toHaveCount(0);
         expect(observe()).toEqual(baseline);
         expect(errors).toEqual([]);
         return;
@@ -536,17 +540,12 @@ for (const schedule of [false, true])
         await reloadSettled(page);
         expect(observe()).toEqual(after);
       } else {
-        await expect(editor.getByRole('alert')).toContainText(
+        await expectClosed(
           outcome === 'decline' ? 'delete checklist declined' : 'delete checklist exception',
+          outcome === 'checkpoint' ? 1 : 0,
         );
         await reloadSettled(page);
-        expect(observe()).toEqual(checkpoint);
-        await expect(
-          editor.getByRole('button', { name: '削除を取り消す', exact: true }),
-        ).toHaveCount(2);
-        await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
-        await settled(page);
-        await expect(page.getByRole('status')).toContainText('delete checklist complete');
+        await expect(editor).toHaveCount(0);
         expect(observe()).toEqual(checkpoint);
       }
       expect(errors).toEqual([]);

@@ -1,32 +1,254 @@
+import type { ScriptParameters } from '@xtea/model';
+import { terminalHostError } from './errors';
+
+/** Internal VM packets are JSON, but their record keys are not HTTP input. */
+export function readCallWireParameters(value: unknown): ScriptParameters {
+  function invalid(): never {
+    throw terminalHostError(new Error('Invalid internal call-wire parameters'));
+  }
+  function copy(value: unknown): unknown {
+    if (
+      value === null ||
+      typeof value === 'string' ||
+      typeof value === 'boolean' ||
+      (typeof value === 'number' && Number.isFinite(value))
+    )
+      return value;
+    if (Array.isArray(value)) return value.map(copy);
+    if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
+      return invalid();
+    const result: ScriptParameters = Object.create(null);
+    for (const [key, item] of Object.entries(value)) result[key] = copy(item);
+    return result;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid();
+  return copy(value) as ScriptParameters;
+}
+
+type Tagged<T extends string, V> = { t: T; v: V };
+type GraphNodeTag =
+  | 'map'
+  | 'date'
+  | 'boxed'
+  | 'decimal'
+  | 'long'
+  | 'bytes'
+  | 'byteArray'
+  | 'blob'
+  | 'clob'
+  | 'field'
+  | 'array'
+  | 'record';
+export type MapTransferRoots = Record<string, unknown>;
+
 /** Internal reference graph: never persisted in business data or exposed in API results. */
 export type MapTransfer = {
   nodes: Record<
     string,
-    {
-      array: boolean;
-      length?: number;
-      map?: boolean;
-      /** Monotonic structural mutation history for this shared Map identity. */
-      mapEpoch?: number;
-      long?: string;
-      bytes?: string;
-      byteIdentity?: string;
-      byteArray?: boolean;
-      blob?: boolean;
-      clob?: boolean;
-      field?: boolean;
-      values: Record<string, unknown>;
-    }
+    Tagged<
+      GraphNodeTag,
+      {
+        array: boolean;
+        length?: number;
+        map?: boolean;
+        /** Monotonic structural mutation history for this shared Map identity. */
+        mapEpoch?: number;
+        long?: string;
+        decimal?: string;
+        date?: string | null;
+        boxed?: number | string | boolean;
+        bytes?: string;
+        byteIdentity?: string;
+        byteArray?: boolean;
+        blob?: boolean;
+        clob?: boolean;
+        field?: boolean;
+        values: Tagged<'props', MapTransferRoots>;
+      }
+    >
   >;
-  parameters: Record<string, unknown>;
-  returned: Record<string, unknown>;
+  parameters: Tagged<'props', MapTransferRoots>;
+  returned: Tagged<'props', MapTransferRoots>;
   /** Whole-Map identity is distinct from the shallow copies of its entry roots. */
   parametersMapId?: string;
   returnedMapId?: string;
+  callWire?: true;
 };
 
 export const mapTransferEnvironment = `
     const __objectIds=new WeakMap(), __objects=new Map(), __transferObjects=new Map();
+    // Index only arrays created by the adapter or captured Object intrinsics.
+    const __wireEntries=Object.entries, __wireKeys=Object.keys, __wireValues=Object.values;
+    const __wireDescriptors=Object.getOwnPropertyDescriptors, __wireDescriptor=Object.getOwnPropertyDescriptor;
+    const __wireCreate=Object.create, __wireDefine=Object.defineProperty, __wireApply=Reflect.apply;
+    const __wireOwnKeys=Reflect.ownKeys, __wireHasOwn=Object.hasOwn, __wireFinite=Number.isFinite;
+    const __wireBind=fn=>Function.prototype.call.bind(fn);
+    const __wireMapItems=__wireBind(Map.prototype.forEach), __wireGet=__wireBind(Map.prototype.get),
+      __wireSet=__wireBind(Map.prototype.set), __wireHas=__wireBind(Map.prototype.has), __wireDelete=__wireBind(Map.prototype.delete),
+      __wireMapSize=__wireBind(__wireDescriptor(Map.prototype,'size').get);
+    const __wireWeakGet=__wireBind(WeakMap.prototype.get), __wireWeakSet=__wireBind(WeakMap.prototype.set);
+    const __wireSetHas=__wireBind(Set.prototype.has), __wireSetAdd=__wireBind(Set.prototype.add), __wireSetDelete=__wireBind(Set.prototype.delete);
+    const __WireMap=Map, __WireWeakMap=WeakMap, __WireSet=Set, __WireArray=Array, __wireIsArray=Array.isArray,
+      __wireObject=Object, __wireIs=Object.is, __wireNumber=Number, __wireString=String,
+      __wireSafeInteger=Number.isSafeInteger, __wireMax=Math.max, __wireExec=__wireBind(RegExp.prototype.exec),
+      __wireCopyBytes=__wireBind(Int8Array.prototype.set);
+    const __tag=(t,v)=>({__proto__:null,t,v});
+    const __props=values=>__tag('props',values);
+    const __untag=(node,t)=>{
+      if(!node || !__wireHasOwn(node,'t') || node.t!==t || !__wireHasOwn(node,'v')) __transportRefusal('Invalid Map graph tag: '+t);
+      return node.v;
+    };
+    const __wireTag=node=>node!==null && typeof node==='object' && __wireHasOwn(node,'t') ? node.t : undefined;
+    const __wireRefId=ref=>__wireTag(ref)==='ref'?__untag(ref,'ref'):undefined;
+    const __encodeGraphNode=(metadata,values)=>{
+      const t=metadata.map?'map':metadata.date!==undefined?'date':metadata.boxed!==undefined?'boxed':
+        metadata.decimal!==undefined?'decimal':metadata.long!==undefined?'long':metadata.bytes!==undefined?'bytes':
+        metadata.byteArray?'byteArray':metadata.blob?'blob':metadata.clob?'clob':metadata.field?'field':metadata.array?'array':'record';
+      return __tag(t,{__proto__:null,...metadata,values:__props(values)});
+    };
+    const __graphProps=node=>__untag(node.v.values,'props');
+    const __graphRoots=table=>table==null?null:__untag(table,'props');
+    const __wireEntryMap=(object,convert)=>{
+      const pairs=__wireEntries(object), record=__wireCreate(null);
+      for(let i=0;i<pairs.length;i++) record[pairs[i][0]]=convert(pairs[i][1],pairs[i][0]);
+      return record;
+    };
+    const __arrayIndex=key=>typeof key==='string' && key!=='4294967295' && __wireString(__wireNumber(key)>>>0)===key;
+    const __assertArrayList=value=>{
+      const keys=__wireOwnKeys(value);
+      for(let i=0;i<keys.length;i++) if(keys[i]!=='length' && !__arrayIndex(keys[i]))
+        __transportRefusal('named array member (D16(a))');
+    };
+    const __mapWireKind=(()=>{
+      const prototypes=[Number.prototype,String.prototype,Boolean.prototype];
+      const readers=[Number.prototype.valueOf,String.prototype.valueOf,Boolean.prototype.valueOf];
+      const prototypeOf=Object.getPrototypeOf, apply=Reflect.apply;
+      return value=>{
+        __assertTransportObject(value);
+        if(__wireIsArray(value)) __assertArrayList(value);
+        const date=__transportDate(value);
+        if(date!==undefined) return {__proto__:null,date};
+        if(__isScriptMap(value)) {__mapBacking(value);return __wireCreate(null);}
+        if(__isLongBox(value) || __isNativeByteArray(value) || __isXFByteArray(value) || __isNativeBlob(value) || __isNativeClob(value) || __isScriptField(value)) return __wireCreate(null);
+        const prototype=prototypeOf(value);
+        for(let i=0;i<prototypes.length;i++) if(prototype===prototypes[i]) {
+          try {return {__proto__:null,boxed:apply(readers[i],value,[])};} catch {__transportRefusal('boxed scalar');}
+        }
+        __assertOrdinaryStore(value);
+        return __wireCreate(null);
+      };
+    })();
+    const __mapWireBody=value=>__isScriptMap(value)?__mapTransferBacking(value):value;
+    const __validateMapValue=(value,path,dateMember=false)=>{
+      const type=typeof value;
+      if(type==='undefined' || type==='function' || type==='symbol' || type==='bigint')
+        __transportRefusal(dateMember ? path : 'Map value cannot be serialized: '+path);
+      return value;
+    };
+    const __wireReference=(value,key)=>__reference(__validateMapValue(value,key));
+    const __refuseMapCycle=path=>__transportRefusal('Map value cannot be serialized (cycle): '+path);
+    // Date members are hidden by public ISO projection but still participate
+    // in cycle detection. Special numbers use the same encoder at every depth.
+    const __validateDatePropertyGraphs=(graph,dates)=>{
+      if(!dates) return;
+      const active=__wireCreate(null), checked=__wireCreate(null);
+      const visit=id=>{
+        if(active[id]) __refuseMapCycle('Date property graph');
+        if(checked[id]) return;
+        active[id]=true;
+        const node=graph.nodes[id], values=__wireValues(__graphProps(node));
+        for(let i=0;i<values.length;i++) {
+          const item=values[i];
+          const ref=__wireRefId(item);if(ref!==undefined) visit(ref);
+        }
+        delete active[id];
+        checked[id]=true;
+      };
+      const ids=__wireKeys(dates);
+      for(let i=0;i<ids.length;i++) visit(ids[i]);
+    };
+    // Date properties travel only in the graph. Refuse unsupported descriptors
+    // before handing control to the child: a getter must never be read here.
+    const __plainMembers=(value,label,array=false)=>{
+      const descriptors=__wireDescriptors(value), keys=__wireOwnKeys(descriptors), members=__wireCreate(null);
+      for(let i=0;i<keys.length;i++) {
+        const key=keys[i], d=descriptors[key];
+        if(array && key==='length') {
+          if(!d.writable) __transportRefusal(label+': non-writable array length');
+          continue;
+        }
+        if(array && !__arrayIndex(key)) __transportRefusal('named array member (D16(a))');
+        if(typeof key!=='string') __transportRefusal(label+': symbol key');
+        if(!__wireHasOwn(d,'value') || !d.enumerable || !d.configurable || !d.writable)
+          __transportRefusal(label+': property '+key+' is not writable, configurable, enumerable data');
+        members[key]=__validateMapValue(d.value,label+': property '+key+' has an unsupported value',true);
+      }
+      return members;
+    };
+    const __dateMembers=value=>__plainMembers(value,'Date');
+    const __dateWireValues=value=>__wireEntryMap(__dateMembers(value),item=>__reference(item));
+    // Used for arguments and for guest-visible child results. Host-only render
+    // snapshots keep their own documented component/materialization behavior.
+    const __validateCallWire=(()=>{
+      const prototypeOf=Object.getPrototypeOf, extensible=Object.isExtensible, plain=Object.prototype, array=Array.prototype;
+      const mapProto=ScriptMap.prototype, longProto=LongBox.prototype, decimalProto=DecimalBox.prototype,
+        bytesProto=NativeByteArray.prototype, byteArrayProto=XFByteArray.prototype, blobProto=NativeBlob.prototype, clobProto=NativeClob.prototype;
+      const brand=__wireBind(Object.prototype.toString), tag=Symbol.toStringTag;
+      const mapSize=__wireMapSize, setSize=__wireBind(__wireDescriptor(Set.prototype,'size').get);
+      // These built-ins can look like Object after prototype replacement.
+      const nativeCollection=value=>{
+        try {mapSize(value);return true;} catch {}
+        try {setSize(value);return true;} catch {return false;}
+      };
+      return (parameters,returned)=>{
+        const active=new __WireSet(), checked=new __WireSet();
+        const visit=(value,path)=>{
+          __validateMapValue(value,path);
+          if(value===null || typeof value!=='object') return;
+          if(__wireSetHas(active,value)) __refuseMapCycle(path);
+          if(__wireSetHas(checked,value)) return;
+          __assertTransportObject(value);
+          __wireSetAdd(active,value);
+          let members;
+          const proto=prototypeOf(value);
+          if(!extensible(value)) __transportRefusal('Call wire: non-extensible object');
+          if(__isScriptMap(value)) {
+            const shape=__wireDescriptors(value), names=__wireOwnKeys(shape);
+            const epoch=shape.version;
+            if(proto!==mapProto || names.length!==3 || !epoch || !__wireHasOwn(epoch,'value') || !__wireSafeInteger(epoch.value) || epoch.value<0 || !epoch.writable)
+              __transportRefusal('Call wire: invalid Map structure');
+            members=__plainMembers(__mapTransferBacking(value),'Call wire');
+          }
+          else if(__transportDate(value)!==undefined) members=__dateMembers(value);
+          else if(__isNativeByteArray(value)) {
+            if(proto!==bytesProto || !__wireWeakGet(__byteIdentities,value)) __transportRefusal('Call wire: binary identity');
+            const names=__wireOwnKeys(value), length=__byteLength(value);
+            if(names.length!==length+1 || !__wireDescriptor(value,'__identity')) __transportRefusal('Call wire: unsupported byte-array own property');
+          } else if(__isLongBox(value)) {
+            if(proto!==(__isDecimalBox(value)?decimalProto:longProto)) __transportRefusal('Call wire: Long prototype');
+            const data=__plainMembers(value,'Long');
+            if(typeof data.text!=='string' || __wireKeys(data).length!==1) __transportRefusal('Call wire: Long data');
+          } else if(__isXFByteArray(value) || __isNativeBlob(value) || __isNativeClob(value)) {
+            if(proto!==(__isXFByteArray(value)?byteArrayProto:__isNativeBlob(value)?blobProto:clobProto)) __transportRefusal('Call wire: binary carrier prototype');
+            members=__plainMembers(value,'Binary carrier');
+          } else {
+            const isArray=__wireIsArray(value);
+            if(isArray ? proto!==array : proto!==plain || __wireDescriptor(value,tag) || __wireDescriptor(plain,tag) || brand(value)!=='[object Object]' || nativeCollection(value))
+              __transportRefusal('Call wire: unsupported object prototype or carrier');
+            members=__plainMembers(value,'Call wire',isArray);
+          }
+          if(members) {
+            const pairs=__wireEntries(members);
+            for(let i=0;i<pairs.length;i++) visit(pairs[i][1],pairs[i][0]);
+          }
+          __wireSetDelete(active,value);__wireSetAdd(checked,value);
+        };
+        visit(parameters,'parameters');
+        if(returned!==undefined) visit(returned,'returnMap');
+        // A removed input object can still be held by the suspended caller.
+        __wireMapItems(__transferObjects,value=>visit(value,'retained object'));
+      };
+    })();
     let __nextObject=0;
     // List row-model roots keep their actual native identities in this VM, but
     // are not a cross-VM graph merely because the host offered/paged a row.
@@ -34,59 +256,114 @@ export const mapTransferEnvironment = `
     // while exporting. Published objects remain strong even if a Map removes them:
     // another VM may still retain those input aliases (the existing contract).
     const __reference=(value,listOnly=false)=> {
+      // JSON is only the transport. Keep non-JSON numbers in the internal
+      // reference graph; never decode a user-provided lookalike object as a tag.
+      if(typeof value==='number' && (__wireIs(value,-0) || !__wireFinite(value)))
+        return __tag('number',__wireIs(value,-0)?'-0':__wireString(value));
+      __assertTransportObject(value);
       if(value===null || typeof value!=='object') return value;
-      let id=__objectIds.get(value);
-      if(!id) { id=__mapNonce+':'+(++__nextObject); __objectIds.set(value,id); }
+      let id=__wireWeakGet(__objectIds,value);
+      if(!id) { id=__mapNonce+':'+(++__nextObject); __wireWeakSet(__objectIds,value,id); }
       // A prior private list index may have retired while a script kept the
       // actual object in a global/variant/closure. Re-publish that same ID/object.
-      __objects.set(id,value);
-      if(!listOnly) __transferObjects.set(id,value);
-      return {$ref:id};
+      __wireSet(__objects,id,value);
+      if(!listOnly) __wireSet(__transferObjects,id,value);
+      return __tag('ref',id);
     };
     const __replaceMapData=(map,values,epoch)=> {
-      if(epoch!==undefined && (!Number.isSafeInteger(epoch) || epoch<0)) throw Error('Transferred Map structural epoch is invalid');
-      const changed=Object.keys(map.data).length!==Object.keys(values).length || Object.keys(map.data).some(key=>!Object.hasOwn(values,key));
+      if(epoch!==undefined && (!__wireSafeInteger(epoch) || epoch<0)) throw Error('Transferred Map structural epoch is invalid');
+      const data=__mapBacking(map);
+      const keys=__wireKeys(data), pairs=__wireEntries(values);
+      let changed=keys.length!==pairs.length;
+      for(let i=0;!changed && i<keys.length;i++) changed=!__wireHasOwn(values,keys[i]);
       // Merge absolute epochs, never replay increments or rewind a local change.
       // Balanced edits invalidate old iterators; duplicate/value-only restores do not.
-      map.version=Math.max(map.version+(changed?1:0),epoch??0);
-      for(const key of Object.keys(map.data)) delete map.data[key];
-      for(const [key,value] of Object.entries(values)) Object.defineProperty(map.data,key,{value,writable:true,enumerable:true,configurable:true});
+      map.version=__wireMax(map.version+(changed?1:0),epoch??0);
+      for(let i=0;i<keys.length;i++) delete data[keys[i]];
+      for(let i=0;i<pairs.length;i++) __wireDefine(data,pairs[i][0],{__proto__:null,value:pairs[i][1],writable:true,enumerable:true,configurable:true});
     };
     const __restoreGraph=graph=> {
       if(!graph) return;
-      for(const [id,node] of Object.entries(graph.nodes)) if(!__objects.has(id)) {
-        const value=node.long!==undefined?new LongBox(node.long):node.bytes!==undefined?__bytesFromWire(node.bytes):node.byteArray?new XFByteArray(null):node.blob?Object.create(NativeBlob.prototype):node.clob?Object.create(NativeClob.prototype):node.field?Object.create(ScriptField.prototype):node.map?new ScriptMap():node.array?[]:{};
-        __objects.set(id,value); __objectIds.set(value,id);
-      }
-      for(const id of Object.keys(graph.nodes)) __transferObjects.set(id,__objects.get(id));
-      const deref=value=>value && typeof value==='object' && Object.hasOwn(value,'$ref') ? __objects.get(value.$ref) : value;
-      for(const [id,node] of Object.entries(graph.nodes)) {
-        const object=__objects.get(id), value=object instanceof ScriptMap?object.data:object;
-        if(node.bytes!==undefined) {
-          if(!(object instanceof NativeByteArray)) throw Error('Transferred byte-array identity is invalid');
-          if(typeof node.byteIdentity!=='string' || !/^[0-9a-f]+$/.test(node.byteIdentity))throw Error('Transferred byte-array object text is invalid');
-          __byteIdentities.set(object,node.byteIdentity);
-          const bytes=__bytesFromWire(node.bytes);
-          if(object.length!==bytes.length) throw Error('Transferred byte-array length changed');
-          object.set(bytes);continue;
+      const nodes=__wireEntries(graph.nodes);
+      for(let i=0;i<nodes.length;i++) {
+        const id=nodes[i][0], {t,v:node}=nodes[i][1];
+        if(!__wireHas(__objects,id)) {
+          let value;
+          switch(t) {
+            case 'date':value=__newTransportDate(node.date);break;
+            case 'boxed':value=__wireObject(node.boxed);break;
+            case 'decimal':value=new DecimalBox(node.decimal);break;
+            case 'long':value=new LongBox(node.long);break;
+            case 'bytes':value=__bytesFromWire(node.bytes);break;
+            case 'byteArray':value=new XFByteArray(null);break;
+            case 'blob':value=new NativeBlob(null);break;
+            case 'clob':value=new NativeClob('');break;
+            case 'field':value=new ScriptField();break;
+            case 'map':value=new ScriptMap();break;
+            case 'array':value=[];break;
+            case 'record':value={};break;
+            default:__transportRefusal('Invalid Map graph node');
+          }
+          __wireSet(__objects,id,value);__wireWeakSet(__objectIds,value,id);
         }
-        if(node.byteArray && !(object instanceof XFByteArray) || node.blob && !(object instanceof NativeBlob) || node.clob && !(object instanceof NativeClob) || node.field && !(object instanceof ScriptField)) throw Error('Transferred native field identity is invalid');
-        if(object instanceof LongBox) { object.text=node.long; continue; }
-        if(object instanceof ScriptMap) { __replaceMapData(object,Object.fromEntries(Object.entries(node.values).map(([key,item])=>[key,deref(item)])),node.mapEpoch); continue; }
-        for(const key of Object.keys(value)) delete value[key];
-        if(Array.isArray(value)) value.length=0;
-        for(const [key,item] of Object.entries(node.values)) Object.defineProperty(value,key,{value:deref(item),writable:true,enumerable:true,configurable:true});
-        if(Array.isArray(value)) value.length=node.length ?? value.length;
+        __wireSet(__transferObjects,id,__wireGet(__objects,id));
+      }
+      for(let i=0;i<nodes.length;i++) {
+        const id=nodes[i][0], entry=nodes[i][1], {t,v:node}=entry, object=__wireGet(__objects,id), values=__graphProps(entry);
+        // Merge the internal time before matching the ISO wire value to its alias.
+        if(t==='date') {
+          const old=__wireKeys(__dateMembers(object)), members=__wireEntries(values);
+          __updateTransportDate(object,node.date);
+          for(let k=0;k<old.length;k++) if(!__wireHasOwn(values,old[k])) delete object[old[k]];
+          for(let k=0;k<members.length;k++) __wireDefine(object,members[k][0],{__proto__:null,value:__deref(members[k][1]),writable:true,enumerable:true,configurable:true});
+          continue;
+        }
+        if(t==='boxed') continue;
+        if(t==='map') { __replaceMapData(object,__wireEntryMap(values,__deref),node.mapEpoch); continue; }
+        __mapWireKind(object);
+        const value=__mapWireBody(object);
+        if(t==='bytes') {
+          if(!__isNativeByteArray(object)) throw Error('Transferred byte-array identity is invalid');
+          if(typeof node.byteIdentity!=='string' || !__wireExec(/^[0-9a-f]+$/,node.byteIdentity))throw Error('Transferred byte-array object text is invalid');
+          __wireWeakSet(__byteIdentities,object,node.byteIdentity);
+          const bytes=__bytesFromWire(node.bytes);
+          if(__byteLength(object)!==__byteLength(bytes)) throw Error('Transferred byte-array length changed');
+          __wireCopyBytes(object,bytes);continue;
+        }
+        if(t==='byteArray' && !__isXFByteArray(object) || t==='blob' && !__isNativeBlob(object) || t==='clob' && !__isNativeClob(object) || t==='field' && !__isScriptField(object)) throw Error('Transferred native field identity is invalid');
+        if(__isDecimalBox(object)) { object.text=node.decimal; continue; }
+        if(__isLongBox(object)) { object.text=node.long; continue; }
+        const keys=__wireKeys(value), pairs=__wireEntries(values);
+        for(let k=0;k<keys.length;k++) delete value[keys[k]];
+        if(__wireIsArray(value)) value.length=0;
+        for(let k=0;k<pairs.length;k++) {
+          if(t==='array' && !__arrayIndex(pairs[k][0])) __transportRefusal('named array member (D16(a))');
+          __wireDefine(value,pairs[k][0],{__proto__:null,value:__deref(pairs[k][1]),writable:true,enumerable:true,configurable:true});
+        }
+        if(__wireIsArray(value)) value.length=node.length ?? value.length;
       }
     };
-    const __restoreMap=(raw,roots)=>Object.fromEntries(Object.entries(raw).map(([key,value])=>
-      [key,value!==null && typeof value==='object' && roots?.[key]?.$ref ? __objects.get(roots[key].$ref) : value]));
+    const __deref=value=>{
+      if(!value || typeof value!=='object') return value;
+      if(__wireTag(value)==='ref') return __wireGet(__objects,__wireRefId(value));
+      return __wireNumber(__untag(value,'number'));
+    };
+    const __restoreMap=(raw,roots)=>__wireEntryMap(raw,(value,key)=>{
+      const root=roots && __wireHasOwn(roots,key)?roots[key]:undefined;
+      const sameNumber=__wireTag(root)==='number' && value===(root.v==='-0'?0:null);
+      const id=__wireRefId(root), referent=id===undefined?undefined:__wireGet(__objects,id);
+      // Accessor projections can still have the ordinary Number JSON form.
+      const sameDecimal=__isDecimalBox(referent) && (value===referent.text || value===__wireNumber(referent.text));
+      const scalar=referent && typeof referent==='object' ? __mapWireKind(referent) : {};
+      const sameScalar=scalar.date!==undefined ? value===scalar.date : scalar.boxed!==undefined && value===scalar.boxed;
+      return sameNumber || sameDecimal || sameScalar || (value!==null && typeof value==='object' && id!==undefined) ? __deref(root) : __decodePublicValue(key,value);
+    });
     const __restoreMapObject=(raw,graph,kind)=> {
-      const id=graph?.[kind+'MapId'], map=id===undefined ? new ScriptMap() : __objects.get(id);
-      if(!(map instanceof ScriptMap)) throw Error('Transferred '+kind+' Map identity is invalid');
+      const id=graph?.[kind+'MapId'], map=id===undefined ? new ScriptMap() : __wireGet(__objects,id);
+      if(!__isScriptMap(map)) throw Error('Transferred '+kind+' Map identity is invalid');
       // Wire keys/codes may have been transformed by the owning frame after graph
       // capture. Reconcile on the existing Map so every alias sees those changes.
-      __replaceMapData(map,__restoreMap(raw,graph?.[kind]));
+      __replaceMapData(map,__restoreMap(raw,__graphRoots(graph?.[kind])));
       return map;
     };
     // A terminal snapshot must not stringify live objects after it captured its
@@ -94,86 +371,129 @@ export const mapTransferEnvironment = `
     // Materialize each accessor once, then reread data properties without guest
     // callbacks, apply any terminal normalization, then derive both wire values
     // and reference roots from that same state (including aliased Map nodes).
-    const __snapshotMaps=(getMaps,finalize)=> {
-      const cached=new WeakMap();
-      const body=value=>value instanceof ScriptMap?value.data:value;
+    const __snapshotMaps=(getMaps,finalize,strict=__callWireOwner)=> {
+      if(strict) {
+        const maps=getMaps();
+        __validateCallWire(maps.parmMap,maps.returnMap);
+      }
+      const cached=new __WireWeakMap();
+      const body=__mapWireBody;
       const checkedMaps=()=> {
         const maps=getMaps();
-        for(const [name,map] of Object.entries(maps))
-          if(!(map instanceof ScriptMap)) throw Error(name+' must be a Map');
+        const pairs=__wireEntries(maps);
+        for(let i=0;i<pairs.length;i++) {
+          const name=pairs[i][0], map=pairs[i][1];
+          __assertTransportObject(map);
+          if(!__isScriptMap(map)) throw Error(name+' must be a Map');
+          __mapBacking(map);
+        }
         return maps;
       };
       const read=(object,key,d,materialize)=> {
-        if(Object.hasOwn(d,'value')) return d.value;
-        let cache=cached.get(object);if(!cache) cached.set(object,cache=new Map());
-        let prior=cache.get(key);
+        if(__wireHasOwn(d,'value')) return d.value;
+        let cache=__wireWeakGet(cached,object);if(!cache) __wireWeakSet(cached,object,cache=new __WireMap());
+        let prior=__wireGet(cache,key);
         if(!prior || prior.get!==d.get || prior.set!==d.set) {
           if(!materialize) throw Error('Map changed during terminal snapshot');
-          prior={get:d.get,set:d.set,value:d.get?.call(object)};cache.set(key,prior);
+          prior={get:d.get,set:d.set,value:d.get===undefined?undefined:__wireApply(d.get,object,[])};__wireSet(cache,key,prior);
           changed=true;
         }
         return prior.value;
       };
       const entries=(value,materialize)=> {
-        if(value instanceof NativeByteArray) return [];
-        if(value instanceof ScriptMap && value.extra.size) throw Error('Map key cannot be serialized: runtime arguments/returns require string keys');
-        const object=body(value), descriptors=Object.getOwnPropertyDescriptors(object);
-        return Object.entries(descriptors).filter(([,d])=>d.enumerable).map(([key,d])=> {
-          const item=read(object,key,d,materialize);
-          if(item===undefined || ['function','symbol','bigint'].includes(typeof item) || (typeof item==='number' && !Number.isFinite(item))) throw Error('Map value cannot be serialized: '+key);
-          return [key,__reference(item)];
-        });
+        const scalar=__mapWireKind(value);
+        if(scalar.date!==undefined) return __dateWireValues(value);
+        if(__isNativeByteArray(value) || scalar.boxed!==undefined) return __wireCreate(null);
+        const object=body(value), pairs=__wireEntries(__wireDescriptors(object)), result=__wireCreate(null);
+        for(let i=0;i<pairs.length;i++) {
+          const key=pairs[i][0], d=pairs[i][1];
+          if(!d.enumerable) continue;
+          result[key]=__wireReference(read(object,key,d,materialize),key);
+        }
+        return result;
       };
       let changed=true, passes=0;
       while(changed) {
         if(++passes>1000) throw Error('Map terminal snapshot did not stabilize');
-        changed=false;const count=__transferObjects.size;
-        for(const map of Object.values(checkedMaps())) entries(map,true);
-        // Include removed values still held by the caller, just like exportGraph.
-        for(const value of __transferObjects.values()) entries(value,true);
-        if(count!==__transferObjects.size) changed=true;
+        changed=false;const count=__wireMapSize(__transferObjects);
+        const maps=__wireValues(checkedMaps());
+        for(let i=0;i<maps.length;i++) entries(maps[i],true);
+        // The captured intrinsic visits subsequently appended nodes as well.
+        __wireMapItems(__transferObjects,value=>entries(value,true));
+        if(count!==__wireMapSize(__transferObjects)) changed=true;
       }
       const maps=checkedMaps();
       // The trusted finalizer reads only materialized descriptors, never reruns a
       // guest getter/Map method. Its writes precede every graph and wire read.
       finalize?.(maps,(value,key)=> {
-        const object=body(value), d=Object.getOwnPropertyDescriptor(object,key);
+        const object=body(value), d=__wireDescriptor(object,key);
         return d?.enumerable ? read(object,key,d,false) : undefined;
       });
-      const graph={nodes:Object.create(null),parameters:Object.fromEntries(entries(maps.parmMap,false)),returned:Object.fromEntries(entries(maps.returnMap,false)),parametersMapId:__reference(maps.parmMap).$ref,returnedMapId:__reference(maps.returnMap).$ref};
-      for(const [id,value] of __transferObjects) {
-        const values=Object.fromEntries(entries(value,false));
-        const long=value instanceof LongBox?values.text:undefined;
-        if(value instanceof LongBox && typeof long!=='string') throw Error('Map Long value cannot be serialized');
-        graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,mapEpoch:value instanceof ScriptMap?value.version:undefined,long,bytes:value instanceof NativeByteArray?__bytesToWire(value):undefined,byteIdentity:value instanceof NativeByteArray?value.__identity:undefined,byteArray:value instanceof XFByteArray,blob:value instanceof NativeBlob,clob:value instanceof NativeClob,field:value instanceof ScriptField,values:value instanceof LongBox?{}:values};
-      }
+      const graph={nodes:__wireCreate(null),parameters:__props(entries(maps.parmMap,false)),returned:__props(entries(maps.returnMap,false)),parametersMapId:__reference(maps.parmMap).v,returnedMapId:__reference(maps.returnMap).v};
+      let dates;
+      __wireMapItems(__transferObjects,(value,id)=>{
+        const values=entries(value,false), scalar=__mapWireKind(value);
+        if(scalar.date!==undefined) (dates??=__wireCreate(null))[id]=true;
+        const long=__isLongBox(value), decimal=__isDecimalBox(value), map=__isScriptMap(value), bytes=__isNativeByteArray(value);
+        const text=long?values.text:undefined;
+        if(long && typeof text!=='string') throw Error('Map numeric object cannot be serialized');
+        graph.nodes[id]=__encodeGraphNode({...scalar,array:__wireIsArray(value),length:__wireIsArray(value)?value.length:undefined,map,mapEpoch:map?value.version:undefined,long:decimal?undefined:text,decimal:decimal?text:undefined,bytes:bytes?__bytesToWire(value):undefined,byteIdentity:bytes?__wireWeakGet(__byteIdentities,value):undefined,byteArray:__isXFByteArray(value),blob:__isNativeBlob(value),clob:__isNativeClob(value),field:__isScriptField(value)},long?{}:values);
+      });
+      __validateDatePropertyGraphs(graph,dates);
       const project=(value,path,seen)=> {
         if(value===null || typeof value!=='object') return value;
-        const id=value.$ref, node=graph.nodes[id];
+        if(__wireTag(value)==='number') return __deref(value);
+        const id=__untag(value,'ref'), entry=graph.nodes[id], node=entry.v;
+        if(node.date!==undefined) return node.date;
+        if(node.boxed!==undefined) return node.boxed;
+        if(node.decimal!==undefined) return node.decimal;
         if(node.long!==undefined) return {$xteaLong:node.long};
         if(node.bytes!==undefined) return {$xteaBytes:node.bytes};
         if(node.byteArray) return {$xteaByteArray:true};
         if(node.blob) return {$xteaBlob:true};
         if(node.clob) return {$xteaClob:true};
         if(node.field) return {$xteaField:true};
-        if(seen.has(id)) throw Error('Map value cannot be serialized (cycle): '+path);
-        seen.add(id);
-        const result=node.array?new Array(node.length):Object.create(null);
-        for(const [key,item] of Object.entries(node.values)) Object.defineProperty(result,key,{value:project(item,path+'.'+key,seen),enumerable:true,writable:true,configurable:true});
-        seen.delete(id);return result;
+        if(__wireSetHas(seen,id)) __refuseMapCycle(path);
+        __wireSetAdd(seen,id);
+        const result=node.array?new __WireArray(node.length):__wireCreate(null), pairs=__wireEntries(__graphProps(entry));
+        for(let i=0;i<pairs.length;i++) {
+          const key=pairs[i][0];
+          if(node.array && !__arrayIndex(key)) __transportRefusal('named array member (D16(a))');
+          __wireDefine(result,key,{__proto__:null,value:project(pairs[i][1],path+'.'+key,seen),enumerable:true,writable:true,configurable:true});
+        }
+        __wireSetDelete(seen,id);return result;
       };
-      const wire=roots=>Object.fromEntries(Object.entries(roots).map(([key,value])=>[key,project(value,key,new Set())]));
+      const wire=roots=>__wireEntryMap(__graphRoots(roots),(value,key)=>project(value,key,new __WireSet()));
       return {parameters:wire(graph.parameters),returnMap:wire(graph.returned),graph};
     };
-    const __exportGraph=(parameters,returned)=> {
-      const roots=map=>Object.fromEntries(Object.entries(map instanceof ScriptMap?map.data:map).map(([key,value])=>[key,__reference(value)]));
-      const graph={nodes:Object.create(null),parameters:roots(parameters),returned:roots(returned),parametersMapId:parameters instanceof ScriptMap ? __reference(parameters).$ref : undefined,returnedMapId:returned instanceof ScriptMap ? __reference(returned).$ref : undefined};
+    const __exportGraph=(parameters,returned,strict=__callWireOwner)=> {
+      if(strict) __validateCallWire(parameters,returned);
+      const roots=map=>{
+        __assertTransportObject(map);
+        const body=__isScriptMap(map)?__mapTransferBacking(map):__assertOrdinaryStore(map);
+        return __wireEntryMap(body,__wireReference);
+      };
+      const graph={nodes:__wireCreate(null),parameters:__props(roots(parameters)),returned:__props(roots(returned)),parametersMapId:__isScriptMap(parameters) ? __reference(parameters).v : undefined,returnedMapId:__isScriptMap(returned) ? __reference(returned).v : undefined};
+      let dates;
       // Map iteration sees newly discovered nested objects too. Keep removed input objects:
       // their mutations still affect references retained in the calling VM.
-      for(const [id,value] of __transferObjects) graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,long:value instanceof LongBox?value.text:undefined,bytes:value instanceof NativeByteArray?__bytesToWire(value):undefined,byteIdentity:value instanceof NativeByteArray?value.__identity:undefined,byteArray:value instanceof XFByteArray,blob:value instanceof NativeBlob,clob:value instanceof NativeClob,field:value instanceof ScriptField,values:Object.fromEntries(Object.entries(value instanceof LongBox || value instanceof NativeByteArray?{}:value instanceof ScriptMap?value.data:value).map(([key,item])=>[key,__reference(item)]))};
+      __wireMapItems(__transferObjects,(value,id)=>{
+        // Repeated child calls revisit many retained Maps. The allocation brand
+        // lets us validate their backing once and skip unrelated carrier checks.
+        if(__isScriptMap(value)) {
+          graph.nodes[id]=__encodeGraphNode({array:false,map:true},__wireEntryMap(__mapTransferBacking(value),__wireReference));
+          return;
+        }
+        const scalar=__mapWireKind(value);
+        const long=__isLongBox(value), decimal=__isDecimalBox(value), bytes=__isNativeByteArray(value);
+        const values=scalar.date!==undefined?__dateWireValues(value):long || bytes || scalar.boxed!==undefined?{}:__wireEntryMap(value,__wireReference);
+        if(scalar.date!==undefined) (dates??=__wireCreate(null))[id]=true;
+        graph.nodes[id]=__encodeGraphNode({...scalar,array:__wireIsArray(value),length:__wireIsArray(value)?value.length:undefined,map:false,long:long && !decimal?value.text:undefined,decimal:decimal?value.text:undefined,bytes:bytes?__bytesToWire(value):undefined,byteIdentity:bytes?__wireWeakGet(__byteIdentities,value):undefined,byteArray:__isXFByteArray(value),blob:__isNativeBlob(value),clob:__isNativeClob(value),field:__isScriptField(value)},values);
+      });
+      __validateDatePropertyGraphs(graph,dates);
       // A later object's getter can mutate an already visited Map. Capture epochs
       // after all guest callbacks, not alongside each node's earlier entry scan.
-      for(const [id,value] of __transferObjects) if(value instanceof ScriptMap) graph.nodes[id].mapEpoch=value.version;
+      __wireMapItems(__transferObjects,(value,id)=>{if(__isScriptMap(value)) graph.nodes[id].v.mapEpoch=value.version;});
       return graph;
     };
 `;

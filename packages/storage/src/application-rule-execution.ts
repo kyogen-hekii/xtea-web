@@ -36,17 +36,34 @@ import {
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
-import { scriptHostEnvironment } from './application-script-environment';
+import { scriptHostEnvironment, type InitialReturnEdits } from './application-script-environment';
 import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import {
   assertTransactionCheckpointAllowed,
   beginCheckpointProhibition,
 } from './application-transaction-preview';
-import type { MapTransfer } from './application-map-transfer';
+import type { MapTransfer, MapTransferRoots } from './application-map-transfer';
+import {
+  isOfferProjection,
+  primitiveGuestString,
+  projectOffer,
+  readGuestError,
+} from './application-offer-projection';
 
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
 export class RuleScriptError extends StorageError {}
+
+// A guest accessor may throw while host code is collecting an offer. That is
+// not the original driver's catch around evaluation of a write rule body.
+const ruleBodyErrors = new WeakSet<RuleScriptError>();
+export function isRuleBodyError(error: unknown): error is RuleScriptError {
+  return error instanceof RuleScriptError && ruleBodyErrors.has(error);
+}
+function markRuleBodyError(error: unknown): never {
+  if (error instanceof RuleScriptError) ruleBodyErrors.add(error);
+  throw error;
+}
 
 /** Resource exhaustion/interruption invalidates the VM, not the submitted data. */
 export class RuleVMError extends Error {
@@ -104,7 +121,15 @@ export class RuleExecution {
   }
   private pendingHostControls = 0;
   private synchronousTurns = 0;
+  projectOffer<T>(work: () => T): T {
+    return this.aggregateOwner ? projectOffer(this.db, work) : work();
+  }
+
+  private get aggregateOwner() {
+    return this.document.functions.some((fn) => fn.id === this.functionId && fn.type === 'XF310');
+  }
   private trustedParser?: QuickJSHandle;
+  private trustedErrorReader?: QuickJSHandle;
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
   private listBindingMetadata = new Map<string, string>();
@@ -116,7 +141,7 @@ export class RuleExecution {
     }
   }
   private ids = new WeakMap<RecordValues, number>();
-  private nativeColumnSnapshots = new WeakMap<RecordValues, MapTransfer['returned']>();
+  private nativeColumnSnapshots = new WeakMap<RecordValues, MapTransferRoots>();
   /** Completed read rows still support host state lookups without rooting guest
    * ScriptFields. Transfer aliases share a slot; rebinding revives live lookup. */
   private retiredListReads = new WeakMap<
@@ -175,6 +200,7 @@ export class RuleExecution {
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
   private control?: RuleControl;
+  private offerLog?: (text: string) => void;
   private syncControl?: (input: { action: string; args: unknown[] }) => unknown;
 
   /** Legacy synchronous list queries still execute standard checkpoint APIs.
@@ -219,12 +245,14 @@ export class RuleExecution {
     private functionId = '',
     private parameters: ScriptParameters = {},
     private transfer?: MapTransfer,
+    private initialReturn?: InitialReturnEdits,
   ) {}
 
-  async enableAsync(control: RuleControl, onWrite?: () => void) {
+  async enableAsync(control: RuleControl, onWrite?: () => void, offerLog?: (text: string) => void) {
     if (this.vm || this.closed) throw new Error('ルール開始前に対話実行を設定してください。');
     this.asyncVm = await newAsyncContext();
     this.control = control;
+    this.offerLog = offerLog;
     this.onWrite = onWrite;
   }
 
@@ -260,13 +288,15 @@ export class RuleExecution {
       this.vmFailure ??= 'ルールの実行時間が上限を超えました。';
       return true;
     });
-    const noteWrite = () => TableEvaluators.noteWrite(this.db, () => this.onWrite?.());
+    const noteWrite = () => {
+      if (!isOfferProjection(this.db)) TableEvaluators.noteWrite(this.db, () => this.onWrite?.());
+    };
     const methods = sessionApi(this.db, this.document, undefined, noteWrite);
     const evaluators = new TableEvaluators(this.db, this.document, this.functionId, noteWrite);
     this.evaluators = evaluators;
     const bridge = <T>(name: string, run: (input: T) => unknown) => {
       const handle = vm.newFunction(name, (request) => {
-        const input = JSON.parse(vm.getString(request)) as T;
+        const input = this.bridgeInput<T>(vm, request);
         // Abort is a validated cleanup-only operation. Exhausting an API quota
         // must not prevent a guest finally from releasing its own savepoint.
         const cleanup = name === '__evaluator' && (input as EvaluatorRequest).action === 'abort';
@@ -282,6 +312,20 @@ export class RuleExecution {
       vm.setProp(vm.global, name, handle);
       handle.dispose();
     };
+    const refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) => {
+      try {
+        throw terminalHostError(
+          new Error(
+            'Webのスクリプト転送ではこの値を読み取れません: ' + primitiveGuestString(vm, detail),
+          ),
+        );
+      } catch (error) {
+        this.rememberHostFailure(error);
+        throw error;
+      }
+    });
+    vm.setProp(vm.global, '__refuseGuestTransport', refuseTransport);
+    refuseTransport.dispose();
     bridge('__evaluator', (input: EvaluatorRequest) => evaluators.request(input));
     bridge('__reportCompile', (text: string) =>
       retainedScriptBindings(
@@ -323,16 +367,26 @@ export class RuleExecution {
         evaluators.noteWrite();
       return result;
     });
+    if (this.offerLog) bridge('__processLog', (text: string) => this.offerLog!(text));
     if (this.asyncVm && this.control) {
       const handle = this.asyncVm.newAsyncifiedFunction('__control', (request) => {
         if (this.terminalHostFailure) throw this.terminalHostFailure;
         this.countApi();
-        const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+        const input = this.bridgeInput<{ action: string; args: unknown[] }>(vm, request);
         evaluators.assertActive();
         // Keep rejection synchronous: recovery getters may not create a Promise
         // or checkpoint. A rejected validation must not replenish its deadline.
         if (['commit', 'rollback'].includes(input.action))
           assertTransactionCheckpointAllowed(this.db);
+        // Asyncify can resume a getter after this synchronous SQL boundary
+        // closes. Do not dispatch operations that can escape it.
+        if (isOfferProjection(this.db)) {
+          const error = terminalHostError(
+            new Error('Webの画面表示中は対話・子処理を実行できません。'),
+          );
+          this.rememberHostFailure(error);
+          throw error;
+        }
         if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         const began = Date.now(),
@@ -363,6 +417,8 @@ export class RuleExecution {
     } else
       bridge('__control', (input: { action: string; args: unknown[] }) => {
         evaluators.assertActive();
+        if (isOfferProjection(this.db))
+          throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
         if (this.syncControl) {
           if (['commit', 'rollback'].includes(input.action)) {
             assertTransactionCheckpointAllowed(this.db);
@@ -418,10 +474,10 @@ export class RuleExecution {
         for(const name of names) if(!Object.hasOwn(binding.bindings,name)) binding.bindings[name]=undefined;
         return binding.run(text);
       }
-      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type, this.transfer)}
+      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type, this.transfer, this.initialReturn)}
       ${scriptDialogEnvironment}
       __reportEvaluator=(text)=>{
-        const compiled=JSON.parse(__reportCompile(JSON.stringify(text)));
+        const compiled=__nativeParse(__reportCompile(__nativeStringify(text)));
         return __evalReportScript(__reportBindingId,compiled.text,compiled.names);
       };
       function __expose(cells,sublist) {
@@ -499,21 +555,46 @@ export class RuleExecution {
         __expose(__stageCells[sublist ? 'sublist' : 'main'],sublist);
       }
     `).dispose();
+    this.trustedErrorReader = this.serialize('__readGuestError');
     return vm;
   }
 
-  private eval(text: string, label = '') {
-    const result = this.context().evalCode(text);
-    return this.unwrap(result, label);
+  private bridgeInput<T>(vm: QuickJSContext, request: QuickJSHandle): T {
+    try {
+      return JSON.parse(primitiveGuestString(vm, request)) as T;
+    } catch (error) {
+      this.rememberHostFailure(error);
+      throw error;
+    }
   }
 
-  /** Every synchronous host/guest turn must reject checkpoints before Asyncify
-   * creates a Promise. Even binding/reset methods can be replaced by guest getters. */
+  private stringResult(read: () => QuickJSHandle): string {
+    return this.serializeHost(() => {
+      const result = read();
+      try {
+        return primitiveGuestString(this.vm!, result);
+      } finally {
+        result.dispose();
+      }
+    });
+  }
+
+  /** The only synchronous gateway for host-authored guest work, including
+   * binding, field collection, and Map serialization. Rule bodies use run(). */
   private serialize(text: string, label = '') {
+    return this.serializeHost(() => this.unwrap(this.context().evalCode(text), label));
+  }
+
+  private serializeHost<T>(evaluate: () => T): T {
+    return this.withSynchronousBudget(() => this.projectOffer(evaluate));
+  }
+
+  /** Reject checkpoints before Asyncify can suspend a synchronous VM turn. */
+  private withSynchronousBudget<T>(work: () => T): T {
     const endCheckpoints = beginCheckpointProhibition(this.db);
     this.synchronousTurns++;
     try {
-      return this.eval(text, label);
+      return work();
     } finally {
       this.synchronousTurns--;
       endCheckpoints();
@@ -525,15 +606,10 @@ export class RuleExecution {
    * Inputs are only flat literal primitives/arrays: their parse and literal
    * construction semantics agree (no object __proto__ or user toJSON traversal). */
   private callTrusted(fn: QuickJSHandle, argument: QuickJSHandle) {
-    const vm = this.context();
-    const endCheckpoints = beginCheckpointProhibition(this.db);
-    this.synchronousTurns++;
-    try {
+    return this.serializeHost(() => {
+      const vm = this.context();
       return this.unwrap(vm.callFunction(fn, vm.undefined, argument), '');
-    } finally {
-      this.synchronousTurns--;
-      endCheckpoints();
-    }
+    });
   }
 
   private compileTrusted(expression: string) {
@@ -565,7 +641,8 @@ export class RuleExecution {
   }
 
   /** Host-only trusted expression sites, never user script text. Keep all actual
-   * guest operations/getters/JSON.stringify calls, not a cached state result. */
+   * component evaluation, not cached state. String results are consumed by
+   * stringResult, which holds the serialization boundary through extraction. */
   trustedExpression(parts: TemplateStringsArray, ...inputs: unknown[]) {
     if (!inputs.every((input) => this.literalInput(input)))
       return this.serialize(
@@ -669,8 +746,18 @@ export class RuleExecution {
     this.timerPreviewFailure = undefined;
     let message: string | undefined;
     if (result.error) {
-      const error = this.vm!.dump(result.error) as { name?: string; message?: string };
-      result.error.dispose();
+      const handle = result.error;
+      // Formatting a guest-thrown object can itself invoke guest accessors.
+      // No further guest reads are needed once a host refusal is latched.
+      let error: { name?: string; message?: string } = {};
+      try {
+        if (!this.terminalHostFailure && this.trustedErrorReader)
+          error = this.serializeHost(() =>
+            readGuestError(this.vm!, this.trustedErrorReader!, handle),
+          );
+      } finally {
+        handle.dispose();
+      }
       message = error.message ?? '実行エラー';
       // Retire an escaping engine resource error, not an ordinary guest Error
       // with the same text. Handled QuickJS InternalErrors are recoverable JS
@@ -798,7 +885,13 @@ export class RuleExecution {
     this.serialize(
       `delete __scopes[${id}];` +
         (discarded.length
-          ? `for(const ref of ${JSON.stringify(discarded)}) if(ref?.$ref && !__transferObjects.has(ref.$ref)) __objects.delete(ref.$ref);`
+          ? `{
+             const refs=${JSON.stringify(discarded)};
+             for(let i=0;i<refs.length;i++) {
+               const id=__wireRefId(refs[i]);
+               if(id!==undefined && !__wireHas(__transferObjects,id)) __wireDelete(__objects,id);
+             }
+           }`
           : ''),
     ).dispose();
     this.scopeTables.delete(id);
@@ -932,7 +1025,7 @@ export class RuleExecution {
     if (!this.vm || this.vmFailure) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(
-      `for(const id of __objects.keys()) if(!__transferObjects.has(id)) __objects.delete(id);`,
+      `__wireMapItems(__objects,(_value,id)=>{if(!__wireHas(__transferObjects,id)) __wireDelete(__objects,id);});`,
     ).dispose();
   }
 
@@ -1224,18 +1317,15 @@ export class RuleExecution {
   initializeCurrentNulls(scope: RecordValues, sources: string[]) {
     if (!sources.length) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+    const text = this.stringResult(() =>
+      this.serialize(`__hostWireJSON(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if (!cell) return [source,null];
       cell.initializeCurrent();
-      return [source,cell.raw==null ? null : String(cell.raw)];
-    })))`);
-    try {
-      Object.assign(scope, JSON.parse(this.vm!.getString(result)) as RecordValues);
-    } finally {
-      result.dispose();
-    }
+      return [source,cell.raw==null ? null : __transportText(cell.raw)];
+    })))`),
+    );
+    Object.assign(scope, JSON.parse(text) as RecordValues);
   }
 
   /** New rows start with the type's null sentinel, not a snapshot of input supplied for creation. */
@@ -1310,7 +1400,8 @@ export class RuleExecution {
     if (!this.vm) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const owner = this.document.functions.find((fn) => fn.id === this.functionId)?.type ?? '';
-    const result = this.trustedExpression`JSON.stringify((()=>{
+    const text = this.stringResult(
+      () => this.trustedExpression`__hostWireJSON((()=>{
       const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={};
       for(const field of fields) {
         if(field.definition.type!=='BYTEA' || !field.definition.attributes?.ByteaTypeField) continue;
@@ -1323,11 +1414,11 @@ export class RuleExecution {
           field.setValue('<'+String(value)+'>');
           changed[field.alias+'.'+field.definition.id]=field.raw;
         } else if(field.kind==='column') {
-          if(!(field.binaryValue instanceof XFByteArray)) throw Error('BYTEA列値がありません。');
+          if(!__isXFByteArray(field.binaryValue)) throw Error('BYTEA列値がありません。');
           if(${owner}==='XF110') field.binaryValue.setTypeColumn(type);
           else field.binaryValue.setType(String(value));
         } else if(field.isDetail()) {
-          if(!(field.binaryValue instanceof XFByteArray)) throw Error('BYTEA明細値がありません。');
+          if(!__isXFByteArray(field.binaryValue)) throw Error('BYTEA明細値がありません。');
           field.binaryValue.setTypeColumn(type);
         } else {
           field.binaryTypeField=type;
@@ -1335,12 +1426,9 @@ export class RuleExecution {
         }
       }
       return changed;
-    })())`;
-    try {
-      Object.assign(scope, JSON.parse(this.vm.getString(result)) as RecordValues);
-    } finally {
-      result.dispose();
-    }
+    })())`,
+    );
+    Object.assign(scope, JSON.parse(text) as RecordValues);
   }
 
   /** Snapshot each list row's actual BYTEA column object before the next row or
@@ -1352,16 +1440,12 @@ export class RuleExecution {
     )
       return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .trustedExpression`JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.kind==='column' && cell.isBytea() && cell.binaryValue instanceof XFByteArray).map(cell=>[cell.alias+'.'+cell.definition.id,__reference(cell.binaryValue,true)])))`;
-    try {
-      this.nativeColumnSnapshots.set(
-        scope,
-        JSON.parse(this.vm!.getString(result)) as MapTransfer['returned'],
-      );
-    } finally {
-      result.dispose();
-    }
+    const text = this.stringResult(
+      () =>
+        this
+          .trustedExpression`__hostWireJSON(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.kind==='column' && cell.isBytea() && __isXFByteArray(cell.binaryValue)).map(cell=>[cell.alias+'.'+cell.definition.id,__reference(cell.binaryValue,true)])))`,
+    );
+    this.nativeColumnSnapshots.set(scope, JSON.parse(text) as MapTransferRoots);
   }
   nativeColumnObjects(scope: RecordValues) {
     return this.nativeColumnSnapshots.get(scope) ?? {};
@@ -1381,20 +1465,19 @@ export class RuleExecution {
     )
       return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .trustedExpression`JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.isBytea() && cell.binaryVisible).map(cell=>{
+    return JSON.parse(
+      this.stringResult(
+        () => this
+          .trustedExpression`__hostWireJSON(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.isBytea() && cell.binaryVisible).map(cell=>{
       let label;
       if(cell.kind==='column' || cell.isDetail()) {
-        if(!(cell.binaryValue instanceof XFByteArray)) throw Error('BYTEA列値がありません。');
+        if(!__isXFByteArray(cell.binaryValue)) throw Error('BYTEA列値がありません。');
         label=cell.binaryValue.getExternalValue();
       } else label='<'+cell.binaryType+'>';
       return [cell.alias+'.'+cell.definition.id,label];
-    })))`;
-    try {
-      return JSON.parse(this.vm!.getString(result)) as RecordValues;
-    } finally {
-      result.dispose();
-    }
+    })))`,
+      ),
+    ) as RecordValues;
   }
 
   /** XF100's physical SQL NULL sets a string sentinel, unlike an initialized numeric zero. */
@@ -1415,8 +1498,9 @@ export class RuleExecution {
       return;
     }
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .serialize(`JSON.stringify(Object.fromEntries(Object.entries(${JSON.stringify(values)}).map(([source,value]) => {
+    const text = this.stringResult(() =>
+      this
+        .serialize(`__hostWireJSON(Object.fromEntries(Object.entries(${JSON.stringify(values)}).map(([source,value]) => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if (!cell) return [source,value];
       const assigned=cell.ruleAssigned;
@@ -1424,13 +1508,10 @@ export class RuleExecution {
       cell.ruleAssigned=assigned;
       // Keep exact numeric text; script getters alone can round Long/Double values.
       const transfer=cell.kind==='column' ? cell.columnReplyValue() : cell.raw;
-      return [source,transfer==null ? null : String(transfer)];
-    })))`);
-    try {
-      Object.assign(scope, JSON.parse(this.vm.getString(result)) as RecordValues);
-    } finally {
-      result.dispose();
-    }
+      return [source,transfer==null ? null : __transportText(transfer)];
+    })))`),
+    );
+    Object.assign(scope, JSON.parse(text) as RecordValues);
   }
 
   columnReplyValues(scope: RecordValues): RecordValues {
@@ -1465,13 +1546,12 @@ export class RuleExecution {
         .filter(([, state]) => state.ruleAssigned)
         .map(([binding]) => binding);
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
-      .filter(([,cell]) => cell.ruleAssigned).map(([key]) => key))`);
-    try {
-      return JSON.parse(this.vm.getString(result)) as string[];
-    } finally {
-      result.dispose();
-    }
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(`__hostWireJSON(__wireEntries(__scopes[${this.id(scope)}] ?? {})
+      .filter(pair => pair[1].ruleAssigned).map(pair => pair[0]))`),
+      ),
+    ) as string[];
   }
 
   states(scope: RecordValues, includeValueOrigin = false): Record<string, FieldState> {
@@ -1485,15 +1565,12 @@ export class RuleExecution {
       return states;
     }
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = includeValueOrigin
-      ? this
-          .trustedExpression`JSON.stringify(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,cell]) => [key,{...cell.toJSON(),ruleAssigned:cell.ruleAssigned}])))`
-      : this.trustedExpression`JSON.stringify(__scopes[${this.id(scope)}] ?? {})`;
-    try {
-      return JSON.parse(this.vm.getString(result));
-    } finally {
-      result.dispose();
-    }
+    const text = this.stringResult(
+      () =>
+        this
+          .trustedExpression`__hostWireJSON(__wireEntryMap(__scopes[${this.id(scope)}] ?? {},cell=>__snapshotField(cell,${includeValueOrigin})))`,
+    );
+    return JSON.parse(text);
   }
 
   /** XF390_DetailColumn.initialize: reset local columns, never inherited headers. */
@@ -1516,8 +1593,10 @@ export class RuleExecution {
   batchGroupingTexts(scopes: RecordValues[], sources: string[]): Record<string, string>[] {
     if (!this.vm || !scopes.length) return scopes.map(() => ({}));
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .serialize(`JSON.stringify(${JSON.stringify(scopes.map((scope) => this.id(scope)))}.map(id =>
+    return JSON.parse(
+      this.stringResult(() =>
+        this
+          .serialize(`__hostWireJSON(${JSON.stringify(scopes.map((scope) => this.id(scope)))}.map(id =>
       Object.fromEntries(${JSON.stringify(sources)}.flatMap(source => {
         const cell=__scopes[id]?.[source.replace('.','_')];
         if(cell?.kind!=='detail110' || !cell.detailNumeric()) return [];
@@ -1528,12 +1607,9 @@ export class RuleExecution {
           : String(value);
         return [[source,text]];
       }))
-    ))`);
-    try {
-      return JSON.parse(this.vm.getString(result)) as Record<string, string>[];
-    } finally {
-      result.dispose();
-    }
+    ))`),
+      ),
+    ) as Record<string, string>[];
   }
 
   /** XF290 component internal strings for SQL keys/PDF/DataSourceImage/Barcode.
@@ -1542,19 +1618,17 @@ export class RuleExecution {
    * Key lookups read only their cells, not unrelated output components. */
   reportValues(scope: RecordValues, sources = Object.keys(scope)): RecordValues {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(`__hostWireJSON(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       const value=cell?.report ? cell.reportInternalValue() : cell?.kind==='column' ? cell.columnReplyValue() : null;
       // Raw/SQL/output snapshot, deliberately distinct from the XF390 sorted
       // column buffer below. Never box exact raw Long text as Number.
-      return [source,value==null ? null : String(value)];
-    })))`);
-    try {
-      return JSON.parse(this.vm!.getString(result)) as RecordValues;
-    } finally {
-      result.dispose();
-    }
+      return [source,value==null ? null : __transportText(value)];
+    })))`),
+      ),
+    ) as RecordValues;
   }
 
   /** XF390:934–936: only visible sorted columns call internalValue.toString().
@@ -1562,46 +1636,41 @@ export class RuleExecution {
    * fields, SQL predicates and physical-order rows do not cross this boundary. */
   reportColumnBuffer(scope: RecordValues, sources: string[]): RecordValues {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(`__hostWireJSON(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(!cell) throw Error('PDF明細列が見つかりません: '+source);
       return [source,cell.reportColumnBufferValue()];
-    })))`);
-    try {
-      return JSON.parse(this.vm!.getString(result)) as RecordValues;
-    } finally {
-      result.dispose();
-    }
+    })))`),
+      ),
+    ) as RecordValues;
   }
 
   /** XF290_ReferTable.isKeyNull asks the actual component, not raw NULL/empty
    * or a boxed getter: FLOAT internal 0.00 is different from 0/0.0. */
   reportNullSources(scope: RecordValues, sources: string[]): string[] {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(`JSON.stringify(${JSON.stringify(sources)}.filter(source => {
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(`__hostWireJSON(${JSON.stringify(sources)}.filter(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       return cell && (cell.report || cell.kind==='column') && cell.isNull();
-    }))`);
-    try {
-      return JSON.parse(this.vm!.getString(result)) as string[];
-    } finally {
-      result.dispose();
-    }
+    }))`),
+      ),
+    ) as string[];
   }
 
   /** Only genuinely shared header cells, not shadowed physical detail columns. */
   sharedHeaderSources(scope: RecordValues): string[] {
     if (!this.vm) return [];
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
-      .filter(([key,cell]) => __headerCells[key]===cell).map(([key]) => key))`);
-    try {
-      const bindings = new Set<string>(JSON.parse(this.vm.getString(result)));
-      return Object.keys(scope).filter((source) => bindings.has(source.replace('.', '_')));
-    } finally {
-      result.dispose();
-    }
+    const text = this.stringResult(() =>
+      this.serialize(`__hostWireJSON(__wireEntries(__scopes[${this.id(scope)}] ?? {})
+      .filter(pair => __headerCells[pair[0]]===pair[1]).map(pair => pair[0]))`),
+    );
+    const bindings = new Set<string>(JSON.parse(text));
+    return Object.keys(scope).filter((source) => bindings.has(source.replace('.', '_')));
   }
 
   /** SubList:5767 resets the native validation flag independently of whether
@@ -1610,14 +1679,13 @@ export class RuleExecution {
   batchValidationEditable(scope: RecordValues): Record<string, boolean> {
     if (!this.vm) return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(
-      `JSON.stringify(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,field])=>[key,field.controls==='detail110' && typeof field.checkEditable==='boolean' ? field.checkEditable : field.isEditable()])))`,
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(
+          `__hostWireJSON(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,field])=>[key,field.controls==='detail110' && typeof field.checkEditable==='boolean' ? field.checkEditable : field.isEditable()])))`,
+        ),
+      ),
     );
-    try {
-      return JSON.parse(this.vm.getString(result));
-    } finally {
-      result.dispose();
-    }
   }
 
   resetEditable(scope: RecordValues, except: string[] = []) {
@@ -1645,65 +1713,96 @@ export class RuleExecution {
   applyGraph(graph?: MapTransfer) {
     if (!graph) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.serialize(`__restoreGraph(__parse(${JSON.stringify(JSON.stringify(graph))}));`).dispose();
+    this.serialize(
+      `__restoreGraph(__nativeParse(${JSON.stringify(JSON.stringify(graph))}));`,
+    ).dispose();
   }
 
-  mapGraph(selectedRoots?: MapTransfer['parameters']): MapTransfer {
+  mapGraph(selectedRoots?: MapTransferRoots): MapTransfer {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     // Only trusted server-offered native roots may promote a private row object
     // for processRow/LINKED. COLUMNS replies promote through the live return Map.
-    const result = this.serialize(
-      (selectedRoots
-        ? `for(const ref of Object.values(${JSON.stringify(selectedRoots)})) {
-            if(ref && typeof ref==='object' && Object.hasOwn(ref,'$ref')) {
-              if(!__objects.has(ref.$ref)) throw Error('選択されたネイティブ列が見つかりません。');
-              __reference(__objects.get(ref.$ref));
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(
+          (selectedRoots
+            ? `{
+            const refs=__wireValues(__nativeParse(${JSON.stringify(JSON.stringify(selectedRoots))}));
+            for(let i=0;i<refs.length;i++) {
+              const id=__wireRefId(refs[i]);
+              if(id===undefined) continue;
+              if(!__wireHas(__objects,id)) throw Error('選択されたネイティブ列が見つかりません。');
+              __reference(__wireGet(__objects,id));
             }
           };`
-        : '') + '__stringify(__exportGraph(instance.parmMap,instance.returnMap))',
+            : '') + '__hostWireJSON(__exportGraph(instance.parmMap,instance.returnMap))',
+        ),
+      ),
     );
-    try {
-      return JSON.parse(this.vm!.getString(result));
-    } finally {
-      result.dispose();
-    }
   }
 
   parameterMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize('__stringify(instance.parmMap)');
-    try {
-      return JSON.parse(this.vm!.getString(result));
-    } finally {
-      result.dispose();
-    }
+    return JSON.parse(this.stringResult(() => this.serialize('__hostMapJSON(instance.parmMap)')));
   }
 
   /** Native XF310 reads/removes this key only. Do not serialize unrelated guest
    * accessors or rebuild their held object references while consuming a message. */
   consumeInitialMessage(): string | undefined {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(`__stringify((() => {
+    const text = this.stringResult(() =>
+      this.serialize(`__hostWireJSON((() => {
       const map=instance.parmMap;
-      if(!map.containsKey('INITIAL_MESSAGE')) return {};
-      const value=map.get('INITIAL_MESSAGE');
+      const entry=__wireDescriptor(__mapBacking(map),'INITIAL_MESSAGE');
+      if(!entry) return {};
+      if(!__wireHasOwn(entry,'value')) __transportRefusal('INITIAL_MESSAGE accessor');
+      const value=entry.value;
       if(value!==null && typeof value!=='string') throw Error('INITIAL_MESSAGE must be a string or null.');
-      map.remove('INITIAL_MESSAGE');
+      __deleteHostMapKey(map,'INITIAL_MESSAGE');
       return {message:value===null?'':value};
-    })())`);
-    try {
-      return JSON.parse(this.vm!.getString(result)).message;
-    } finally {
-      result.dispose();
-    }
+    })())`),
+    );
+    return JSON.parse(text).message;
   }
 
-  replaceParameters(parameters: ScriptParameters, graph?: MapTransfer) {
-    this.replaceMap('parmMap', parameters, graph);
+  removeMapKeys(name: 'parmMap' | 'returnMap', keys: readonly string[]) {
+    if (!keys.length) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      const keys=__nativeParse(${JSON.stringify(JSON.stringify(keys))});
+      for(let i=0;i<keys.length;i++) __deleteHostMapKey(instance.${name},keys[i]);
+    }`).dispose();
+  }
+
+  reconcileChildParameters(
+    parameters: ScriptParameters,
+    graph: MapTransfer | undefined,
+    sent: MapTransfer | undefined,
+  ) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      const graph=__nativeParse(${JSON.stringify(JSON.stringify(graph ?? null))});
+      __restoreGraph(graph);
+      if(graph?.parametersMapId && graph.parametersMapId===${JSON.stringify(sent?.parametersMapId)})
+        __replaceMapData(instance.parmMap,__restoreMap(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__graphRoots(graph.parameters)));
+    }`).dispose();
+  }
+
+  clearOwnedParameters() {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize('__replaceMapData(instance.parmMap,{});').dispose();
+  }
+
+  putEnteredKeys(keys: RecordValues) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      const pairs=__wireEntries(__nativeParse(${JSON.stringify(JSON.stringify(keys))}));
+      for(let i=0;i<pairs.length;i++) __putHostMapKey(instance.parmMap,pairs[i][0],pairs[i][1]);
+    }`).dispose();
   }
 
   /** XF300 key entry assigns its dialog-owned Map (XF300:1294). This is a
-   * reference rebind, not replaceParameters' in-place update of a shared Map. */
+   * reference rebind, not an update of the shared Map. */
   rebindParameters(parameters: RecordValues) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(
@@ -1722,8 +1821,10 @@ export class RuleExecution {
     }`).dispose();
   }
 
-  replaceReturnMap(values: ScriptParameters, graph?: MapTransfer) {
-    this.replaceMap('returnMap', values, graph);
+  routeReturnTo(target: unknown) {
+    const route = target == null ? '' : String(target);
+    if (route === this.functionId) this.removeMapKeys('returnMap', ['RETURN_TO']);
+    else if (route === 'MENU') this.mergeReturnMap({ RETURN_TO: 'MENU' });
   }
 
   /** Shallow putAll from a child whose graph invoke has already applied to this VM.
@@ -1732,10 +1833,39 @@ export class RuleExecution {
   mergeReturnMap(values: ScriptParameters, roots?: MapTransfer['returned']) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`{
-      const raw=__parse(${JSON.stringify(JSON.stringify(values))});
-      const roots=__parse(${JSON.stringify(JSON.stringify(roots ?? null))});
-      __replaceMapData(instance.returnMap,{...instance.returnMap.data,...__restoreMap(raw,roots)});
+      const raw=__nativeParse(${JSON.stringify(JSON.stringify(values))});
+      const roots=__graphRoots(__nativeParse(${JSON.stringify(JSON.stringify(roots ?? null))}));
+      const pairs=__wireEntries(__restoreMap(raw,roots));
+      for(let i=0;i<pairs.length;i++) __putHostMapKey(instance.returnMap,pairs[i][0],pairs[i][1]);
     }`).dispose();
+  }
+
+  /** One live-VM snapshot for close-time public Maps and their matching graph. */
+  snapshotMaps(
+    strict = false,
+    returnEdits?: ScriptParameters,
+  ): {
+    parameters: ScriptParameters;
+    returnMap: ScriptParameters;
+    graph: MapTransfer;
+  } {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(
+          `__hostWireJSON(__snapshotMaps(() => ({parmMap:instance.parmMap,returnMap:instance.returnMap}),
+            ${
+              returnEdits
+                ? `(maps) => {
+              const values=__nativeParse(${JSON.stringify(JSON.stringify(returnEdits))});
+              const pairs=__wireEntries(__restoreMap(values));
+              for(let i=0;i<pairs.length;i++) __putHostMapKey(maps.returnMap,pairs[i][0],pairs[i][1]);
+            }`
+                : 'undefined'
+            },${strict ? 'true' : '__callWireOwner'}))`,
+        ),
+      ),
+    );
   }
 
   /** XF310.closeFunction: String/Long99 stay99; guest Numbers represent Double,
@@ -1744,9 +1874,11 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`{
       const map=instance.returnMap;
-      if(!(map instanceof ScriptMap)) throw Error('returnMap must be a Map');
+      __assertTransportObject(map);
+      if(!__isScriptMap(map)) throw Error('returnMap must be a Map');
+      __mapBacking(map);
       const code=map.get('RETURN_CODE');
-      if(!(${retainsDeleteCode})(code,code instanceof LongBox ? code.text : undefined)) map.put('RETURN_CODE','30');
+      if(!(${retainsDeleteCode})(code,__isLongBox(code) ? code.text : undefined)) map.put('RETURN_CODE','30');
     }`).dispose();
   }
 
@@ -1759,26 +1891,26 @@ export class RuleExecution {
     graph: MapTransfer;
   } {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(`__stringify(__snapshotMaps(
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(`__hostWireJSON(__snapshotMaps(
       () => ({parmMap:instance.parmMap,returnMap:instance.returnMap}),
       (maps,read) => {
         const map=maps.returnMap, code=read(map,'RETURN_CODE');
-        const retained=(${retainsDeleteCode})(code,code instanceof LongBox ? read(code,'text') : undefined);
-        Object.defineProperty(map.data,'RETURN_CODE',{value:retained ? code : '30',writable:true,enumerable:true,configurable:true});
+        const retained=(${retainsDeleteCode})(code,__isLongBox(code) ? read(code,'text') : undefined);
+        Object.defineProperty(__mapBacking(map),'RETURN_CODE',{value:retained ? code : '30',writable:true,enumerable:true,configurable:true});
       }
-    ))`);
-    try {
-      return JSON.parse(this.vm!.getString(result));
-    } finally {
-      result.dispose();
-    }
+    ))`),
+      ),
+    );
   }
 
   /** XF290 missing-row/error close changes only the code (:316,661), not the Map. */
   setReportReturnCode(code: '01' | '99') {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`{
-      if(!(instance.returnMap instanceof ScriptMap)) throw Error('returnMap must be a Map');
+      if(!__isScriptMap(instance.returnMap)) throw Error('returnMap must be a Map');
+      __mapBacking(instance.returnMap);
       instance.returnMap.put('RETURN_CODE',${JSON.stringify(code)});
     }`).dispose();
   }
@@ -1788,7 +1920,8 @@ export class RuleExecution {
   setReportFileName(name: string) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`{
-      if(!(instance.returnMap instanceof ScriptMap)) throw Error('returnMap must be a Map');
+      if(!__isScriptMap(instance.returnMap)) throw Error('returnMap must be a Map');
+      __mapBacking(instance.returnMap);
       instance.returnMap.put('FILE_NAME',${JSON.stringify(name)});
     }`).dispose();
   }
@@ -1805,50 +1938,28 @@ export class RuleExecution {
     graph: MapTransfer;
   } {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(`__stringify(__snapshotMaps(
+    return JSON.parse(
+      this.stringResult(() =>
+        this.serialize(`__hostWireJSON(__snapshotMaps(
       () => ({parmMap:instance.parmMap,returnMap:instance.returnMap}),
       (maps,read) => {
         const map=maps.returnMap, code=read(map,'RETURN_CODE');
-        (${retainsDeleteCode})(code,code instanceof LongBox ? read(code,'text') : undefined);
+        (${retainsDeleteCode})(code,__isLongBox(code) ? read(code,'text') : undefined);
         const output=${JSON.stringify(output ?? null)};
         if(output) {
-          if(!${preserveFileName}) Object.defineProperty(map.data,'FILE_NAME',{value:output.name,writable:true,enumerable:true,configurable:true});
-          Object.defineProperty(map.data,'OUTPUT_ID',{value:output.id,writable:true,enumerable:true,configurable:true});
+          const data=__mapBacking(map);
+          if(!${preserveFileName}) Object.defineProperty(data,'FILE_NAME',{value:output.name,writable:true,enumerable:true,configurable:true});
+          Object.defineProperty(data,'OUTPUT_ID',{value:output.id,writable:true,enumerable:true,configurable:true});
         }
       }
-    ))`);
-    try {
-      return JSON.parse(this.vm!.getString(result));
-    } finally {
-      result.dispose();
-    }
-  }
-
-  private replaceMap(name: 'parmMap' | 'returnMap', values: ScriptParameters, graph?: MapTransfer) {
-    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.serialize(`{
-      const map=instance.${name}, raw=__parse(${JSON.stringify(JSON.stringify(values))});
-      const graph=__parse(${JSON.stringify(JSON.stringify(graph ?? null))});
-      const current=__exportGraph(instance.parmMap,instance.returnMap);
-      __restoreGraph(graph);
-      const roots=graph ? {...current.${name === 'parmMap' ? 'parameters' : 'returned'},...graph.${name === 'parmMap' ? 'parameters' : 'returned'}} : null;
-      const restored=graph ? __restoreMap(raw,roots) : raw;
-      if(!graph) for(const [key,value] of Object.entries(raw)) {
-        const old=map.get(key);
-        if(value && typeof value==='object' && old && typeof old==='object' && __stringify(value)===__stringify(old)) restored[key]=old;
-      }
-      __replaceMapData(map,restored);
-    }`).dispose();
+    ))`),
+      ),
+    );
   }
 
   returnMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize('__stringify(instance.returnMap)');
-    try {
-      return JSON.parse(this.vm!.getString(result));
-    } finally {
-      result.dispose();
-    }
+    return JSON.parse(this.stringResult(() => this.serialize('__hostMapJSON(instance.returnMap)')));
   }
 
   /** Text-only implicit BYTEA controls may hold any script text during reads.
@@ -1859,22 +1970,20 @@ export class RuleExecution {
     );
     if (!this.vm || !bytea.length) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this
-      .trustedExpression`Object.values(__scopes[${this.id(scope)}] ?? {}).find(cell=>cell.table===${table.id} && cell.alias===${table.id} && ${bytea.map((field) => field.id)}.includes(cell.definition.id) && cell.byteaTextWritePending())?.definition.id ?? ''`;
-    try {
-      const field = this.vm.getString(result);
-      if (field)
-        throw new StorageError(
-          'BYTEAのテキスト現在値は保存できません。ネイティブbyte[]に置き換えてください: ' +
-            table.id +
-            '.' +
-            field,
-          422,
-          table.id + '.' + field,
-        );
-    } finally {
-      result.dispose();
-    }
+    const field = this.stringResult(
+      () =>
+        this
+          .trustedExpression`Object.values(__scopes[${this.id(scope)}] ?? {}).find(cell=>cell.table===${table.id} && cell.alias===${table.id} && ${bytea.map((field) => field.id)}.includes(cell.definition.id) && cell.byteaTextWritePending())?.definition.id ?? ''`,
+    );
+    if (field)
+      throw new StorageError(
+        'BYTEAのテキスト現在値は保存できません。ネイティブbyte[]に置き換えてください: ' +
+          table.id +
+          '.' +
+          field,
+        422,
+        table.id + '.' + field,
+      );
   }
 
   assertValid(scope: RecordValues, table?: ModelTable) {
@@ -1941,8 +2050,12 @@ export class RuleExecution {
       event + '/' + phase,
     )) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-      this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
-      this.evaluators?.assertActive();
+      try {
+        this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
+        this.evaluators?.assertActive();
+      } catch (error) {
+        markRuleBodyError(error);
+      }
     }
     return this.collect(table, values, scope, scopeWrites, checkErrors);
   }
@@ -2018,11 +2131,13 @@ export class RuleExecution {
     this.context();
     for (const source of this.sources(scripts, label)) {
       // Native read scripts may commit/rollback; trusted host serializers may not.
-      (this.syncControl
-        ? this.eval(source.text, source.label)
-        : this.serialize(source.text, source.label)
-      ).dispose();
-      this.evaluators?.assertActive();
+      try {
+        const ruleBody = () => this.unwrap(this.context().evalCode(source.text), source.label);
+        (this.syncControl ? ruleBody() : this.withSynchronousBudget(ruleBody)).dispose();
+        this.evaluators?.assertActive();
+      } catch (error) {
+        markRuleBodyError(error);
+      }
     }
   }
 
@@ -2085,7 +2200,9 @@ export class RuleExecution {
       this.listBindingTemplates.clear();
       this.listBindingMetadata.clear();
       this.trustedParser?.dispose();
+      this.trustedErrorReader?.dispose();
       this.trustedParser = undefined;
+      this.trustedErrorReader = undefined;
       (this.vm ?? this.asyncVm)?.dispose();
     }
   }

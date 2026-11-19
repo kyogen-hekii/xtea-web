@@ -103,7 +103,7 @@ export function OrdinaryAggregateLauncher({
               // Initial recovery is single-use, including cancellation and stop.
               // Reselecting a header must start a new run rather than GET the terminal snapshot.
               setGeneration((value) => value + 1);
-              if (state.result?.RETURN_CODE === '20') {
+              if (state.status === 'completed' && state.aggregateSaved) {
                 setMessage('見出しと明細をまとめて保存しました。');
                 // A recovered initial read may not have supplied a key at mount.
                 // Only the completed retained owner knows the key for the next invocation.

@@ -101,16 +101,19 @@ for (const binary of [false, true])
       expect(Object.keys(graph.nodes)).toHaveLength(2);
       if (binary) {
         const selected = f.rules.mapGraph(firstRoots);
-        const ref = firstRoots['ITEMS.DATA'] as { $ref: string };
-        expect(selected.nodes[ref.$ref]?.byteArray).toBe(true);
-        expect('xeadDriver.XFByteArray@' + selected.nodes[ref.$ref]!.values.identity_).toBe(
+        const ref = firstRoots['ITEMS.DATA'] as { t: 'ref'; v: string };
+        expect(selected.nodes[ref.v]?.t).toBe('byteArray');
+        expect('xeadDriver.XFByteArray@' + selected.nodes[ref.v]!.v.values.v.identity_).toBe(
           firstReply,
         );
         expect(Object.keys(selected.nodes)).toHaveLength(3);
         // A removed published entry can still have aliases in a caller VM.
-        f.rules.mergeReturnMap({ bytes: { $xteaByteArray: true } }, { bytes: ref });
-        f.rules.replaceReturnMap({});
-        expect(f.rules.mapGraph().nodes[ref.$ref]?.byteArray).toBe(true);
+        f.rules.mergeReturnMap(
+          { bytes: { $xteaByteArray: true } },
+          { t: 'props', v: { bytes: ref } },
+        );
+        f.rules.removeMapKeys('returnMap', Object.keys(f.rules.returnMap()));
+        expect(f.rules.mapGraph().nodes[ref.v]?.t).toBe('byteArray');
       }
     } finally {
       f.rules.close();
@@ -147,8 +150,8 @@ for (const [type, binary, count] of [
       if (binary) {
         const last = f.rules.nativeColumnObjects(page.records.at(-1)!.values);
         const selected = f.rules.mapGraph(last);
-        const ref = last['ITEMS.DATA'] as { $ref: string };
-        expect(selected.nodes[ref.$ref]?.byteArray).toBe(true);
+        const ref = last['ITEMS.DATA'] as { t: 'ref'; v: string };
+        expect(selected.nodes[ref.v]?.t).toBe('byteArray');
         expect(Object.keys(selected.nodes)).toHaveLength(3);
       }
     } finally {
@@ -298,7 +301,8 @@ test('invalidated private row roots retire, while a script-held native object re
   try {
     const first = applicationList(f.db, f.fn.id, {}, f.rules, true);
     const old = f.rules.nativeColumnObjects(first.records[0]!.values)['ITEMS.DATA'] as {
-      $ref: string;
+      t: 'ref';
+      v: string;
     };
     expect(heap(f.rules).graphObjects).toBe(100);
     // The selection owner has invalidated these offers before a new search.
@@ -319,17 +323,15 @@ test('invalidated private row roots retire, while a script-held native object re
       'published held native',
     );
     const graph = f.rules.mapGraph();
-    expect(graph.parameters.old).toEqual(old);
-    expect(graph.nodes[old.$ref]?.byteArray).toBe(true);
+    expect(graph.parameters.v.old).toEqual(old);
+    expect(graph.nodes[old.v]?.t).toBe('byteArray');
     const next = applicationList(f.db, f.fn.id, {}, f.rules, true);
-    const newer = f.rules.nativeColumnObjects(next.records[0]!.values)['ITEMS.DATA'] as {
-      $ref: string;
-    };
+    const newer = f.rules.nativeColumnObjects(next.records[0]!.values)['ITEMS.DATA'];
     expect(newer).not.toEqual(old);
     expect(heap(f.rules).graphObjects).toBe(103); // two Maps, the published old value, 100 new offers
     f.rules.releasePrivateListColumns();
     expect(heap(f.rules).graphObjects).toBe(3);
-    expect(f.rules.mapGraph().parameters.old).toEqual(old);
+    expect(f.rules.mapGraph().parameters.v.old).toEqual(old);
   } finally {
     f.rules.close();
     f.db.close();

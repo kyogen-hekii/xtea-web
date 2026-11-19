@@ -124,15 +124,15 @@ for (const operation of ['commit', 'rollback'] as const)
           const fn = definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!;
           fn.scripts.push(
             script(
-              `var armed=false;var consumed=0;var rejected=false;var warning='';var heldTitle=${prefix}_PROJECT_TITLE;
+              `var armed=false;var consumed=0;var rejected=false;var warning='';var refusal='';var heldTitle=${prefix}_PROJECT_TITLE;
           var payload={};${serialization === 'warning' ? '' : "instance.parmMap.put('RECOVERY',payload);"}
-          Object.defineProperty(${serialization === 'warning' ? "heldTitle,'warning'" : "payload,'value'"},{enumerable:true,get:function(){if(armed && !consumed){consumed++;instance.${operation}();}return warning+' consumed '+consumed;},set:function(value){warning=value;}});`,
+          Object.defineProperty(${serialization === 'warning' ? "heldTitle,'warning'" : "payload,'value'"},{enumerable:true,get:function(){if(armed && !consumed){consumed++;try{instance.${operation}();}catch(error){refusal=String(error);}}return warning+' consumed '+consumed;},set:function(value){warning=value;}});`,
               'AR',
               'AR()',
             ),
             script(
-              `if(${prefix}_PROJECT_TITLE.value==='reject' && !rejected){rejected=true;${note(prefix, 2)}session.setAttribute('pending','discard');armed=true;throw Error('failed SAVE');}
-          if(armed && consumed!==1)throw Error('getter was replayed');`,
+              `if(${prefix}_PROJECT_TITLE.value==='reject' && !rejected){rejected=true;${note(prefix, 2)}session.setAttribute('pending','discard');armed=true;${prefix}_PROJECT_TITLE.setError('failed SAVE');}
+          else if(armed && (consumed!==1 || refusal.indexOf('共有取引')<0))throw Error('getter did not observe checkpoint refusal exactly once');`,
               'BU',
               'AR()',
             ),
@@ -144,7 +144,7 @@ for (const operation of ['commit', 'rollback'] as const)
       const checkpoint = f.raw();
       expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
       const failed = await f.reply(state, { action: 'save', aggregate: f.input(state, 'reject') });
-      expect(f.dialog(failed).message).toContain('取引');
+      expect(f.dialog(failed).message).toContain('failed SAVE');
       expect(failed.commits).toBe(1);
       expect(f.raw()).toEqual(checkpoint);
       expect(f.session()).toMatchObject({ checkpoint: 'kept' });
@@ -331,7 +331,7 @@ test('XF310 save is a shared checkpoint: parent cancel retains parent/aggregate 
   }
 });
 
-test('XF310 explicit commit then rule failure restores its checkpoint and permits corrected CHECK/save without replay', async () => {
+test('XF310 explicit commit then BU failure closes and restores its checkpoint', async () => {
   const prefix = 'RuleCheckpoint';
   const f = aggregateSetup(
     prefix,
@@ -348,27 +348,59 @@ test('XF310 explicit commit then rule failure restores its checkpoint and permit
   const before = f.raw();
   const state = await f.start();
   const failed = await f.reply(state, { action: 'save', aggregate: f.input(state, 'checkpoint') });
-  expect(f.dialog(failed).message).toContain('after checkpoint');
+  expect(failed.status, failed.error).toBe('completed');
+  expect(failed.result?.RETURN_CODE).toBe('20');
+  expect(failed.errorDiagnostics).toEqual(
+    expect.arrayContaining([expect.stringContaining('after checkpoint')]),
+  );
   expect(failed.commits).toBe(1);
   const checkpoint = f.raw();
   expect(checkpoint.tables[0]).toEqual(before.tables[0]);
   expect(checkpoint.tables[1]).toEqual(before.tables[1]);
   expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }, { TEXT: 'note 2' }]);
   expect(checkpoint.history.length).toBe(before.history.length + 2);
-  expect(f.session().mark).toBe('kept');
-  const checked = await f.reply(failed, {
-    action: 'check',
-    aggregate: f.input(failed, 'corrected'),
-  });
-  expect(f.raw()).toEqual(checkpoint);
-  const saved = await f.reply(checked, {
-    action: 'save',
-    aggregate: f.input(checked, 'corrected'),
-  });
-  expect(saved.status, saved.error).toBe('completed');
-  expect(saved.commits).toBe(2);
-  expect(f.raw().tables[0]![0]!.TITLE).toBe('corrected');
+  // Session attributes are live memory, not part of the JDBC rollback.
   expect(f.session().mark).toBe('discard');
+  expect(failed.pending).toBeUndefined();
+  expect(f.raw()).toEqual(checkpoint);
+});
+
+test('XF310 generated SQL failure closes to the caller and discards the whole uncommitted write', async () => {
+  const prefix = 'WriteFault';
+  const f = aggregateSetup(
+    prefix,
+    () => {},
+    `
+    ${note(prefix, 1)}instance.commit();${note(prefix, 2)}
+    instance.callFunction('${prefix}_BATCH');
+    instance.returnMap.put('RESUMED','yes');
+    instance.commit();
+  `,
+  );
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  try {
+    const detail = quote(physicalTable(db, f.document.id, prefix + '_TASK'));
+    db.exec(
+      `CREATE TRIGGER fail_detail_update BEFORE UPDATE ON ${detail} BEGIN SELECT RAISE(ABORT, 'storage refused detail'); END`,
+    );
+  } finally {
+    db.close();
+  }
+  try {
+    const state = await f.start();
+    const checkpoint = f.raw();
+    const input = f.input(state, 'edited');
+    input.rows[0]!.values.LABEL = 'edited';
+    const failed = await f.reply(state, { action: 'save', aggregate: input });
+    expect(failed.status, failed.error).toBe('completed');
+    expect(failed.result).toMatchObject({ RETURN_CODE: '99', RESUMED: 'yes' });
+    expect(failed.errorDiagnostics).toEqual(
+      expect.arrayContaining([expect.stringContaining('storage refused detail')]),
+    );
+    expect(f.raw()).toEqual(checkpoint);
+  } finally {
+    await f.store.closeExecutions();
+  }
 });
 
 test('XF310 explicit rollback discards shared parent/rule work but not an earlier commit', async () => {
@@ -427,7 +459,7 @@ test('XF310 CHECK cannot commit or rollback through a nested child; corrected sa
   }
 });
 
-test('XF310 after-event commit keeps every persisted row/audit/revision across exception, stale retry, reload and cancel', async () => {
+test('XF310 after-event commit keeps every persisted row/audit/revision when the owner closes on a fault', async () => {
   const prefix = 'AfterCheckpoint';
   const f = aggregateSetup(prefix, (definition) =>
     definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
@@ -440,7 +472,11 @@ test('XF310 after-event commit keeps every persisted row/audit/revision across e
   const before = f.raw();
   const state = await f.start();
   const failed = await f.reply(state, { action: 'save', aggregate: f.input(state) });
-  expect(f.dialog(failed).message).toContain('after persisted checkpoint');
+  expect(failed.status, failed.error).toBe('completed');
+  expect(failed.result?.RETURN_CODE).toBe('99');
+  expect(failed.errorDiagnostics).toEqual(
+    expect.arrayContaining([expect.stringContaining('after persisted checkpoint')]),
+  );
   expect(failed.commits).toBe(1);
   const checkpoint = f.raw();
   expect(checkpoint.tables[0]![0]!.TITLE).toBe('after');
@@ -448,13 +484,8 @@ test('XF310 after-event commit keeps every persisted row/audit/revision across e
   expect(checkpoint.history.length).toBe(before.history.length + 2);
   expect(checkpoint.versions).not.toEqual(before.versions);
   expect(f.session().after).toBe('kept');
-  expect(f.session().pending).toBeUndefined();
-  const stale = await f.reply(failed, { action: 'save', aggregate: f.input(failed, 'overwrite') });
-  expect(f.dialog(stale).message).toContain('別の画面');
-  expect(f.raw()).toEqual(checkpoint);
-  const reloaded = await f.reply(stale, { action: 'aggregateReload' });
-  expect(f.dialog(reloaded).snapshot.header.values[prefix + '_PROJECT.TITLE']).toBe('after');
-  await f.reply(reloaded, { cancel: true });
+  expect(f.session().pending).toBe('discard');
+  expect(failed.pending).toBeUndefined();
   expect(f.raw()).toEqual(checkpoint);
   expect(f.session().after).toBe('kept');
 });

@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { constants, DatabaseSync } from 'node:sqlite';
 import { existsSync, linkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { sqlitePath } from './sqlite-path';
@@ -8,7 +8,9 @@ import { wire } from './application-record-values';
 import { applicationSqlValue } from './application-physical-values';
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
-import { StorageError } from './errors';
+import { StorageError, terminalHostError } from './errors';
+import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
+import { withSqlPolicy } from './connection-sql-policy';
 import { authorizeConnection } from './connection-authorization';
 import { notePersistentDataChange } from './connection-persistence';
 import {
@@ -802,6 +804,7 @@ export function reserveIndependentRecord(
   input: Omit<IndependentRecordTarget, 'recordKey' | 'valueEncoding' | 'generatedColumns'>,
   change: () => void,
 ): null {
+  assertOfferAllowsIndependentWrite(db);
   authorizeConnection(db);
   if (!db.isTransaction) failure('システム変数更新にはトランザクションが必要です。');
   trackNumberingChanges(db, () => {
@@ -898,6 +901,7 @@ function publishIndependentEvent(
   eventId: string = randomUUID(),
   occurredAt = new Date().toISOString(),
 ) {
+  assertOfferAllowsIndependentWrite(db);
   // Validate the exact durable envelope before publishing it, including custom
   // INSERT defaults. An invalid event must never poison recovery.
   const encoded = {
@@ -923,17 +927,62 @@ function publishIndependentEvent(
   replay(db, log, journalId);
 }
 
-type Preview = Map<string, NumberState>;
+type PreviewChange = { target: NumberTarget; before: NumberState; after: NumberState };
+type Preview = { states: Map<string, NumberState>; reversible?: Map<string, PreviewChange> };
 const previews = new WeakMap<DatabaseSync, Preview[]>();
-export function beginNumberingPreview(db: DatabaseSync) {
+
+// A trigger or cascading write cannot be compensated by restoring two columns.
+function reversibleMirror(db: DatabaseSync, target: NumberTarget, state: NumberState) {
+  try {
+    withSqlPolicy(
+      db,
+      (code, table, column, schema, trigger) => {
+        if (
+          trigger ||
+          code === constants.SQLITE_INSERT ||
+          code === constants.SQLITE_DELETE ||
+          (code === constants.SQLITE_UPDATE &&
+            !(
+              schema === 'main' &&
+              table === target.physical &&
+              (column === 'NRCURRENT' || column === 'UPDCOUNTER')
+            ))
+        )
+          return constants.SQLITE_DENY;
+        return constants.SQLITE_OK;
+      },
+      () => trackNumberingChanges(db, () => mirror(db, target, state)),
+    );
+  } catch (error) {
+    throw terminalHostError(new Error('確認用の仮採番を安全に反映できません。', { cause: error }));
+  }
+}
+
+export function beginNumberingPreview(db: DatabaseSync, mode: 'mirror' | 'reversible' = 'mirror') {
   const stack = previews.get(db) ?? [];
-  const snapshot = new Map(stack.at(-1) ?? []);
+  const parent = stack.at(-1);
+  const snapshot: Preview = {
+    states: new Map(parent?.states),
+    reversible: mode === 'reversible' || parent?.reversible ? new Map() : undefined,
+  };
   stack.push(snapshot);
   previews.set(db, stack);
-  return () => {
+  return (restore = mode === 'mirror') => {
     if (stack.at(-1) !== snapshot) throw new Error('採番検査の終了順序が不正です。');
     stack.pop();
     if (!stack.length) previews.delete(db);
+    if (!restore || !db.isTransaction) return;
+    for (const { target, before, after } of snapshot.reversible?.values() ?? []) {
+      try {
+        const live = read(db, target);
+        // A nested owner's rollback may already have restored its own image.
+        if (mode === 'mirror' && same(live, before)) continue;
+        if (!same(live, after)) failure('確認中に仮採番の制御行が変更されました。');
+        reversibleMirror(db, target, before);
+      } catch (error) {
+        throw terminalHostError(error);
+      }
+    }
   };
 }
 
@@ -944,13 +993,14 @@ export function reserveNumber<T>(
   change: (state: NumberState) => { state: NumberState; result: T },
   missing?: { result: T },
 ): T {
+  assertOfferAllowsIndependentWrite(db);
   // Number reservations commit independently of the main business transaction.
   // They need the same trusted identity barrier as an ordinary checkpoint.
   authorizeConnection(db);
   const preview = previews.get(db)?.at(-1);
   if (preview) {
     const key = JSON.stringify(target);
-    let before = preview.get(key);
+    let before = preview.states.get(key);
     if (!before) {
       try {
         before = read(db, target);
@@ -960,8 +1010,19 @@ export function reserveNumber<T>(
       }
     }
     const next = change({ ...before });
-    preview.set(key, next.state);
-    trackNumberingChanges(db, () => mirror(db, target, next.state));
+    if (preview.reversible) {
+      const live = read(db, target);
+      const previous = preview.reversible.get(key);
+      if (previous && !same(live, previous.after))
+        throw terminalHostError(new StorageError('確認中に仮採番の制御行が変更されました。', 409));
+      reversibleMirror(db, target, next.state);
+      preview.reversible.set(key, {
+        target,
+        before: previous?.before ?? live,
+        after: { ...live, NRCURRENT: next.state.NRCURRENT, UPDCOUNTER: next.state.UPDCOUNTER },
+      });
+    } else trackNumberingChanges(db, () => mirror(db, target, next.state));
+    preview.states.set(key, next.state);
     return next.result;
   }
   const own = !db.isTransaction;

@@ -18,7 +18,16 @@ export const fieldEnvironment = `
   // A guest Java byte[] carrier, not the scalar transport or a project file.
   // Signed indexing, object identity and in-place mutation are retained in the VM.
   const __byteIdentities=new WeakMap();
+  // Private fields register real allocations without guest prototype checks.
+  const __typedArrayPrototype=Object.getPrototypeOf(Int8Array.prototype);
+  const __byteLength=Function.prototype.call.bind(Object.getOwnPropertyDescriptor(__typedArrayPrototype,'length').get);
+  const __byteBuffer=Function.prototype.call.bind(Object.getOwnPropertyDescriptor(__typedArrayPrototype,'buffer').get);
+  const __byteOffset=Function.prototype.call.bind(Object.getOwnPropertyDescriptor(__typedArrayPrototype,'byteOffset').get);
+  const __WireUint8=Uint8Array, __byteCeil=Math.ceil, __byteMin=Math.min, __byteApply=Reflect.apply;
+  const __byteFromCharCode=String.fromCharCode;
   class NativeByteArray extends Int8Array {
+    #brand;
+    static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(...args) { super(...args);__byteIdentities.set(this,__lobIdentity());Object.defineProperty(this,'__identity',{get:()=>__byteIdentities.get(this)}); }
     toString() { return '[B@'+this.__identity; }
   }
@@ -53,20 +62,24 @@ export const fieldEnvironment = `
   function __bytesToWire(bytes) {
     // Build bounded byte chunks and join once: per-triplet string concatenation
     // otherwise dominates maximum-size files inside the production VM budget.
-    const output=new Uint8Array(Math.ceil(bytes.length/3)*4);let out=0;
-    for(let i=0;i<bytes.length;i+=3) {
-      const a=bytes[i]&255, b=i+1<bytes.length?bytes[i+1]&255:0, c=i+2<bytes.length?bytes[i+2]&255:0;
+    const length=__byteLength(bytes), output=new __WireUint8(__byteCeil(length/3)*4);let out=0;
+    for(let i=0;i<length;i+=3) {
+      const a=bytes[i]&255, b=i+1<length?bytes[i+1]&255:0, c=i+2<length?bytes[i+2]&255:0;
       output[out++]=__base64Codes[a>>2];output[out++]=__base64Codes[((a&3)<<4)|(b>>4)];
-      output[out++]=i+1<bytes.length?__base64Codes[((b&15)<<2)|(c>>6)]:61;
-      output[out++]=i+2<bytes.length?__base64Codes[c&63]:61;
+      output[out++]=i+1<length?__base64Codes[((b&15)<<2)|(c>>6)]:61;
+      output[out++]=i+2<length?__base64Codes[c&63]:61;
     }
-    const chunks=[];
-    for(let i=0;i<output.length;i+=4096) chunks.push(String.fromCharCode(...output.subarray(i,i+4096)));
-    return chunks.join('');
+    let text='';
+    const size=__byteLength(output), buffer=__byteBuffer(output), offset=__byteOffset(output);
+    for(let i=0;i<size;i+=4096)
+      text+=__byteApply(__byteFromCharCode,undefined,new __WireUint8(buffer,offset+i,__byteMin(4096,size-i)));
+    return text;
   }
   // Mutable java.sql.Blob-like carrier. Positions are JDBC's one-based offsets;
   // replacing/growing its bytes keeps the Blob identity held by old snapshots.
   class NativeBlob {
+    #brand;
+    static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(bytes) { this.bytes_=bytes;this.freed_=false;this.identity_=__lobIdentity(); }
     // Relation buffers JDBC objects, not their byte contents. Keep stable object
     // text without pretending that SQLite uses a particular vendor JDBC class.
@@ -81,14 +94,14 @@ export const fieldEnvironment = `
     }
     setBytes(position,bytes,offset=0,length=bytes?.length-offset) {
       this.check();position=Number(position);offset=Number(offset);length=Number(length);
-      if(!(bytes instanceof NativeByteArray) || !Number.isSafeInteger(position) || position<1 || position>this.bytes_.length+1 || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset<0 || length<0 || offset+length>bytes.length) throw Error('BLOBの書込範囲が不正です。');
+      if(!__isNativeByteArray(bytes) || !Number.isSafeInteger(position) || position<1 || position>this.bytes_.length+1 || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset<0 || length<0 || offset+length>bytes.length) throw Error('BLOBの書込範囲が不正です。');
       const size=Math.max(this.bytes_.length,position-1+length), next=new NativeByteArray(size);
       next.set(this.bytes_);next.set(bytes.subarray(offset,offset+length),position-1);this.bytes_=next;return length;
     }
     position(pattern,start) {
       this.check();start=Number(start);
-      if(pattern instanceof NativeBlob) { pattern.check();pattern=pattern.bytes_; }
-      if(!(pattern instanceof NativeByteArray) || !Number.isSafeInteger(start) || start<1)throw Error('BLOBの検索条件が不正です。');
+      if(__isNativeBlob(pattern)) { pattern.check();pattern=pattern.bytes_; }
+      if(!__isNativeByteArray(pattern) || !Number.isSafeInteger(start) || start<1)throw Error('BLOBの検索条件が不正です。');
       if(start>this.bytes_.length+1)return -1;if(pattern.length===0)return start;
       // Linear-time search also bounds the effect of adversarial byte patterns.
       const prefix=new Int32Array(pattern.length);
@@ -118,7 +131,7 @@ export const fieldEnvironment = `
         verify();
         if(buffer===undefined) return available()===0?-1:owner.bytes_[cursor++]&255;
         offset=Number(offset);length=Number(length);
-        if(!(buffer instanceof NativeByteArray) || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset<0 || length<0 || offset+length>buffer.length)throw Error('BLOBの読取範囲が不正です。');
+        if(!__isNativeByteArray(buffer) || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset<0 || length<0 || offset+length>buffer.length)throw Error('BLOBの読取範囲が不正です。');
         if(length===0)return 0;if(available()===0)return -1;
         const count=Math.min(length,available());buffer.set(owner.bytes_.subarray(cursor,cursor+count),offset);cursor+=count;return count;
       },available(){verify();return available();},skip(count){verify();count=Number(count);if(!Number.isSafeInteger(count))throw Error('BLOBの読取範囲が不正です。');const skipped=Math.min(Math.max(0,count),available());cursor+=skipped;return skipped;},close(){closed=true;}};
@@ -136,6 +149,8 @@ export const fieldEnvironment = `
   // JDBC CLOB is a mutable character object, not the STRING basic type. SQLite
   // stores its text; only script boundaries materialize this portable carrier.
   class NativeClob {
+    #brand;
+    static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(text) { this.text_=String(text);this.freed_=false;this.identity_=__lobIdentity(); }
     toString() { return 'xtea.NativeClob@'+this.identity_; }
     check() { if(this.freed_)throw Error('解放されたCLOBは使用できません。'); }
@@ -154,7 +169,7 @@ export const fieldEnvironment = `
       this.text_=this.text_.slice(0,start)+text.slice(offset,offset+length)+this.text_.slice(start+length);return length;
     }
     position(pattern,start) {
-      this.check();if(pattern instanceof NativeClob) { pattern.check();pattern=pattern.text_; }
+      this.check();if(__isNativeClob(pattern)) { pattern.check();pattern=pattern.text_; }
       start=Number(start);if(!Number.isSafeInteger(start) || start<1)throw Error('CLOBの検索条件が不正です。');
       if(start>this.text_.length+1)return -1;
       const found=this.text_.indexOf(String(pattern),start-1);return found<0?-1:found+1;
@@ -180,7 +195,7 @@ export const fieldEnvironment = `
         reader.ready();
         if(buffer===undefined)return read();
         offset=Number(offset);length=Number(length);
-        if(!(buffer instanceof NativeByteArray) || !Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(length) || length<0 || offset+length>buffer.length)throw Error('CLOBの読取範囲が不正です。');
+        if(!__isNativeByteArray(buffer) || !Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(length) || length<0 || offset+length>buffer.length)throw Error('CLOBの読取範囲が不正です。');
         let count=0;while(count<length){const value=read();if(value<0)break;buffer[offset+count++]=value;}return count===0&&length>0?-1:count;
       },skip:count=>reader.skip(count),close:()=>reader.close()};
     }
@@ -200,7 +215,7 @@ export const fieldEnvironment = `
       const writer=this.setCharacterStream(position);
       return {write(value,offset=0,length=value?.length-offset) {
         if(typeof value==='number'){writer.write(value&255);return;}
-        if(!(value instanceof NativeByteArray))throw Error('CLOBのASCII書込形式が不正です。');
+        if(!__isNativeByteArray(value))throw Error('CLOBのASCII書込形式が不正です。');
         offset=Number(offset);length=Number(length);
         if(!Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(length) || length<0 || offset+length>value.length)throw Error('CLOBの書込範囲が不正です。');
         let text='';for(let i=offset;i<offset+length;i++)text+=String.fromCharCode(value[i]&255);writer.write(text);
@@ -210,6 +225,8 @@ export const fieldEnvironment = `
   // XFUtility.java:3585–3640. setType writes through the actual companion;
   // reading the companion again does not silently change the saved type.
   class XFByteArray {
+    #brand;
+    static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(value) { this.value_=value;this.type_='null';this.typeColumn_=null;this.typeField_=null;this.identity_=(++__byteIdentity).toString(16); }
     toString() { return 'xeadDriver.XFByteArray@'+this.identity_; }
     setValue(value) { this.value_=value; }
@@ -224,6 +241,8 @@ export const fieldEnvironment = `
     getTypeField() { return this.typeField_; }
   }
   class ScriptField {
+    #brand;
+    static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
       this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
@@ -235,23 +254,23 @@ export const fieldEnvironment = `
       this.clobCurrent=null;this.clobPrevious=null;this.blobComponent=false;
     }
     isClob() { return this.definition.type==='CLOB' && !this.report; }
-    clobTransfer(value=this.clobCurrent) { if(value instanceof NativeClob) { value.check();return value.text_; }return value==null?null:String(value); }
+    clobTransfer(value=this.clobCurrent) { if(__isNativeClob(value)) { value.check();return value.text_; }return value==null?null:String(value); }
     isBytea() { return this.definition.type==='BYTEA' && !this.report; }
     byteaTextComponent() { return this.isBytea() && this.kind==='screen' && this.implicitTextComponent; }
-    byteaTextWritePending() { return this.byteaTextComponent() && this.ruleAssigned && !(this.binaryValue instanceof NativeByteArray) && this.value!==''; }
+    byteaTextWritePending() { return this.byteaTextComponent() && this.ruleAssigned && !__isNativeByteArray(this.binaryValue) && this.value!==''; }
     isBlobType() { return ['BINARY','VARBINARY','BLOB'].includes(this.definition.type) && !this.report; }
     binaryTextComponent() { return ['BINARY','VARBINARY','BLOB'].includes(this.definition.type) && (this.report || ['screen','batch','static-header'].includes(this.kind) && !this.blobComponent); }
     evaluatorTransfer() {
-      if(this.isClob()) return this.clobCurrent instanceof NativeClob || this.ruleAssigned ? this.clobTransfer() : this.raw;
-      if(this.isBlobType() && (this.binaryValue instanceof NativeBlob || this.binaryValue instanceof NativeByteArray)) return this.binaryTransfer(this.binaryValue);
+      if(this.isClob()) return __isNativeClob(this.clobCurrent) || this.ruleAssigned ? this.clobTransfer() : this.raw;
+      if(this.isBlobType() && (__isNativeBlob(this.binaryValue) || __isNativeByteArray(this.binaryValue))) return this.binaryTransfer(this.binaryValue);
       if(!this.ruleAssigned) return this.raw;
       return this.binaryTransfer(this.binaryValue);
     }
     binaryTransfer(value) {
-      if(value instanceof XFByteArray) value=value.getInternalValue();
-      if(value instanceof NativeBlob) { value.check();value=value.bytes_; }
+      if(__isXFByteArray(value)) value=value.getInternalValue();
+      if(__isNativeBlob(value)) { value.check();value=value.bytes_; }
       if(value==null) return null;
-      if(value instanceof NativeByteArray) return __bytesToWire(value);
+      if(__isNativeByteArray(value)) return __bytesToWire(value);
       if(value==='') return '';
       throw Error('BYTEAの保存にはネイティブbyte[]が必要です。');
     }
@@ -295,7 +314,7 @@ export const fieldEnvironment = `
       this.binaryPending=null;
       if(this.isBlobType()) {
         this.binaryReadRejected=false;
-        this.binaryValue=['screen','batch','static-header'].includes(this.kind) && !(value instanceof NativeBlob) ? null : value;
+        this.binaryValue=['screen','batch','static-header'].includes(this.kind) && !__isNativeBlob(value) ? null : value;
         this.floatRead=false;this.columnOrigin='set';this.ruleAssigned=true;return;
       }
       if(this.isBytea()) {
@@ -400,13 +419,7 @@ export const fieldEnvironment = `
       if(this.report && raw!=null) {
         const options=this.getTypeOptionList();
         if(options.includes('DIAL') || options.includes('ZIPNO')) {
-          if(raw==='*AUTO') return raw; // XFTextField:5099 bypasses numeric filtering.
-          let internal=__javaNumeric.getStringNumber(raw);
-          if(internal && options.includes('ZIPNO')) {
-            internal=internal.replaceAll('-','').padEnd(7,'0').slice(0,7);
-            internal=internal.slice(0,3)+'-'+internal.slice(3);
-          }
-          return internal;
+          return __javaNumeric.textFieldNumber(__javaNumeric.numberText(raw),options.includes('ZIPNO'));
         }
       }
       // Editable components expose empty internal text even for the distinct
@@ -451,7 +464,7 @@ export const fieldEnvironment = `
     columnReplyValue() {
       if(this.isClob()) return this.clobCurrent;
       if(this.isBlobType()) return this.binaryValue==null ? '' : String(this.binaryValue);
-      if(this.isBytea()) return this.reportColumn && this.binaryValue instanceof XFByteArray ? this.binaryValue.getExternalValue() : this.binaryValue==null ? '' : String(this.binaryValue);
+      if(this.isBytea()) return this.reportColumn && __isXFByteArray(this.binaryValue) ? this.binaryValue.getExternalValue() : this.binaryValue==null ? '' : String(this.binaryValue);
       return this.detailNumeric() && this.raw!=null && this.raw!=='' ? this.raw : this.columnValue();
     }
     // XF310:7810–7818 uses its own NULL-old fallback, not the shared type sentinel
@@ -494,7 +507,7 @@ export const fieldEnvironment = `
       if(this.definition.type==='CLOB' && ['screen','batch','static-header'].includes(this.kind)) return;
       if(this.isClob()) { if(this.kind!=='column')this.clobPrevious=value;return; }
       if(this.isBlobType()) {
-        if(this.kind==='screen') { this.binaryPreviousPending=null;this.binaryPrevious=value instanceof NativeBlob ? value : null; }
+        if(this.kind==='screen') { this.binaryPreviousPending=null;this.binaryPrevious=__isNativeBlob(value) ? value : null; }
         else if(!['column','batch','static-header'].includes(this.kind)) this.binaryPrevious=value;
         return;
       }
@@ -583,7 +596,7 @@ export const fieldEnvironment = `
       if(this.isBytea()) {
         const current=this.value, old=this.oldValue;
         if(this.isDetail() && this.binaryVisible) {
-          if(!(current instanceof XFByteArray) || !(old instanceof XFByteArray) || current.getInternalValue()==null)
+          if(!__isXFByteArray(current) || !__isXFByteArray(old) || current.getInternalValue()==null)
             throw Error('BYTEAの変更比較ができません。');
           return current.getInternalValue()!==old.getInternalValue();
         }
@@ -616,7 +629,7 @@ export const fieldEnvironment = `
       // XFUtility.isNullValue has no CLOB or BINARY branch. BLOB and VARBINARY
       // have the BINARY basic type, not BYTEA (XFUtility.java:859–870).
       if(['CLOB','BINARY','VARBINARY','BLOB'].includes(this.definition.type)) return false;
-      if(this.isBytea()) return !(this.value instanceof NativeByteArray);
+      if(this.isBytea()) return !__isNativeByteArray(this.value);
       // Reports test the component's internal value, not their throwing numeric getter.
       const value=this.report ? this.detailNumeric() ? this.reportComponentNumber(this.raw) : this.scriptValue(this.raw,false) : this.value;
       // XFUtility.isNullValue tests numeric sentinels by toString(), including
@@ -740,8 +753,8 @@ export const fieldEnvironment = `
         return;
       }
       if(this.isClob()) {
-        const object=value instanceof NativeClob?value:value==null?null:new NativeClob(value);
-        this.raw=object instanceof NativeClob?object.text_:null;
+        const object=__isNativeClob(value)?value:value==null?null:new NativeClob(value);
+        this.raw=__isNativeClob(object)?object.text_:null;
         this.ruleAssigned=false;this.columnOrigin=fromRead?'read':'initialize';
         this.clobCurrent=['screen','batch','static-header'].includes(this.kind)?null:fromRead?object===null?'':this.kind==='evaluator'?object:String(object):value;
         return;
@@ -758,11 +771,11 @@ export const fieldEnvironment = `
       if(this.isBlobType()) {
         this.ruleAssigned=false;this.floatRead=false;this.raw=value===undefined?null:value;
         const bytes=__bytesFromWire(this.raw), object=bytes===null?null:!fromRead || this.definition.type==='BLOB'?new NativeBlob(bytes):bytes;
-        this.binaryReadRejected=fromRead && ['batch','static-header'].includes(this.kind) && object instanceof NativeByteArray;
+        this.binaryReadRejected=fromRead && ['batch','static-header'].includes(this.kind) && __isNativeByteArray(object);
         // ResultSet.getObject distinguishes byte[] from Blob. List/detail reads
         // stringify either; Evaluator retains either; editable components reject
         // byte[] at their Blob cast, while raw storage remains byte-exact.
-        this.binaryValue=(this.kind==='column' || this.isDetail() || this.kind==='evaluator' && object===null) && fromRead ? object===null?'':String(object) : ['batch','static-header'].includes(this.kind) && !(object instanceof NativeBlob) ? null : object;
+        this.binaryValue=(this.kind==='column' || this.isDetail() || this.kind==='evaluator' && object===null) && fromRead ? object===null?'':String(object) : ['batch','static-header'].includes(this.kind) && !__isNativeBlob(object) ? null : object;
         if(this.isDetail() || this.kind==='column') this.columnOrigin=fromRead?'read':'set';
         return;
       }
@@ -773,7 +786,7 @@ export const fieldEnvironment = `
         // the DB transfer must still retain NULL independently of empty byte[].
         const bytes=this.raw===null && fromRead ? '' : __bytesFromWire(this.raw);
         this.binaryReadNull=this.raw===null && fromRead;
-        const linked=this.isDetail() && this.binaryValue instanceof XFByteArray ? this.binaryValue.getTypeColumn() : null;
+        const linked=this.isDetail() && __isXFByteArray(this.binaryValue) ? this.binaryValue.getTypeColumn() : null;
         this.binaryValue=this.kind==='evaluator' && fromRead ? (bytes===''?'':String(bytes)) : this.kind==='column' && fromRead ? new XFByteArray(null) : this.isDetail() ? new XFByteArray(bytes) : bytes;
         // Explicit file replacement keeps the type-column pointer. Reconnect
         // after all cells have been rebound, so the new companion is visible.
@@ -806,11 +819,11 @@ export const fieldEnvironment = `
       // Keep guest byte identity, while exporting only actual byte content to DB.
       // Listing columns intentionally hold a placeholder while raw is the DB value.
       if(!this.binaryPending && this.isBytea() && (!this.byteaTextComponent() || this.ruleAssigned) && !this.byteaTextWritePending() && this.kind!=='column' && !(this.kind==='evaluator' && !this.ruleAssigned)) {
-        const internal=this.binaryValue instanceof XFByteArray ? this.binaryValue.getInternalValue() : this.binaryValue;
+        const internal=__isXFByteArray(this.binaryValue) ? this.binaryValue.getInternalValue() : this.binaryValue;
         // Implicit XFTextField current text is a script value, not Base64. Keep
         // its last physical bytes while collecting; persistWrite refuses a
         // nonempty text current explicitly, rather than breaking read/wait.
-        if(!(this.binaryReadNull && internal==='')) this.raw=this.byteaTextComponent() && !(internal instanceof NativeByteArray) ? '' : this.binaryTransfer(this.binaryValue);
+        if(!(this.binaryReadNull && internal==='')) this.raw=this.byteaTextComponent() && !__isNativeByteArray(internal) ? '' : this.binaryTransfer(this.binaryValue);
       }
       if(!this.binaryPending && this.isBlobType() && !this.binaryTextComponent() && !(this.binaryReadRejected && !this.ruleAssigned) && this.kind!=='column' && !(this.isDetail() && !this.ruleAssigned && typeof this.binaryValue==='string') && !(this.definition.virtual && typeof this.binaryValue==='string' && this.binaryValue!=='')) this.raw=this.kind==='evaluator'?this.evaluatorTransfer():this.binaryTransfer(this.binaryValue);
       return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,

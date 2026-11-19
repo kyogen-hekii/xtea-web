@@ -606,7 +606,11 @@ function visitExpr(
                 },
               ]),
             );
-            return ['SUM', 'AVG', 'TOTAL', 'MIN', 'MAX'].includes(name) ? 'decimal' : 'other';
+            // The decimal ORDER BY changes frame membership, not the
+            // output type of an aggregate over an integer or string input.
+            return kinds.includes('decimal') && ['SUM', 'AVG', 'TOTAL', 'MIN', 'MAX'].includes(name)
+              ? 'decimal'
+              : 'other';
           }
         }
       }
@@ -800,6 +804,11 @@ export function transformTypedOperatorSql(
   ),
   /** The assignment target is DECIMAL even when the RHS mentions no DECIMAL column. */
   decimalAssignment = false,
+  /** Capture types for the JDBC result adapter before SQLite erases expression metadata. */
+  onProjection?: (
+    named: ReadonlyMap<string, ValueType>,
+    ordinal: readonly ValueType[] | undefined,
+  ) => void,
 ): string {
   let ast: Node;
   const nullOrder = encodeNullOrdering(parseDialectAggregateDistinct(text));
@@ -1185,7 +1194,15 @@ export function transformTypedOperatorSql(
     return undefined;
   }
   Object.assign(visitQuery, { frames: window.frames, nullOrder: nullOrder.markers });
-  visitQuery(ast);
+  const result = visitQuery(ast);
+  // A wildcard can expand to multiple physical columns, so do not apply
+  // its AST positions to SQLite's expanded output. Named/physical types
+  // cover that form without guessing offsets.
+  const kinds = queryKinds.get(ast);
+  onProjection?.(
+    result,
+    kinds && !ast.columns?.some((entry: Node) => entry.expr?.column === '*') ? kinds : undefined,
+  );
   return restoreNullOrdering(
     restoreWindowFrames(
       restoreRowBounds(

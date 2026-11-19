@@ -76,6 +76,7 @@ export function AggregateEditor({
     busy: boolean;
     submit: (input: AggregateWrite, check: boolean) => void;
     delete: (input: AggregateWrite, button: string) => void;
+    removeAfterVeto: () => void;
     output?: (input: AggregateWrite, button: string) => void;
     reload: () => void;
     close: (menu?: boolean) => void;
@@ -545,6 +546,10 @@ export function AggregateEditor({
   function toggleRemoval(row: DraftRow, index: number) {
     if (removalBusy || previewExecution.current || binaryReads.isPending() || !operations.remove)
       return;
+    if (retained?.dialog.closingAfterDeleteVeto) {
+      retained.removeAfterVeto();
+      return;
+    }
     previewGeneration.current++;
     rowPreviews.current.delete(row.id);
     setRows((current) =>
@@ -569,6 +574,10 @@ export function AggregateEditor({
       selectedRow.operation === 'delete'
     )
       return;
+    if (retained?.dialog.closingAfterDeleteVeto) {
+      retained.removeAfterVeto();
+      return;
+    }
     setRemoval({ rowId: selectedRow.id, index: rows.indexOf(selectedRow), button });
   }
   function cancelRemoval() {
@@ -585,6 +594,10 @@ export function AggregateEditor({
     );
     const rowId = crypto.randomUUID();
     const drafts: DraftRow[] = [...rows, { id: rowId, operation: 'create', values }];
+    if (retained?.dialog.closingAfterDeleteVeto) {
+      void previewRow(rowId, values, drafts);
+      return;
+    }
     setRows(drafts);
     void previewRow(rowId, values, drafts);
     setDirty(true);

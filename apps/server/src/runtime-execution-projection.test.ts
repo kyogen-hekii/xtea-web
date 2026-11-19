@@ -431,6 +431,17 @@ test('selection pages and nested child snapshots strip unknown protocol metadata
   expect(runtimeExecutionPresentation(noisy, document, secrets)).toEqual(aggregate);
 });
 
+test('runtime aggregate offers preserve the post-DELETE-veto flag without adding it to ordinary offers', () => {
+  const input = state(dialogs.find((dialog) => dialog.kind === 'aggregate'));
+  const dialog = input.pending!.dialog;
+  if (dialog.kind !== 'aggregate') throw new Error('fixture');
+  expect(runtimeExecutionPresentation(input, document).pending!.dialog).not.toHaveProperty(
+    'closingAfterDeleteVeto',
+  );
+  dialog.closingAfterDeleteVeto = true;
+  expect(runtimeExecutionPresentation(input, document).pending!.dialog).toEqual(dialog);
+});
+
 test('PASSWORD input values and list defaults are not echoed, while only designated display text is redacted', () => {
   const input = state({
     kind: 'input',
@@ -624,12 +635,13 @@ test('credential sources fail closed without dropping business SALT/DIGEST/PASSW
   );
 });
 
-test('unrepresentable dynamic JSON and map keys fail explicitly instead of being silently dropped', () => {
+test('results preserve literal JSON keys without weakening protocol map or malformed JSON checks', () => {
   const input = state(dialogs.find((dialog) => dialog.kind === 'input'));
-  input.result = { nested: Object.fromEntries([['__proto__', 'business value']]) };
-  expect(() => runtimeExecutionPresentation(input, document)).toThrow(
-    '実行状態を安全に表示できません',
-  );
+  input.result = JSON.parse('{"__proto__":"top","nested":{"__proto__":"business value"}}');
+  const result = runtimeExecutionPresentation(input, document).result!;
+  expect(Object.getPrototypeOf(result)).toBeNull();
+  expect(Object.getPrototypeOf(result.nested)).toBeNull();
+  expect(JSON.stringify(result)).toBe(JSON.stringify(input.result));
   const recordState = state(dialogs.find((dialog) => dialog.kind === 'record'));
   if (recordState.pending!.dialog.kind !== 'record') throw new Error('fixture');
   recordState.pending!.dialog.values = Object.fromEntries([['__proto__', 'business value']]);

@@ -301,15 +301,11 @@ for (const type of ['XF290', 'XF390'] as const)
       await checkpoint.getByRole('button', { name: 'Resume report', exact: true }).click();
       let result = await (await replied).json();
       await settled(page);
-      if (['99', 'error', 'commitError', 'renderError'].includes(outcome)) {
+      if (['error', 'commitError', 'renderError'].includes(outcome)) {
         const notice = page.getByRole('dialog', { name: '登録後の処理', exact: true });
         await expect(notice).toContainText('登録は完了');
         await expect(notice).toContainText(
-          outcome === '99'
-            ? '正常に終了しませんでした'
-            : outcome === 'renderError'
-              ? 'フォント'
-              : 'browser report failed',
+          outcome === 'renderError' ? 'フォント' : 'browser report failed',
         );
         const closed = page.waitForResponse((response) =>
           /\/runs\/[^/]+\/reply$/.test(response.url()),

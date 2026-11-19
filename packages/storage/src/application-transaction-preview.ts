@@ -31,15 +31,18 @@ export function beginCheckpointProhibition(db: DatabaseSync) {
 
 /** Speculative rule/recovery work owns both dry numbering and checkpoint
  * prohibition. The disposer must enclose serialization as well as rule execution. */
-export function beginTransactionPreview(db: DatabaseSync) {
-  const endNumbering = beginNumberingPreview(db);
+export function beginTransactionPreview(
+  db: DatabaseSync,
+  numbering: 'mirror' | 'reversible' = 'mirror',
+) {
+  const endNumbering = beginNumberingPreview(db, numbering);
   const endCheckpoints = beginCheckpointProhibition(db);
   let active = true;
-  return () => {
+  return (restore?: boolean) => {
     if (!active) return;
     active = false;
     try {
-      endNumbering();
+      endNumbering(restore);
     } finally {
       endCheckpoints();
     }

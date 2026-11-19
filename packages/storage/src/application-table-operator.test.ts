@@ -73,6 +73,41 @@ function fixture(prefix = 'LEDGER') {
   return { db, run, insert, document, table, companion, physical, reference };
 }
 
+test('DECIMAL cursor results keep exact string and binding text, with numeric coercion and JSON', () => {
+  const { db, run, table, physical } = fixture('DecimalObject');
+  try {
+    expect(
+      transaction(db, () =>
+        run(`
+      function read(q, key) { if(!q.next()) throw Error('no row'); var v=q.getValueOf(key);
+        q.resetCursor(); if (!q.next() || q.getValueOf(key)!==v) throw Error('cursor lost value');
+        return [typeof v,String(v),v+1,JSON.stringify(v)]; }
+      op.addKeyValue('ID',5);
+      var direct=read(op,'AMOUNT');
+      var alias=read(instance.createTableOperator('SELECT AMOUNT AS V FROM ${table.id} WHERE ID=4'),'V');
+      var calculated=read(instance.createTableOperator('WITH q(V) AS (SELECT AMOUNT+1 AS V FROM ${table.id} WHERE ID=5) SELECT V FROM q'),'V');
+      var nullable=read(instance.createTableOperator('SELECT A AS V FROM ${table.id} WHERE ID=5'),'V');
+      var select=instance.createTableOperator('SELECT AMOUNT FROM ${table.id} WHERE ID=1');select.next();
+      var value=select.getValueOf('AMOUNT');
+      var update=instance.createTableOperator('Update','${table.id}');update.addKeyValue('ID',5);update.setValueOf('A',value);update.execute();
+      session.setAttribute('Result', JSON.stringify({direct,alias,calculated,nullable,exact:String(value)}));
+    `),
+      ),
+    ).toEqual({
+      direct: ['object', '0.00', 1, '0'],
+      alias: ['object', '-2.00', -1, '-2'],
+      calculated: ['object', '1', 2, '1'],
+      nullable: ['string', '', '1', '""'],
+      exact: '999999999999999999.12',
+    });
+    expect(db.prepare(`SELECT A FROM ${physical} WHERE ID=5`).get()?.A).toBe(
+      '999999999999999999.12',
+    );
+  } finally {
+    db.close();
+  }
+});
+
 test('main-only operator reads remain authorized in a mixed document without reading an imported sub-DB copy', () => {
   const { db, run, document, table, companion, physical, reference } = fixture('Mixed');
   try {
@@ -151,7 +186,7 @@ test('TableOperator projects columns, sorts by multiple fields, preserves decima
         const before = [op.getRowCount(), op.getValueOf('ID'), op.previous()];
         op.setSelectFields('ID,AMOUNT'); op.setOrderBy('CATEGORY asc, AMOUNT DESC');
         const count = op.execute(); const ids = []; const amounts = [];
-        while (op.next()) { ids.push(op.getValueOf('ID')); amounts.push(op.getValueOf('AMOUNT')); }
+        while (op.next()) { ids.push(op.getValueOf('ID')); amounts.push(String(op.getValueOf('AMOUNT'))); }
         op.next(); op.previous(); const last = op.getValueOf('ID');
         op.resetCursor(); const reset = op.getValueOf('ID'); op.next();
         session.setAttribute('Result', JSON.stringify({ before, count, ids, amounts, last, reset, first: op.getValueOf('ID') }));
@@ -468,7 +503,7 @@ test('numeric RANGE frames use exact DECIMAL distance, peers, partitions and dir
     const values = (expr: string, condition = '') =>
       run(`
       const q=session.createTableOperator(${JSON.stringify(`SELECT ID, ${expr} AS N FROM ${table.id}${condition ? ` WHERE ${condition}` : ''} ORDER BY ID`)});
-      const rows=[]; while(q.next()) rows.push(q.getValueOf('N'));
+      const rows=[]; while(q.next()) rows.push(String(q.getValueOf('N')));
       session.setAttribute('Result',JSON.stringify(rows));
     `);
     expect(
@@ -834,7 +869,7 @@ test('typed SQL decimal semantics are scope-aware and exact for comparisons, sor
     db.prepare('UPDATE ' + reference + ' SET AMOUNT=? WHERE ID=?').run('12', 4);
     const query = (sql: string, columns: string[]) =>
       run(
-        `op.setSqlText(${JSON.stringify(sql)}); const found=[]; while(op.next()) found.push(${JSON.stringify(columns)}.map(id=>op.getValueOf(id))); session.setAttribute('Result',JSON.stringify(found));`,
+        `op.setSqlText(${JSON.stringify(sql)}); const found=[]; while(op.next()) found.push(${JSON.stringify(columns)}.map(id=>String(op.getValueOf(id)))); session.setAttribute('Result',JSON.stringify(found));`,
       );
     try {
       expect(query(`SELECT ID FROM ${t} WHERE AMOUNT > -2 ORDER BY ID`, ['ID'])).toEqual([

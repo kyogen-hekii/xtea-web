@@ -266,7 +266,8 @@ test('XF300 filter prompt consumes self, copies MENU and preserves parent map fo
       [f.header.id, undefined, false],
       ['MENU', 'MENU', true],
     ] as const) {
-      frame.rules.replaceReturnMap({ RETURN_CODE: '20', RETURN_TO: 'incoming', KEEP: 'parent' });
+      frame.rules.removeMapKeys('returnMap', ['TENANT', 'CODE']);
+      frame.rules.mergeReturnMap({ RETURN_CODE: '20', RETURN_TO: 'incoming', KEEP: 'parent' });
       expect(frame.applyFilterPrompt(target, { RETURN_CODE: '10', RETURN_TO: route })).toBe(closes);
       expect(frame.rules.returnMap()).toEqual({
         RETURN_CODE: '20',

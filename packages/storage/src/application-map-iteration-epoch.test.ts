@@ -96,7 +96,7 @@ for (const capture of ['export', 'snapshot'] as const)
       Object.defineProperty(accessor,'value',{enumerable:true,get() { nested.put('TEMP',1);nested.remove('TEMP');return 0; }});
       const before=nested.version;
       const graph=${capture === 'export' ? '__exportGraph(p,instance.returnMap)' : '__snapshotMaps(()=>({parmMap:p,returnMap:instance.returnMap})).graph'};
-      if(nested.version<=before || graph.nodes[__objectIds.get(nested)].mapEpoch!==nested.version) throw Error('getter epoch was captured too early');
+      if(nested.version<=before || graph.nodes[__objectIds.get(nested)].v.mapEpoch!==nested.version) throw Error('getter epoch was captured too early');
     `);
   });
 

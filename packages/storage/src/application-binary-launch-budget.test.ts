@@ -241,7 +241,7 @@ test('synchronous recovery getters remain interruptible while a RuleExecution ho
         event: 'AR',
         phase: '',
         attributes: {},
-        text: `FILES_ID.toJSON=()=>{for(;;){}};instance.callFunction('EDIT');`,
+        text: `Object.defineProperty(FILES_ID,'color',{get(){for(;;){}}});instance.callFunction('EDIT');`,
       },
     ],
   };

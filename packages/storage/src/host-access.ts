@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
+import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 import { spawnSync } from 'node:child_process';
 import {
   lstatSync,
@@ -392,6 +393,7 @@ export function hostOperation(
   // Host-only test dependency; the Session bridge never supplies this argument.
   resolver?: HttpResolver,
 ): string | null {
+  assertOfferAllowsIndependentWrite(db, operation);
   const context = contexts.get(db);
   const zipLookup = operation === 'getAddressFromZipNo';
   let target = ['requestWebService', 'createWebServiceRequest', 'getAddressFromZipNo'].includes(

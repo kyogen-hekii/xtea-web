@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import {
-  scriptParametersSchema,
+  type ScriptParameters,
   listChildMessage,
+  isLongTransfer,
   type AppPage,
   type AppAggregate,
   type AggregateAdditionState,
@@ -153,9 +154,8 @@ function runtimeProjection(
   const bool = z.boolean();
   const num = z.number();
   const fail = () => new StorageError('実行状態を安全に表示できません。', 409);
-  // Zod intentionally discards own __proto__ keys to prevent prototype pollution.
-  // Such a key is valid JSON, so silently accepting the resulting partial business
-  // map would corrupt replies. Refuse it explicitly at dynamic-data boundaries.
+  // Fixed protocol maps still reject keys the offer/reply schemas cannot round-trip.
+  // Business result JSON instead uses a separate, key-preserving projector below.
   const assertDynamicKeys = (input: unknown, seen = new Set<object>()) => {
     if (!input || typeof input !== 'object') return;
     if (seen.has(input) || Object.hasOwn(input, '__proto__')) throw fail();
@@ -167,10 +167,33 @@ function runtimeProjection(
     assertDynamicKeys(input);
     return z.json().parse(input);
   });
-  const parameters = z.unknown().transform((input) => {
-    assertDynamicKeys(input);
-    return scriptParametersSchema.parse(input);
+  const resultJson = (input: unknown, seen = new Set<object>()): unknown => {
+    if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
+    if (typeof input === 'number' && Number.isFinite(input)) return input;
+    if (!input || typeof input !== 'object' || seen.has(input)) throw fail();
+    const prototype: unknown = Object.getPrototypeOf(input);
+    const array = Array.isArray(input);
+    if (!array && prototype !== null && prototype !== Object.prototype) throw fail();
+    seen.add(input);
+    const output: ScriptParameters = Object.create(null);
+    for (const key of Object.keys(input)) {
+      const descriptor = Object.getOwnPropertyDescriptor(input, key);
+      if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw fail();
+      output[key] = resultJson(descriptor.value, seen);
+    }
+    seen.delete(input);
+    return array ? Array.from({ length: input.length }, (_, i) => output[i] ?? null) : output;
+  };
+  const parameters = z.unknown().transform((input): ScriptParameters => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail();
+    return resultJson(input) as ScriptParameters;
   });
+  const safeDisplayValue = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(safeDisplayValue)
+      : value && typeof value === 'object'
+        ? '[object Object]'
+        : value;
   const dynamicRecord = <T>(schema: z.ZodType<T>) =>
     z.unknown().transform((input) => {
       if (input && typeof input === 'object' && Object.hasOwn(input, '__proto__')) throw fail();
@@ -628,6 +651,7 @@ function runtimeProjection(
               input: write(table, rowTable).optional(),
               previews: dynamicRecord(record(rowTable)),
               previewIntent: z.object({ rowId: str, version: num }).optional(),
+              closingAfterDeleteVeto: bool.optional(),
               choices: z.object({
                 // applicationFieldOptions also supplies the applied revision;
                 // it is present on the real wire even though AggregateDialog's
@@ -655,6 +679,7 @@ function runtimeProjection(
       .object({
         aggregateOwner: z.object({ functionId: str, key: values(ownerTable) }).optional(),
         aggregateKey: values(rootTable).optional(),
+        aggregateSaved: z.literal(true).optional(),
         id: str,
         functionId: str,
         status: z.enum(['running', 'waiting', 'completed', 'failed', 'cancelled']),
@@ -700,9 +725,13 @@ function runtimeProjection(
             // or prefixes it. Use the UI's value semantics (including Longs), not
             // origin tracking. All other result JSON remains untouched.
             if (result.RETURN_MESSAGE == null) return result;
-            const message = listChildMessage(result);
+            const value = result.RETURN_MESSAGE;
+            const message = listChildMessage({
+              RETURN_MESSAGE: isLongTransfer(value) ? value : safeDisplayValue(value),
+            });
             const safe = text.parse(message);
-            return safe === message ? result : { ...result, RETURN_MESSAGE: safe };
+            if (safe !== message) result.RETURN_MESSAGE = safe;
+            return result;
           })
           .optional(),
         outputs: z

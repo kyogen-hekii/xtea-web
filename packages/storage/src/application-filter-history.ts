@@ -17,6 +17,7 @@ import { assertMainWrite, controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { resolveSessionValue, runtimeSession } from './application-session';
 import { StorageError } from './errors';
+import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 
 /** The documented Driver user attributes; supplied only by a trusted host authentication adapter. */
 export type RuntimeUser = {
@@ -157,6 +158,7 @@ export function setFilterValue(
   source: unknown,
   value: unknown,
 ) {
+  assertOfferAllowsIndependentWrite(db, 'setFilterValue');
   const context = historyContext(db, document, true);
   if (!context) return;
   if (

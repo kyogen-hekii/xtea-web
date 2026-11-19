@@ -141,30 +141,38 @@ test('a child XF200 retains its server state across validation, reload and save,
   }
 });
 
-test('cancelling a child rolls back its read effects but retains the parent transaction and variants', async () => {
-  const f = setup(
-    'Cancel',
-    `
+test.each(['commit', 'rollback'] as const)(
+  'XF200 read cancellation leaves pending read effects for the caller to %s',
+  async (ending) => {
+    const f = setup(
+      'Cancel',
+      `
     instance.setVariant('parent','kept');
     var op=instance.createTableOperator('Insert','Cancel_Log');op.addValue('ID','PARENT');op.execute();
     instance.parmMap.put('ID','A');instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('Cancel_Form');
     if(instance.getVariant('parent')!=='kept') throw new Error('parent');
-    instance.commit();
+    var reads=instance.createTableOperator('Select','Cancel_Log'); reads.addKeyValue('ID','READ');
+    if(!reads.next()) throw Error('native child read effects must remain visible before caller resolution');
+    instance.${ending}();
   `,
-  );
-  const first = await f.start();
-  record(first);
-  const done = await f.store.replyExecution(
-    f.id,
-    first.id,
-    { stepId: first.pending!.stepId, cancel: true, values: {} },
-    'owner',
-  );
-  expect(done.status, done.error).toBe('completed');
-  expect(done.result?.RETURN_CODE).toBe('21');
-  expect(f.rows(f.log).map((row) => row.ID)).toEqual(['PARENT']);
-  expect(f.rows()[0]!.TITLE).toBe('before');
-});
+    );
+    const first = await f.start();
+    record(first);
+    const done = await f.store.replyExecution(
+      f.id,
+      first.id,
+      { stepId: first.pending!.stepId, cancel: true, values: {} },
+      'owner',
+    );
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result?.RETURN_CODE).toBe('21');
+    expect(f.rows(f.log).map((row) => row.ID)).toEqual(
+      ending === 'commit' ? ['PARENT', 'READ'] : [],
+    );
+    expect(done.commits).toBe(ending === 'commit' ? 1 : 0);
+    expect(f.rows()[0]!.TITLE).toBe('before');
+  },
+);
 
 test('a saved child commits the shared transaction before a later parent failure; child rule failure commits nothing', async () => {
   for (const failChild of [false, true]) {

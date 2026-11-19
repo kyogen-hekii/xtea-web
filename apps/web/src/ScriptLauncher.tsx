@@ -1187,7 +1187,22 @@ export function ScriptLauncher({
                   dialog,
                   busy,
                   output: (aggregate, source) => {
-                    void outputExcel({ source, values: {}, aggregate });
+                    if (dialog.closingAfterDeleteVeto) {
+                      if (!busy)
+                        void act('/runs/' + state!.id + '/reply', 'POST', {
+                          stepId: pending.stepId,
+                          action: 'aggregateOutput',
+                          values: {},
+                        });
+                    } else void outputExcel({ source, values: {}, aggregate });
+                  },
+                  removeAfterVeto: () => {
+                    if (!busy)
+                      void act('/runs/' + state!.id + '/reply', 'POST', {
+                        stepId: pending.stepId,
+                        action: 'aggregateRemove',
+                        values: {},
+                      });
                   },
                   close: (menu) => {
                     if (!busy) reply(true, undefined, undefined, menu ? 'MENU' : undefined);

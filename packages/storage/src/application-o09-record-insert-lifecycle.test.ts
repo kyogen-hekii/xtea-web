@@ -210,18 +210,15 @@ async function observe(imported: boolean, item: Case) {
     }
     const after = snapshot();
     expect(state.status, JSON.stringify(state)).toBe('completed');
-    // ID remains finding28, and the no-commit/code99 successor pending effect remains finding48.
-    // Neither protected difference is coerced into the matching map/data projection.
-    const common = ({ ID: _id, CALLER_AUDIT_COUNT: _audit, ...value }: Record<string, unknown>) =>
-      value;
+    // ID remains finding28; all remaining caller values are compared directly.
+    const common = ({ ID: _id, ...value }: Record<string, unknown>) => value;
     expect(common(state.result!)).toEqual(common(item.callerReturn));
     expect(after).toEqual(item.durable);
     expect(firstData.rows).toEqual(item.stages.find((s) => s.stage === 'first-insert')!.data!.rows);
     expect(firstData.pending).toEqual([{ ID: 7 }]);
     expect(typeof state.result!.ID).toBe('string');
     expect(Number(state.result!.ID)).toBe(item.callerReturn.ID);
-    if (item.flow !== 'after-normal')
-      expect(state.result!.CALLER_AUDIT_COUNT).toBe(item.callerReturn.CALLER_AUDIT_COUNT);
+    expect(state.result!.CALLER_AUDIT_COUNT).toBe(item.callerReturn.CALLER_AUDIT_COUNT);
     if (item.flow === 'continue-twice') expect(first.pending!.dialog.kind).toBe('option');
     return { state, first, firstData, after };
   } finally {
@@ -250,7 +247,7 @@ for (const item of reference.binary.recordInsertLifecycle) {
     },
   );
   if (item.flow === 'after-normal')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-48 desired native successor pending SQL visible to continuing caller ${item.case} imported=%s`,
       async (imported) => {
         const actual = await observation(imported, item);
@@ -260,7 +257,7 @@ for (const item of reference.binary.recordInsertLifecycle) {
       },
     );
   if (['after-normal', 'after-code99'].includes(item.flow)) {
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-54 desired native no extra notice after nonthrowing successor ${item.case} imported=%s`,
       async (imported) => {
         const actual = await observation(imported, item);

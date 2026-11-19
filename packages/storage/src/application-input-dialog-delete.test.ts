@@ -188,7 +188,7 @@ for (const alternate of [false, true])
 
 for (const phase of ['BD', 'AD'] as const)
   for (const failure of ['cancel', 'exception', 'abort'] as const)
-    test(`DELETE ${phase} input ${failure} discards uncommitted rows/history/revisions/Session and preserves correctable VM`, async () => {
+    test(`DELETE ${phase} input ${failure} discards uncommitted rows/history/revisions and closes without retry`, async () => {
       const h = harness(true, true);
       const before = h.snapshot();
       let s = await h.deleting(await h.start());
@@ -213,18 +213,14 @@ for (const phase of ['BD', 'AD'] as const)
           ? { cancel: true, values: { '0': 'accepted cancel draft' } }
           : { values: { '0': 'reject' } },
       );
-      expect(s.pending!.dialog.kind, s.error).toBe('aggregate');
-      expect(s.pending!.dialog.message).toContain(
+      expect(s.status, s.error).toBe('completed');
+      expect(s.pending).toBeUndefined();
+      expect(s.result!.CHILD_CODE).toBe('99');
+      expect(s.logs.join('\n')).toContain(
         failure === 'cancel' ? 'Delete input declined' : 'Delete late failure',
       );
-      expect(h.snapshot()).toEqual(before);
-      s = await h.deleting(s);
-      inputWait(s, 'BD');
-      s = await h.accepted(s);
-      inputWait(s, 'AD');
-      s = await h.accepted(s);
-      expect(s.status, s.error).toBe('completed');
-      expect(s.result!.CHILD_CODE).toBe('30');
+      expect(s.commits).toBe(0);
+      expect(h.snapshot()).toEqual({ ...before, session: { DeleteInputPhase: phase } });
     });
 
 for (const phase of ['BD', 'AD'] as const)
@@ -289,9 +285,11 @@ for (const phase of ['BD', 'AD'] as const)
       } else expect(checkpoint).toEqual(before);
       // A later decline cannot undo a real checkpoint, and does not publish pending work.
       s = await h.accepted(s, { cancel: true });
-      expect(s.pending!.dialog.kind).toBe('aggregate');
-      expect(h.snapshot()).toEqual(checkpoint);
-      await h.store.cancelExecution(h.id, s.id, 'owner');
+      expect(s.status, s.error).toBe('completed');
+      expect(s.pending).toBeUndefined();
+      expect(s.result!.CHILD_CODE).toBe('99');
+      expect(s.logs.join('\n')).toContain('Delete input declined');
+      expect(s.commits).toBe(operation === 'commit' ? 1 : 0);
       expect(h.snapshot()).toEqual({
         ...checkpoint,
         session: { ...checkpoint.session, DeleteInputPhase: phase, DeletePromptEffect: operation },

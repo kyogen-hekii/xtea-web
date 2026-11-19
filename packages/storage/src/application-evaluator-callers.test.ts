@@ -508,17 +508,19 @@ for (const failure of ['memory', 'stack'] as const)
           ResourceHandler: 'completed',
         });
       } else {
-        expect(outcome.status).toBe(mode === 'replace' ? 'waiting' : 'failed');
-        expect(outcome.error ?? outcome.pending?.dialog.message).toContain(
-          mode === 'replace' ? 'handled resource failure' : exhaustionError[failure],
-        );
+        expect(outcome.status).toBe(mode === 'replace' ? 'completed' : 'failed');
+        if (mode === 'replace') {
+          expect(outcome.result?.RETURN_CODE).toBe('20');
+          expect(outcome.errorDiagnostics).toEqual(
+            expect.arrayContaining([expect.stringContaining('handled resource failure')]),
+          );
+        } else expect(outcome.error).toContain(exhaustionError[failure]);
         expect(h.snapshot()).toEqual(before);
         expect(h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted).toBe(
-          mode === 'replace' ? undefined : 'pending', // A retained wait is not yet published.
+          'pending',
         );
-        // A caught/replaced ordinary exception can retry the SAME retained frame;
-        // escaped engine failures retire it. Neither may retain nested side writes.
-        const recovered = await save(mode === 'replace' ? outcome : await start(), 'accepted');
+        // Reopening starts a fresh frame; neither kind of failure retained SQL.
+        const recovered = await save(await start(), 'accepted');
         expect(recovered.status, recovered.error).toBe('completed');
         expect(h.snapshot().tables[3]).toMatchObject([{ ID: 1, VALUE: 3 }]);
         expect(h.snapshot().history.length - before.history.length).toBe(2);
@@ -809,8 +811,13 @@ for (const childCaller of [false, true])
     expect(h.snapshot()).toEqual(before);
     result = await h.options(await h.reply(s, { action: 'save', aggregate: request }), before);
     s = result.state;
-    expect(aggregate(s).message).toContain('later detail failure');
+    expect(s.status, s.error).toBe('completed');
+    expect(s.result?.RETURN_CODE).toBe('99');
+    expect(s.errorDiagnostics).toEqual(
+      expect.arrayContaining([expect.stringContaining('later detail failure')]),
+    );
     expect(h.snapshot()).toEqual(before);
+    s = await h.start(childCaller ? root.id : fn.id, { TENANT: '2026', CODE: 'A' });
     request = input();
     request.rows[0]!.values.LABEL = 'accepted';
     result = await h.options(await h.reply(s, { action: 'save', aggregate: request }), before);

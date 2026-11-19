@@ -52,6 +52,18 @@
 - 拒否の文面は、Webが合わせない書き方であることを示す。原版がその書き方を不正とするとは書かない。
 - 拒否する書き方は、各項目のタスク文書と報告に一覧で残す。
 
+## 実行時に拒否する形式
+
+- **FIX-1118c / XF310:** 確認済み DELETE がヘッダー BD により拒否され、同時に `isClosing` が残った場合、終了（EXIT、ウィンドウを閉じる、MENU）のみを受け付ける。DELETE の再試行（確認前を含む）、UPDATE、CHECK、CALL_TO_ADD（応答を問わず）、ADD_ROW、REMOVE_ROW、OUTPUT、行の再プレビュー・破棄、再読込、候補行操作、項目のプロンプトなど、その他の実行操作は入力を反映する前に拒否する。未確定の変更を取り消し、既に確定した取引は残す。通常の編集や定義の編集は制限しない。詳細は [FIX-1118c の操作表](../tasks/FIX-1118c.md#post-veto-action-inventory--round-10-close-only-decision)。
+
+- **FIX-1118c / XF310 host serialization:** Web 側でフィールドや Map を読み取る際に実行されるアクセサーからは、独立した記録（`getNextNumber`、`setNextNumber`、`setSystemVariant`、`setFilterValue`）、作業領域 I/O（`existsFile`、`copyFile`、`renameFile`、`deleteFile`）、外部 I/O（`executeProgram`、`browseFile`、`editFile`、`sendMail`、`requestWebService`、`createWebServiceRequest` の実行、`getAddressFromZipNo`）および子処理・ダイアログ・ファイル選択の起動を、操作の前に拒否する。作業領域の存在確認も別 DB を初期化し得るため含む。同じ取引の SQL は取り消す。実際のルールにおける操作と、定義の編集には適用しない。
+
+- **FIX-1118c / XF310 guest transfer:** 文字列を要求するホスト転送にはプリミティブ文字列のみを渡せる。表示用テキストのオブジェクト化、転送する Proxy、および XF310 表示投影での `JSON.stringify` の置換は、変換フックを呼ばずに実行時に拒否する。定義の編集・保存は制限しない。
+
+- **FIX-1118c / Map transport:** 日付は組み込みの変換で ISO 文字列（無効な日付は `null`）にする。別の型を装ったオブジェクト、対応していない特殊オブジェクト、Proxy、Map 内部記憶の差し替えはホストの転送時に拒否する。タイマーのホスト側 Map 更新ではゲストの `put` / `remove` を呼ばない。
+
+- **FIX-1118c / スクリプトの子処理転送 (D16(a)):** `callFunction` と `session.executeFunction` の引数・戻り値で転送できるのは、文字列、数値（`-0`、`NaN`、`±Infinity` を含む）、真偽値、`null`、既存の Long・正確な JDBC 数値・バイナリ型、Date（時刻と転送可能な独自プロパティ）、配列、登録済み ScriptMap（文字列キー）、およびその領域の `Object.prototype` を持つ通常オブジェクトのみ。配列はリストとして扱い、組込み `length` と正規の配列インデックス以外の独自プロパティ（名前付き・シンボルキーを含む）は拒否する。組込み `length` を除き、転送対象は文字列キーの列挙可能・書込可能・再定義可能なデータプロパティに限る。入れ子にも同じ制約を適用する。`undefined`、関数、シンボル、BigInt、アクセサー、シンボルキー、非列挙・読取専用・再定義不能なプロパティ、`Object.create(null)`、異なるプロトタイプ、クラスのインスタンス、組込み Set／Map、ボックス化プリミティブ、Proxy、循環参照およびその他の形式は転送しない。不適合な引数は子処理の起動前に、不適合な戻り値は呼出元へ渡す前に理由を示して拒否する。未確定の変更は取り消し、既に確定した取引は残す。Date の公開 ISO／`null` 形式および定義の編集・保存・書き出しは変えない。
+
 ## 許容しない差
 
 - 値・計算結果・丸め・保存精度・NULL・型の扱い。

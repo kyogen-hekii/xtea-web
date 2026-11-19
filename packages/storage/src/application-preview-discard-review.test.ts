@@ -146,7 +146,7 @@ for (const nested of [false, true])
 
 for (const lifetime of ['variant', 'global closure'] as const)
   for (const discard of [false, true])
-    test(`R20/INT-RV01: ${discard ? 'discarded intent' : 'acknowledged exception'} preserves ${lifetime} retry lifetime`, async () => {
+    test(`R20/INT-RV01: ${discard ? 'discarded intent leaves the fault for CHECK' : 'acknowledged exception closes the editor'} with ${lifetime} state`, async () => {
       const h = await harness(({ header, detail }) => {
         if (lifetime === 'global closure')
           header.scripts.push({
@@ -170,33 +170,28 @@ for (const lifetime of ['variant', 'global closure'] as const)
       try {
         const original = raw();
         const row = { rowId, version: 1, values: initial.rows[0]!.values };
-        await reply({
-          action: discard ? 'aggregateRowPrepare' : 'aggregateRow',
-          aggregate: initial,
-          row,
-        });
-        expect(dialog().message).toBe(
-          discard
-            ? ''
-            : 'ルールの実行を取り消しました: reject-once [BC/AR()]: New preview rejected',
-        );
         if (discard) {
+          await reply({ action: 'aggregateRowPrepare', aggregate: initial, row });
+          expect(dialog().message).toBe('');
           const latest = structuredClone(initial);
           latest.rows[0]!.values.COST = '3.50';
           await reply({ action: 'aggregateRowDiscard', aggregate: latest, row });
           expect(dialog().message).toBe('');
-          await reply({ action: 'check', aggregate: dialog().input });
-          expect(dialog().message).toContain('New preview rejected');
-        } else {
-          await reply({ action: 'check', aggregate: dialog().input });
-          expect(dialog().message).toContain('まだ保存していません');
+          expect(raw()).toEqual(original);
         }
+        const closed = await reply({
+          action: discard ? 'check' : 'aggregateRow',
+          aggregate: discard ? dialog().input : initial,
+          ...(discard ? {} : { row }),
+        });
+        expect(closed).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { RETURN_CODE: '99' },
+        });
+        expect(closed.pending).toBeUndefined();
+        expect(closed.logs.join('\n')).toContain('New preview rejected');
         expect(raw()).toEqual(original);
-        const corrected = structuredClone(dialog().input!);
-        corrected.rows[0]!.values.LABEL = 'corrected';
-        const saved = await reply({ action: 'save', aggregate: corrected });
-        expect(saved.result?.RETURN_CODE, JSON.stringify(saved)).toBe('20');
-        expect(raw().detail[0]!.LABEL).toBe('corrected');
       } finally {
         db.close();
       }
@@ -204,7 +199,7 @@ for (const lifetime of ['variant', 'global closure'] as const)
 
 for (const kind of ['variant', 'global closure'] as const)
   for (const target of ['header', 'detail'] as const)
-    test(`INT-RV01 acknowledged ${kind} exception retains invalid ${target} calculation with consumed flag, never fake retry success`, async () => {
+    test(`INT-RV01 acknowledged ${kind} preview retains invalid ${target} calculation with consumed flag, never fake retry success`, async () => {
       const h = await harness(({ header, detail }) => {
         const title = header.id + '_TITLE';
         const label = detail.id + '_LABEL';
@@ -228,7 +223,7 @@ for (const kind of ['variant', 'global closure'] as const)
           event: 'BC',
           phase: 'BR()',
           attributes: {},
-          text: `if(retainedTitle!==${title} || ${title}.oldValue!=='before')throw Error('identity lost');if(typeof retainedDetail==='undefined'){var retainedDetail=${label};}else if(retainedDetail!==${label} || ${label}.oldValue!==${label}.getNullValue())throw Error('detail identity/oldValue lost');if(${label}.value==='stale' && !${get}){${calculation}.value='';${calculation}.setEnabled(false);${put}throw Error('acknowledged rejection');}`,
+          text: `if(retainedTitle!==${title} || ${title}.oldValue!=='before')throw Error('identity lost');if(typeof retainedDetail==='undefined'){var retainedDetail=${label};}else if(retainedDetail!==${label} || ${label}.oldValue!==${label}.getNullValue())throw Error('detail identity/oldValue lost');if(${label}.value==='stale' && !${get}){${calculation}.value='';${calculation}.setEnabled(false);${put}}`,
         });
       });
       const { f, reply, initial, rowId, dialog, db, raw } = h;
@@ -244,7 +239,7 @@ for (const kind of ['variant', 'global closure'] as const)
           aggregate: initial,
           row: { rowId, version: 1, values: initial.rows[0]!.values },
         });
-        expect(dialog().message).toContain('acknowledged rejection');
+        expect(dialog().message).toBe('');
         expect(calculated()).toBe('');
         for (const action of ['check', 'check', 'save']) {
           await reply({ action, aggregate: dialog().input });
@@ -495,7 +490,7 @@ for (const nested of [false, true])
         event: 'BC',
         phase: 'BR()',
         attributes: {},
-        text: `if(retainedTitle!==${header.id}_TITLE || retainedTitle.oldValue!=='before' || probe!==instance.parmMap.get('Probe'))throw Error('identity/oldValue lost');if(${detail.id}_LABEL.value==='disable'){instance.parmMap.put('DISABLED_BUTTON_LIST','1,4');throw Error('acknowledged controls change');}if(${detail.id}_LABEL.value==='enable')instance.parmMap.put('DISABLED_BUTTON_LIST','');`,
+        text: `if(retainedTitle!==${header.id}_TITLE || retainedTitle.oldValue!=='before' || probe!==instance.parmMap.get('Probe'))throw Error('identity/oldValue lost');if(${detail.id}_LABEL.value==='disable'){instance.parmMap.put('DISABLED_BUTTON_LIST','1,4');}if(${detail.id}_LABEL.value==='enable')instance.parmMap.put('DISABLED_BUTTON_LIST','');`,
       });
     }, nested);
     const { f, store, id, executionId, initial, rowId, reply, dialog, raw, db } = h;
@@ -547,7 +542,7 @@ for (const nested of [false, true])
         aggregate: disabled,
         row: { rowId, version: 2, values: disabled.rows[0]!.values },
       });
-      expect(dialog().message).toContain('acknowledged controls change');
+      expect(dialog().message).toBe('');
       expect(dialog().operations).toEqual({ ...controls, save: false });
       const acknowledgedWarning = initialWarning + ' parameter reads 3 parameter reads 4';
       expect(warning()).toBe(acknowledgedWarning);
@@ -574,6 +569,13 @@ for (const nested of [false, true])
       expect(warning()).toBe('parameter reads 5 parameter reads 6');
       expect(raw()).toEqual(original);
       const saved = await reply({ action: 'save', aggregate: dialog().input });
+      if (nested) {
+        expect(saved.status).toBe('failed');
+        expect(saved.error).toContain('Call wire: property read');
+        expect(saved.commits).toBe(0);
+        expect(raw()).toEqual(original);
+        return;
+      }
       expect(saved.result?.RETURN_CODE, JSON.stringify(saved)).toBe('20');
       expect(raw().detail[0]!.LABEL).toBe('enable');
       expect(raw().detail[0]!.COST).toBe('3.50');

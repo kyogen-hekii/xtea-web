@@ -225,9 +225,17 @@ for (const type of ['XF110', 'XF310'] as const)
           expect(s.status).toBe('cancelled');
         } else if (mode === 'decline') {
           s = await h.reply(s, { cancel: true, checked: [] });
-          expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
-            'checklist declined',
-          );
+          if (type === 'XF310') {
+            expect(s.pending?.dialog.title).toBe('After detail mutation');
+            expect(h.snapshot()).toEqual(before);
+            s = await h.reply(s, { checked: ['A', 'B'] });
+            expect(s.pending?.dialog.title).toBe('After owner mutation');
+            expect(h.snapshot()).toEqual(before);
+            s = await h.reply(s, { checked: ['A', 'B'] });
+          } else
+            expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
+              'checklist declined',
+            );
         } else {
           s = await h.reply(s, { checked: ['A', 'B'] });
           if (type === 'XF310') {
@@ -238,19 +246,27 @@ for (const type of ['XF110', 'XF310'] as const)
           expect(s.pending?.dialog.title, s.error).toBe('After owner mutation');
           expect(h.snapshot()).toEqual(before);
           s = await h.reply(s, { checked: ['A', 'B'] });
-          expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
-            'late checklist failure',
-          );
+          if (type === 'XF110')
+            expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
+              'late checklist failure',
+            );
         }
         expect(h.snapshot()).toEqual(before);
         expect(h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect).toBe(
-          type === 'XF110' || mode === 'stop' ? 'pending' : undefined,
+          'pending',
         );
-        if (s.status === 'waiting') {
-          // XF310's recoverable rule error keeps the editor, not the failed atomic write.
-          expect(h.aggregate(s).input?.header.TITLE).toBe('after');
-          await h.reply(s, { cancel: true });
-          expect(h.snapshot()).toEqual(before);
+        if (type === 'XF310' && mode !== 'stop') {
+          // BU/AR decline continues the UPDATE tail and stamps 20; AU throws out of it.
+          expect(s).toMatchObject({
+            status: 'completed',
+            commits: child && mode === 'decline' ? 1 : 0,
+            result: { RETURN_CODE: mode === 'decline' ? '20' : '99' },
+          });
+          expect(s.pending).toBeUndefined();
+          expect(s.aggregateSaved).toBeUndefined();
+          expect(s.logs.join('\n')).toContain(
+            mode === 'decline' ? 'checklist declined' : 'late checklist failure',
+          );
         }
       });
   }

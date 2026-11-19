@@ -76,7 +76,7 @@ test('nested child commit survives parent browser cancel and reload; uncommitted
   expect(errors).toEqual([]);
 });
 
-test('XF310 nested DELETE child checkpoint survives late error, browser reload, stale retry, corrected deletion and parent cancel', async ({
+test('XF310 nested DELETE child checkpoint survives late error, parent resume, reload and cancel', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -186,39 +186,45 @@ test('XF310 nested DELETE child checkpoint survives late error, browser reload, 
   await form.getByLabel('日付', { exact: true }).fill('2026-10-02');
   await form.getByLabel('対象コード', { exact: true }).fill('A');
   await form.getByLabel('メモ', { exact: true }).fill('saved child');
+  const resumed = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+      response.request().postDataJSON().action === 'save',
+  );
   await form.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(editor.getByRole('alert')).toContainText('after delete child checkpoint');
+  const waiting = await (await resumed).json();
+  const parent = page.getByRole('dialog', { name: '削除後の親', exact: true });
+  await expect(parent).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  expect(waiting.pending.dialog.title).toBe('削除後の親');
+  expect(waiting.errorDiagnostics.join('\n')).toContain('after delete child checkpoint');
+  expect(waiting.commits).toBe(1);
   const checkpoint = observe();
   expect(checkpoint.tables[0]).toEqual(before.tables[0]);
   expect(checkpoint.tables[1]).toEqual([]);
   expect(checkpoint.tables[2]).toMatchObject([
-    { TEXT: 'parent before child' },
-    { TEXT: 'saved child' },
+    { DAY: '2026-10-01', TEXT: 'parent before child' },
+    { DAY: '2026-10-02', TEXT: 'saved child' },
   ]);
-  expect(checkpoint.history.length).toBe(before.history.length + 3);
-  expect(checkpoint.versions.length).toBe(before.versions.length + 2);
+  expect(checkpoint.history.slice(0, before.history.length)).toEqual(before.history);
+  expect(checkpoint.history.slice(before.history.length).map((row) => row.operation)).toEqual([
+    'operator-insert',
+    'delete',
+    'create',
+  ]);
+  expect(checkpoint.versions.slice(before.versions.length)).toMatchObject([
+    { table_id: prefix + '_NOTE', record_key: '["2026-10-01"]' },
+    { table_id: prefix + '_NOTE', record_key: '["2026-10-02"]' },
+  ]);
   expect(await attributes()).toMatchObject({ parent: 'kept', child: 'kept' });
-  expect((await attributes()).pending).toBeUndefined();
   await reloadSettled(page);
-  await expect(editor.getByRole('alert')).toContainText('after delete child checkpoint');
-  await remove();
-  await expect(editor.getByRole('alert')).toContainText('別の画面');
-  expect(observe()).toEqual(checkpoint);
-  page.once('dialog', (dialog) => dialog.accept());
-  await editor.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
-  await expect(editor.getByRole('region')).toHaveCount(0);
-  await remove();
-  const parent = page.getByRole('dialog', { name: '削除後の親', exact: true });
   await expect(parent).toBeVisible();
-  const deleted = observe();
-  expect(deleted.tables[0]).toEqual([]);
-  expect(deleted.tables[2]).toEqual(checkpoint.tables[2]);
-  expect(deleted.history.length).toBe(checkpoint.history.length + 1);
-  expect((await attributes()).pending).toBe('discard');
-  await reloadSettled(page);
+  await expect(editor).toHaveCount(0);
+  expect(observe()).toEqual(checkpoint);
   await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent).toHaveCount(0);
-  expect(observe()).toEqual(deleted);
+  expect(observe()).toEqual(checkpoint);
   expect(await attributes()).toMatchObject({ parent: 'kept', child: 'kept', pending: 'discard' });
   expect(errors).toEqual([]);
 });

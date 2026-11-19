@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  newField,
   newFunction,
   type ExecutionState,
   type RecordDialog,
@@ -48,6 +49,7 @@ function setup(
           .prepare('SELECT NRCURRENT FROM ' + quote(physicalTable(db, f.document.id, f.numbers.id)))
           .all(),
         history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
       };
     } finally {
       db.close();
@@ -74,6 +76,349 @@ function record(state: ExecutionState) {
   expect(state.pending?.dialog.kind).toBe('record');
   return state.pending!.dialog as RecordDialog;
 }
+
+for (const api of ['direct', 'instance', 'session'] as const)
+  for (const edit of ['remove', 'replace'] as const)
+    test(`RV-05 XF200 INSERT via ${api} preserves AC ${edit} of the published key`, async () => {
+      const f = setup('ACKey', (m) => {
+        m.form.attributes.FunctionAfterInsert = m.child.id;
+        m.table.scripts.find((rule) => rule.event === 'AC')!.text += `
+          if(instance.returnMap.get('ID')!=='N9') throw Error('missing generated key in AC');
+          const alias=instance.parmMap.get('ALIAS');
+          ${edit === 'remove' ? "instance.returnMap.remove('ID');" : "instance.returnMap.put('ID',alias);"}
+          instance.returnMap.put('AC_ALIAS',alias);
+          instance.returnMap.put('RETURN_CODE','31');`;
+        m.root.scripts[0]!.text = `
+          const p=instance.parmMap, alias={tag:'AC replacement'};p.put('ALIAS',alias);
+          ${api === 'session' ? `instance.returnMap=session.executeFunction('${m.form.id}',p);` : `instance.callFunction('${m.form.id}');`}
+          const r=instance.returnMap;
+          if(r.get('RETURN_CODE')!=='10'||r.get('AC_ALIAS')!==alias||${edit === 'remove' ? "r.containsKey('ID')" : "r.get('ID')!==alias"}) throw Error('wrong AC return graph');`;
+      });
+      try {
+        const before = f.snapshot();
+        const waiting = await f.start(api === 'direct' ? f.form.id : f.root.id, {
+          ALIAS: { tag: 'AC replacement' },
+        });
+        const input = { action: 'save', values: { [f.source + 'LABEL']: 'saved' } } as const;
+        const successor = await f.reply(waiting, input);
+        expect(record(successor).values[f.source + 'ID']).toBe('N9');
+        expect(successor.commits).toBe(1);
+        expect(await f.reply(waiting, input)).toEqual(successor);
+        const saved = f.snapshot();
+        expect(saved.rows.map((row) => String(row.ID).trim())).toEqual(['N9']);
+        expect(saved.log.map((row) => row.ID)).toEqual(['N9']);
+        expect(saved.history.slice(before.history.length)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ function_id: f.form.id, operation: 'create' }),
+          ]),
+        );
+        const done = await f.reply(successor, { cancel: true });
+        expect(done.status, done.error).toBe('completed');
+        expect(done.result).toMatchObject({
+          RETURN_CODE: '10',
+          AC_ALIAS: { tag: 'AC replacement' },
+        });
+        if (edit === 'remove') expect(done.result).not.toHaveProperty('ID');
+        else expect(done.result?.ID).toEqual({ tag: 'AC replacement' });
+        expect(f.snapshot()).toEqual(saved);
+      } finally {
+        await f.store.closeExecutions();
+      }
+    });
+
+test.each(['direct', 'instance', 'session'] as const)(
+  'XF200 INSERT via %s sends the post-AC field key only to FunctionAfterInsert',
+  async (api) => {
+    const f = setup('SuccessorKey', (m) => {
+      m.form.attributes.KeyFields = 'LABEL';
+      m.form.attributes.FunctionAfterInsert = m.child.id;
+      m.table.scripts.find((rule) => rule.event === 'AC')!.text += `
+        if(instance.returnMap.get('LABEL')!=='A') throw Error('wrong pre-AC return key');
+        ${m.table.id}_LABEL.setValue(' B '); // Explicit VARCHAR uses XFTextArea.
+        instance.returnMap.put('LABEL','map value');`;
+      m.root.scripts[0]!.text =
+        api === 'session'
+          ? `instance.returnMap=session.executeFunction('${m.form.id}',instance.parmMap);`
+          : `instance.callFunction('${m.form.id}');`;
+      Object.assign(m.child, {
+        type: 'XF000',
+        fields: [],
+        scripts: [
+          {
+            ...m.root.scripts[0]!,
+            id: 'successor',
+            text: `
+          instance.setProcessLog('successor LABEL='+instance.parmMap.get('LABEL'));
+          if(instance.parmMap.containsKey('ID')) throw Error('unexpected physical key');
+          instance.returnMap.put('LABEL','successor result');`,
+          },
+        ],
+      });
+    });
+    try {
+      const waiting = await f.start(api === 'direct' ? f.form.id : f.root.id);
+      const input = { action: 'save', values: { [f.source + 'LABEL']: 'A' } } as const;
+      const done = await f.reply(waiting, input);
+      expect(done.status, done.error).toBe('completed');
+      expect(done.commits).toBe(1);
+      const saved = f.snapshot();
+      expect(saved.rows.map((row) => [String(row.ID).trim(), row.LABEL])).toEqual([['N9', 'A']]);
+      expect(done.result).toMatchObject({ RETURN_CODE: '10', LABEL: 'map value' });
+      expect(done.result).not.toHaveProperty('ID');
+      expect(done.logs).toContain('successor LABEL= B ');
+      expect(done.logs.join('\n')).not.toContain('unexpected physical key');
+      expect(await f.reply(waiting, input)).toEqual(done);
+      expect(f.snapshot()).toEqual(saved);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each(['direct', 'instance', 'session'] as const)(
+  'RV-13 %s successor receives component text, not the row or return Map',
+  async (api) => {
+    const fields = [
+      {
+        id: 'HIDDEN_TEXT',
+        type: 'VARCHAR',
+        initial: 'A',
+        set: '\t B \u00a0 ',
+        expected: 'B \u00a0',
+      },
+      { id: 'COUNT_KEY', type: 'INTEGER', initial: '5', set: ' 0012 ', expected: '12' },
+      {
+        id: 'INT_ZIP',
+        type: 'INTEGER',
+        options: 'ZIPNO',
+        initial: '7654321',
+        set: '1234567',
+        expected: '123-4567',
+      },
+      {
+        id: 'INT_MASK',
+        type: 'INTEGER',
+        size: 4,
+        options: 'NO_EDIT',
+        initial: '8',
+        set: '12',
+        expected: '0012',
+      },
+      { id: 'RATE', type: 'DECIMAL', scale: 2, initial: '1.00', set: '1.125', expected: '1.12' },
+      {
+        id: 'DAY_KEY',
+        type: 'DATE',
+        initial: '2026-01-01',
+        set: '20260202',
+        expected: '2026-02-02',
+      },
+      { id: 'TIME_KEY', type: 'TIME', initial: '09:00:00', set: '10:30:00', expected: '10:30:00' },
+      {
+        id: 'STAMP',
+        type: 'TIMESTAMP',
+        initial: '2026-01-01 09:00:00',
+        set: '2026-02-02 10:30:00',
+        expected: '2026/02/02 10:30:00',
+      },
+      {
+        id: 'CHOICE_KEY',
+        type: 'CHAR',
+        options: 'VALUES(A;B)',
+        initial: 'A',
+        set: ' B ',
+        expected: 'B',
+      },
+      {
+        id: 'CHECK_KEY',
+        type: 'CHAR',
+        options: 'BOOLEAN(Y;N)',
+        initial: 'Y',
+        set: 'N',
+        expected: 'N',
+      },
+      {
+        id: 'YM',
+        type: 'CHAR',
+        options: 'YMONTH',
+        initial: '202601',
+        set: ' 202602 ',
+        expected: '202602',
+      },
+      { id: 'SEQ', type: 'INTEGER', options: 'MSEQ', initial: '1', set: '02', expected: '2' },
+    ];
+    const f = setup('ComponentKey', (m) => {
+      const defs = fields.map(({ id, type, scale, options, size }) => ({
+        ...newField(id, id),
+        type,
+        scale: scale ?? 0,
+        size: size ?? (id === 'YM' ? 6 : type === 'CHAR' ? 1 : 100),
+        attributes: { TypeOptions: options ?? '' },
+      }));
+      m.table.fields.push(...defs);
+      m.form.fields.push(
+        ...defs.slice(1).map(({ id }) => ({
+          source: m.table.id + '.' + id,
+          caption: id,
+          options: '',
+          visible: true,
+        })),
+      );
+      m.form.attributes.KeyFields = fields.map(({ id }) => id).join(';');
+      m.form.attributes.FunctionAfterInsert = m.child.id;
+      m.table.scripts.find((rule) => rule.event === 'BC')!.text += fields
+        .map(({ id, initial }) => `${m.table.id}_${id}.setValue(${JSON.stringify(initial)});`)
+        .join('\n');
+      m.table.scripts.find((rule) => rule.event === 'AC')!.text += fields
+        .map(
+          ({ id, set }) =>
+            `${m.table.id}_${id}.setValue(${JSON.stringify(set)});instance.returnMap.put('${id}','map ${id}');`,
+        )
+        .join('\n');
+      m.root.scripts[0]!.text =
+        api === 'session'
+          ? `instance.returnMap=session.executeFunction('${m.form.id}',instance.parmMap);`
+          : `instance.callFunction('${m.form.id}');`;
+      Object.assign(m.child, {
+        type: 'XF000',
+        fields: [],
+        scripts: [
+          {
+            ...m.root.scripts[0]!,
+            text: fields
+              .map(
+                ({ id }) =>
+                  `instance.setProcessLog(JSON.stringify(['${id}',instance.parmMap.get('${id}')]));`,
+              )
+              .join('\n'),
+          },
+        ],
+      });
+    });
+    try {
+      const waiting = await f.start(api === 'direct' ? f.form.id : f.root.id);
+      const done = await f.reply(waiting, {
+        action: 'save',
+        values: { [f.source + 'LABEL']: 'row' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.commits).toBe(1);
+      const saved = f.snapshot().rows;
+      expect(saved).toHaveLength(1);
+      for (const field of fields) {
+        expect(done.result?.[field.id]).toBe('map ' + field.id);
+        expect(done.logs).toContain(JSON.stringify([field.id, field.expected]));
+        expect(saved[0]?.[field.id]).not.toBe('map ' + field.id);
+      }
+      expect(saved[0]).toMatchObject({
+        HIDDEN_TEXT: 'A',
+        COUNT_KEY: 5,
+        INT_ZIP: 7654321,
+        INT_MASK: 8,
+        DAY_KEY: '2026-01-01',
+      });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each([
+  ['DATE', '', '2026-01-01', '2026-02-30', 'unsupported calendar date'],
+  ['BIGINT', 'NO_EDIT', '5', '2147483648', 'XFTextField integer mask exceeds Java int range'],
+])(
+  'successor %s conversion refusal is terminal before the automatic SAVE checkpoint',
+  async (type, options, inputKey, assigned, error) => {
+    const f = setup('RefusedKey', (m) => {
+      // Independently durable numbering is not part of the XF200 SAVE checkpoint.
+      m.table.fields.find((field) => field.id === 'ID')!.attributes = {};
+      m.table.fields.push({
+        ...newField('DAY_KEY', 'Successor key'),
+        type,
+        attributes: { TypeOptions: options },
+      });
+      m.form.fields.push({
+        source: m.table.id + '.DAY_KEY',
+        caption: 'Successor key',
+        options: '',
+        visible: true,
+      });
+      m.form.attributes.KeyFields = 'DAY_KEY';
+      m.form.attributes.FunctionAfterInsert = m.child.id;
+      m.table.scripts.find((rule) => rule.event === 'AC')!.text +=
+        `${m.table.id}_DAY_KEY.setValue(${JSON.stringify(assigned)});`;
+      m.root.scripts[0]!.text = `
+      var op=instance.createTableOperator('Insert','${m.log.id}');op.addValue('ID','earlier');op.execute();instance.commit();
+      try {instance.callFunction('${m.form.id}');} catch(e) {instance.commit();}
+    `;
+    });
+    try {
+      const waiting = await f.start();
+      const checkpoint = f.snapshot();
+      expect(checkpoint.log.map((row) => row.ID)).toEqual(['earlier']);
+      const input = {
+        action: 'save',
+        values: {
+          [f.source + 'ID']: 'A',
+          [f.source + 'DAY_KEY']: inputKey,
+          [f.source + 'LABEL']: 'row',
+        },
+      } as const;
+      const failed = await f.reply(waiting, input);
+      expect(failed.status, failed.error).toBe('failed');
+      expect(failed.error).toContain(error + ' (D16(a))');
+      expect(failed.commits).toBe(1);
+      expect(failed.result).toBeUndefined();
+      expect(f.snapshot()).toEqual(checkpoint);
+      expect(await f.reply(waiting, input)).toEqual(failed);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each(['11', '21'])(
+  'ContinueAdd preserves the live ADD/AC code %s through parent-facing cancel',
+  async (code) => {
+    const f = setup('ContinueCancel', (m) => {
+      if (code !== '11')
+        m.table.scripts.find((rule) => rule.event === 'AC')!.text +=
+          `instance.returnMap.put('RETURN_CODE',${JSON.stringify(code)});`;
+      m.root.scripts[0]!.text += `
+      if(instance.returnMap.get('RETURN_CODE')!==${JSON.stringify(code)}) throw Error('wrong child cancellation code');`;
+    });
+    try {
+      const before = f.snapshot();
+      const waiting = await f.start();
+      const choice = await f.reply(waiting, {
+        action: 'save',
+        values: { [f.source + 'LABEL']: 'first' },
+      });
+      expect(choice.pending?.dialog.kind).toBe('option');
+      expect(choice.commits).toBe(1);
+      const saved = f.snapshot();
+      expect(saved.rows.map((r) => [String(r.ID).trim(), r.LABEL])).toEqual([['N9', 'first']]);
+      expect(saved.history.filter((r) => r.function_id === f.form.id)).toMatchObject([
+        { operation: 'create' },
+        { operation: 'operator-insert' },
+      ]);
+      expect(saved.versions.filter((r) => r.table_id === f.table.id)).toMatchObject([
+        { record_key: '["N9"]' },
+      ]);
+      expect(saved.history.length).toBeGreaterThan(before.history.length);
+      const next = await f.reply(choice, { choice: 1 });
+      expect(record(next).values[f.source + 'ID']).toBeNull();
+      const input = { cancel: true, values: { [f.source + 'LABEL']: 'unsaved' } };
+      const done = await f.reply(next, input);
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({ RETURN_CODE: code, ID: 'N9' });
+      expect(done.commits).toBe(1);
+      expect(await f.reply(next, input)).toEqual(done);
+      expect(f.snapshot()).toEqual(saved);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
 
 test('continuous insertion commits before the choice, retains field objects and inputs, and makes replies idempotent', async () => {
   for (const prefix of ['Continued', 'OtherShape']) {
@@ -294,33 +639,49 @@ test('FunctionAfterInsert takes priority over ContinueAdd, receives saved keys, 
   expect(f.snapshot()).toEqual(saved);
 });
 
-test('post-insert arguments use explicit function KeyFields rather than substituting the physical PK', async () => {
-  const f = setup('AlternateKey', (m) => {
-    m.form.attributes.KeyFields = 'LABEL';
-    m.form.attributes.FunctionAfterInsert = m.child.id;
-    m.child.type = 'XF000';
-    m.child.scripts = [
-      {
-        id: 'run',
-        name: '',
-        event: 'execute',
-        phase: '',
-        attributes: {},
-        text: `
-      if(instance.parmMap.get('LABEL')!=='saved' || instance.parmMap.containsKey('ID')) throw new Error('wrong key arguments');
-      instance.returnMap.put('RETURN_CODE','00');
-    `,
-      },
-    ];
-  });
-  let state = await f.start();
-  state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
-  expect(state.status, state.error).toBe('completed');
-  expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9', LABEL: 'saved' });
-  expect(state.logs).not.toEqual(
-    expect.arrayContaining([expect.stringContaining('wrong key arguments')]),
-  );
-});
+test.each(['instance', 'session'])(
+  'XF200 INSERT via %s exposes only explicit function KeyFields to AC, the caller and the successor',
+  async (api) => {
+    const f = setup('AlternateKey', (m) => {
+      m.form.attributes.KeyFields = 'LABEL';
+      m.form.attributes.FunctionAfterInsert = m.child.id;
+      m.table.scripts.find((rule) => rule.event === 'AC')!.text += `
+        if(instance.returnMap.get('LABEL')!=='saved'||instance.returnMap.containsKey('ID')) throw Error('wrong AC return keys');
+        instance.returnMap.put('AC_KEYS_OK',true);`;
+      m.root.scripts[0]!.text = `
+        ${api === 'instance' ? `instance.callFunction('${m.form.id}');` : `instance.returnMap=session.executeFunction('${m.form.id}',instance.parmMap);`}
+        if(instance.returnMap.get('LABEL')!=='saved'||instance.returnMap.containsKey('ID')) throw Error('wrong caller return keys');`;
+      m.child.type = 'XF000';
+      m.child.scripts = [
+        {
+          ...m.root.scripts[0]!,
+          id: 'successor',
+          text: `
+        if(instance.parmMap.get('LABEL')!=='saved'||instance.parmMap.containsKey('ID')) throw Error('wrong key arguments');
+        instance.setProcessLog('successor keys OK');
+        instance.returnMap.put('RETURN_CODE','00');`,
+        },
+      ];
+    });
+    try {
+      const state = await f.reply(await f.start(), {
+        action: 'save',
+        values: { [f.source + 'LABEL']: 'saved' },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({ RETURN_CODE: '10', LABEL: 'saved', AC_KEYS_OK: true });
+      expect(state.result).not.toHaveProperty('ID');
+      expect(state.logs).toContain('successor keys OK');
+      const saved = f.snapshot();
+      expect(saved.rows.map((r) => [String(r.ID).trim(), r.LABEL])).toEqual([['N9', 'saved']]);
+      expect(saved.versions.filter((r) => r.table_id === f.table.id)).toMatchObject([
+        { record_key: '["N9"]' },
+      ]);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
 
 test('a failing post-insert child loses only pending work and reports the committed parent before returning', async () => {
   const original = JSON.parse(
@@ -352,9 +713,12 @@ test('a failing post-insert child loses only pending work and reports the commit
     });
     let state = await f.start();
     state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
-    expect(state.pending?.dialog.title).toBe('登録後の処理');
-    expect(state.pending?.dialog.message).toContain('登録は完了');
-    state = await f.reply(state, { choice: 0 });
+    if (failure === 'code') expect(state.pending).toBeUndefined();
+    else {
+      expect(state.pending?.dialog.title).toBe('登録後の処理');
+      expect(state.pending?.dialog.message).toContain('登録は完了');
+      state = await f.reply(state, { choice: 0 });
+    }
     expect(state.status, state.error).toBe('completed');
     expect(state.result?.RETURN_CODE).toBe(
       original.binary.xf200InsertActions.find(

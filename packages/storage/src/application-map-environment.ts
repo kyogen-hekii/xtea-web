@@ -2,15 +2,16 @@
  * Iteration order is deliberately unspecified (as in Java HashMap). */
 export const mapEnvironment = `
     // Java Map values/keys use Map.equals, but opaque guest objects stay reference-only.
-    const __mapEqual=(a,b)=>Object.is(a,b) || (a instanceof LongBox && b instanceof LongBox && BigInt(a.text)===BigInt(b.text)) || (a instanceof ScriptMap && b instanceof ScriptMap && a.equals(b));
+    const __mapEqual=(a,b)=>Object.is(a,b) || (a instanceof DecimalBox && b instanceof DecimalBox && a.text===b.text) || (a instanceof LongBox && b instanceof LongBox && !(a instanceof DecimalBox) && !(b instanceof DecimalBox) && BigInt(a.text)===BigInt(b.text)) || (a instanceof ScriptMap && b instanceof ScriptMap && a.equals(b));
     const __mapHash=value=> {
       if(value===null) return 0;
       if(typeof value==='boolean') return value?1231:1237;
       if(typeof value==='string') { let hash=0;for(let i=0;i<value.length;i++) hash=(Math.imul(31,hash)+value.charCodeAt(i))|0;return hash; }
+      if(value instanceof DecimalBox) return __mapHash(value.text);
       if(value instanceof LongBox) { const n=BigInt.asUintN(64,BigInt(value.text));return Number(BigInt.asIntN(32,n^(n>>32n))); }
       if(typeof value==='number') { const view=new DataView(new ArrayBuffer(8));view.setFloat64(0,value);return (view.getInt32(0)^view.getInt32(4))|0; }
       if(value instanceof ScriptMap) return value.hashCode();
-      if(value && typeof value==='object') return __mapHash(__reference(value).$ref);
+      if(value && typeof value==='object') return __mapHash(__reference(value).v);
       throw new Error('Map hashCode requires a supported value');
     };
     class ScriptMapView {
@@ -69,12 +70,19 @@ export const mapEnvironment = `
       *keys() { for(const entry of this.entries) yield entry[0]; }
       *values() { for(const entry of this.entries) yield entry[1]; }
     }
+    const [ScriptMap,__allocatedMapBacking,__isScriptMap]=(()=>{
+      const create=Object.create, freeze=Object.freeze, allocated=new WeakMap();
+      const set=WeakMap.prototype.set.bind(allocated), get=WeakMap.prototype.get.bind(allocated), has=WeakMap.prototype.has.bind(allocated);
     class ScriptMap {
-      constructor(values={}) { this.data=Object.create(null); this.extra=new ScriptMapKeys(); this.version=0; this.putAll(values); }
+      constructor(values={}) {
+        const data=create(null), extra=new ScriptMapKeys();
+        set(this,freeze({__proto__:null,data,extra,entries:extra.entries}));
+        this.data=data;this.extra=extra;this.version=0;this.putAll(values);
+      }
       get(key) { return typeof key!=='string' ? (this.extra.has(key)?this.extra.get(key):null) : Object.hasOwn(this.data,key) ? this.data[key] : null; }
       getOrDefault(key,fallback) { return this.containsKey(key) ? this.get(key) : fallback; }
       put(key,value) { const old=this.get(key); if(!this.containsKey(key)) this.version++; if(typeof key==='string') this.data[key]=value; else this.extra.set(key,value); return old; }
-      putAll(values) { if(values===null || typeof values!=='object' || Array.isArray(values)) throw new Error('Map.putAll requires a Map'); if(values instanceof ScriptMap) { for(const entry of values.entrySet()) this.put(entry.getKey(),entry.getValue()); } else for(const [key,value] of Object.entries(values)) this.put(key,value); }
+      putAll(values) { if(values===null || typeof values!=='object' || Array.isArray(values)) throw new Error('Map.putAll requires a Map'); if(__isScriptMap(values)) { for(const entry of values.entrySet()) this.put(entry.getKey(),entry.getValue()); } else {const pairs=Object.entries(values);for(let i=0;i<pairs.length;i++) this.put(pairs[i][0],pairs[i][1]);} }
       remove(key,...value) { const old=this.get(key); if(value.length && (!this.containsKey(key) || !__mapEqual(old,value[0]))) return false; if(this.containsKey(key)) { if(typeof key==='string') delete this.data[key]; else this.extra.delete(key); this.version++; } return value.length ? true : old; }
       // HashMap.clear increments modCount even when empty (jdk8u402-b06:859–867).
       clear() { this.version++; for(const key of Object.keys(this.data)) delete this.data[key]; this.extra.clear(); }
@@ -98,18 +106,24 @@ export const mapEnvironment = `
       hashCode() { let hash=0;for(const entry of this.entrySet()) hash=(hash+entry.hashCode())|0;return hash; }
       toString() { return '{'+this.entrySet().toArray().map(e=>(e.getKey()===this?'(this Map)':String(e.getKey()))+'='+(e.getValue()===this?'(this Map)':String(e.getValue()))).join(', ')+'}'; }
       toJSON() {
-        if(this.extra.size) throw new Error('Map key cannot be serialized: runtime arguments/returns require string keys');
+        if(__mapExtraSize(this)) throw new Error('Map key cannot be serialized: runtime arguments/returns require string keys');
         const seen=new WeakSet();
         const check=(value,path)=> {
-          if(value===undefined || ['function','symbol','bigint'].includes(typeof value) || (typeof value==='number' && !Number.isFinite(value))) throw new Error('Map value cannot be serialized: '+path);
-          if(value===null || typeof value!=='object' || value instanceof LongBox) return;
+          if(value===undefined || ['function','symbol','bigint'].includes(typeof value)) throw new Error('Map value cannot be serialized: '+path);
+          if(value===null || typeof value!=='object') return;
+          __assertTransportObject(value);
+          if(__isLongBox(value) || __transportDate(value)!==undefined) return;
           if(seen.has(value)) throw new Error('Map value cannot be serialized (cycle): '+path);
           seen.add(value);
-          for(const [key,item] of Object.entries(value instanceof ScriptMap?value.data:value)) check(item,path+'.'+key);
+          const pairs=Object.entries(__isScriptMap(value)?__mapBacking(value):value);
+          for(let i=0;i<pairs.length;i++) check(pairs[i][1],path+'.'+pairs[i][0]);
           seen.delete(value);
         };
-        for(const [key,value] of Object.entries(this.data)) check(value,key);
-        return this.data;
+        const data=__mapBacking(this), pairs=Object.entries(data);
+        for(let i=0;i<pairs.length;i++) check(pairs[i][1],pairs[i][0]);
+        return data;
       }
     }
+    return [ScriptMap,get,has];
+    })();
 `;

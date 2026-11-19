@@ -314,21 +314,27 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
       if (kind !== 'XF000') s = await h.write(s, false);
       let result = await inputs(h, s, before, { stop: 'After', cancel });
       const failed = result.state;
-      const message =
-        failed.error ?? failed.result?.RETURN_MESSAGE ?? failed.pending?.dialog.message;
-      expect(message).toContain(cancel ? 'Input declined' : 'late input failure');
+      const diagnosis = cancel ? 'Input declined' : 'late input failure';
+      if (kind === 'XF310') {
+        expect(failed, JSON.stringify(failed)).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { RETURN_CODE: '20' },
+        });
+        expect(failed.aggregateSaved).toBeUndefined();
+        expect(failed.pending).toBeUndefined();
+        expect(failed.logs.join('\n')).toContain(diagnosis);
+      } else
+        expect(
+          failed.error ?? failed.result?.RETURN_MESSAGE ?? failed.pending?.dialog.message,
+        ).toContain(diagnosis);
       const rejected = h.snapshot();
       expect(rejected).toEqual({
         ...before,
-        session: kind === 'XF310' ? before.session : { ...before.session, InputWaitPhase: 'After' },
+        session: { ...before.session, InputWaitPhase: 'After' },
       });
-      if (kind === 'XF310') {
-        expect(failed.pending?.dialog.kind).toBe('aggregate');
-        result = await inputs(h, await h.write(failed, false), rejected);
-      } else {
-        s = await h.enter(await h.start({ MODE: 'save' }));
-        result = await inputs(h, kind === 'XF110' ? await h.write(s, false) : s, rejected);
-      }
+      s = await h.enter(await h.start({ MODE: 'save' }));
+      result = await inputs(h, kind !== 'XF000' ? await h.write(s, false) : s, rejected);
       expect(result.state.status, result.state.error).toBe('completed');
       expect(h.snapshot().tables.at(-1)).toHaveLength(1);
     });

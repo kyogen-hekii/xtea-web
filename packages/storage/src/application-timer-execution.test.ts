@@ -884,39 +884,50 @@ test.each(['NOW', ''] as const)(
   },
 );
 
-test('RV-R02-E-01 audit: console message cleanup cannot invalidate a code and have child 99 repair it', async () => {
+test('RV-R02-E-01 audit: console message cleanup skips an overridden remove and keeps child 99 sticky', async () => {
   const f = setup(
     `
     instance.callFunction('Scheduled_Child');instance.returnMap.put('RETURN_CODE','00');instance.returnMap.put('RETURN_MESSAGE','before cleanup');
     var map=instance.returnMap, original=map.remove;
-    map.remove=function(key){var result=original.call(this,key);this.put('RETURN_CODE',null);return result;};
+    map.remove=function(key){instance.setProcessLog('guest remove ran');var result=original.call(this,key);this.put('RETURN_CODE',null);return result;};
   `,
     undefined,
     (model) => {
       model.child.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','99');";
     },
   );
-  const failed = await f.tick(await f.arm(await f.start()));
-  expect(failed.status).toBe('failed');
-  expect(failed.error).toContain('RETURN_CODE must be a non-null scalar');
-  expect(failed.console!.schedule!.armed).toBe(false);
+  const waiting = await f.tick(await f.arm(await f.start()));
+  expect(waiting.status, waiting.error).toBe('waiting');
+  expect(waiting.console?.lines.filter((line) => line.includes('before cleanup'))).toHaveLength(1);
+  expect(waiting.logs).not.toContain('guest remove ran');
+  const stopped = await f.store.stopTimer(
+    f.id,
+    waiting.id,
+    waiting.console!.schedule!.generation,
+    'owner',
+  );
+  const done = await f.reply(stopped, 1);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('99');
+  expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
 });
 
-test('RV-R02-E-01 audit: sticky close validates the final Map after a guest-overridden put', async () => {
+test('RV-R02-E-01 audit: sticky close writes the final code without a guest-overridden put', async () => {
   const f = setup(`
     var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
     if(n===1)instance.returnMap.put('RETURN_CODE','99');
     else {instance.returnMap.put('RETURN_CODE','00');var map=instance.returnMap, original=map.put;
-      map.put=function(key,value){return original.call(this,key,key==='RETURN_CODE'&&value==='99'?null:value);};}
+      map.put=function(key,value){instance.setProcessLog('guest put ran');return original.call(this,key,key==='RETURN_CODE'&&value==='99'?null:value);};}
   `);
   const one = await f.tick(await f.arm(await f.start()));
   const two = await f.tick(one);
   expect(two.status, two.error).toBe('waiting');
   const stopped = await f.store.stopTimer(f.id, two.id, two.console!.schedule!.generation, 'owner');
-  const failed = await f.reply(stopped, 1);
-  expect(failed.status).toBe('failed');
-  expect(failed.error).toContain('RETURN_CODE must be a non-null scalar');
-  expect(failed.console!.schedule!.armed).toBe(false);
+  const done = await f.reply(stopped, 1);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('99');
+  expect(done.logs).not.toContain('guest put ran');
+  expect(done.console!.schedule!.armed).toBe(false);
 });
 
 test('RV-R02-E-01: a valid child 99 remains sticky and the scheduled timer still repeats', async () => {

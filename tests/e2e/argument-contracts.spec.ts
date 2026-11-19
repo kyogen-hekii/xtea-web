@@ -138,8 +138,6 @@ for (const kind of transactionReportKinds) {
             'string99',
             'long99',
             'cancel',
-            'lateKeys',
-            'lateReplace',
             'removeFileName',
             'nullFileName',
             'zeroFileName',
@@ -245,13 +243,15 @@ for (const kind of transactionReportKinds) {
           } else {
             expect(state.status).toBe('failed');
             expect(state.error).toMatch(
-              outcome.includes('Map')
-                ? /returnMap must be a Map/
-                : outcome === 'error'
-                  ? /report Map failure/
-                  : outcome === 'outputError'
-                    ? /font|Font|フォント/
-                    : /RETURN_CODE must be a non-null scalar/,
+              outcome.startsWith('late')
+                ? /Call wire: property/
+                : outcome.includes('Map')
+                  ? /returnMap must be a Map/
+                  : outcome === 'error'
+                    ? /report Map failure/
+                    : outcome === 'outputError'
+                      ? /font|Font|フォント/
+                      : /RETURN_CODE must be a non-null scalar/,
             );
             expect(state.commits).toBe(0);
             expect(state.outputs ?? []).toEqual([]);
@@ -752,46 +752,22 @@ for (const invocation of ['instance', 'session'] as const)
         ).toEqual(state);
       }
       const after = await readRecords(page, rowsUrl, { settle: true });
-      const terminalSuccess = [
-        'lateKeys',
-        'late99',
-        'lateFloat99',
-        'snapshotFloat99',
-        'snapshotCodeAccessor',
-        'snapshotReplacementFloat99',
-        'snapshot99',
-        'lateLong99',
-        'snapshotLong99',
-        'snapshotEpoch',
-        'snapshotValueOnly',
-      ].includes(outcome);
-      if (['zero', 'string99', 'float99'].includes(outcome) || terminalSuccess) {
+      const accessorRefusal = outcome.startsWith('late') || outcome.startsWith('snapshot');
+      if (['zero', 'string99', 'float99'].includes(outcome)) {
         expect(state.status, state.error).toBe('completed');
         const result = invocation === 'instance' ? state.result : state.result.CHILD_RESULT;
         expect(result).toMatchObject({
-          RETURN_CODE: outcome.endsWith('Long99')
-            ? { $xteaLong: '99' }
-            : ['string99', 'late99', 'snapshot99'].includes(outcome)
-              ? '99'
-              : '30',
+          RETURN_CODE: outcome === 'string99' ? '99' : '30',
           RETURN_MESSAGE: '',
           OBJECT: { value: 3 },
           ZERO: 0,
           EMPTY: '',
           NULL_VALUE: null,
           AD_EMPTY: '',
-          ...(outcome === 'lateKeys' ? {} : { AD_NULL: null }),
+          AD_NULL: null,
         });
-        if (outcome === 'snapshotCodeAccessor') expect(result).toHaveProperty('CODE_READS', 1);
         expect(result).not.toHaveProperty('REMOVE_RETURN');
         expect(result).not.toHaveProperty('BD_ZERO');
-        if (outcome === 'lateKeys') {
-          expect(result).not.toHaveProperty('AD_NULL');
-          expect(result).toMatchObject({
-            LATE_OBJECT: { value: 3 },
-            LATE_MAP: { OBJECT: { value: 3 }, ZERO: 0, EMPTY: '', NULL_VALUE: null },
-          });
-        }
         expect(state.result.PARENT_OK).toBe(true);
         if (invocation === 'session')
           expect(state.result).toMatchObject({
@@ -809,9 +785,11 @@ for (const invocation of ['instance', 'session'] as const)
       } else {
         expect(state.status, state.error).toBe('failed');
         expect(state.error).toContain(
-          ['invalidMap99', 'snapshotInvalidMap99'].includes(outcome)
-            ? 'returnMap must be a Map'
-            : 'RETURN_CODE',
+          accessorRefusal
+            ? 'Call wire: property value'
+            : outcome === 'invalidMap99'
+              ? 'returnMap must be a Map'
+              : 'RETURN_CODE',
         );
         expect(state.commits).toBe(0);
         expect(after.records).toEqual(before.records);
@@ -821,7 +799,7 @@ for (const invocation of ['instance', 'session'] as const)
       ).toEqual(
         outcome === 'invalidMap99'
           ? { ...sessionBefore, DELETE_PENDING: 'discard' }
-          : terminalSuccess || outcome.startsWith('late') || outcome.startsWith('snapshot')
+          : accessorRefusal
             ? { ...sessionBefore, DELETE_PENDING: 'pending' }
             : sessionBefore,
       );

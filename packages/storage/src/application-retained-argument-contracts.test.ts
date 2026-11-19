@@ -112,6 +112,54 @@ for (const type of ['XF110', 'XF310'] as const)
       expect(result.commits).toBe(0);
     });
 
+test('XF110 seeds the first list VM after a pre-search self-addressed filter prompt', async () => {
+  const source = 'category.NAME';
+  const f = await setup((m) => {
+    delete m.batch.attributes.InitialListing;
+    const filter = m.batch.filters.find((field) => field.source === source)!;
+    filter.options = `PROMPT_CALL(${m.child.id}),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${source})`;
+    m.child.scripts = [
+      headerRule(`instance.returnMap.put('RETURN_TO','${m.batch.id}');`, 'execute'),
+    ];
+    m.batch.scripts = [
+      headerRule(
+        `
+      if(instance.parmMap.get('RETURN_TO')!=='prior' || instance.returnMap.containsKey('RETURN_TO'))
+        throw Error('first list VM revived consumed return routing');
+      if(instance.parmMap.containsKey('INITIAL_MESSAGE') || instance.returnMap.get('INITIAL_MESSAGE')!=='first')
+        throw Error('first list VM lost the original return message');
+      instance.returnMap.put('FIRST_SEARCH_RAN',true);
+    `,
+        'AR',
+      ),
+    ];
+    m.batch.scripts[0]!.phase = 'AR()';
+  });
+  try {
+    let state = await f.start(f.batch.id, { RETURN_TO: 'prior', INITIAL_MESSAGE: 'first' });
+    const opening = state.pending?.dialog as BatchDialog;
+    expect(opening?.kind).toBe('batch');
+    expect(opening.page).toBeUndefined();
+    state = await f.reply(state, { action: 'batchPrompt', source });
+    const prompted = state.pending?.dialog as BatchDialog;
+    expect(prompted?.kind).toBe('batch');
+    expect(prompted.page).toBeUndefined();
+    state = await f.query(state);
+    expect(
+      (state.pending?.dialog as BatchDialog | undefined)?.page?.records.length,
+    ).toBeGreaterThan(0);
+    const result = await f.reply(state, { cancel: true });
+    expect(result.status, result.error).toBe('completed');
+    expect(result.result).toEqual({
+      INITIAL_MESSAGE: 'first',
+      RETURN_CODE: '21',
+      FIRST_SEARCH_RAN: true,
+    });
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
 test('XF110 no editable filter retains INITIAL_MESSAGE even when its value is not a String', async () => {
   const f = await setup((m) => {
     m.batch.scripts = [];

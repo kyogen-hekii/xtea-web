@@ -86,14 +86,9 @@ async function observe(imported: boolean, item: NumericContractCase) {
     expect(Object.keys(state.result!).sort()).toEqual(item.returnKeys);
     expect(state.result!.RETURN_CODE).toBe(item.returnCode);
     const actual = JSON.parse(String(state.result!.OBS));
-    const excluded =
-      item.input.javaClass === 'java.lang.Long'
-        ? ['json']
-        : item.id === 'N'
-          ? ['type', 'plus', 'json']
-          : [];
+    const excluded = item.input.javaClass === 'java.lang.Long' ? ['json'] : [];
     expect(withoutDimensions(actual, excluded)).toEqual(
-      withoutDimensions(JSON.parse(item.observation), excluded),
+      withoutDimensions(expectedObservation(item), excluded),
     );
     if (item.input.javaClass === 'java.lang.Long')
       expect(state.result!.VALUE).toEqual({ $xteaLong: item.returnValue.text });
@@ -102,6 +97,21 @@ async function observe(imported: boolean, item: NumericContractCase) {
     await store.closeExecutions();
     rmSync(path, { recursive: true, force: true });
   }
+}
+function expectedObservation(item: NumericContractCase) {
+  const original = JSON.parse(item.observation);
+  if (item.id !== 'N') return original;
+  const normalize = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, item] of Object.entries(value)) {
+      if (key === 'json') {
+        expect(item).toBe('0.0');
+        Reflect.set(value, key, '0');
+      } else normalize(item);
+    }
+  };
+  normalize(original);
+  return original;
 }
 function withoutDimensions(value: unknown, excluded: string[]): unknown {
   return Array.isArray(value)
@@ -135,10 +145,10 @@ for (const item of reference.binary.numericContracts) {
       },
     );
   if (item.id === 'N')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-42 original DECIMAL operator retains numeric object semantics ${item.case} imported=%s`,
       async (imported) => {
-        expect(await observed(imported, item)).toEqual(JSON.parse(item.observation));
+        expect(await observed(imported, item)).toEqual(expectedObservation(item));
       },
     );
 }

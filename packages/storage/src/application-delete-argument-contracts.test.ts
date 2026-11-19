@@ -75,6 +75,68 @@ async function setup(
   return { ...f, store, id, reply, state, raw, request };
 }
 
+test.each([
+  'proxyStorage',
+  'extraProxyStorage',
+  'transferIterator',
+  'transferHasInstance',
+  'transferDateSetter',
+] as const)(
+  'RV-05 confirmed DELETE finalization: %s does not dispatch guest hooks',
+  async (mode) => {
+    const f = await setup('instance', mode);
+    const before = f.raw();
+    try {
+      let state = await f.reply(f.state, f.request);
+      state = await f.reply(state, { choice: 0 });
+      for (const title of ['BD Map wait', 'Child Map wait', 'AD Map wait']) {
+        expect(state.pending?.dialog.title).toBe(title);
+        state = await f.reply(state, { choice: 0 });
+      }
+      expect(state.logs).not.toContain('trap ran');
+      expect(state.logs.join('\n')).not.toContain('iterator ran');
+      expect(state.logs).not.toContain('hasInstance ran');
+      expect(state.logs.join('\n')).not.toContain('array setter ran');
+      if (
+        mode === 'transferIterator' ||
+        mode === 'transferHasInstance' ||
+        mode === 'transferDateSetter'
+      ) {
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result).toMatchObject({
+          RETURN_CODE: '30',
+          PARENT_OK: true,
+          AD_NULL: null,
+          AD_EMPTY: '',
+        });
+        if (mode === 'transferDateSetter')
+          expect(state.result?.DATE_TEST).toEqual({
+            when: '1970-01-01T00:00:00.042Z',
+            invalid: null,
+          });
+        expect(state.commits).toBe(1);
+        const after = f.raw();
+        expect(after.rows[0]).toEqual([before.rows[0]![1]]);
+        expect(after.rows.slice(1)).toEqual(before.rows.slice(1));
+        expect(after.history.slice(0, -1)).toEqual(before.history);
+        expect(after.history.at(-1)).toMatchObject({
+          operation: 'delete',
+          function_id: f.aggregate.id,
+        });
+        expect(after.versions).toHaveLength(before.versions.length);
+        expect(after.attributes).toEqual(before.attributes);
+      } else {
+        expect(state.status, state.error).toBe('failed');
+        expect(state.error).toContain('Proxy');
+        expect(state.commits).toBe(0);
+        expect(f.raw()).toEqual(before);
+      }
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
 for (const invocation of ['instance', 'session'] as const)
   for (const outcome of ['zero', 'string99', 'numeric99', 'long99', 'float99'])
     test(`XF310 DELETE ${invocation} preserves adopted ${outcome} Map across BD/AD/child waits, recovery and replay`, async () => {
@@ -177,9 +239,7 @@ for (const invocation of ['instance', 'session'] as const)
       }
       expect(state.status, JSON.stringify(state)).toBe('failed');
       expect(state.error).toMatch(
-        ['invalidMap99', 'snapshotInvalidMap99'].includes(outcome)
-          ? /returnMap must be a Map/
-          : /RETURN_CODE/,
+        outcome === 'invalidMap99' ? /returnMap must be a Map/ : /Call wire: property value/,
       );
       expect(state.commits).toBe(0);
       expect(f.raw()).toEqual({
@@ -193,28 +253,19 @@ for (const invocation of ['instance', 'session'] as const)
 
 for (const invocation of ['instance', 'session'] as const)
   for (const outcome of ['lateKeys', 'late99', 'snapshotKeys'])
-    test(`RV-09 DELETE ${invocation}/${outcome} returns the same final keys, code and aliases as its graph`, async () => {
+    test(`D16(a) DELETE ${invocation}/${outcome} refuses an accessor instead of publishing its mutated graph`, async () => {
       const f = await setup(invocation, outcome);
+      const before = f.raw();
       let state = await f.reply(f.state, f.request);
       state = await f.reply(state, { choice: 0 });
       for (let wait = 0; wait < 3; wait++) state = await f.reply(state, { choice: 0 });
-      expect(state.status, state.error).toBe('completed');
-      const result = invocation === 'instance' ? state.result! : state.result!.CHILD_RESULT;
-      expect(result).toMatchObject({
-        RETURN_CODE: outcome === 'late99' ? '99' : '30',
-        RETURN_MESSAGE: '',
-        OBJECT: { value: 3 },
+      expect(state.status, state.error).toBe('failed');
+      expect(state.error).toContain('Call wire: property value');
+      expect(state.commits).toBe(0);
+      expect(f.raw()).toEqual({
+        ...before,
+        attributes: { ...before.attributes, DELETE_PENDING: 'pending' },
       });
-      if (outcome !== 'late99') {
-        expect(result).not.toHaveProperty('AD_NULL');
-        expect(result).toMatchObject({
-          LATE_OBJECT: { value: 3 },
-          LATE_MAP: { OBJECT: { value: 3 }, ZERO: 0, EMPTY: '', NULL_VALUE: null },
-        });
-      }
-      expect(state.commits).toBe(1);
-      expect(f.raw().rows[0]).toHaveLength(1);
-      expect(f.raw().attributes).toHaveProperty('DELETE_PENDING', 'pending');
     });
 
 for (const invocation of ['instance', 'session'] as const)
@@ -229,7 +280,7 @@ for (const invocation of ['instance', 'session'] as const)
     'snapshotEpoch',
     'snapshotValueOnly',
   ])
-    test(`RV-10/11/12 DELETE ${invocation}/${outcome} finalizes the native code and preserves returned Map identity/mutations`, async () => {
+    test(`D16(a) DELETE ${invocation}/${outcome} refuses an accessor before publishing and committing`, async () => {
       const f = await setup(invocation, outcome);
       const before = f.raw();
       let state = await f.reply(f.state, f.request);
@@ -239,36 +290,17 @@ for (const invocation of ['instance', 'session'] as const)
         state = await f.reply(waiting, { choice: 0 });
         expect(await f.reply(waiting, { choice: 0 })).toEqual(state);
       }
-      expect(state.status, state.error).toBe('completed');
-      const result = invocation === 'instance' ? state.result! : state.result!.CHILD_RESULT;
-      expect(result).toMatchObject({
-        RETURN_CODE: outcome.endsWith('Long99')
-          ? { $xteaLong: '99' }
-          : outcome === 'snapshot99'
-            ? '99'
-            : '30',
-        RETURN_MESSAGE: '',
-        OBJECT: { value: 3 },
-        AD_NULL: null,
+      expect(state.status, state.error).toBe('failed');
+      expect(state.error).toContain('Call wire: property value');
+      expect(state.commits).toBe(0);
+      expect(f.raw()).toEqual({
+        ...before,
+        attributes: { ...before.attributes, DELETE_PENDING: 'pending' },
       });
-      if (outcome === 'snapshotCodeAccessor') expect(result).toHaveProperty('CODE_READS', 1);
-      expect(state.result!.PARENT_OK).toBe(true);
-      if (invocation === 'session') expect(state.result!.RETURN_CODE).toBe('00');
-      expect(state.commits).toBe(1);
-      const after = f.raw();
-      expect(after.rows[0]).toEqual([before.rows[0]![1]]);
-      expect(after.rows.slice(1)).toEqual(before.rows.slice(1));
-      expect(after.history.slice(0, -1)).toEqual(before.history);
-      expect(after.history.at(-1)).toMatchObject({
-        operation: 'delete',
-        function_id: f.aggregate.id,
-      });
-      expect(after.versions).toHaveLength(before.versions.length);
-      expect(after.attributes).toEqual({ ...before.attributes, DELETE_PENDING: 'pending' });
     });
 
 for (const outcome of ['missing', 'null', 'object', 'invalidMap', 'cancel', 'error'])
-  test(`XF310 DELETE ${outcome} is not repaired to30 or committed`, async () => {
+  test(`XF310 DELETE ${outcome} preserves the native close or Map refusal`, async () => {
     const f = await setup('instance', outcome);
     const before = f.raw();
     let state = await f.reply(f.state, f.request);
@@ -279,16 +311,34 @@ for (const outcome of ['missing', 'null', 'object', 'invalidMap', 'cancel', 'err
     }
     if (outcome === 'cancel') {
       expect(state.status, state.error).toBe('completed');
-      expect(state.result!.RETURN_CODE).toBe('21');
+      expect(state.result!.RETURN_CODE).toBe('30');
       expect(state.result!.RETURN_MESSAGE).toBe('');
       expect(state.logs).toContain('delete cancelled');
+      expect(state.pending).toBeUndefined();
+      expect(state.commits).toBe(1);
+      const after = f.raw();
+      expect(after.rows).toEqual([[before.rows[0]![1]], ...before.rows.slice(1)]);
+      expect(after.history.slice(0, -1)).toEqual(before.history);
+      expect(after.history.at(-1)).toMatchObject({
+        operation: 'delete',
+        function_id: f.aggregate.id,
+        after_json: null,
+      });
+      expect(
+        after.versions.filter(
+          (version) => !before.versions.some((prior) => prior.token === version.token),
+        ),
+      ).toMatchObject([
+        { table_id: f.header.id, record_key: JSON.stringify(Object.values(f.key)) },
+      ]);
+      expect(after.versions).toHaveLength(before.versions.length);
+      expect(after.attributes).toEqual(before.attributes);
+      return;
     } else if (outcome === 'error') {
-      // Retained owner exposes actionable rule failures without losing the draft.
-      expect(state.status).toBe('waiting');
-      expect(state.pending!.dialog.message).toContain('delete script error');
-      state = await f.reply(state, { cancel: true });
       expect(state.status, state.error).toBe('completed');
-      expect(state.result!.RETURN_CODE).toBe(0);
+      expect(state.pending).toBeUndefined();
+      expect(state.logs.join('\n')).toContain('delete script error');
+      expect(state.result!.RETURN_CODE).toBe('99');
     } else {
       expect(state.status, JSON.stringify(state)).toBe('failed');
       expect(state.error).toMatch(

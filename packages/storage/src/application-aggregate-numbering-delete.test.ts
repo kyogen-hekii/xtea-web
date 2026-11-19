@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +8,7 @@ import {
   newTable,
   newField,
   newFunction,
+  executionReplySchema,
   type AggregateDialog,
   type AggregateWrite,
   type ExecutionState,
@@ -14,6 +16,8 @@ import {
 } from '@xtea/model';
 import { aggregateNumberingDeleteFixture } from '../../../tests/fixtures/aggregate-numbering-delete';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
+import { RuleExecution } from './application-rule-execution';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -417,31 +421,1007 @@ test('DELETE confirms/cancels before rules; removed detail BD/header AS then det
   }
 });
 
-test('DELETE has no implicit cascade, enforces numbered restrictions and rolls back rows/audit/revisions on late header BD/AD veto', async () => {
-  for (const failure of ['remaining-reference', 'BD', 'AD', 'detail-BD', 'detail-AD'] as const) {
+test.each(
+  (['manual', 'candidate', 'call'] as const).flatMap((mode) =>
+    (['save', 'cancel', 'variant', 'getNumber', 'setNumber', 'childNumber'] as const).map(
+      (ending) => [mode, ending] as const,
+    ),
+  ),
+)('RV-05/06 %s admission versus offer projection: %s', async (mode, ending) => {
+  const f = setup(false, 0);
+  const numbers = numberingFixture('Admission').numbers;
+  const audit = newTable('AdmissionAudit', 'BC audit');
+  audit.fields = [{ ...newField('ID', 'Issued'), nullable: false }];
+  audit.keys = [{ type: 'PK', fields: ['ID'] }];
+  const variants = systemVariantsFixture('AdmissionVariants');
+  f.document.tables.push(numbers, audit, variants.table);
+  f.document.attributes.NumberingTable = numbers.id;
+  f.document.attributes.VariantsTable = variants.table.id;
+  f.document.functions.push(
+    newFunction('AdmissionControl', numbers, 'XF200'),
+    ...variants.document.functions,
+  );
+  const put = (key: string) =>
+    `var op=instance.createTableOperator('Insert','${audit.id}');op.setValueOf('ID','${key}');op.execute();`;
+  const parent = newFunction('AdmissionParent', f.header, 'XF000');
+  parent.scripts = [
+    script(
+      'parent',
+      'execute',
+      '',
+      `
+      ${put('checkpoint')} instance.commit();
+      ${put('pending-parent')}
+      try { instance.callFunction('${f.aggregate.id}'); } catch(e) {}
+      if (${ending === 'cancel'}) instance.rollback();
+      else { try { instance.commit(); } catch(e) {} }
+    `,
+    ),
+  ];
+  f.document.functions.push(parent);
+  const persistent =
+    ending === 'variant'
+      ? "session.setSystemVariant('PROJECTION_KEY','forbidden');"
+      : ending === 'getNumber'
+        ? "session.getNextNumber('PLAIN');"
+        : ending === 'setNumber'
+          ? "session.setNextNumber('PLAIN',30);"
+          : ending === 'childNumber'
+            ? "instance.callFunction('AdmissionReserve');"
+            : '';
+  const child = newFunction('AdmissionChild', f.header, 'XF000');
+  child.scripts = [
+    script(
+      'return',
+      'execute',
+      '',
+      "instance.returnMap.put('LABEL','from action');instance.returnMap.put('RETURN_CODE','10');",
+    ),
+  ];
+  f.document.functions.push(child);
+  const real = newFunction('AdmissionReserve', f.header, 'XF000');
+  real.scripts = [
+    script('get', 'execute', '', "instance.returnMap.put('NEXT',session.getNextNumber('PLAIN'));"),
+  ];
+  f.document.functions.push(real);
+  const button = f.aggregate.buttons.length;
+  f.aggregate.buttons.push({
+    caption: 'Add',
+    action: `CALL_TO_ADD(${child.id}) GET_FROM(LABEL) GET_TO(${f.line.id}.TEXT)`,
+    position: 4,
+  });
+  f.aggregate.addRowList = {
+    table: f.header.id,
+    columns: [{ source: f.header.id + '.TITLE', caption: 'Candidate', options: '', visible: true }],
+    filters: [],
+    buttons: [{ action: 'ADD_SELECTED', caption: 'Add', attributes: {} }],
+    mapping: [{ from: f.header.id + '.TITLE', to: f.line.id + '.TEXT' }],
+    headerMapping: [],
+    fixedWhere: '',
+    orderBy: '',
+    attributes: {},
+  };
+  f.aggregate.details[0]!.scripts.push(
+    script(
+      'bc',
+      'BC',
+      'AR()',
+      `
+      if(!instance.getVariant('once')) {
+        instance.setVariant('once',true);
+        var first=session.getNextNumber('PLAIN');
+        var second=session.getNextNumber('PLAIN');
+        if(first!=='N007' || second!=='N008') throw Error('provisional sequence');
+        var control=instance.createTableOperator('Select','${numbers.id}');
+        if(!control.next() || String(control.getValueOf('NRCURRENT'))!=='9' ||
+          String(control.getValueOf('UPDCOUNTER'))!=='2') throw Error('SQL cannot see provisional numbering');
+        ${put('N007')}
+        var text=${f.line.id}_TEXT, warning=text.warning, readOnce=false;
+        Object.defineProperty(text,'warning',{
+          configurable:true,
+          get:function(){
+            if (!readOnce) {
+              readOnce=true;
+              instance.setProcessLog('first offer getter ran');
+              ${put('getter')}
+              try { ${persistent} } catch(e) { try { instance.commit(); } catch(e) {} }
+            }
+            return warning;
+          },
+          set:function(value){warning=value;}
+        });
+      }
+    `,
+    ),
+  );
+  const revision = f.apply();
+  f.store.writeApplicationRecord(f.id, 'AdmissionControl', 'create', {
+    definitionRevision: revision,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '7', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+  });
+  f.store.writeApplicationRecord(f.id, variants.document.functions[0]!.id, 'create', {
+    definitionRevision: revision,
+    values: {
+      IDVARIANT: 'PROJECTION_KEY',
+      TXNAME: 'Projection',
+      TXTYPE: 'STRING',
+      TXVALUE: 'before',
+    },
+  });
+  const snapshot = (live?: DatabaseSync) => {
+    const db = live ?? openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    try {
+      return {
+        control: db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, numbers.id)))
+          .all(),
+        audit: db
+          .prepare('SELECT ID FROM ' + quote(physicalTable(db, f.document.id, audit.id)))
+          .all(),
+        variant: db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, variants.table.id)))
+          .all(),
+        header: db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.header.id)))
+          .all(),
+        rows: db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.line.id)))
+          .all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      if (!live) db.close();
+    }
+  };
+  const journal = () => readFileSync(join(f.store.root, f.id, 'data.sqlite3.numbers'));
+  const originalJournal = journal();
+  const before = snapshot();
+  let live: DatabaseSync | undefined;
+  const states = RuleExecution.prototype.states;
+  const probe = vi.spyOn(RuleExecution.prototype, 'states').mockImplementation(function (
+    this: RuleExecution,
+    ...args
+  ) {
+    live = (this as unknown as { db: DatabaseSync }).db;
+    return states.apply(this, args);
+  });
+  try {
+    let state = await f.start(f.key, {}, ending === 'save' ? f.aggregate.id : parent.id);
+    const checkpoint = snapshot();
+    if (ending !== 'save') {
+      expect(state.commits).toBe(1);
+      expect(checkpoint.audit).toEqual([{ ID: 'checkpoint' }]);
+      expect(checkpoint.history).toHaveLength(before.history.length + 1);
+      expect(checkpoint.versions).toHaveLength(before.versions.length + 1);
+    }
+    const offered = dialog(state).snapshot;
+    const addition = { key: offered.header.key, revision: offered.revision };
+    const request = input(state);
+    if (mode === 'manual') {
+      const rowId = randomUUID(),
+        values = { TEXT: 'manual' };
+      request.rows.push({ operation: 'create', rowId, values });
+      state = await f.reply(state, {
+        action: 'aggregateRow',
+        aggregate: request,
+        row: { rowId, version: 1, values },
+      });
+    } else if (mode === 'candidate') {
+      state = await f.reply(state, {
+        action: 'aggregateAddition',
+        aggregateAddition: {
+          ...addition,
+          action: 'list',
+          draft: { header: {}, rows: [] },
+          query: {},
+        },
+      });
+      const list = dialog(state).snapshot.rowAddition!;
+      const candidate = list.candidates![0]!;
+      state = await f.reply(state, {
+        action: 'aggregateAddition',
+        aggregateAddition: {
+          ...addition,
+          action: 'select',
+          offerId: list.offerId,
+          selections: [{ key: candidate.key, revision: candidate.revision }],
+        },
+      });
+    } else {
+      state = await f.reply(state, {
+        action: 'aggregateAddition',
+        aggregateAddition: {
+          ...addition,
+          action: 'call',
+          button,
+          draft: { header: {}, rows: [] },
+        },
+      });
+    }
+    expect(state.logs.filter((log) => log === 'first offer getter ran')).toHaveLength(1);
+    if (persistent) {
+      expect(state.status).toBe('failed');
+      expect(state.error).toContain('Webの画面表示中');
+      expect(state.pending).toBeUndefined();
+      expect(state.commits).toBe(1);
+      expect(snapshot()).toEqual(checkpoint);
+      expect(journal()).toEqual(originalJournal);
+      expect(f.apply()).toBe(revision + 1);
+      return;
+    }
+    expect(dialog(state).message).toBe('');
+    expect(snapshot()).toEqual(checkpoint);
+    const pending = snapshot(live!);
+    const business = ending === 'save' ? ['N007'] : ['N007', 'checkpoint', 'pending-parent'];
+    expect(pending.audit.map(({ ID }) => ID).sort()).toEqual(business);
+    expect(pending.control).toEqual(checkpoint.control);
+    expect(pending.variant).toEqual(checkpoint.variant);
+    expect(pending.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+    expect(
+      pending.history
+        .slice(checkpoint.history.length)
+        .map((row) => JSON.parse(String(row.after_json)).rows[0].ID)
+        .sort(),
+    ).toEqual(ending === 'save' ? ['N007'] : ['N007', 'pending-parent']);
+    expect(pending.versions.slice(0, checkpoint.versions.length)).toEqual(checkpoint.versions);
+    expect(
+      pending.versions
+        .slice(checkpoint.versions.length)
+        .map((row) => row.record_key)
+        .sort(),
+    ).toEqual(ending === 'save' ? ['["N007"]'] : ['["N007"]', '["pending-parent"]']);
+    expect(journal()).toEqual(originalJournal);
+    if (ending === 'cancel') {
+      state = await f.reply(state, { cancel: true });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.commits).toBe(1);
+      expect(snapshot()).toEqual(checkpoint);
+      expect(journal()).toEqual(originalJournal);
+      return;
+    }
+    state = await f.reply(state, { action: 'check', aggregate: dialog(state).input ?? request });
+    expect(dialog(state).message).toContain('まだ保存');
+    expect(snapshot()).toEqual(before);
+    state = await f.reply(state, { action: 'save', aggregate: dialog(state).input });
+    expect(state.status, state.error).toBe('completed');
+    const after = snapshot();
+    expect(after.rows).toHaveLength(before.rows.length + 1);
+    expect(after.audit).toEqual([{ ID: 'N007' }]);
+    expect(after.control).toEqual(before.control);
+    expect(after.variant).toEqual(before.variant);
+    expect(after.history).toHaveLength(before.history.length + 3);
+    expect(after.versions).toHaveLength(before.versions.length + 2);
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    try {
+      const key = [f.document.id, audit.id, '["N007"]'];
+      const version = db
+        .prepare(
+          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .get(...key);
+      expect(version?.token).toBeDefined();
+      expect(
+        after.history.some((row) => String(row.after_json ?? JSON.stringify(row)).includes('N007')),
+      ).toBe(true);
+    } finally {
+      db.close();
+    }
+    expect(journal()).toEqual(originalJournal);
+    const reserved = await f.start(f.key, {}, real.id);
+    expect(reserved.result?.NEXT).toBe('N007');
+    expect(snapshot().control).toMatchObject([{ NRCURRENT: 8, UPDCOUNTER: 1 }]);
+    expect(journal()).not.toEqual(originalJournal);
+  } finally {
+    probe.mockRestore();
+    await f.store.closeExecutions();
+  }
+});
+
+test('RV-FIX-1118c-1111A-02 conflicting provisional counter fails atomically through guest catch', async () => {
+  const f = setup(false, 0);
+  const numbers = numberingFixture('Conflict').numbers;
+  const audit = newTable('ConflictAudit', 'BC audit');
+  audit.fields = [{ ...newField('ID', 'ID'), nullable: false }];
+  audit.keys = [{ type: 'PK', fields: ['ID'] }];
+  f.document.tables.push(numbers, audit);
+  f.document.attributes.NumberingTable = numbers.id;
+  f.document.functions.push(newFunction('ConflictControl', numbers, 'XF200'));
+  const root = newFunction('ConflictParent', f.header, 'XF000');
+  root.scripts = [
+    script(
+      'caller',
+      'execute',
+      '',
+      `try { instance.callFunction('${f.aggregate.id}'); } catch(error) {} try { instance.commit(); } catch(error) {}`,
+    ),
+  ];
+  f.document.functions.push(root);
+  f.aggregate.details[0]!.scripts.push(
+    script(
+      'bc',
+      'BC',
+      'BR()',
+      `
+    session.getNextNumber('PLAIN');
+    var change=instance.createTableOperator('Update','${numbers.id}');change.addKeyValue('IDNUMBER','PLAIN');change.setValueOf('NRCURRENT',99);change.execute();
+    try { session.getNextNumber('PLAIN'); } catch(error) {}
+    var put=instance.createTableOperator('Insert','${audit.id}');put.setValueOf('ID','tail');put.execute();`,
+    ),
+  );
+  const revision = f.apply();
+  f.store.writeApplicationRecord(f.id, 'ConflictControl', 'create', {
+    definitionRevision: revision,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '7', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+  });
+  const before = f.raw(),
+    path = join(f.store.root, f.id, 'data.sqlite3');
+  const journal = readFileSync(path + '.numbers');
+  try {
+    let state = await f.start(f.key, {}, root.id);
+    const request = input(state),
+      rowId = randomUUID(),
+      values = { TEXT: 'refused' };
+    request.rows.push({ operation: 'create', rowId, values });
+    state = await f.reply(state, {
+      action: 'aggregateRow',
+      aggregate: request,
+      row: { rowId, version: 1, values },
+    });
+    expect(state.status).toBe('failed');
+    expect(state.error).toContain('仮採番');
+    expect(state.commits).toBe(0);
+    expect(f.raw()).toEqual(before);
+    expect(readFileSync(path + '.numbers')).toEqual(journal);
+    const db = openDatabase(path);
+    try {
+      expect(
+        db
+          .prepare(
+            'SELECT NRCURRENT,UPDCOUNTER FROM ' +
+              quote(physicalTable(db, f.document.id, numbers.id)),
+          )
+          .all(),
+      ).toEqual([{ NRCURRENT: 7, UPDCOUNTER: 0 }]);
+      expect(
+        db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, audit.id))).all(),
+      ).toEqual([]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
+test.each([
+  ['root', false],
+  ['nested', false],
+  ['root', true],
+  ['nested', true],
+] as const)(
+  'RV-FIX-1118c-1111A-02 CALL_TO_ADD restore constraint is terminal for a %s editor (throwing getter=%s)',
+  async (owner, throwingGetter) => {
+    const f = setup(false, 0);
+    const numbers = numberingFixture('Restore').numbers;
+    numbers.keys.push({ type: 'SK', fields: ['NRCURRENT'] });
+    const audit = newTable('RestoreAudit', 'BC audit');
+    audit.fields = [{ ...newField('ID', 'ID'), nullable: false }];
+    audit.keys = [{ type: 'PK', fields: ['ID'] }];
+    f.document.tables.push(numbers, audit);
+    f.document.attributes.NumberingTable = numbers.id;
+    const control = newFunction('RestoreControl', numbers, 'XF200');
+    const child = newFunction('RestoreChild', f.header, 'XF000');
+    child.scripts = [
+      script(
+        'return',
+        'execute',
+        '',
+        "instance.returnMap.put('LABEL','mapped');instance.returnMap.put('RETURN_CODE','10');",
+      ),
+    ];
+    const put = (key: string) =>
+      `var put=instance.createTableOperator('Insert','${audit.id}');put.setValueOf('ID','${key}');put.execute();`;
+    const root = newFunction('RestoreParent', f.header, 'XF000');
+    root.scripts = [
+      script(
+        'caller',
+        'execute',
+        '',
+        `
+        ${put('pending-parent')}
+        try { instance.callFunction('${f.aggregate.id}'); } catch(error) {}
+        try { instance.commit(); } catch(error) {}
+      `,
+      ),
+    ];
+    f.document.functions.push(control, child, root);
+    const button = f.aggregate.buttons.length;
+    f.aggregate.buttons.push({
+      caption: 'Add',
+      action: `CALL_TO_ADD(${child.id}) GET_FROM(LABEL) GET_TO(${f.line.id}.TEXT)`,
+      position: 4,
+    });
+    f.aggregate.details[0]!.scripts.push(
+      script(
+        'bc',
+        'BC',
+        'AR()',
+        `
+        if (Entries_TEXT.value === 'first draft') {
+          ${put('pending-editor')}
+          instance.setProcessLog('pending editor write');
+        } else {
+          var issued=session.getNextNumber('PLAIN');
+          if (issued!=='N007') throw Error('wrong provisional value');
+          var row=instance.createTableOperator('Insert','${numbers.id}');
+          row.setValueOf('IDNUMBER','OTHER');row.setValueOf('NRCURRENT',7);
+          row.setValueOf('NRNUMDIGIT',3);row.setValueOf('TXPREFIX','B');row.setValueOf('FGWITHCD','F');
+          row.execute();
+          ${put('pending-mapped')}
+          instance.setProcessLog('BC inserted the competing control row');
+          ${
+            throwingGetter
+              ? `
+          // The explicit value-origin read is done by refreshOffer, not normal BC serialization.
+          var text=Entries_TEXT, assigned=text.ruleAssigned, reads=0;
+          Object.defineProperty(text,'ruleAssigned',{
+            configurable:true,
+            get:function(){
+              if (++reads===1) instance.setProcessLog('first offer refresh succeeded');
+              if (reads===2) throw Error('one-shot recovery getter failure');
+              return assigned;
+            },
+            set:function(value){assigned=value;}
+          });`
+              : ''
+          }
+        }
+      `,
+      ),
+    );
+    const definitionRevision = f.apply();
+    f.store.writeApplicationRecord(f.id, control.id, 'create', {
+      definitionRevision,
+      values: { IDNUMBER: 'PLAIN', NRCURRENT: '7', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+    });
+    const path = join(f.store.root, f.id, 'data.sqlite3');
+    const journal = readFileSync(path + '.numbers');
+    const snapshot = () => {
+      const db = openDatabase(path);
+      try {
+        const read = (table: string) =>
+          db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table))).all();
+        return { ...f.raw(), control: read(numbers.id), audit: read(audit.id) };
+      } finally {
+        db.close();
+      }
+    };
+    const before = snapshot();
+    try {
+      let state = await f.start(f.key, {}, owner === 'nested' ? root.id : f.aggregate.id);
+      const request = input(state),
+        rowId = randomUUID(),
+        values = { TEXT: 'first draft' };
+      request.rows.push({ operation: 'create', rowId, values });
+      state = await f.reply(state, {
+        action: 'aggregateRow',
+        aggregate: request,
+        row: { rowId, version: 1, values },
+      });
+      expect(dialog(state).message).toBe('');
+      expect(state.logs).toContain('pending editor write');
+      const offered = dialog(state).snapshot;
+      state = await f.reply(state, {
+        action: 'aggregateAddition',
+        aggregateAddition: {
+          key: offered.header.key,
+          revision: offered.revision,
+          action: 'call',
+          button,
+          draft: {
+            header: {},
+            rows: [{ operation: 'create', rowId, values: { ...f.rowLinks(f.key), ...values } }],
+          },
+        },
+      });
+      expect(state.status, state.error ?? state.pending?.dialog.message).toBe('failed');
+      expect(state.logs).toContain('BC inserted the competing control row');
+      if (throwingGetter) expect(state.logs).toContain('first offer refresh succeeded');
+      expect(state.error).toContain('確認用の仮採番を安全に反映できません。');
+      expect(state.pending).toBeUndefined();
+      expect(state.commits).toBe(0);
+      expect(snapshot()).toEqual(before);
+      expect(readFileSync(path + '.numbers')).toEqual(journal);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each(['window', 'MENU'] as const)(
+  'RV-FIX-1118c-1111A-01 %s close preserves the nested read and checkpoint but not BC SQL',
+  async (source) => {
+    const f = setup(false, 0);
+    const log = newTable('CancelAudit', 'cancel audit');
+    log.fields = [{ ...newField('ID', 'ID'), nullable: false }];
+    log.keys = [{ type: 'PK', fields: ['ID'] }];
+    f.document.tables.push(log);
+    const insert = (key: string) =>
+      `var w=instance.createTableOperator('Insert','${log.id}');w.setValueOf('ID','${key}');w.execute();`;
+    const root = newFunction('CancelParent', f.header, 'XF000');
+    root.scripts = [
+      script(
+        'call',
+        'execute',
+        '',
+        `${insert('checkpoint')}instance.commit();instance.callFunction('${f.aggregate.id}');instance.commit();`,
+      ),
+    ];
+    f.document.functions.push(root);
+    f.aggregate.scripts.push(script('read', 'AR', 'BR()', insert('read')));
+    f.aggregate.details[0]!.scripts.push(script('bc', 'BC', 'BR()', insert('bc')));
+    f.apply();
+    const before = f.raw();
+    try {
+      let state = await f.start(f.key, {}, root.id);
+      const request = input(state),
+        rowId = randomUUID(),
+        values = { TEXT: 'unsaved' };
+      request.rows.push({ operation: 'create', rowId, values });
+      state = await f.reply(state, {
+        action: 'aggregateRow',
+        aggregate: request,
+        row: { rowId, version: 1, values },
+      });
+      expect(dialog(state).message).toBe('');
+      state = await f.reply(state, { cancel: true, ...(source === 'MENU' ? { source } : {}) });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('21');
+      expect(state.commits).toBe(2);
+      const after = f.raw();
+      expect(after.header).toEqual(before.header);
+      expect(after.rows).toEqual(before.rows);
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+      try {
+        expect(
+          db
+            .prepare(
+              'SELECT ID FROM ' + quote(physicalTable(db, f.document.id, log.id)) + ' ORDER BY ID',
+            )
+            .all(),
+        ).toEqual([{ ID: 'checkpoint' }, { ID: 'read' }]);
+        expect(
+          db
+            .prepare(
+              'SELECT record_key FROM xtea_app_versions WHERE document=? AND table_id=? ORDER BY record_key',
+            )
+            .all(f.document.id, log.id),
+        ).toEqual([{ record_key: '["checkpoint"]' }, { record_key: '["read"]' }]);
+      } finally {
+        db.close();
+      }
+      expect(after.history).toHaveLength(before.history.length + 2);
+      expect(after.versions).toHaveLength(before.versions.length + 2);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test.each([
+  'header BD',
+  'header AD',
+  'detail AD',
+  'header AD error',
+  'header AD error and cancel',
+  'detail AD error',
+  'detail AD error and cancel',
+  'detail AD exception',
+  'detail AD error and header BD veto',
+  'detail AD header error without header BD',
+  'detail AD header error with held header BD',
+  'detail AD header error and active header BD',
+  'detail AD header error, cancel and active header BD',
+] as const)('RV-FIX-1118c-1111A-03 confirmed DELETE: %s', async (phase) => {
+  const f = setup();
+  const cancel = "instance.cancelWithMessage('');";
+  // XF310:1028–1037 binds the shared header in detail AD; :8219–8240 counts header
+  // errors only when a header BD rule is selected (none or Hold only returns 0).
+  const headerMark = phase.startsWith('detail AD header error');
+  const headerBd = phase !== 'detail AD header error without header BD';
+  const heldBd = phase === 'detail AD header error with held header BD';
+  f.aggregate.details[0]!.scripts.push(
+    script(
+      'detailAfter',
+      'AD',
+      '',
+      `
+        instance.setProcessLog('detail AD '+Entries_POS.value);
+        ${phase === 'detail AD' ? `if(String(Entries_POS.value)==='1') ${cancel}` : ''}
+        if (String(Entries_POS.value)==='2') {
+          ${phase.startsWith('detail AD error') ? "Entries_TEXT.setError('second detail AD diagnostic');" : ''}
+          ${phase === 'detail AD error and cancel' ? cancel : ''}
+          ${phase === 'detail AD exception' ? "throw Error('second detail AD exception');" : ''}
+          ${headerMark ? "Documents_TITLE.setError('detail AD header diagnostic');" : ''}
+          ${phase === 'detail AD header error, cancel and active header BD' ? cancel : ''}
+        }
+      `,
+    ),
+  );
+  const headerBefore = script(
+    'headerBefore',
+    'BD',
+    '',
+    `
+        instance.setProcessLog('header BD');
+        ${phase === 'header BD' ? cancel : ''}
+        ${phase === 'detail AD error and header BD veto' ? "Documents_TITLE.setError('header BD veto');" : ''}
+      `,
+  );
+  if (heldBd) headerBefore.attributes.Hold = 'T';
+  if (headerBd) f.aggregate.scripts.push(headerBefore);
+  f.aggregate.scripts.push(
+    script(
+      'headerAfter',
+      'AD',
+      '',
+      `
+        instance.setProcessLog('header AD');
+        ${phase.startsWith('header AD error') ? "Documents_TITLE.setError('header AD diagnostic');" : ''}
+        ${phase === 'header AD' || phase === 'header AD error and cancel' ? cancel : ''}
+      `,
+    ),
+  );
+  f.apply();
+  const before = f.raw();
+  try {
+    let state = await f.start();
+    const request = input(state);
+    request.rows.forEach((row) => (row.operation = 'delete'));
+    state = await f.reply(state, { action: 'delete', aggregate: request });
+    state = await f.reply(state, { choice: 0 });
+    const events = state.logs.filter((line) => /^(detail|header) (BD|AD)/.test(line));
+    if (phase === 'detail AD exception') {
+      expect(events).toEqual(['detail AD 1', 'detail AD 2']);
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.pending).toBeUndefined();
+      expect(state.logs.join('\n')).toContain('second detail AD exception');
+      expect(state.commits).toBe(0);
+      expect(f.raw()).toEqual(before);
+      return;
+    }
+    if (
+      phase === 'detail AD error and header BD veto' ||
+      phase === 'detail AD header error and active header BD' ||
+      // XF310:1086–1092, 1919–1947, 2269–2277: cancel only marks closing; the BD veto
+      // rolls back and keeps the editor open, so the caller must not resume yet.
+      phase === 'detail AD header error, cancel and active header BD'
+    ) {
+      expect(events).toEqual(['detail AD 1', 'detail AD 2', 'header BD']);
+      expect(dialog(state).message).toContain(
+        headerMark ? 'detail AD header diagnostic' : 'header BD veto',
+      );
+      expect(state.result).toBeUndefined();
+      expect(state.commits).toBe(0);
+      expect(f.raw()).toEqual(before);
+      state = await f.reply(state, { cancel: true });
+      expect(state.result?.RETURN_CODE).toBe('21');
+      expect(f.raw()).toEqual(before);
+      return;
+    }
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('30');
+    expect(state.commits).toBe(1);
+    // Only the no-rule and Hold-only header BD cases reach here with a header mark.
+    expect(events).toEqual(
+      headerMark
+        ? ['detail AD 1', 'detail AD 2', 'header AD']
+        : ['detail AD 1', 'detail AD 2', 'header BD', 'header AD'],
+    );
+    const after = f.raw();
+    expect(after.header).toEqual(before.header.filter((row) => row.REGION === f.otherKey.REGION));
+    expect(after.rows).toEqual(before.rows.filter((row) => row.AREA === f.otherKey.REGION));
+    const audit = after.history.slice(before.history.length);
+    expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+    expect(audit.map((row) => [row.operation, JSON.parse(String(row.before_json)).key])).toEqual([
+      ['delete', { ...f.rowLinks(f.key), POS: '1' }],
+      ['delete', { ...f.rowLinks(f.key), POS: '2' }],
+      ['delete', f.key],
+    ]);
+    expect(after.versions).toHaveLength(before.versions.length);
+    const changed = after.versions.filter(
+      (row) => !before.versions.some((prior) => prior.token === row.token),
+    );
+    expect(changed.map((row) => JSON.parse(String(row.record_key)))).toEqual([
+      [f.key.REGION, f.key.DOC],
+      [f.key.REGION, f.key.DOC, '1'],
+      [f.key.REGION, f.key.DOC, '2'],
+    ]);
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
+test.each([
+  'delete retry',
+  'stale delete retry',
+  'delete with declined choice',
+  'delete with confirmed choice',
+  'window',
+  'MENU',
+  'add',
+  'execute add',
+  'update',
+  'implicit update',
+  'check',
+  'call',
+  'remove',
+  'output',
+  'output reply',
+  'reload',
+  'discard',
+  'row refresh',
+  'candidate list',
+  'candidate select',
+  'candidate prompt',
+  'candidate cancel',
+  'candidate finish',
+  'prompt',
+  'other action',
+  'tampered delete',
+] as const)(
+  'RV-FIX-1118c-1111A-03 retained closing mark after a DELETE veto: %s',
+  async (action) => {
+    const refusing = action !== 'window' && action !== 'MENU';
     const f = setup();
-    if (failure === 'BD' || failure === 'AD')
+    f.aggregate.details[0]!.scripts.push(
+      script('bc', 'BC', 'BR()', "instance.setProcessLog('BC ran');"),
+      script(
+        'ad',
+        'AD',
+        '',
+        `
+        instance.setProcessLog('detail AD '+Entries_POS.value);
+        if (String(Entries_POS.value)==='2') {
+          instance.setVariant('didVeto', true);
+          Documents_TITLE.setError('marked by detail AD');
+          instance.cancelWithMessage('');
+        }
+      `,
+      ),
+      script('au', 'AU', '', "instance.setProcessLog('detail AU '+Entries_POS.value);"),
+    );
+    f.aggregate.scripts.push(
+      script('bd', 'BD', '', "instance.setProcessLog('header BD');"),
+      script('ad', 'AD', '', "instance.setProcessLog('header AD');"),
+      script(
+        'bu',
+        'BU',
+        'BR()',
+        "if (instance.getVariant('didVeto')) { instance.setProcessLog('BU ran'); instance.commit(); }",
+      ),
+      script('ar', 'AR', 'BR()', "instance.setProcessLog('header read');"),
+    );
+    const child = newFunction('VetoAddChild', f.header, 'XF000');
+    child.scripts.push(
+      script(
+        'return',
+        'execute',
+        '',
+        "instance.setProcessLog('add child');instance.commit();instance.returnMap.put('RETURN_CODE','21');",
+      ),
+    );
+    f.document.functions.push(child);
+    const button = f.aggregate.buttons.length;
+    f.aggregate.buttons.push({
+      action: `CALL_TO_ADD(${child.id}) GET_FROM(LABEL) GET_TO(Entries.TEXT)`,
+      position: 4,
+      caption: 'add',
+    });
+    f.aggregate.fields.find((field) => field.source === 'Documents.TITLE')!.options =
+      `PROMPT_CALL(${child.id})`;
+    const parent = newFunction('DeleteVetoParent', f.header, 'XF000');
+    parent.scripts.push(
+      script(
+        'parent',
+        'execute',
+        '',
+        `
+      ${
+        refusing
+          ? `
+        var saved=instance.createTableOperator('Update','Documents'); saved.addKeyValue('REGION','south'); saved.addKeyValue('DOC','A'); saved.setValueOf('TITLE','checkpoint'); saved.execute(); instance.commit();
+      `
+          : ''
+      }
+      try {
+        var returned=session.executeFunction('${f.aggregate.id}',instance.parmMap);
+        instance.setProcessLog('parent resumed');
+        instance.returnMap.put('CHILD_CODE',returned.get('RETURN_CODE'));
+        instance.returnMap.put('CHILD_ROUTE',returned.get('RETURN_TO'));
+      } catch (error) {}
+      try { instance.commit(); } catch (error) {}
+    `,
+      ),
+    );
+    f.document.functions.push(parent);
+    f.apply();
+    const initial = f.raw();
+    const deletionEvents = ['detail AD 1', 'detail AD 2', 'header BD'];
+    try {
+      let state = await f.start(f.key, {}, parent.id);
+      if (action === 'row refresh') {
+        const rowId = randomUUID();
+        const values = { TEXT: 'existing preview' };
+        const aggregate = input(state);
+        aggregate.rows.push({ operation: 'create', rowId, values });
+        state = await f.reply(state, {
+          action: 'aggregateRow',
+          aggregate,
+          row: { rowId, version: 1, values },
+        });
+        expect(dialog(state).previews[rowId]).toBeDefined();
+      }
+      const before = f.raw();
+      if (refusing) {
+        expect(before.header.find((row) => row.REGION === 'south')?.TITLE).toBe('checkpoint');
+        expect(before.history).toHaveLength(initial.history.length + 1);
+        expect(before.versions).toHaveLength(initial.versions.length);
+      }
+      const priorLogs = [...state.logs];
+      const deletion = input(state);
+      deletion.rows.slice(0, 2).forEach((row) => (row.operation = 'delete'));
+      state = await f.reply(state, { action: 'delete', aggregate: deletion });
+      state = await f.reply(state, { choice: 0 });
+      expect(dialog(state).message).toContain('marked by detail AD');
+      expect(state.logs).toEqual([...priorLogs, ...deletionEvents]);
+      expect(state.commits).toBe(refusing ? 1 : 0);
+      expect(f.raw()).toEqual(before);
+      if (refusing) {
+        // Every rejected action carries an altered queue and draft. In particular,
+        // an ADD_ROW request must not accept this replacement before refusing.
+        const aggregate = structuredClone(deletion);
+        if (action === 'stale delete retry') aggregate.revision = '0'.repeat(64);
+        else if (!action.startsWith('delete')) {
+          aggregate.rows[0]!.operation = 'update';
+          aggregate.header.TITLE = 'tampered draft';
+        }
+        const addition = { key: aggregate.key, revision: aggregate.revision };
+        const additionDraft = { header: aggregate.header, rows: aggregate.rows };
+        const row = {
+          rowId: Object.keys(dialog(state).previews)[0] ?? randomUUID(),
+          version: 2,
+          values: {},
+        };
+        const requests = {
+          add: { action: 'aggregateRowPrepare', row },
+          'execute add': { action: 'aggregateRow', row },
+          update: { action: 'save' },
+          'implicit update': {},
+          check: { action: 'check' },
+          call: {
+            action: 'aggregateAddition',
+            aggregateAddition: { ...addition, action: 'call', button, draft: additionDraft },
+          },
+          remove: { action: 'aggregateRemove' },
+          'output reply': { action: 'aggregateOutput' },
+          reload: { action: 'aggregateReload' },
+          discard: { action: 'aggregateRowDiscard', row },
+          'row refresh': { action: 'aggregateRow', row },
+          'candidate list': {
+            action: 'aggregateAddition',
+            aggregateAddition: { ...addition, action: 'list', draft: additionDraft, query: {} },
+          },
+          'candidate select': {
+            action: 'aggregateAddition',
+            aggregateAddition: {
+              ...addition,
+              action: 'select',
+              offerId: randomUUID(),
+              selections: [{ key: aggregate.key, revision: aggregate.revision }],
+            },
+          },
+          'candidate prompt': {
+            action: 'aggregateAddition',
+            aggregateAddition: {
+              ...addition,
+              action: 'prompt',
+              source: 'TITLE',
+              draft: additionDraft,
+            },
+          },
+          'candidate cancel': {
+            action: 'aggregateAddition',
+            aggregateAddition: { ...addition, action: 'cancel', offerId: randomUUID() },
+          },
+          'candidate finish': {
+            action: 'aggregateAddition',
+            aggregateAddition: { ...addition, action: 'finish', executionId: randomUUID() },
+          },
+          prompt: { action: 'prompt', source: 'Documents.TITLE' },
+          'other action': { action: 'batchButton' },
+          'tampered delete': { action: 'delete' },
+          'delete retry': { action: 'delete' },
+          'stale delete retry': { action: 'delete' },
+          'delete with declined choice': { action: 'delete', choice: 1 },
+          'delete with confirmed choice': { action: 'delete', choice: 0 },
+        };
+        if (action === 'output') {
+          expect(() =>
+            f.store.outputExecutionExcel(
+              f.id,
+              state.id,
+              { stepId: state.pending!.stepId, source: '0', values: {}, aggregate },
+              'owner',
+            ),
+          ).toThrow('OUTPUT');
+          await expect
+            .poll(() => f.store.executionState(f.id, state.id, 'owner').status)
+            .toBe('failed');
+          state = f.store.executionState(f.id, state.id, 'owner');
+        } else {
+          const offered = state;
+          const payload = executionReplySchema.parse({
+            stepId: offered.pending!.stepId,
+            values: {},
+            cancel: false,
+            aggregate,
+            ...requests[action as keyof typeof requests],
+          });
+          state = await f.reply(state, payload);
+          expect(await f.reply(offered, payload)).toEqual(state);
+        }
+        expect(state.status, state.error).toBe('failed');
+        expect(state.error).toContain('終了待ち状態');
+        if (action.includes('delete')) expect(state.error).toContain('DELETE');
+        expect(state.logs).toEqual([...priorLogs, ...deletionEvents]);
+        expect(state.pending).toBeUndefined();
+        expect(state.commits).toBe(1);
+        expect(f.raw()).toEqual(before);
+        return;
+      }
+      expect(state.commits).toBe(0);
+      expect(f.raw()).toEqual(before);
+      const beforeClose = [...state.logs];
+      state = await f.reply(state, {
+        cancel: true,
+        ...(action === 'MENU' ? { source: 'MENU' } : {}),
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.pending).toBeUndefined();
+      expect(state.result?.CHILD_CODE).toBe('21');
+      expect(state.result?.CHILD_ROUTE).toBe(action === 'MENU' ? 'MENU' : null);
+      expect(state.logs).toEqual([...beforeClose, 'parent resumed']);
+      expect(state.commits).toBe(1);
+      expect(f.raw()).toEqual(before);
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
+test('DELETE has no implicit cascade and rolls back rows/audit/versions on BD veto or header AD exception', async () => {
+  for (const failure of ['remaining-reference', 'BD', 'AD exception', 'detail-BD'] as const) {
+    const f = setup();
+    if (failure === 'BD')
+      f.aggregate.scripts.push(
+        script('veto', 'BD', 'BR(any)', "Documents_TITLE.setError('late header veto');"),
+      );
+    if (failure === 'AD exception')
       f.aggregate.scripts.push(
         script(
-          'veto',
-          failure,
-          failure === 'BD' ? 'BR(any)' : '',
-          `Documents_TITLE.setError('late header veto');`,
+          'fault',
+          'AD',
+          '',
+          "Documents_TITLE.setError('not a veto'); throw Error('header AD exception');",
         ),
       );
     if (failure === 'detail-BD')
       f.aggregate.details[0]!.scripts.push(
         script('veto', 'BD', 'BR()', `Entries_TEXT.setError('early veto');`),
         script('clear', 'BD', 'AR()', `Entries_TEXT.setError('');`),
-      );
-    if (failure === 'detail-AD')
-      f.aggregate.details[0]!.scripts.push(
-        script(
-          'late-detail',
-          'AD',
-          '',
-          "if(String(Entries_POS.value)==='2') Entries_TEXT.setError('late detail veto');",
-        ),
       );
     f.apply();
     let state = await f.start();
@@ -451,17 +1431,24 @@ test('DELETE has no implicit cascade, enforces numbered restrictions and rolls b
       request.rows.forEach((row) => (row.operation = 'delete'));
     state = await f.reply(state, { action: 'delete', aggregate: request });
     state = await f.reply(state, { choice: 0 });
-    expect(dialog(state).message).toContain(
-      failure === 'remaining-reference'
-        ? '参照され'
-        : failure === 'detail-BD'
-          ? 'early veto'
-          : failure === 'detail-AD'
-            ? 'late detail veto'
+    if (failure === 'AD exception') {
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('99');
+      expect(state.pending).toBeUndefined();
+      expect(state.logs.join('\n')).toContain('header AD exception');
+      expect(state.commits).toBe(0);
+      expect(f.raw()).toEqual(before);
+    } else {
+      expect(dialog(state).message).toContain(
+        failure === 'remaining-reference'
+          ? '参照され'
+          : failure === 'detail-BD'
+            ? 'early veto'
             : 'late header veto',
-    );
-    expect(f.raw()).toEqual(before);
-    await f.reply(state, { cancel: true });
+      );
+      expect(f.raw()).toEqual(before);
+      await f.reply(state, { cancel: true });
+    }
   }
   const f = setup();
   const state = await f.start(f.key, { DISABLED_BUTTON_LIST: '3' });

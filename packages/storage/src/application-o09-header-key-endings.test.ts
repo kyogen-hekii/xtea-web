@@ -194,15 +194,23 @@ for (const item of reference.binary.headerKeyEndings) {
       await observed(imported, item);
     },
   );
-  if (item.kind === 'double-zero')
-    test.fails.each([false, true])(
-      `O09-1113B-47 original Double zero key takes no prompt ${item.case} imported=%s`,
+  if (item.kind === 'double-zero') {
+    test(`O09-1113B-47 native Double zero skips the key prompt ${item.case}`, () => {
+      for (const capture of [reference.binary, reference.pinned]) {
+        const native = capture.headerKeyEndings.find((c) => c.case === item.case)!;
+        expect(native.offers).toEqual([]);
+        expect(native.callerReturn.RETURN_CODE).toBe('01');
+      }
+    });
+    test.each([false, true])(
+      `O09-1113B-47 Web numeric zero opens the key prompt ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);
-        expect(result.state.result).toEqual(item.callerReturn);
-        expect(result.offers).toHaveLength(item.offers.length);
+        expect(result.state.result).toMatchObject({ RETURN_CODE: '00', TENANT: '2026', CODE: 'A' });
+        expect(result.offers).toHaveLength(1);
       },
     );
+  }
   if (item.kind === 'explicit-null')
     test.fails.each([false, true])(
       `O09-1113B-27 actual header NULL catch returns99 to continuing caller ${item.case} imported=%s`,

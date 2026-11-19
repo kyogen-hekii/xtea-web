@@ -110,6 +110,79 @@ function setup(
   return { f, store, id, start, reply, raw, act };
 }
 
+type Snapshot = ReturnType<ReturnType<typeof setup>['raw']>;
+function assertDeleteCompletion(
+  f: ReturnType<typeof setup>['f'],
+  checkpoint: Snapshot,
+  after: Snapshot,
+  deletes: {
+    header: boolean;
+    detail: boolean;
+    detailBeforeTail?: boolean;
+    headerBeforeTail?: boolean;
+  },
+) {
+  expect(after.tables[0]).toEqual(deletes.header ? [] : checkpoint.tables[0]);
+  expect(after.tables[1]).toEqual(deletes.detail ? [] : checkpoint.tables[1]);
+  expect(after.tables[2]).toEqual([
+    ...checkpoint.tables[2]!,
+    { ID: 'parent-tail', TEXT: 'parent-tail', UPDCOUNTER: 0 },
+  ]);
+  const audit = after.history.slice(checkpoint.history.length);
+  expect(after.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+  expect(audit.map((row) => row.operation)).toEqual([
+    ...(deletes.detailBeforeTail ? ['delete'] : []),
+    ...(deletes.headerBeforeTail ? ['delete'] : []),
+    'operator-insert',
+    ...(deletes.detail && !deletes.detailBeforeTail ? ['delete'] : []),
+    ...(deletes.header && !deletes.headerBeforeTail ? ['delete'] : []),
+  ]);
+  const removed = [
+    ...(deletes.detail ? [f.line.id] : []),
+    ...(deletes.header ? [f.header.id] : []),
+  ];
+  const deletionAudit = audit.filter((row) => row.operation === 'delete');
+  for (const [index, table] of removed.entries()) {
+    const version = checkpoint.versions.find((row) => row.table_id === table)!;
+    const deletion = deletionAudit[index]!;
+    expect(Object.values(JSON.parse(String(deletion.before_json)).key)).toEqual(
+      JSON.parse(String(version.record_key)),
+    );
+    expect(deletion.after_json).toBeNull();
+  }
+  expect(
+    JSON.parse(String(audit.find((row) => row.operation === 'operator-insert')!.after_json)),
+  ).toMatchObject({
+    table: f.log.id,
+    rows: [{ ID: 'parent-tail', TEXT: 'parent-tail' }],
+  });
+  expect(after.versions).toHaveLength(checkpoint.versions.length + 1);
+  expect(
+    after.versions.filter(
+      (row) => !removed.includes(String(row.table_id)) && row.record_key !== '["parent-tail"]',
+    ),
+  ).toEqual(checkpoint.versions.filter((row) => !removed.includes(String(row.table_id))));
+  expect(
+    after.versions
+      .filter((row) => removed.includes(String(row.table_id)))
+      .map((row) => [row.table_id, row.record_key]),
+  ).toEqual(
+    checkpoint.versions
+      .filter((row) => removed.includes(String(row.table_id)))
+      .map((row) => [row.table_id, row.record_key]),
+  );
+  for (const row of after.versions.filter((row) => removed.includes(String(row.table_id))))
+    expect(row.token).not.toBe(
+      checkpoint.versions.find(
+        (prior) => prior.table_id === row.table_id && prior.record_key === row.record_key,
+      )?.token,
+    );
+  expect(after.versions.at(-1)).toMatchObject({
+    table_id: f.log.id,
+    record_key: '["parent-tail"]',
+  });
+}
+
 for (const phase of phases)
   for (const ending of ['save', 'cancel', '99', 'error', 'committed-error', 'rollback'] as const)
     test(`R22 ${phase}/${ending}: retained fields/oldValue/VM, recovery, replay and parent cancellation preserve only shared checkpoints`, async () => {
@@ -167,9 +240,14 @@ for (const phase of phases)
       }
       const answer = { stepId: state.pending!.stepId, cancel: false, values: {} };
       const completed = await store.replyExecution(id, state.id, answer, 'owner');
-      // XF000.java:349–357,579–627 returns child99 and resumes this caller.
-      // The later XF310 cancellation still returns21. Actual preview checkpoint
-      // refusals remain terminal host failures, not converted child Maps.
+      // XF310:1069–1092,1919–1935: a cancel request does not veto a successful
+      // confirmed DELETE. The deleted flag controls 30, not whether an earlier
+      // child rollback already restored the records. r29's queued detail BD is
+      // the Web removal adapter (O09 finding 35), not native DELETE dispatch.
+      const deleted =
+        phase === 'detail-BD' ||
+        phase === 'header-AD' ||
+        (phase !== 'number-BC' && ['save', 'cancel', 'committed-error'].includes(ending));
       const failed =
         phase === 'number-BC' &&
         (ending.includes('error') || ['save', 'rollback'].includes(ending));
@@ -179,7 +257,7 @@ for (const phase of phases)
         expect(completed.logs.join('\n')).toContain('child lifetime failure');
       if (!failed)
         expect(completed.result).toMatchObject({
-          RETURN_CODE: '21',
+          RETURN_CODE: deleted ? '30' : '21',
           TURNS: 1,
           NUMBER: phase === 'number-BC' ? '2' : '1',
         });
@@ -196,7 +274,15 @@ for (const phase of phases)
       );
       expect(completed.logs).toContain('lifetime parent cancelled');
       expect(await store.replyExecution(id, state.id, answer, 'owner')).toEqual(completed);
-      expect(raw()).toEqual(checkpoint);
+      if (deleted) {
+        expect(completed.commits).toBe((committed ? 1 : 0) + 1);
+        assertDeleteCompletion(f, checkpoint, raw(), {
+          header: phase !== 'header-AD' || ending === 'cancel',
+          detail: phase === 'detail-BD' || (!committed && ending === 'cancel'),
+          detailBeforeTail: phase !== 'detail-BD' && ending === 'cancel',
+          headerBeforeTail: phase === 'header-AD' && ending === 'cancel',
+        });
+      } else expect(raw()).toEqual(checkpoint);
       expect(store.activeApplication(id, 'owner').session.attributes.LifetimeTail).toBe('pending');
     });
 
@@ -374,13 +460,16 @@ for (const phase of ['number-BC', 'header-BD', 'header-AD'] as const)
         expect(state.result).toMatchObject({
           ROOT_RESUMED: 'once',
           TURNS: 1,
-          RETURN_CODE: parentEnding === 'cancel' ? '21' : phase === 'number-BC' ? '11' : '30',
+          RETURN_CODE: phase === 'number-BC' ? (parentEnding === 'cancel' ? '21' : '11') : '30',
         });
         expect(state.result?.RETURN_TO).toBe(target === 'MENU' ? 'MENU' : undefined);
-        if (parentEnding === 'cancel' || phase === 'number-BC') expect(raw()).toEqual(checkpoint);
+        if (phase === 'number-BC') expect(raw()).toEqual(checkpoint);
         else {
-          expect(raw().tables[0]).toEqual([]);
-          expect(raw().tables[1]).toEqual([]);
+          expect(state.commits).toBe(2);
+          assertDeleteCompletion(f, checkpoint, raw(), {
+            header: phase === 'header-BD',
+            detail: false,
+          });
         }
       });
 
@@ -412,7 +501,7 @@ for (const phase of phases)
     });
 
 for (const phase of phases)
-  test(`R22 ${phase}: late parent script error retains the child checkpoint and closes without replay on cancel`, async () => {
+  test(`R22 ${phase}: late parent script error closes with 99 and retains the child checkpoint without replay`, async () => {
     const { f, start, reply, raw, act } = setup(
       phase,
       phase === 'number-BC' ? 'cancel' : 'save',
@@ -427,17 +516,22 @@ for (const phase of phases)
         : { action: 'save', values: { [f.log.id + '.ID']: 'durable' } },
     );
     const checkpoint = raw();
-    state = await reply(state, {});
-    // Existing Web actionable-rule recovery, not a claim of native exception GUI equality.
-    expect(state.pending?.dialog.kind, state.error).toBe('aggregate');
-    expect((state.pending!.dialog as AggregateDialog).message).toContain('parent lifetime failure');
-    expect(state.logs).toContain(
-      'retained ' + phase + ' / 1 / ' + (phase === 'number-BC' ? '2' : '1'),
-    );
-    expect(raw()).toEqual(checkpoint);
-    const completed = await reply(state, { cancel: true });
+    const waiting = state;
+    expect(waiting.pending?.dialog.title).toBe('parent after child');
+    const completed = await reply(waiting, {});
     expect(completed.status, completed.error).toBe('completed');
     expect(completed.pending).toBeUndefined();
-    expect(completed.result).toMatchObject({ TURNS: 1, NUMBER: phase === 'number-BC' ? '2' : '1' });
+    expect(completed.result).toMatchObject({
+      RETURN_CODE: '99',
+      TURNS: 1,
+      NUMBER: phase === 'number-BC' ? '2' : '1',
+    });
+    expect(completed.logs.join('\n')).toContain('parent lifetime failure');
+    expect(completed.logs.filter((line) => line.startsWith('retained '))).toEqual([
+      'retained ' + phase + ' / 1 / ' + (phase === 'number-BC' ? '2' : '1'),
+    ]);
+    expect(completed.commits).toBe(phase === 'number-BC' ? 0 : 1);
+    expect(raw()).toEqual(checkpoint);
+    expect(await reply(waiting, {})).toEqual(completed);
     expect(raw()).toEqual(checkpoint);
   });

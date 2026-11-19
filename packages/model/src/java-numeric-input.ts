@@ -93,6 +93,14 @@ export function createJavaNumericInput(doubleString: (value: number) => string) 
       }
       return (negative ? '-' : '') + expanded + (expanded.includes('.') ? '' : '.0');
     },
+    /** XFTextField.getStringNumber for text fields with DIAL or ZIPNO. */
+    textFieldNumber(value: string, zip: boolean): string {
+      if (value === '*AUTO') return value;
+      const number = this.getStringNumber(value);
+      if (!zip || !number) return number;
+      const digits = number.replaceAll('-', '').padEnd(7, '0').slice(0, 7);
+      return digits.slice(0, 3) + '-' + digits.slice(3);
+    },
     getStringNumber(value: unknown): string {
       const text = this.numberText(value);
       if (!text.includes('E')) return text.replace(/[^-0-9.]/g, '');

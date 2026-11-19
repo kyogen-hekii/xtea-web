@@ -108,9 +108,9 @@ test.each(['XF200', 'XF300'] as const)(
     bindSession(verify, newRuntimeSession(verify, document, 1), document);
     const rules = new RuleExecution(verify, document, child.id, { VALUE: boxed });
     expect(rules.parameterMap().VALUE).toEqual(boxed);
-    rules.replaceParameters({ VALUE: boxed });
+    rules.reconcileChildParameters(rules.parameterMap(), rules.mapGraph(), rules.mapGraph());
     expect(rules.parameterMap().VALUE).toEqual(boxed);
-    rules.replaceReturnMap({ VALUE: boxed });
+    rules.mergeReturnMap({ VALUE: boxed });
     expect(rules.returnMap().VALUE).toEqual(boxed);
     rules.close();
     verify.close();

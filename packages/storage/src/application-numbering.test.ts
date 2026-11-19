@@ -620,6 +620,59 @@ test('AUTO_NUMBER matches original check/create events, all row values and the i
   }
 });
 
+test.each([
+  [' \tP \r', 'P'],
+  [' \t\u00a0P\u00a0 \r', '\u00a0P\u00a0'],
+])(
+  'RV-M1A-1118-1111A-01 Java-trims control prefix %j for both Session and AUTO_NUMBER',
+  (prefix, stem) => {
+    const f = setup('TrimmedNumbers');
+    try {
+      f.db
+        .prepare(
+          `UPDATE ${f.physical} SET NRCURRENT=7,NRNUMDIGIT=3,TXPREFIX=? WHERE rtrim(IDNUMBER)='PLAIN'`,
+        )
+        .run(prefix);
+      const initial = f.rows();
+      const session = newRuntimeSession(f.db, f.document, 1);
+      bindSession(f.db, session, f.document);
+      f.db.exec('BEGIN IMMEDIATE');
+      evaluateLoginScript(f.db, {
+        ...f.document,
+        scripts: [
+          {
+            id: 'run',
+            name: '',
+            event: 'LoginScript',
+            phase: '',
+            attributes: {},
+            text: `session.setAttribute('direct',JSON.stringify(session.getNextNumber('PLAIN')));
+          var ev=instance.createTableEvaluator('${f.document.tables[1]!.id}');
+          ev.setValueOf('${f.document.tables[1]!.id}_LABEL','numbered');
+          ev.insert(false);
+          session.setAttribute('generated',JSON.stringify(ev.getValueOf('${f.document.tables[1]!.id}_ID')));`,
+          },
+        ],
+      });
+      endTransaction(f.db, true);
+      expect(JSON.parse(session.attributes.direct!)).toBe(stem + '007');
+      expect(JSON.parse(session.attributes.generated!)).toBe(stem + '008');
+      const table = quote(physicalTable(f.db, f.document.id, f.document.tables[1]!.id));
+      expect(f.db.prepare(`SELECT ID,LABEL,UPDCOUNTER FROM ${table}`).all()).toEqual([
+        { ID: (stem + '008').padEnd(30), LABEL: 'numbered', UPDCOUNTER: 0 },
+      ]);
+      expect(f.rows()).toEqual(
+        initial.map((row) =>
+          row.IDNUMBER === 'PLAIN' ? { ...row, NRCURRENT: 9, UPDCOUNTER: 2 } : row,
+        ),
+      );
+    } finally {
+      if (f.db.isTransaction) endTransaction(f.db, false);
+      f.db.close();
+    }
+  },
+);
+
 test('Evaluator field getAutoNumber uses the shared control-table reservation API', () => {
   const { db, document } = setup('Getter');
   const table = document.tables[1]!;

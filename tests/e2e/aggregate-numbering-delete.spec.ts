@@ -123,6 +123,81 @@ for (const alternate of [false, true])
       }
     });
 
+test('RV-03 DELETE veto visibly refuses DELETE retry before confirmation', async ({ page }) => {
+  const f = aggregateNumberingDeleteFixture();
+  f.aggregate.details[0]!.scripts.push({
+    id: 'close-on-ad',
+    name: '',
+    event: 'AD',
+    phase: '',
+    attributes: {},
+    text: "Documents_TITLE.setError('marked by detail AD');instance.cancelWithMessage('');",
+  });
+  f.aggregate.scripts.push({
+    id: 'active-bd',
+    name: '',
+    event: 'BD',
+    phase: '',
+    attributes: {},
+    text: "instance.setProcessLog('header BD');",
+  });
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'DELETE veto' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [fn, values] of [
+    ['HeaderEdit', { ...f.key, TITLE: 'original' }],
+    ['LineEdit', { ...f.rowLinks(f.key), TEXT: 'original detail' }],
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + fn + '/records', {
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: /採番と見出し削除.*Aggregate/ }).click();
+  await page.getByRole('button', { name: 'north / A / original', exact: true }).click();
+  const editor = page.locator('.aggregate-editor');
+  await editor.getByRole('button', { name: '行を削除', exact: true }).click();
+  const remove = editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true });
+  const confirm = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
+  await remove.click();
+  await confirm.getByRole('button', { name: '削除する', exact: true }).click();
+  const notice = editor.locator('.notice[role="alert"]');
+  await expect(notice).toContainText('marked by detail AD');
+  await expect(confirm).toHaveCount(0);
+  const refused = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+      response.request().postDataJSON().action === 'delete',
+  );
+  await remove.click();
+  const ended = await (await refused).json();
+  expect(ended.status).toBe('failed');
+  expect(ended.error).toContain('DELETE');
+  await expect(confirm).toHaveCount(0);
+  expect(ended.pending).toBeUndefined();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByText(ended.error, { exact: true }).first()).toBeVisible();
+});
+
 for (const imported of [false, true]) {
   test(`R22 ${imported ? 'native date-key schedule' : 'Web composite-key invoices'}: author/save/reload numbering, CHECK, save and header confirmation/cancel/delete`, async ({
     page,

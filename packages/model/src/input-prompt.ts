@@ -3,7 +3,11 @@ import type { ScriptDialogField, ScriptParameters } from './execution';
 import { inputFieldSetValue, inputFieldGetValue, createInputFieldAdapters } from './input-field';
 import { inputNumericText } from './numeric-text';
 import { javaNumericInput } from './java-numeric-input';
-export { inputNumericText, createInputNumericText } from './numeric-text';
+export {
+  inputNumericText,
+  createInputNumericText,
+  nativeTextFieldInternalValue,
+} from './numeric-text';
 
 /** XFInputDialogField:388–467 uses parm IDs, not captions, and StringTokenizer lists. */
 export function inputPromptCall(field: ScriptDialogField, fields: ScriptDialogField[]): PromptCall {

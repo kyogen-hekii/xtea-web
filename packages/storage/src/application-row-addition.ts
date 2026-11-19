@@ -30,7 +30,7 @@ import {
   validateAggregateAdditionDraft,
 } from './application-runtime';
 import { runtimeApplication, runtimeSession } from './application-session';
-import { StorageError } from './errors';
+import { isTerminalHostError, StorageError } from './errors';
 import type { ScriptExecution } from './application-execution';
 
 const identity = (key: RecordValues) =>
@@ -440,7 +440,7 @@ export class AggregateRowAddition {
           : [];
       return rows.length ? await this.stage(rows) : this.stateWithoutChild();
     } catch (error) {
-      if (error instanceof StorageError) throw error;
+      if (isTerminalHostError(error) || error instanceof StorageError) throw error;
       throw new StorageError((error as Error).message, 422);
     } finally {
       this.call.consumed = true;
@@ -454,13 +454,18 @@ export class AggregateRowAddition {
       const rows = externalAdditionRows(action, returned, this.frame.functionId);
       return rows.length ? await this.stage(rows) : this.stateWithoutChild();
     } catch (error) {
-      if (error instanceof StorageError) throw error;
+      // Restoring provisional numbering happens after BC leaves the VM. Keep
+      // the original marker so the caller cannot catch and checkpoint it.
+      if (isTerminalHostError(error) || error instanceof StorageError) throw error;
       throw new StorageError((error as Error).message, 422);
     }
   }
   private async stage(rows: RecordValues[]) {
-    const added = await this.preview(() =>
-      stageAggregateAdditionAsync(this.frame, this.value.draft!, rows),
+    // Candidate and CALL_TO_ADD mappings admit rows through the same BC
+    // handler as a manual row. Only retained owners have a later SAVE turn.
+    const added = await this.frame.previewAsync(
+      () => stageAggregateAdditionAsync(this.frame, this.value.draft!, rows),
+      this.frame.rules.interactive,
     );
     this.value = {
       added,

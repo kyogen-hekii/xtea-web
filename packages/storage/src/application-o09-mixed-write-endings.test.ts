@@ -266,32 +266,16 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
     rmSync(path, { recursive: true, force: true });
   }
 }
+// FIX-1118c: Web now follows the original write endings (51/52/53): the XF310
+// closes, the caller resumes with its Map, and only the original durable state survives.
 function olderControls(
   item: Case,
-  { state: observed, after }: Awaited<ReturnType<typeof observe>>,
+  { state: observed, beforeCleanup, after }: Awaited<ReturnType<typeof observe>>,
 ) {
-  if (item.action === 'script-error') {
-    expect(observed.status).toBe('waiting');
-    expect(observed.pending!.dialog.kind).toBe('aggregate');
-    expect(JSON.stringify(observed.pending)).toContain('actual mixed write ' + item.phase);
-    expect(after).toEqual(item.durable);
-  } else {
-    expect(observed.status, JSON.stringify(observed)).toBe('completed');
-    if (cancelCode(item)) {
-      const { RETURN_CODE, ...actual } = observed.result!;
-      const { RETURN_CODE: nativeCode, ...expected } = item.callerReturn;
-      expect(actual).toEqual(expected);
-      expect(RETURN_CODE).toBe('21');
-      expect(nativeCode).toBe('20');
-    } else expect(observed.result).toEqual(item.callerReturn);
-    if (bcData(item)) {
-      const { audit, ...actual } = after;
-      const { audit: nativeAudit, ...expected } = item.durable;
-      expect(actual).toEqual(expected);
-      expect(Array.isArray(audit)).toBe(true);
-      expect(nativeAudit).toEqual([{ ID: 2 }]);
-    } else expect(after).toEqual(item.durable);
-  }
+  expect(observed.status, JSON.stringify(observed)).toBe('completed');
+  expect(observed.result).toEqual(item.callerReturn);
+  expect(beforeCleanup).toEqual(item.durable);
+  expect(after).toEqual(item.durable);
 }
 test('W03 actual XF310 write AS product qualifies in both originals', () => {
   expect(provenanceErrors('.', summary)).toEqual([]);
@@ -603,7 +587,7 @@ for (const item of reference.binary.mixedWriteEndings) {
     },
   );
   if (item.action === 'script-error')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-51 original write error closes and caller resumes ${item.case} imported=%s`,
       async (imported) => {
         const result = await observed(imported, item);
@@ -612,14 +596,14 @@ for (const item of reference.binary.mixedWriteEndings) {
       },
     );
   if (bcData(item))
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-52 original new-row BC SQL survives preparation ${item.case} imported=%s`,
       async (imported) => {
         expect((await observed(imported, item)).after.audit).toEqual(item.durable.audit);
       },
     );
   if (cancelCode(item))
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-53 original cancelled write reports20 ${item.case} imported=%s`,
       async (imported) => {
         expect((await observed(imported, item)).state.result!.RETURN_CODE).toBe(

@@ -50,6 +50,10 @@ import {
   recordFieldVisible,
   recordZipPredecessor,
   recordInternalValue,
+  driverPromptTrim,
+  nativeTextFieldInternalValue,
+  javaNumericInput,
+  isSqlDate,
   recordInputError,
   recordScalarError,
   recordAutoDetailField,
@@ -117,7 +121,12 @@ import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
 import { ruleReferencePhases } from '@xtea/model';
-import { FieldValidationError, StorageError } from './errors';
+import {
+  FieldValidationError,
+  isTerminalHostError,
+  StorageError,
+  terminalHostError,
+} from './errors';
 import { closeDatabase, transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
 import {
@@ -133,9 +142,8 @@ import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
 import { beginTransactionPreview } from './application-transaction-preview';
-import { consumeInitialMessage } from './application-argument-contracts';
 import type { MapTransfer } from './application-map-transfer';
-import { tableFieldChoices, validateFieldChoices } from './application-field-options';
+import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
 import { filterPromptLists as preparePromptLists } from './application-prompt-list';
@@ -1677,8 +1685,6 @@ export class RecordInvocation {
   private before: AppRecord | null = null;
   private mode: RecordDialog['mode'];
   private supplied = new Set<string>();
-  private savedKey: RecordValues = {};
-  private savedFunctionKey: RecordValues = {};
   private buttonParameters: ScriptParameters = {};
   private readOnAdd = false;
   private closing = false;
@@ -1691,8 +1697,7 @@ export class RecordInvocation {
   requestClose() {
     this.closing = true;
     // XF200.cancelWithMessage displays its diagnostic separately; only code changes.
-    this.rules.replaceReturnMap({
-      ...this.rules.returnMap(),
+    this.rules.mergeReturnMap({
       RETURN_CODE: this.mode === 'DISPLAY' ? '01' : this.mode === 'EDIT' ? '21' : '11',
     });
   }
@@ -1759,8 +1764,7 @@ export class RecordInvocation {
   async open() {
     const { document, fn, table } = this.ctx;
     // XF200 sets the initial return code from its panel mode before opening the record.
-    this.rules.replaceReturnMap({
-      ...this.rules.returnMap(),
+    this.rules.mergeReturnMap({
       RETURN_CODE: this.mode === 'DISPLAY' ? '00' : this.mode === 'EDIT' ? '21' : '11',
     });
     if (this.closing) return;
@@ -1800,9 +1804,7 @@ export class RecordInvocation {
       fail('元定義からボタン番号を復元できません。Editorでボタン番号を設定してください。');
     // XF200 consumes from the shared argument Map only after initialization rules.
     // Its start-of-execute return copy retains this key.
-    const parameters = this.rules.parameterMap();
-    this.initialMessage = consumeInitialMessage(parameters);
-    this.rules.replaceParameters(parameters);
+    this.initialMessage = this.rules.consumeInitialMessage();
   }
 
   private parameterInput(parameters: ScriptParameters) {
@@ -1850,8 +1852,7 @@ export class RecordInvocation {
     } catch (error) {
       if (!(error instanceof StorageError) || error.status !== 404) throw error;
       this.closing = true;
-      this.rules.replaceReturnMap({
-        ...this.rules.returnMap(),
+      this.rules.mergeReturnMap({
         RETURN_CODE: '01',
         RETURN_MESSAGE: error.message,
       });
@@ -1885,16 +1886,14 @@ export class RecordInvocation {
     // Normalize the pre-child code at that close only; execute returns the resulting Map
     // after CALL finishes, without another closeFunction (XF200.java:884–915,1818–1862).
     const routedClose = !!route && this.promptReturnTo(route);
-    if (routedClose) this.rules.replaceReturnMap(this.closed());
-    this.rules.replaceReturnMap({
-      ...this.rules.returnMap(),
+    this.rules.mergeReturnMap({
       RETURN_CODE: String(result.RETURN_CODE ?? '00'),
     });
     if (['10', '20'].includes(String(result.RETURN_CODE)))
       await this.fetch(this.parameterInput(this.rules.parameterMap()));
     return {
       close: routedClose || this.closing,
-      returnMap: routedClose ? this.resultMap() : this.closed(),
+      returnMap: routedClose ? this.rules.returnMap() : this.closed(),
     };
   }
 
@@ -2309,9 +2308,9 @@ export class RecordInvocation {
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
     if (action === 'edit')
       // XF200.doButtonActionSetEditMode initializes 21 before BU; later child maps still replace it.
-      this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '21' });
+      this.rules.mergeReturnMap({ RETURN_CODE: '21' });
     if (action === 'copy') {
-      this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '11' });
+      this.rules.mergeReturnMap({ RETURN_CODE: '11' });
       this.supplied.clear();
       this.rules.resetEditable(this.scope);
     }
@@ -2391,25 +2390,40 @@ export class RecordInvocation {
     if (action === 'delete' && (!confirmDelete || !(await confirmDelete()))) return null;
     const saved = await runRuleStepsAsync(
       this.rules,
-      persistWriteSteps(this.db, this.rules, this.ctx.document, prepared),
+      persistWriteSteps(
+        this.db,
+        this.rules,
+        this.ctx.document,
+        prepared,
+        'checked',
+        operation === 'create'
+          ? (values) => {
+              // XF200.java:1597–1611: AC sees the already-published INSERT keys and
+              // can replace or remove them independently of the field values.
+              this.rules.mergeReturnMap(this.functionKeys(values));
+            }
+          : undefined,
+      ),
     );
-    this.savedKey = saved?.key ?? this.before?.key ?? {};
-    this.savedFunctionKey = Object.fromEntries(
-      functionKeyFields(this.ctx.fn, table).map((id) => [
+    return operation === 'create'
+      ? { RETURN_CODE: '10' }
+      : {
+          ...(saved?.key ?? this.before?.key),
+          ...this.functionKeys(prepared.values),
+          RETURN_CODE: operation === 'update' ? '20' : '30',
+        };
+  }
+
+  private functionKeys(values: RecordValues): RecordValues {
+    const { fn, table } = this.ctx;
+    return Object.fromEntries(
+      functionKeyFields(fn, table).map((id) => [
         id,
-        table.fields.find((field) => field.id === id)?.type === 'CHAR'
-          ? prepared.values[id] == null
-            ? null
-            : unpadChar(prepared.values[id])
-          : (prepared.values[id] ?? null),
+        table.fields.find((field) => field.id === id)?.type === 'CHAR' && values[id] != null
+          ? unpadChar(values[id])
+          : (values[id] ?? null),
       ]),
     );
-    return {
-      ...this.rules.returnMap(),
-      ...this.savedKey,
-      ...this.savedFunctionKey,
-      RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30',
-    };
   }
 
   afterInsert() {
@@ -2417,14 +2431,140 @@ export class RecordInvocation {
     const { fn } = this.ctx;
     return {
       functionId: fn.attributes.FunctionAfterInsert || '',
-      parameters: { ...this.savedFunctionKey },
       continueAdd: fn.attributes.ContinueAdd === 'T',
     };
   }
 
+  afterInsertParameters(): RecordValues {
+    // XF200.java:1638–1653 reads the active fields after AC, not the inserted
+    // row or the return Map. Preflight before the Web's automatic checkpoint.
+    const {
+      db,
+      ctx: { document, fn, table },
+    } = this;
+    const states = this.rules.states(this.scope);
+    return Object.fromEntries(
+      functionKeyFields(fn, table).map((id) => {
+        const field = table.fields.find((f) => f.id === id)!;
+        const source = table.id + '.' + id;
+        const item = fn.fields.find((f) => f.source === source);
+        const kind = item ? recordInput(field, item).kind : 'text';
+        const typeOptions = field.attributes.TypeOptions ?? '';
+        const options = optionTokens(typeOptions);
+        const raw = this.scope[source] ?? null;
+        const text = raw ?? '';
+        const trimmed = driverPromptTrim(text);
+        const integer = ['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type);
+        const float = [
+          'DECIMAL',
+          'NUMERIC',
+          'REAL',
+          'FLOAT',
+          'DOUBLE',
+          'DOUBLE PRECISION',
+        ].includes(field.type);
+        const numeric = integer || float;
+        const refuse = (reason: string): never => {
+          throw terminalHostError(
+            new StorageError(
+              `XF200 FunctionAfterInsert: ${source}: ${reason} (D16(a))`,
+              422,
+              source,
+            ),
+          );
+        };
+        let internal: string | null;
+        if (['BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(field.type)) internal = null;
+        else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
+          refuse('unsupported binary key component');
+        else if (states[source.replace('.', '_')]?.valueList || kind === 'list')
+          refuse('native list selection is not retained');
+        else if (kind === 'choice') {
+          const choices = fieldChoices(db, document, field);
+          const value =
+            numeric && raw !== null && raw !== ''
+              ? javaNumericInput.numberText(integer ? BigInt(raw) : Number(raw))
+              : trimmed;
+          internal =
+            choices?.items.find((choice) => choice.value === value)?.value ??
+            refuse('native choice selection is not retained');
+        } else if (kind === 'date') {
+          const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
+          internal = !text
+            ? null
+            : civil
+              ? `${civil[1]}-${civil[3]}-${civil[4]}`
+              : refuse('unsupported calendar date');
+          if (internal && !isSqlDate(internal)) refuse('unsupported calendar date');
+        } else if (kind === 'ymonth') {
+          if (numeric) refuse('year-month component requires text input');
+          internal = /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed) ? trimmed : '';
+        } else if (kind === 'mseq') {
+          if (raw === null && !numeric) refuse('unsupported null month sequence');
+          const parsed = /^[-+]?\d+$/.test(text) ? Number(text) : 0;
+          const index = parsed < -2147483648 || parsed > 2147483647 ? 0 : parsed;
+          if (index < 0 || index > 12) refuse('month sequence outside 0–12');
+          internal = String(index);
+        } else if (kind === 'fyear') refuse('native fiscal-year selection is not retained');
+        else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
+          internal = float && text ? javaNumericInput.numberText(Number(text)) : text;
+        else if (kind === 'textarea' && field.type !== 'LONGVARCHAR') internal = text;
+        else if (kind === 'prompt') {
+          if (!text && optionArgument(typeOptions, 'KUBUN'))
+            refuse('native prompt code is not retained');
+          if (options.includes('DIAL') || options.includes('ZIPNO'))
+            internal = javaNumericInput.getStringNumber(text);
+          else if (numeric && text)
+            internal = javaNumericInput.getStringNumber(integer ? text : Number(text));
+          else internal = text;
+        } else if (kind === 'image' || kind === 'url') internal = trimmed;
+        else {
+          const autoDetail = !!item && recordAutoDetailField(table) === id;
+          const type = autoDetail
+            ? 'STRING'
+            : integer
+              ? 'INTEGER'
+              : float
+                ? 'FLOAT'
+                : field.type.startsWith('TIMESTAMP') || field.type === 'DATETIME'
+                  ? 'DATETIME'
+                  : field.type.startsWith('TIME')
+                    ? 'TIME'
+                    : field.type === 'DATE'
+                      ? 'DATE'
+                      : [
+                            'CHAR',
+                            'VARCHAR',
+                            'LONGVARCHAR',
+                            'LONG VARCHAR',
+                            'TEXT',
+                            'BOOLEAN',
+                          ].includes(field.type)
+                        ? 'STRING'
+                        : refuse('unsupported key component');
+          try {
+            // Numeric edits have already passed through the editable assignment.
+            // FLOAT hands a Java Double to XFTextField.setValue, not raw SQL text.
+            internal = nativeTextFieldInternalValue(
+              type === 'FLOAT' && text
+                ? javaNumericInput.parseDouble(text)
+                : type === 'DATE'
+                  ? raw
+                  : text,
+              { type, size: field.size, scale: field.scale, options: autoDetail ? [] : options },
+            );
+          } catch (error) {
+            refuse(error instanceof Error ? error.message : String(error));
+          }
+        }
+        return [id, internal!];
+      }),
+    );
+  }
+
   continueAdding() {
     const { table, fn } = this.ctx;
-    // Original XF200 keeps the invocation and inputs; only generated numbers are reset.
+    // Keep the inputs and live return Map; only generated numbers are reset.
     for (const field of table.fields)
       if (autoNumberId(field) || recordAutoDetailField(table) === field.id)
         this.scope[table.id + '.' + field.id] = null;
@@ -2432,27 +2572,14 @@ export class RecordInvocation {
   }
 
   promptReturnTo(target: string) {
-    const returned = this.rules.returnMap();
-    if (target === this.ctx.fn.id) {
-      delete returned.RETURN_TO;
-      this.rules.replaceReturnMap(returned);
-      return false;
-    }
-    if (target === 'MENU') {
-      returned.RETURN_TO = 'MENU';
-      this.rules.replaceReturnMap(returned);
-    }
-    return true;
+    this.rules.routeReturnTo(target);
+    return target !== this.ctx.fn.id;
   }
 
   // XF200.closeFunction changes only code 00 in EDIT/ADD; cancelWithMessage is
   // a different operation and deliberately overwrites the code (including DISPLAY).
-  private resultMap() {
-    return { ...this.rules.returnMap(), ...this.savedKey };
-  }
-
   closed() {
-    const returned = this.resultMap();
+    const returned = this.rules.returnMap();
     if (returned.RETURN_CODE === '00') {
       if (this.mode === 'EDIT') returned.RETURN_CODE = '21';
       else if (this.mode === 'ADD' || this.mode === 'COPY') returned.RETURN_CODE = '11';
@@ -3031,12 +3158,17 @@ export class HeaderInvocation {
     const controls = headerRestrictions(fn, this.rules.parameterMap());
     this.tabs = controls.tabs;
     this.disabled = controls.disabledButtons;
-    this.rules.replaceParameters(controls.parameters);
+    this.rules.removeMapKeys(
+      'parmMap',
+      ['DISABLED_TAB_LIST', 'DISABLED_BUTTON_LIST'].filter(
+        (key) => !Object.hasOwn(controls.parameters, key),
+      ),
+    );
   }
 
   private closeEntry() {
     this.closedAtEntry = true;
-    this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '01' });
+    this.rules.mergeReturnMap({ RETURN_CODE: '01' });
   }
 
   /** All launch/reread paths share fetchHeaderRecord's admission/retry loop.
@@ -3057,7 +3189,7 @@ export class HeaderInvocation {
         if (!this.inputKeys) fail('見出しキーの入力待機を利用できません。');
         // requestKeyValues clears only its own reusable result Map (XF300:8915),
         // not its controls and never the original caller's argument Map.
-        if (this.ownsKeyInputMap) this.rules.replaceParameters({});
+        if (this.ownsKeyInputMap) this.rules.clearOwnedParameters();
         const reply = await this.inputKeys(
           {
             kind: 'input',
@@ -3084,12 +3216,12 @@ export class HeaderInvocation {
         }
         // XF300:1294 rebinds to the dialog's Map; it never clears the caller's Map.
         // Further requests reuse that owned Map and the dialog's retained controls.
-        if (this.ownsKeyInputMap) this.rules.replaceParameters(this.key);
+        if (this.ownsKeyInputMap) this.rules.putEnteredKeys(this.key);
         else {
           this.rules.rebindParameters(this.key);
           this.ownsKeyInputMap = true;
         }
-        this.rules.replaceReturnMap({ ...this.rules.returnMap(), ...this.key });
+        this.rules.mergeReturnMap(this.key);
       }
       try {
         await this.readHeader();
@@ -3118,10 +3250,7 @@ export class HeaderInvocation {
     // stateChanged explicitly. A zero-row InitialListing tab therefore lists twice in this edge.
     await this.afterTabChange();
     if (firstEnabled > 0) await this.afterTabChange();
-    const parameters = this.rules.parameterMap();
-    const message = consumeInitialMessage(parameters) ?? '';
-    this.rules.replaceParameters(parameters);
-    return message;
+    return this.rules.consumeInitialMessage() ?? '';
   }
 
   private detailIndex(id: string) {
@@ -3241,10 +3370,7 @@ export class HeaderInvocation {
    * Only RETURN_TO is routed, using the parent's existing return map. */
   afterLinkedChild(result: ScriptParameters) {
     const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
-    const returned = this.rules.returnMap();
-    if (target === this.ctx.fn.id) delete returned.RETURN_TO;
-    else if (target === 'MENU') returned.RETURN_TO = 'MENU';
-    this.rules.replaceReturnMap(returned);
+    this.rules.routeReturnTo(target);
     return Boolean(target) && target !== this.ctx.fn.id;
   }
 
@@ -3315,10 +3441,7 @@ export class HeaderInvocation {
         headerRowSources(detail, table),
         row.values,
       );
-      this.rules.replaceReturnMap({
-        ...this.rules.returnMap(),
-        ...headerRowReturn(fn, table.id, this.header.values, columns),
-      });
+      this.rules.mergeReturnMap(headerRowReturn(fn, table.id, this.header.values, columns));
       return {};
     }
     return {
@@ -3348,10 +3471,10 @@ export class HeaderInvocation {
       sources,
       rows.map((row) => row.values),
     );
-    const merged = { ...this.rules.returnMap(), ...returned };
-    const target = merged.RETURN_TO == null ? '' : String(merged.RETURN_TO);
-    if (target === this.ctx.fn.id) delete merged.RETURN_TO;
-    this.rules.replaceReturnMap(merged);
+    this.rules.mergeReturnMap(returned);
+    const route = this.rules.returnMap().RETURN_TO;
+    const target = route == null ? '' : String(route);
+    if (target === this.ctx.fn.id) this.rules.routeReturnTo(target);
     return Boolean(target) && target !== this.ctx.fn.id;
   }
 
@@ -3365,14 +3488,10 @@ export class HeaderInvocation {
       if (this.closedAtEntry) return true;
       await this.listTab(this.tab);
     }
-    const returned = this.rules.returnMap();
     if (result.RETURN_TO != null) {
-      Object.assign(returned, result);
-      const target = String(result.RETURN_TO);
-      if (target === this.ctx.fn.id) delete returned.RETURN_TO;
-      else if (target === 'MENU') returned.RETURN_TO = 'MENU';
+      this.rules.mergeReturnMap(result, graph?.returned);
+      this.rules.routeReturnTo(result.RETURN_TO);
     }
-    this.rules.replaceReturnMap(returned, result.RETURN_TO != null ? graph : undefined);
     const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
     return Boolean(target) && target !== this.ctx.fn.id;
   }
@@ -3484,10 +3603,7 @@ export class HeaderInvocation {
     // ancestor/MENU reply must not fail because it also contains an irrelevant value.
     const route = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
     if (route) {
-      const map = this.rules.returnMap();
-      if (route === fn.id) delete map.RETURN_TO;
-      else if (route === 'MENU') map.RETURN_TO = 'MENU';
-      this.rules.replaceReturnMap(map);
+      this.rules.routeReturnTo(route);
       if (route !== fn.id) return true;
     }
     const mapped = promptResult(target.call, returned, document, selected, 'non99');
@@ -3837,10 +3953,9 @@ export class HeaderInvocation {
 
   async afterChild(action: string, result: ScriptParameters) {
     const code = String(result.RETURN_CODE ?? '00');
-    let returned = this.rules.returnMap();
     let close = false;
     if (action !== 'ADD' && code === '30') {
-      returned.RETURN_CODE = '30';
+      this.rules.mergeReturnMap({ RETURN_CODE: '30' });
       close = true;
     } else if (
       (action === 'HEADER' && code === '20') ||
@@ -3856,22 +3971,16 @@ export class HeaderInvocation {
       }
       // Reads and detail rules can replace, remove from or clear the VM return map. The latest map
       // is authoritative; merging it into the pre-read snapshot would revive deleted keys.
-      returned = this.rules.returnMap();
-      returned.RETURN_CODE = code;
+      this.rules.mergeReturnMap({ RETURN_CODE: code });
     } else if (action === 'ADD' && code === '10') {
       // Original ADD-10 refreshes only the selected tab, or clears it when deferred.
       if (this.shouldList(this.detailIndex(this.tab))) await this.listTab(this.tab);
       else this.clearTab(this.tab);
-      returned = this.rules.returnMap();
-      returned.RETURN_CODE = code;
+      this.rules.mergeReturnMap({ RETURN_CODE: code });
     }
     const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
-    if (target === this.ctx.fn.id) delete returned.RETURN_TO;
-    else if (target) {
-      close = true;
-      if (target === 'MENU') returned.RETURN_TO = 'MENU';
-    }
-    this.rules.replaceReturnMap(returned);
+    this.rules.routeReturnTo(target);
+    if (target && target !== this.ctx.fn.id) close = true;
     return close;
   }
 
@@ -4007,6 +4116,7 @@ function* prepareWriteSteps(
   summary = false,
   retained = false,
   aggregateValidation = false,
+  onBeforeUpdateFault?: (error: unknown) => void,
 ): RuleSteps<PreparedWrite> {
   const { document, revision: definitionRevision, fn, table } = ctx;
   assertMainWrite(db, document.id, table, fn.type);
@@ -4127,30 +4237,39 @@ function* prepareWriteSteps(
       if (ownedAliases.has(source.split('.')[0]!) && state.invalid && !phaseFailures.has(source))
         phaseFailures.set(source, state.error || '入力を確認してください。');
   };
-  scope = yield* referenceSteps(
-    db,
-    rules,
-    document,
-    table,
-    values,
-    fn,
-    scope,
-    'B' + event,
-    before?.values,
-    scopeWrites,
-    retained ? scope : undefined,
-    before && !retained ? references(db, rules, document, table, before.values) : undefined,
-    retained,
-    !aggregateValidation,
-    undefined,
-    Object.keys(input.values).map((field) => table.id + '.' + field),
-    true,
-    retainPhaseFailures,
-    [],
-    // XF310 removeRow fetches BD references with toBeChecked=false (:2176).
-    // Script phase vetoes still accumulate; only missing-reference checks differ.
-    fn.type === 'XF200' || (aggregateValidation && operation !== 'delete'),
-  );
+  try {
+    scope = yield* referenceSteps(
+      db,
+      rules,
+      document,
+      table,
+      values,
+      fn,
+      scope,
+      'B' + event,
+      before?.values,
+      scopeWrites,
+      retained ? scope : undefined,
+      before && !retained ? references(db, rules, document, table, before.values) : undefined,
+      retained,
+      !aggregateValidation,
+      undefined,
+      Object.keys(input.values).map((field) => table.id + '.' + field),
+      true,
+      retainPhaseFailures,
+      [],
+      // XF310 removeRow fetches BD references with toBeChecked=false (:2176).
+      // Script phase vetoes still accumulate; only missing-reference checks differ.
+      fn.type === 'XF200' || (aggregateValidation && operation !== 'delete'),
+    );
+  } catch (error) {
+    if (operation !== 'update' || !onBeforeUpdateFault) throw error;
+    onBeforeUpdateFault(error);
+    Object.assign(
+      scope,
+      Object.fromEntries(Object.entries(values).map(([id, value]) => [table.id + '.' + id, value])),
+    );
+  }
   for (const [source, message] of phaseFailures) rules.setFieldError(scope, source, message);
   // Aggregate validation has a separate summary boundary. XF200 must refuse
   // before CHECK/persistence even if AR() cleared every current field error.
@@ -4209,12 +4328,21 @@ function assertWriteKeys(
 function persistWrite(...args: Parameters<typeof persistWriteSteps>): AppRecord | null {
   return runRuleSteps(args[1], persistWriteSteps(...args));
 }
+/** A generated XF310 write reached SQLite and failed, rather than rejecting editable input. */
+export class AggregateStorageWriteError extends StorageError {
+  constructor(cause: Error) {
+    super('一括編集の保存に失敗しました: ' + cause.message, 422);
+    this.cause = cause;
+  }
+}
+
 function* persistWriteSteps(
   db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
   prepared: PreparedWrite,
-  deferAfter = false,
+  afterRule: 'checked' | 'unchecked' | 'deferred' = 'checked',
+  beforeInsert?: (values: RecordValues) => void,
 ): RuleSteps<AppRecord | null> {
   const { table, fn, operation, before, event, scope } = prepared;
   assertMainWrite(db, document.id, table, fn.type);
@@ -4279,6 +4407,7 @@ function* persistWriteSteps(
       .prepare('PRAGMA table_info(' + physical + ')')
       .all()
       .some((column) => column.name === counter);
+  if (operation === 'create') beforeInsert?.(values);
   try {
     if (operation === 'create') {
       const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
@@ -4319,6 +4448,13 @@ function* persistWriteSteps(
       }
     }
   } catch (error) {
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'ERR_SQLITE_ERROR' &&
+      fn.type === 'XF310'
+    )
+      throw new AggregateStorageWriteError(error);
     if (error instanceof Error && /constraint/i.test(error.message))
       fail('キーの重複、必須項目、参照制約を確認してください。');
     throw error;
@@ -4350,7 +4486,18 @@ function* persistWriteSteps(
   );
   // After-events can suspend or commit. Publish the write's revision and audit before
   // entering them so a child's commit cannot leave an unaudited parent write.
-  if (!deferAfter) yield [table, fn, values, 'A' + event, '', before?.values, scope];
+  if (afterRule !== 'deferred')
+    yield [
+      table,
+      fn,
+      values,
+      'A' + event,
+      '',
+      before?.values,
+      scope,
+      undefined,
+      afterRule === 'checked',
+    ];
   return after;
 }
 // SubList:716+: only references whose fields are on the batch panel or used by
@@ -4505,7 +4652,7 @@ export async function applicationBatchInsert(
         scope,
         scopeWrites: {},
       },
-      true,
+      'deferred',
     ),
   );
 }
@@ -4740,6 +4887,7 @@ function* loadAggregateSteps(
   functionId: string,
   key: RecordValues,
   retainedHeader?: RecordValues,
+  isClosing?: () => boolean,
 ): RuleSteps<AppAggregate> {
   const { document, revision, fn, table, headerTable, detail } = aggregateContext(db, functionId);
   rules.beginAggregateRead(); // Reload with no rows must not reuse a previous collection's tail.
@@ -4763,6 +4911,10 @@ function* loadAggregateSteps(
     headerScope,
   );
 
+  // XF310.execute:468–476 checks isClosing after the header fetch and
+  // before reading detail rows or running header AS.
+  if (isClosing?.())
+    return { header, rows: [], detailId: detail.id, definitionRevision: revision, revision: '' };
   const scoped = detailFunction(fn, detail);
   const prequeryBr = detailPrequeryBr(table, scoped, detail);
   if (prequeryBr)
@@ -4978,6 +5130,9 @@ export class AggregateFrame {
     this.pendingRowPreview = undefined;
   }
   refreshOffer() {
+    this.rules.projectOffer(() => this.refreshProjectedFields());
+  }
+  private refreshProjectedFields() {
     const { document, table, headerTable } = aggregateContext(this.db, this.functionId);
     const refresh = (
       target: ModelTable,
@@ -5142,11 +5297,14 @@ export class AggregateFrame {
     offerRevision?: string,
     rows?: AggregateWrite['rows'],
   ) {
-    return await this.previewAsync(() =>
-      runRuleStepsAsync(
-        this.rules,
-        this.previewRowSteps(rowId, version, values, header, offerRevision, rows),
-      ),
+    const admission = this.rules.interactive && !this.rowPreviews.get(rowId)?.initialized;
+    return await this.previewAsync(
+      () =>
+        runRuleStepsAsync(
+          this.rules,
+          this.previewRowSteps(rowId, version, values, header, offerRevision, rows),
+        ),
+      admission,
     );
   }
   private *previewRowSteps(
@@ -5216,7 +5374,7 @@ export class AggregateFrame {
       }
     }
   }
-  async previewAsync<T>(operation: () => Promise<T>): Promise<T> {
+  async previewAsync<T>(operation: () => Promise<T>, retainSql = false): Promise<T> {
     const session = runtimeSession(this.db);
     const checkpoint = structuredClone(session);
     const header = structuredClone(this.offer.header);
@@ -5228,11 +5386,40 @@ export class AggregateFrame {
       ]),
     );
     const name = 'aggregate_preview_' + randomUUID().replaceAll('-', '');
-    const endPreview = beginTransactionPreview(this.db);
+    const endPreview = beginTransactionPreview(this.db, retainSql ? 'reversible' : 'mirror');
     this.db.exec('SAVEPOINT ' + name);
+    let completed = false;
+    let terminal: Error | undefined;
+    const cleanup = () => {
+      const keep = retainSql && completed;
+      try {
+        try {
+          // No offer will be returned after a terminal refusal. In particular,
+          // a guest getter must not replace the host's failed counter restore.
+          if (!completed && !terminal) this.refreshOffer();
+        } finally {
+          try {
+            this.db.exec((keep ? '' : 'ROLLBACK TO ' + name + '; ') + 'RELEASE ' + name);
+          } finally {
+            if (!keep) restoreRuntimeSession(session, checkpoint);
+            endPreview();
+          }
+        }
+      } catch (error) {
+        throw terminal ?? error;
+      }
+    };
     try {
-      return await operation();
+      const result = await operation();
+      this.refreshOffer();
+      if (retainSql) endPreview(true);
+      completed = true;
+      return result;
     } catch (error) {
+      if (isTerminalHostError(error)) {
+        terminal = error;
+        throw error;
+      }
       this.offer.header = header;
       Object.assign(this.accepted, accepted);
       // Once guest fields exist, retaining their VM also retains initialization:
@@ -5244,16 +5431,7 @@ export class AggregateFrame {
         });
       throw error;
     } finally {
-      try {
-        this.refreshOffer();
-      } finally {
-        try {
-          this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
-        } finally {
-          restoreRuntimeSession(session, checkpoint);
-          endPreview();
-        }
-      }
+      cleanup();
     }
   }
   /** Detail BC shares the parent's field objects, including changed values and constraints. */
@@ -5484,14 +5662,26 @@ export class AggregateFrame {
       closeDatabase(this.db);
     }
   }
-  async writeAsync(input: AggregateWrite, checkOnly = false) {
+  async writeAsync(
+    input: AggregateWrite,
+    checkOnly = false,
+    onBeforeUpdateFault?: (error: unknown) => void,
+  ) {
     if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');
     const accepted = structuredClone(this.accepted);
     let completed = false;
     try {
       const result = await runRuleStepsAsync(
         this.rules,
-        aggregateWriteSteps(this.db, this.functionId, input, this, accepted, checkOnly),
+        aggregateWriteSteps(
+          this.db,
+          this.functionId,
+          input,
+          this,
+          accepted,
+          checkOnly,
+          onBeforeUpdateFault,
+        ),
       );
       completed = true;
       return result;
@@ -6079,6 +6269,7 @@ function* aggregateWriteSteps(
   frame: AggregateFrame,
   accepted: AppAggregate,
   checkOnly = false,
+  onBeforeUpdateFault?: (error: unknown) => void,
 ): RuleSteps<{ key: RecordValues; updated: true }> {
   const ctx = aggregateContext(db, functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
@@ -6136,6 +6327,7 @@ function* aggregateWriteSteps(
     true,
     true,
     true,
+    onBeforeUpdateFault,
   );
   const mapping = detailKeyMapping(headerTable, table, detail);
   const links = Object.fromEntries(
@@ -6322,6 +6514,7 @@ function* aggregateWriteSteps(
       true,
       !!retainedRow || !!preview,
       true,
+      onBeforeUpdateFault,
     );
     if (row.operation === 'create' && !preview)
       assertNewRowInput(
@@ -6421,7 +6614,7 @@ function* aggregateWriteSteps(
   assertAggregateFresh(db, frame);
   validateAggregateKeys(db, document, header, prepared, rules);
   if (checkOnly) return { key: current.header.key, updated: true as const };
-  const savedHeader = (yield* persistWriteSteps(db, rules, document, header, true))!;
+  const savedHeader = (yield* persistWriteSteps(db, rules, document, header, 'deferred'))!;
   for (const entry of prepared.filter((item) => item.operation === 'delete'))
     yield* persistWriteSteps(db, rules, document, entry);
   for (const entry of prepared.filter((item) => item.operation !== 'delete'))
@@ -6567,7 +6760,8 @@ function* aggregateDeleteSteps(
     prepared.push(entry);
   }
   assertAggregateFresh(db, frame);
-  for (const entry of prepared) yield* persistWriteSteps(db, rules, document, entry);
+  // XF310:1906 runs queued detail AD but discards its field-error count.
+  for (const entry of prepared) yield* persistWriteSteps(db, rules, document, entry, 'unchecked');
   const scope =
     prepared.at(-1)?.scope ??
     aggregateHeaderScope(
@@ -6592,15 +6786,22 @@ function* aggregateDeleteSteps(
     undefined,
     true,
   ];
-  // Collect the actual header BD result first so only its field veto (not a
-  // script exception, reference guard or earlier detail refusal) requests the
-  // native shared rollback. The retained owner decides atomic/CHECK boundaries.
-  try {
-    rules.assertValid(scope, headerTable);
-  } catch (error) {
-    if (error instanceof StorageError && error.status === 422) throw new AggregateDeleteVeto(error);
-    throw error;
-  }
+  // Keep the final detail bound for the rule, but count errors only from the
+  // shared header cells. A detail AD diagnostic is not a header BD veto.
+  // Only a field veto (not a getter or script exception) requests shared rollback.
+  // XF310:8219–8240: runScript("BD","") counts field errors only after a selected
+  // rule ran; with no effective header BD rule (none, or Hold only) it returns 0,
+  // so header cells marked earlier (for example by detail AD) cannot veto.
+  const headerBd = [...headerTable.scripts, ...fn.scripts].some((script) =>
+    matchesRuleEvent(script, 'BD', '', true),
+  );
+  if (headerBd)
+    try {
+      rules.assertValid(headerScope, headerTable);
+    } catch (error) {
+      if (error instanceof FieldValidationError) throw new AggregateDeleteVeto(error);
+      throw error;
+    }
   validateReferences(db, document, headerTable, { ...scope, ...values });
   guardDelete(db, document, headerTable, values);
   const header: PreparedWrite = {
@@ -6617,7 +6818,9 @@ function* aggregateDeleteSteps(
     scopeWrites: {},
   };
   assertWriteKeys(header);
-  yield* persistWriteSteps(db, rules, document, header);
+  // Confirmed header DELETE checks BD, not isClosing or the AD error count
+  // (XF310:1070–1091,1919–1935). AD still runs and can throw before commit.
+  yield* persistWriteSteps(db, rules, document, header, 'unchecked');
 }
 function validateAggregateKeys(
   db: DatabaseSync,

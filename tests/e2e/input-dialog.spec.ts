@@ -443,24 +443,41 @@ async function prepareDeleteInput(page: Page, alternate = false) {
   };
   const before = snapshot();
   // Real API entry, then restore the same live server invocation in the browser.
-  const started = await (
-    await page.request.post(base + '/execute/' + f.startId + '/start', {
-      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: f.key },
-    })
-  ).json();
-  expect(started.pending?.dialog.kind, started.error).toBe('aggregate');
-  await reloadSettled(page);
-  const editor = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
-  await expect(editor).toBeVisible();
-  await editor.getByRole('button', { name: '行を削除', exact: true }).click();
-  const deleting = async () => {
-    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
-    await page
-      .getByRole('dialog', { name: '見出し削除の確認', exact: true })
-      .getByRole('button', { name: '削除する', exact: true })
-      .click();
+  const start = async () => {
+    const started = await (
+      await page.request.post(base + '/execute/' + f.startId + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: f.key },
+      })
+    ).json();
+    expect(started.pending?.dialog.kind, started.error).toBe('aggregate');
+    await reloadSettled(page);
+    const editor = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
+    await expect(editor).toBeVisible();
+    await editor.getByRole('button', { name: '行を削除', exact: true }).click();
+    const deleting = async () => {
+      await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: '見出し削除の確認', exact: true })
+        .getByRole('button', { name: '削除する', exact: true })
+        .click();
+    };
+    return { ...f, base, id, before, snapshot, editor, deleting, runId: started.id as string };
   };
-  return { ...f, base, id, before, snapshot, editor, deleting, runId: started.id as string };
+  return { ...(await start()), restart: start };
+}
+
+async function expectDeleteInputClosed(
+  page: Page,
+  h: Pick<Awaited<ReturnType<typeof prepareDeleteInput>>, 'base' | 'runId' | 'editor'>,
+  phase: string,
+  commits: number,
+) {
+  await expect(h.editor).toHaveCount(0);
+  await settled(page);
+  const done = await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json();
+  expect(done).toMatchObject({ status: 'completed', commits, result: { CHILD_CODE: '99' } });
+  expect(done.pending).toBeUndefined();
+  expect(done.logs.join('\n')).toContain('Delete input declined ' + phase);
 }
 
 for (const alternate of [false, true])
@@ -469,7 +486,7 @@ for (const alternate of [false, true])
   }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    const h = await prepareDeleteInput(page, alternate);
+    let h = await prepareDeleteInput(page, alternate);
     await h.editor.getByRole('button', { name: '入力を確認', exact: true }).click();
     await expect(h.editor.getByRole('alert')).toContainText('まだ保存');
     expect(h.snapshot()).toEqual(h.before);
@@ -481,9 +498,9 @@ for (const alternate of [false, true])
     await reloadSettled(page);
     await ad.getByLabel('Delete code', { exact: true }).fill('declined draft');
     await ad.getByRole('button', { name: 'キャンセル', exact: true }).click();
-    await expect(h.editor.getByRole('alert')).toContainText('Delete input declined AD');
+    await expectDeleteInputClosed(page, h, 'AD', 0);
     expect(h.snapshot()).toEqual(h.before);
-    await reloadSettled(page);
+    h = { ...h, ...(await h.restart()) };
     await h.deleting();
     const prompt = page.getByRole('dialog', { name: 'Delete input prompt', exact: true });
     const nested = page.getByRole('dialog', { name: 'Delete nested input', exact: true });
@@ -499,10 +516,11 @@ for (const alternate of [false, true])
     await expect(bd.getByLabel('Delete code', { exact: true })).toHaveValue('explode');
     expect(h.snapshot()).toEqual(h.before);
     // The native child99 rolls back shared work, not just a local prompt tail.
-    // Explicitly abandon this accepted input and retry DELETE from its live owner.
+    // Declining the enclosing input throws in BD and closes this owner.
     await bd.getByRole('button', { name: 'キャンセル', exact: true }).click();
-    await expect(h.editor).toBeVisible();
+    await expectDeleteInputClosed(page, h, 'BD', 0);
     expect(h.snapshot()).toEqual(h.before);
+    h = { ...h, ...(await h.restart()) };
     await h.deleting();
     for (const phase of ['BD', 'AD']) {
       const dialog = phase === 'BD' ? bd : ad;
@@ -599,11 +617,10 @@ for (const phase of ['BD', 'AD'])
       await reloadSettled(page);
       await expect(dialog.getByLabel('Delete code', { exact: true })).toHaveValue(operation);
       await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
-      await expect(h.editor.getByRole('alert')).toContainText('Delete input declined ' + phase);
+      await expectDeleteInputClosed(page, h, phase, operation === 'commit' ? 1 : 0);
       expect(h.snapshot()).toEqual(checkpoint);
-      const response = page.waitForResponse((r) => r.url().endsWith('/reply'));
-      await h.editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
-      expect((await (await response).json()).status).toBe('completed');
+      await reloadSettled(page);
+      await expect(h.editor).toHaveCount(0);
       expect(h.snapshot()).toEqual(checkpoint);
     });
 
