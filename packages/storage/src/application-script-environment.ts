@@ -394,7 +394,7 @@ export function scriptHostEnvironment(
     const __transportRefusal = __refuseGuestTransport;
     const __jsonCompatibilityRefusal = __transportRefusal;
     ${exactLongJsonEnvironment()}
-    const __approvedStringify=JSON.stringify;
+    const __approvedStringify=globalThis.JSON.stringify;
     // Adapter-specific refusals (dialogs, field transfer and Evaluator wire)
     // latch before guest catch, without inspecting an arbitrary thrown value.
     const __markAdapterRefusal = __adapterRefusal;

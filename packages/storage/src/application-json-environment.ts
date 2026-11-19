@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
 /** Let QuickJS serialize normally; only the compatibility Long value needs a
- * token the engine cannot emit from Number. No second guest traversal. */
+ * token the engine cannot emit from Number. No second guest traversal.
+ * The patch targets the real guest global `JSON`: host environments inline
+ * captured-intrinsics snapshots whose lexical `JSON` binding must not
+ * receive (or mask) the approved stringify. */
 export function exactLongJsonEnvironment() {
   return `
     const __wrapJsonLong = (() => {
-      const stringify=JSON.stringify, apply=Reflect.apply, get=Reflect.get;
+      const guestJSON=globalThis.JSON;
+      const stringify=guestJSON.stringify, apply=Reflect.apply, get=Reflect.get;
       const Refusal=TypeError, ProxyClass=Proxy, isArray=Array.isArray, create=Object.create;
       const object=Object, setPrototype=Object.setPrototypeOf;
       const primitiveSlots=[Number.prototype.valueOf,String.prototype.valueOf,Boolean.prototype.valueOf,BigInt.prototype.valueOf];
@@ -58,7 +62,7 @@ export function exactLongJsonEnvironment() {
         }
         return stringify(entering(value),replacer,space);
       }
-      JSON.stringify = function stringifyWithExactLong(value, replacer, space) {
+      guestJSON.stringify = function stringifyWithExactLong(value, replacer, space) {
           if(typeof __encodeLong==='function' && replacer===__encodeLong) return stringify(value,replacer,space);
           const tokens=create(null), start=prefix+(++serial)+'-';
           let count=0;

@@ -10,8 +10,8 @@
     "pointers": 197,
     "freshNativeTrace": 197,
     "evidenceComplete": 197,
-    "compatible": 177,
-    "knownDifference": 20,
+    "compatible": 186,
+    "knownDifference": 11,
     "withoutFreshTrace": 0
   },
   "protectedDimensions": "No general numeric type/value/NULL/arithmetic/precision/exact Long/JSON/-0 waiver. Only ADR0007 Integer/Double provenance and named integral text/key admission differences. DECIMAL31,1 comes from the actual public TableOperator in the identical script, not a test-only Web BigDecimal shim.",
@@ -2908,7 +2908,7 @@
       },
       "category": "value-type-null-contract-required",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -2918,7 +2918,7 @@
         "program": "provenance",
         "group": "provenance/long",
         "observationKey": "map-call/exact-host-Long",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -2940,7 +2940,7 @@
       },
       "category": "value-type-null-contract-required",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -2950,7 +2950,7 @@
         "program": "provenance",
         "group": "provenance/long",
         "observationKey": "map-call/exact-db-Long",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -3004,7 +3004,7 @@
       },
       "category": "value-type-null-contract-required",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -3014,7 +3014,7 @@
         "program": "provenance",
         "group": "provenance/long",
         "observationKey": "host/Long-identity",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -3068,7 +3068,7 @@
       },
       "category": "value-type-null-contract-required",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -3078,7 +3078,7 @@
         "program": "provenance",
         "group": "provenance/long",
         "observationKey": "host/Long-exact-identity",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -3196,7 +3196,7 @@
       },
       "category": "value-type-null-contract-required",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -3206,7 +3206,7 @@
         "program": "provenance",
         "group": "provenance/long",
         "observationKey": "host-map/Long-exact-map-get",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -3260,7 +3260,7 @@
       },
       "category": "value-type-null-contract-required",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -3270,7 +3270,7 @@
         "program": "provenance",
         "group": "provenance/long",
         "observationKey": "db-script/BIGINT-zero-identity",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -3292,7 +3292,7 @@
       },
       "category": "value-type-null-contract-required",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -3302,7 +3302,7 @@
         "program": "provenance",
         "group": "provenance/long",
         "observationKey": "db-script/BIGINT-exact-identity",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -5820,7 +5820,7 @@
       },
       "category": "unshipped-shadow-experiment-not-implementation",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -5830,7 +5830,7 @@
         "program": "shadow",
         "group": "shadow/long",
         "observationKey": "shadow/map-copy-long",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
@@ -6108,7 +6108,7 @@
       },
       "category": "unshipped-shadow-experiment-not-implementation",
       "evidenceComplete": true,
-      "compatibilityPassed": false,
+      "compatibilityPassed": true,
       "fresh": {
         "capture": "docs/inventory/driver-numeric-programs-1118-reference.json",
         "pointers": [
@@ -6118,7 +6118,7 @@
         "program": "shadow",
         "group": "shadow/long",
         "observationKey": "shadow/later-script-map-long",
-        "difference": "O09-1113B-38",
+        "difference": null,
         "dimensions": [
           "unchanged source expression/function/branch/storage",
           "public type/text/numeric coercion/arithmetic/strict-zero/sign/JSON",
