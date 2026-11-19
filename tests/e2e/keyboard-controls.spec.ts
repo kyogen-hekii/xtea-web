@@ -810,7 +810,7 @@ for (const nested of [false, true])
         db.close();
       }
     };
-    const before = raw();
+    let before = raw();
     const state = await (
       await page.request.post(base + '/execute/' + (nested ? root.id : f.aggregate.id) + '/start', {
         data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: f.key },
@@ -923,6 +923,21 @@ for (const nested of [false, true])
     await title.fill('blocked');
     await pressKey(title, 'Enter');
     await expect(remove).toBeDisabled();
+    if (nested) {
+      await expect(title).toBeEnabled(); // Busy clears only after the CHECK reply completes.
+      // XF310.java:1764-1769 (FIX-1118d New57): a normally ended CHECK-only also commits the shared
+      // transaction, so the caller's pending Days write publishes with its history row right here.
+      const firstCheck = raw();
+      expect(
+        firstCheck.headers.find((row) =>
+          Object.entries(f.otherKey).every(([key, value]) => row[key] === value),
+        )!.TITLE,
+      ).toBe('retained transaction');
+      expect(firstCheck.history.filter((row) => row.operation === 'operator-update')).toHaveLength(
+        1,
+      );
+      before = firstCheck;
+    }
     await focusOn(value);
     await pressKey(value, 'F6');
     await expect(confirmation).toHaveCount(0);
