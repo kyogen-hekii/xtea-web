@@ -8,7 +8,7 @@ import {
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { terminalHostError } from './errors';
-import type { SqlInput } from './application-operator-input';
+import { operatorInputLimit, type SqlInput } from './application-operator-input';
 import { nativeFieldWriteValue } from './application-physical-values';
 import { compileOperatorWrite } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
@@ -214,20 +214,12 @@ export function executeTableOperator(
   }
   const operation = input.operation.toLowerCase();
   if (writeOperation) {
-    const excess = (
-      [
-        ['keys', input.keys.length, 1_024],
-        ['values', Object.keys(input.values ?? {}).length, 1_024],
-      ] as const
-    ).find(([, length, limit]) => length > limit);
-    if (excess) {
-      const [source, , limit] = excess;
-      throw terminalHostError(
-        new Error(
-          `TableOperatorの更新定義がリソース制限を超えました: ${source}（位置 ${limit + 1}）。`,
-        ),
-      );
-    }
+    // Input limits precede table resolution: an oversized write operand must
+    // refuse terminally before an ordinary missing-table error can be caught.
+    operatorInputLimit('SQL', input.sqlText?.length ?? 0);
+    operatorInputLimit('addWhere', input.additionalWhere?.length ?? 0);
+    operatorInputLimit('keys', input.keys.length);
+    operatorInputLimit('values', Object.keys(input.values ?? {}).length);
   }
   if (!['select', 'count', 'insert', 'update', 'delete'].includes(operation))
     throw terminalHostError(

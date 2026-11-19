@@ -28,15 +28,33 @@ export function operatorSqlTokens(text: string): SqlToken[] {
   return Array.from(lexOperatorSql(text), (match) => ({ text: match[0], offset: match.index }));
 }
 
+/** One shared input-length preflight. The same limits and refusal guard the
+ * write-side admission before table resolution and the fragment preflight
+ * below, so no stage can grow a second, divergent limit. */
+export type OperatorInputLabel = 'SQL' | 'addWhere' | 'setOrderBy' | 'keys' | 'values';
+const operatorInputLimits = {
+  SQL: 1_000_000,
+  addWhere: 100_000,
+  setOrderBy: 100_000,
+  keys: 1_024,
+  values: 1_024,
+} as const;
+export function operatorInputLimit(label: OperatorInputLabel, length: number) {
+  const limit = operatorInputLimits[label];
+  if (length > limit)
+    throw terminalHostError(
+      new Error(
+        `TableOperatorの更新定義がリソース制限を超えました。${label}（位置 ${limit + 1}）。`,
+      ),
+    );
+}
+
 function preflight(input: SqlInput) {
   const { text, kind } = input;
-  const limit = kind === 'where' || kind === 'order' ? 100_000 : 1_000_000;
-  if (text.length > limit)
-    operatorLimit(
-      '更新定義がリソース制限を超えました: ' +
-        (kind === 'where' ? 'addWhere' : kind === 'order' ? 'setOrderBy' : 'SQL'),
-      limit,
-    );
+  operatorInputLimit(
+    kind === 'where' ? 'addWhere' : kind === 'order' ? 'setOrderBy' : 'SQL',
+    text.length,
+  );
   const tokens: SqlToken[] = [];
   let depth = 0,
     cases = 0,
