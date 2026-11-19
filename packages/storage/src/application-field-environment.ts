@@ -37,7 +37,7 @@ export const fieldEnvironment = `
   function __bytesFromWire(value) {
     if(value===null || value===undefined) return null;
     if(typeof value!=='string' || value.length%4!==0) __refuseAdapter('バイナリの転送形式が不正です。');
-    const size=value.length, padding=value.endsWith('==')?2:value.endsWith('=')?1:0;
+    const size=value.length, padding=__endsWith(value,'==')?2:__endsWith(value,'=')?1:0;
     // A flat invalid-character scan runs in the engine, not a repeated-group
     // regex or four guest validation branches for every quartet. Padding may
     // occur only at the end; unused low bits must still be exactly zero.
@@ -389,7 +389,7 @@ export const fieldEnvironment = `
         // A DOUBLE setter stores the coerced binary value, not the input's
         // arbitrary decimal precision. DECIMAL/NUMERIC stay exact (ADR0009).
         // Strip the display-only .0, as on the numeric DB-transfer path above.
-        if(['DOUBLE','DOUBLE PRECISION','REAL','FLOAT'].includes(this.definition.type)) return __javaNumeric.numberText(Number(number)).replace(/\\.0$/, '');
+        if(__arrayIncludes(['DOUBLE','DOUBLE PRECISION','REAL','FLOAT'],this.definition.type)) return __javaNumeric.numberText(Number(number)).replace(/\\.0$/, '');
         return number;
       }
       return this.detailLiteral() ? this.detailTrim(value) : value;
@@ -642,7 +642,7 @@ export const fieldEnvironment = `
       // Java Double.toString(-0.0) is "-0.0", not a numeric NULL sentinel;
       // Long has no signed zero. JS String(-0) alone would lose this distinction.
       const numericText=Object.is(value,-0) && !__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) ? '-0.0' : String(value);
-      return this.detailNumeric() ? ['','0','0.0'].includes(numericText) : value===this.getNullValue();
+      return this.detailNumeric() ? __arrayIncludes(['','0','0.0'],numericText) : value===this.getNullValue();
     }
     getFieldID() { return this.definition.id; } getTableID() { return this.table; }
     getBasicType() {
@@ -660,9 +660,9 @@ export const fieldEnvironment = `
       for (let at=0;at<options.length;at++) {
         if(options[at]==='(') depth++;
         else if(options[at]===')') depth--;
-        else if(options[at]===',' && depth===0) { result.push(options.slice(start,at).trim()); start=at+1; }
+        else if(options[at]===',' && depth===0) { __arrayPush(result,options.slice(start,at).trim()); start=at+1; }
       }
-      result.push(options.slice(start).trim()); return result.filter(Boolean);
+      __arrayPush(result,options.slice(start).trim()); return __arrayFilter(result,Boolean);
     }
     isNullable() { return this.definition.nullable; }
     isVirtualField() { return !!this.definition.virtual; }
@@ -670,13 +670,13 @@ export const fieldEnvironment = `
     isKey() { return !!this.key; }
     isNoUpdate() { return this.definition.attributes?.NoUpdate==='T'; }
     isAutoDetailRowNumber() { return !!this.detailRowNumber; }
-    isAutoNumberField() { return this.isFieldOnPrimaryTable() && (this.definition.attributes?.TypeOptions || '').includes('AUTO_NUMBER('); }
+    isAutoNumberField() { return this.isFieldOnPrimaryTable() && __stringIncludes(this.definition.attributes?.TypeOptions || '','AUTO_NUMBER('); }
     isTooLong() { return this.definition.type==='CHAR' && String(this.value).length>this.definition.size; }
     getDataSourceID() { return this.alias+'_'+this.definition.id; }
     getTableAlias() { return this.alias; } getName() { return this.definition.name; }
     getError() { return __arrayIncludes(['column','static-header'],this.kind) ? '' : this.message; }
     appendMessage(current,value) {
-      if (!value || (this.kind!=='evaluator' && current.includes(value))) return current;
+      if (!value || (this.kind!=='evaluator' && __stringIncludes(current,value))) return current;
       return current ? current+' '+value : value;
     }
     clearErrorState() { this.invalid=false; this.message=''; this.warning=''; }
@@ -724,8 +724,8 @@ export const fieldEnvironment = `
       // Distribution XF200 swaps its text component; the 1.3.34 pin does not.
       // W01 version map + W12 fieldControls select the distribution contract.
       const replacement=this.kind==='screen' && !this.report && __functionType==='XF200' &&
-        ['STRING','INTEGER','FLOAT'].includes(this.getBasicType()) &&
-        !this.getTypeOptionList().some(option=>/^(?:BOOLEAN|VALUES|KUBUN|PROMPT_LIST|FYEAR|YMONTH|MSEQ|IMAGE|BINARY)(?:\\(|$)/.test(option));
+        __arrayIncludes(['STRING','INTEGER','FLOAT'],this.getBasicType()) &&
+        !__arraySome(this.getTypeOptionList(),option=>/^(?:BOOLEAN|VALUES|KUBUN|PROMPT_LIST|FYEAR|YMONTH|MSEQ|IMAGE|BINARY)(?:\\(|$)/.test(option));
       if (value===null) {
         if(replacement) { const error=new Error('候補のNULL指定はできません。');error.name='NullPointerException';throw error; }
         this.valueList=null; return;
