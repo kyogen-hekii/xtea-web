@@ -185,10 +185,22 @@ for (const imported of [false, true])
     await reloadSettled(page);
     await check();
     await editor.getByLabel('プロジェクト名', { exact: true }).fill('reject');
+    const rejectedSave = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+        response.request().postDataJSON().action === 'save',
+    );
     await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-    await expect(
-      editor.getByRole('alert').filter({ hasText: 'late binary rollback' }),
-    ).toBeVisible();
+    const rejected = await (await rejectedSave).json();
+    expect(rejected).toMatchObject({
+      status: 'completed',
+      result: { RETURN_CODE: '99' },
+      commits: 0,
+    });
+    expect(rejected.errorDiagnostics.join('\n')).toContain('late binary rollback');
+    expect(rejected.aggregateSaved).toBeUndefined();
+    await expect(editor).toHaveCount(0);
     const rolledBack = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       for (const [table, value] of [
@@ -204,6 +216,12 @@ for (const imported of [false, true])
       rolledBack.close();
     }
     await reloadSettled(page);
+    await expect(editor).toHaveCount(0);
+    await page
+      .getByRole('button', { name: /プロジェクトと作業を一括編集.*BinaryAggregate_BATCH/ })
+      .click();
+    await page.getByRole('button', { name: /2026 \/ A \/ before/ }).click();
+    await chooseBoth();
     await expect(editor.getByLabel('見出し添付の状態', { exact: true })).toHaveText('設定済み');
     await expect(row.getByLabel('行添付の状態', { exact: true })).toHaveText('設定済み');
     await editor.getByLabel('プロジェクト名', { exact: true }).fill('accepted');

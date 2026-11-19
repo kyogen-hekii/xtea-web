@@ -458,10 +458,25 @@ for (const imported of [false, true]) {
       await enterAggregate();
       await page.getByLabel('プロジェクト名', { exact: true }).fill('late-reject');
       await line.getByLabel('作業名', { exact: true }).fill('Journey saved line');
+      const rejectedSave = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+          response.request().postDataJSON().action === 'save',
+      );
       await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-      await expect(page.getByRole('alert')).toContainText('O01 aggregate late rejection');
+      const rejected = await (await rejectedSave).json();
+      expect(rejected).toMatchObject({
+        status: 'completed',
+        result: { RETURN_CODE: '99' },
+        commits: 0,
+      });
+      expect(rejected.errorDiagnostics.join('\n')).toContain('O01 aggregate late rejection');
+      expect(rejected.aggregateSaved).toBeUndefined();
+      await expect(page.locator('.aggregate-editor')).toHaveCount(0);
       await settled(page);
       expect(snapshot()).toEqual(aggregateBaseline);
+      await enterAggregate();
       await page.getByLabel('プロジェクト名', { exact: true }).fill('Journey saved header');
       await page.getByRole('button', { name: '入力を確認', exact: true }).click();
       await expect(page.getByRole('alert')).toContainText('まだ保存していません');
