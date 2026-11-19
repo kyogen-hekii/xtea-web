@@ -1,5 +1,5 @@
 import { javaNumericInput } from './java-numeric-input';
-import { driverPromptTrim } from './prompt-list';
+import { driverPromptTrim } from './java-trim';
 
 /** XFInputDialogField.setValue -> XFUtility.getFormattedInteger/FloatValue.
  * Keep Web text ungrouped, but preserve integer truncation and DecimalFormat's

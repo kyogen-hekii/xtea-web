@@ -7226,6 +7226,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/java-trim.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Extract Java String.trim compatibility from the prompt-list adapter without changing behavior."
+    },
     "packages/model/src/numeric-text.ts": {
       "classification": "ported",
       "originals": [
