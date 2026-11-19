@@ -5195,10 +5195,15 @@ export class AggregateFrame {
     entry: PreparedWrite,
     before: number,
     turn?: RemovalTurn,
+    ruleBodiesWrote?: boolean,
   ) {
     const queued = { signature, entry };
     this.removedRows.set(key, queued);
+    // A removal admission owns only SQL issued by its BD rule bodies: field
+    // serialization during validation and the automatic CHECK summary must not
+    // publish, commit or invalidate through the removal gesture (RV-12).
     // Earlier explicit commits are not undone by a later attempt rollback.
+    if (ruleBodiesWrote === false) return;
     if (aggregateSqlChanges(this.db) <= Math.max(before, turn?.checkpointChanges?.() ?? before))
       return;
     // Only invalidate the admission belonging to the SQL that was rolled back.
@@ -7097,6 +7102,18 @@ function* aggregateWritePass(
       frame.removedRows.delete(removalKey);
       turn?.beforeRow?.();
     }
+    // Bracket only the removal row's BD rule bodies. Serialization SQL (field
+    // getters during validation and the automatic CHECK summary) never owns
+    // the removal checkpoint; wroteSummary keeps its own rule-body brackets.
+    let removalRuleWrote = false;
+    const observeRemovalRules = () => {
+      const end = observeSummary?.();
+      const before = aggregateSqlChanges(db);
+      return () => {
+        if (aggregateSqlChanges(db) !== before) removalRuleWrote = true;
+        end?.();
+      };
+    };
     let entry: PreparedWrite;
     try {
       entry = reuseRemoval
@@ -7112,7 +7129,7 @@ function* aggregateWritePass(
             true,
             !!retainedRow || !!preview,
             true,
-            row.operation === 'delete' ? observeSummary : undefined,
+            row.operation === 'delete' ? observeRemovalRules : undefined,
             onBeforeUpdateFault,
             checkHeaderFailed && retainedRow
               ? checkedRows!.get(keyText(retainedRow.key))
@@ -7172,7 +7189,14 @@ function* aggregateWritePass(
       if (admitted) {
         const complete = () => {
           turn?.afterRow?.(true);
-          frame.rememberRemoval(removalKey, signature, entry, beforeRemoval!, turn);
+          frame.rememberRemoval(
+            removalKey,
+            signature,
+            entry,
+            beforeRemoval!,
+            turn,
+            removalRuleWrote,
+          );
         };
         if (checkOnly && turn?.beforeRow) {
           finishRemoval = complete;
