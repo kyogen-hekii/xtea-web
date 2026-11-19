@@ -20,6 +20,7 @@ import { workspaceFilesFixture, workspaceBytes } from '../../../tests/fixtures/w
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 import nativeExternal from '../../../docs/inventory/driver-external-outcomes-1113b-reference.json';
+import { isTerminalHostError } from './errors';
 
 const root = () => mkdtempSync(join(tmpdir(), 'xtea-workspace-'));
 function setup(imported = false) {
@@ -135,6 +136,28 @@ test('empty files, stale revisions, quota failure, locked concurrent store and r
   expect(workspaceOperation(main, 'rename', 'target.bin', 'empty.bin/child')).toBe(false);
   expect(readWorkspaceFile(main, 'target.bin').bytes).toEqual(new Uint8Array([1]));
 });
+test('guest copy rejects workspace quota terminally without changing inventory', () => {
+  const main = join(root(), 'main.sqlite3');
+  putWorkspaceFile(main, 0, 'src.bin', 'AQ==');
+  const db = new DatabaseSync(main + '.workspace');
+  try {
+    db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<999)
+      INSERT INTO workspace_files SELECT i||'.bin',i||'.bin',X'' FROM n`);
+  } finally {
+    db.close();
+  }
+  const before = workspaceInventory(main);
+  expect(before.files).toHaveLength(1000);
+  let refusal: unknown;
+  try {
+    workspaceOperation(main, 'copy', 'src.bin', 'out.bin');
+  } catch (error) {
+    refusal = error;
+  }
+  expect(isTerminalHostError(refusal)).toBe(true);
+  expect(workspaceInventory(main)).toEqual(before);
+});
+
 test('chooser overloads, directory/defaults, extension resolution, filter validation and changed offer rejection', () => {
   const main = new DatabaseSync(join(root(), 'main.sqlite3'));
   try {

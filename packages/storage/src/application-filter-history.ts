@@ -16,7 +16,7 @@ import {
 import { assertMainWrite, controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { resolveSessionValue, runtimeSession } from './application-session';
-import { StorageError } from './errors';
+import { StorageError, webLimitRefusal } from './errors';
 import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 
 /** The documented Driver user attributes; supplied only by a trusted host authentication adapter. */
@@ -166,10 +166,11 @@ export function setFilterValue(
     !functionId ||
     typeof source !== 'string' ||
     !source ||
-    value == null ||
-    String(value).length > 1000
+    value == null
   )
     throw new StorageError('保存する検索条件の形式を確認してください。', 422);
+  if (String(value).length > 1000)
+    throw webLimitRefusal('保存する検索条件の形式を確認してください。', 422);
   withHistory(db, false, context.owner, (history, table) => {
     history
       .prepare(

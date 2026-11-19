@@ -16,6 +16,60 @@ export function terminalHostError(cause: unknown): Error {
   terminalHostFailures.add(error);
   return error;
 }
+/** Web resource and wire limits must never become catchable business refusals. */
+export function webLimitRefusal(message: string, status?: StorageError['status'], field?: string) {
+  return terminalHostError(
+    status === undefined ? new Error(message) : new StorageError(message, status, field),
+  );
+}
+
+// Closed source shared by the main process and both SQLite child transports.
+// SQLite sometimes replaces or swallows callback exceptions. Retain the first
+// typed refusal on the executing connection, even on an apparent success.
+function createSqliteResourceBoundary(mark: (error: Error) => void = () => {}) {
+  type Turn = { refusal?: Error };
+  const turns = new WeakMap<object, Turn>();
+  let connection: object | undefined;
+  class SqliteResourceRefusal extends Error {
+    constructor(message: string) {
+      super(message);
+      const turn = connection && turns.get(connection);
+      if (turn) turn.refusal ??= this;
+      mark(this);
+    }
+  }
+  function withSqliteResourceBoundary<T>(db: object, run: () => T): T {
+    const previous = connection;
+    const parent = turns.get(db);
+    const turn: Turn = {};
+    turns.set(db, turn);
+    connection = db;
+    try {
+      const result = run();
+      if (turn.refusal) throw turn.refusal;
+      return result;
+    } catch (error) {
+      throw turn.refusal ?? error;
+    } finally {
+      connection = previous;
+      if (parent) {
+        turns.set(db, parent);
+        if (turn.refusal) parent.refusal ??= turn.refusal;
+      } else turns.delete(db);
+    }
+  }
+  return { SqliteResourceRefusal, withSqliteResourceBoundary };
+}
+export const { SqliteResourceRefusal, withSqliteResourceBoundary } =
+  createSqliteResourceBoundary(terminalHostError);
+export function sqliteResourceBoundarySource() {
+  return (
+    'const {SqliteResourceRefusal,withSqliteResourceBoundary}=(' +
+    createSqliteResourceBoundary.toString() +
+    ')();'
+  );
+}
+
 export function isTerminalHostError(error: unknown): error is Error {
   return error instanceof Error && terminalHostFailures.has(error);
 }

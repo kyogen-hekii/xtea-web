@@ -4,6 +4,7 @@ import type { ModelDocument, ModelTable } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindQueryValue } from './application-sql';
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
+import { terminalHostError } from './errors';
 
 const parser = new sqlParser.Parser();
 type Node = Record<string, any>;
@@ -83,7 +84,7 @@ export function compileOperatorWrite(
   function validate(expr: Node): void {
     if (!expr || typeof expr !== 'object') throw new Error('TableOperator SQL: 不正な式です。');
     if (++expressionNodes > 256)
-      throw new Error('TableOperator SQL: 式がリソース制限を超えました。');
+      throw terminalHostError(new Error('TableOperator SQL: 式がリソース制限を超えました。'));
     switch (expr.type) {
       case 'double_quote_string':
         // node-sql-parser models quoted identifiers inside expressions as
@@ -112,7 +113,9 @@ export function compileOperatorWrite(
         // Concatenation can grow exponentially within a single synchronous
         // SQLite step, before a RETURNING row can be inspected.
         if (expr.operator === '||' && ++concatenations > 2)
-          throw new Error('TableOperator SQL: 連結式がリソース制限を超えました。');
+          throw terminalHostError(
+            new Error('TableOperator SQL: 連結式がリソース制限を超えました。'),
+          );
         if (
           ![
             '=',

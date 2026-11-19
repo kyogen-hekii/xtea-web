@@ -27,10 +27,11 @@ function setup(prefix = 'Atomic', authenticated = false) {
   const definition = headerDetailFixture(prefix);
   const document = definition.documents[0]!;
   const fn = document.functions.find((fn) => fn.type === 'XF310')!;
-  const store = new ProjectStore(
-    mkdtempSync(join(tmpdir(), 'xtea-aggregate-run-')),
-    authenticated ? () => ({ ID: 'owner', Name: 'Owner' }) : undefined,
-  );
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-aggregate-run-')), () => ({
+    ID: 'owner',
+    Name: 'Render owner',
+    EmployeeNo: '',
+  }));
   const id = store.create({ name: prefix }).id;
   const apply = () => {
     const revision = store.application(id).revision;
@@ -134,6 +135,177 @@ const note = (table: string, day: number, marker: string) => `{
   op.setValueOf('DAY','2026-01-${String(day).padStart(2, '0')}');
   op.setValueOf('REF','A');op.setValueOf('TEXT','${marker}');op.execute();
 }`;
+test.each(['fault', 'fault-with-errors', 'normal'] as const)(
+  'RV-15 nested XF310 CHECK %s runs the source-ordered validation tail',
+  async (ending) => {
+    const h = setup('CheckBeforeUpdate');
+    const [header, detail, audit] = h.document.tables;
+    const fault = ending !== 'normal';
+    h.fn.scripts.push(
+      script(
+        'header-bu',
+        'BU',
+        'BR()',
+        `
+        if (${header!.id}_TITLE.value==='checked') {
+          ${note(audit!.id, 3, 'header BU')}
+          ${fault ? "throw new Error('header BU rejected CHECK');" : ''}
+        }
+      `,
+      ),
+      script(
+        'header-ar',
+        'BU',
+        'AR()',
+        `
+        if (${header!.id}_TITLE.value==='checked') instance.setProcessLog('header AR');
+      `,
+      ),
+      script(
+        'header-as',
+        'BU',
+        'AS()',
+        `
+        if (${header!.id}_TITLE.value==='checked') {
+          instance.setProcessLog('header AS');
+          instance.getReturnMap().put('SUMMARY_STATUS','checked');
+          ${note(audit!.id, 4, 'header AS')}
+          ${ending === 'fault-with-errors' ? `${header!.id}_TITLE.setError('header AS veto');` : ''}
+        }
+      `,
+      ),
+    );
+    detail!.scripts.push(
+      script(
+        'detail-br',
+        'BU',
+        'BR()',
+        `
+        if (instance.getReturnMap().get('RETURN_CODE')==='99') {
+          const seq=Number(${detail!.id}_SEQ.value);
+          instance.setProcessLog('detail BR '+seq);
+          // A duplicate key would throw if the parent or failed BR had not rolled back yet.
+          if (seq===1) ${note(audit!.id, 2, 'tail replaces parent')}
+          if (seq===2) ${note(audit!.id, 3, 'tail replaces header BU')}
+        }
+      `,
+      ),
+      script(
+        'detail-as',
+        'BU',
+        'AS()',
+        `
+        if (instance.getReturnMap().get('RETURN_CODE')==='99') {
+          const seq=Number(${detail!.id}_SEQ.value);
+          instance.setProcessLog('detail AS '+seq);
+          if (seq===1) ${note(audit!.id, 5, 'first detail AS')}
+          if (seq===2) ${note(audit!.id, 6, 'second detail AS')}
+        }
+      `,
+      ),
+    );
+    const parent = newFunction('CheckCaller', header!, 'XF000');
+    parent.table = '';
+    parent.scripts = [
+      script(
+        'call',
+        'execute',
+        '',
+        `
+      ${note(audit!.id, 1, 'checkpoint')} instance.commit();
+      ${note(audit!.id, 2, 'pending parent')}
+      ${
+        ending === 'fault-with-errors'
+          ? `{
+        const op=instance.createTableOperator('UPDATE','${detail!.id}');
+        op.addKeyValue('YEAR','2026'); op.addKeyValue('OWNER','A'); op.addKeyValue('SEQ','1');
+        op.setValueOf('LABEL','pending offered detail');
+        if (op.execute()!==1) throw new Error('could not stage detail edit');
+      }`
+          : ''
+      }
+      const result=session.executeFunction('${h.fn.id}',instance.parmMap);
+      instance.returnMap.put('CHILD_CODE',result.get('RETURN_CODE'));
+      instance.returnMap.put('SUMMARY_STATUS',result.get('SUMMARY_STATUS'));
+      instance.returnMap.put('RESUMED','yes');
+      instance.commit();
+    `,
+      ),
+    ];
+    h.document.functions.push(parent);
+    const revision = h.apply();
+    const before = h.raw();
+    try {
+      const waiting = await h.start(parent.id, revision);
+      const checkpoint = h.raw();
+      expect(waiting.commits).toBe(1);
+      expect(checkpoint.notes.map((row) => row.TEXT)).toEqual(['checkpoint']);
+      expect(checkpoint.history).toHaveLength(before.history.length + 1);
+      expect(checkpoint.versions).toHaveLength(before.versions.length + 1);
+      const draft = input(waiting);
+      if (ending === 'fault-with-errors')
+        expect(dialog(waiting).snapshot.rows[0]!.values[detail!.id + '.LABEL']).toBe(
+          'pending offered detail',
+        );
+      draft.header.TITLE = 'checked';
+      const checked = await h.send(waiting, draft, 'check');
+      if (fault) {
+        expect(checked.status, checked.error).toBe('completed');
+        expect(checked.pending).toBeUndefined();
+        expect(checked.result).toMatchObject({
+          CHILD_CODE: '99',
+          SUMMARY_STATUS: 'checked',
+          RESUMED: 'yes',
+        });
+        const diagnostic = expect.stringContaining('header BU rejected CHECK');
+        expect(checked.errorDiagnostics).toEqual([diagnostic]);
+        expect(checked.logs).toEqual([
+          diagnostic,
+          'detail BR 1',
+          'detail BR 2',
+          'header AS',
+          ...(ending === 'fault' ? ['detail AS 1', 'detail AS 2'] : []),
+        ]);
+        expect(checked.commits).toBe(2); // the earlier checkpoint and the resumed caller's explicit commit
+        expect(h.raw()).toEqual(checkpoint);
+      } else {
+        expect(dialog(checked).message).toContain('まだ保存していません');
+        expect(checked.commits).toBe(2);
+        const published = h.raw();
+        expect(published.header).toEqual(checkpoint.header);
+        expect(published.rows).toEqual(checkpoint.rows);
+        expect(published.notes.map((row) => row.TEXT)).toEqual([
+          'checkpoint',
+          'pending parent',
+          'header BU',
+          'header AS',
+        ]);
+        expect(published.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+        expect(published.versions.slice(0, checkpoint.versions.length)).toEqual(
+          checkpoint.versions,
+        );
+        expect(published.history).toHaveLength(checkpoint.history.length + 3);
+        expect(published.versions).toHaveLength(checkpoint.versions.length + 3);
+        expect(
+          await h.store.replyExecution(
+            h.id,
+            checked.id,
+            {
+              stepId: checked.pending!.stepId,
+              cancel: true,
+              values: {},
+            },
+            'owner',
+          ),
+        ).toMatchObject({ status: 'completed', commits: 3, result: { RESUMED: 'yes' } });
+        expect(h.raw()).toEqual(published);
+      }
+    } finally {
+      await h.store.closeExecutions();
+    }
+  },
+);
+
 function observeOwner() {
   let live: DatabaseSync | undefined;
   const states = RuleExecution.prototype.states;
@@ -160,7 +332,8 @@ test.each(['prompt', 'check', 'save'] as const)(
         'prompt',
         'execute',
         '',
-        `${note(notes!.id, 1, 'rule')} instance.returnMap.put('PICK','chosen');`,
+        `${note(notes!.id, 1, 'rule')} instance.setProcessLog('Prompt child committing');
+        instance.commit(); instance.returnMap.put('PICK','chosen');`,
       ),
     ];
     h.document.functions.push(lookup);
@@ -174,7 +347,9 @@ test.each(['prompt', 'check', 'save'] as const)(
         `
     var once=false, field=${title}, warning=field.warning;
     Object.defineProperty(field,'warning',{get:function(){
-      if (!once && field.value==='chosen') {once=true;${note(notes!.id, 2, 'getter')}return 'getter ran';}
+      if (!once && field.value==='chosen') {
+        once=true;${note(notes!.id, 2, 'getter')}instance.setProcessLog('Field getter ran');return 'getter ran';
+      }
       return once?'getter ran':warning;
     },set:function(value){warning=value;}});
   `,
@@ -196,6 +371,10 @@ test.each(['prompt', 'check', 'save'] as const)(
         `
     var op=instance.createTableOperator('Select','${notes!.id}');
     if (!op.next() || op.getValueOf('TEXT')!=='rule' || op.next()) throw Error('bad owning SQL');
+    let output={}; Object.defineProperty(output,'result',{enumerable:true,get:function(){
+      if(!instance.getVariant('outputRead')){instance.setVariant('outputRead',true);${note(notes!.id, 3, 'output getter')}}
+      return 'collected';
+    }}); instance.returnMap.put('SAVE_OUTPUT',output);
   `,
       ),
     );
@@ -206,6 +385,7 @@ test.each(['prompt', 'check', 'save'] as const)(
       let state = await h.start(h.fn.id, revision);
       let write = input(state);
       if (action === 'prompt') {
+        write.header.TITLE = 'chosen'; // The getter runs before the child can commit.
         state = await h.store.replyExecution(
           h.id,
           state.id,
@@ -224,7 +404,13 @@ test.each(['prompt', 'check', 'save'] as const)(
         expect(live.notes.map((row) => row.TEXT)).toEqual(['rule']);
         expect(live.history).toHaveLength(before.history.length + 1);
         expect(live.versions).toHaveLength(before.versions.length + 1);
-        expect(h.raw()).toEqual(before);
+        expect(state.commits).toBe(1);
+        expect(
+          state.logs.filter((entry) =>
+            ['Field getter ran', 'Prompt child committing'].includes(entry),
+          ),
+        ).toEqual(['Field getter ran', 'Prompt child committing']);
+        expect(h.raw()).toEqual(live);
         write = dialog(state).input!;
       } else write.header.TITLE = 'chosen';
       if (action === 'check') {
@@ -241,6 +427,7 @@ test.each(['prompt', 'check', 'save'] as const)(
       state = await h.send(state, write);
       expect(state.status, state.error ?? state.logs.join(' ')).toBe('completed');
       expect(state.aggregateSaved).toBe(true);
+      expect(state.result?.SAVE_OUTPUT).toEqual({ result: 'collected' });
       const after = h.raw();
       expect(after.header[0]!.TITLE).toBe('chosen');
       expect(after.notes.map((row) => row.TEXT)).toEqual(['rule']);
@@ -317,6 +504,8 @@ test.each([...rendererRefusals.map((item) => [...item, 'check'] as const), ...tr
         '',
         `
     ${note(notes!.id, 1, 'checkpoint')} session.copyFile('checkpoint.txt','real-rule.txt');
+    session.copyFile('checkpoint.txt','delete-in-rule.txt');
+    if (!session.deleteFile('delete-in-rule.txt')) throw Error('rule delete failed');
     session.setFilterValue('${history.list.id}','${filter}','preserve');
     instance.commit(); ${note(notes!.id, 2, 'pending')}
     try { instance.callFunction('${h.fn.id}'); } catch(e) {}

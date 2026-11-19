@@ -32,12 +32,13 @@ import { assertMainWrite } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { isDeepStrictEqual } from 'node:util';
 import { recordListCandidates } from './application-record-controls';
-import { RuleExecution } from './application-rule-execution';
+import { RuleExecution, isOrdinaryScriptFault } from './application-rule-execution';
 import {
   applicationBatchReferences,
   applicationBatchInsert,
   applicationPrepareBatchFields,
   batchReferenceTable,
+  BatchAfterWriteError,
 } from './application-runtime';
 import {
   normalizedNativeFields as normalized,
@@ -642,7 +643,7 @@ export class BatchGrouping {
     const graphByRow = new Map(projected.map((row, index) => [row, projectedRows[index]!]));
     if (!config) {
       for (const row of projected) await updateDetail(row, {}, projectedRows);
-      return;
+      return 0;
     }
     if (['T', 'true'].includes(config.table.attributes.NoUpdate ?? ''))
       throw new StorageError('バッチテーブルは更新禁止です。', 422);
@@ -693,15 +694,20 @@ export class BatchGrouping {
       // XF110_SubList:1415–1424 resets keys only. Non-key AU/AC changes accumulate.
       for (const [id, value] of Object.entries(generated.key))
         this.values[config.table.id + '.' + id] = value;
-      await rules.evaluateAsync(
-        config.table,
-        { ...this.fn, scripts: [] },
-        this.local(),
-        'AC',
-        '',
-        undefined,
-        this.values,
-      );
+      try {
+        await rules.evaluateAsync(
+          config.table,
+          { ...this.fn, scripts: [] },
+          this.local(),
+          'AC',
+          '',
+          undefined,
+          this.values,
+        );
+      } catch (error) {
+        if (isOrdinaryScriptFault(error)) throw new BatchAfterWriteError(error);
+        throw error;
+      }
     }
     if (config.followUp && this.followUp) {
       for (const generated of this.generated) {
@@ -711,5 +717,6 @@ export class BatchGrouping {
         await invoke(config.followUp, { ...generated.key });
       }
     }
+    return this.generated.length;
   }
 }

@@ -13,7 +13,7 @@ import {
 } from '@xtea/model';
 import { assertMainWrite, controlKeyEquals, physicalTable } from './application-store';
 import { referenceTable, runtimeReadProjection } from './application-reference-table';
-import { StorageError, terminalHostError } from './errors';
+import { StorageError, terminalHostError, webLimitRefusal } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { userVariantDescription } from './application-field-options';
 import { formatCivilDate } from './application-date-format';
@@ -104,7 +104,7 @@ export function newRuntimeSession(
   const rows = calendar
     ? db.prepare('SELECT KBCALENDAR, DTOFF FROM ' + calendar.physical + ' LIMIT 100001').all()
     : [];
-  if (rows.length > 100000) throw new StorageError('休日カレンダーが10万件を超えています。', 422);
+  if (rows.length > 100000) throw webLimitRefusal('休日カレンダーが10万件を超えています。', 422);
   return {
     id: randomUUID(),
     document: document.id,
@@ -192,15 +192,16 @@ function iso(date: Date) {
     throw new Error('日付の範囲を超えています。');
   return date.toISOString().slice(0, 10);
 }
+const integerDiagnostic = '日付計算の整数・範囲を確認してください。';
 function whole(input: unknown, max = 366000) {
   const value = Number(input);
-  if (!Number.isInteger(value) || Math.abs(value) > max)
-    throw new Error('日付計算の整数・範囲を確認してください。');
+  if (!Number.isInteger(value)) throw new Error(integerDiagnostic);
+  if (Math.abs(value) > max) throw webLimitRefusal(integerDiagnostic);
   return value;
 }
 // Unlike the older date APIs, this entry must not coerce null (including
 // non-finite guest numbers serialized as JSON null) or blanks into zero.
-function offsetInteger(input: unknown, max: number) {
+function offsetArgument(input: unknown) {
   if (
     !(
       (typeof input === 'number' && Number.isFinite(input)) ||
@@ -208,7 +209,7 @@ function offsetInteger(input: unknown, max: number) {
     )
   )
     throw new Error('日時の整数・範囲を確認してください。');
-  return whole(input, max);
+  return input;
 }
 function yearMonth(input: unknown) {
   const text = String(input);
@@ -276,7 +277,9 @@ export function sessionApi(
   const isOffDate = (date: unknown, calendar: unknown = '00') =>
     holidays.has(String(calendar) + ';' + String(date));
   const countMode = (input: unknown) => {
-    const mode = whole(input, 1);
+    const mode = Number(input);
+    // Count mode selects the algorithm; it is not a work limit.
+    if (!Number.isInteger(mode) || Math.abs(mode) > 1) throw new Error(integerDiagnostic);
     if (mode < 0) throw new Error('日数計算の区分は0または1で指定してください。');
     return mode;
   };
@@ -288,7 +291,7 @@ export function sessionApi(
     let remaining = Math.abs(amount),
       steps = 0;
     while (remaining) {
-      if (++steps > 466000) throw new Error('休日計算の上限を超えました。');
+      if (++steps > 466000) throw webLimitRefusal('休日計算の上限を超えました。');
       date.setUTCDate(date.getUTCDate() + Math.sign(amount));
       if (!isOffDate(iso(date), calendar)) remaining--;
     }
@@ -331,7 +334,7 @@ export function sessionApi(
         text,
       );
     if (!Number.isFinite(value) && numericSyntax)
-      throw new Error('レートの非有限数値は未対応です。');
+      throw terminalHostError(new Error('レートの非有限数値は未対応です。'));
     return Number.isNaN(value) ? undefined : value;
   };
   const javaInt = (input: unknown) => {
@@ -478,7 +481,7 @@ export function sessionApi(
           ' ORDER BY DTSTART DESC LIMIT 100001',
       )
       .all(...(category === undefined ? [] : [String(category)]));
-    if (rows.length > 100000) throw new Error('税率の件数が上限を超えています。');
+    if (rows.length > 100000) throw webLimitRefusal('税率の件数が上限を超えています。');
     let selected: (typeof rows)[number] | undefined;
     for (const row of rows) {
       // XFTableOperator.getValueOf trims DB Strings before Session parses them.
@@ -552,7 +555,7 @@ export function sessionApi(
       Object.hasOwn(state.attributes, String(id)) ? (state.attributes[String(id)] ?? null) : null,
     setAttribute: (id, value) => {
       if (id == null || value == null)
-        throw new Error('セッション属性には文字列を指定してください。');
+        throw terminalHostError(new Error('セッション属性には文字列を指定してください。'));
       const key = String(id).trim(),
         text = String(value).trim();
       if (
@@ -561,7 +564,7 @@ export function sessionApi(
         text.length > 16384 ||
         (!Object.hasOwn(state.attributes, key) && Object.keys(state.attributes).length >= 1000)
       )
-        throw new Error('セッション属性の件数・長さが上限を超えています。');
+        throw webLimitRefusal('セッション属性の件数・長さが上限を超えています。');
       Object.defineProperty(state.attributes, key, {
         value: text,
         enumerable: true,
@@ -620,7 +623,7 @@ export function sessionApi(
       if (typeof time !== 'number') throw new Error('時刻はHHmmの整数で指定してください。');
       const start = clockMinutes(time);
       if (start === null) throw new Error('時刻の範囲を確認してください。');
-      const total = start + offsetInteger(minutes, 366000 * 1440);
+      const total = start + whole(offsetArgument(minutes), 366000 * 1440);
       const days = Math.floor(total / 1440);
       const remainder = total - days * 1440;
       return days + ':' + pad(Math.floor(remainder / 60)) + ':' + pad(remainder % 60);
@@ -635,12 +638,12 @@ export function sessionApi(
       const date = dateParts(raw);
       const start = clockMinutes(time, true);
       if (start === null) throw new Error('日時の時刻形式を確認してください。');
-      const amount = offsetInteger(minutes, 366000 * 1440);
+      const amount = whole(offsetArgument(minutes), 366000 * 1440);
       const total = start + amount;
       const days = Math.floor(total / 1440);
       const remainder = total - days * 1440;
       // Validate the count mode even if the offset does not cross a day.
-      const count = offsetInteger(options.length ? options[0] : 0, 1);
+      const count = countMode(offsetArgument(options.length ? options[0] : 0));
       const day = offsetDate(iso(date), days, count);
       return day + ' ' + pad(Math.floor(remainder / 60)) + ':' + pad(remainder % 60);
     },

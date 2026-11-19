@@ -1,5 +1,7 @@
 # O09 comparison matrix and offline runner
 
+FIX-1118c updates the current machine matrix: ordinary original-outcome assertions replace alarms 42, 44, 46, and 48–54. Items 43 and 47 remain intentional ADR 0007 differences, and 45 remains an ADR 0009 difference limited to the original's loss of the sign on array insertion. Each intentional difference has an ordinary Web-value assertion and an independent check of both original captures. The finite numeric matrix records 197 measured identities: 177 matching assertions, 20 recorded differences. These are matrix dispositions, not a new run verdict. The checkpoint descriptions below are historical.
+
 [XF110 NEXT and SubList UPDATE](driver-batch-update-endings-1118-reference.md) adds 16 raw pointers in four scopes, covering late detail BU, detail AU and header AC failures and normal completion. New alarms58–60 separate writes, caller continuation and the completion count.
 [XF310 removal BD-AS](driver-removal-endings-1118-reference.md) adds 16 raw pointers in four scopes. The original existing-row removal and automatic CHECK are compared with Web delete-intent CHECK; findings35/51/57 extend. No generated DELETE or attended confirmation claim.
 [XF310 CHECK-time AS](driver-check-summary-endings-1118-reference.md) adds 48 raw pointers and three scopes. New57 records native CHECK publication before close versus unpublished Web CHECK; existing51 extends to the automatic CHECK exception.

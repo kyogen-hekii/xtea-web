@@ -34,7 +34,7 @@ import {
   wire,
 } from './application-record-values';
 import { runtimeSession, restoreRuntimeSession, type RuntimeSession } from './application-session';
-import { StorageError } from './errors';
+import { StorageError, terminalHostError, webLimitRefusal } from './errors';
 import { fieldChoices, validateFieldChoices } from './application-field-options';
 import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
@@ -74,6 +74,7 @@ type Operation = {
   checkOnly: boolean;
   session: RuntimeSession;
   changed: boolean;
+  inserted: boolean;
   publish: () => void;
   rollbacks: (() => void)[];
   endNumberingPreview?: () => void;
@@ -101,6 +102,7 @@ export class TableEvaluators {
     private document: ModelDocument,
     private functionId: string,
     private changed = () => {},
+    private onInsertScriptError?: (message: string) => boolean,
   ) {}
   static inOperation(db: DatabaseSync) {
     return !!atomicOperations.get(db)?.length;
@@ -240,7 +242,7 @@ export class TableEvaluators {
     if (!['abort', 'finish'].includes(input.action)) this.assertActive();
     if (input.action === 'create') {
       if (this.entries.length >= 1000)
-        throw new Error('TableEvaluatorの作成数が上限を超えました。');
+        throw webLimitRefusal('TableEvaluatorの作成数が上限を超えました。');
       const table = this.document.tables.find((table) => table.id === input.args[0]);
       if (!table) throw new Error('テーブルがありません: ' + String(input.args[0]));
       // Validate and attach before any guest read events or write attempts run.
@@ -471,7 +473,7 @@ export class TableEvaluators {
       if (!this.db.isTransaction)
         throw new Error('TableEvaluatorの更新には実行中のトランザクションが必要です。');
       if ((atomicOperations.get(this.db)?.length ?? 0) >= 16)
-        throw new Error('TableEvaluatorの呼出が深すぎます。');
+        throw webLimitRefusal('TableEvaluatorの呼出が深すぎます。');
       if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
         throw new Error('このテーブルは更新禁止です。');
       const savepoint = 'evaluator_' + randomUUID().replaceAll('-', '');
@@ -482,6 +484,7 @@ export class TableEvaluators {
         checkOnly: arg === true,
         session: structuredClone(runtimeSession(this.db)),
         changed: false,
+        inserted: false,
         publish: this.changed,
         rollbacks: [],
         endNumberingPreview: arg === true ? beginNumberingPreview(this.db) : undefined,
@@ -499,12 +502,23 @@ export class TableEvaluators {
     if ((input.action === 'abort' || input.action === 'finish') && arg !== operation.savepoint)
       throw new Error('TableEvaluatorの終了対象が一致しません。');
     if (input.action === 'abort' || input.action === 'finish') {
+      const recover = input.action === 'abort' && operation.inserted && input.args[1] === true;
+      const diagnostic = input.args[2];
       const completed = this.finish(input.action === 'abort' || this.fatal !== null);
       this.assertActive();
+      // The local scope must be gone before the caller can do a shared rollback.
+      if (
+        recover &&
+        !this.inOperation &&
+        this.onInsertScriptError?.(
+          typeof diagnostic === 'string' && diagnostic ? diagnostic : 'スクリプト例外',
+        )
+      )
+        return true;
       return completed;
     }
     if (input.action !== 'persist')
-      throw new Error('未対応のTableEvaluator操作です: ' + input.action);
+      throw terminalHostError(new Error('未対応のTableEvaluator操作です: ' + input.action));
     assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
     const { kind, values: inputValues } = arg as {
       kind: 'insert' | 'update' | 'delete';
@@ -693,6 +707,7 @@ export class TableEvaluators {
       { literalValues: true },
     );
     operation.changed = true;
+    operation.inserted = kind === 'insert' && count === 1;
     return { count, values, generated };
   }
 }

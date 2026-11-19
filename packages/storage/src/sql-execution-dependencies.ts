@@ -272,6 +272,7 @@ function createSqlExecutionDependencies(load: NodeRequire) {
     db: DatabaseSync,
     validate: (dependencies: unknown[]) => void,
     immutableSnapshot = false,
+    statementTurn: <T>(db: DatabaseSync, run: () => T) => T = (_db, run) => run(),
   ): void {
     if (executionDependencyBindings.has(db)) return;
     executionDependencyBindings.add(db);
@@ -331,15 +332,15 @@ function createSqlExecutionDependencies(load: NodeRequire) {
         // Keep a real main read statement at SQLITE_ROW, even for an empty schema.
         // This pins the implicit snapshot WITHOUT BEGIN: native isTransaction stays
         // false. The sentinel prevents an empty catalog from closing the anchor.
-        lease.cursor = prepare(
-          'SELECT name FROM main.sqlite_schema UNION ALL SELECT NULL',
-        ).iterate();
-        if (lease.cursor.next().done)
+        lease.cursor = statementTurn(db, () =>
+          prepare('SELECT name FROM main.sqlite_schema UNION ALL SELECT NULL').iterate(),
+        );
+        if (statementTurn(db, () => lease.cursor!.next()).done)
           throw new Error('D15: read snapshot anchorを保持できません。');
         return lease;
       } catch (error) {
         executionDependencyLeases.delete(db);
-        lease.cursor?.return?.();
+        statementTurn(db, () => lease.cursor?.return?.());
         throw error;
       } finally {
         executionDependencyValidations.delete(db);
@@ -348,7 +349,7 @@ function createSqlExecutionDependencies(load: NodeRequire) {
     const finish = (lease: ReadLease | undefined) => {
       if (!lease || --lease.users) return;
       try {
-        if (db.isOpen) lease.cursor?.return?.();
+        if (db.isOpen) statementTurn(db, () => lease.cursor?.return?.());
       } catch (error) {
         try {
           if (db.isOpen) db.close();
@@ -394,7 +395,7 @@ function createSqlExecutionDependencies(load: NodeRequire) {
       compiling.push(info);
       let statement: StatementSync;
       try {
-        statement = prepare(sql);
+        statement = statementTurn(db, () => prepare(sql));
       } finally {
         compiling.pop();
       }
@@ -417,7 +418,7 @@ function createSqlExecutionDependencies(load: NodeRequire) {
                 requireRead(info.readOnly);
                 if (!info.readOnly) activeWrites++;
                 try {
-                  return Reflect.apply(run, statement, args);
+                  return statementTurn(db, () => Reflect.apply(run, statement, args));
                 } finally {
                   if (!info.readOnly) activeWrites--;
                 }
@@ -434,35 +435,41 @@ function createSqlExecutionDependencies(load: NodeRequire) {
             ? sqlPinnedExecutionDependencies(descriptor, args, bareNames)
             : [];
           requireRead(info.readOnly);
-          if (!dependencies.length) {
-            if (!info.readOnly) activeWrites++;
-            try {
-              yield* Reflect.apply(iterate, statement, args);
-            } finally {
-              if (!info.readOnly) activeWrites--;
-            }
-            return;
-          }
-          const own = begin(),
-            frame = frameOf(dependencies);
-          let success = false,
-            iterator: ReturnType<typeof statement.iterate> | undefined;
+          const own = dependencies.length ? begin() : undefined;
+          const frame = dependencies.length ? frameOf(dependencies) : undefined;
+          const stepTurn = <T>(run: () => T) =>
+            statementTurn(db, () => (frame ? within(frame, run) : run()));
+          const write = !frame && !info.readOnly;
+          if (write) activeWrites++;
+          let done = false,
+            failed = false;
+          let iterator: ReturnType<typeof statement.iterate> | undefined;
           try {
-            requireRead(info.readOnly);
-            check(dependencies);
-            iterator = within(frame, () => Reflect.apply(iterate, statement, args));
+            if (frame) {
+              requireRead(info.readOnly);
+              check(dependencies);
+            }
+            iterator = stepTurn(() => Reflect.apply(iterate, statement, args));
             while (true) {
-              const step = within(frame, () => iterator!.next());
+              const step = stepTurn(() => iterator!.next());
               if (step.done) {
-                success = true;
+                done = true;
                 break;
               }
               yield step.value;
             }
+          } catch (error) {
+            failed = true;
+            throw error;
           } finally {
             try {
-              if (!success && iterator) within(frame, () => iterator!.return?.());
+              if (!done && iterator) stepTurn(() => iterator!.return?.());
+            } catch (error) {
+              // SQLite may report the failed step again on cursor reset.
+              // Do not replace the original (possibly typed) step failure.
+              if (!failed) throw error;
             } finally {
+              if (write) activeWrites--;
               finish(own);
             }
           }
@@ -479,7 +486,7 @@ function createSqlExecutionDependencies(load: NodeRequire) {
         };
         compiling.push(info);
         try {
-          return exec(sql);
+          return statementTurn(db, () => exec(sql));
         } finally {
           compiling.pop();
           if (info.counted) activeWrites--;

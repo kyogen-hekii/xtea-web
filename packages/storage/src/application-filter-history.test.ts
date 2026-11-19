@@ -12,6 +12,7 @@ import { subDbPath } from './subdb';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { getFilterValueMap, historyEligible, setFilterValue } from './application-filter-history';
+import { isTerminalHostError } from './errors';
 
 function setup(configure?: (f: ReturnType<typeof filterHistoryFixture>) => void) {
   const f = filterHistoryFixture('Arbitrary');
@@ -110,6 +111,16 @@ test('DB-tagged filter-history control cannot read a local copy or create an aut
     );
     setFilterValue(db, f.document, f.list.id, source, 'allowed');
     expect(getFilterValueMap(db, f.document, f.list.id)[source]).toBe('allowed');
+    const atLimit = 'x'.repeat(1000);
+    setFilterValue(db, f.document, f.list.id, source, atLimit);
+    let refusal: unknown;
+    try {
+      setFilterValue(db, f.document, f.list.id, source, atLimit + 'x');
+    } catch (error) {
+      refusal = error;
+    }
+    expect(isTerminalHostError(refusal)).toBe(true);
+    expect(getFilterValueMap(db, f.document, f.list.id)[source]).toBe(atLimit);
   } finally {
     db.close();
   }

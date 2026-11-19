@@ -312,8 +312,11 @@ for (const type of ['XF110', 'XF310'] as const)
             })
           ).total;
         const replyURL = base + '/execute/runs/' + started.id + '/reply';
+        const continuedBU = type === 'XF110' && outcome === 'decline';
         const titles =
-          outcome === 'check' || (outcome === 'decline' && type === 'XF110') || outcome === 'cancel'
+          outcome === 'check' ||
+          (!continuedBU && outcome === 'decline' && type === 'XF110') ||
+          outcome === 'cancel'
             ? ['Before write', 'After write']
             : ['Before write', 'After write', 'After owner write'];
         for (const title of titles) {
@@ -369,6 +372,14 @@ for (const type of ['XF110', 'XF310'] as const)
           await expect(editor).toBeVisible();
           expect(done.pending.dialog.kind).toBe(type === 'XF110' ? 'batch' : 'aggregate');
           await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
+        } else if (continuedBU || (type === 'XF110' && outcome === 'failure')) {
+          expect(done.status, done.error).toBe('completed');
+          expect(done.commits).toBe(continuedBU ? 1 : 0);
+          expect(done.result.RETURN_CODE).toBe(continuedBU ? '20' : '99');
+          if (!continuedBU) expect(done.result).not.toHaveProperty('RETURN_MESSAGE');
+          expect(done.errorDiagnostics).toEqual([
+            expect.stringContaining(continuedBU ? 'option declined' : 'late owner failure'),
+          ]);
         } else if (outcome !== 'cancel') {
           const diagnosis = outcome === 'failure' ? 'late owner failure' : 'option declined';
           if (type === 'XF310') {
@@ -409,7 +420,7 @@ for (const type of ['XF110', 'XF310'] as const)
             type === 'XF110' ? f.batch.table.id + '.COUNT' : f.prefix + '_PROJECT.TITLE'
           ],
         ).toBe(
-          outcome === 'save'
+          outcome === 'save' || continuedBU
             ? type === 'XF110'
               ? '12'
               : 'after'

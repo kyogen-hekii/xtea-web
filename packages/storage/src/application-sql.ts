@@ -9,6 +9,7 @@ import {
 } from './application-decimal';
 import { registerDerbyPredicateFunctions } from './application-derby-compare';
 import { bindSqlNativeFunctions } from './sql-native-functions';
+import { registerDerbyQueryAggregates } from './sql-query-aggregates';
 import { StorageError } from './errors';
 
 export const decimalField = (field: ModelField) => ['DECIMAL', 'NUMERIC'].includes(field.type);
@@ -49,6 +50,7 @@ export function registerQueryFunctions(db: DatabaseSync) {
   registerDerbyNumericFunctions(db, (message) => new StorageError(message, 422));
   registerExactDecimalFunctions(db);
   registerExactRangeFunctions(db);
+  registerDerbyQueryAggregates(db);
   registered.add(db);
 }
 export function bindQueryValue(field: ModelField, input: string): SQLInputValue {

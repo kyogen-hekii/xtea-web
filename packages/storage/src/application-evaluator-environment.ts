@@ -87,7 +87,7 @@ export const evaluatorEnvironment = `
       },
       get:(target,key)=>{
         if(key===Symbol.unscopables) return undefined;
-        if(Object.hasOwn(deniedFields,key)) throw new Error(deniedFields[key]);
+        if(Object.hasOwn(deniedFields,key)) __refuseAdapter(deniedFields[key]);
         if(Object.hasOwn(target,key)) return target[key];
         if(typeof key!=='string' || !/^[A-Za-z_$][\\w$]*$/.test(key)) return undefined;
         // Preserve access to shared host adapters and legacy caller objects.
@@ -98,9 +98,13 @@ export const evaluatorEnvironment = `
     });
     return {bindings,run:__newEvaluatorRunner(proxy,__bindingTypeof).bind(bindings)};
   }
+  const __isEvaluatorError = Error.isError;
+  const __evaluatorInternalErrorPrototype = InternalError.prototype;
+  const __evaluatorOwnDescriptor = Object.getOwnPropertyDescriptor;
+  const __evaluatorPrototype = Object.getPrototypeOf;
   class TableEvaluator {
     constructor(table) {
-      const result=JSON.parse(__evaluator(JSON.stringify({action:'create',args:[String(table)]})));
+      const result=__adapterBridge(__evaluator,()=>JSON.stringify({action:'create',args:[String(table)]}),JSON.parse);
       this.id=result.id; this.table=result.table; this.scriptFunctions=result.scriptFunctions; this.deniedFields=result.deniedFields;
       this.keys=[]; this.order=''; this.selected=false;
       this.cells=Object.create(null);
@@ -120,7 +124,7 @@ export const evaluatorEnvironment = `
       this.binding=__newEvaluatorBinding(this.cells,this.deniedFields); this.compiledScripts=new Map();
       this.exceptionText='';
     }
-    request(action,...args) { return JSON.parse(__evaluator(JSON.stringify({id:this.id,action,args}))); }
+    request(action,...args) { return __adapterBridge(__evaluator,()=>JSON.stringify({id:this.id,action,args}),JSON.parse); }
     getTableID() { return this.table.id; } getTableName() { return this.table.name; }
     getDetailRowNoID() { return this.detailRowNoID; }
     getInstance() { return instance; }
@@ -141,14 +145,14 @@ export const evaluatorEnvironment = `
     getSQLToCheckSKDuplication(keys,isToUpdate) { return this.request('diagnostic',{kind:'unique',fields:Array.from(keys),isToUpdate:!!isToUpdate,values:this.values()}); }
     getFieldCount() { return Object.keys(this.cells).length; }
     getFieldAt(index) { return Object.values(this.cells)[index] || null; }
-    getFieldOf(source) { if(Object.hasOwn(this.deniedFields,source)) throw new Error(this.deniedFields[source]); return this.cells[source] || null; }
+    getFieldOf(source) { if(Object.hasOwn(this.deniedFields,source)) __refuseAdapter(this.deniedFields[source]); return this.cells[source] || null; }
     setValueOf(source,value) { const field=this.getFieldOf(source); if (field) field.value=value; }
     addValue(source,value) { this.setValueOf(source,value); }
     getValueOf(source) { return this.getFieldOf(source)?.value ?? null; }
     addKeyValue(...args) {
       if (args.length===2) this.keys.push({field:String(args[0]),value:args[1],prefix:this.keys.length?'AND':'',postfix:''});
       else if (args.length===4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
-      else throw new Error('addKeyValueには2個または4個の引数を指定してください。');
+      else __refuseAdapter('addKeyValueには2個または4個の引数を指定してください。');
       // Both original overloads discard the existing select operator.
       this.selected=false; this.request('clear');
     }
@@ -249,7 +253,21 @@ export const evaluatorEnvironment = `
           this.request('abort',token); return 0;
         }
         for (const [id,value] of Object.entries(result.generated ?? {})) this.getFieldOf(this.table.id+'_'+id).value=value;
-        if (result.count===1) this.event('A'+event,'');
+        if (result.count===1) {
+          try { this.event('A'+event,''); }
+          catch (error) {
+            if (kind==='insert' && __nativeEvaluatorInsertAC()) {
+              // Test the engine brand before touching the object: never coerce
+              // a thrown value or run arbitrary diagnostic getters/proxy traps.
+              const isError=__isEvaluatorError(error);
+              if (isError && __evaluatorPrototype(error)===__evaluatorInternalErrorPrototype) throw error;
+              const message=isError ? __evaluatorOwnDescriptor(error,'message')?.value : undefined;
+              // Count recovery is independent of the optional diagnostic.
+              if (this.request('abort',token,true,typeof message==='string' ? message : null)===true) return result.count;
+            }
+            throw error;
+          }
+        }
         this.request('finish',token); return result.count;
       } catch (error) { this.request('abort',token); throw error; }
     }

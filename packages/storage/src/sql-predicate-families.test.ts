@@ -21,7 +21,13 @@ test('S30 1111a every model aggregate has a registered shared query provider', (
   ]);
   expect(
     sqlQueryAggregateNames.filter(
-      (name) => !['xtea_query_result', 'xtea_query_order', 'xtea_query_bound'].includes(name),
+      (name) =>
+        ![
+          'xtea_query_result',
+          'xtea_query_order',
+          'xtea_query_bound',
+          'xtea_query_distinct_count',
+        ].includes(name),
     ),
   ).toEqual(sqlAggregateNames.map((name) => 'xtea_query_' + name.toLowerCase()));
 });

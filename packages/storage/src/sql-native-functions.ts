@@ -1,3 +1,4 @@
+import { SqliteResourceRefusal, withSqliteResourceBoundary } from './errors';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   bindSqlExecutionPreflight,
@@ -139,6 +140,8 @@ export type SqlNativeSysfun =
   | 'RANDOM';
 /** Closed serialization boundary: runtime dependencies are explicit parameters. */
 function createSqlNativeCatalog(dependencies: {
+  SqliteResourceRefusal: typeof SqliteResourceRefusal;
+  withSqliteResourceBoundary: typeof withSqliteResourceBoundary;
   bindSqlExecutionPreflight: typeof bindSqlExecutionPreflight;
   assertSqlExecutionPreflight: typeof assertSqlExecutionPreflight;
   nativeCalendar: typeof nativeCalendar;
@@ -181,6 +184,8 @@ function createSqlNativeCatalog(dependencies: {
   normalizeDerbyDecimal: typeof normalizeDerbyDecimal;
 }) {
   const {
+    SqliteResourceRefusal,
+    withSqliteResourceBoundary,
     bindSqlExecutionPreflight,
     assertSqlExecutionPreflight,
     nativeCalendar,
@@ -440,8 +445,9 @@ function createSqlNativeCatalog(dependencies: {
     input: unknown,
     context: SqlCompatibilityContext | null | undefined,
   ): void {
-    if (!Array.isArray(input) || input.length > 4096)
-      throw new Error('DEFAULT dependencyの形式が不正です。');
+    if (!Array.isArray(input)) throw new Error('DEFAULT dependencyの形式が不正です。');
+    if (input.length > 4096)
+      throw new SqliteResourceRefusal('DEFAULT dependencyの形式が不正です。');
     for (const item of input) {
       if (typeof item === 'string') {
         sqlConnectionRegister(item, context);
@@ -701,7 +707,8 @@ function createSqlNativeCatalog(dependencies: {
       pat = pattern;
     let work = 0;
     const step = () => {
-      if (++work > 1000000) throw new Error('DEFAULT: LIKEの照合量が安全上限を超えています。');
+      if (++work > 1000000)
+        throw new SqliteResourceRefusal('DEFAULT: LIKEの照合量が安全上限を超えています。');
     };
     const memo = new Map<string, boolean>();
     const minimum = (at: number) => {
@@ -717,7 +724,8 @@ function createSqlNativeCatalog(dependencies: {
     };
     const match = (start: number, patternStart: number, depth = 0): boolean => {
       step();
-      if (depth > 256) throw new Error('DEFAULT: LIKEの照合深度が安全上限を超えています。');
+      if (depth > 256)
+        throw new SqliteResourceRefusal('DEFAULT: LIKEの照合深度が安全上限を超えています。');
       const key = start + ':' + patternStart;
       const cached = memo.get(key);
       if (cached !== undefined) return cached;
@@ -1165,14 +1173,14 @@ function createSqlNativeCatalog(dependencies: {
     });
     const descriptor = (value: unknown): SqlNativeNumberType => {
       const type = JSON.parse(String(value)) as SqlNativeNumberType;
+      if ([type.precision, type.scale].some((n) => Number.isInteger(n) && n > 100000))
+        throw new SqliteResourceRefusal('DEFAULT: native数値descriptorが不正です。');
       if (
         !['integer', 'bigint', 'decimal', 'real', 'double'].includes(type.family) ||
         !Number.isInteger(type.precision) ||
         !Number.isInteger(type.scale) ||
         type.precision < 0 ||
-        type.precision > 100000 ||
         type.scale < 0 ||
-        type.scale > 100000 ||
         (type.bits !== undefined && ![16, 32, 64].includes(type.bits))
       )
         throw new Error('DEFAULT: native数値descriptorが不正です。');
@@ -1480,6 +1488,7 @@ function createSqlNativeCatalog(dependencies: {
         db,
         (dependencies) => validateSqlDefaultDependencies(dependencies, sqlContextValue(db)),
         immutableReadSnapshot,
+        withSqliteResourceBoundary,
       );
     bound.add(db);
   }
@@ -1570,6 +1579,8 @@ export const {
   bindSqlNativeFunctions,
   sqlNativeFunctionNames,
 } = createSqlNativeCatalog({
+  SqliteResourceRefusal,
+  withSqliteResourceBoundary,
   bindSqlExecutionPreflight,
   assertSqlExecutionPreflight,
   nativeCalendar,
@@ -1635,6 +1646,6 @@ export function sqlNativeFunctionSource(): string {
     prefix +
     'const {sqlNativeNumber,sqlNativeCastConstant,sqlNativeNumberCast,sqlNativeTemporal,sqlNativeSelectedString,sqlBindingContext,sqlDependencyCollector,validateSqlDefaultDependencies,sqlNativeCalendar,sqlNativeConcat,sqlNativeBinaryCast,sqlNativeBinaryConcat,sqlNativeBinaryLength,sqlNativeTextBytes,sqlNativeText,sqlNativeInt,sqlNativeSubstring,sqlNativeLocate,sqlNativeTrim,sqlNativeLike,sqlNativeRandomStep,sqlNativeRandomSeed,sqlNativeSysfun,sqlNativeBoolean,sqlNativeCompareText,sqlNativeCompareBinary,sqlNativeBinaryEqualityKey,sqlNativeCompare,sqlNativeIn,bindSqlPredicateFunctions,sqlNativeConnectionState,bindSqlNativeFunctions,sqlNativeFunctionNames}=(' +
     createSqlNativeCatalog.toString() +
-    ')({bindSqlExecutionPreflight:bindSqlExecutionPreflight,assertSqlExecutionPreflight:assertSqlExecutionPreflight,nativeCalendar:nativeCalendar,sqlNativeSin:sqlNativeSin,sqlNativeCos:sqlNativeCos,sqlNativeTan:sqlNativeTan,sqlNativeCot:sqlNativeCot,sqlNativeSinh:sqlNativeSinh,sqlNativeCosh:sqlNativeCosh,sqlNativeTanh:sqlNativeTanh,sqlNativeAcos:sqlNativeAcos,sqlNativeAsin:sqlNativeAsin,sqlNativeAtan:sqlNativeAtan,sqlNativeAtan2:sqlNativeAtan2,sqlNativeLog10:sqlNativeLog10,sqlNativeExp:sqlNativeExp,sqlNativeLog:sqlNativeLog,javaDoubleString:javaDoubleString,sqlConnectionRegister:sqlConnectionRegister,sqlLocaleCase:sqlLocaleCase,sqlLocaleProfileTerritory:sqlLocaleProfileTerritory,formatSqlLocaleTemporal:formatSqlLocaleTemporal,javaFloatString:javaFloatString,javaFloatDecimalString:javaFloatDecimalString,javaNumericInput:javaNumericInput,parseFiniteFloat32:parseFiniteFloat32,sqlExtractTemporal:sqlExtractTemporal,parseSqlTemporalConstructor:parseSqlTemporalConstructor,parseSqlTemporal:parseSqlTemporal,sqlCastConstantText:sqlCastConstantText,sqlTimestampDate:sqlTimestampDate,sqlTimestampTime:sqlTimestampTime,sqlTypeFamily:sqlTypeFamily,sqlTypeBinary:sqlTypeBinary,sqlPredicateComparable:sqlPredicateComparable,sqlBinaryPlanRefusal:sqlBinaryPlanRefusal,divideExactDecimalAtScale:divideExactDecimalAtScale,exactDecimalOperation:exactDecimalOperation,evaluateDerbyNumeric:evaluateDerbyNumeric,normalizeDerbyDecimal:normalizeDerbyDecimal});'
+    ')({SqliteResourceRefusal:SqliteResourceRefusal,withSqliteResourceBoundary:withSqliteResourceBoundary,bindSqlExecutionPreflight:bindSqlExecutionPreflight,assertSqlExecutionPreflight:assertSqlExecutionPreflight,nativeCalendar:nativeCalendar,sqlNativeSin:sqlNativeSin,sqlNativeCos:sqlNativeCos,sqlNativeTan:sqlNativeTan,sqlNativeCot:sqlNativeCot,sqlNativeSinh:sqlNativeSinh,sqlNativeCosh:sqlNativeCosh,sqlNativeTanh:sqlNativeTanh,sqlNativeAcos:sqlNativeAcos,sqlNativeAsin:sqlNativeAsin,sqlNativeAtan:sqlNativeAtan,sqlNativeAtan2:sqlNativeAtan2,sqlNativeLog10:sqlNativeLog10,sqlNativeExp:sqlNativeExp,sqlNativeLog:sqlNativeLog,javaDoubleString:javaDoubleString,sqlConnectionRegister:sqlConnectionRegister,sqlLocaleCase:sqlLocaleCase,sqlLocaleProfileTerritory:sqlLocaleProfileTerritory,formatSqlLocaleTemporal:formatSqlLocaleTemporal,javaFloatString:javaFloatString,javaFloatDecimalString:javaFloatDecimalString,javaNumericInput:javaNumericInput,parseFiniteFloat32:parseFiniteFloat32,sqlExtractTemporal:sqlExtractTemporal,parseSqlTemporalConstructor:parseSqlTemporalConstructor,parseSqlTemporal:parseSqlTemporal,sqlCastConstantText:sqlCastConstantText,sqlTimestampDate:sqlTimestampDate,sqlTimestampTime:sqlTimestampTime,sqlTypeFamily:sqlTypeFamily,sqlTypeBinary:sqlTypeBinary,sqlPredicateComparable:sqlPredicateComparable,sqlBinaryPlanRefusal:sqlBinaryPlanRefusal,divideExactDecimalAtScale:divideExactDecimalAtScale,exactDecimalOperation:exactDecimalOperation,evaluateDerbyNumeric:evaluateDerbyNumeric,normalizeDerbyDecimal:normalizeDerbyDecimal});'
   );
 }

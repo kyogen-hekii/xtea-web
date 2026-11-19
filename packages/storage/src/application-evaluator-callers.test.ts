@@ -710,9 +710,17 @@ for (const childCaller of [false, true])
       checkpoint,
     );
     s = result.state;
-    expect(s.status).toBe(childCaller ? 'failed' : 'completed');
-    expect(s.error ?? s.result?.RETURN_MESSAGE).toContain('later caller failure');
-    if (!childCaller) expect(s.result?.RETURN_CODE).toBe('99');
+    expect(s.status, s.error).toBe('completed');
+    expect(s.commits).toBe(1); // Only the preceding CHECK checkpoint, even for direct launch.
+    expect(s.result?.RETURN_CODE).toBe('99');
+    expect(s.result).not.toHaveProperty('RETURN_MESSAGE');
+    if (childCaller) {
+      expect(s.result?.OWNER).toBe('retained');
+      expect(s.result?.CONTEXT).toEqual({ note: 'same invocation' });
+    }
+    expect(s.errorDiagnostics).toEqual([
+      'ルールの実行を取り消しました: failure [AU/]: later caller failure',
+    ]);
     expect(h.snapshot()).toEqual(checkpoint);
     s = await enter(await h.start(childCaller ? f.root.id : f.batch.id));
     result = await h.options(

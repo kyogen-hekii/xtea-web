@@ -6,6 +6,7 @@ import { resolveSubDbTable, subDbSchema } from './subdb';
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
+import { terminalHostError } from './errors';
 
 /** Lex and transform a SELECT relation graph; SQLite validates expressions and resolves columns. */
 function tokenize(text: string): string[] {
@@ -104,6 +105,16 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
     parserFallback = true;
   }
   const tokens = tokenize(normalized);
+  if (
+    parserFallback &&
+    tokens.some(
+      (token, i) =>
+        word(token) === 'DISTINCT' && tokens[i - 1] === '(' && identifier(tokens[i - 2]),
+    )
+  )
+    throw terminalHostError(
+      new Error('TableOperator SQL: DISTINCT集約を解析できないため実行しません。'),
+    );
   if (
     parserFallback &&
     tokens.some(

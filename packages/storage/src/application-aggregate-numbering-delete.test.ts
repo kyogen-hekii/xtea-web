@@ -324,6 +324,145 @@ test('native draft keys roll back while independent AUTO_NUMBER remains consumed
   expect(control()).toBe('3');
 });
 
+for (const route of ['sync', 'retained', 'nested'] as const)
+  for (const scenario of route === 'nested'
+    ? ['conflict', 'field-conflict']
+    : ['normal', 'conflict', 'field-conflict'])
+    test(`FIX-1118d RV-03 CHECK restores its referenced control before freshness (${route}, ${scenario})`, async () => {
+      const refusal = scenario !== 'normal';
+      const f = setup(false, 1);
+      const control = numberingFixture('SummarySequence').numbers;
+      const audit = newTable('SummaryAudit', 'Summary audit');
+      audit.fields = [{ ...newField('ID', 'ID'), type: 'VARCHAR', size: 30, nullable: false }];
+      audit.keys = [{ type: 'PK', fields: ['ID'] }];
+      audit.attributes.UpdateCounter = '*NONE';
+      f.document.tables.push(control, audit);
+      f.document.attributes.NumberingTable = control.id;
+      f.document.functions.push(newFunction('SummaryControl', control, 'XF200'));
+      f.line.references.push({
+        id: 'numbers',
+        target: control.id,
+        alias: 'numbers',
+        fields: ['BOOK'],
+        targetFields: ['IDNUMBER'],
+        displayFields: ['NRCURRENT'],
+        enforce: false,
+        attributes: {},
+      });
+      f.aggregate.details[0]!.columns.push({
+        source: 'numbers.NRCURRENT',
+        visible: true,
+        caption: 'Counter',
+        options: '',
+      });
+      f.header.scripts.push(
+        script(
+          'check-effects',
+          'BU',
+          'AS()',
+          `
+        if (${f.header.id}_TITLE.value === 'checked') {
+          var n = session.getNextNumber('A');
+          var op = instance.createTableOperator('Insert', '${audit.id}');
+          op.setValueOf('ID',n); op.execute();
+          ${
+            refusal
+              ? `var changed=instance.createTableOperator("UPDATE ${control.id} SET NRCURRENT=29 WHERE NRCURRENT=2").execute();
+            if(changed!==1) throw Error('expected visible provisional counter update');
+            ${scenario === 'field-conflict' ? `${f.header.id}_TITLE.setError('ordinary AS field veto');` : ''}
+            var cell=${f.header.id}_TITLE, original=cell.toJSON, warning=cell.warning, reading=false, consumed=false;
+            cell.toJSON=function(){reading=arguments.length===0;try{return Reflect.apply(original,this,arguments);}finally{reading=false;}};
+            Object.defineProperty(cell,'warning',{get:function(){if(reading&&!consumed){consumed=true;throw Error('recovery must not replace restore');}return warning;},set:function(v){warning=v;}});`
+              : ''
+          }
+        }`,
+        ),
+      );
+      const root = newFunction('SummaryRoot', f.header, 'XF000');
+      root.table = '';
+      root.scripts = [
+        script(
+          'root',
+          'execute',
+          '',
+          `
+        var op=instance.createTableOperator('Insert','${audit.id}'); op.setValueOf('ID','prefix'); op.execute(); instance.commit();
+        op=instance.createTableOperator('Insert','${audit.id}'); op.setValueOf('ID','pending'); op.execute();
+        try { instance.callFunction('${f.aggregate.id}'); } catch(e) { try { instance.commit(); } catch(e) {} }`,
+        ),
+      ];
+      f.document.functions.push(root);
+      const revision = f.apply();
+      f.store.writeApplicationRecord(f.id, 'SummaryControl', 'create', {
+        definitionRevision: revision,
+        values: { IDNUMBER: 'A', NRCURRENT: '1', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+      });
+      function snapshot() {
+        const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+        try {
+          const rows = (table: string) =>
+            db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table))).all();
+          return { control: rows(control.id), audit: rows(audit.id), ...f.raw() };
+        } finally {
+          db.close();
+        }
+      }
+      const before = snapshot();
+      try {
+        if (route === 'sync') {
+          const offered = f.store.applicationAggregate(f.id, f.aggregate.id, f.key, 'owner');
+          const draft: AggregateWrite = {
+            definitionRevision: revision,
+            key: f.key,
+            revision: offered.revision,
+            header: { TITLE: 'checked' },
+            rows: offered.rows.map((row) => ({
+              operation: 'update',
+              key: row.key,
+              revision: row.revision,
+              values: {},
+            })),
+          };
+          const check = () =>
+            f.store.writeApplicationAggregate(f.id, f.aggregate.id, draft, 'owner', true);
+          if (refusal) expect(check).toThrow('確認中に仮採番の制御行が変更されました');
+          else expect(check()).toEqual({ checked: true });
+        } else {
+          let state = await f.start(f.key, {}, route === 'nested' ? root.id : f.aggregate.id);
+          const draft = input(state);
+          draft.header.TITLE = 'checked';
+          state = await f.reply(state, { action: 'check', aggregate: draft });
+          if (refusal) {
+            expect(state.status, JSON.stringify(state)).toBe('failed');
+            expect(state.error).toContain('確認中に仮採番の制御行が変更されました');
+            expect(state.result).toBeUndefined();
+          } else {
+            expect(dialog(state).message).toContain('まだ保存');
+            expect(snapshot().audit).toEqual([{ ID: 'N001' }]);
+            await f.reply(state, { cancel: true });
+          }
+        }
+        const after = snapshot();
+        expect(after.control).toEqual(before.control);
+        expect(after.header).toEqual(before.header);
+        expect(after.rows).toEqual(before.rows);
+        const effects = route === 'nested' ? [{ ID: 'prefix' }] : refusal ? [] : [{ ID: 'N001' }];
+        expect(after.audit).toEqual(effects);
+        expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+        expect(
+          after.history
+            .slice(before.history.length)
+            .map((row) => [row.operation, JSON.parse(String(row.after_json))]),
+        ).toEqual(effects.map((row) => ['operator-insert', { table: audit.id, rows: [row] }]));
+        expect(after.versions.slice(0, before.versions.length)).toEqual(before.versions);
+        expect(
+          after.versions.slice(before.versions.length).map((row) => [row.table_id, row.record_key]),
+        ).toEqual(effects.map((row) => [audit.id, JSON.stringify([row.ID])]));
+      } finally {
+        await f.store.closeExecutions();
+      }
+    });
+
 test('active-grid numbering excludes removed maxima and discarded previews', async () => {
   const f = setup();
   let state = await f.start();

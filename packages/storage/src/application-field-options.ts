@@ -12,7 +12,7 @@ import {
 } from '@xtea/model';
 import { controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
-import { FieldValidationError, StorageError, terminalHostError } from './errors';
+import { FieldValidationError, StorageError, terminalHostError, webLimitRefusal } from './errors';
 import { normalizeFieldValue } from './application-record-values';
 
 function userVariantTable(db: DatabaseSync, document: ModelDocument) {
@@ -44,7 +44,7 @@ export function userVariantChoices(
         ' ORDER BY SQLIST LIMIT 1001',
     )
     .all(id);
-  if (rows.length > 1000) throw new StorageError('区分の候補が1000件を超えています: ' + id, 422);
+  if (rows.length > 1000) throw webLimitRefusal('区分の候補が1000件を超えています: ' + id, 422);
   const items = rows.map((row) => {
     if (!preserveDuplicates && (row.KBUSERKUBUN == null || row.TXUSERKUBUN == null))
       throw new StorageError('区分コード・名称のNULLを確認してください: ' + id, 422);
@@ -118,7 +118,7 @@ export function fieldChoices(
           label: option.kind === 'boolean' ? (index ? 'いいえ' : 'はい') : value,
         }));
   if (items.length > 1000)
-    throw new StorageError(field.name + ': 候補は1000件までです。', 422, field.id);
+    throw webLimitRefusal(field.name + ': 候補は1000件までです。', 422, field.id);
   if (!items.length && !filterList)
     throw new StorageError(field.name + ': 候補が登録されていません。', 422, field.id);
   return {

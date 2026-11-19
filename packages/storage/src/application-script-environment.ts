@@ -70,7 +70,7 @@ export function scriptHostEnvironment(
       addWhere(value) { this.additionalWhere=String(value); }
       setSqlText(value) { this.sqlText=String(value); }
       getSqlText() { if (this.sqlText) return this.sqlText; if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) return JSON.parse(__table(JSON.stringify({...__operatorPayload(this),renderSql:true}))); const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*'; const literal=v=>v===null?'NULL':"'"+String(v).replaceAll("'","''")+"'"; const keys=this.keys.map(k=>k.prefix+' '+k.field+(/(?:<=|>=|<>|!=|=|<|>|\\bLIKE)\\s*$/i.test(k.field)?'':' =')+' '+literal(k.value)+' '+k.postfix).join(' '); if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) { const values=Object.entries(this.values).map(([k,v])=>k+' = '+literal(v)); const suffix=keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):''; return String(this.operation).toLowerCase()==='insert'?'insert into '+this.table+' ('+Object.keys(this.values).join(', ')+') values ('+Object.values(this.values).map(literal).join(', ')+')':String(this.operation).toLowerCase()==='update'?'update '+this.table+' set '+values.join(', ')+suffix:'delete from '+this.table+suffix; } return 'select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:''); }
-      execute() { const result=JSON.parse(__table(JSON.stringify(__operatorPayload(this)))); if (Array.isArray(result)) { this.rows=__operatorRows(result); this.index=-1; return result.length; } return result; }
+      execute() { const result=__adapterBridge(__table,()=>__nativeStringify(__operatorPayload(this)),__nativeParse); if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
       next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
@@ -167,6 +167,25 @@ export function scriptHostEnvironment(
     };
     const __stringify = value => __nativeStringify(value,__encodeLong);
     const __transportRefusal = globalThis.__refuseGuestTransport;
+    // Adapter-specific refusals (dialogs, field transfer and Evaluator wire)
+    // latch before guest catch, without inspecting an arbitrary thrown value.
+    const __markAdapterRefusal = globalThis.__adapterRefusal;
+    const __adapterWire = materialize => {
+      try { return materialize(); }
+      catch(error) {
+        const {message}=__nativeParse(__readGuestError(error));
+        __markAdapterRefusal?.(message);
+        throw error;
+      }
+    };
+    const __refuseAdapter = message => {
+      __markAdapterRefusal?.(message);
+      throw Error(message);
+    };
+    const __adapterBridge = (host, encode, decode) => {
+      const response=host(__adapterWire(encode));
+      return __adapterWire(()=>decode(response));
+    };
     const __assertTransportObject = (()=>{
       const prototypeOf=Object.getPrototypeOf;
       return value=>{
@@ -381,13 +400,17 @@ export function scriptHostEnvironment(
     __restoreGraph(__incomingGraph);
     const __parameterMap=__restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph,'parameters');
     const __parameters=__mapBacking(__parameterMap);
-    const __xteaControl = (action,...args) => __parse(__control(__stringify({action,args})));
+    const __controlWire = (action, makeArgs) =>
+      __adapterBridge(__control,()=>__stringify({action,args:makeArgs()}),__parse);
+    const __xteaControl = (action,...args) => __controlWire(action,()=>args);
     const __callControl = (action,id,parameters,returned) => {
       if(!__isScriptMap(parameters) || returned!==undefined && !__isScriptMap(returned))
         __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
-      const graph=__exportGraph(parameters,returned??{},true);
-      graph.callWire=true;
-      return __nativeParse(__control(__hostWireJSON({action,args:[id,__hostMapValues(parameters),graph]})));
+      return __adapterBridge(__control,()=>{
+        const graph=__exportGraph(parameters,returned??{},true);
+        graph.callWire=true;
+        return __hostWireJSON({action,args:[id,__hostMapValues(parameters),graph]});
+      },__nativeParse);
     };
     const __initialReturn = new ScriptMap({...__parameters,RETURN_CODE:'00'});
     ${
@@ -427,9 +450,11 @@ export function scriptHostEnvironment(
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
       executeScript: (text) => { __runDynamicScript(text); },
       callFunction(id) {
-        const parameters=this.parmMap;
-        const parameterId=__wireWeakGet(__objectIds,parameters);
-        const child=__callControl('call',String(id),parameters,this.returnMap);
+        const {parameters,parameterId,returned,functionId}=__adapterWire(()=>{
+          const parameters=this.parmMap;
+          return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned:this.returnMap,functionId:String(id)};
+        });
+        const child=__callControl('call',functionId,parameters,returned);
         __restoreGraph(child.graph);
         // A native owner may rebind its parameter reference (XF300 key input).
         // Restore shared objects, but never copy a different Map into our retained one.
@@ -471,7 +496,7 @@ export function scriptHostEnvironment(
         // undefined array entries into null (a distinct, throwing native input).
         if (name==='formatDate' && args[0]===undefined) args[0]='';
         if (name==='setFilterValue') args=[String(args[0]),String(args[1]),args[2]==null ? null : String(args[2])];
-        const value = __parse(__session(__stringify({name,args})));
+        const value = __adapterBridge(__session,()=>__stringify({name,args}),__parse);
         return name==='getFilterValueMap' ? new ScriptMap(value) : value;
       };
     }

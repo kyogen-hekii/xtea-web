@@ -3,8 +3,10 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serve } from '@hono/node-server';
-import { expect, test } from 'vitest';
-import { ProjectStore } from '@xtea/storage';
+import { expect, test, vi } from 'vitest';
+import { ProjectStore, SqliteResourceRefusal } from '@xtea/storage';
+import { newField, newTable } from '@xtea/model';
+import { DatabaseSync } from 'node:sqlite';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
@@ -12,6 +14,117 @@ import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 
 const rmSync = runtimeRootRemover();
+test('admitted single-record API discloses only the scoped SQLite resource refusal', async () => {
+  mkdirSync(resolve('.scratch'), { recursive: true });
+  const root = mkdtempSync(join(resolve('.scratch'), 's12-record-resource-'));
+  const store = new ProjectStore(root);
+  const origin = 'http://localhost';
+  try {
+    await setupOwner(root, 'owner', 'owner password');
+    const f = executionFixture('RecordResource');
+    const record = f.document.functions.find((fn) => fn.type === 'XF200')!;
+    const target = newTable('Lookup', 'Lookup');
+    target.fields = [
+      { ...newField('ID', 'ID'), type: 'INTEGER', nullable: false },
+      newField('LABEL', 'Label'),
+    ];
+    target.keys = [{ type: 'PK', fields: ['ID'] }];
+    f.document.tables.push(target);
+    f.table.references = [
+      {
+        id: 'lookup',
+        alias: 'LOOK',
+        target: target.id,
+        fields: ['ID'],
+        targetFields: ['ID'],
+        displayFields: ['LABEL'],
+        enforce: false,
+        attributes: { FixedWhere: 'ID < (SELECT COUNT(DISTINCT ID) FROM Lookup)' },
+      },
+    ];
+    record.fields.push({ ...record.fields[0]!, source: 'LOOK.LABEL' });
+    f.document.attributes.SystemPassword = 'record-definition-secret';
+    f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [record.id] }];
+    const project = store.create({ name: 'Record refusal' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const db = new DatabaseSync(join(root, project, 'data.sqlite3'));
+    try {
+      const table = (id: string) =>
+        '"' +
+        String(
+          db
+            .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+            .get(f.document.id, id)!.physical,
+        ).replaceAll('"', '""') +
+        '"';
+      db.exec(`INSERT INTO ${table(f.table.id)} (ID, COUNT) VALUES (1, 10);
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100001)
+        INSERT INTO ${table(target.id)} (ID) SELECT i FROM n`);
+    } finally {
+      db.close();
+    }
+    new ProjectUsers(root).create(
+      project,
+      {
+        id: 'alice',
+        name: 'Alice',
+        employeeNumber: '',
+        email: '',
+        enabled: true,
+        validFrom: '2020-01-01T00:00:00.000Z',
+        validUntil: null,
+        menuGrant: 'MAIN',
+      },
+      await createStrongCredential('correct password'),
+    );
+    const app = createApp(store, [origin]);
+    const login = await app.request(origin + '/api/auth/runtime/login', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ project, id: 'alice', password: 'correct password' }),
+    });
+    expect(login.status).toBe(200);
+    const headers = {
+      origin,
+      cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+      'content-type': 'application/json',
+      'x-xtea-tab': randomUUID(),
+      'x-xtea-runtime-lifetime': (await login.json()).runtimeLifetime as string,
+    };
+    const read = () =>
+      app.request(`${origin}/api/projects/${project}/execute/${record.id}/record`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ID: '1' }),
+      });
+    const refused = await read();
+    expect(refused.status).toBe(422);
+    const diagnostic = 'DISTINCT集約の件数上限を超えました。';
+    expect(await refused.json()).toEqual({ error: diagnostic, fields: {} });
+    const fault = vi.spyOn(store, 'applicationRecord');
+    fault.mockImplementationOnce(() => {
+      throw new SqliteResourceRefusal(diagnostic + ' record-definition-secret');
+    });
+    const redacted = await read();
+    expect(redacted.status).toBe(422);
+    expect(await redacted.json()).toEqual({ error: diagnostic + ' [redacted]', fields: {} });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fault.mockImplementationOnce(() => {
+      throw new Error(diagnostic + ' record-definition-secret');
+    });
+    const unexpected = await read();
+    expect(unexpected.status).toBe(500);
+    expect(await unexpected.json()).toEqual({ error: '実行を完了できません。' });
+    expect(log).toHaveBeenCalledWith('Runtime operation failed.');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('record-definition-secret');
+  } finally {
+    vi.restoreAllMocks();
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
+
 test('RV15 ordinary-script: a real runtime HTTP reply publishes literal result keys after one commit', async () => {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-admitted-http-'));

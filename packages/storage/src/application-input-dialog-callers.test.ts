@@ -12,6 +12,7 @@ import {
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { expectOnlyBatchDetailUpdate } from '../../../tests/fixtures/batch-update-metadata';
 
 async function harness(
   kind: InputCaller,
@@ -100,14 +101,14 @@ async function harness(
     expect(() => reply(s, { ...input, values: { unknown: 'changed replay' } })).toThrow('異なる');
     return restore(next);
   };
-  const enter = async (s: ExecutionState) => {
+  const enter = async (s: ExecutionState, key = '1') => {
     if (kind !== 'XF110') return s;
     s = await reply(s, {
       action: 'batchQuery',
       query: { offset: 0, direction: 'asc', search: '' },
     });
     const d = s.pending!.dialog as BatchDialog;
-    const row = d.page!.records.find((row) => row.key.ID === '1')!;
+    const row = d.page!.records.find((row) => row.key.ID === key)!;
     return reply(s, {
       action: 'batchButton',
       source: d.buttons.find((b) => b.action === 'NEXT')!.id,
@@ -314,6 +315,58 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
       if (kind !== 'XF000') s = await h.write(s, false);
       let result = await inputs(h, s, before, { stop: 'After', cancel });
       const failed = result.state;
+      if (kind === 'XF110') {
+        expect(result.count).toBe(2);
+        expect(failed.status, failed.error).toBe('completed');
+        expect(failed.commits).toBe(1);
+        expect(failed.pending).toBeUndefined();
+        expect(failed.errorDiagnostics).toEqual([
+          `TableEvaluator AC: ${cancel ? 'Input declined' : 'late input failure'}`,
+        ]);
+        expect(failed.result).toEqual({
+          MODE: 'save',
+          COUNT: 1,
+          Before: {
+            code: 'chosen',
+            amount: 2.25,
+            date: '2024-02-29',
+            choice: false,
+            empty: '',
+            flag: false,
+          },
+          RETURN_CODE: '20',
+          RETURN_MESSAGE: '1件の対象を更新しました。',
+        });
+        const after = h.snapshot();
+        expectOnlyBatchDetailUpdate(before, after, h.caller, 1, 'row1');
+        expect(after.session).toEqual({ ...before.session, InputWaitPhase: 'After' });
+        // ID 1 is already saved. A fresh NEXT/UPDATE for ID 2 must still be writable.
+        s = await h.enter(await h.start({ MODE: 'save' }), '2');
+        result = await inputs(h, await h.write(s, false), after);
+        expect(result.state.status, result.state.error).toBe('completed');
+        expect(result.state.commits).toBe(1);
+        expect(result.state.result).toMatchObject({ RETURN_CODE: '20', COUNT: 1 });
+        const retried = h.snapshot();
+        expect(retried.tables[0]).toEqual(
+          after.tables[0]!.map((row) =>
+            row.ID === 2 ? { ...row, COUNT: 12, UPDCOUNTER: 1 } : row,
+          ),
+        );
+        expect(retried.tables.at(-1)).toEqual([
+          { ID: 1, VALUE: '2.25', TEXT: 'chosen', UPDCOUNTER: 0 },
+        ]);
+        expect(retried.history.slice(0, after.history.length)).toEqual(after.history);
+        expect(retried.history.slice(after.history.length).map((row) => row.operation)).toEqual([
+          'operator-insert',
+          'update',
+        ]);
+        expect(
+          retried.versions
+            .filter((row) => row.table_id === h.effects.id)
+            .map((row) => row.record_key),
+        ).toEqual(['["1"]']);
+        return;
+      }
       const diagnosis = cancel ? 'Input declined' : 'late input failure';
       if (kind === 'XF310') {
         expect(failed, JSON.stringify(failed)).toMatchObject({

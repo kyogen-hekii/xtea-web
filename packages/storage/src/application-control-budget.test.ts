@@ -179,7 +179,11 @@ for (const type of ['XF000', 'XF200'] as const)
           'owner',
         );
         expect(state.status, state.error).toBe('failed');
-        expect(state.error).toMatch(/interrupted|実行時間|API呼出回数/);
+        if (refusal === 'argument') {
+          // A Web dialog schema refusal is sticky on the first rejected turn;
+          // it does not need to exhaust the deadline to stop the loop.
+          expect(state.error).toBe('未対応または不正なダイアログ定義です。');
+        } else expect(state.error).toMatch(/interrupted|実行時間|API呼出回数/);
         expect(state.error).not.toContain('refusal loop escaped');
         expect(turns).toBeLessThan(64);
         if (refusal === 'sessionArgument') expect(hostTurns).toBe(1);

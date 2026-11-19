@@ -233,6 +233,190 @@ for (const nested of [false, true])
       });
     }
 
+test.each(['sync', 'retained', 'parent', 'removal', 'getter-only removal'] as const)(
+  'RV-12 %s CHECK publishes rule writes but never field serialization SQL',
+  async (mode) => {
+    const f = rowAdditionFixture('CheckProjection');
+    const put = (code: string, label: string) => `{
+      let op=instance.createTableOperator('Insert','${f.dictionary.id}');
+      op.setValueOf('STATE','${code}'); op.setValueOf('DESCRIPTION','${label}'); op.execute();
+    }`;
+    const ruleWrite = mode !== 'parent' && mode !== 'getter-only removal';
+    const removing = mode.endsWith('removal');
+    const title = f.header.id + '_TITLE';
+    const source = removing ? f.detail.id + '_LABEL' : title;
+    f.header.scripts.push({
+      id: 'offer-getter',
+      name: '',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `{
+        ${
+          mode === 'sync'
+            ? ''
+            : `let map=instance.parmMap, get=map.get, initialRead=false;
+        map.put('INITIAL_MESSAGE','Ready to check');
+        map.get=function(key){
+          if(key==='INITIAL_MESSAGE'&&!initialRead){initialRead=true;${put('I', 'initial message getter')};instance.setProcessLog('Initial getter ran');}
+          return get.call(this,key);
+        };`
+        }
+        let cell=${title}, warning=cell.warning, ran=false;
+        Object.defineProperty(cell,'warning',{configurable:true,get:function(){
+          if(!ran){ran=true; ${put('O', 'opening getter')};
+            instance.parmMap.put('OPEN_GETTER_RAN','yes');
+            ${mode === 'sync' ? '' : "instance.setProcessLog('Opening getter ran');"}}
+          return warning;
+        },set:function(value){warning=value;}});
+      }`,
+    });
+    (removing ? f.detail.scripts : f.edit.scripts).push({
+      id: 'check-write',
+      name: '',
+      event: removing ? 'BD' : 'BU',
+      phase: removing ? 'BR()' : 'AS()',
+      attributes: {},
+      text: `if(${removing ? 'true' : `${title}.value==='checked'`} && !instance.getVariant('installed')) {
+        instance.setVariant('installed',true);
+        ${ruleWrite ? put('A', 'rule body') : ''}
+        let cell=${source}, warning=cell.warning, ran=false;
+        Object.defineProperty(cell,'warning',{configurable:true,get:function(){
+          if(!ran){ran=true; ${put('G', 'getter')}; warning='getter ran';
+            instance.parmMap.put('CHECK_GETTER_RAN','yes');
+            ${mode === 'sync' ? '' : "instance.setProcessLog('CHECK getter ran');"}}
+          return warning;
+        },set:function(value){warning=value;}});
+      }`,
+    });
+    const parent = newFunction('Parent', f.header, 'XF000');
+    parent.scripts = [
+      {
+        id: 'call',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `
+      ${put('P', 'pending parent')}; instance.callFunction('${f.edit.id}');
+    `,
+      },
+    ];
+    f.document.functions.push(parent);
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-check-projection-')));
+    const id = store.create({ name: 'CHECK projection' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, f.header.id + '_CRUD', 'create', {
+      definitionRevision: 1,
+      values: { ...f.key, TITLE: 'before' },
+    });
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    const table = (name: string) => quoteIdentifier(physicalTable(db, f.document.id, name));
+    try {
+      if (removing)
+        store.writeApplicationRecord(id, f.detail.id + '_CRUD', 'create', {
+          definitionRevision: 1,
+          values: { ...f.key, [f.code]: 'A', [f.version]: '1', LABEL: 'before', COST: '2.50' },
+        });
+      const raw = () => ({
+        dictionary: db
+          .prepare(`SELECT STATE,DESCRIPTION FROM ${table(f.dictionary.id)} ORDER BY STATE`)
+          .all(),
+        detail: db.prepare(`SELECT * FROM ${table(f.detail.id)}`).all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      });
+      const before = raw();
+      const makeInput = (snapshot: AggregateDialog['snapshot']): AggregateWrite => ({
+        definitionRevision: 1,
+        key: f.key,
+        revision: snapshot.revision,
+        offerRevision: snapshot.offerRevision,
+        header: { ...f.key, TITLE: 'checked' },
+        rows: snapshot.rows.map(({ key, revision }) => ({
+          operation: 'delete',
+          key,
+          revision,
+          values: {},
+        })),
+      });
+      const published = mode !== 'getter-only removal';
+      if (mode === 'sync') {
+        bindSession(db, newRuntimeSession(db, f.document, 1), f.document);
+        const frame = new AggregateFrame(db, f.edit.id, f.key);
+        try {
+          expect(frame.rules.parameterMap().OPEN_GETTER_RAN).toBe('yes');
+          expect(raw()).toEqual(before);
+          const checkpoint = vi.fn();
+          frame.write(makeInput(frame.restore()), true, checkpoint);
+          expect(checkpoint).toHaveBeenCalledOnce();
+          expect(frame.rules.parameterMap().CHECK_GETTER_RAN).toBe('yes');
+        } finally {
+          frame.rules.close();
+        }
+      } else {
+        let state = await store.startExecution(
+          id,
+          mode === 'parent' ? parent.id : f.edit.id,
+          { requestId: randomUUID(), definitionRevision: 1, parameters: f.key },
+          'owner',
+        );
+        expect(state.logs.filter((line) => line === 'Opening getter ran')).toHaveLength(1);
+        // The accepted host extraction reads the backing data descriptor, not a guest Map.get override.
+        expect(state.logs).not.toContain('Initial getter ran');
+        expect(raw()).toEqual(before);
+        const dialog = () => {
+          if (state.pending?.dialog.kind !== 'aggregate') throw Error(JSON.stringify(state));
+          return state.pending.dialog;
+        };
+        expect(dialog().message).toBe('Ready to check');
+        state = await store.replyExecution(
+          id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            values: {},
+            action: 'check',
+            aggregate: makeInput(dialog().snapshot),
+          },
+          'owner',
+        );
+        expect(dialog().message).toContain('まだ保存');
+        expect(state.commits).toBe(published ? 1 : 0);
+        expect(state.logs.filter((line) => line === 'CHECK getter ran')).toHaveLength(1);
+      }
+      const after = raw();
+      const effects = !published
+        ? []
+        : mode === 'parent'
+          ? [{ STATE: 'P', DESCRIPTION: 'pending parent' }]
+          : [{ STATE: 'A', DESCRIPTION: 'rule body' }];
+      expect(after.dictionary).toEqual(effects);
+      expect(after.detail).toEqual(before.detail);
+      expect(after.history.slice(0, before.history.length)).toEqual(before.history);
+      expect(
+        after.history
+          .slice(before.history.length)
+          .map((row) => [row.operation, JSON.parse(String(row.after_json))]),
+      ).toEqual(
+        effects.map((row) => [
+          'operator-insert',
+          { table: f.dictionary.id, rows: [{ ...row, UPDCOUNTER: '0' }] },
+        ]),
+      );
+      expect(after.versions.slice(0, before.versions.length)).toEqual(before.versions);
+      expect(
+        after.versions.slice(before.versions.length).map((row) => [row.table_id, row.record_key]),
+      ).toEqual(effects.map((row) => [f.dictionary.id, JSON.stringify([row.STATE])]));
+    } finally {
+      await store.closeExecutions();
+      db.close();
+    }
+  },
+);
+
 for (const action of ['check', 'row', 'save'] as const)
   for (const failure of [false, true]) {
     if (action === 'save' && !failure) continue;

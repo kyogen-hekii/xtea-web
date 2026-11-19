@@ -375,7 +375,7 @@ test('XF310 explicit commit then BU failure closes and restores its checkpoint',
   expect(f.raw()).toEqual(checkpoint);
 });
 
-test('XF310 generated SQL failure closes to the caller and discards the whole uncommitted write', async () => {
+test('XF310 generated detail constraint returns 20 and discards the whole uncommitted write', async () => {
   const prefix = 'WriteFault';
   const f = aggregateSetup(
     prefix,
@@ -403,7 +403,7 @@ test('XF310 generated SQL failure closes to the caller and discards the whole un
     input.rows[0]!.values.LABEL = 'edited';
     const failed = await f.reply(state, { action: 'save', aggregate: input });
     expect(failed.status, failed.error).toBe('completed');
-    expect(failed.result).toMatchObject({ RETURN_CODE: '99', RESUMED: 'yes' });
+    expect(failed.result).toMatchObject({ RETURN_CODE: '20', RESUMED: 'yes' });
     expect(failed.errorDiagnostics).toEqual(
       expect.arrayContaining([expect.stringContaining('storage refused detail')]),
     );

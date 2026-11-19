@@ -100,8 +100,87 @@ function sqlTokens(text: string): string[] {
     ) ?? []
   );
 }
-function parseDialectAggregateDistinct(text: string): string {
+/** Preserve bare identifiers in unchanged projections, where sqlify's added
+ * identifier quotes would otherwise become part of SQLite's implicit label.
+ * Only undo quotes when the source and serialized tokens otherwise agree. */
+function restoreBareProjectionIdentifiers(expr: Node, source: string): string | undefined {
+  const input = sqlTokens(source).filter((token) => !/^\s+$/.test(token));
+  const output = sqlTokens(parser.exprToSQL(expr, { database: 'sqlite' }));
+  let i = 0;
+  let changed = false;
+  for (const [at, token] of output.entries()) {
+    if (/^\s+$/.test(token)) continue;
+    const before = input[i++];
+    if (before === token) continue;
+    if (before && /^[\p{L}_][\p{L}\p{N}_]*$/u.test(before) && token === `"${before}"`) {
+      output[at] = before;
+      changed = true;
+    } else if (before?.toUpperCase() !== token.toUpperCase() || !/^[A-Z_]+$/i.test(token)) {
+      return undefined;
+    }
+  }
+  if (changed && i === input.length) return output.join('');
+  return undefined;
+}
+
+/** The SQLite parser does not expose projection source locations. Tag SELECT
+ * lists before lowering so the AST can pair each projection with its original
+ * spelling, including projections in CTEs, scalar subqueries and UNION arms. */
+function labelProjections(text: string) {
   const tokens = sqlTokens(text);
+  let tag = 'xtea_projection_source_';
+  while (text.toLowerCase().includes(tag)) tag += '_';
+  const lists = new Map<string, string[][]>();
+  const prefixes = new Map<number, string>();
+  const active = new Map<number, { parts: string[][]; start: number }>();
+  const ends = new Set([
+    'FROM',
+    'WHERE',
+    'GROUP',
+    'HAVING',
+    'ORDER',
+    'LIMIT',
+    'UNION',
+    'INTERSECT',
+    'EXCEPT',
+    'WINDOW',
+    'OFFSET',
+    'FOR',
+  ]);
+  let depth = 0;
+  const finish = (at: number, more: boolean) => {
+    const list = active.get(depth);
+    if (!list) return;
+    list.parts.push(tokens.slice(list.start, at));
+    if (more) list.start = at + 1;
+    else active.delete(depth);
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    const name = key(token);
+    if (token === ',' || token === ')' || ends.has(name)) finish(i, token === ',');
+    if (token === '(') depth++;
+    else if (token === ')') depth--;
+    else if (name === 'SELECT') {
+      let at = i + 1;
+      while (/^\s+$/.test(tokens[at] ?? '')) at++;
+      if (['ALL', 'DISTINCT'].includes(key(tokens[at]))) at++;
+      const marker = tag + lists.size;
+      const parts: string[][] = [];
+      lists.set(marker, parts);
+      prefixes.set(at, ` 0 AS ${marker}, `);
+      active.set(depth, { parts, start: at });
+    }
+  }
+  finish(tokens.length, false);
+  return { sql: tokens.map((token, i) => (prefixes.get(i) ?? '') + token).join(''), lists };
+}
+function encodeAggregateDistinct(text: string) {
+  const tokens = sqlTokens(text);
+  let prefix = 'XTEA_DISTINCT_MARKER_';
+  const original = key(text);
+  while (original.includes(prefix)) prefix += '_';
+  const names = new Map<string, string>();
   const next = (at: number) => {
     let i = at + 1;
     while (i < tokens.length && /^\s+$/.test(tokens[i]!)) i++;
@@ -123,11 +202,16 @@ function parseDialectAggregateDistinct(text: string): string {
       if (tokens[end] === ')') depth--;
     }
     if (depth) return fail('DISTINCT集約の括弧が不正です。');
+    const marker = prefix + names.size;
+    names.set(marker, name);
     change.set(i, 'COUNT');
-    before.set(arg, `xtea_marker_${name}(` + (before.get(arg) ?? ''));
+    before.set(arg, `${marker}(` + (before.get(arg) ?? ''));
     before.set(end - 1, ')' + (before.get(end - 1) ?? ''));
   }
-  return tokens.map((token, i) => (before.get(i) ?? '') + (change.get(i) ?? token)).join('');
+  return {
+    sql: tokens.map((token, i) => (before.get(i) ?? '') + (change.get(i) ?? token)).join(''),
+    names,
+  };
 }
 
 // node-sql-parser also omits SQLite's NULLS FIRST/LAST order suffix. Encode
@@ -508,20 +592,7 @@ function visitExpr(
     }
     case 'aggr_func':
     case 'function': {
-      let name = functionName(node);
-      if (
-        node.type === 'aggr_func' &&
-        name === 'COUNT' &&
-        node.args?.distinct &&
-        node.args.expr?.type === 'function'
-      ) {
-        const marker = functionName(node.args.expr);
-        if (/^XTEA_MARKER_(SUM|AVG|TOTAL|MIN|MAX)$/.test(marker)) {
-          name = marker.slice('XTEA_MARKER_'.length);
-          node.name = name;
-          node.args.expr = node.args.expr.args.value[0];
-        }
-      }
+      const name = functionName(node);
       const args =
         node.args?.type === 'expr_list'
           ? (node.args.value as Node[])
@@ -632,6 +703,17 @@ function visitExpr(
       )
         return 'other';
       if (name === 'XTEA_DECIMAL_CANONICAL') return 'decimal';
+      if (node.type === 'aggr_func' && name === 'COUNT' && node.args?.distinct && !node.over) {
+        if (kinds.includes('decimal'))
+          node.args.expr = expression('xtea_decimal_canonical', [
+            exactOperand(args[0]!),
+            integer(-1),
+          ]);
+        // SQLite still applies DISTINCT using the existing equality/collation;
+        // the aggregate only counts non-NULL distinct inputs and enforces the cap.
+        node.name = 'xtea_query_distinct_count';
+        return 'other';
+      }
       if (!kinds.includes('decimal')) return 'other';
       // Evaluator diagnostics already render a typed comparison as a sortable
       // fixed-scale key. It returns text, not a DECIMAL expression to recast.
@@ -811,7 +893,9 @@ export function transformTypedOperatorSql(
   ) => void,
 ): string {
   let ast: Node;
-  const nullOrder = encodeNullOrdering(parseDialectAggregateDistinct(text));
+  const original = labelProjections(text);
+  const distinct = encodeAggregateDistinct(original.sql);
+  const nullOrder = encodeNullOrdering(distinct.sql);
   const window = encodeWindowFrames(nullOrder.sql);
   const bounds = encodeRowBounds(window.sql);
   try {
@@ -822,6 +906,59 @@ export function transformTypedOperatorSql(
     return fail('SQL式を解析できません: ' + String(error));
   }
   if (Array.isArray(ast) || ast.type !== 'select') return fail('SELECT読取のみ対応します。');
+  const projections = new WeakMap<Node, { label: string; original: string; column?: string }>();
+  const quotedColumns = new WeakSet<Node>();
+  const walk = (node: unknown, visit: (node: Node) => void) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, visit);
+    } else {
+      visit(node);
+      for (const child of Object.values(node)) walk(child, visit);
+    }
+  };
+  walk(ast, (query) => {
+    if (query.type !== 'select' || !Array.isArray(query.columns)) return;
+    const parts = original.lists.get(query.columns[0]?.as);
+    if (!parts || parts.length !== query.columns.length - 1)
+      return fail('SQL式を解析できません: 取得式の範囲を特定できません。');
+    query.columns.shift();
+    query.columns.forEach((entry: Node, i: number) => {
+      if (!entry.as) {
+        const expr = entry.expr;
+        const column = expr.type === 'column_ref' && !expr.collate ? expr.column : undefined;
+        projections.set(entry, { label: parts[i]!.join('').trim(), original: '', column });
+        if (expr.type === 'double_quote_string') quotedColumns.add(entry);
+      }
+    });
+  });
+  if (distinct.names.size) {
+    // Undo the DISTINCT grammar bridge before taking any projection snapshot.
+    // The typed visitor must compare against SUM(DISTINCT ...) rather than
+    // COUNT(DISTINCT marker(...)); only actual lowering should add an alias.
+    walk(ast, (node) => {
+      if (node.type !== 'aggr_func' || functionName(node) !== 'COUNT' || !node.args?.distinct)
+        return;
+      const wrapper = node.args.expr;
+      if (wrapper?.type !== 'function') return;
+      const name = distinct.names.get(functionName(wrapper));
+      if (!name) return;
+      node.name = name;
+      node.args.expr = wrapper.args.value[0];
+    });
+  }
+  // Projection sentinels are gone too. Frame, NULLS and row-bound markers
+  // remain unchanged in both trees and are restored after serialization.
+  walk(ast, (entry) => {
+    const source = projections.get(entry);
+    if (source) source.original = JSON.stringify(entry.expr);
+  });
+  const retainProjectionLabel = (entry: Node) => {
+    const source = projections.get(entry);
+    if (entry.as || !source?.label || source.original === JSON.stringify(entry.expr)) return;
+    entry.as = source.column ?? source.label;
+    entry.xteaProjectionLabel = true;
+  };
   const tables = resolvedTables;
   const relationScales = new WeakMap<Relation, Map<string, number>>();
   const queryKinds = new WeakMap<Node, ValueType[]>();
@@ -1042,12 +1179,21 @@ export function transformTypedOperatorSql(
         !declaredNames?.[columnIndex]
       )
         return fail('CTE/副問合せのDECIMAL計算列にはAS別名を指定してください。');
+      // A quoted identifier may be reclassified by the parser bridge, but is
+      // still the same direct column as far as SQLite naming is concerned.
+      const source = projections.get(entry);
+      if (source && expr.type === 'column_ref' && !expr.collate && quotedColumns.has(entry)) {
+        source.original = JSON.stringify(expr);
+        source.column = expr.column;
+      }
       projectedKinds.push(kind);
       const scale = scaleOf(expr, scope);
       if (query.distinct && kind === 'decimal') {
-        if (!entry.as && expr.type === 'column_ref') entry.as = expr.column;
+        // A column expanded from * has no original projection of its own.
+        if (!entry.as && !source && expr.type === 'column_ref') entry.as = expr.column;
         entry.expr = expression('xtea_decimal_canonical', [expr, integer(scale ?? -1)]);
       }
+      retainProjectionLabel(entry);
       if (expr.type === 'column_ref' && expr.column === '*') {
         wildcard = true;
         const selected = expr.table ? scope.bindings.get(key(expr.table)) : null;
@@ -1128,15 +1274,11 @@ export function transformTypedOperatorSql(
       } else
         for (let index = 0; index < first.length; index++) {
           if (projectedKinds[index] !== 'decimal' && nextKinds[index] !== 'decimal') continue;
-          if (!first[index]!.as && first[index]!.expr?.type === 'column_ref')
-            first[index]!.as = first[index]!.expr.column;
           if (projectedKinds[index] !== 'decimal')
             first[index]!.expr = exactOperand(first[index]!.expr);
           if (nextKinds[index] !== 'decimal')
             second[index]!.expr = exactOperand(second[index]!.expr);
           projectedKinds[index] = 'decimal';
-          const name = first[index]!.as;
-          if (name) output.set(key(name), 'decimal');
           if (key(query.set_op) !== 'UNION ALL') {
             first[index]!.expr = expression('xtea_decimal_canonical', [
               first[index]!.expr,
@@ -1147,6 +1289,10 @@ export function transformTypedOperatorSql(
               integer(-1),
             ]);
           }
+          retainProjectionLabel(first[index]!);
+          retainProjectionLabel(second[index]!);
+          const name = first[index]!.as ?? projections.get(first[index]!)?.column;
+          if (name) output.set(key(name), 'decimal');
           for (const order of last.orderby ?? []) {
             if (
               (order.expr?.type === 'number' && Number(order.expr.value) === index + 1) ||
@@ -1169,7 +1315,7 @@ export function transformTypedOperatorSql(
       if (keyedOrder && !compoundChild) {
         const order = structuredClone(last.orderby);
         const limit = structuredClone(last.limit);
-        const inner = structuredClone(query);
+        const inner = { ...query };
         let innerLast = inner;
         while (innerLast._next) innerLast = innerLast._next;
         innerLast.orderby = null;
@@ -1203,6 +1349,16 @@ export function transformTypedOperatorSql(
     result,
     kinds && !ast.columns?.some((entry: Node) => entry.expr?.column === '*') ? kinds : undefined,
   );
+  // sqlify quotes the alias but does not double embedded double quotes.
+  // Escape only at serialization, after the visitor has resolved alias names.
+  walk(ast, (entry) => {
+    if (entry.xteaProjectionLabel) entry.as = entry.as.replaceAll('"', '""');
+    const source = projections.get(entry);
+    if (!entry.as && source && !source.column && source.original === JSON.stringify(entry.expr)) {
+      const expression = restoreBareProjectionIdentifiers(entry.expr, source.label);
+      if (expression !== undefined) entry.expr = { type: 'origin', value: expression };
+    }
+  });
   return restoreNullOrdering(
     restoreWindowFrames(
       restoreRowBounds(

@@ -36,7 +36,7 @@ export const fieldEnvironment = `
   for(let i=0;i<64;i++) { const code=__base64Alphabet.charCodeAt(i);__base64Lookup[code]=i;__base64Codes[i]=code; }
   function __bytesFromWire(value) {
     if(value===null || value===undefined) return null;
-    if(typeof value!=='string' || value.length%4!==0) throw Error('バイナリの転送形式が不正です。');
+    if(typeof value!=='string' || value.length%4!==0) __refuseAdapter('バイナリの転送形式が不正です。');
     const size=value.length, padding=value.endsWith('==')?2:value.endsWith('=')?1:0;
     // A flat invalid-character scan runs in the engine, not a repeated-group
     // regex or four guest validation branches for every quartet. Padding may
@@ -44,7 +44,7 @@ export const fieldEnvironment = `
     if(/[^A-Za-z0-9+/]/.test(value.slice(0,size-padding)) ||
         (padding===2 && (__base64Lookup[value.charCodeAt(size-3)]&15)!==0) ||
         (padding===1 && (__base64Lookup[value.charCodeAt(size-2)]&3)!==0))
-      throw Error('バイナリの転送形式が不正です。');
+      __refuseAdapter('バイナリの転送形式が不正です。');
     const length=size/4*3-padding, result=new NativeByteArray(length);let out=0;
     const end=padding?size-4:size;
     for(let i=0;i<end;i+=4) {
@@ -272,7 +272,7 @@ export const fieldEnvironment = `
       if(value==null) return null;
       if(__isNativeByteArray(value)) return __bytesToWire(value);
       if(value==='') return '';
-      throw Error('BYTEAの保存にはネイティブbyte[]が必要です。');
+      __refuseAdapter('BYTEAの保存にはネイティブbyte[]が必要です。');
     }
     componentRejectsBinaryRead(pending) {
       // JDBC BINARY/VARBINARY reads are byte[], but XFBlobField accepts only
@@ -705,7 +705,7 @@ export const fieldEnvironment = `
     setEditable(value) { if (!['column','static-header'].includes(this.kind)) { if(this.controls==='detail110') this.checkEditable=!!value; this.editable=!!value && !this.permanent; } }
     // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
     isVisible() { return this.visible; }
-    setVisible(value) { if(!['screen','detail110','batch'].includes(this.kind)) throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }
+    setVisible(value) { if(!['screen','detail110','batch'].includes(this.kind)) __refuseAdapter('この項目の表示切替は未対応です。'); this.visible=!!value; }
     isEnabled() { return this.report || this.kind==='evaluator' ? true : this.enabled; }
     setEnabled(value) { if (!this.report && this.kind!=='evaluator') this.enabled=!!value; }
     getColor() { return this.color; }
@@ -726,9 +726,21 @@ export const fieldEnvironment = `
         if(replacement) { const error=new Error('候補のNULL指定はできません。');error.name='NullPointerException';throw error; }
         this.valueList=null; return;
       }
-      if (!Array.isArray(value) || value.length>1000 || value.some(item=>typeof item!=='string'))
-        throw new Error('動的候補は1000件以内の文字列配列で指定してください。');
-      this.valueList=Array.from(value);
+      // Native XF110 keeps the passed String[] (SubList:6627–6632). The
+      // Web transfer limit is not a business exception the batch can recover.
+      this.valueList=__adapterWire(()=>{
+        const diagnostic='動的候補は1000件以内の文字列配列で指定してください。';
+        if(!Array.isArray(value)) __refuseAdapter(diagnostic);
+        const length=value.length;
+        if(!Number.isInteger(length) || length<0 || length>1000) __refuseAdapter(diagnostic);
+        const choices=[];
+        for(let i=0;i<length;i++) {
+          const item=value[i];
+          if(typeof item!=='string') __refuseAdapter(diagnostic);
+          choices[i]=item;
+        }
+        return choices;
+      });
       if(replacement) { this.previous=null;this.previousOrigin='initialize';this.candidateReplacement=true; }
     }
     initializeCurrent() {

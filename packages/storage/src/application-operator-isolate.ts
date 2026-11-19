@@ -3,6 +3,26 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { oneShotOperatorBootstrap, oneShotOperatorSource } from './application-operator-child';
 import { callSQLiteHelper } from './sqlite-helper';
 import { credentialSqlRules } from './connection-sql-policy';
+import { SqliteResourceRefusal, terminalHostError } from './errors';
+
+type ReadResult = {
+  rows?: Record<string, string | null>[];
+  error?: string;
+  resourceRefusal?: { message: string };
+};
+
+function assertReadBudget(result: ReadResult) {
+  if (typeof result.resourceRefusal?.message === 'string')
+    throw new SqliteResourceRefusal(result.resourceRefusal.message);
+}
+function snapshotLimit() {
+  return terminalHostError(
+    new Error('TableOperator SQL: DBスナップショットのリソース制限を超えました。'),
+  );
+}
+function readDeadline() {
+  return terminalHostError(new Error('TableOperator SQL: SQLite実行時間の上限を超えました。'));
+}
 
 // node:sqlite DatabaseSync does not expose sqlite3_progress_handler or
 // sqlite3_interrupt. Worker.terminate() cannot interrupt a blocked SQLite call
@@ -47,8 +67,7 @@ export function runBoundedOperatorRead(
     throw new Error('TableOperator SQL: サブDBの接続先が不正です。');
   const pages = Number(db.prepare('PRAGMA page_count').get()!.page_count);
   const pageSize = Number(db.prepare('PRAGMA page_size').get()!.page_size);
-  if (pages * pageSize > 128_000_000)
-    throw new Error('TableOperator SQL: DBスナップショットのリソース制限を超えました。');
+  if (pages * pageSize > 128_000_000) throw snapshotLimit();
   // Node 24.19 exposes serialize/deserialize; @types/node's sqlite declarations
   // have not yet included these runtime methods.
   const serializable = db as DatabaseSync & { serialize(schema?: string): Uint8Array };
@@ -59,15 +78,13 @@ export function runBoundedOperatorRead(
       Number(db.prepare(`PRAGMA "${schema}".page_count`).get()!.page_count) *
       Number(db.prepare(`PRAGMA "${schema}".page_size`).get()!.page_size);
     total += size;
-    if (total > 128_000_000)
-      throw new Error('TableOperator SQL: DBスナップショットのリソース制限を超えました。');
+    if (total > 128_000_000) throw snapshotLimit();
     const bytes = standaloneImage(serializable.serialize(schema));
     if (bytes.length !== size)
       throw new Error('TableOperator SQL: サブDBのスナップショットが不正です。');
     return { schema, snapshot: Buffer.from(bytes).toString('base64') };
   });
-  if (total > 128_000_000)
-    throw new Error('TableOperator SQL: DBスナップショットのリソース制限を超えました。');
+  if (total > 128_000_000) throw snapshotLimit();
   const input = {
     sql,
     credentialRules: credentialSqlRules(db),
@@ -87,13 +104,10 @@ export function runBoundedOperatorRead(
     ),
   };
   const persistent = callSQLiteHelper('read', input);
-  if (persistent.kind === 'deadline')
-    throw new Error('TableOperator SQL: SQLite実行時間の上限を超えました。');
+  if (persistent.kind === 'deadline') throw readDeadline();
   if (persistent.kind === 'reply') {
-    const result = JSON.parse(persistent.body) as {
-      rows?: Record<string, string | null>[];
-      error?: string;
-    };
+    const result = JSON.parse(persistent.body) as ReadResult;
+    assertReadBudget(result);
     if (result.error) throw new Error(result.error);
     if (!result.rows) throw new Error('TableOperator SQL: SQLite隔離実行が異常終了しました。');
     return result.rows;
@@ -106,11 +120,16 @@ export function runBoundedOperatorRead(
     windowsHide: true,
   });
   if (child.error) {
-    if ('code' in child.error && child.error.code === 'ETIMEDOUT')
-      throw new Error('TableOperator SQL: SQLite実行時間の上限を超えました。');
+    if ('code' in child.error) {
+      if (child.error.code === 'ETIMEDOUT') throw readDeadline();
+      if (child.error.code === 'ENOBUFS')
+        throw terminalHostError(
+          new Error('TableOperator SQL: SQLite隔離実行に失敗しました: ' + child.error.message),
+        );
+    }
     throw new Error('TableOperator SQL: SQLite隔離実行に失敗しました: ' + child.error.message);
   }
-  let result: { rows?: Record<string, string | null>[]; error?: string };
+  let result: ReadResult;
   try {
     result = JSON.parse(child.stdout) as typeof result;
   } catch {
@@ -118,6 +137,7 @@ export function runBoundedOperatorRead(
       'TableOperator SQL: SQLite隔離実行が終了しました: ' + (child.stderr || child.signal),
     );
   }
+  assertReadBudget(result);
   if (result.error) throw new Error(result.error);
   if (!result.rows || child.status !== 0)
     throw new Error('TableOperator SQL: SQLite隔離実行が異常終了しました。');

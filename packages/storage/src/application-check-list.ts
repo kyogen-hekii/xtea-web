@@ -1,4 +1,5 @@
 import type { CheckListDialog } from '@xtea/model';
+import { terminalHostError } from './errors';
 
 /** Session-owned dialog data, separate from rollbackable business/session attributes. */
 export class CheckList {
@@ -18,7 +19,7 @@ export class CheckList {
     const text = (index: number, limit = 1000) => {
       const value = args[index];
       if (typeof value !== 'string' || value.length > limit)
-        throw new Error('チェックリストの文字列・長さを確認してください。');
+        throw terminalHostError(new Error('チェックリストの文字列・長さを確認してください。'));
       return value;
     };
     switch (method) {
@@ -47,7 +48,7 @@ export class CheckList {
           width <= 0 ||
           width > 2147483647
         )
-          throw new Error('チェックリストの幅は正の整数で指定してください。');
+          throw terminalHostError(new Error('チェックリストの幅は正の整数で指定してください。'));
         this.width = width;
         return null;
       }
@@ -62,13 +63,13 @@ export class CheckList {
       case 'isSelected':
         return this.selected.split(';').filter(Boolean).includes(text(0, 128));
       default:
-        throw new Error('未対応のCheckListDialog APIです: ' + method);
+        throw terminalHostError(new Error('未対応のCheckListDialog APIです: ' + method));
     }
   }
 
   request(title: unknown): CheckListDialog {
     if (typeof title !== 'string' || title.length > 1000)
-      throw new Error('チェックリストのタイトルを確認してください。');
+      throw terminalHostError(new Error('チェックリストのタイトルを確認してください。'));
     this.selected = '';
     const entries = [...this.rows];
     if (this.direction) entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0) * this.direction);

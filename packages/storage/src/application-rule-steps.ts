@@ -23,7 +23,11 @@ export function runRuleSteps<T>(rules: RuleExecution, steps: RuleSteps<T>): T {
   }
 }
 
-export async function runRuleStepsAsync<T>(rules: RuleExecution, steps: RuleSteps<T>): Promise<T> {
+export async function runRuleStepsAsync<T>(
+  rules: RuleExecution,
+  steps: RuleSteps<T>,
+  onRuleError?: (error: unknown, step: Parameters<RuleExecution['evaluate']>) => void,
+): Promise<T> {
   let current = steps.next();
   try {
     while (!current.done) {
@@ -31,6 +35,7 @@ export async function runRuleStepsAsync<T>(rules: RuleExecution, steps: RuleStep
       try {
         result = await rules.evaluateAsync(...current.value);
       } catch (error) {
+        onRuleError?.(error, current.value);
         current = steps.throw(error);
         continue;
       }

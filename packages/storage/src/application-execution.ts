@@ -70,6 +70,7 @@ import {
   TimerPreviewBoundaryError,
   isTerminalHostError,
   terminalHostError,
+  webLimitRefusal,
 } from './errors';
 import { assertMainWrite } from './application-store';
 import { ListReadSnapshot } from './application-list-read-snapshot';
@@ -80,6 +81,7 @@ import {
   applicationBatchRows,
   applicationValidateBatchRows,
   applicationPersistBatchRow,
+  BatchAfterWriteError,
   applicationFilterMetadata,
   currentApplicationRevision,
   orderApplicationRows,
@@ -98,6 +100,7 @@ import {
   assertTransactionCheckpointAllowed,
   isTransactionCheckpointProhibited,
   beginTransactionPreview,
+  beginRejectedWriteTail,
 } from './application-transaction-preview';
 import {
   isOfferProjection,
@@ -111,6 +114,7 @@ import {
   RuleExecution,
   RuleScriptError,
   RuleVMError,
+  adapterTransferError,
 } from './application-rule-execution';
 import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
 import {
@@ -335,6 +339,7 @@ export class ScriptExecution {
   }
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
+  private reportPreviewGeneration = 0;
   private aggregateParked = false;
   /** Runtime requests may use another connection only during a clean top-level aggregate wait. */
   get runtimeIdleAggregate() {
@@ -540,7 +545,10 @@ export class ScriptExecution {
             else if (input.action === 'rollback') this.rollback();
             else if (input.action === 'cancel') {
               if (input.args[0]) this.appendLog(String(input.args[0]));
-            } else throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
+            } else
+              throw terminalHostError(
+                new Error('この実行場面で未対応のInstance APIです: ' + input.action),
+              );
             return null;
           },
           () => this.markWrite(),
@@ -696,6 +704,7 @@ export class ScriptExecution {
         : undefined;
     const boundary = this.boundary();
     if (freshRules) {
+      freshRules.onGeneratedReadFailure = (message) => this.appendLog(message);
       this.selectionRules = freshRules;
     }
     try {
@@ -2301,8 +2310,7 @@ export class ScriptExecution {
     this.assertTransactionOwner();
     this.authorize?.('dispatch');
     const limit = this.state.console?.schedule ? (this.timerLimits.operations ?? 10000) : 10000;
-    if (++this.operations > limit)
-      throw terminalHostError(new Error('処理のAPI呼出回数が上限を超えました。'));
+    if (++this.operations > limit) throw webLimitRefusal('処理のAPI呼出回数が上限を超えました。');
   }
   private resetSession() {
     restoreRuntimeSession(this.session, this.checkpoint);
@@ -2726,16 +2734,45 @@ export class ScriptExecution {
           const failedBefore = this.failedChild;
           let checkCompleted = false;
           rules.setBatchEditing(true);
+          const endBatchFaultBoundary = checking
+            ? undefined
+            : rules.beginBatchUpdateFaultBoundary();
           if (checking) this.previewDepth++;
           try {
             frame.grouping.assertKeys(frame.rows);
-            const validation = await applicationValidateBatchRows(
-              this.db,
-              functionId,
-              frame.rows,
-              rules,
-              frame.grouping.configuration?.links.map((link) => link.source),
-            );
+            const rewindBatchFault = (message: string) => {
+              this.guard();
+              if (frame.close || this.failedChild !== failedBefore) return false;
+              this.rollback();
+              this.recordExceptionDiagnostic(message);
+              return true;
+            };
+            const endDetailValidation = !checking
+              ? rules.beginBatchDetailValidation((message) =>
+                  // XFTableEvaluator.insert catches its AC exception and returns
+                  // the count after the SubList owner's shared rollback.
+                  rewindBatchFault('TableEvaluator AC: ' + message),
+                )
+              : undefined;
+            let validation: Awaited<ReturnType<typeof applicationValidateBatchRows>>;
+            try {
+              validation = await applicationValidateBatchRows(
+                this.db,
+                functionId,
+                frame.rows,
+                rules,
+                frame.grouping.configuration?.links.map((link) => link.source),
+                checking
+                  ? undefined
+                  : (error) => {
+                      // SubList.fetchDetailReferRecords catches each late BU script
+                      // exception, rewinds the shared transaction, then returns to countErrors.
+                      if (!rewindBatchFault(error.message)) throw error;
+                    },
+              );
+            } finally {
+              endDetailValidation?.();
+            }
             await frame.grouping.check(rules, frame.rows);
             if (frame.close) {
               this.endBoundary(attempt, true);
@@ -2755,7 +2792,7 @@ export class ScriptExecution {
               const prepared = new Map(
                 validation.prepared.map((entry) => [batchRowKey(entry.before!.key), entry]),
               );
-              await frame.grouping.update(
+              const inserted = await frame.grouping.update(
                 rules,
                 frame.rows,
                 async (row, _links, projectedRows) => {
@@ -2785,7 +2822,11 @@ export class ScriptExecution {
               );
               rules.mergeReturnMap({
                 RETURN_CODE: '20',
-                RETURN_MESSAGE: `${frame.rows.length}件の${table.name}を更新しました。`,
+                RETURN_MESSAGE:
+                  `${frame.rows.length}件の${table.name}を更新しました。` +
+                  (inserted
+                    ? `${inserted}件の${frame.grouping.configuration!.table.name}を登録しました。`
+                    : ''),
               });
               const maps = closeMaps();
               this.endBoundary(attempt);
@@ -2795,7 +2836,7 @@ export class ScriptExecution {
             checkCompleted = checking;
           } catch (error) {
             this.endBoundary(attempt, true);
-            if (this.stopped) throw error;
+            if (this.stopped || isTerminalHostError(error)) throw error;
             if (!(error instanceof StorageError) || error instanceof RuleScriptError) throw error;
             // Native batch-field/BC validation contributes to the ordinary error
             // count. Do not mistake a generic422/refusal/exception for that count.
@@ -2807,6 +2848,7 @@ export class ScriptExecution {
             this.failedChild = failedBefore;
             message = error.message;
           } finally {
+            endBatchFaultBoundary?.();
             if (checking) this.previewDepth--;
             endPreview?.();
           }
@@ -2829,9 +2871,11 @@ export class ScriptExecution {
       this.rollback();
       const message = error instanceof Error ? error.message : String(error);
       const readError = error instanceof SelectionReadError;
-      const errorKeys = readError
-        ? { RETURN_CODE: '99' }
-        : { RETURN_CODE: '99', RETURN_MESSAGE: message };
+      const afterWrite = error instanceof BatchAfterWriteError;
+      const errorKeys =
+        readError || afterWrite
+          ? { RETURN_CODE: '99' }
+          : { RETURN_CODE: '99', RETURN_MESSAGE: message };
       this.selectionRules?.mergeReturnMap(errorKeys);
       const snapshot = readError ? error.snapshot : undefined;
       if (snapshot) capture(snapshot.graph);
@@ -2842,7 +2886,7 @@ export class ScriptExecution {
         returnMap:
           snapshot || this.selectionRules ? maps.returnMap : { ...maps.returnMap, ...errorKeys },
         normalErrorReturn: true,
-        childError: message,
+        ...(afterWrite ? {} : { childError: message }),
       };
     } finally {
       try {
@@ -2889,6 +2933,7 @@ export class ScriptExecution {
     capture: (graph: MapTransfer) => void,
   ) {
     const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
+    rules.onGeneratedReadFailure = (message) => this.appendLog(message);
     const boundary = this.boundary();
     const parentGraph = this.graphOwner;
     this.graphOwner = rules;
@@ -3142,7 +3187,10 @@ export class ScriptExecution {
           options: [],
           fields: [],
           snapshot: offered,
-          operations: { ...cachedControls!.operations },
+          operations:
+            frame.membership === undefined
+              ? { save: false, check: false, add: false, remove: false, delete: false }
+              : { ...cachedControls!.operations },
           buttons: structuredClone(cachedControls!.buttons),
           choices,
           input: draft,
@@ -3191,15 +3239,25 @@ export class ScriptExecution {
           (reply.action === 'aggregateAddition' &&
             !['call', 'prompt'].includes(reply.aggregateAddition?.action ?? ''));
         const failedBefore = this.failedChild;
+        const reportPreviewBefore = this.reportPreviewGeneration;
+        let endRejectedWriteTail: (() => void) | undefined;
         let headerVetoed = false;
         const keepAdmissionSql = manualAdmission || reply.aggregateAddition?.action === 'select';
-        const endPreview = check
+        let endPreview = check
           ? beginTransactionPreview(this.db, keepAdmissionSql ? 'reversible' : 'mirror')
           : undefined;
         let endMappedPreview: ((restore?: boolean) => void) | undefined;
+        const finishPreview = () => {
+          if (!endPreview) return;
+          const dispose = endPreview;
+          endPreview = undefined;
+          this.previewDepth--;
+          dispose();
+        };
         if (check) this.previewDepth++;
         let reconciliationAttempted = false;
         let beforeUpdateFault: RuleScriptError | undefined;
+        let checkHeaderFailed = false;
         let stopFaultPreview: (() => void) | undefined;
         const isOrdinaryScriptFault = (error: unknown): error is RuleScriptError =>
           isRuleBodyError(error) &&
@@ -3207,13 +3265,13 @@ export class ScriptExecution {
           !isTerminalHostError(error) &&
           this.failedChild === failedBefore;
         const onBeforeUpdateFault = (error: unknown) => {
-          if (!isOrdinaryScriptFault(error)) throw error;
+          if (checkHeaderFailed || !isOrdinaryScriptFault(error)) throw error;
           beforeUpdateFault ??= error;
           // Native continues the action after the BU handler with closing set.
           // Run the remaining events, but no tail checkpoint may commit failed work.
           stopFaultPreview ??= beginTransactionPreview(this.db);
         };
-        const finishWriteClose = (code?: string, cancellation = false) => {
+        const finishWriteClose = (code?: string, cancellation = false, rollbackCheck = false) => {
           let result: ReturnType<typeof closedResult>;
           try {
             result = closedResult(cancellation ? undefined : code);
@@ -3230,9 +3288,12 @@ export class ScriptExecution {
           this.endBoundary(attempt, true);
           finishEdit(true);
           this.endBoundary(boundary, true);
+          // The CHECK turn is already discarded. Leave its preview before
+          // rolling back the shared pending work; an enclosing preview still owns its boundary.
+          if (rollbackCheck) finishPreview();
           if (
             !cancellation &&
-            !check &&
+            (!check || (rollbackCheck && !this.previewDepth)) &&
             !TableEvaluators.inOperation(this.db) &&
             !isTransactionCheckpointProhibited(this.db)
           )
@@ -3609,7 +3670,54 @@ export class ScriptExecution {
                 this.rollback();
               }
             });
-          } else await frame.writeAsync(reply.aggregate!, check, onBeforeUpdateFault);
+          }
+          let publishCheck = false;
+          if (!deleting) {
+            const result = await frame.writeAsync(reply.aggregate!, check, {
+              onBeforeUpdateFault,
+              onCheckHeaderFault: (error, restoreNumbers) => {
+                if (!isOrdinaryScriptFault(error) || this.stopped) throw error;
+                // Leave the numbering/preview stack in order before rolling back
+                // and rebasing the still-live edit and caller savepoints.
+                restoreNumbers();
+                finishPreview();
+                if (
+                  !this.previewDepth &&
+                  !TableEvaluators.inOperation(this.db) &&
+                  !isTransactionCheckpointProhibited(this.db)
+                )
+                  this.rollback();
+                endPreview = beginTransactionPreview(this.db);
+                this.previewDepth++;
+                this.recordExceptionDiagnostic(error.message);
+                rules.mergeReturnMap({ RETURN_CODE: '99' });
+                checkHeaderFailed = closing = true;
+              },
+              hasPendingCallerWrite: () => depth > 0 && boundary.dirty,
+              rollbackConstraint: (error) => {
+                // The generated statement was rejected. Discard preceding
+                // work, then let remaining detail/AU phases run without a checkpoint.
+                endRejectedWriteTail?.();
+                this.rollback();
+                this.recordExceptionDiagnostic(error.message);
+                endRejectedWriteTail = beginRejectedWriteTail(this.db);
+                rules.mergeReturnMap({ RETURN_CODE: '99' });
+              },
+            });
+            publishCheck = result.publishCheck;
+            if (result.rejectionCode) {
+              rules.mergeReturnMap({ RETURN_CODE: result.rejectionCode });
+              const returned = closedResult();
+              finishAttempt(true);
+              endRejectedWriteTail?.();
+              endRejectedWriteTail = undefined;
+              finishEdit(true);
+              this.endBoundary(boundary, true);
+              this.rollback();
+              return { ...returned, normalErrorReturn: true };
+            }
+          }
+          if (checkHeaderFailed) return finishWriteClose('99', false, true);
           if (beforeUpdateFault) {
             this.recordExceptionDiagnostic(beforeUpdateFault.message);
             stopFaultPreview?.();
@@ -3620,7 +3728,29 @@ export class ScriptExecution {
           if (closing && !deleting) return finishWriteClose(!check ? '20' : undefined, true);
           if (closing && closeMessage) this.appendLog(closeMessage);
           if (check) {
-            finishAttempt(true);
+            if (
+              publishCheck &&
+              this.previewDepth === 1 &&
+              this.reportPreviewGeneration === reportPreviewBefore &&
+              !TableEvaluators.inOperation(this.db)
+            ) {
+              // A normal CHECK (including a live Map99) publishes the work of
+              // its actual rule program, not SQL performed by recovery getters.
+              const recovery = this.boundary();
+              try {
+                reconciliationAttempted = true;
+                reconcileControls();
+              } finally {
+                this.endBoundary(recovery, true);
+              }
+              if (closing) {
+                finishAttempt(true);
+                return cancelledResult();
+              }
+              finishPreview();
+              this.commit();
+              finishAttempt();
+            } else finishAttempt(true);
             message = '入力内容を確認しました。まだ保存していません。';
             continue;
           }
@@ -3666,6 +3796,7 @@ export class ScriptExecution {
           return { parameters: finalParameters, returnMap: returned };
         } catch (error) {
           propagateTerminal(error);
+          if (endRejectedWriteTail) throw terminalHostError(error);
           if (this.stopped || exportingRoutedClose) throw error;
           if (
             ordinaryCancel() &&
@@ -3687,9 +3818,10 @@ export class ScriptExecution {
               reply.action === 'aggregateAddition')
           ) {
             this.recordExceptionDiagnostic(error.message);
-            return finishWriteClose('99');
+            return finishWriteClose('99', false, checkHeaderFailed);
           }
           if (!(error instanceof StorageError) || ![422, 409].includes(error.status)) throw error;
+          if (checkHeaderFailed) return finishWriteClose('99', false, true);
           if (beforeUpdateFault) {
             this.recordExceptionDiagnostic(beforeUpdateFault.message);
             stopFaultPreview?.();
@@ -3726,8 +3858,8 @@ export class ScriptExecution {
             } finally {
               stopFaultPreview?.();
               endMappedPreview?.();
-              if (check) this.previewDepth--;
-              endPreview?.();
+              finishPreview();
+              endRejectedWriteTail?.();
             }
           });
         }
@@ -3771,6 +3903,7 @@ export class ScriptExecution {
     capture: (graph: MapTransfer) => void,
   ) {
     const frame = new RecordInvocation(this.db, functionId, parameters, transfer);
+    frame.rules.onGeneratedReadFailure = (message) => this.appendLog(message);
     let boundary = this.boundary();
     const parentFrame = this.recordFrame;
     const parentGraphOwner = this.graphOwner;
@@ -3802,7 +3935,7 @@ export class ScriptExecution {
         const reply = await this.dialog(frame.dialog(message, checked ? 'success' : 'error'));
         this.guard();
         if (reply.cancel) {
-          this.endBoundary(boundary, !depth);
+          this.endBoundary(boundary, !depth && !frame.rules.generatedReadFailures);
           return {
             parameters: frame.rules.parameterMap(),
             returnMap: frame.cancelled(),
@@ -4164,6 +4297,7 @@ export class ScriptExecution {
       (offer) => wait(offer),
       (offer, fields) => wait(offer, fields),
     );
+    frame.rules.onGeneratedReadFailure = (message) => this.appendLog(message);
     const parentFrame = this.headerFrame;
     const parentGraphOwner = this.graphOwner;
     this.graphOwner = frame.rules;
@@ -4499,7 +4633,8 @@ export class ScriptExecution {
       }
       case 'dialog': {
         const parsed = scriptDialogSchema.safeParse(input.args[0]);
-        if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
+        if (!parsed.success)
+          throw terminalHostError(new Error('未対応または不正なダイアログ定義です。'));
         if (parsed.data.kind === 'input') {
           const dialog: ScriptDialog = parsed.data;
           const choosers = () =>
@@ -4680,7 +4815,7 @@ export class ScriptExecution {
         }
         break;
       default:
-        throw new Error('未対応のInstance APIです: ' + input.action);
+        throw terminalHostError(new Error('未対応のInstance APIです: ' + input.action));
     }
     this.guard();
     return result;
@@ -4862,7 +4997,7 @@ export class ScriptExecution {
     renderedReport?: ReportOutput;
   }> {
     this.guard();
-    if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
+    if (depth >= 16) throw webLimitRefusal('機能呼出の深さが上限を超えました。');
     // Preparation is selected for the authenticated scope by the host. It is
     // not permission to execute: root and child authorization are separate.
     const preparation = this.preparation ?? runtimePreparation(this.document);
@@ -4873,6 +5008,9 @@ export class ScriptExecution {
         : prepared.fn;
     if (!fn) throw new Error('機能がありません: ' + functionId);
     if (['XF290', 'XF390'].includes(fn.type)) {
+      // A report under CHECK is an atomic preview, including its outputs and
+      // caller tail. The normal CHECK publication must not promote that turn.
+      if (this.previewDepth) this.reportPreviewGeneration++;
       const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
       const failedBefore = this.failedChild;
       const parent = this.graphOwner;
@@ -5020,7 +5158,7 @@ export class ScriptExecution {
           [...this.outputs.values()].reduce((sum, out) => sum + out.bytes.length, bytes.length) >
             32 * 1024 * 1024
         )
-          throw terminalHostError(new Error('一連のPDF出力の上限(20件/32MB)を超えています。'));
+          throw webLimitRefusal('一連のPDF出力の上限(20件/32MB)を超えています。');
         closing = true;
         let result: ReturnType<RuleExecution['finalizeReportReturn']>;
         try {
@@ -5689,7 +5827,7 @@ export class ScriptExecution {
           args: unknown[];
         };
         if (!Object.hasOwn(methods, input.name))
-          throw new Error('未対応のSession APIです: ' + input.name);
+          throw terminalHostError(new Error('未対応のSession APIです: ' + input.name));
         const began = Date.now();
         const response = vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
         // A thrown refusal/argument error earns no host-time credit.
@@ -5780,11 +5918,18 @@ export class ScriptExecution {
         );
       }),
     );
+    const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
+      this.rememberHostFailure(terminalHostError(adapterTransferError(vm, error)));
+    });
     for (const [name, handle] of [
+      ['__adapterRefusal', adapterRefusal],
       ['__refuseGuestTransport', refuseTransport],
       ['__session', sessionBridge],
       ['__table', tableBridge],
       ['__evaluator', evaluatorBridge],
+      // Native INSERT AC count recovery is owned by the enclosing XF110 detail BU,
+      // never by a separate XF000 caller VM.
+      ['__nativeEvaluatorInsertAC', vm.newFunction('__nativeEvaluatorInsertAC', () => vm.false)],
       ['__control', controlBridge],
     ] as const) {
       vm.setProp(vm.global, name, handle);

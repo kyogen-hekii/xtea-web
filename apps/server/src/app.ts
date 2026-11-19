@@ -66,6 +66,7 @@ import {
   applyModelerSqlitePreview,
   previewModelerSqlite,
   StorageError,
+  SqliteResourceRefusal,
   checkScriptSyntax,
   SCRIPT_SYNTAX_MAX_TEXT,
   SCRIPT_SYNTAX_BODY_LIMIT,
@@ -203,6 +204,9 @@ export function runtimeErrorHandler(
   authority: FunctionAuthority,
 ): ErrorHandler<ApplicationEnvironment> {
   return (error, c) => {
+    // Only the host-owned SQLite refusal type gets a public diagnostic. Use
+    // the same scope proof and redaction as other actionable storage errors.
+    if (error instanceof SqliteResourceRefusal) error = new StorageError(error.message, 422);
     const principal = c.get('principal');
     if (principal?.role === 'runtime') {
       if (error instanceof HTTPException)

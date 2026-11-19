@@ -54,8 +54,19 @@ import {
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
 export class RuleScriptError extends StorageError {}
 
+export function adapterTransferError(vm: QuickJSContext, error: QuickJSHandle) {
+  // Do not inspect properties or stringify a guest value at a failed boundary.
+  const detail = vm.typeof(error) === 'string' ? ': ' + vm.getString(error) : '';
+  return new Error('Script adapter transfer refused' + detail);
+}
+
 // A guest accessor may throw while host code is collecting an offer. That is
 // not the original driver's catch around evaluation of a write rule body.
+const hostSerializationTurn = Symbol('host serialization turn');
+const ruleBodyTurn = Symbol('rule body turn');
+type HostSerializationTurn = typeof hostSerializationTurn;
+type ContextWithoutGuestExecution = Omit<QuickJSContext, 'evalCode' | 'callFunction' | 'dump'>;
+
 const ruleBodyErrors = new WeakSet<RuleScriptError>();
 export function isRuleBodyError(error: unknown): error is RuleScriptError {
   return error instanceof RuleScriptError && ruleBodyErrors.has(error);
@@ -63,6 +74,9 @@ export function isRuleBodyError(error: unknown): error is RuleScriptError {
 function markRuleBodyError(error: unknown): never {
   if (error instanceof RuleScriptError) ruleBodyErrors.add(error);
   throw error;
+}
+export function isOrdinaryScriptFault(error: unknown): error is RuleScriptError {
+  return isRuleBodyError(error) && !isTerminalHostError(error);
 }
 
 /** Resource exhaustion/interruption invalidates the VM, not the submitted data. */
@@ -217,8 +231,40 @@ export class RuleExecution {
   }
   /** Preserve this one actionable host refusal through the async guest bridge. */
   private timerPreviewFailure?: TimerPreviewBoundaryError;
+  generatedReadFailures = 0;
+  onGeneratedReadFailure?: (message: string) => void;
+
+  logGeneratedReadFailure(error: Error) {
+    this.generatedReadFailures++;
+    this.onGeneratedReadFailure?.(error.message);
+  }
   private onWrite?: () => void;
   private batchEditing = false;
+  private classifyBatchHostFailure = false;
+  private recoverBatchEvaluatorInsert?: (message: string) => boolean;
+
+  /** SubList is the Evaluator's exception-handler owner only during late detail BU. */
+  beginBatchDetailValidation(recover: (message: string) => boolean) {
+    this.recoverBatchEvaluatorInsert = recover;
+    return () => {
+      this.recoverBatchEvaluatorInsert = undefined;
+    };
+  }
+
+  /** Narrow native recovery must not confuse an adapter rejection with a rule throw. */
+  beginBatchUpdateFaultBoundary() {
+    const previous = this.classifyBatchHostFailure;
+    this.classifyBatchHostFailure = true;
+    return () => {
+      this.classifyBatchHostFailure = previous;
+    };
+  }
+
+  private batchHostError(error: unknown) {
+    return this.classifyBatchHostFailure && !(error instanceof TimerPreviewBoundaryError)
+      ? terminalHostError(error)
+      : error;
+  }
   private batchFieldScopes = new WeakSet<RecordValues>();
   private batchScope?: RecordValues;
 
@@ -264,7 +310,9 @@ export class RuleExecution {
     return this.batchEditing;
   }
 
-  private context() {
+  private context(): ContextWithoutGuestExecution;
+  private context(turn: HostSerializationTurn | typeof ruleBodyTurn): QuickJSContext;
+  private context(_turn?: HostSerializationTurn | typeof ruleBodyTurn) {
     if (this.terminalHostFailure) throw this.terminalHostFailure;
     if (this.vmFailure) throw new RuleVMError(this.vmFailure);
     if (this.closed) throw new Error('終了したルール実行は再利用できません。');
@@ -292,7 +340,23 @@ export class RuleExecution {
       if (!isOfferProjection(this.db)) TableEvaluators.noteWrite(this.db, () => this.onWrite?.());
     };
     const methods = sessionApi(this.db, this.document, undefined, noteWrite);
-    const evaluators = new TableEvaluators(this.db, this.document, this.functionId, noteWrite);
+    const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
+      this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
+        ? vm.true
+        : vm.false,
+    );
+    vm.setProp(vm.global, '__nativeEvaluatorInsertAC', nativeEvaluatorInsertAC);
+    nativeEvaluatorInsertAC.dispose();
+    const evaluators = new TableEvaluators(
+      this.db,
+      this.document,
+      this.functionId,
+      noteWrite,
+      (message) =>
+        !this.terminalHostFailure &&
+        !this.vmFailure &&
+        !!this.recoverBatchEvaluatorInsert?.(message),
+    );
     this.evaluators = evaluators;
     const bridge = <T>(name: string, run: (input: T) => unknown) => {
       const handle = vm.newFunction(name, (request) => {
@@ -305,13 +369,20 @@ export class RuleExecution {
         try {
           return vm.newString(JSON.stringify(run(input) ?? null));
         } catch (error) {
-          this.rememberHostFailure(error);
-          throw error;
+          const failure = this.batchHostError(error);
+          this.rememberHostFailure(failure);
+          throw failure;
         }
       });
       vm.setProp(vm.global, name, handle);
       handle.dispose();
     };
+    const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
+      // Read only a plain string message through the VM, without guest coercion.
+      this.terminalHostFailure ??= terminalHostError(adapterTransferError(vm, error));
+    });
+    vm.setProp(vm.global, '__adapterRefusal', adapterRefusal);
+    adapterRefusal.dispose();
     const refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) => {
       try {
         throw terminalHostError(
@@ -342,7 +413,7 @@ export class RuleExecution {
     bridge('__session', (input: { name: string; args: unknown[] }) => {
       evaluators.assertActive();
       if (!Object.hasOwn(methods, input.name))
-        throw new Error('未対応のSession APIです: ' + input.name);
+        throw terminalHostError(new Error('未対応のSession APIです: ' + input.name));
       const began = Date.now();
       const result = methods[input.name]!(...input.args);
       // A thrown refusal/argument error earns no host-time credit.
@@ -376,8 +447,14 @@ export class RuleExecution {
         evaluators.assertActive();
         // Keep rejection synchronous: recovery getters may not create a Promise
         // or checkpoint. A rejected validation must not replenish its deadline.
-        if (['commit', 'rollback'].includes(input.action))
-          assertTransactionCheckpointAllowed(this.db);
+        if (['commit', 'rollback'].includes(input.action)) {
+          try {
+            assertTransactionCheckpointAllowed(this.db);
+          } catch (error) {
+            this.rememberHostFailure(error);
+            throw error;
+          }
+        }
         // Asyncify can resume a getter after this synchronous SQL boundary
         // closes. Do not dispatch operations that can escape it.
         if (isOfferProjection(this.db)) {
@@ -400,9 +477,10 @@ export class RuleExecution {
             completed = true;
             return response;
           } catch (error) {
-            this.rememberHostFailure(error);
+            const failure = this.batchHostError(error);
+            this.rememberHostFailure(failure);
             if (error instanceof TimerPreviewBoundaryError) this.timerPreviewFailure = error;
-            throw error;
+            throw failure;
           } finally {
             this.pendingHostControls--;
             // Child graph/recovery serializers have independent synchronous
@@ -439,7 +517,9 @@ export class RuleExecution {
             return null;
           throw new Error(String(input.args[0]));
         }
-        throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
+        throw terminalHostError(
+          new Error('この実行場面で未対応のInstance APIです: ' + input.action),
+        );
       });
     this.serialize(`
       let __cells=Object.create(null);
@@ -582,11 +662,13 @@ export class RuleExecution {
   /** The only synchronous gateway for host-authored guest work, including
    * binding, field collection, and Map serialization. Rule bodies use run(). */
   private serialize(text: string, label = '') {
-    return this.serializeHost(() => this.unwrap(this.context().evalCode(text), label));
+    return this.serializeHost((turn) => this.unwrap(this.context(turn).evalCode(text), label));
   }
 
-  private serializeHost<T>(evaluate: () => T): T {
-    return this.withSynchronousBudget(() => this.projectOffer(evaluate));
+  private serializeHost<T>(evaluate: (turn: HostSerializationTurn) => T): T {
+    return this.withSynchronousBudget(() =>
+      this.projectOffer(() => evaluate(hostSerializationTurn)),
+    );
   }
 
   /** Reject checkpoints before Asyncify can suspend a synchronous VM turn. */
@@ -606,8 +688,8 @@ export class RuleExecution {
    * Inputs are only flat literal primitives/arrays: their parse and literal
    * construction semantics agree (no object __proto__ or user toJSON traversal). */
   private callTrusted(fn: QuickJSHandle, argument: QuickJSHandle) {
-    return this.serializeHost(() => {
-      const vm = this.context();
+    return this.serializeHost((turn) => {
+      const vm = this.context(turn);
       return this.unwrap(vm.callFunction(fn, vm.undefined, argument), '');
     });
   }
@@ -2021,11 +2103,14 @@ export class RuleExecution {
     checkErrors = true,
     readScope?: 'QUERY' | 'ROW',
     nativeWildcard = false,
+    observeRuleBody?: () => () => void,
   ): RecordValues {
     const scripts = this.scripts(table, fn, event, phase, readScope, nativeWildcard);
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
+    const bodyFinished = scripts.length ? observeRuleBody?.() : undefined;
     this.run(scripts, event + '/' + phase);
+    bodyFinished?.();
     return this.collect(table, values, scope, scopeWrites, checkErrors);
   }
 
@@ -2041,14 +2126,14 @@ export class RuleExecution {
     checkErrors = true,
     readScope?: 'QUERY' | 'ROW',
     nativeWildcard = false,
+    observeRuleBody?: () => () => void,
   ): Promise<RecordValues> {
     if (!this.asyncVm) throw new Error('対話実行が設定されていません。');
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
-    for (const source of this.sources(
-      this.scripts(table, fn, event, phase, readScope, nativeWildcard),
-      event + '/' + phase,
-    )) {
+    const scripts = this.scripts(table, fn, event, phase, readScope, nativeWildcard);
+    const bodyFinished = scripts.length ? observeRuleBody?.() : undefined;
+    for (const source of this.sources(scripts, event + '/' + phase)) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       try {
         this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
@@ -2057,6 +2142,7 @@ export class RuleExecution {
         markRuleBodyError(error);
       }
     }
+    bodyFinished?.();
     return this.collect(table, values, scope, scopeWrites, checkErrors);
   }
 
@@ -2073,6 +2159,11 @@ export class RuleExecution {
         matchesRuleEvent(script, event, phase, nativeWildcard) &&
         (!readScope || (script.attributes.ReadScope === 'QUERY' ? 'QUERY' : 'ROW') === readScope),
     );
+  }
+
+  /** Native SubList keeps cell assignments from the throwing BU rule. */
+  collectAfterScriptError(table: ModelTable, values: RecordValues, scope: RecordValues) {
+    this.collect(table, values, scope, undefined, false);
   }
 
   private collect(
@@ -2132,7 +2223,8 @@ export class RuleExecution {
     for (const source of this.sources(scripts, label)) {
       // Native read scripts may commit/rollback; trusted host serializers may not.
       try {
-        const ruleBody = () => this.unwrap(this.context().evalCode(source.text), source.label);
+        const ruleBody = () =>
+          this.unwrap(this.context(ruleBodyTurn).evalCode(source.text), source.label);
         (this.syncControl ? ruleBody() : this.withSynchronousBudget(ruleBody)).dispose();
         this.evaluators?.assertActive();
       } catch (error) {

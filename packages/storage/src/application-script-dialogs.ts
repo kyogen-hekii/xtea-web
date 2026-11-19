@@ -21,16 +21,19 @@ class OptionDialog {
   request(title) {
     // XFOptionDialog caches its first automatic width. Browser fonts replace Swing
     // FontMetrics: estimate 8px Latin / 16px wide glyphs, with the source's 30px margin.
-    if(this.width===0) this.width=30+Math.max(0,...this.options.map(text=>Array.from(text).reduce((sum,ch)=>sum+(ch.codePointAt(0)>255?16:8),0)));
-    const reply=__xteaControl('dialog',{kind:'option',title:String(title),message:'',options:this.options,fields:[],width:this.width});
-    return reply.cancel ? -1 : reply.choice;
+    const payload=__adapterWire(()=>{
+      if(this.width===0) this.width=30+Math.max(0,...this.options.map(text=>Array.from(text).reduce((sum,ch)=>sum+(ch.codePointAt(0)>255?16:8),0)));
+      return {kind:'option',title:String(title),message:'',options:this.options,fields:[],width:this.width};
+    });
+    const reply=__xteaControl('dialog',payload);
+    return __adapterWire(()=>reply.cancel ? -1 : reply.choice);
   }
 }
 class InputField {
   constructor(caption,type,area,key,parmID) {
     this.parmID=String(parmID);
     if(!['ALPHA','KANJI','TEXTAREA','ZEROFILL','NUMERIC','DATE','LISTBOX','CHECKBOX','PASSWORD'].includes(String(type)))
-      throw new Error('未対応のInputDialog入力タイプです: '+type);
+      __refuseAdapter('未対応のInputDialog入力タイプです: '+type);
     this.state={key,parmID:this.parmID,caption:String(caption),type:String(type),area:[-1,0,1].includes(area)?area:0,
       editable:true,size:10,decimal:0,value:type==='CHECKBOX'?false:type==='LISTBOX'?null:'',comment:'',items:[],...(type==='LISTBOX'?{itemIndex:-1}:{})};
   }
@@ -38,11 +41,11 @@ class InputField {
   setEditable(value) { this.state.editable=!!value; }
   isEditable() { return this.state.editable; }
   setSize(size) {
-    size=Number(size); if(!Number.isInteger(size)||size<0||size>10000)throw new Error('入力項目の桁数は0〜10000で指定してください。');
+    size=Number(size); if(!Number.isInteger(size)||size<0||size>10000)__refuseAdapter('入力項目の桁数は0〜10000で指定してください。');
     this.state.size=size;
   }
   setDecimal(decimal) {
-    decimal=Number(decimal); if(!Number.isInteger(decimal)||decimal<0||decimal>9)throw new Error('入力数値の小数桁は0〜9で指定してください。');
+    decimal=Number(decimal); if(!Number.isInteger(decimal)||decimal<0||decimal>9)__refuseAdapter('入力数値の小数桁は0〜9で指定してください。');
     this.state.decimal=decimal;
   }
   setValue(value) {
@@ -77,7 +80,7 @@ class InputField {
     this.state.chooser={kind:'directory',title:String(title),extensions:'',currentFolder:String(currentFolder)};
   }
   jFileChooser_actionPerformed() {
-    throw new Error('InputDialog chooser approval requires an authorized host filesystem adapter. No native chooser is configured.');
+    __refuseAdapter('InputDialog chooser approval requires an authorized host filesystem adapter. No native chooser is configured.');
   }
 }
 class InputFieldList extends Array {
@@ -89,11 +92,11 @@ class InputDialog {
   clear() { this.fields.length=0; this.message=''; this.width=300; this.messageHeight=55; }
   setMessage(text) { this.message=String(text); }
   setWidth(width) {
-    width=Number(width); if(!Number.isInteger(width)||width<1||width>10000)throw new Error('入力ダイアログの幅は1〜10000で指定してください。');
+    width=Number(width); if(!Number.isInteger(width)||width<1||width>10000)__refuseAdapter('入力ダイアログの幅は1〜10000で指定してください。');
     this.width=width;
   }
   setMessageHeight(height) {
-    height=Number(height); if(!Number.isInteger(height)||height<0||height>10000)throw new Error('入力メッセージの高さは0〜10000で指定してください。');
+    height=Number(height); if(!Number.isInteger(height)||height<0||height>10000)__refuseAdapter('入力メッセージの高さは0〜10000で指定してください。');
     this.messageHeight=height;
   }
   getFieldList() { return this.fields; }
@@ -106,20 +109,23 @@ class InputDialog {
   request(title) {
     this.visible=true;
     try {
-      const reply=__xteaControl('dialog',{kind:'input',title:String(title),message:this.message,width:this.width,messageHeight:this.messageHeight,options:[],fields:this.fields.map(f=>f.state)});
-      // Replies are validated drafts or trusted prompt setValue results. Do not format a
-      // second time (or turn a cancelled unfinished numeric draft into a different value).
-      for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key)) {
-        field.state.value=reply.values[field.state.key];
-        if(field.state.type==='LISTBOX') {
-          const index=reply.inputItems?.[field.state.key] ?? field.state.items.findIndex(item=>JSON.stringify(item.value)===JSON.stringify(field.state.value));
-          field.state.itemIndex=index;
-          field.state.value=index<0?null:field.state.items[index].value;
+      const payload=__adapterWire(()=>({kind:'input',title:String(title),message:this.message,width:this.width,messageHeight:this.messageHeight,options:[],fields:this.fields.map(f=>f.state)}));
+      const reply=__xteaControl('dialog',payload);
+      return __adapterWire(()=>{
+        // Replies are validated drafts or trusted prompt setValue results. Do not format a
+        // second time (or turn a cancelled unfinished numeric draft into a different value).
+        for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key)) {
+          field.state.value=reply.values[field.state.key];
+          if(field.state.type==='LISTBOX') {
+            const index=reply.inputItems?.[field.state.key] ?? field.state.items.findIndex(item=>JSON.stringify(item.value)===JSON.stringify(field.state.value));
+            field.state.itemIndex=index;
+            field.state.value=index<0?null:field.state.items[index].value;
+          }
         }
-      }
-      for(const field of this.fields) if(field.state.chooser && reply.choosers?.[field.state.key])
-        Object.assign(field.state.chooser,reply.choosers[field.state.key]);
-      return reply.cancel ? -1 : 0;
+        for(const field of this.fields) if(field.state.chooser && reply.choosers?.[field.state.key])
+          Object.assign(field.state.chooser,reply.choosers[field.state.key]);
+        return reply.cancel ? -1 : 0;
+      });
     } finally { this.visible=false; }
   }
 }
@@ -132,14 +138,14 @@ session.getInputDialog=()=>{
 };
 const __xteaCheckList = Object.freeze({
   clear:()=>__xteaControl('checklist','clear'),
-  addRow:(key,text,selected=false)=>__xteaControl('checklist','addRow',String(key),String(text),!!selected),
+  addRow:(key,text,selected=false)=>__controlWire('checklist',()=>['addRow',String(key),String(text),!!selected]),
   sortList:(ascending=true)=>__xteaControl('checklist','sortList',!!ascending),
-  setWidth:(width)=>__xteaControl('checklist','setWidth',Number(width)),
-  request:(title)=>__xteaControl('checklist','request',String(title)),
+  setWidth:(width)=>__controlWire('checklist',()=>['setWidth',Number(width)]),
+  request:(title)=>__controlWire('checklist',()=>['request',String(title)]),
   getRowCount:()=>__xteaControl('checklist','getRowCount'),
-  setListSelected:(keys)=>__xteaControl('checklist','setListSelected',String(keys)),
+  setListSelected:(keys)=>__controlWire('checklist',()=>['setListSelected',String(keys)]),
   getListSelected:()=>__xteaControl('checklist','getListSelected'),
-  isSelected:(key)=>__xteaControl('checklist','isSelected',String(key)),
+  isSelected:(key)=>__controlWire('checklist',()=>['isSelected',String(key)]),
 });
 session.getCheckListDialog=()=>__xteaCheckList;
 session.commit=()=>instance.commit();

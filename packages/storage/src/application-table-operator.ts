@@ -7,6 +7,7 @@ import {
   type OperatorRemoteRead,
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
+import { terminalHostError } from './errors';
 import { nativeFieldWriteValue } from './application-physical-values';
 import { compileOperatorWrite } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
@@ -164,9 +165,11 @@ export function executeTableOperator(
       input.keys.length > 1_024 ||
       Object.keys(input.values ?? {}).length > 1_024)
   )
-    throw new Error('TableOperatorの更新定義がリソース制限を超えました。');
+    throw terminalHostError(new Error('TableOperatorの更新定義がリソース制限を超えました。'));
   if (!['select', 'count', 'insert', 'update', 'delete'].includes(operation))
-    throw new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation);
+    throw terminalHostError(
+      new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation),
+    );
   // Resolve SQL constructors from the validated AST, never a guest regex:
   // quoted identifiers and SQLite's case-insensitive names are legal here.
   const explicit =
@@ -404,7 +407,7 @@ export function executeTableOperator(
     const started = Date.now();
     const checkDeadline = () => {
       if (Date.now() - started > 5_000)
-        throw new Error('TableOperatorの更新実行時間が上限を超えました。');
+        throw terminalHostError(new Error('TableOperatorの更新実行時間が上限を超えました。'));
     };
     // SQLite's synchronous API has no progress handler. Bound the database
     // itself as well as checking time and bytes between iterator steps; never
@@ -412,7 +415,7 @@ export function executeTableOperator(
     const pages = Number(db.prepare('PRAGMA page_count').get()!.page_count);
     const pageSize = Number(db.prepare('PRAGMA page_size').get()!.page_size);
     if (pages * pageSize > 128_000_000)
-      throw new Error('TableOperatorのDBがリソース制限を超えました。');
+      throw terminalHostError(new Error('TableOperatorのDBがリソース制限を超えました。'));
     const collect = (iterator: Iterable<Record<string, unknown>>, label: string) => {
       const rows: Record<string, string | null>[] = [];
       let bytes = 2; // JSON array brackets; each row adds one comma except the first.
@@ -429,11 +432,15 @@ export function executeTableOperator(
               (value instanceof Uint8Array && value.byteLength > 12_000_000),
           )
         )
-          throw new Error('TableOperatorの' + label + 'がリソース制限を超えました。');
+          throw terminalHostError(
+            new Error('TableOperatorの' + label + 'がリソース制限を超えました。'),
+          );
         const row = wire(raw) as Record<string, string | null>;
         bytes += JSON.stringify(row).length + (rows.length ? 1 : 0);
         if (rows.length >= 100_000 || bytes > 16_000_000)
-          throw new Error('TableOperatorの' + label + 'がリソース制限を超えました。');
+          throw terminalHostError(
+            new Error('TableOperatorの' + label + 'がリソース制限を超えました。'),
+          );
         rows.push(row);
       }
       checkDeadline();

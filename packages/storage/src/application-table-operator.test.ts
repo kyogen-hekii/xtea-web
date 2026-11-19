@@ -8,7 +8,7 @@ import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import { observeUnparsedDecimalReads } from './application-operator-sql';
+import { compileOperatorRead, observeUnparsedDecimalReads } from './application-operator-sql';
 
 function fixture(prefix = 'LEDGER') {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-operator-')));
@@ -1061,6 +1061,137 @@ test('typed SQL decimal semantics are scope-aware and exact for comparisons, sor
     } finally {
       db.close();
     }
+  }
+});
+
+test('translated TableOperator projections preserve original SQLite names for getValueOf', () => {
+  const { db, run, table, document, physical } = fixture('PublicProjectionNames');
+  try {
+    const nativeNames = (sql: string) =>
+      db
+        .prepare(sql.replaceAll(table.id, physical))
+        .columns()
+        .map(({ name }) => name);
+    const lookup = (sql: string, names: readonly string[]) =>
+      run(`op.setSqlText(${JSON.stringify(sql)}); if(!op.next()) throw Error('no first row');
+        session.setAttribute('Result',JSON.stringify(${JSON.stringify(names)}.map(name=>String(op.getValueOf(name)))));`);
+    const cases = [
+      [`SELECT +AMOUNT FROM ${table.id} WHERE ID=1`, ['+AMOUNT'], ['999999999999999999.12']],
+      [
+        `SELECT DISTINCT +AMOUNT FROM ${table.id} WHERE ID=1`,
+        ['+AMOUNT'],
+        ['999999999999999999.12'],
+      ],
+      [`SELECT count ( DISTINCT ID ) FROM ${table.id}`, ['count ( DISTINCT ID )'], ['5']],
+      [
+        `SELECT COUNT(DISTINCT AMOUNT), sum(distinct AMOUNT), AVG(AMOUNT) FROM ${table.id} WHERE ID<=2`,
+        ['COUNT(DISTINCT AMOUNT)', 'sum(distinct AMOUNT)', 'AVG(AMOUNT)'],
+        ['2', '1999999999999999998.25', '999999999999999999.125'],
+      ],
+      [
+        `SELECT (t."AMOUNT" +  0.01), CAST(t.AMOUNT AS DECIMAL(20,2)), t.AMOUNT > 0 FROM ${table.id} t WHERE ID=1`,
+        ['(t."AMOUNT" +  0.01)', 'CAST(t.AMOUNT AS DECIMAL(20,2))', 't.AMOUNT > 0'],
+        ['999999999999999999.13', '999999999999999999.12', '1'],
+      ],
+      [
+        `SELECT SUM(ID) OVER(ORDER BY CAST(ID AS DECIMAL) RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) FROM ${table.id} ORDER BY ID`,
+        ['SUM(ID) OVER(ORDER BY CAST(ID AS DECIMAL) RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)'],
+        ['1'],
+      ],
+      [
+        `WITH x AS (SELECT COUNT(DISTINCT ID) FROM ${table.id}) SELECT * FROM x`,
+        ['COUNT(DISTINCT ID)'],
+        ['5'],
+      ],
+      [
+        `SELECT * FROM (SELECT COUNT(DISTINCT ID) FROM ${table.id} UNION ALL SELECT 0) AS q`,
+        ['COUNT(DISTINCT ID)'],
+        ['5'],
+      ],
+      [
+        `SELECT DISTINCT AMOUNT, COUNT(DISTINCT ID) AS total FROM ${table.id} GROUP BY AMOUNT ORDER BY total DESC, AMOUNT`,
+        ['AMOUNT', 'total'],
+        ['-999999999999999999.13', '1'],
+      ],
+    ] as const;
+    for (const [sql, names, values] of cases) {
+      const sqliteNames = nativeNames(sql);
+      expect(sqliteNames, sql).toEqual(names);
+      expect(nativeNames(compileOperatorRead(db, document, sql).sql), sql).toEqual(sqliteNames);
+      expect(lookup(sql, sqliteNames), sql).toEqual(values);
+    }
+    // Existing TableOperator normalization emits token spaces. If no lowering
+    // occurs, keep SQLite's names on that SQL, not the original token spelling.
+    const integer = `SELECT ID+1 FROM ${table.id} WHERE ID=1`;
+    const legacyNames = nativeNames(`SELECT ID + 1 FROM ${table.id} WHERE ID = 1`);
+    expect(legacyNames).toEqual(['ID + 1']);
+    const compiled = compileOperatorRead(db, document, integer).sql;
+    expect(compiled).not.toContain(' AS ');
+    expect(nativeNames(compiled), compiled).toEqual(legacyNames);
+    expect(lookup(integer, legacyNames)).toEqual(['2']);
+    const derived = `SELECT q."ID + 1", q.AMOUNT FROM (SELECT ID+1, AMOUNT FROM ${table.id} WHERE ID=1) AS q`;
+    const derivedNames = nativeNames(derived.replace('ID+1', 'ID + 1'));
+    expect(derivedNames).toEqual(['ID + 1', 'AMOUNT']);
+    expect(nativeNames(compileOperatorRead(db, document, derived).sql)).toEqual(derivedNames);
+    expect(lookup(derived, derivedNames)).toEqual(['2', '999999999999999999.12']);
+  } finally {
+    db.close();
+  }
+});
+
+test('parser-only aggregate and query markers do not rename untranslated projections', () => {
+  const { db, run, table, document, physical } = fixture('ParserProjectionNames');
+  try {
+    const namesOf = (sql: string) =>
+      db
+        .prepare(sql)
+        .columns()
+        .map(({ name }) => name);
+    const assertProjections = (
+      source: string,
+      untranslated: string,
+      values: string[],
+      aliases = 0,
+    ) => {
+      const sql = `SELECT ${source} FROM ${table.id}`;
+      const names = namesOf(`SELECT ${untranslated} FROM ${physical}`);
+      const compiled = compileOperatorRead(db, document, sql).sql;
+      expect(namesOf(compiled), sql).toEqual(names);
+      expect((compiled.match(/ AS /g) ?? []).length, sql).toBe(aliases);
+      expect(
+        run(`op.setSqlText(${JSON.stringify(sql)}); if (!op.next()) throw Error('no first row');
+        session.setAttribute('Result', JSON.stringify(${JSON.stringify(names)}.map(name => op.getValueOf(name))));`),
+        sql,
+      ).toEqual(values);
+    };
+    const functions = ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'TOTAL'];
+    assertProjections(
+      functions.map((fn) => `${fn}(ID)`).join(', '),
+      functions.map((fn) => `${fn} ( ID )`).join(', '),
+      ['15', '3', '1', '5', '5', '15'],
+    );
+    // COUNT(DISTINCT ...) really is lowered to the budgeted host aggregate;
+    // the other DISTINCT markers only get restored to their SQLite built-ins.
+    assertProjections(
+      functions.map((fn) => `${fn}(DISTINCT 1)`).join(', '),
+      functions
+        .map((fn) => (fn === 'COUNT' ? 'COUNT(DISTINCT 1)' : `${fn} ( DISTINCT 1 )`))
+        .join(', '),
+      ['1', '1', '1', '1', '1', '1'],
+      1,
+    );
+    assertProjections(
+      'SUM(ID) OVER(PARTITION BY 1 ORDER BY ID ASC NULLS FIRST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)',
+      'SUM ( "ID" ) OVER ( PARTITION BY 1 ORDER BY "ID" ASC NULLS FIRST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW )',
+      ['1'],
+    );
+    assertProjections(
+      `(SELECT 1 FROM ${table.id} LIMIT xtea_query_bound(0,1,0,1,1))`,
+      `( SELECT 1 FROM ${physical} LIMIT xtea_query_bound ( 0 , 1 , 0 , 1 , 1 ) )`,
+      ['1'],
+    );
+  } finally {
+    db.close();
   }
 });
 

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import type { AggregateDialog, AggregateWrite } from '@xtea/model';
 import { DatabaseSync } from 'node:sqlite';
 import reference from '../../../docs/inventory/driver-jdbc-read-endings-1118-reference.json';
 import {
@@ -43,13 +44,26 @@ test('W03 generated JDBC read failures and intact cases qualify in both original
   );
 });
 
-async function observe(imported: boolean, item: Case) {
+async function observe(imported: boolean, item: Case, repair = false) {
   const f = automaticOwnerModel(imported, item),
     path = mkdtempSync(join(tmpdir(), 'o09-jdbc-read-')),
     store = new ProjectStore(path),
     id = store.create({ name: 'JDBC error endings' }).id;
   const open = () => new DatabaseSync(join(path, id, 'data.sqlite3'));
   try {
+    if (repair) {
+      // A clean top-level offer parks its writer connection, allowing the
+      // observer to restore the disposable relation before the same run reloads.
+      f.document.functions
+        .find((fn) => fn.id === f.target)!
+        .buttons.push({ action: 'UPDATE', caption: 'Save', number: '1', position: 0 });
+      for (const t of f.document.tables)
+        for (const rule of t.scripts)
+          rule.text = rule.text.replace(
+            'instance.createTableOperator("INSERT INTO AE_AUDIT (ID) VALUES(2)").execute();',
+            '',
+          );
+    }
     store.saveApplication(id, 0, f.definition);
     store.applyApplication(id, 1, f.document.id);
     const db = open();
@@ -77,6 +91,7 @@ async function observe(imported: boolean, item: Case) {
     } finally {
       db.close();
     }
+    let stillMissing = true;
     const snapshot = () => {
       const db = open();
       try {
@@ -85,7 +100,7 @@ async function observe(imported: boolean, item: Case) {
             table.key,
             db
               .prepare(
-                `SELECT * FROM ${q(table === renamed ? retained : table.physical)} ORDER BY 1`,
+                `SELECT * FROM ${q(stillMissing && table === renamed ? retained : table.physical)} ORDER BY 1`,
               )
               .all(),
           ]),
@@ -97,10 +112,60 @@ async function observe(imported: boolean, item: Case) {
     const before = snapshot();
     let state = await store.startExecution(
       id,
-      'AE_ROOT',
+      repair ? f.target : 'AE_ROOT',
       { requestId: randomUUID(), definitionRevision: 1, parameters: item.parameters },
       'owner',
     );
+    if (repair) {
+      const dialog = () => state.pending!.dialog as AggregateDialog;
+      const aggregate = (): AggregateWrite => ({
+        key: dialog().snapshot.header.key,
+        revision: dialog().snapshot.revision,
+        definitionRevision: 1,
+        header: { LABEL: 'after repair' },
+        rows: dialog().snapshot.rows.map((row) => ({
+          operation: 'update',
+          key: row.key,
+          revision: row.revision,
+          values: {},
+        })),
+      });
+      const reply = (action: 'save' | 'aggregateReload') =>
+        store.replyExecution(
+          id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            values: {},
+            action,
+            ...(action === 'save' ? { aggregate: aggregate() } : {}),
+          },
+          'owner',
+        );
+      expect(dialog().kind).toBe('aggregate');
+      expect(dialog().snapshot.rows).toEqual([]);
+      expect(state.logs).toContain(`no such table: ${renamed!.physical}`);
+      expect(() => reply('save')).toThrow('UPDATE ボタンは無効');
+      expect(snapshot()).toEqual(before);
+      const writer = open();
+      try {
+        writer.exec(`ALTER TABLE ${q(retained)} RENAME TO ${q(renamed!.physical)}`);
+      } finally {
+        writer.close();
+      }
+      stillMissing = false;
+      state = await reply('aggregateReload');
+      expect(dialog().snapshot.rows).toHaveLength(1);
+      expect(dialog().operations!.save).toBe(true);
+      expect(state.logs).toContain(`no such table: ${renamed!.physical}`);
+      state = await reply('save');
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('20');
+      expect(snapshot().header).toEqual(
+        item.before.header.map((row) => ({ ...row, LABEL: 'after repair' })),
+      );
+    }
     let queryError: string | undefined;
     if (state.status === 'waiting' && state.pending!.dialog.kind === 'selection') {
       try {
@@ -124,6 +189,15 @@ async function observe(imported: boolean, item: Case) {
     rmSync(path, { recursive: true, force: true });
   }
 }
+test.each([false, true])(
+  'FIX-1118d RV-04 degraded XF310 refuses writes until successful reread imported=%s',
+  async (imported) => {
+    const item = reference.binary.jdbcReadEndings.find(
+      (row) => row.case === 'XF310-detail-pending',
+    )!;
+    await observe(imported, item, true);
+  },
+);
 const observations = new Map<string, ReturnType<typeof observe>>();
 function observed(imported: boolean, item: Case) {
   const key = `${item.case}/${imported}`;
@@ -138,42 +212,24 @@ for (const item of reference.binary.jdbcReadEndings) {
       const { state, before, after, queryError, missingPhysical } = await observed(imported, item);
       expect(before.pending).toEqual([]);
       expect(before.audit).toEqual([]);
-      expect(after).toEqual({
-        ...before,
-        pending: item.missing ? (item.checkpoint ? [{ ID: 1 }] : []) : item.durable.pending,
-        audit: item.missing ? [] : item.durable.audit,
-      });
+      // Captures also include unused empty relations not declared by every owner.
+      expect(after).toEqual(
+        Object.fromEntries(
+          Object.keys(before).map((key) => [key, item.durable[key as keyof typeof item.durable]]),
+        ),
+      );
       if (!item.missing) {
         expect(state.status, state.error).toBe('completed');
         expect(state.result).toEqual(item.callerReturn);
         return;
       }
       expect(missingPhysical).toBeTruthy();
-      const message = `no such table: ${missingPhysical}`;
-      if (item.owner === 'XF100') {
-        expect(queryError).toBe(`Error: ${message}`);
-        expect(state.logs).toEqual([message]);
-        expect(state.status, state.error).toBe('completed');
-        expect(state.result).toEqual({
-          ...item.parameters,
-          RETURN_CODE: '99',
-          ...(item.role === 'reference'
-            ? { TRACE: 'AR/BR()|AR/BR(HR)|', BEFORE_REFERENCE: 'yes' }
-            : {}),
-          CALLER_INSIDE: JSON.stringify({ pending: item.checkpoint ? [1] : [], audit: [] }),
-          CALLER_AFTER: 'yes',
-        });
-      } else {
-        expect(state.status).toBe('failed');
-        // Native export reimports the function caption as the execute-script name.
-        expect(state.error).toMatch(/^AE_ROOT \/ [^:]+: /);
-        expect(state.error?.slice((state.error.indexOf(': ') ?? -2) + 2)).toBe(message);
-        expect(state.result).toBeUndefined();
-      }
+      expect(queryError).toBeUndefined();
+      expect(state.logs).toContain(`no such table: ${missingPhysical}`);
     },
   );
   if (item.missing)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-55 generated SQL missing relation follows native outcome ${item.case} imported=%s`,
       async (imported) => {
         const { state, after } = await observed(imported, item);

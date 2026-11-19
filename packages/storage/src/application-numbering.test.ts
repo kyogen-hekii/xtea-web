@@ -396,6 +396,10 @@ test('guest APIs return empty for missing get rows and reject malformed definiti
       const invalid = rows();
       expect(() => call("session.getNextNumber('PLAIN')")).toThrow();
       expect(() => call("session.setNextNumber('PLAIN', 42)")).toThrow();
+      if (column === 'NRNUMDIGIT' && value === 1001)
+        expect(() => call("try {session.getNextNumber('PLAIN');} catch(e) {}")).toThrow(
+          '採番の桁数は0〜1000で指定してください。',
+        );
       expect(rows()).toEqual(invalid);
       db.prepare('UPDATE ' + physical + ' SET ' + column + '=? WHERE IDNUMBER=?').run(
         (initial.find((row) => row.IDNUMBER === 'PLAIN')! as Record<string, unknown>)[column] as

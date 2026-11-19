@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { javaDoubleString } from '@xtea/model';
+import { SqliteResourceRefusal } from './errors';
 
 type DecimalParts = { coefficient: bigint; scale: number };
 export type DerbyNumericType = {
@@ -11,8 +12,11 @@ export type DerbyNumericType = {
 export type DerbyNumber = DerbyNumericType & { text: string; numericKind: 'exact' | 'approximate' };
 type RangeRow = [string | null, string | null, string | null, boolean];
 /** Closed serialization boundary: runtime dependencies are explicit parameters. */
-function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDoubleString }) {
-  const { javaDoubleString } = dependencies;
+function createDecimalFunctions(dependencies: {
+  javaDoubleString: typeof javaDoubleString;
+  SqliteResourceRefusal: typeof SqliteResourceRefusal;
+}) {
+  const { javaDoubleString, SqliteResourceRefusal } = dependencies;
 
   // Exact base-10 arithmetic for definition-backed DECIMAL/NUMERIC SQL expressions.
   // SQLite's NUMERIC affinity and SUM/AVG operators pass through IEEE-754; never
@@ -24,31 +28,37 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
   function parseExactDecimal(value: unknown): DecimalParts {
     const text = String(value).trim();
     const match = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text);
-    if (!match || text.length > MAX_DIGITS + 32)
+    if (text.length > MAX_DIGITS + 32)
+      throw new SqliteResourceRefusal(
+        'TableOperator SQL: DECIMALの数値形式/桁数が不正です: ' + text.slice(0, 80),
+      );
+    if (!match)
       throw new Error('TableOperator SQL: DECIMALの数値形式/桁数が不正です: ' + text.slice(0, 80));
     const exponent = match[4] ? Number(match[4]) : 0;
     if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > MAX_DIGITS)
-      throw new Error('TableOperator SQL: DECIMALの指数が大きすぎます。');
+      throw new SqliteResourceRefusal('TableOperator SQL: DECIMALの指数が大きすぎます。');
     const digits = match[2]! + (match[3] ?? '');
     if (digits.length > MAX_DIGITS)
-      throw new Error('TableOperator SQL: DECIMALの桁数上限を超えました。');
+      throw new SqliteResourceRefusal('TableOperator SQL: DECIMALの桁数上限を超えました。');
     let scale = (match[3]?.length ?? 0) - exponent;
     if (scale > MAX_SCALE || scale < -MAX_DIGITS)
-      throw new Error('TableOperator SQL: DECIMALの小数桁上限を超えました。');
+      throw new SqliteResourceRefusal('TableOperator SQL: DECIMALの小数桁上限を超えました。');
     let coefficient = BigInt((match[1] === '-' ? '-' : '') + digits);
     if (scale < 0) {
       coefficient *= 10n ** BigInt(-scale);
       scale = 0;
     }
     if (coefficient.toString().length > MAX_DIGITS)
-      throw new Error('TableOperator SQL: DECIMALの桁数上限を超えました。');
+      throw new SqliteResourceRefusal('TableOperator SQL: DECIMALの桁数上限を超えました。');
     return { coefficient, scale };
   }
 
   function formatExactDecimal(value: DecimalParts): string {
     let { coefficient, scale } = value;
     if (scale > MAX_SCALE || coefficient.toString().length > MAX_DIGITS)
-      throw new Error('TableOperator SQL: DECIMALの計算結果が桁数上限を超えました。');
+      throw new SqliteResourceRefusal(
+        'TableOperator SQL: DECIMALの計算結果が桁数上限を超えました。',
+      );
     if (coefficient === 0n) return '0';
     while (scale > 0 && coefficient % 10n === 0n) {
       coefficient /= 10n;
@@ -115,7 +125,7 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
         );
       const places = Math.max(twos, fives);
       if (places > MAX_SCALE)
-        throw new Error('TableOperator SQL: DECIMALの小数桁上限を超えました。');
+        throw new SqliteResourceRefusal('TableOperator SQL: DECIMALの小数桁上限を超えました。');
       const coefficient = numerator * 2n ** BigInt(places - twos) * 5n ** BigInt(places - fives);
       return formatExactDecimal({
         coefficient: negative ? -coefficient : coefficient,
@@ -129,7 +139,9 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
    * Derby's bound DECIMAL division use ROUND_DOWN (toward zero); this is separate
    * from exactDecimalOperation's deliberately lossless division contract. */
   function divideExactDecimalAtScale(left: unknown, right: unknown, scale: number): string {
-    if (!Number.isInteger(scale) || scale < 0 || scale > MAX_SCALE)
+    if (Number.isInteger(scale) && scale > MAX_SCALE)
+      throw new SqliteResourceRefusal('DECIMAL: 除算の小数桁が範囲外です。');
+    if (!Number.isInteger(scale) || scale < 0)
       throw new Error('DECIMAL: 除算の小数桁が範囲外です。');
     const a = parseExactDecimal(left),
       b = parseExactDecimal(right);
@@ -253,6 +265,7 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
           try {
             text = normalizeDerbyDecimal(text, descriptor);
           } catch (error) {
+            if (error instanceof SqliteResourceRefusal) throw error;
             throw failure(error instanceof Error ? error.message : String(error));
           }
         }
@@ -288,7 +301,9 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
     const normalized = formatExactDecimal(parseExactDecimal(value));
     const digits = Number(scale);
     if (digits === -1) return normalized;
-    if (!Number.isInteger(digits) || digits < 0 || digits > MAX_SCALE)
+    if (Number.isInteger(digits) && digits > MAX_SCALE)
+      throw new SqliteResourceRefusal('TableOperator SQL: DECIMALの宣言小数桁数が不正です。');
+    if (!Number.isInteger(digits) || digits < 0)
       throw new Error('TableOperator SQL: DECIMALの宣言小数桁数が不正です。');
     const [whole, fraction = ''] = normalized.split('.');
     if (fraction.length > digits)
@@ -299,8 +314,9 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
   function exactDecimalRound(value: unknown, places: unknown = 0): string | null {
     if (value === null || places === null) return null;
     const digits = Number(places);
-    if (!Number.isInteger(digits) || Math.abs(digits) > 256)
-      throw new Error('TableOperator SQL: ROUNDの桁数が不正です。');
+    if (Number.isInteger(digits) && Math.abs(digits) > MAX_SCALE)
+      throw new SqliteResourceRefusal('TableOperator SQL: ROUNDの桁数が不正です。');
+    if (!Number.isInteger(digits)) throw new Error('TableOperator SQL: ROUNDの桁数が不正です。');
     const input = parseExactDecimal(value);
     const remove = input.scale - digits;
     if (remove <= 0) return formatExactDecimal(input);
@@ -430,7 +446,7 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
       useBigIntArguments: true,
       step: (state: RangeRow[], value: unknown, order: unknown, separator: unknown) => {
         if (state.length >= 100_000)
-          throw new Error('TableOperator SQL: RANGEの行数上限を超えました。');
+          throw new SqliteResourceRefusal('TableOperator SQL: RANGEの行数上限を超えました。');
         state.push([
           value === null ? null : String(value),
           order === null ? null : String(order),
@@ -446,7 +462,7 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
       result: (state: RangeRow[]) => {
         const result = JSON.stringify(state);
         if (result.length > 8_000_000)
-          throw new Error('TableOperator SQL: RANGEの転送上限を超えました。');
+          throw new SqliteResourceRefusal('TableOperator SQL: RANGEの転送上限を超えました。');
         return result;
       },
     };
@@ -530,6 +546,7 @@ function createDecimalFunctions(dependencies: { javaDoubleString: typeof javaDou
                 ? result.text
                 : BigInt(result.text);
           } catch (error) {
+            if (error instanceof SqliteResourceRefusal) throw error;
             throw failure(error instanceof Error ? error.message : String(error));
           }
         },
@@ -698,12 +715,12 @@ export const {
   registerExactRangeFunctions,
   registerDerbyNumericFunctions,
   registerExactDecimalFunctions,
-} = createDecimalFunctions({ javaDoubleString });
+} = createDecimalFunctions({ javaDoubleString, SqliteResourceRefusal });
 
 export function decimalFunctionSource(): string {
   return (
     'const {parseExactDecimal,formatExactDecimal,exactDecimalOperation,divideExactDecimalAtScale,normalizeDerbyDecimal,evaluateDerbyNumeric,exactDecimalIs,exactDecimalScalarExtreme,exactDecimalCanonical,exactDecimalRound,exactDecimalKey,exactRangeEvaluate,registerExactRangeFunctions,registerDerbyNumericFunctions,registerExactDecimalFunctions}=(' +
     createDecimalFunctions.toString() +
-    ')({javaDoubleString:javaDoubleString});'
+    ')({javaDoubleString:javaDoubleString,SqliteResourceRefusal:SqliteResourceRefusal});'
   );
 }

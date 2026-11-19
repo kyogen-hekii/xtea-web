@@ -4,6 +4,7 @@ import { multiRowFixture } from '../fixtures/multi-row';
 import { settled, startAndSettle } from './support/settle';
 import { newField, newTable, type ApplicationDefinition } from '@xtea/model';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -90,7 +91,12 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       const root = doc.functions.find((item) => item.id === f.root.id)!;
       root.scripts[0]!.text = root.scripts[0]!.text.replace(
         "instance.parmMap.put('CONTEXT','keep');",
-        `var remote=instance.createTableOperator('Select','RemoteRecords');
+        `var refusedQuery=instance.parmMap.get('REFUSED_QUERY');
+         if(refusedQuery){
+           try {instance.createTableOperator(refusedQuery).execute();} catch(e) {}
+           instance.commit();
+         }
+         var remote=instance.createTableOperator('Select','RemoteRecords');
          if(remote.execute()!==1 || !remote.next() || remote.getValueOf('name')!=='remote row') throw Error('wrong database');
          var count=instance.createTableOperator('Count','RemoteRecords');count.addWhere("RemoteRecords.id IN (SELECT id FROM RemoteMore WHERE label='detail row')");if(count.execute()!==1) throw Error('wrong count');
          var view=instance.createTableOperator('Select','RemoteView');view.addWhere('id=7');if(!view.next() || view.getValueOf('label')!=='detail row')throw Error('wrong view');
@@ -99,10 +105,8 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
          if(!raw.next() || raw.getValueOf('description')!=='detail row') throw Error('wrong raw SQL');
          var cross=false;try {instance.createTableOperator('SELECT a.id FROM RemoteRecords a JOIN ${f.table.id} b ON a.id=b.ID').execute();} catch(e) {cross=String(e).includes('異なるDB');}
          if(!cross) throw Error('cross-DB SQL allowed');
-         for(var query of ['SELECT secret FROM RemoteRecords', "ATTACH DATABASE ':memory:' AS other", 'PRAGMA writable_schema=ON']) {
-           var blocked=false;try {instance.createTableOperator(query).execute();} catch(e) {blocked=true;}
-           if(!blocked) throw Error('unsafe SQL allowed');
-         }
+         var blocked=false;try {instance.createTableOperator('SELECT secret FROM RemoteRecords').execute();} catch(e) {blocked=true;}
+         if(!blocked) throw Error('unsafe SQL allowed');
          var denied=false;try {instance.createTableOperator('Update','RemoteRecords').execute();} catch(e) {denied=String(e).includes('REMOTE');}
          if(!denied) throw Error('sub-DB write allowed');
          instance.parmMap.put('CONTEXT','keep');`,
@@ -127,6 +131,22 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       .click();
     await expect(page.getByRole('status')).toContainText('行を返信せずに戻りました。');
     await settled(page);
+    // Unsupported SQL operations signal terminal adapter refusal even if the
+    // script catches the exception. Exercise them outside the successful read.
+    for (const sql of ["ATTACH DATABASE ':memory:' AS other", 'PRAGMA writable_schema=ON']) {
+      const response = await page.request.post(base + '/execute/' + f.root.id + '/start', {
+        data: {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: { REFUSED_QUERY: sql },
+        },
+      });
+      expect(response.ok()).toBe(true);
+      const refused = await response.json();
+      expect(refused).toMatchObject({ status: 'failed', commits: 0 });
+      expect(refused.error).toContain('TableOperator SQL: 操作種別が不正です。');
+      expect(refused.result).toBeUndefined();
+    }
     const checked = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
       readOnly: true,
       timeout: 5000,
@@ -171,6 +191,8 @@ test('definition-driven SQL TableOperator read gates browser workflow for differ
        var range=instance.createTableOperator('SELECT ID,SUM(ID) OVER(ORDER BY CAST(ID AS DECIMAL) RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) AS N FROM ${f.table.id} ORDER BY ID');
        var totals=[];while(range.next()) totals.push(range.getValueOf('N'));
        if(JSON.stringify(totals)!=='["1","3","5","7"]') throw new Error('numeric RANGE distance');
+       var unaliased=instance.createTableOperator('SELECT count ( DISTINCT ID ) FROM ${f.table.id}');
+       if(!unaliased.next() || unaliased.getValueOf('count ( DISTINCT ID )')!=='4') throw Error('unaliased DISTINCT projection');
        instance.parmMap.put('CONTEXT','keep');`,
     );
     const { project } = await (

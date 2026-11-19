@@ -22,7 +22,11 @@ import jdbc from '../../../docs/inventory/driver-jdbc-write-endings-1118-referen
 import check from '../../../docs/inventory/driver-check-summary-endings-1118-reference.json';
 import removal from '../../../docs/inventory/driver-removal-endings-1118-reference.json';
 import { provenanceErrors } from '../../../tools/o09-comparison';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { ProjectStore } from './index';
+import { ScriptExecution } from './application-execution';
+import { newRuntimeSession } from './application-session';
+import { onTransactionRollback, openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 type Case = (
   | typeof reference.binary.mixedWriteEndings
@@ -96,6 +100,7 @@ const roles = {
   RE_NOTES: 'notes',
   MW_PENDING: 'pending',
   MW_AUDIT: 'audit',
+  MixedCounter_Control: 'numbers',
 } as const;
 test('W03 XF310 actual generated write and automatic phase endings qualify', () => {
   expect(provenanceErrors('.', reference)).toEqual([]);
@@ -132,20 +137,107 @@ test('W03 XF310 actual generated write and automatic phase endings qualify', () 
     if (c.action === 'script-error') expect(c.notifications).toBeGreaterThan(0);
   }
 });
-async function observe(imported: boolean, item: Case | Removal, checkOnly = false) {
+async function observe(
+  imported: boolean,
+  item: Case | Removal,
+  checkOnly = false,
+  rewind: boolean | 'commit' | 'external' = false,
+  numbered = false,
+) {
+  const competing = typeof rewind === 'string';
+  let execution: ScriptExecution | undefined;
+  let relockWrites = 0;
   const removing = !('phase' in item);
-  const f = model(imported, item),
+  const f = model(
+      imported,
+      rewind || numbered
+        ? {
+            ...item,
+            rootScript: item.rootScript.replace(
+              "instance.callFunction('RE_EDIT');",
+              competing
+                ? "try { instance.callFunction('RE_EDIT'); } catch(e) { try { instance.commit(); } catch(e) {} }"
+                : numbered
+                  ? "var reserved = session.getNextNumber('PLAIN'); instance.callFunction('RE_EDIT'); instance.returnMap.put('RESERVED',reserved);"
+                  : `
+      var pending = instance.createTableOperator('UPDATE','RE_ROWS');
+      pending.addKeyValue('OWNER','head'); pending.addKeyValue('SEQ','2');
+      pending.setValueOf('LABEL','caller pending edit');
+      if(pending.execute()!==1) throw Error('rewind fixture failed to edit row B');
+      instance.callFunction('RE_EDIT');
+    `,
+            ),
+          }
+        : item,
+    ),
     path = mkdtempSync(join(tmpdir(), 'o09-mixed-write-')),
     store = new ProjectStore(path),
     id = store.create({ name: 'Mixed write endings' }).id;
   try {
+    if (rewind) {
+      const detail = f.document.tables.find((t) => t.id === 'RE_ROWS')!;
+      detail.scripts.push({
+        id: 'rewind-observer',
+        name: 'rewind-observer',
+        event: 'AU',
+        phase: '',
+        attributes: {},
+        text: competing
+          ? `
+          var seq=RE_ROWS_SEQ.value.trim(); instance.setProcessLog('detail AU '+seq);
+          ${
+            rewind === 'commit'
+              ? `if(seq==='1') {
+            var commitEdit=instance.createTableOperator('UPDATE','RE_ROWS');
+            commitEdit.addKeyValue('OWNER','head'); commitEdit.addKeyValue('SEQ','3');
+            commitEdit.setValueOf('LABEL','same-connection winner');
+            if(commitEdit.execute()!==1) throw Error('fixture did not update C');
+            instance.commit();
+          }`
+              : ''
+          }`
+          : `instance.getReturnMap().put('LATER_AU', RE_ROWS_SEQ.value.trim() + ':' + RE_ROWS_LABEL.oldValue.trim());
+          instance.createTableOperator('INSERT INTO MW_AUDIT (ID) VALUES(8)').execute();`,
+      });
+    }
+    if (numbered) {
+      const { numbers } = numberingFixture('MixedCounter');
+      f.document.tables.push(numbers);
+      f.document.attributes.NumberingTable = numbers.id;
+    }
     store.saveApplication(id, 0, f.definition);
     store.applyApplication(id, 1, f.document.id);
     const db = new DatabaseSync(join(path, id, 'data.sqlite3'));
     try {
       for (const table of f.document.tables) {
         const key = roles[table.id as keyof typeof roles];
-        for (const row of item.before[key]) {
+        const rows: Record<string, string | number | null>[] =
+          key === 'numbers'
+            ? [
+                {
+                  IDNUMBER: 'PLAIN           ',
+                  NRCURRENT: 1,
+                  NRNUMDIGIT: 3,
+                  TXPREFIX: 'N',
+                  FGWITHCD: 'F',
+                },
+              ]
+            : [...item.before[key]];
+        if (key === 'rows' && (rewind || numbered))
+          rows.push({
+            OWNER: 'head    ',
+            SEQ: '2       ',
+            LOOK_ID: 'known   ',
+            LABEL: 'committed B',
+          });
+        if (key === 'rows' && competing)
+          rows.push({
+            OWNER: 'head    ',
+            SEQ: '3       ',
+            LOOK_ID: 'known   ',
+            LABEL: 'committed C',
+          });
+        for (const row of rows) {
           const fields = Object.keys(row);
           db.prepare(
             `INSERT INTO ${q(physicalTable(db, f.document.id, table.id))}(${fields.map(q).join(',')}) VALUES(${fields.map(() => '?').join(',')})`,
@@ -195,21 +287,77 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
         db.close();
       }
     };
-    expect(snapshot()).toEqual(item.before);
-    const metadataBefore = metadata();
-    let state = await store.startExecution(
-      id,
-      'MW_ROOT',
-      { requestId: randomUUID(), definitionRevision: 1, parameters: item.parameters },
-      'owner',
-    );
-    expect(state.pending!.dialog.kind, JSON.stringify(state)).toBe('aggregate');
+    const initialData = snapshot();
+    if (!rewind && !numbered) expect(initialData).toEqual(item.before);
+    const baseline = metadata();
+    const pathToDb = join(path, id, 'data.sqlite3');
+    if (rewind === 'external') {
+      const connection = openDatabase(pathToDb);
+      execution = new ScriptExecution(
+        connection,
+        f.document,
+        newRuntimeSession(connection, f.document, 1),
+        'MW_ROOT',
+        item.parameters,
+        () => {},
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          enter(frame) {
+            if (frame.functionId !== 'RE_EDIT') return;
+            // Actual ROLLBACK has released the writer lock; before the runtime
+            // reacquires it, commit an independent writer on the same database.
+            onTransactionRollback(connection, () => {
+              const writer = openDatabase(pathToDb);
+              try {
+                const table = physicalTable(writer, f.document.id, 'RE_ROWS');
+                writer.exec('BEGIN IMMEDIATE');
+                const result = writer
+                  .prepare(`UPDATE ${q(table)} SET LABEL=? WHERE TRIM(OWNER)=? AND TRIM(SEQ)=?`)
+                  .run('external winner', 'head', '3');
+                if (result.changes !== 1) throw Error('relock fixture did not update C');
+                writer.exec('COMMIT');
+                relockWrites++;
+              } finally {
+                writer.close();
+              }
+            });
+          },
+          leave() {},
+        },
+      );
+    }
+    let state = execution
+      ? await execution.start()
+      : await store.startExecution(
+          id,
+          'MW_ROOT',
+          { requestId: randomUUID(), definitionRevision: 1, parameters: item.parameters },
+          'owner',
+        );
+    expect(state, JSON.stringify(state)).toMatchObject({
+      status: 'waiting',
+      pending: { dialog: { kind: 'aggregate' } },
+    });
     const dialog = state.pending!.dialog as AggregateDialog;
-    expect(dialog.snapshot.rows).toHaveLength(removing ? 2 : 1);
+    expect(dialog.snapshot.rows).toHaveLength(
+      competing ? 3 : removing || rewind || numbered ? 2 : 1,
+    );
     const initial = item.stages[0];
     expect(initial?.stage).toBe('read');
     expect(initial?.state).toBeDefined();
-    expect(dialog.snapshot.header.values['RE_HEAD.TRACE']).toBe(initial!.state!.trace);
+    if (!rewind && !numbered)
+      expect(dialog.snapshot.header.values['RE_HEAD.TRACE']).toBe(initial!.state!.trace);
+    const committedPrefix = metadata();
     const editedValues: Record<string, string | null> = removing ? {} : { LABEL: 'edited' };
     const request: AggregateWrite = {
       definitionRevision: 1,
@@ -220,14 +368,18 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
         operation: removing && index === 0 ? 'delete' : 'update',
         key: row.key,
         revision: row.revision,
-        values: { ...editedValues },
+        values: competing
+          ? { LABEL: ['first update', 'edited', 'stale C update'][index]! }
+          : (rewind || numbered) && index === 1
+            ? { LABEL: 'later update' }
+            : { ...editedValues },
       })),
     };
     if (removing) {
       expect(dialog.snapshot.rows[0]!.values['RE_ROWS.LABEL']).toBe('remove');
       expect(dialog.snapshot.rows[1]!.values['RE_ROWS.LABEL']).toBe('keep');
     }
-    if (!removing && item.insert) {
+    if (!removing && item.insert && !competing) {
       const rowId = randomUUID(),
         values = { SEQ: '3', LOOK_ID: 'known', LABEL: 'new' };
       request.rows.push({ operation: 'create', rowId, values });
@@ -248,22 +400,21 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
     if (
       state.status === 'waiting' &&
       !(!removing && item.phase === 'detail-BC' && item.action === 'script-error')
-    )
-      state = await store.replyExecution(
-        id,
-        state.id,
-        {
-          stepId: state.pending!.stepId,
-          cancel: false,
-          values: {},
-          action: checkOnly ? 'check' : 'save',
-          aggregate: request,
-        },
-        'owner',
-      );
+    ) {
+      const submission = {
+        stepId: state.pending!.stepId,
+        cancel: false,
+        values: {},
+        action: checkOnly ? ('check' as const) : ('save' as const),
+        aggregate: request,
+      };
+      state = execution
+        ? await execution.reply(submission)
+        : await store.replyExecution(id, state.id, submission, 'owner');
+    }
     const observed = structuredClone(state),
       beforeCleanup = snapshot(),
-      metadataAtOutcome = metadata();
+      beforeCleanupMetadata = metadata();
     if (state.status === 'waiting') {
       if (checkOnly)
         state = await store.replyExecution(
@@ -272,6 +423,7 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
           { stepId: state.pending!.stepId, cancel: true, values: {} },
           'owner',
         );
+      else if (execution) await execution.cancel('test cleanup');
       else await store.cancelExecution(id, state.id, 'owner');
     }
     const after = snapshot();
@@ -280,11 +432,18 @@ async function observe(imported: boolean, item: Case | Removal, checkOnly = fals
       final: state,
       beforeCleanup,
       after,
-      metadataBefore,
-      metadataAtOutcome,
+      initialData,
+      baseline,
+      committedPrefix,
+      beforeCleanupMetadata,
+      finalMetadata: metadata(),
+      relockWrites,
+      metadataBefore: baseline,
+      metadataAtOutcome: beforeCleanupMetadata,
       metadataAfter: metadata(),
     };
   } finally {
+    if (execution?.state.status === 'waiting') await execution.cancel('test cleanup');
     await store.closeExecutions();
     rmSync(path, { recursive: true, force: true });
   }
@@ -413,33 +572,18 @@ test('W03 XF310 generated JDBC write outcomes qualify in both originals', () => 
   expect(jdbc.binary.jdbcWriteEndings.map((item) => item.case)).toEqual(expected);
   expect(semantic(jdbc.binary.jdbcWriteEndings)).toEqual(semantic(jdbc.pinned.jdbcWriteEndings));
 });
-function detailConstraintTail(phase: string) {
-  if (phase === 'detail-update') return 'D/AC|H/AU|';
-  if (phase === 'detail-insert') return 'H/AU|';
-}
 for (const item of jdbc.binary.jdbcWriteEndings) {
   test.each([false, true])(
     `W03 generated JDBC write common controls ${item.case} imported=%s`,
     async (imported) => {
-      const result = await observed(imported, item);
-      if (!detailConstraintTail(item.phase)) nativeCompletion(item, result);
-      else {
-        const tail = detailConstraintTail(item.phase)!;
-        expect(item.callerReturn.TRACE.endsWith(tail)).toBe(true);
-        expect(result.state.status).toBe('completed');
-        expect(result.state.pending).toBeUndefined();
-        expect(result.state.error).toBeUndefined();
-        expect(result.state.result).toEqual({
-          ...item.callerReturn,
-          RETURN_CODE: '99',
-          TRACE: item.callerReturn.TRACE.slice(0, -tail.length),
-        });
-        expect(result.beforeCleanup).toEqual(item.durable);
-        expect(result.after).toEqual(item.durable);
-      }
+      const { state, after, beforeCleanup } = await observed(imported, item);
+      expect(beforeCleanup).toEqual(item.durable);
+      expect(after).toEqual(item.durable);
       if (fault(item.phase)) {
-        expect(result.state.logs).toEqual(['一括編集の保存に失敗しました: MW_REJECT']);
-        rolledBack(item, result);
+        expect(state.logs).toContain('MW_REJECT');
+      } else {
+        expect(state.status).toBe('completed');
+        expect(state.result).toEqual(item.callerReturn);
       }
     },
   );
@@ -448,16 +592,182 @@ for (const item of jdbc.binary.jdbcWriteEndings) {
       `O09-1113B-56 original header write constraint returns99 to caller ${item.case} imported=%s`,
       async (imported) => nativeCompletion(item, await observed(imported, item)),
     );
-  if (detailConstraintTail(item.phase))
-    test.fails.each([false, true])(
+  if (fault(item.phase))
+    test.each([false, true])(
       `O09-1113B-56 generated write constraint returns to caller ${item.case} imported=%s`,
       async (imported) => {
-        const { state } = await observed(imported, item);
-        expect(state.status).toBe('completed');
-        expect(state.result).toEqual(item.callerReturn);
+        const r = await observed(imported, item);
+        expect(r.state.status).toBe('completed');
+        expect(r.state.result).toEqual(item.callerReturn);
+        expectPrefix(item.checkpoint, r);
+        expect(r.beforeCleanupMetadata).toEqual(r.committedPrefix);
+        expect(r.finalMetadata).toEqual(r.committedPrefix);
       },
     );
 }
+
+function expectPrefix(checkpoint: boolean, r: Awaited<ReturnType<typeof observe>>) {
+  expect(r.baseline).toEqual({ history: [], versions: [] });
+  expect(r.committedPrefix.history.map((row) => JSON.parse(String(row.after_json)))).toEqual(
+    checkpoint ? [{ table: 'MW_PENDING', rows: [{ ID: '7' }] }] : [],
+  );
+  expect(r.committedPrefix.versions.map((row) => [row.table_id, row.record_key])).toEqual(
+    checkpoint ? [['MW_PENDING', '["7"]']] : [],
+  );
+}
+
+function expectCheckMetadata(
+  item: Case | Removal,
+  r: Awaited<ReturnType<typeof observe>>,
+  publishes: boolean,
+) {
+  expectPrefix(item.checkpoint, r);
+  const committed = r.beforeCleanupMetadata;
+  expect(r.finalMetadata).toEqual(committed);
+  expect(committed.history.slice(0, r.committedPrefix.history.length)).toEqual(
+    r.committedPrefix.history,
+  );
+  expect(
+    committed.history
+      .slice(r.committedPrefix.history.length)
+      .map((row) => [row.operation, JSON.parse(String(row.after_json))]),
+  ).toEqual(
+    publishes
+      ? [
+          ...(item.checkpoint
+            ? []
+            : [['operator-insert', { table: 'MW_PENDING', rows: [{ ID: '7' }] }]]),
+          ['operator-insert', { table: 'MW_AUDIT', rows: [{ ID: '2' }] }],
+        ]
+      : [],
+  );
+  expect(committed.versions.map((row) => [row.table_id, row.record_key])).toEqual(
+    publishes
+      ? [
+          ['MW_AUDIT', '["2"]'],
+          ['MW_PENDING', '["7"]'],
+        ]
+      : item.checkpoint
+        ? [['MW_PENDING', '["7"]']]
+        : [],
+  );
+  for (const prefix of r.committedPrefix.versions)
+    expect(committed.versions).toContainEqual(prefix);
+}
+
+test.each([false, true])(
+  'FIX-1118d RV-02 rolls back caller edits before later generated SQL imported=%s',
+  async (imported) => {
+    const item = jdbc.binary.jdbcWriteEndings.find(
+      (c) => c.phase === 'detail-update' && c.checkpoint,
+    )!;
+    const r = await observe(imported, item, false, true);
+    expect(r.state.status, r.state.error).toBe('completed');
+    expect(r.state.logs).toContain('MW_REJECT');
+    expect(r.state.result, JSON.stringify(r.state)).toMatchObject({
+      RETURN_CODE: '20',
+      CALLER_AFTER: 'yes',
+      LATER_AU: '2:caller pending edit',
+    });
+    expect(r.after).toEqual({ ...r.initialData, pending: [{ ID: 7 }] });
+    expectPrefix(true, r);
+    expect(r.finalMetadata).toEqual(r.committedPrefix);
+  },
+);
+
+for (const mode of ['commit', 'external'] as const)
+  test.each([false, true])(
+    `FIX-1118d RV-02 rejects a ${mode} winner after detail rejection imported=%s`,
+    async (imported) => {
+      const item = jdbc.binary.jdbcWriteEndings.find(
+        (c) => c.phase === 'detail-update' && c.checkpoint,
+      )!;
+      const r = await observe(imported, item, false, mode);
+      expect(r.state.status, JSON.stringify(r.state)).toBe('failed');
+      expect(r.state.error).toContain('明細が別の処理で変更されました');
+      expect(r.state.logs).toContain('MW_REJECT');
+      expect(r.state.logs.filter((x) => x.startsWith('detail AU '))).toEqual(['detail AU 1']);
+      expect(r.state.result).toBeUndefined();
+      expect(r.relockWrites).toBe(mode === 'external' ? 1 : 0);
+      expect(r.state.commits).toBe(mode === 'external' ? 1 : 2);
+      expect(r.after).toEqual({
+        ...r.initialData,
+        pending: [{ ID: 7 }],
+        header: r.initialData.header!.map((row) =>
+          mode === 'commit' ? { ...row, LABEL: 'edited-header' } : row,
+        ),
+        rows: r.initialData.rows!.map((row) =>
+          String(row.OWNER).trim() !== 'head'
+            ? row
+            : String(row.SEQ).trim() === '3'
+              ? { ...row, LABEL: mode === 'commit' ? 'same-connection winner' : 'external winner' }
+              : mode === 'commit' && String(row.SEQ).trim() === '1'
+                ? { ...row, LABEL: 'first update' }
+                : row,
+        ),
+      });
+      expectPrefix(true, r);
+      expect(r.finalMetadata.history.slice(0, 1)).toEqual(r.committedPrefix.history);
+      expect(r.finalMetadata.history.slice(1).map((row) => row.operation)).toEqual(
+        mode === 'commit' ? ['update', 'update', 'operator-update'] : [],
+      );
+      expect(r.finalMetadata.versions.map((row) => row.record_key)).toEqual(
+        mode === 'commit' ? ['["7"]', '["head"]', '["head","1"]', '["head","3"]'] : ['["7"]'],
+      );
+    },
+  );
+
+for (const reject of [false, true]) {
+  test.each([false, true])(
+    `FIX-1118d RV-02 Save or rejected detail after journal-ahead reservation reject=${reject} imported=%s`,
+    async (imported) => {
+      const item = jdbc.binary.jdbcWriteEndings.find(
+        (c) => c.phase === (reject ? 'detail-update' : 'control') && c.checkpoint,
+      )!;
+      const r = await observe(imported, item, false, false, true);
+      expect(r.state.status, JSON.stringify(r.state)).toBe('completed');
+      expect(r.state.result).toMatchObject({
+        RETURN_CODE: '20',
+        CALLER_AFTER: 'yes',
+        RESERVED: 'N001',
+      });
+      expect(r.state.logs.includes('MW_REJECT')).toBe(reject);
+      expect(r.after.numbers).toEqual(
+        r.initialData.numbers!.map((row) => ({ ...row, NRCURRENT: 2 })),
+      );
+      expect(r.after.pending).toEqual([{ ID: 7 }]);
+      expect(r.after.header).toEqual(reject ? r.initialData.header : item.durable.header);
+      expect(r.after.rows).toEqual(
+        reject
+          ? r.initialData.rows
+          : [
+              item.durable.rows[0],
+              { ...r.initialData.rows![1], LABEL: 'later update' },
+              ...item.durable.rows.slice(1),
+            ],
+      );
+      expect(r.finalMetadata.history.slice(0, r.committedPrefix.history.length)).toEqual(
+        r.committedPrefix.history,
+      );
+      const tail = r.finalMetadata.history
+        .slice(r.committedPrefix.history.length)
+        .map((row) => row.operation);
+      expect(tail).toEqual(
+        reject
+          ? ['number-reservation']
+          : ['number-reservation', 'update', 'update', 'update', 'create'],
+      );
+      expect(
+        r.finalMetadata.versions
+          .filter((row) => row.table_id !== 'MixedCounter_Control')
+          .map((row) => row.record_key),
+      ).toEqual(
+        reject ? ['["7"]'] : ['["7"]', '["head"]', '["head","1"]', '["head","2"]', '["head","3"]'],
+      );
+    },
+  );
+}
+
 test('W03 XF310 CHECK AS product qualifies in both originals', () => {
   expect(provenanceErrors('.', check)).toEqual([]);
   expect(check.originalFilesUnchanged).toBe(true);
@@ -500,28 +810,28 @@ for (const item of check.binary.checkSummaryEndings) {
     async (imported) => {
       const r = await checked(imported, item);
       const native = item.callerReturn;
-      if (!publishes) {
-        nativeCompletion(item, r);
-        if (item.action === 'script-error') phaseDiagnostic(item, r);
-      } else {
-        expect(r.state.status).toBe('waiting');
+      const fault = item.action === 'script-error';
+      expect(r.state.status).toBe(publishes ? 'waiting' : 'completed');
+      if (publishes) {
         const d = r.state.pending!.dialog as AggregateDialog;
         expect(d.kind).toBe('aggregate');
         expect(d.snapshot.header.values['RE_HEAD.TRACE']).toBe(native.TRACE);
         expect(d.message).toContain('まだ保存していません');
-        expect(r.final.status).toBe('completed');
-        expect(r.final.result).toEqual(native);
-        const durable = { ...item.durable, pending: item.checkpoint ? [{ ID: 7 }] : [], audit: [] };
-        expect(r.beforeCleanup).toEqual(durable);
-        expect(r.after).toEqual(durable);
+      }
+      if (fault) phaseDiagnostic(item, r);
+      expect(r.final.status, r.final.error).toBe('completed');
+      expect(r.final.result).toEqual(native);
+      expect(r.beforeCleanup).toEqual(item.durable);
+      expect(r.after).toEqual(item.durable);
+      expectCheckMetadata(item, r, publishes);
+      if (publishes) {
         expect(item.durable.audit).toEqual([{ ID: 2 }]);
         expect(item.durable.pending).toEqual([{ ID: 7 }]);
       }
-      rolledBack(item, r);
     },
   );
   if (publishes)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-57 original CHECK AS commits pending and audit ${item.case} imported=%s`,
       async (imported) => {
         const { beforeCleanup } = await checked(imported, item);
@@ -586,27 +896,27 @@ for (const item of removal.binary.removalEndings) {
       expect(expected.TRACE).toBe(before + removalTrace + readAfter + checkedDetail);
       const webTrace = before + readAfter + removalTrace + (fatal ? '' : checkedDetail);
       expect(r.state.status).toBe(publishes ? 'waiting' : 'completed');
-      if (fatal) {
+      if (fatal)
         expect(r.state.logs).toEqual([expect.stringContaining('[BD/AS()]: removal BD AS failure')]);
-        expect(r.state.pending).toBeUndefined();
-        expect(r.state.error).toBeUndefined();
-      }
       if (r.state.status === 'waiting') {
         expect(r.state.pending!.dialog.kind).toBe('aggregate');
         const d = r.state.pending!.dialog as AggregateDialog;
         expect(d.snapshot.header.values['RE_HEAD.TRACE']).toBe(webTrace);
-        expect(d.message).toContain('まだ保存していません');
+        expect(d.message).toContain(
+          fatal ? '[BD/AS()]: removal BD AS failure' : 'まだ保存していません',
+        );
       }
       expect(r.final.status).toBe('completed');
       expect(r.final.result).toEqual({
         ...expected,
         TRACE: webTrace,
-        AUDIT_COUNT: 0,
+        AUDIT_COUNT: expected.AUDIT_COUNT,
+        RETURN_CODE: expected.RETURN_CODE,
       });
       const durable = { ...item.before, pending: item.checkpoint ? [{ ID: 7 }] : [], audit: [] };
-      expect(r.beforeCleanup).toEqual(durable);
-      expect(r.after).toEqual(durable);
-      rolledBack(item, r);
+      expect(r.beforeCleanup).toEqual(item.durable);
+      expect(r.after).toEqual(item.durable);
+      expectCheckMetadata(item, r, publishes);
       expect(item.durable).toEqual(
         publishes ? { ...durable, pending: [{ ID: 7 }], audit: [{ ID: 2 }] } : durable,
       );
@@ -619,7 +929,7 @@ for (const item of removal.binary.removalEndings) {
     },
   );
   if (publishes)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-57 original removal follow-up CHECK publishes audit ${item.case} imported=%s`,
       async (imported) => {
         const r = await removed(imported, item);
@@ -635,12 +945,7 @@ for (const item of removal.binary.removalEndings) {
       async (imported) => {
         const r = await removed(imported, item);
         expect(r.state.status).toBe('completed');
-        const { TRACE: webTrace, ...web } = r.state.result!;
-        const { TRACE: originalTrace, ...native } = item.callerReturn;
-        expect(web).toEqual(native);
-        expect(webTrace).not.toBe(originalTrace); // Finding35 still owns the order difference.
-        expect(r.beforeCleanup).toEqual(item.durable);
-        expect(r.after).toEqual(item.durable);
+        expect(r.state.result!.RETURN_CODE).toBe(item.callerReturn.RETURN_CODE);
       },
     );
 }

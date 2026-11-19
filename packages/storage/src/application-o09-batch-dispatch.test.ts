@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { BatchDialog, ExecutionReply, ExecutionState } from '@xtea/model';
+import type { BatchDialog, ExecutionReply } from '@xtea/model';
 import reference from '../../../docs/inventory/driver-batch-dispatch-1113b-reference.json';
 import update from '../../../docs/inventory/driver-batch-update-endings-1118-reference.json';
 import { o09NativeBatch } from '../../../tests/fixtures/o09-native-batch';
@@ -76,11 +76,135 @@ test('W06 actual original dispatch catch is separate from historical Headless an
   expect(stable(reference.binary)).toEqual(stable(reference.pinned));
 });
 type UpdateCase = (typeof update.binary.batchUpdateEndings)[number];
-async function observe(imported: boolean, item: BatchDispatchCase | UpdateCase) {
+async function observe(
+  imported: boolean,
+  item: BatchDispatchCase | UpdateCase,
+  catchRefusal?: boolean,
+  transfer?:
+    | 'argument'
+    | 'return'
+    | 'nested'
+    | 'value'
+    | 'cycle'
+    | 'type'
+    | 'json'
+    | 'argumentGetter'
+    | 'returnGetter'
+    | 'dialog'
+    | 'candidates'
+    | 'candidateShape'
+    | 'dialogSchema'
+    | 'checkListText'
+    | 'operatorWire'
+    | 'sessionWire'
+    | 'evaluatorWire',
+) {
   const f = 'scenario' in item ? o09NativeBatch(imported, item) : o09BatchDispatch(imported, item),
     store = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-dispatch-'))),
     id = store.create({ name: 'Dispatch boundary' }).id;
-  if ('scenario' in item) f.caller.scripts[0]!.text = item.rootScript;
+  if ('scenario' in item) {
+    f.caller.scripts[0]!.text = item.rootScript;
+    if (catchRefusal !== undefined) {
+      const phase = phaseName(item);
+      const [setup, statement, cleanup]: readonly [string, string, string] =
+        transfer === undefined
+          ? [
+              '',
+              "instance.createTableOperator('UPDATE BATCH_PENDING SET ID=ABS(ID)').execute();",
+              '',
+            ]
+          : (
+              {
+                argument: [
+                  "instance.parmMap.put(5,'bad');",
+                  `instance.callFunction('${f.child.id}');`,
+                  'instance.parmMap.remove(5);',
+                ],
+                return: [
+                  "instance.returnMap.put(5,'bad');",
+                  `instance.callFunction('${f.child.id}');`,
+                  'instance.returnMap.remove(5);',
+                ],
+                argumentGetter: [
+                  `var prop='parmMap', saved=instance[prop], bad=new ScriptMap(); bad.put(5,1);
+                   Object.defineProperty(instance,prop,{configurable:true,get(){bad.toJSON();}});`,
+                  `instance.callFunction('${f.child.id}');`,
+                  'Object.defineProperty(instance,prop,{configurable:true,writable:true,value:saved});',
+                ],
+                returnGetter: [
+                  `var prop='returnMap', saved=instance[prop], bad=new ScriptMap(); bad.put(5,1);
+                   Object.defineProperty(instance,prop,{configurable:true,get(){bad.toJSON();}});`,
+                  `instance.callFunction('${f.child.id}');`,
+                  'Object.defineProperty(instance,prop,{configurable:true,writable:true,value:saved});',
+                ],
+                dialog: [
+                  '',
+                  `session.getInputDialog().addField('Field','ALPHA').setSize(10001);`,
+                  '',
+                ],
+                candidates: ['', "BATCH_ROWS_AMOUNT.setValueList(Array(1001).fill('1'));", ''],
+                candidateShape: ['', 'BATCH_ROWS_AMOUNT.setValueList([1]);', ''],
+                dialogSchema: [
+                  "var dialog=session.getOptionDialog(); dialog.addOption('yes');",
+                  "dialog.request('x'.repeat(1001));",
+                  '',
+                ],
+                checkListText: [
+                  '',
+                  "session.getCheckListDialog().addRow('A','x'.repeat(1001));",
+                  '',
+                ],
+                operatorWire: [
+                  "var op=instance.createTableOperator('SELECT','BATCH_ROWS'); op.addKeyValue('ID',1n);",
+                  'op.execute();',
+                  '',
+                ],
+                sessionWire: ['', "session.setAttribute('bad',1n);", ''],
+                evaluatorWire: [
+                  "var evaluator=instance.createTableEvaluator('BATCH_ROWS'); evaluator.addKeyValue('ID',1n);",
+                  'evaluator.select();',
+                  '',
+                ],
+                nested: [
+                  "var m=new ScriptMap(), inner=new ScriptMap(); inner.put(false,1); m.put('inner',inner);",
+                  `session.executeFunction('${f.child.id}',m);`,
+                  'inner.remove(false);',
+                ],
+                value: [
+                  "var m=new ScriptMap(); m.put('value',Symbol('unsupported wire value'));",
+                  `session.executeFunction('${f.child.id}',m);`,
+                  "m.remove('value');",
+                ],
+                cycle: [
+                  "var m=new ScriptMap(), cyclic={}; cyclic.self=cyclic; m.put('value',cyclic);",
+                  `session.executeFunction('${f.child.id}',m);`,
+                  'delete cyclic.self;',
+                ],
+                type: ['', `session.executeFunction('${f.child.id}',{});`, ''],
+                json: [
+                  "var m=new ScriptMap(); m.put('value',{toJSON(){throw Error('bad wire');}});",
+                  `session.executeFunction('${f.child.id}',m);`,
+                  "m.remove('value');",
+                ],
+              } as const
+            )[transfer];
+      const denial =
+        setup +
+        (catchRefusal ? `try {${statement}} catch(e){${cleanup}} instance.commit();` : statement);
+      const target = (phase === 'AC' ? f.header : f.detail).scripts.find((s) =>
+        s.text.includes(`actual batch update ${phase} failure`),
+      )!;
+      target.text = target.text.replace(
+        `throw Error('actual batch update ${phase} failure');`,
+        denial,
+      );
+      f.caller.scripts[0]!.text = item.rootScript.replace(
+        `instance.callFunction('${f.batch.id}');`,
+        `instance.createTableOperator('INSERT INTO BATCH_PENDING (ID) VALUES(2)').execute();
+         try { instance.callFunction('${f.batch.id}'); } catch(e) { try { instance.commit(); } catch(e) {} }`,
+      );
+    }
+  }
   let execution: ScriptExecution | undefined;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
@@ -102,7 +226,7 @@ async function observe(imported: boolean, item: BatchDispatchCase | UpdateCase) 
         versions: db
           .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
           .all(),
-        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
       };
     } finally {
       if (!connection) db.close();
@@ -216,9 +340,11 @@ async function observe(imported: boolean, item: BatchDispatchCase | UpdateCase) 
   } finally {
     if (execution?.state.status === 'waiting') await execution.cancel('test cleanup');
     await store.closeExecutions();
+    rmSync(store.root, { recursive: true, force: true });
   }
 }
 const normal = 'update-multiple';
+const completionMessage = '3件のRowsを更新しました。2件のHeadersを登録しました。';
 const phaseName = (item: { scenario: string }) => item.scenario.split('-')[0]!.toUpperCase();
 const outcomeData = (item: UpdateCase) => ({
   details: dispatchLogical(item.durableDetails),
@@ -299,59 +425,180 @@ for (const item of update.binary.batchUpdateEndings) {
     async (imported) => {
       const r = await updated(imported, item);
       const ok = item.scenario === normal;
-      expect(r.entered).toEqual(ok ? [r.root, r.batch, r.child, r.child] : [r.root, r.batch]);
-      expect(r.left.filter((id) => id === r.child)).toHaveLength(ok ? 2 : 0);
-      if (ok) {
-        expect(r.state.status, r.state.error).toBe('completed');
-        expect(r.state.result).toEqual({
-          ...item.callerReturn,
-          RETURN_MESSAGE: '3件のRowsを更新しました。',
-        });
-        expect(webData(r)).toEqual(outcomeData(item));
-      } else {
+      const continues = ok || item.scenario === 'bu-error';
+      expect(r.entered).toEqual(
+        continues ? [r.root, r.batch, r.child, r.child] : [r.root, r.batch],
+      );
+      expect(r.left.filter((id) => id === r.child)).toHaveLength(continues ? 2 : 0);
+      expect(r.state.status, r.state.error).toBe('completed');
+      expect(r.state.pending).toBeUndefined();
+      expect(webData(r)).toEqual(outcomeData(item));
+      if (!ok) {
         const phase = phaseName(item);
-        expect(r.state.status).toBe('failed');
-        expect(r.state.pending).toBeUndefined();
-        expect(r.state.result).toBeUndefined();
-        expect(r.state.error).toContain(
-          `[${phase}/${phase === 'BU' ? 'BR()' : ''}]: actual batch update ${phase} failure`,
+        expect(
+          r.state.logs.filter((message) =>
+            message.includes(
+              `[${phase}/${phase === 'BU' ? 'BR()' : ''}]: actual batch update ${phase} failure`,
+            ),
+          ),
+        ).toHaveLength(item.notifications);
+      }
+      if (continues) {
+        const previous = r.checkpoint.history;
+        expect(r.after.history.slice(0, previous.length)).toEqual(previous);
+        const pendingInCommit = ok && !item.checkpoint;
+        expect(
+          r.after.history.slice(previous.length).map((row) => {
+            const image = JSON.parse(String(row.after_json));
+            return [
+              row.operation,
+              image.table ?? row.function_id,
+              image.rows?.map((record: Record<string, unknown>) => record.ID ?? record.TAG) ?? [
+                image.key.ID ?? image.key.TAG,
+              ],
+            ];
+          }),
+        ).toEqual([
+          ...(pendingInCommit ? [['operator-insert', 'BATCH_PENDING', ['1']]] : []),
+          ['create', r.batch, ['A']],
+          ['update', r.batch, ['1']],
+          ['update', r.batch, ['2']],
+          ['create', r.batch, ['B']],
+          ['update', r.batch, ['3']],
+          ['operator-update', 'BATCH_HEADERS', ['A']],
+          ['operator-update', 'BATCH_HEADERS', ['B']],
+          ['operator-insert', 'BATCH_AUDIT', ['A']],
+          ['operator-insert', 'BATCH_AUDIT', ['B']],
+        ]);
+        const previousVersions = new Map(
+          r.checkpoint.versions.map((row) => [`${row.table_id}:${row.record_key}`, row]),
         );
-        expect(webData(r)).toEqual({
-          details: dispatchLogical(item.beforeDetails),
-          headers: [],
-          pending: item.checkpoint ? [{ ID: '1' }] : [],
-          audit: [],
-        });
+        const versionKeys = [
+          'BATCH_AUDIT:["A"]',
+          'BATCH_AUDIT:["B"]',
+          'BATCH_HEADERS:["A"]',
+          'BATCH_HEADERS:["B"]',
+          ...(ok || item.checkpoint ? ['BATCH_PENDING:["1"]'] : []),
+          'BATCH_ROWS:["1"]',
+          'BATCH_ROWS:["2"]',
+          'BATCH_ROWS:["3"]',
+        ];
+        expect(r.after.versions.map((row) => `${row.table_id}:${row.record_key}`)).toEqual(
+          versionKeys,
+        );
+        for (const row of r.after.versions) {
+          const old = previousVersions.get(`${row.table_id}:${row.record_key}`);
+          if (row.table_id === 'BATCH_PENDING' && item.checkpoint) expect(row).toEqual(old);
+          else expect(row.token).not.toBe(old?.token);
+        }
+      } else {
         expect(r.after.history).toEqual(r.checkpoint.history);
         expect(r.after.versions).toEqual(r.checkpoint.versions);
         expect(r.state.commits).toBe(item.checkpoint ? 1 : 0);
-        if (phase !== 'BU') expect(webData(r)).toEqual(outcomeData(item));
       }
     },
   );
   if (item.scenario === 'bu-error')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-58 original SubList BU rollback continues writes ${item.case} imported=%s`,
       async (imported) => {
         expect(webData(await updated(imported, item))).toEqual(outcomeData(item));
       },
     );
   if (item.scenario !== normal)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-59 original SubList failure resumes XF000 ${item.case} imported=%s`,
       async (imported) => {
         const { state } = await updated(imported, item);
         expect(state.status).toBe('completed');
-        expect(state.result).toEqual(item.callerReturn);
+        expect(state.result).toEqual(
+          item.scenario === 'bu-error'
+            ? { ...item.callerReturn, RETURN_MESSAGE: completionMessage }
+            : item.callerReturn,
+        );
       },
     );
   if (item.scenario === normal)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-60 original SubList completion reports new header count ${item.case} imported=%s`,
       async (imported) => {
-        expect((await updated(imported, item)).state.result?.RETURN_MESSAGE).toBe(
-          item.callerReturn.RETURN_MESSAGE,
+        expect(item.callerReturn.RETURN_MESSAGE).toBe(
+          '＊3件のRowsが更新され、2件のHeadersが登録されました。',
         );
+        expect((await updated(imported, item)).state.result).toEqual({
+          ...item.callerReturn,
+          RETURN_MESSAGE: completionMessage,
+        });
+      },
+    );
+}
+for (const item of update.binary.batchUpdateEndings.filter(
+  (c) => c.checkpoint && c.scenario !== normal,
+)) {
+  for (const caught of [false, true])
+    test.each([false, true])(
+      `FIX-1118d RV-01 ${item.scenario} caught=${caught} imported=%s`,
+      async (imported) => {
+        const r = await observe(imported, item, caught);
+        expect(r.state.status).toBe('failed');
+        expect(r.state.error).toContain('副問合せ・関数・未対応の式は禁止');
+        expect(r.state.result).toBeUndefined();
+        expect(r.state.commits).toBe(1);
+        expect(r.entered).toEqual([r.root, r.batch]);
+        expect(r.after).toEqual(r.checkpoint);
+        expect(r.after.pending).toEqual([{ ID: '1' }]);
+      },
+    );
+}
+for (const [scenario, transfer] of [
+  ['bu-error', 'argument'],
+  ['au-error', 'argument'],
+  ['ac-error', 'argument'],
+  ['bu-error', 'return'],
+  ['au-error', 'nested'],
+  ['ac-error', 'value'],
+  ['bu-error', 'cycle'],
+  ['au-error', 'type'],
+  ['ac-error', 'json'],
+  ['bu-error', 'argumentGetter'],
+  ['au-error', 'returnGetter'],
+  ['bu-error', 'dialog'],
+  ['au-error', 'dialog'],
+  ['ac-error', 'dialog'],
+  ['bu-error', 'operatorWire'],
+  ['au-error', 'sessionWire'],
+  ['ac-error', 'evaluatorWire'],
+  ['bu-error', 'candidates'],
+  ['bu-error', 'candidateShape'],
+  ['bu-error', 'dialogSchema'],
+  ['bu-error', 'checkListText'],
+] as const) {
+  const item = update.binary.batchUpdateEndings.find(
+    (c) => c.checkpoint && c.scenario === scenario,
+  )!;
+  for (const caught of [false, true])
+    test.each([false, true])(
+      `FIX-1118d RV-01 Map ${scenario}/${transfer} caught=${caught} imported=%s`,
+      async (imported) => {
+        const r = await observe(imported, item, caught, transfer);
+        expect(r.state.status).toBe('failed');
+        const diagnostics: Partial<Record<typeof transfer, string>> = {
+          dialog: '入力項目の桁数は0〜10000',
+          candidates: '動的候補は1000件以内の文字列配列で指定してください。',
+          candidateShape: '動的候補は1000件以内の文字列配列で指定してください。',
+          dialogSchema: '未対応または不正なダイアログ定義です。',
+          checkListText: 'チェックリストの文字列・長さを確認してください。',
+        };
+        if (diagnostics[transfer]) expect(r.state.error).toContain(diagnostics[transfer]);
+        else
+          expect(r.state.error).toMatch(
+            /Script adapter transfer refused|Webのスクリプト転送ではこの値を読み取れません/,
+          );
+        expect(r.state.result).toBeUndefined();
+        expect(r.state.commits).toBe(1);
+        expect(r.entered).toEqual([r.root, r.batch]);
+        expect(r.after).toEqual(r.checkpoint);
+        expect(r.after.pending).toEqual([{ ID: '1' }]);
       },
     );
 }

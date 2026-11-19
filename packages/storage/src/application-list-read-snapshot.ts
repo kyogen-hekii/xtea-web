@@ -200,18 +200,21 @@ export class ListReadSnapshot {
   }
 }
 
-/** Row-rule consumers must not run inside an owned SQL read. Driver's
- * XFTableOperator materializes its Relation before AR/next() callbacks too.
- * Borrowed business transactions retain their original streaming ownership. */
+/** Drain owned SQL reads before calling row rules. A retained XF310 detail
+ * read must also drain its cursor, even in a borrowed business transaction:
+ * its per-row offer savepoint rollback can invalidate a live SQLite cursor.
+ * Driver's XFTableOperator materializes its Relation before next()/AR too. */
 export function* listReadRows(
   db: DatabaseSync,
   statement: StatementSync,
   params: SQLInputValue[],
+  snapshotBeforeRules = false,
 ): Generator<Record<string, SQLOutputValue>> {
   if (
-    db.isTransaction ||
-    !sqlPinnedExecutionDependencies(sqlExecutionDependencyArguments(statement.sourceSQL), params)
-      .length
+    !snapshotBeforeRules &&
+    (db.isTransaction ||
+      !sqlPinnedExecutionDependencies(sqlExecutionDependencyArguments(statement.sourceSQL), params)
+        .length)
   ) {
     yield* statement.iterate(...params);
     return;

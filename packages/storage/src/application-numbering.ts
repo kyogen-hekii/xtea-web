@@ -14,7 +14,7 @@ import { reserveNumber, type NumberState } from './numbering-journal';
 import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 
 class NegativeCheckCharacter extends Error {}
-import { StorageError } from './errors';
+import { StorageError, webLimitRefusal } from './errors';
 
 function integer(value: unknown, name: string) {
   if (
@@ -30,8 +30,8 @@ function validState(state: NumberState) {
   const current = integer(state.NRCURRENT, 'NRCURRENT');
   const width = integer(state.NRNUMDIGIT, 'NRNUMDIGIT');
   integer(state.UPDCOUNTER, 'UPDCOUNTER');
-  if (width < 0 || width > 1000)
-    throw new StorageError('採番の桁数は0〜1000で指定してください。', 422);
+  if (width < 0) throw new StorageError('採番の桁数は0〜1000で指定してください。', 422);
+  if (width > 1000) throw webLimitRefusal('採番の桁数は0〜1000で指定してください。', 422);
   return { current, width };
 }
 

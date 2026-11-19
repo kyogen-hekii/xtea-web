@@ -176,7 +176,7 @@ import {
 export { backupDatabase } from './sqlite';
 export { sqlitePath, SQLitePathError } from './sqlite-path';
 
-export { StorageError } from './errors';
+export { StorageError, SqliteResourceRefusal } from './errors';
 
 export {
   checkScriptSyntax,
@@ -2559,7 +2559,7 @@ export class ProjectStore {
     // capacity exhaustion before rules (and any non-transactional effects) start.
     this.hostFeedbackJournal.assertAvailable(id, owner);
     // Validation failures retain the same guest fields and offer for correction/retry.
-    const result = entry.frame.write(input, checkOnly);
+    const result = entry.frame.write(input, checkOnly, () => this.invalidateListingCache(id));
     if (checkOnly) return { checked: true as const };
     // Publish this isolated frame's attributes only after its DB commit.
     this.sessions.set(owner + ':' + id, structuredClone(runtimeSession(entry.frame.db)));

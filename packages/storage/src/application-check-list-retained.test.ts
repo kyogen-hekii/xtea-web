@@ -8,15 +8,33 @@ import { retainedCheckListFixture } from '../../../tests/fixtures/check-list-ret
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { expectOnlyBatchDetailUpdate } from '../../../tests/fixtures/batch-update-metadata';
 
 async function harness(
   type: 'XF110' | 'XF310',
   child: boolean,
   parameters = {},
   atomic?: 'checkOnly' | 'rollback' | 'commit',
+  refusal?: 'caught' | 'escaping',
+  acThrow?: string,
 ) {
   const prefix = `Checks_${type}_${child ? 'Child' : 'Ordinary'}`;
   const f = retainedCheckListFixture(type, prefix);
+  if (refusal) {
+    const invalid = "session.getInputDialog().addField('x','ALPHA').setSize(-1);";
+    const call =
+      refusal === 'caught'
+        ? `try { ${invalid} } catch (error) { throw Error('replacement'); }`
+        : invalid;
+    f.effects.scripts[1]!.text = `if (${f.effects.id}_ID.value===1) {${call}}`;
+  }
+  if (acThrow) {
+    f.effects.scripts[1]!.text = `if (${f.effects.id}_ID.value===1) {${acThrow}}`;
+    f.owner.scripts[0]!.text = f.owner.scripts[0]!.text.replace(
+      'if(ev.insert()!==1)',
+      "var count=ev.insert();instance.returnMap.put('EVALUATOR_COUNT',count);if(count!==1)",
+    );
+  }
   if (atomic)
     f.root.scripts[0]!.text = `
     var ev=instance.createTableEvaluator('${f.effects.id}');
@@ -225,6 +243,29 @@ for (const type of ['XF110', 'XF310'] as const)
           expect(s.status).toBe('cancelled');
         } else if (mode === 'decline') {
           s = await h.reply(s, { cancel: true, checked: [] });
+          if (type === 'XF110') {
+            expect(s.pending?.dialog.title).toBe('After owner mutation');
+            expect(s.errorDiagnostics).toEqual(['TableEvaluator AC: checklist declined']);
+            expect(s.commits).toBe(0);
+            expect(h.snapshot()).toEqual(before);
+            const wait = s;
+            const answer = { checked: ['A', 'B'] };
+            s = await h.reply(wait, answer);
+            expect(await h.reply(wait, answer)).toEqual(s);
+            expect(s.status, s.error).toBe('completed');
+            expect(s.commits).toBe(child ? 2 : 1);
+            expect(s.result).toEqual({
+              FAIL: false,
+              CHECK_KEYS: '',
+              RETURN_CODE: '20',
+              RETURN_MESSAGE: child ? 'retained checklist complete' : '1件の対象を更新しました。',
+            });
+            expectOnlyBatchDetailUpdate(before, h.snapshot(), h.owner, 2, 'draft');
+            expect(
+              h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
+            ).toBe('pending');
+            return;
+          }
           if (type === 'XF310') {
             expect(s.pending?.dialog.title).toBe('After detail mutation');
             expect(h.snapshot()).toEqual(before);
@@ -232,10 +273,7 @@ for (const type of ['XF110', 'XF310'] as const)
             expect(s.pending?.dialog.title).toBe('After owner mutation');
             expect(h.snapshot()).toEqual(before);
             s = await h.reply(s, { checked: ['A', 'B'] });
-          } else
-            expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
-              'checklist declined',
-            );
+          }
         } else {
           s = await h.reply(s, { checked: ['A', 'B'] });
           if (type === 'XF310') {
@@ -246,10 +284,24 @@ for (const type of ['XF110', 'XF310'] as const)
           expect(s.pending?.dialog.title, s.error).toBe('After owner mutation');
           expect(h.snapshot()).toEqual(before);
           s = await h.reply(s, { checked: ['A', 'B'] });
-          if (type === 'XF110')
-            expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
-              'late checklist failure',
-            );
+          if (type === 'XF110') {
+            expect(s.status, s.error).toBe('completed');
+            expect(s.commits).toBe(0);
+            expect(s.result).toEqual({
+              FAIL: true,
+              CHECK_KEYS: 'A;B',
+              RETURN_CODE: '99',
+              ...(child ? { RETURN_MESSAGE: 'retained checklist complete' } : {}),
+            });
+            expect(s.errorDiagnostics).toEqual([
+              'ルールの実行を取り消しました: after-owner [AU/]: late checklist failure',
+            ]);
+            expect(h.snapshot()).toEqual(before);
+            expect(
+              h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
+            ).toBe('pending');
+            return;
+          }
         }
         expect(h.snapshot()).toEqual(before);
         expect(h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect).toBe(
@@ -270,6 +322,71 @@ for (const type of ['XF110', 'XF310'] as const)
         }
       });
   }
+
+test.each([
+  ['throw new Error()', 'スクリプト例外'],
+  ['throw 1', 'スクリプト例外'],
+  ['throw null', 'スクリプト例外'],
+  ["throw new Error('ordinary fault')", 'ordinary fault'],
+  [
+    "throw new Proxy({}, {getPrototypeOf(){throw Error('unexpected trap')},getOwnPropertyDescriptor(){throw Error('unexpected trap')}})",
+    'スクリプト例外',
+  ],
+])(
+  'XF110 Evaluator AC returns its saved count and resumes BU after %s',
+  async (source, diagnostic) => {
+    const h = await harness('XF110', true, {}, undefined, undefined, source);
+    const before = h.snapshot();
+    const done = await h.drain(await h.reply(h.state, h.input(h.state, false)), before);
+    expect(done.titles).toEqual([...beforeTitles.slice(0, 3), 'After owner mutation']);
+    expect(done.state.status, done.state.error).toBe('completed');
+    expect(done.state.commits).toBe(2);
+    expect(done.state.errorDiagnostics).toEqual(['TableEvaluator AC: ' + diagnostic]);
+    expect(done.state.result).toEqual({
+      EVALUATOR_COUNT: 1,
+      CHECK_KEYS: 'A;B',
+      RETURN_CODE: '20',
+      RETURN_MESSAGE: 'retained checklist complete',
+    });
+    expectOnlyBatchDetailUpdate(before, h.snapshot(), h.owner, 2, 'draft');
+  },
+);
+
+for (const refusal of ['caught', 'escaping'] as const)
+  test(`XF110 Evaluator AC ${refusal} adapter refusal cannot return an insert count or continue`, async () => {
+    const h = await harness('XF110', true, {}, undefined, refusal);
+    const before = h.snapshot();
+    let s = await h.reply(h.state, h.input(h.state, false));
+    for (const title of beforeTitles.slice(0, 3)) {
+      expect(s.pending?.dialog.title, s.error).toBe(title);
+      expect(h.snapshot()).toEqual(before);
+      s = await h.reply(s, { checked: ['A', 'B'] });
+    }
+    expect(s.status).toBe('failed');
+    expect(s.error).toContain('入力項目の桁数は0〜10000で指定してください。');
+    expect(s.result).toBeUndefined();
+    expect(s.pending).toBeUndefined();
+    expect(s.commits).toBe(0);
+    expect(h.snapshot()).toEqual(before);
+  });
+
+test.each([
+  [
+    "try {session.setAttribute('x'.repeat(201),'v');} catch(error) {throw null;}",
+    'セッション属性の件数・長さ',
+  ],
+  ['while (true) {}', 'ルールの実行時間が上限を超えました。'],
+])('XF110 Evaluator AC never resumes BU after terminal fault: %s', async (source, diagnostic) => {
+  const h = await harness('XF110', true, {}, undefined, undefined, source);
+  const before = h.snapshot();
+  const done = await h.drain(await h.reply(h.state, h.input(h.state, false)), before);
+  expect(done.titles).toEqual(beforeTitles.slice(0, 3));
+  expect(done.state.status).toBe('failed');
+  expect(done.state.error).toContain(diagnostic);
+  expect(done.state.result).toBeUndefined();
+  expect(done.state.commits).toBe(0);
+  expect(h.snapshot()).toEqual(before);
+});
 
 for (const atomic of ['checkOnly', 'rollback', 'commit'] as const)
   test(`XF000 checklist atomic Evaluator ${atomic} retains the shared savepoint through child waits`, async () => {

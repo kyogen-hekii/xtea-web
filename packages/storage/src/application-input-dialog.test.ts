@@ -290,24 +290,46 @@ test('XF200 table-rule caller retains fields, VM variants and transaction across
 });
 
 test.each([
-  'f.setSize(-1)',
-  'f.setDecimal(21)',
-  'd.setWidth(0)',
-  'd.setMessageHeight(-1)',
-  "d.addField('x','FILE_CHOOSER')",
-  'f.jFileChooser_actionPerformed(null)',
-])('invalid public call is explicit: %s', async (call) => {
+  ['f.setSize(-1)', '入力項目の桁数'],
+  ['f.setDecimal(21)', '入力数値の小数桁'],
+  ['d.setWidth(0)', '入力ダイアログの幅'],
+  ['d.setMessageHeight(-1)', '入力メッセージの高さ'],
+  ["d.addField('x','FILE_CHOOSER')", '未対応のInputDialog入力タイプ'],
+  ['f.jFileChooser_actionPerformed(null)', 'authorized host filesystem adapter'],
+  ["d.request('x'.repeat(1001))", '未対応または不正なダイアログ定義です。'],
+  ["d.setMessage('x'.repeat(10001));d.request('Input')", '未対応または不正なダイアログ定義です。'],
+  [
+    "var opts=session.getOptionDialog();for(var i=0;i<201;i++)opts.addOption('x');opts.request('Options')",
+    '未対応または不正なダイアログ定義です。',
+  ],
+  [
+    "session.getCheckListDialog().addRow('key','x'.repeat(1001))",
+    'チェックリストの文字列・長さを確認してください。',
+  ],
+  [
+    "session.getCheckListDialog().request('x'.repeat(1001))",
+    'チェックリストのタイトルを確認してください。',
+  ],
+  [
+    'session.getCheckListDialog().setWidth(2147483648)',
+    'チェックリストの幅は正の整数で指定してください。',
+  ],
+  ["session.showDialogToChooseFile('txt', '../outside')", '作業領域外または安全でないパスです。'],
+  [
+    "var op=instance.createTableOperator('Update','Explicit_items');op.addWhere(' '.repeat(100001));op.execute()",
+    'TableOperatorの更新定義がリソース制限を超えました。',
+  ],
+])('Web adapter refusal stays terminal after catch: %s', async (call, diagnostic) => {
   const f = setup(
     'Explicit',
     `var d=session.getInputDialog();var f=d.addField('File','ALPHA');f.setValue('initial');
     try { ${call}; throw Error('API silently succeeded'); }
     catch(error){if(String(error).includes('silently'))throw error;instance.returnMap.put('ERROR',String(error));}
-    instance.returnMap.put('VALUE',f.getValue());`,
+    instance.commit();`,
   );
   const state = await f.start();
-  expect(state.status, state.error).toBe('completed');
-  expect(state.result!.VALUE).toBe('initial');
-  expect(state.result!.ERROR).toBeTruthy();
-  if (call.includes('Chooser'))
-    expect(state.result!.ERROR).toContain('authorized host filesystem adapter');
+  expect(state.status, state.error).toBe('failed');
+  expect(state.commits).toBe(0);
+  expect(state.result).toBeUndefined();
+  expect(state.error).toContain(diagnostic);
 });

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { SqliteResourceRefusal } from './errors';
 import {
   javaDoubleString,
   sqlTimestampComparisonKey,
@@ -18,6 +19,7 @@ import {
 
 /** Closed serialization boundary: runtime dependencies are explicit parameters. */
 function createQueryAggregates(dependencies: {
+  SqliteResourceRefusal: typeof SqliteResourceRefusal;
   sqlNativeCompare: typeof sqlNativeCompare;
   sqlTypeBinary: typeof sqlTypeBinary;
   sqlPredicateComparable: typeof sqlPredicateComparable;
@@ -33,6 +35,7 @@ function createQueryAggregates(dependencies: {
   sqlTimestampComparisonKey: typeof sqlTimestampComparisonKey;
 }) {
   const {
+    SqliteResourceRefusal,
     sqlNativeCompare,
     sqlTypeBinary,
     sqlPredicateComparable,
@@ -62,6 +65,7 @@ function createQueryAggregates(dependencies: {
     'xtea_query_result',
     'xtea_query_order',
     'xtea_query_bound',
+    'xtea_query_distinct_count',
   ];
 
   /** Derby query aggregates only; scalar functions remain owned by O02.
@@ -87,6 +91,16 @@ function createQueryAggregates(dependencies: {
   ): void {
     if (queryAggregateConnections.has(db)) return;
     queryAggregateConnections.add(db);
+    const maxDistinct = 100000;
+    const distinctRefusal = () => new SqliteResourceRefusal('DISTINCT集約の件数上限を超えました。');
+    db.aggregate('xtea_query_distinct_count', {
+      start: 0,
+      step: (count: number, value: unknown) => {
+        if (value === null) return count;
+        if (count >= maxDistinct) throw distinctRefusal();
+        return count + 1;
+      },
+    });
     db.function(
       'xtea_query_bound',
       { deterministic: true, useBigIntArguments: true },
@@ -134,7 +148,9 @@ function createQueryAggregates(dependencies: {
         if (kind === 'TIMESTAMP') return helpers.timestamp(text);
         if (kind !== 'string') return text;
         const size = Number(width);
-        if (!Number.isInteger(size) || size < 0 || size > 1000000 || text.length > size)
+        if (Number.isInteger(size) && size > 1000000)
+          throw new SqliteResourceRefusal('ORDER BYの文字幅が範囲外です。');
+        if (!Number.isInteger(size) || size < 0 || text.length > size)
           throw new Error('ORDER BYの文字幅が範囲外です。');
         const bytes = Buffer.alloc(size * 2);
         for (let at = 0; at < size; at++)
@@ -145,7 +161,8 @@ function createQueryAggregates(dependencies: {
     type State = {
       count: number;
       value: string | null;
-      seen: string[];
+      seen: Set<string | number>;
+      resourceRefusal?: Error;
       descriptor?: {
         kind: string;
         source?: DerbyNumericType;
@@ -160,6 +177,26 @@ function createQueryAggregates(dependencies: {
       statSum?: string;
       statSquares?: string;
     };
+    // Use the same equality as sqlNativeCompare. In-place aggregate state
+    // avoids scanning and serializing every preceding DISTINCT value per row.
+    const distinctKey = (kind: string, value: string) => {
+      if (['decimal', 'integer', 'bigint'].includes(kind)) return helpers.key(value)!;
+      if (kind === 'double') return Number(value);
+      if (kind === 'real')
+        return Number(helpers.cast(value, { family: 'real', precision: 7, scale: 0 }));
+      if (kind === 'string') return value.replace(/ +$/, '');
+      if (kind === 'TIMESTAMP')
+        return value.slice(0, 19) + '.' + (value.split('.')[1] ?? '').padEnd(9, '0');
+      return value;
+    };
+    const recordError = (state: State, error: unknown) => {
+      if (error instanceof SqliteResourceRefusal) state.resourceRefusal = error;
+      else state.error = error instanceof Error ? error.message : String(error);
+    };
+    const resultWire = ({ value, resourceRefusal, error }: State) => {
+      if (resourceRefusal) throw resourceRefusal;
+      return JSON.stringify({ value, error });
+    };
     for (const name of [
       'COUNT',
       'SUM',
@@ -172,12 +209,11 @@ function createQueryAggregates(dependencies: {
       'STDDEV_SAMP',
     ]) {
       const statistical = name.startsWith('VAR_') || name.startsWith('STDDEV_');
-      db.aggregate('xtea_query_' + name.toLowerCase(), {
-        start: JSON.stringify({ count: 0, value: null, seen: [] }),
+      const options = {
+        start: (): State => ({ count: 0, value: null, seen: new Set() }),
         useBigIntArguments: true,
-        step: (wire: string, descriptor: unknown, input: unknown) => {
-          const state = JSON.parse(wire) as State;
-          if (state.error) return wire;
+        step: (state: State, descriptor: unknown, input: unknown) => {
+          if (state.error !== undefined || state.resourceRefusal !== undefined) return state;
           try {
             const type = (state.descriptor ??= JSON.parse(String(descriptor)));
             if (!type) throw new Error('集約descriptorがありません。');
@@ -195,17 +231,16 @@ function createQueryAggregates(dependencies: {
             // Only COUNT ALL consumes bytes. Count presence without decoding,
             // padding or carrying a representative value through aggregate state.
             const value = binary ? (input === null ? null : '') : helpers.text(input);
-            if (value === null) return JSON.stringify(state);
+            if (value === null) return state;
             if (type.distinct) {
-              if (state.seen.some((seen) => helpers.compare(type.kind, seen, value) === 0))
-                return JSON.stringify(state);
-              if (state.seen.length >= 100000)
-                throw new Error('DISTINCT集約の件数上限を超えました。');
-              state.seen.push(value);
+              const key = distinctKey(type.kind, value);
+              if (state.seen.has(key)) return state;
+              if (state.seen.size >= maxDistinct) throw distinctRefusal();
+              state.seen.add(key);
             }
             state.count++;
             if (state.count > 2147483647) throw new Error('COUNTのINTEGER範囲外です。');
-            if (name === 'COUNT') return JSON.stringify(state);
+            if (name === 'COUNT') return state;
             if (statistical) {
               // AggregateNode:74–103 / VarPAggregator:76–81: implicit DOUBLE
               // argument, two ordinary binary64 sums, NOT a stable/Welford or
@@ -220,7 +255,7 @@ function createQueryAggregates(dependencies: {
               );
               state.statSum = String(Number(state.statSum ?? '0') + item);
               state.statSquares = String(Number(state.statSquares ?? '0') + item * item);
-              return JSON.stringify(state);
+              return state;
             }
             if (state.value === null) state.value = value;
             else if (name === 'MIN' || name === 'MAX') {
@@ -241,6 +276,7 @@ function createQueryAggregates(dependencies: {
                 ).text;
               } catch (error) {
                 if (
+                  error instanceof SqliteResourceRefusal ||
                   name === 'SUM' ||
                   !(error instanceof Error) ||
                   !error.message.includes('範囲外')
@@ -272,16 +308,15 @@ function createQueryAggregates(dependencies: {
                 helpers.double,
               ).text;
             } else state.value = String(helpers.exact('+', state.value, value));
-            return JSON.stringify(state);
           } catch (error) {
-            state.error = error instanceof Error ? error.message : String(error);
-            return JSON.stringify(state);
+            recordError(state, error);
           }
+          return state;
         },
-        result: (wire: string) => {
-          const state = JSON.parse(wire) as State;
+        result: (state: State) => {
           try {
-            if (state.error) return wire;
+            if (state.error !== undefined || state.resourceRefusal !== undefined)
+              return resultWire(state);
             if (name === 'COUNT') state.value = String(state.count);
             else if (statistical) {
               // VarPAggregator:91–95; VarSAggregator:47–51; both StdDev
@@ -340,19 +375,22 @@ function createQueryAggregates(dependencies: {
                 ...state.descriptor!.result!,
                 sourceFamily: state.realPromoted && !state.promoted ? 'double' : 'real',
               });
-            return JSON.stringify(state);
           } catch (error) {
-            state.error = error instanceof Error ? error.message : String(error);
-            return JSON.stringify(state);
+            recordError(state, error);
           }
+          return resultWire(state);
         },
-      });
+      };
+      db.aggregate(
+        'xtea_query_' + name.toLowerCase(),
+        options as unknown as Parameters<DatabaseSync['aggregate']>[1],
+      );
     }
     // node:sqlite aggregate callback exceptions may be swallowed. A scalar
     // boundary raises the recorded error instead of silently returning NULL.
     db.function('xtea_query_result', { deterministic: true }, (wire) => {
       const state = JSON.parse(String(wire)) as State;
-      if (state.error) throw new Error(state.error);
+      if (state.error !== undefined) throw new Error(state.error);
       return state.value;
     });
   }
@@ -360,6 +398,7 @@ function createQueryAggregates(dependencies: {
   return { sqlQueryAggregateNames, registerDerbyQueryAggregates };
 }
 export const { sqlQueryAggregateNames, registerDerbyQueryAggregates } = createQueryAggregates({
+  SqliteResourceRefusal,
   sqlNativeCompare,
   sqlTypeBinary,
   sqlPredicateComparable,
@@ -379,6 +418,6 @@ export function queryAggregateFunctionSource(): string {
   return (
     'const {sqlQueryAggregateNames,registerDerbyQueryAggregates}=(' +
     createQueryAggregates.toString() +
-    ')({sqlNativeCompare:sqlNativeCompare,sqlTypeBinary:sqlTypeBinary,sqlPredicateComparable:sqlPredicateComparable,sqlBinaryPlanRefusal:sqlBinaryPlanRefusal,sqlNativeNumberCast:sqlNativeNumberCast,sqlNativeText:sqlNativeText,exactDecimalOperation:exactDecimalOperation,divideExactDecimalAtScale:divideExactDecimalAtScale,normalizeDerbyDecimal:normalizeDerbyDecimal,evaluateDerbyNumeric:evaluateDerbyNumeric,javaDoubleString:javaDoubleString,exactDecimalKey:exactDecimalKey,sqlTimestampComparisonKey:sqlTimestampComparisonKey});'
+    ')({SqliteResourceRefusal:SqliteResourceRefusal,sqlNativeCompare:sqlNativeCompare,sqlTypeBinary:sqlTypeBinary,sqlPredicateComparable:sqlPredicateComparable,sqlBinaryPlanRefusal:sqlBinaryPlanRefusal,sqlNativeNumberCast:sqlNativeNumberCast,sqlNativeText:sqlNativeText,exactDecimalOperation:exactDecimalOperation,divideExactDecimalAtScale:divideExactDecimalAtScale,normalizeDerbyDecimal:normalizeDerbyDecimal,evaluateDerbyNumeric:evaluateDerbyNumeric,javaDoubleString:javaDoubleString,exactDecimalKey:exactDecimalKey,sqlTimestampComparisonKey:sqlTimestampComparisonKey});'
   );
 }

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AggregateDialog, BatchDialog, ExecutionReply, ExecutionState } from '@xtea/model';
 import { optionOwnerFixture } from '../../../tests/fixtures/option-owners';
+import { expectOnlyBatchDetailUpdate } from '../../../tests/fixtures/batch-update-metadata';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -195,11 +196,44 @@ for (const type of ['XF110', 'XF310'] as const)
             baseline = committed;
           }
         }
+        const continuedBU =
+          type === 'XF110' && (outcome === 'decline' || outcome === 'checkpointRollback');
         expect(titles, JSON.stringify(s)).toEqual(
-          outcome === 'check' || ((outcome === 'decline' || checkpoint) && type === 'XF110')
+          outcome === 'check' ||
+            (!continuedBU && (outcome === 'decline' || checkpoint) && type === 'XF110')
             ? ['Before write', 'After write']
             : ['Before write', 'After write', 'After owner write'],
         );
+        if (continuedBU) {
+          expect(s.status, s.error).toBe('completed');
+          expect(s.commits).toBe(checkpoint ? 2 : 1);
+          expect(s.result?.RETURN_CODE).toBe('20');
+          expect(s.errorDiagnostics).toEqual([
+            atomic
+              ? 'TableEvaluator AC: option declined'
+              : 'ルールの実行を取り消しました: options [BU/AR()]: ' +
+                (checkpoint ? 'after shared rollback' : 'option declined'),
+          ]);
+          expectOnlyBatchDetailUpdate(baseline, snapshot(), f.owner, 1, 'row1');
+          expect(store.activeApplication(id, 'owner').session.attributes.OptionOwnerEffect).toBe(
+            'pending',
+          );
+          return;
+        }
+        if (type === 'XF110' && outcome === 'failure') {
+          expect(s.status, s.error).toBe('completed');
+          expect(s.commits).toBe(0);
+          expect(s.result?.RETURN_CODE).toBe('99');
+          expect(s.result).not.toHaveProperty('RETURN_MESSAGE');
+          expect(s.errorDiagnostics).toEqual([
+            'ルールの実行を取り消しました: saved [AU/]: late owner failure',
+          ]);
+          expect(snapshot()).toEqual(baseline);
+          expect(store.activeApplication(id, 'owner').session.attributes.OptionOwnerEffect).toBe(
+            'pending',
+          );
+          return;
+        }
         const saved = outcome === 'save';
         if (saved) {
           expect(s.status, s.error).toBe('completed');

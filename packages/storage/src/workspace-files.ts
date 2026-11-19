@@ -8,7 +8,7 @@ import {
   workspaceFileExtension,
   type ScriptDialog,
 } from '@xtea/model';
-import { StorageError } from './errors';
+import { StorageError, isTerminalHostError, terminalHostError, webLimitRefusal } from './errors';
 import { webProjectRoot } from './application-system-variants';
 
 import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
@@ -114,7 +114,7 @@ function checkQuota(db: DatabaseSync, path: string, bytes: Uint8Array) {
     files.length >= 1000 ||
     files.reduce((n, f) => n + f.size, bytes.length) > ASSET_TOTAL_BYTES
   )
-    throw new StorageError('作業領域は1ファイル8MB・1000件・合計32MB以内です。', 422);
+    throw webLimitRefusal('作業領域は1ファイル8MB・1000件・合計32MB以内です。', 422);
   // Also forbid treating a file as a folder, consistently across Windows/Mac.
   if (
     files.some(
@@ -257,7 +257,8 @@ export function workspaceOperation(
       };
       return operation === 'exists' ? apply() : mutate(db, apply);
     });
-  } catch {
+  } catch (error) {
+    if (isTerminalHostError(error)) throw error;
     return false;
   }
 }
@@ -266,15 +267,22 @@ export function workspaceChooser(
   args: unknown[],
 ): Extract<ScriptDialog, { kind: 'workspaceFile' }> {
   if (args.length < 1 || args.length > 3 || args.some((arg) => typeof arg !== 'string'))
-    throw new StorageError('showDialogToChooseFileは1〜3個の文字列引数です。', 422);
+    throw terminalHostError(
+      new StorageError('showDialogToChooseFileは1〜3個の文字列引数です。', 422),
+    );
   const extensions = String(args[0]).split(',').filter(Boolean);
   if (extensions.some((ext) => !/^[a-zA-Z0-9_-]+$/.test(ext)))
-    throw new StorageError('拡張子を確認してください。', 422);
-  const directory = workspacePath(args[1] ?? '', true);
-  const defaultFile = String(args[2] ?? '');
-  const initial = defaultFile
-    ? workspacePath((directory ? directory + '/' : '') + defaultFile)
-    : '';
+    throw terminalHostError(new StorageError('拡張子を確認してください。', 422));
+  let directory: string;
+  let initial: string;
+  try {
+    directory = workspacePath(args[1] ?? '', true);
+    const defaultFile = String(args[2] ?? '');
+    initial = defaultFile ? workspacePath((directory ? directory + '/' : '') + defaultFile) : '';
+  } catch (error) {
+    // Guest chooser configuration, not a submitted browser selection.
+    throw terminalHostError(error);
+  }
   return {
     kind: 'workspaceFile',
     title: '作業領域のファイルを選択',

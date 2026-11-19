@@ -9,6 +9,9 @@ import { ProjectStore } from './index';
 import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { openDatabase } from './sqlite';
 import { evaluateLoginScript } from './application-rules';
+import { randomUUID } from 'node:crypto';
+import { executionFixture } from '../../../tests/fixtures/execution';
+import { physicalTable, quoteIdentifier } from './application-store';
 
 function setup(prefix = 'AGENDA') {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-session-')));
@@ -18,6 +21,98 @@ function setup(prefix = 'AGENDA') {
   store.applyApplication(id, 1, prefix);
   return { store, id, definition };
 }
+
+const dateApis = [
+  ['getOffsetDate', "'2028-01-01',1,2", "'2028-01-01',366001,0"],
+  ['getDaysBetweenDates', "'2028-01-01','2028-01-02',2", "'2000-01-01','3028-01-01',0"],
+  ['getOffsetDateTime', "'2028-01-01',0,1,2", "'2028-01-01',0,366000*1440+1,0"],
+] as const;
+
+test.each([
+  ['long key', "session.setAttribute('x'.repeat(201),'value')", 'セッション属性の件数・長さ'],
+  ['long value', "session.setAttribute('key','x'.repeat(16385))", 'セッション属性の件数・長さ'],
+  [
+    'too many keys',
+    "for(var i=0;i<1001;i++)session.setAttribute('key'+i,'v')",
+    'セッション属性の件数・長さ',
+  ],
+  ['null value', "session.setAttribute('key',null)", 'セッション属性には文字列'],
+  ['minute budget', 'session.getOffsetTime(0,366000*1440+1)', '日付計算の整数・範囲'],
+  ['month budget', "session.getOffsetYearMonth('202801',120001)", '日付計算の整数・範囲'],
+  ...dateApis.flatMap(([api, badMode, tooLarge]) => [
+    [`${api} magnitude`, `session.${api}(${tooLarge})`, '日付計算の整数・範囲'],
+    [`${api} mode`, `session.${api}(${badMode})`, '日付計算の整数・範囲', 'ordinary'],
+  ]),
+])(
+  'XF000 Session %s distinguishes catchable input from terminal refusals',
+  async (_kind, call, diagnostic, disposition) => {
+    const f = executionFixture('SessionLimits');
+    f.child.scripts[0]!.text = '';
+    f.root.scripts[0]!.text = `
+    function insert(key) {var op=instance.createTableOperator('Insert','${f.table.id}');op.setValueOf('ID',key);op.setValueOf('COUNT',key*10);op.execute();}
+    insert(1); instance.commit();
+    var d=session.getOptionDialog();d.addOption('Continue');d.request('Prefix');
+    insert(2);try {${call}} catch(error) {instance.returnMap.put('CAUGHT',String(error.message));}
+    instance.commit();`;
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-session-limits-')));
+    const id = store.create({ name: 'Session limits' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const snapshot = () => {
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      try {
+        return {
+          rows: db
+            .prepare(
+              'SELECT ID,COUNT FROM ' +
+                quoteIdentifier(physicalTable(db, f.document.id, f.table.id)) +
+                ' ORDER BY ID',
+            )
+            .all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    let state = await store.startExecution(
+      id,
+      f.root.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    expect(state.pending?.dialog.title).toBe('Prefix');
+    const prefix = snapshot();
+    expect(prefix.rows).toEqual([{ ID: 1, COUNT: 10 }]);
+    expect(prefix.history.map((row) => row.operation)).toEqual(['operator-insert']);
+    expect(prefix.versions.map((row) => row.record_key)).toEqual(['["1"]']);
+    state = await store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, choice: 0, values: {} },
+      'owner',
+    );
+    expect(state.pending).toBeUndefined();
+    if (disposition === 'ordinary') {
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.CAUGHT).toContain(diagnostic);
+      expect(state.commits).toBe(2);
+      const after = snapshot();
+      expect(after.rows).toEqual([...prefix.rows, { ID: 2, COUNT: 20 }]);
+      expect(after.history.slice(0, -1)).toEqual(prefix.history);
+      expect(after.history.at(-1)?.operation).toBe('operator-insert');
+      expect(after.versions.slice(0, -1)).toEqual(prefix.versions);
+      expect(after.versions.at(-1)?.record_key).toBe('["2"]');
+    } else {
+      expect(state.status).toBe('failed');
+      expect(state.error).toContain(diagnostic);
+      expect(state.result).toBeUndefined();
+      expect(state.commits).toBe(1);
+      expect(snapshot()).toEqual(prefix);
+    }
+  },
+);
 
 test('login runs once per client, project and active revision; drafts do not restart sessions', () => {
   const { store, id, definition } = setup();

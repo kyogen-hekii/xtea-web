@@ -130,7 +130,14 @@ for (const decline of [false, true])
     s = await answer(await send(s, false), 'Batch before insert');
     s = await answer(s, 'Batch after insert', decline);
     if (decline) {
-      expect(s.error ?? s.result?.RETURN_MESSAGE).toContain('group checklist declined');
+      expect(s.status, s.error).toBe('completed');
+      expect(s.result?.RETURN_CODE).toBe('99');
+      expect(s.result).not.toHaveProperty('RETURN_MESSAGE');
+      expect(s.errorDiagnostics).toEqual([
+        'ルールの実行を取り消しました: AC [AC/]: group checklist declined',
+      ]);
+      expect(s.pending).toBeUndefined();
+      expect(s.commits).toBe(1); // successful CHECK only
       expect(snapshot()).toEqual(before);
     } else {
       s = await answer(s, 'Generated batch child');
