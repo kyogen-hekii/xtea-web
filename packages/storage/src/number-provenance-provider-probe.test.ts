@@ -206,7 +206,8 @@ test('actual shared RuleExecution and ScriptMap expose only ordinary values afte
           text: `
         instance.parmMap.put('integer',0);
         instance.parmMap.put('decimal',sharedNumber());
-        instance.executeScript("instance.parmMap.put('dynamic',0.0)");
+        // Dynamic text gets the raw ScriptFunctions suffix appended (XF100.java:2274-2289), whose compile failure is swallowed; end at a statement boundary.
+        instance.executeScript("instance.parmMap.put('dynamic',0.0);");
         const copy=instance.parmMap.clone();
         if(typeof copy.get('decimal')!=='number' || copy.get('integer')!==copy.get('decimal') ||
            String(copy.get('dynamic'))!=='0') throw Error('ordinary values changed');
