@@ -288,13 +288,19 @@ test.each([false, true])('O09 R30 failure authored/imported %s', async (imported
     const committed = f.snapshot();
     expect(committed.events).toEqual([...baselineEvents, checkpoint]);
     const done = await f.run.reply(f.input(waiting, { choice: 0 }));
-    expect(done.status, done.error).toBe('failed');
-    expect(done.result).toBeUndefined();
-    expect([done.error, ...done.logs].join('\n')).toContain(
-      FAULT === 'map-key'
-        ? 'Map key cannot be serialized: runtime arguments/returns require string keys'
-        : 'R30 exception after child write',
-    );
+    // XF000.java:349-357,471-497,579-627 and the W03 nested-*-script-error captures: an ordinary child exception ends that child with Map99 across callFunction, the caller continues, and its own later throw stamps the same Map99; a malformed return Map stays terminal.
+    if (FAULT === 'map-key') {
+      expect(done.status, done.error).toBe('failed');
+      expect(done.result).toBeUndefined();
+      expect([done.error, ...done.logs].join('\n')).toContain(
+        'Map key cannot be serialized: runtime arguments/returns require string keys',
+      );
+    } else {
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({ RETURN_CODE: '99' });
+      expect(done.logs.join('\n')).toContain('R30 exception after child write');
+      expect(done.logs.join('\n')).toContain('Child failure crossed the call boundary');
+    }
     expect(done.commits).toBe(1);
     const after = f.snapshot();
     expect(after.records).toEqual(baselineRecords);
