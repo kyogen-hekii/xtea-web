@@ -111,7 +111,8 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         "instance.parmMap.put('CONTEXT','keep');",
         `var refusedQuery=instance.parmMap.get('REFUSED_QUERY');
          if(refusedQuery){
-           try {instance.createTableOperator(refusedQuery).execute();} catch(e) {}
+           var refusedQueryCaught=false;try {instance.createTableOperator(refusedQuery).execute();} catch(e) {refusedQueryCaught=true;}
+           if(!refusedQueryCaught) throw Error('unsafe SQL allowed');
            instance.commit();
          }
          var remote=instance.createTableOperator('Select','RemoteRecords');
@@ -146,8 +147,10 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       .click();
     await expect(page.getByRole('status')).toContainText('行を返信せずに戻りました。');
     await settled(page);
-    // Unsupported SQL operations signal terminal adapter refusal even if the
-    // script catches the exception. Exercise them outside the successful read.
+    // Native parity (ADR 0008 D16(a) category 2): an invalid TableOperator
+    // statement is an ordinary catchable script exception, as Derby rejects
+    // ATTACH/PRAGMA with an SQLException the rule can branch on. The catch
+    // keeps the run alive and the function still reaches its selection.
     for (const sql of ["ATTACH DATABASE ':memory:' AS other", 'PRAGMA writable_schema=ON']) {
       const response = await page.request.post(base + '/execute/' + f.root.id + '/start', {
         data: {
@@ -157,10 +160,16 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         },
       });
       expect(response.ok()).toBe(true);
-      const refused = await response.json();
-      expect(refused).toMatchObject({ status: 'failed', commits: 0 });
-      expect(refused.error).toContain('TableOperator SQL: 操作種別が不正です。');
-      expect(refused.result).toBeUndefined();
+      const waiting = await response.json();
+      expect(waiting).toMatchObject({
+        status: 'waiting',
+        pending: { dialog: { kind: 'selection' } },
+      });
+      const reply = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
+        data: { stepId: waiting.pending.stepId, cancel: true, values: {} },
+      });
+      expect(reply.ok(), await reply.text()).toBe(true);
+      expect(await reply.json()).toMatchObject({ status: 'completed' });
     }
     for (const suffix of ['Projection', 'Predicate']) {
       const response = await page.request.post(base + '/execute/' + f.root.id + suffix + '/start', {
