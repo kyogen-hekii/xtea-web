@@ -13,7 +13,7 @@ import {
 import { reloadSettled, settled } from './support/settle';
 
 for (const kind of transactionReportKinds)
-  for (const mode of ['child-retry', 'missing-01', 'handled-99'] as const)
+  for (const mode of ['child-checkpoint-close', 'missing-01', 'handled-99'] as const)
     test(`${kind} ${mode}: browser restore/cancel retains committed SQL and executed Session memory`, async ({
       page,
       browser,
@@ -21,7 +21,7 @@ for (const kind of transactionReportKinds)
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
       const f = reportTransactionFixture(
-        mode === 'child-retry'
+        mode === 'child-checkpoint-close'
           ? 'BrowserReportTx'
           : mode === 'missing-01'
             ? 'BrowserMissingTx'
@@ -29,14 +29,14 @@ for (const kind of transactionReportKinds)
         mode === 'missing-01',
         kind,
       );
-      if (mode === 'child-retry') {
-        f.root.scripts[0]!.text = `${f.pending}instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${f.parent.id}');${f.note('LATER')}session.setAttribute('pending','discard');${f.wait('Parent after report')}`;
+      if (mode === 'child-checkpoint-close') {
+        f.root.scripts[0]!.text = `${f.pending}instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${f.parent.id}');if(instance.returnMap.get('RETURN_CODE')!=='20')throw Error('expected XF310 late BU close code 20');${f.note('LATER')}session.setAttribute('pending','discard');${f.wait('Parent after report')}`;
         f.parent.scripts.push(
           reportRule(
             'report',
             'BU',
             'AR()',
-            `if(${f.prefix}Parent_PROJECT_TITLE.value!=='before'){instance.parmMap.put('MODE',${f.prefix}Parent_PROJECT_TITLE.value);${f.call}if(instance.returnMap.get('RETURN_CODE')==='99')throw Error('report failed after child checkpoint');}`, // Application chooses retry; native report99 itself does not throw.
+            `if(${f.prefix}Parent_PROJECT_TITLE.value!=='before'){instance.parmMap.put('MODE',${f.prefix}Parent_PROJECT_TITLE.value);${f.call}if(instance.returnMap.get('RETURN_CODE')==='99')throw Error('report failed after child checkpoint');}`, // The report returns 99; the enclosing XF310 rule explicitly throws.
           ),
         );
         f.table.scripts = [
@@ -156,7 +156,7 @@ for (const kind of transactionReportKinds)
       const started = page.waitForResponse((response) => response.url().endsWith('/start'));
       await page.getByRole('button', { name: '処理を開始', exact: true }).click();
       const run = await (await started).json();
-      if (mode === 'child-retry') {
+      if (mode === 'child-checkpoint-close') {
         const editor = page.getByRole('dialog', { name: f.parent.name, exact: true });
         await editor.getByLabel('プロジェクト名', { exact: true }).fill('fail');
         await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
@@ -185,16 +185,16 @@ for (const kind of transactionReportKinds)
         expect((await attributes()).pending).toBeUndefined();
         await reloadSettled(page);
         await wait.getByRole('button', { name: 'Continue', exact: true }).click();
-        await expect(editor.getByRole('alert')).toContainText(
-          'report failed after child checkpoint',
-        );
+        // Finding 51: the BU handler rolls back and closes, then UPDATE's
+        // tail stamps 20. The caller resumes without a saved aggregate or retry.
+        await expect(
+          page.getByRole('dialog', { name: 'Parent after report', exact: true }),
+        ).toBeVisible();
+        await expect(editor).toHaveCount(0);
         expect(observe()).toEqual(childCheckpoint);
         await reloadSettled(page);
-        await expect(editor.getByRole('alert')).toContainText(
-          'report failed after child checkpoint',
-        );
-        await editor.getByLabel('プロジェクト名', { exact: true }).fill('corrected');
-        await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+        await expect(editor).toHaveCount(0);
+        expect(observe()).toEqual(childCheckpoint);
       }
       if (mode === 'handled-99') {
         const editor = page.getByRole('dialog', { name: f.parent.name, exact: true });
@@ -216,19 +216,20 @@ for (const kind of transactionReportKinds)
       await expect(parent).toBeVisible();
       const checkpoint = observe();
       expect(checkpoint.tables[1]).toMatchObject(
-        mode === 'child-retry'
+        mode === 'child-checkpoint-close'
           ? [{ CODE: 'CHILD' }, { CODE: 'PARENT' }, { CODE: 'REPORT' }]
           : mode === 'missing-01'
             ? [{ CODE: 'BR' }, { CODE: 'PARENT' }]
             : [{ CODE: 'PARENT' }, { CODE: 'PARENT_BEFORE' }],
       );
       expect(checkpoint.history.length).toBe(
-        before.history.length + (mode === 'child-retry' ? 5 : mode === 'handled-99' ? 4 : 2),
+        before.history.length +
+          (mode === 'child-checkpoint-close' ? 3 : mode === 'handled-99' ? 4 : 2),
       );
       expect(checkpoint.versions.length).toBe(
-        before.versions.length + (mode === 'child-retry' ? 3 : 2),
+        before.versions.length + (mode === 'child-checkpoint-close' ? 3 : 2),
       );
-      expect((await attributes()).pending).toBe(mode === 'child-retry' ? 'discard' : undefined);
+      expect((await attributes()).pending).toBeUndefined();
       expect((await attributes()).reportOnly).toBe(mode === 'handled-99' ? 'discard' : undefined);
       if (mode === 'handled-99') {
         expect(checkpoint.tables[2]![0]!.TITLE).toBe('handled');
