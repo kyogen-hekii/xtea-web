@@ -65,6 +65,7 @@ export function reportArgumentsFixture(
         outcome.startsWith('late')
           ? `
         var accessor={};Object.defineProperty(accessor,'value',{enumerable:true,get:function(){
+          session.setAttribute('reportAccessor','ran');
           ${outcome === 'lateMissing' ? "instance.returnMap.remove('RETURN_CODE');" : outcome === 'lateNull' ? "instance.returnMap.put('RETURN_CODE',null);" : outcome === 'lateMap' ? "instance.returnMap={RETURN_CODE:'99'};" : outcome === 'late99' ? "instance.returnMap.put('RETURN_CODE','99');" : outcome === 'lateReplace' ? "var replacement=new p.constructor({RETURN_CODE:0,RETURN_MESSAGE:'',OBJECT:object,NESTED:nested,ZERO:0,EMPTY:'',NULL_VALUE:null});instance.returnMap=replacement;p.put('FINAL_RETURN',replacement);" : "instance.returnMap.remove('NULL_VALUE');instance.returnMap.put('LATE_OBJECT',object);"}
           return 0;
         }});p.put('ACCESSOR',accessor);

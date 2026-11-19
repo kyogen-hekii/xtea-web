@@ -19,6 +19,22 @@ import { reportRule } from '../../../tests/fixtures/report-pdf';
 import { transactionReportKinds } from '../../../tests/fixtures/report-transactions';
 
 for (const kind of transactionReportKinds) {
+  function expectAccessorRefusal(
+    f: ReturnType<typeof setup>,
+    state: ExecutionState,
+    before: ReturnType<ReturnType<typeof setup>['raw']>,
+  ) {
+    expect(state.status).toBe('failed');
+    expect(state.error).toMatch(/Call wire: property value .*enumerable data/);
+    expect(state.commits).toBe(0);
+    expect(state.result).toBeUndefined();
+    expect(state.outputs ?? []).toEqual([]);
+    expect(f.raw()).toEqual(before);
+    expect(
+      f.store.activeApplication(f.id, 'owner').session.attributes.reportAccessor,
+    ).toBeUndefined();
+  }
+
   function setup(
     invocation: 'instance' | 'session',
     outcome: string,
@@ -162,6 +178,10 @@ for (const kind of transactionReportKinds) {
             await caughtReportError(f, state, before, sessionBefore, invocation, outcome);
             return;
           }
+          if (outcome.startsWith('late')) {
+            expectAccessorRefusal(f, state, before);
+            return;
+          }
           const invalid = [
             'missing',
             'null',
@@ -294,6 +314,10 @@ for (const kind of transactionReportKinds) {
           state = await f.reply(sent);
           expect(await f.reply(sent)).toEqual(state);
         }
+        if (outcome.startsWith('late')) {
+          expectAccessorRefusal(f, state, before);
+          return;
+        }
         expect(state.pending?.dialog.title, state.error).toBe('Parent after report Maps');
         const checkpoint = f.raw();
         expect(checkpoint.tables[0]).toEqual(before.tables[0]);
@@ -410,6 +434,10 @@ for (const kind of transactionReportKinds) {
         }
         if (outcome === 'error' || outcome === 'outputError') {
           await caughtReportError(f, state, before, sessionBefore, invocation, outcome);
+          return;
+        }
+        if (outcome.startsWith('late')) {
+          expectAccessorRefusal(f, state, before);
           return;
         }
         expect(state.status).toBe('failed');
@@ -693,8 +721,8 @@ for (const kind of transactionReportKinds) {
             'BR',
             '',
             `
-        var p=instance.parmMap, object=p.get('OBJECT'), reads=0;
-        Object.defineProperty(object,'probe',{enumerable:true,get:function(){return ++reads;}});
+        var p=instance.parmMap, object=p.get('OBJECT');
+        object.probe=1;
         p.put('FINAL_RETURN',instance.returnMap);
         ${f.wait('Missing report Map')}
       `,
@@ -704,7 +732,7 @@ for (const kind of transactionReportKinds) {
         var p=instance.parmMap, object=p.get('OBJECT'), old=instance.returnMap;
         p.put('KEY','absent');
         ${invocation === 'instance' ? `instance.callFunction('${f.report.id}');var result=instance.returnMap;` : `var result=session.executeFunction('${f.report.id}',p);`}
-        if(p!==instance.parmMap || object!==p.get('OBJECT') || object!==result.get('OBJECT') || object.probe!==1 || result!==p.get('FINAL_RETURN')) throw Error('missing-row Map identity/materialization');
+        if(p!==instance.parmMap || object!==p.get('OBJECT') || object!==result.get('OBJECT') || object.probe!==1 || result!==p.get('FINAL_RETURN')) throw Error('missing-row Map identity');
         ${invocation === 'session' ? "if(instance.returnMap!==old)throw Error('Session adoption');instance.returnMap.put('CHILD_RESULT',result);" : ''}
       `;
       });
