@@ -791,10 +791,9 @@ test('source read-rule errors produce 99 and roll back pending parent writes', a
   ).toBe('1');
   const direct = await f.query(await f.start());
   expect(direct.status).toBe('completed');
-  expect(direct.result).toMatchObject({
-    RETURN_CODE: '99',
-    RETURN_MESSAGE: expect.stringContaining('source read failure'),
-  });
+  expect(direct.result).toMatchObject({ RETURN_CODE: '99' });
+  expect(direct.result).not.toHaveProperty('RETURN_MESSAGE');
+  expect(direct.logs.join('\n')).toContain('source read failure');
 });
 
 test('XF110 source-backed buttons are screen-specific and dependency actions cannot be promoted to success', () => {
