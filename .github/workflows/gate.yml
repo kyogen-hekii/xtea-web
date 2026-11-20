@@ -55,8 +55,8 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           case "$GATE_TIER" in
-            --full) node tools/gate.mjs --full ;;
-            docs|quick) node tools/gate.mjs ;;
+            --full) node tools/gate.mjs --full --base origin/main ;;
+            docs|quick) node tools/gate.mjs --base origin/main ;;
             *) echo "unknown tier: $GATE_TIER" >&2; exit 2 ;;
           esac
       - name: Upload the verdict and logs
