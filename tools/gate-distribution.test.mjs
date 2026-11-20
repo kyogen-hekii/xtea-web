@@ -630,11 +630,17 @@ test('deterministic archive retains notices and manifest through independent sys
   );
   const dest = resolve(f.root, 'system-extracted');
   mkdirSync(dest);
-  execFileSync(
-    process.platform === 'win32' ? resolve(process.env.SystemRoot, 'System32/tar.exe') : 'tar',
-    ['-xf', '.scratch/distribution/current.zip', '-C', 'system-extracted'],
-    { cwd: f.root },
-  );
+  // Windows and macOS tar are bsdtar and read zip; GNU tar on Linux does not,
+  // so Linux uses Python's independent zipfile extractor.
+  const zip = '.scratch/distribution/current.zip';
+  if (process.platform === 'linux')
+    execFileSync('python3', ['-m', 'zipfile', '-e', zip, 'system-extracted'], { cwd: f.root });
+  else
+    execFileSync(
+      process.platform === 'win32' ? resolve(process.env.SystemRoot, 'System32/tar.exe') : 'tar',
+      ['-xf', zip, '-C', 'system-extracted'],
+      { cwd: f.root },
+    );
   const manifest = JSON.parse(readFileSync(resolve(dest, 'manifest.json')));
   verifyFiles(new Map(walk(dest).map((p) => [p, readFileSync(resolve(dest, p))])), manifest);
   assert.match(readFileSync(resolve(dest, 'licenses/original.txt'), 'utf8'), /Copyright Original/);
