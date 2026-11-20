@@ -1,0 +1,37 @@
+name: VM probe
+
+# One-off: report the self-hosted Hyper-V runner's hardware and tools.
+# Lives only on the orphan branch ci/vm-probe; no repository code is checked out.
+on:
+  push:
+    branches: ['ci/vm-probe']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: [self-hosted, Linux, X64, ci-hyperv]
+    timeout-minutes: 10
+    steps:
+      - name: Report the runner machine
+        shell: bash
+        run: |
+          echo "== os"; uname -a; head -4 /etc/os-release
+          echo "== virt"; systemd-detect-virt 2>/dev/null || echo unknown
+          echo "== cpu"; nproc; lscpu | grep -E 'Model name|^CPU\(s\)|Thread|Core|Socket' || true
+          echo "== memory"; free -h; grep -E 'MemTotal|MemAvailable|SwapTotal' /proc/meminfo
+          echo "== cgroup"; cat /sys/fs/cgroup/memory.max 2>/dev/null || echo none
+          echo "== disk"; df -h / "$RUNNER_WORKSPACE" 2>/dev/null || df -h /
+          echo "== tools"
+          (command -v node >/dev/null && node --version) || echo "node: none"
+          (command -v npm >/dev/null && npm --version) || echo "npm: none"
+          git --version || echo "git: none"
+          (command -v docker >/dev/null && docker --version) || echo "docker: none"
+          echo "== playwright libs"
+          for lib in libnss3.so libatk-1.0.so.0 libgbm.so.1 libasound.so.2 libxkbcommon.so.0 libcups.so.2; do
+            ldconfig -p | grep -q "$lib" && echo "ok $lib" || echo "MISSING $lib"
+          done
+          echo "== sudo"; sudo -n true 2>/dev/null && echo passwordless || echo "needs password"
+          echo "== limits"; ulimit -n
+          echo "== runner"; echo "$RUNNER_NAME $RUNNER_OS $RUNNER_ARCH"; whoami
