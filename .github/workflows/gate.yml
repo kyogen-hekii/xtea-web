@@ -18,6 +18,8 @@ on:
 
 permissions:
   contents: read
+  # The gate-progress check run (.github/ci-progress.py) shows live progress.
+  checks: write
 
 concurrency:
   group: gate-${{ github.ref }}
@@ -52,13 +54,29 @@ jobs:
         run: npx --no-install playwright install chromium
       - name: Run the gate
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Seconds between gate-progress updates.
+          PROGRESS_INTERVAL: '60'
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          case "$GATE_TIER" in
-            --full) node tools/gate.mjs --full --base origin/main ;;
-            docs|quick) node tools/gate.mjs --base origin/main ;;
-            *) echo "unknown tier: $GATE_TIER" >&2; exit 2 ;;
-          esac
+          mkdir -p .scratch
+          rm -f .scratch/ci-gate-exit
+          (
+            set +e
+            case "$GATE_TIER" in
+              --full) node tools/gate.mjs --full --base origin/main ;;
+              docs|quick) node tools/gate.mjs --base origin/main ;;
+              *) echo "unknown tier: $GATE_TIER" >&2; false ;;
+            esac
+            echo $? > .scratch/ci-gate-exit
+          ) 2>&1 | tee .scratch/ci-gate-console.log &
+          gate=$!
+          python3 .github/ci-progress.py watch "$gate" &
+          progress=$!
+          wait "$gate" || true
+          wait "$progress" || true
+          exit "$(cat .scratch/ci-gate-exit 2>/dev/null || echo 1)"
       - name: Upload the verdict and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -67,5 +85,7 @@ jobs:
           path: |
             .scratch/gate/*.json
             .scratch/gate/*.log
+            .scratch/ci-gate-console.log
+            .scratch/ci-metrics.log
           if-no-files-found: warn
           retention-days: 14
