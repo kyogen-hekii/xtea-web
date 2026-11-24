@@ -261,6 +261,32 @@ function restoreBareProjectionIdentifiers(expr: Node, source: string): string | 
   return undefined;
 }
 
+type AuthoredProjection = { label: string; original: string; column?: string };
+function retainedProjectionLabel(entry: Node, authored?: AuthoredProjection): string | undefined {
+  if (entry.as || !authored?.label || authored.original === sqlShape(entry.expr)) return;
+  return authored.column ?? authored.label;
+}
+
+function bareProjection(entry: Node, authored?: AuthoredProjection): string | undefined {
+  if (
+    entry.as ||
+    !authored ||
+    authored.column ||
+    !['binary_expr', 'aggr_func', 'function'].includes(entry.expr.type) ||
+    authored.original !== sqlShape(entry.expr)
+  )
+    return undefined;
+  return restoreBareProjectionIdentifiers(entry.expr, authored.label);
+}
+
+function serializeProjection(expr: Node): string {
+  return parser.exprToSQL(expr as Parameters<typeof parser.exprToSQL>[0], { database: 'sqlite' });
+}
+
+function deduplicationProjectionName(expr: Node): string {
+  return expr.type === 'column_ref' ? expr.column : serializeProjection(expr);
+}
+
 /** Collect original SELECT lists without inserting AST sentinels. An added
  * projection changes the parser's scalar-subquery grammar. */
 function projectionLists(text: string) {
@@ -2100,7 +2126,7 @@ function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>) {
         node.args.expr = node.args.expr.args.value[0];
       }
     });
-  const projections = new WeakMap<Node, { label: string; original: string; column?: string }>();
+  const projections = new WeakMap<Node, AuthoredProjection>();
   const quotedColumns = new WeakSet<Node>();
   if (labels) {
     const queries = orderedSelects(ast);
@@ -2185,22 +2211,10 @@ function typeParsedSql(
     return target?.family === 'decimal' ? 'decimal' : 'other';
   }
   const retainProjectionLabel = (entry: Node) => {
-    const source = projections.get(entry);
-    if (entry.as || !source?.label || source.original === sqlShape(entry.expr)) return;
-    entry.as = source.column ?? source.label;
+    const label = retainedProjectionLabel(entry, projections.get(entry));
+    if (label === undefined) return;
+    entry.as = label;
     entry.xteaProjectionLabel = true;
-  };
-  const bareProjection = (entry: Node) => {
-    const authored = projections.get(entry);
-    if (
-      entry.as ||
-      !authored ||
-      authored.column ||
-      !['binary_expr', 'aggr_func', 'function'].includes(entry.expr.type) ||
-      authored.original !== sqlShape(entry.expr)
-    )
-      return undefined;
-    return restoreBareProjectionIdentifiers(entry.expr, authored.label);
   };
   let paddingMarker = 'XTEA_DEDUP_PADDING';
   const inputText = text.toUpperCase();
@@ -2394,10 +2408,8 @@ function typeParsedSql(
     if (paddingInputs.has(entry)) return;
     const expr = entry.expr as Node;
     if (!entry.as) {
-      const sql = parser.exprToSQL(expr as Parameters<typeof parser.exprToSQL>[0], {
-        database: 'sqlite',
-      });
-      entry.as = expr.type === 'column_ref' ? expr.column : sql.replaceAll('"', '""');
+      const name = deduplicationProjectionName(expr);
+      entry.as = expr.type === 'column_ref' ? name : name.replaceAll('"', '""');
     }
     // RTRIM is equality on blank-padded text without altering the selected value.
     entry.expr = pad(expr);
@@ -2734,7 +2746,7 @@ function typeParsedSql(
           }
         }
       } else {
-        const bare = bareProjection(entry);
+        const bare = bareProjection(entry, authored);
         const name =
           entry.as ??
           (bare
@@ -2745,9 +2757,7 @@ function typeParsedSql(
           (expr.type === 'column_ref'
             ? expr.column
             : ['single_quote_string', 'string'].includes(expr.type)
-              ? parser.exprToSQL(expr as Parameters<typeof parser.exprToSQL>[0], {
-                  database: 'sqlite',
-                })
+              ? serializeProjection(expr)
               : null);
         positions.push({
           slot: positions.length,
@@ -3152,7 +3162,7 @@ function typeParsedSql(
   if (unresolved) check('unknown', 'SQL式', unresolved);
   walkSqlNodes(ast, (entry) => {
     if (entry.xteaProjectionLabel) entry.as = entry.as.replaceAll('"', '""');
-    const expression = bareProjection(entry);
+    const expression = bareProjection(entry, projections.get(entry));
     if (expression !== undefined) entry.expr = { type: 'origin', value: expression };
   });
   const compiled = parser.sqlify(ast as Parameters<typeof parser.sqlify>[0], {

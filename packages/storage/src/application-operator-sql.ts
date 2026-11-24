@@ -610,14 +610,33 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
   }
 }
 
-function resolveTranslatedOperatorRead(
-  db: DatabaseSync,
-  document: ModelDocument,
-  translated: TranslatedReadSql,
-  tables = operatorTables(db, document),
+type OperatorFromRoute = { root: string; implicitQualifier?: string };
+type OperatorRouteResolver = (name: string) => OperatorFromRoute;
+type OperatorRenderScope = Readonly<{
+  names: ReadonlyMap<string, string | null>;
+  ctes: ReadonlySet<string>;
+}>;
+
+function fromSpelling(route: OperatorFromRoute, alias: string | null) {
+  return {
+    root:
+      !alias && route.implicitQualifier
+        ? route.root + ' AS ' + route.implicitQualifier
+        : route.root,
+    qualifier: alias ? null : (route.implicitQualifier ?? route.root),
+  };
+}
+
+// This is the same pass used for a statement and for a render-only legacy
+// expression. FROM sites and the qualifier chains never travel in SQL data.
+function renderReadTokens(
+  text: string,
+  resolve: OperatorRouteResolver,
+  outer: readonly OperatorRenderScope[],
+  statement: boolean,
 ) {
-  const tokens = tokenize(translated.text);
-  if (!['SELECT', 'WITH'].includes(word(tokens[0])))
+  const tokens = tokenize(text);
+  if (statement && !['SELECT', 'WITH'].includes(word(tokens[0])))
     throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
   const ctes = new Set<string>();
   // A WITH item is name [(output columns)] AS [NOT MATERIALIZED] (query).
@@ -653,9 +672,6 @@ function resolveTranslatedOperatorRead(
     }
     return names;
   }
-  const sources: string[] = [];
-  const remote: ResolvedRemoteRead[] = [];
-  let connection: string | undefined;
   const scopes: {
     from: boolean;
     expect: boolean;
@@ -663,7 +679,7 @@ function resolveTranslatedOperatorRead(
     ctes: Set<string>;
     joinGroup?: boolean;
   }[] = [{ from: false, expect: false, names: new Map(), ctes: new Set() }];
-  const qualifiers: { index: number; scopes: typeof scopes }[] = [];
+  const qualifiers: { index: number; scopes: readonly OperatorRenderScope[] }[] = [];
   const ends = new Set([
     'WHERE',
     'GROUP',
@@ -733,48 +749,16 @@ function resolveTranslatedOperatorRead(
       scope.expect = true;
       continue;
     }
-    if (tokens[i + 1] === '.' && identifier(t)) qualifiers.push({ index: i, scopes: [...scopes] });
+    if (tokens[i + 1] === '.' && identifier(t))
+      qualifiers.push({ index: i, scopes: [...outer, ...scopes] });
     if (!scope.expect) continue;
     if (!identifier(t) || tokens[i + 1] === '.')
       throw new Error('TableOperator SQL: 定義された単一DBのテーブルIDのみ指定できます。');
     const name = idText(t).toUpperCase();
-    let replacement: string | null = null;
-    let implicitQualifier: string | null = null;
-    if (!scopes.some((query) => query.ctes.has(name))) {
-      const table = tables.get(name);
-      if (!table)
-        throw new Error('TableOperator SQL: 定義されていないテーブル/外部依存です: ' + idText(t));
-      const target = table.attributes.DB || '';
-      if (connection !== undefined && connection !== target)
-        throw new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
-      connection = target;
-      sources.push(table.id);
-      if (target) {
-        let resolved = remote.find((item) => item.table.id === table.id);
-        if (!resolved) {
-          const ref = resolveSubDbTable(db, document, table);
-          if (
-            remote.some(
-              (item) =>
-                item.schema === ref.schema &&
-                item.physical.toLowerCase() === ref.physical.toLowerCase(),
-            )
-          )
-            throw new Error(
-              'TableOperator SQL: 複数のテーブル定義が同じ物理表を指定しています: ' + table.id,
-            );
-          const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
-          const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-          if (counter !== '*NONE' && ref.columns.includes(counter) && !fields.includes(counter))
-            fields.push(counter);
-          resolved = { schema: ref.schema, physical: ref.physical, fields, table };
-          remote.push(resolved);
-        }
-        replacement = quote(resolved.schema) + '.' + quote(resolved.physical);
-        implicitQualifier = quote(table.id);
-      } else replacement = quote(physicalTable(db, document.id, table.id));
-      tokens[i] = replacement;
-    }
+    const route =
+      scopes.some((query) => query.ctes.has(name)) || outer.some((query) => query.ctes.has(name))
+        ? undefined
+        : resolve(idText(t));
     // SQLite hides the original table name when an alias is supplied. A CTE or
     // alias with the same name must mask a physical table, including in subqueries.
     let aliasAt = i + 1;
@@ -800,9 +784,9 @@ function resolveTranslatedOperatorRead(
     // schema.table.*. Give implicit remote relations their logical table name as
     // an alias, so both wildcards and ordinary qualifiers survive physical-name
     // collisions with other relations' aliases. Explicit aliases are unchanged.
-    if (!alias && implicitQualifier && replacement)
-      tokens[i] = replacement + ' AS ' + implicitQualifier;
-    scope.names.set(alias ?? name, alias ? null : (implicitQualifier ?? replacement));
+    const rendered = route && fromSpelling(route, alias);
+    if (rendered) tokens[i] = rendered.root;
+    scope.names.set(alias ?? name, rendered?.qualifier ?? null);
     scope.expect = false;
   }
   if (scopes.length !== 1 || scopes[0]!.expect)
@@ -820,12 +804,77 @@ function resolveTranslatedOperatorRead(
       }
     }
   }
-  const main = tokens.find((t) => word(t) === 'SELECT');
-  if (!main) throw new Error('TableOperator SQL: SELECTが必要です。');
+  if (statement && !tokens.some((token) => word(token) === 'SELECT'))
+    throw new Error('TableOperator SQL: SELECTが必要です。');
+  return { sql: tokens.join(' '), ctes: [...ctes] };
+}
+
+/** Render-only adapter. The caller supplies the enclosing FROM bindings. */
+export function renderOperatorReadExpression(
+  text: string,
+  resolve: OperatorRouteResolver,
+  outer: readonly OperatorRenderScope[],
+) {
+  return renderReadTokens(text, resolve, outer, false).sql;
+}
+
+function operatorReadRoutes(
+  db: DatabaseSync,
+  document: ModelDocument,
+  tables: ReadonlyMap<string, ModelTable>,
+) {
+  const sources: string[] = [];
+  const remote: ResolvedRemoteRead[] = [];
+  let connection: string | undefined;
+  const resolve: OperatorRouteResolver = (name) => {
+    const table = tables.get(name.toUpperCase());
+    if (!table)
+      throw new Error('TableOperator SQL: 定義されていないテーブル/外部依存です: ' + name);
+    const target = table.attributes.DB || '';
+    if (connection !== undefined && connection !== target)
+      throw new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
+    connection = target;
+    sources.push(table.id);
+    if (!target) return { root: quote(physicalTable(db, document.id, table.id)) };
+    let resolved = remote.find((item) => item.table.id === table.id);
+    if (!resolved) {
+      const ref = resolveSubDbTable(db, document, table);
+      if (
+        remote.some(
+          (item) =>
+            item.schema === ref.schema &&
+            item.physical.toLowerCase() === ref.physical.toLowerCase(),
+        )
+      )
+        throw new Error(
+          'TableOperator SQL: 複数のテーブル定義が同じ物理表を指定しています: ' + table.id,
+        );
+      const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+      if (counter !== '*NONE' && ref.columns.includes(counter) && !fields.includes(counter))
+        fields.push(counter);
+      resolved = { schema: ref.schema, physical: ref.physical, fields, table };
+      remote.push(resolved);
+    }
+    return {
+      root: quote(resolved.schema) + '.' + quote(resolved.physical),
+      implicitQualifier: quote(table.id),
+    };
+  };
+  return { resolve, sources, remote };
+}
+
+function resolveTranslatedOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  translated: TranslatedReadSql,
+  tables = operatorTables(db, document),
+) {
+  const { resolve, sources, remote } = operatorReadRoutes(db, document, tables);
+  const rendered = renderReadTokens(translated.text, resolve, [], true);
   if (!sources.length) throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
-  const sql = tokens.join(' ');
   const { decimalByName, decimalByPosition } = translated;
-  return { sql, sources, ctes: [...ctes], remote, decimalByName, decimalByPosition };
+  return { ...rendered, sources, remote, decimalByName, decimalByPosition };
 }
 
 export function observeUnparsedDecimalReads(

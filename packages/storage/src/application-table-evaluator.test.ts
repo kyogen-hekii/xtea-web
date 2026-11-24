@@ -958,7 +958,10 @@ test('Evaluator diagnostic SQL is executable by the guest TableOperator with typ
 
 test('Evaluator diagnostic replay uses Derby padded VARCHAR ordering and NULL placement', () => {
   const { db, physical, run } = setup('DiagnosticOrder', '*NONE', (_document, table) => {
-    table.fields.push({ ...newField('SORT', 'Sort'), type: 'VARCHAR', size: 12, nullable: true });
+    table.fields.push(
+      { ...newField('SORT', 'Sort'), type: 'VARCHAR', size: 12, nullable: true },
+      { ...newField('BYTES', 'Bytes'), type: 'VARBINARY', size: 12, nullable: true },
+    );
   });
   try {
     const seed = db.prepare(`INSERT INTO ${physical}(ID,QUANTITY,LABEL,SORT) VALUES(?,1,'row',?)`);
@@ -974,16 +977,38 @@ test('Evaluator diagnostic replay uses Derby padded VARCHAR ordering and NULL pl
       const ordered=[];
       for (const order of ['SORT,ID','SORT(D),ID']) {
         ev.setOrderBy(order);
-        const op=instance.createTableOperator(ev.getSQLToSelect()), ids=[];
+        const sql=ev.getSQLToSelect();
+        const op=instance.createTableOperator(sql), ids=[];
         op.execute(); while(op.next())ids.push(op.getValueOf('ID'));
-        ordered.push(ids);
+        ordered.push({sql:String(sql),ids});
       }
       session.setAttribute('Result',JSON.stringify(ordered));
     `),
     ).toEqual([
-      ['C', 'B', 'D', 'A'],
-      ['A', 'B', 'D', 'C'],
+      {
+        ids: ['C', 'B', 'D', 'A'],
+        sql: expect.stringContaining(
+          `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") ASC NULLS LAST`,
+        ),
+      },
+      {
+        ids: ['A', 'B', 'D', 'C'],
+        sql: expect.stringContaining(
+          `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") DESC NULLS FIRST`,
+        ),
+      },
     ]);
+    const prepare = vi.spyOn(db, 'prepare');
+    try {
+      expect(() => run(`ev.setOrderBy('ID,BYTES');ev.getSQLToSelect();`)).toThrow(
+        /ORDER BY.*位置 4/,
+      );
+      expect(
+        prepare.mock.calls.some(([sql]) => sql.startsWith('SELECT') && sql.includes(physical)),
+      ).toBe(false);
+    } finally {
+      prepare.mockRestore();
+    }
   } finally {
     db.close();
   }

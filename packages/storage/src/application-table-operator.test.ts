@@ -8,7 +8,11 @@ import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import { compileOperatorRead, observeUnparsedDecimalReads } from './application-operator-sql';
+import {
+  compileOperatorRead,
+  observeUnparsedDecimalReads,
+  renderOperatorReadExpression,
+} from './application-operator-sql';
 import {
   bindOperatorStatementTurn,
   privateOperatorStatementPolicy,
@@ -1198,6 +1202,73 @@ test('parser-only aggregate and query markers do not rename untranslated project
   } finally {
     db.close();
   }
+});
+
+test('legacy name decisions and scoped final rendering keep exact expression keys', () => {
+  const { db, run, table, companion, document, physical, reference } = fixture('NameView');
+  try {
+    const cases = [
+      ['min( note )', `FROM ${table.id}`, 'MIN ( NOTE )', false],
+      ['MIN("NOTE")', `FROM ${table.id}`, 'MIN("NOTE")', true],
+      [`MIN(${table.id}.NOTE)`, `FROM ${table.id}`, `MIN ( ${physical} . NOTE )`, false],
+      ['MIN(d.NOTE)', `FROM ${table.id} d`, 'MIN ( D . NOTE )', true],
+      ['DISTINCT MIN(NOTE)', `FROM ${table.id}`, 'MIN("NOTE")', true],
+      ['MAX(DISTINCT NOTE)', `FROM ${table.id}`, 'MAX(DISTINCT NOTE)', true],
+      ['MIN(DAY)', `FROM ${table.id}`, 'MIN ( DAY )', false],
+      [
+        `MAX(CASE WHEN EXISTS (SELECT 1 FROM ${companion.id}) THEN NOTE ELSE 'z' END)`,
+        `FROM ${table.id}`,
+        `MAX ( CASE WHEN EXISTS ( SELECT 1 FROM ${reference} ) THEN "NOTE" ELSE 'z' END )`,
+        false,
+      ],
+    ] as const;
+    for (const [projection, from, key, as] of cases) {
+      const sql = `SELECT ${projection} ${from}`;
+      const compiled = compileOperatorRead(db, document, sql).sql;
+      expect(compiled.includes(' AS '), compiled).toBe(as);
+      expect(
+        db
+          .prepare(compiled)
+          .columns()
+          .map((column) => column.name),
+        sql,
+      ).toEqual([key]);
+      expect(
+        run(`op.setSqlText(${JSON.stringify(sql)}); op.next();
+        session.setAttribute('Result',JSON.stringify(typeof op.getValueOf(${JSON.stringify(key)})));`),
+        sql,
+      ).toBe('string');
+    }
+  } finally {
+    db.close();
+  }
+
+  const remote = { root: '"attached"."p_R"', implicitQualifier: '"R"' };
+  const resolve = (name: string) => {
+    if (name === 'R') return remote;
+    if (name === 'T') return { root: '"p_T"' };
+    throw Error(`unexpected route: ${name}`);
+  };
+  const outer = [{ names: new Map([['T', '"p_T"']]), ctes: new Set<string>() }];
+  expect(
+    renderOperatorReadExpression(
+      `CASE WHEN EXISTS (SELECT 1 FROM R WHERE R.ID = T.ID) THEN T.ID ELSE 'T.ID' END`,
+      resolve,
+      outer,
+    ),
+  ).toBe(
+    `CASE WHEN EXISTS ( SELECT 1 FROM "attached"."p_R" AS "R" WHERE "R" . ID = "p_T" . ID ) THEN "p_T" . ID ELSE 'T.ID' END`,
+  );
+  expect(renderOperatorReadExpression(`EXISTS (SELECT T.ID FROM T AS T)`, resolve, outer)).toBe(
+    `EXISTS ( SELECT T . ID FROM "p_T" AS T )`,
+  );
+  expect(
+    renderOperatorReadExpression(
+      `EXISTS (WITH T AS (SELECT 1 AS ID) SELECT T.ID FROM T)`,
+      resolve,
+      outer,
+    ),
+  ).toBe(`EXISTS ( WITH T AS ( SELECT 1 AS ID ) SELECT T . ID FROM T )`);
 });
 
 test('SQLite window frames retain exact decimal aggregation and numeric partition semantics', () => {
