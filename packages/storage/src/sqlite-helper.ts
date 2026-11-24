@@ -641,6 +641,10 @@ function dispose(value: Client, alreadyExited = false, alreadyReaped = false): b
   // the PID has left the process table entirely; otherwise the unref'd proxy
   // stays as the reaper and ends by itself once the child has exited.
   if (exited && !pidEntryRemains(value.pid)) void value.worker.terminate();
+  // A confirmed exit with an empty PID entry leaves the record useless; an
+  // unconfirmed exit or a remaining entry keeps it for later reclamation.
+  if (exited && value.pid !== undefined && pidLeftTable(value.pid))
+    procIdentities.delete(value.pid);
   reclaimRetainedPending();
   lastDisposeConfirmed = exited;
   return !forceUnconfirmed && (exited || value.pid === undefined);
@@ -803,15 +807,17 @@ function childGone(pid: number | undefined): boolean {
     process.kill(pid, 0);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
+    // The PID left the table entirely: any future probe confirms through
+    // ESRCH without a record, so the identity is of no further use.
     procIdentities.delete(pid);
     return true;
   }
-  // Signal 0 also succeeds for an unreaped zombie on POSIX.
-  if (zombieConfirmed(pid)) {
-    procIdentities.delete(pid);
-    return true;
-  }
-  return false;
+  // Signal 0 also succeeds for an unreaped zombie on POSIX. The identity is
+  // deliberately kept so repeated probes of the same dead child stay
+  // conclusive and idempotent: a stale record cannot confirm a foreign
+  // process (its parent differs), and a new child of ours at the same PID
+  // re-records its own identity at spawn.
+  return zombieConfirmed(pid);
 }
 
 // Test injection applies only to retained-copy reclamation, never to the
