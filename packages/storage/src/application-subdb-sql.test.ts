@@ -284,13 +284,10 @@ test('D-11 joined star checks installed attached columns before layout and named
       const run = (input: OperatorRequest) =>
         executeTableOperator(f.db, f.document, input, '', { statementPolicy });
       expect(() => run({ ...request, sqlText: denied })).toThrow(/PRIVATE|prohibit|authoriz/i);
-      const additionalWhere = `ID IN (SELECT d.ID FROM (${denied}) d)`;
-      // Use the real named mint entry point. Refusal can happen at type or
-      // authorization on main; the private lane must preserve actual denial.
-      const named = { ...request, additionalWhere };
-      expect(() => run(named)).toThrow(
-        statementPolicy ? /PRIVATE|prohibit|authoriz/i : /PRIVATE|prohibit|authoriz|列型/i,
-      );
+      // Select a constant from a derived block so neither mode needs the
+      // removed ID slot to bind EXISTS; the denial must be for PRIVATE.
+      const named = { ...request, additionalWhere: `EXISTS (SELECT 1 FROM (${denied}) d)` };
+      expect(() => run(named)).toThrow(/PRIVATE|prohibit|authoriz/i);
       installSqlReplay(vm, f.db, f.document, 'layout', evals, (work) => work(), undefined, statementPolicy);
       expect(() =>
         vm
@@ -298,7 +295,7 @@ test('D-11 joined star checks installed attached columns before layout and named
             vm.evalCode(`__mintNamedSql(${JSON.stringify(JSON.stringify(named))}, 'display')`),
           )
           .dispose(),
-      ).toThrow(statementPolicy ? /PRIVATE|prohibit|authoriz/i : /PRIVATE|prohibit|authoriz|列型/i);
+      ).toThrow(/PRIVATE|prohibit|authoriz/i);
     }
     expect(() =>
       executeTableOperator(

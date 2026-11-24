@@ -233,6 +233,7 @@ test('D-06 one ordered layout feeds public keys, shifted ordinals, consumers and
       { ID: '1', V: '4' },
       { ID: '2', V: '2' },
     ]);
+    expect(f.run(query, undefined, 'count')).toBe(1);
     expect(f.run(query, f.policy, 'count')).toBe(2);
     expect(f.run(`SELECT a.* ${join} ORDER BY 2`)).toEqual([
       { ID: '2', V: '2' },
@@ -246,6 +247,15 @@ test('D-06 one ordered layout feeds public keys, shifted ordinals, consumers and
       ).toEqual(['2', false]),
     );
 
+    const constant = 'SELECT d.* FROM (SELECT ID, 42 FROM F) d JOIN I USING(ID) ORDER BY 1';
+    expect(f.metadata(constant)).toEqual(['ID', '42']);
+    expect(f.metadata(constant, f.policy)).toEqual(['42']);
+    expect(f.run(constant, f.policy)).toEqual([{ '42': '42' }, { '42': '42' }]);
+    const computed = `SELECT d.* FROM (SELECT ID, CASE WHEN ID>0 THEN NOTE ELSE 'z' END FROM T) d JOIN I USING(ID)`;
+    const caseKey = `CASE WHEN "ID" > 0 THEN "NOTE" ELSE 'z' END`;
+    expect(f.metadata(computed)).toEqual(['ID', caseKey]);
+    expect(f.metadata(computed, f.policy)).toEqual([caseKey]);
+    expect(f.run(computed, f.policy)).toEqual([{ [caseKey]: 'a' }]);
     const cte = `WITH c(W) AS (SELECT a.* ${join}) SELECT c.* FROM c ORDER BY 1`;
     expect(() => f.run(cte)).toThrow(/columns|values/i);
     expect(f.run(cte, f.policy)).toEqual([{ W: '2' }, { W: '4' }]);
@@ -273,10 +283,26 @@ test('D-06 one ordered layout feeds public keys, shifted ordinals, consumers and
       ordinals: [{ name: 'N' }],
     });
     expect(keys(f.run(decimal, f.policy), 'N')).toEqual(['2.00', '10.00']);
-    const bytes = decimal.replace('ORDER BY 1', 'ORDER BY 2');
-    expect(() => f.run(bytes, f.policy)).toThrow(
-      new RegExp(`ORDER BY.*位置 ${bytes.lastIndexOf('2') + 1}`),
+    await f.withVm(f.policy, (run) =>
+      expect(
+        run(`const op=instance.createTableOperator(${JSON.stringify(decimal)});
+        op.execute(); op.next(); const first=op.getValueOf('N'); op.next();
+        return [first instanceof DecimalBox, String(first), String(op.getValueOf('N'))];`),
+      ).toEqual([true, '2.00', '10.00']),
     );
+    const bytes = decimal.replace('ORDER BY 1', 'ORDER BY 2');
+    const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+    const prepare = vi.spyOn(f.db, 'prepare');
+    try {
+      expect(() => f.run(bytes, f.policy)).toThrow(
+        new RegExp(`ORDER BY.*位置 ${bytes.lastIndexOf('2') + 1}`),
+      );
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(prepare.mock.calls.filter(([sql]) => sql.includes('JOIN'))).toEqual([]);
+    } finally {
+      prepare.mockRestore();
+      dispatch.mockRestore();
+    }
     f.db.exec(`UPDATE p_Q SET N=CASE ID WHEN 1 THEN '10.00' ELSE '2.00' END`);
     const set =
       'SELECT q.* FROM Q q JOIN I i USING(ID) WHERE q.ID=1 UNION ALL SELECT y.N,y.BYTES FROM Q y WHERE y.ID=2 ORDER BY 1';
@@ -394,6 +420,10 @@ test('D-09/D-14/D-18 authorized empty projection, direct EXISTS and its sibling 
     );
     expect(dispatch).not.toHaveBeenCalled();
     expect(prepare.mock.calls.filter(([sql]) => /JOIN|EXISTS/i.test(sql))).toEqual([]);
+    expect(f.run(`SELECT a.*,b.V ${join}`)).toEqual([
+      { ID: '1', V: '20' },
+      { ID: '2', V: '10' },
+    ]);
     expect(f.run(`SELECT a.*,b.V ${join}`, f.policy)).toEqual([{ V: '20' }, { V: '10' }]);
     for (const sql of [
       `${outer}(${empty}) ORDER BY t.ID`,
@@ -446,11 +476,77 @@ test('D-09/D-14/D-18 authorized empty projection, direct EXISTS and its sibling 
     expect(f.outcome).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
     expect(prepare.mock.calls.filter(([sql]) => /JOIN|EXISTS/i.test(sql))).toEqual([]);
+    const quiet = `${outer}(${empty}) ORDER BY t.ID`;
+    const notExists = quiet.replace('WHERE EXISTS', 'WHERE NOT EXISTS');
+    expect(f.run(notExists, f.policy)).toEqual([]);
+    const outerStar = 'SELECT t.ID FROM T t WHERE EXISTS (SELECT t.* FROM I) ORDER BY t.ID';
+    expect(f.run(outerStar, f.policy)).toEqual([{ ID: '2' }, { ID: '4' }, { ID: '5' }]);
+    expect(f.layout(outerStar)).toMatchObject({
+      query: { sql: expect.stringContaining('SELECT TRUE FROM') },
+    });
     f.db.exec('DELETE FROM p_J');
+    for (const policy of [undefined, f.policy]) expect(f.run(quiet, policy)).toEqual([]);
+    expect(f.run(notExists, f.policy)).toEqual([{ ID: '2' }, { ID: '4' }, { ID: '5' }]);
     expect(f.run(`${outer}(SELECT a.*,b.V ${join} ORDER BY 2)`, f.policy)).toEqual([]);
   } finally {
     prepare.mockRestore();
     dispatch.mockRestore();
+    f.db.close();
+  }
+});
+
+test('D-09 raw empty projection fails without touching a pending write', async () => {
+  const f = setup();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    const sql =
+      'SELECT t.ID FROM T t WHERE EXISTS (SELECT 1 FROM (SELECT a.* FROM I a JOIN J b USING(ID)) d)';
+    expect(keys(f.run(sql), 'ID')).toEqual(['2', '4', '5']);
+    await f.withVm(f.policy, (run) => {
+      const write = (id: number) =>
+        run(`const op=instance.createTableOperator('Insert','T');
+        op.addValue('ID',${id}); op.addValue('NOTE','written'); return op.execute();`);
+      const snapshot = () => ({
+        rows: f.db.prepare('SELECT * FROM p_T ORDER BY ID').all(),
+        history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+        versions: f.db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+      });
+      f.db.exec('BEGIN');
+      expect(write(6)).toBe(1);
+      run('instance.commit();');
+      const durable = snapshot();
+      f.db.exec('BEGIN');
+      expect(write(7)).toBe(1);
+      const pending = snapshot();
+      dispatch.mockClear();
+      prepare.mockClear();
+      expect(run(`return instance.createTableOperator(${JSON.stringify(sql)}).execute();`)).toBe(
+        -1,
+      );
+      expect(f.outcome).toHaveBeenCalledExactlyOnceWith({
+        clause: 'SELECT',
+        reason: 'LANG_EMPTY_COLUMN_LIST',
+        span: { source: 'raw-sql', offset: sql.indexOf('a.*') },
+      });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(prepare.mock.calls.filter(([prepared]) => /JOIN|EXISTS/.test(prepared))).toEqual([]);
+      expect(f.db.isTransaction).toBe(true);
+      expect(snapshot()).toEqual(pending);
+      expect(write(8)).toBe(1);
+      run('instance.commit();');
+      expect(f.db.isTransaction).toBe(false);
+      const committed = snapshot();
+      expect(committed.rows.slice(-3).map((row) => row.ID)).toEqual([6, 7, 8]);
+      expect(committed.history).toHaveLength(durable.history.length + 2);
+      expect(committed.history).toEqual(expect.arrayContaining(durable.history));
+      expect(committed.versions).toHaveLength(durable.versions.length + 2);
+      expect(committed.versions).toEqual(expect.arrayContaining(durable.versions));
+    });
+  } finally {
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    if (f.db.isTransaction) f.db.exec('ROLLBACK');
     f.db.close();
   }
 });
@@ -599,8 +695,11 @@ test('D-12/D-16/D-17 real named mint and trusted replay defer only authorized in
     expect(f.layout('SELECT 1 FROM T WHERE ' + fragment(1))).toMatchObject({
       ordinals: [{ name: 'V', position: 1 }],
     });
-    const main = compileOperatorRead(f.db, f.document, 'SELECT 1 FROM T WHERE ' + fragment(1));
-    expect(main.sql).toContain('ORDER BY 1');
+    // IN itself cannot distinguish the inner sort; run that same SELECT in
+    // isolation against the two modes and pin the order of V's values.
+    const inner = 'SELECT a.* FROM F a JOIN I b USING(ID) ORDER BY 1';
+    expect(keys(f.run(inner), 'V')).toEqual(['4', '2']);
+    expect(keys(f.run(inner, f.policy), 'V')).toEqual(['2', '4']);
     // Original: getSqlText only renders; execute is the SQLException boundary.
     // Durable prefix then pending and continuation write through real operator API.
     await f.withVm(f.policy, (run) => {
@@ -637,6 +736,39 @@ test('D-12/D-16/D-17 real named mint and trusted replay defer only authorized in
       ]);
       expect(f.db.prepare('SELECT * FROM xtea_app_history').all()).toHaveLength(3);
       expect(f.db.prepare('SELECT * FROM xtea_app_versions').all()).toHaveLength(3);
+    });
+  } finally {
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    f.db.close();
+  }
+});
+
+test('D-16 replay of a deferred named request rechecks the original star authorization', async () => {
+  const f = setup();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    const fragment =
+      'ID IN (SELECT d.V FROM (SELECT a.* FROM F a JOIN I b USING(ID) ORDER BY 2) d)';
+    await f.withVm(f.policy, (run) => {
+      expect(
+        run(`const op=instance.createTableOperator('Select','T');
+        op.addKeyValue('ID >=',0); op.addWhere(${JSON.stringify(fragment)});
+        globalThis.saved=op.getSqlText(); return typeof saved;`),
+      ).toBe('object');
+      expect(f.outcome).not.toHaveBeenCalled();
+      // Change the current definition but leave the physical wildcard intact.
+      // The request was admitted at mint; it must not return a cached -1.
+      const source = f.document.tables.find((table) => table.id === 'F')!;
+      source.fields = source.fields.filter((field) => field.id !== 'V');
+      prepare.mockClear();
+      expect(() => run('return instance.createTableOperator(saved).execute();')).toThrow(
+        /\.V|authoriz/i,
+      );
+      expect(f.outcome).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(prepare.mock.calls.filter(([sql]) => sql.includes('JOIN'))).toEqual([]);
     });
   } finally {
     prepare.mockRestore();
@@ -735,6 +867,12 @@ test('pure grouping verifier checks identities, GROUP local visibility and HAVIN
         'SELECT *,MAX(NOTE) AS H FROM T GROUP BY ID',
         'SELECT',
         '*',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      [
+        'SELECT DISTINCT d.*,MAX(d.NOTE) AS H FROM (SELECT ID,NOTE FROM T) d GROUP BY d.ID',
+        'SELECT',
+        'd.*',
         'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
       ],
       [
@@ -857,6 +995,12 @@ test('bound ORDER candidates, hidden aggregates and correlation are distinct fro
     expect(f.inspect('SELECT DISTINCT ID FROM T ORDER BY NOTE').diagnostics).toMatchObject([
       { reason: 'LANG_DISTINCT_ORDER_BY' },
     ]);
+    expect(f.inspect('SELECT ID,NOTE FROM T ORDER BY "NULL"').diagnostics).toMatchObject([
+      { clause: 'ORDER BY', reason: 'LANG_COLUMN_NOT_FOUND' },
+    ]);
+    expect(
+      f.inspect('SELECT ID AS "NULL",NOTE FROM T ORDER BY "NULL"').root.order[0]?.target,
+    ).toMatchObject({ kind: 'visible', slot: { slot: 0, publicName: 'NULL' } });
     expect(
       f.inspect('SELECT ID AS X FROM T UNION ALL SELECT ID FROM I ORDER BY T.ID').diagnostics,
     ).toMatchObject([{ reason: 'LANG_QUALIFIED_COLUMN_NAME_NOT_ALLOWED' }]);

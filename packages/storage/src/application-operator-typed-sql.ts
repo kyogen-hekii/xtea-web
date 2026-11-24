@@ -2777,6 +2777,7 @@ function typeParsedSql(
       const name = deduplicationProjectionName(expr);
       if (legacy) deduplicationNames.set(entry, name);
       entry.as = expr.type === 'column_ref' ? name : name.replaceAll('"', '""');
+      if (expr.xteaLayoutColumn) entry.xteaProjectionLabel = true;
     }
     // RTRIM is equality on blank-padded text without altering the selected value.
     entry.expr = pad(expr);
@@ -2801,6 +2802,7 @@ function typeParsedSql(
     table: slot.occurrence.qualifier,
     column: slot.publicName ?? slot.name,
     sourceOffset,
+    xteaLayoutColumn: true,
   });
   const relationScales = new WeakMap<Relation, Map<string, number>>();
   const queryKinds = new WeakMap<Node, ValueType[]>();
@@ -3442,11 +3444,18 @@ function typeParsedSql(
       }
       const directExistsStar =
         consumer === 'exists' && !query._next && entries[0] && stars.has(entries[0]);
-      if (layoutChanged || directExistsStar) {
+      const changedShape = layoutChanged || !!directExistsStar;
+      const deduplicationStar = (slots: readonly VisibleColumn[]) =>
+        slots.some(
+          ({ kind }) =>
+            (query.distinct && kind === 'decimal') ||
+            (kind === 'character' && (query.distinct || deduplicatingUnion)),
+        );
+      if (changedShape || [...stars.values()].some(deduplicationStar)) {
         query.columns = entries.flatMap((entry, index) => {
           const star = stars.get(entry);
-          if (!star) return [entry];
-          layout.shapes++;
+          if (!star || (!changedShape && !deduplicationStar(star))) return [entry];
+          if (changedShape) layout.shapes++;
           const sourceOffset = source.slotSites.get(entry)?.offset ?? blockStart;
           if (directExistsStar && index === 0)
             return [{ expr: { type: 'bool', value: true, sourceOffset }, as: null }];
@@ -3476,13 +3485,14 @@ function typeParsedSql(
             'LANG_EMPTY_COLUMN_LIST',
             source.slotSites.get(stars.keys().next().value!)?.offset ?? blockStart,
           );
-        layoutChanged = true;
+        layoutChanged = changedShape;
       }
     }
     const decimalUsing = [...scope.using!.values()].some((binding) =>
       ['decimal', 'character', 'binary'].includes(binding.type),
     );
     if (
+      !layout &&
       (query.distinct || decimalUsing || deduplicatingUnion) &&
       query.columns?.some((entry: Node) => entry.expr?.column === '*')
     ) {
@@ -3569,7 +3579,7 @@ function typeParsedSql(
       let expr = entry.expr as Node;
       const authoredSite = source.slotSites.get(entry);
       const projectedFrom = projectionSites.get(entry);
-      const explicit = authoredSite ? (entry.as as string | undefined) : undefined;
+      const explicit = authoredSite && typeof entry.as === 'string' ? entry.as : undefined;
       const start = authoredSite?.offset ?? expr.sourceOffset ?? blockStart;
       const original = bound && captureExpression(expr, scope, start);
       if (bound && original && expr.type === 'column_ref' && expr.column === '*') {
@@ -3636,7 +3646,10 @@ function typeParsedSql(
       projectedKinds.push(kind);
       const scale = scaleOf(expr, scope);
       if (query.distinct && kind === 'decimal') {
-        if (!entry.as && !authored && expr.type === 'column_ref') entry.as = expr.column;
+        if (!entry.as && !authored && expr.type === 'column_ref') {
+          entry.as = expr.column;
+          if (expr.xteaLayoutColumn) entry.xteaProjectionLabel = true;
+        }
         entry.expr = expression('xtea_decimal_canonical', [expr, integer(scale ?? -1)]);
       }
       retainProjectionLabel(entry);
@@ -3682,7 +3695,10 @@ function typeParsedSql(
             ? expr.column
             : ['single_quote_string', 'string'].includes(expr.type)
               ? serializeProjection(expr)
-              : null);
+              : null) ??
+          // No alias is added to the defining projection. An outer layout
+          // expansion can use an otherwise unnamed slot's emitted Web key.
+          (layout && site ? layout.names.get(site.id) : undefined);
         positions.push({
           slot: positions.length,
           name: name ? key(name) : undefined,
@@ -4103,7 +4119,8 @@ function typeParsedSql(
                       : undecided('compound-order-binding'),
                     at(expr, 'ORDER BY'),
                   );
-                const ref = { type: 'column_ref', column: name };
+                const ref: Node = { type: 'column_ref', column: name };
+                if (layout) ref.xteaLayoutColumn = true;
                 order.expr = column.kind === 'decimal' ? decimalKey(ref) : characterOrderKey(ref);
                 keyedOrder = true;
               }
@@ -4233,6 +4250,12 @@ function typeParsedSql(
   walkSqlNodes(ast, (entry) => {
     if (groupFrom.has(entry)) grouped.push(entry);
     finalizeProjection(entry);
+    // sqlify quotes column_ref names but does not escape embedded quotes.
+    // Only escape structural references introduced by the layout compiler.
+    if (entry.type === 'column_ref' && entry.xteaLayoutColumn) {
+      delete entry.xteaLayoutColumn;
+      entry.column = entry.column.replaceAll('"', '""');
+    }
   });
   for (const query of grouped.reverse()) {
     // SQLite associates comma and RIGHT JOIN left to right. Derby gives the
