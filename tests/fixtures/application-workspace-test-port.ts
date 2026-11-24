@@ -158,7 +158,7 @@ export function testApplicationWorkspacePort(
         epoch,
         id: `sql-receipt-${receipts.length + 1}`,
         auditRows,
-        changedRows: auditRows,
+        changedRows: auditRows, // Fixture placeholder, not an independent row count.
         revision: String(baseAudit + auditRows),
         outputIds,
       });

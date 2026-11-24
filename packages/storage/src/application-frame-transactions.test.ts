@@ -364,7 +364,7 @@ test.each([
         ]);
         expect(checkpoint()).toMatchObject({
           kind: 'committed',
-          receipt: { changedRows: 2, auditRows: 2, outputIds: [] },
+          receipt: { auditRows: 2, outputIds: [] },
         });
         expect(snapshot(observer)).toEqual(expected);
         expect(calls).toEqual(['trial', 'commit', 'rebase']);
@@ -809,7 +809,7 @@ test('XF310 CHECK does not reserve numbers; real child checkpoint and later pare
   expect(control.values[numbers.numbers.id + '.NRCURRENT']).toBe('10');
 });
 
-test('4a XML-imported constraint probe uses scratch numbers and cannot publish on the next explicit checkpoint', () => {
+function checkScratchNumbering(rejectAt: 'insert' | 'check' | 'abort' | 'rollback') {
   const xml = `<System Name="TrialFrames" NumberingTable="N">
     <Table ID="H" Name="H"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="TITLE" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="ID"/>
       <Script Name="Prepare" EventP="BU" EventR="AS()" Text="session.setAttribute('BU',String(Number(session.getAttribute('BU') || 0)+1));H_TITLE.value='trial title';"/>
@@ -864,10 +864,20 @@ test('4a XML-imported constraint probe uses scratch numbers and cannot publish o
     versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
   });
   try {
-    db.exec(`CREATE TRIGGER number_probe BEFORE INSERT ON ${detail}
-      WHEN NEW.POS=3 AND rtrim(NEW.SERIAL)='P0009' BEGIN
-        SELECT RAISE(ABORT,'trial constraint after two provisional allocations');
-      END;`);
+    const controlRefusal = 'trial numbering control UPDATE refused';
+    if (rejectAt === 'insert') {
+      db.exec(`CREATE TRIGGER number_probe BEFORE INSERT ON ${detail}
+        WHEN NEW.POS=3 AND rtrim(NEW.SERIAL)='P0009' BEGIN
+          SELECT RAISE(ABORT,'trial constraint after two provisional allocations');
+        END;`);
+    } else if (rejectAt === 'check') {
+      db.exec(`ALTER TABLE ${control} ADD COLUMN TRIAL_LIMIT INTEGER CHECK (NRCURRENT < 10)`);
+    } else {
+      db.exec(`CREATE TRIGGER number_probe BEFORE UPDATE OF NRCURRENT ON ${control}
+        WHEN NEW.NRCURRENT=10 BEGIN
+          SELECT RAISE(${rejectAt === 'abort' ? 'ABORT' : 'ROLLBACK'},'${controlRefusal}');
+        END;`);
+    }
     const prefix = snapshot(observer);
     const events = journal();
     const identity = {
@@ -927,10 +937,40 @@ test('4a XML-imported constraint probe uses scratch numbers and cannot publish o
     const pending = real();
     expect(draft.validate()).toEqual({ kind: 'validated' });
     expect(calls).toEqual([]);
-    expect(draft.probeConstraints()).toMatchObject({
+    expect(pending.header).toMatchObject([{ TITLE: 'A' }]);
+    expect(pending.detail.map((row) => [row.POS, String(row.SERIAL).trimEnd()])).toEqual([
+      [1, 'real A'],
+    ]);
+    expect(pending.versions.find((row) => row.table_id === 'H')!.token).not.toBe(
+      prefix.versions.find((row) => row.table_id === 'H')!.token,
+    );
+    const result = draft.probeConstraints();
+    const checkpoint = () =>
+      tx.checkpoint(owner, 'explicit', { kind: 'explicit', permitted: true });
+    if (rejectAt === 'rollback') {
+      expect(result).toMatchObject({
+        kind: 'terminal',
+        fault: { kind: 'failed', cause: { message: controlRefusal } },
+      });
+      expect(checkpoint()).toEqual({ kind: 'refused', reason: 'stale' });
+      expect(calls).toEqual(['trial', 'discard']);
+      expect(receipts).toEqual([]);
+      expect(snapshot(db)).toEqual(prefix);
+      expect(snapshot(observer)).toEqual(prefix);
+      expect(journal()).toEqual(events);
+      return;
+    }
+    expect(result).toMatchObject({
       kind: 'rejected',
       error: {
-        message: expect.stringContaining('trial constraint after two provisional allocations'),
+        status: 422,
+        message: expect.stringContaining(
+          rejectAt === 'insert'
+            ? 'trial constraint after two provisional allocations'
+            : rejectAt === 'check'
+              ? 'CHECK constraint failed'
+              : controlRefusal,
+        ),
       },
     });
     expect(scratchImages[0]!.header).toMatchObject([{ TITLE: 'trial title' }]);
@@ -938,33 +978,35 @@ test('4a XML-imported constraint probe uses scratch numbers and cannot publish o
       [1, 'real A'],
       [2, 'P0008'],
     ]);
-    expect(scratchImages[0]!.control).toMatchObject([{ NRCURRENT: 10 }]);
+    expect(scratchImages[0]!.control).toMatchObject([
+      { NRCURRENT: rejectAt === 'insert' ? 10 : 9 },
+    ]);
     expect(real()).toEqual(pending);
     expect(snapshot(observer)).toEqual(prefix);
     expect(journal()).toEqual(events);
     expect(receipts).toEqual([]);
     expect(session.attributes).toEqual({ BU: '1' });
 
-    manual(insert(2, 'real B') + update('B'));
-    const expected = real();
+    const withB = rejectAt === 'insert';
+    if (withB) manual(insert(2, 'real B') + update('B'));
+    // For both ordinary numbering-UPDATE refusals the first explicit commit
+    // must contain only A, with its exact pending audit and version tokens.
+    const expected = withB ? real() : pending;
     expect(expected.audit.slice(prefix.audit.length).map((row) => row.operation)).toEqual([
       'operator-update',
       'operator-insert',
-      'operator-insert',
-      'operator-update',
+      ...(withB ? ['operator-insert', 'operator-update'] : []),
     ]);
     expect(expected.control).toEqual(prefix.control);
-    expect(expected.versions.filter((v) => v.table_id === 'D').map((v) => v.record_key)).toEqual([
-      '["1","1"]',
-      '["1","2"]',
-    ]);
-    expect(tx.checkpoint(owner, 'explicit', { kind: 'explicit', permitted: true })).toEqual({
+    expect(expected.versions.filter((v) => v.table_id === 'D').map((v) => v.record_key)).toEqual(
+      withB ? ['["1","1"]', '["1","2"]'] : ['["1","1"]'],
+    );
+    expect(checkpoint()).toEqual({
       kind: 'committed',
       receipt: expect.objectContaining({
         epoch: borrowed.epoch,
         reason: 'explicit',
-        changedRows: 4,
-        auditRows: 4,
+        auditRows: withB ? 4 : 2,
         outputIds: [],
       }),
     });
@@ -974,7 +1016,7 @@ test('4a XML-imported constraint probe uses scratch numbers and cannot publish o
       tx,
       owner,
       document,
-      headerWrite({ ...key, TITLE: 'not saved' }, 'B'),
+      headerWrite({ ...key, TITLE: 'not saved' }, withB ? 'B' : 'A'),
       [],
     );
     expect(beforeRewind.validate()).toEqual({ kind: 'validated' });
@@ -993,7 +1035,12 @@ test('4a XML-imported constraint probe uses scratch numbers and cannot publish o
     observer.close();
     db.close();
   }
-});
+}
+
+test.each(['insert', 'check', 'abort', 'rollback'] as const)(
+  '4a XML-imported scratch numbering and next explicit checkpoint (%s)',
+  checkScratchNumbering,
+);
 
 for (const type of ['XF110', 'XF310'] as const)
   test(`${type} imported and Web-edited definitions checkpoint composite-key business/history/version state through the same frame`, async () => {

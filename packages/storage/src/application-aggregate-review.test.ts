@@ -291,7 +291,7 @@ test('4b keeps the live aggregate field/Map across wait and rewind without expor
     expect(b.versions).not.toEqual(prefix.versions);
     expect(tx.checkpoint(owner, 'real-B', { kind: 'explicit', permitted: true })).toMatchObject({
       kind: 'committed',
-      receipt: { changedRows: 1, auditRows: 1, outputIds: [] },
+      receipt: { auditRows: 1, outputIds: [] },
     });
     expect(f.raw()).toEqual(b);
     arm(false);

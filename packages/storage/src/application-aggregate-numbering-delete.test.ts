@@ -510,7 +510,6 @@ test('4a validates an immutable XF310 draft on real pending rows and never commi
       receipt: expect.objectContaining({
         epoch,
         reason: 'explicit',
-        changedRows: 4,
         auditRows: 4,
         outputIds: [],
       }),

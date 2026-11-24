@@ -8,7 +8,7 @@ import { wire } from './application-record-values';
 import { applicationSqlValue } from './application-physical-values';
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
-import { StorageError, terminalHostError } from './errors';
+import { isTerminalHostError, StorageError, terminalHostError } from './errors';
 import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 import { withSqlPolicy } from './connection-sql-policy';
 import { authorizeConnection } from './connection-authorization';
@@ -431,10 +431,37 @@ function read(db: DatabaseSync, target: NumberTarget): NumberState {
 }
 const same = (a: NumberState, b: NumberState) => columns.every((key) => a[key] === b[key]);
 function mirror(db: DatabaseSync, target: NumberTarget, state: NumberState) {
-  const result = db
-    .prepare('UPDATE ' + quote(target.physical) + ' SET NRCURRENT=?,UPDCOUNTER=? WHERE IDNUMBER=?')
-    .run(state.NRCURRENT, state.UPDCOUNTER, target.key);
-  if (result.changes !== 1) failure('制御行への反映に失敗しました。');
+  const statement = db.prepare(
+    'UPDATE ' + quote(target.physical) + ' SET NRCURRENT=?,UPDCOUNTER=? WHERE IDNUMBER=?',
+  );
+  const trial = trialNumbering.has(db);
+  const hadTransaction = trial && db.isTransaction;
+  let changes: number | bigint;
+  try {
+    changes = statement.run(state.NRCURRENT, state.UPDCOUNTER, target.key).changes;
+  } catch (error) {
+    // Interpret a statement constraint only inside the disposable lane. A
+    // lost scratch transaction (e.g. RAISE(ROLLBACK)), auth/IO, and failures
+    // outside the UPDATE itself must still reach the coordinator as faults.
+    if (
+      trial &&
+      !isTerminalHostError(error) &&
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'ERR_SQLITE_ERROR' &&
+      'errcode' in error &&
+      typeof error.errcode === 'number' &&
+      (error.errcode & 0xff) === 19 &&
+      db.isOpen &&
+      (!hadTransaction || db.isTransaction)
+    ) {
+      const refusal = new StorageError('確認用の仮採番が制約に違反しました: ' + error.message, 422);
+      refusal.cause = error;
+      throw refusal;
+    }
+    throw error;
+  }
+  if (changes !== 1) failure('制御行への反映に失敗しました。');
 }
 function replay(db: DatabaseSync, log: DatabaseSync, id: string) {
   trackNumberingChanges(db, () => replayEvents(db, log, id));
