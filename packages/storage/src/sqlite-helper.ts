@@ -12,6 +12,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -115,9 +116,9 @@ guard.on('message', async message => {
 // complete reply. The caller distinguishes pre-ack failure from an acknowledged
 // backup failure, which must never be retried.
 const proxySource = `
-const { workerData } = require('node:worker_threads');
+const { parentPort, workerData } = require('node:worker_threads');
 const { spawn } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync, readlinkSync } = require('node:fs');
 const port = workerData.port;
 const signal = new Int32Array(workerData.signal);
 function emit(message) {
@@ -166,6 +167,9 @@ child.on('exit', () => {
     failed = true;
     return;
   }
+  // The owner's request port closes after its synchronous grace. Notify on
+  // the worker channel as well so a late reap can retire its exact generation.
+  parentPort.postMessage('reaped');
   if (raceReap) {
     // Test-only ordering: failure is already queued, and exit precedes owner handling.
     Atomics.store(signal, 2, 1);
@@ -177,7 +181,18 @@ child.stdin.on('error', () => fail());
 child.stdout.on('error', () => fail());
 child.stderr.on('error', () => fail());
 child.stderr.resume();
-if (child.pid) emit({ type: 'spawn', pid: child.pid });
+if (child.pid) {
+  // Snapshot in the spawning turn, before this proxy can reap the child.
+  // The owner may not read the report until the numeric PID has been reused.
+  let stat;
+  if (process.platform === 'linux') {
+    try {
+      if (readlinkSync('/proc/self') === String(process.pid))
+        stat = readFileSync('/proc/' + child.pid + '/stat', 'utf8');
+    } catch {}
+  }
+  emit({ type: 'spawn', pid: child.pid, stat });
+}
 let ready = false;
 let request;
 let killOnAck = false;
@@ -237,7 +252,7 @@ function line(buffer) {
     if (killOnAck) {
       killOnAck = false;
       try { child.kill('SIGKILL'); } catch {}
-      if (fault === 'delay-reap' && reapGate) {
+      if (reapGate) {
         // Test-only ordering: report the pipe failure a still-running proxy
         // produces, then hold this loop on the test's gate file, so the child
         // is an unreaped zombie before this loop observes and reaps its exit.
@@ -285,13 +300,29 @@ const PROXY_LIVENESS_NS = 10_000_000_000n;
 const READ_PROXY_LIVENESS_NS = 1_500_000_000n;
 const STOP_REQUEST_MS = 200;
 const CHILD_EXIT_WAIT_MS = 5_000;
-type Client = { worker: Worker; port: MessagePort; signal: Int32Array; pid?: number };
-type HelperMessage = { type: string; pid?: number; at?: string; body?: string; exited?: boolean };
+// Object identity, not the numeric PID, distinguishes successive children.
+type ChildGeneration = { readonly pid: number; owners: number };
+type ChildExit = 'zombie' | 'reaped';
+type Client = { worker: Worker; port: MessagePort; signal: Int32Array; child?: ChildGeneration };
+type HelperMessage = {
+  type: string;
+  pid?: number;
+  stat?: string;
+  at?: string;
+  body?: string;
+  exited?: boolean;
+};
 type HelperResult =
   | { kind: 'reply'; body: string }
   | { kind: 'fallback' }
   | { kind: 'deadline' }
   | { kind: 'failed'; message: string; childExitConfirmed: boolean; childPid?: number };
+
+// copySQLiteSnapshotSync constructs the error synchronously from the failed
+// result. Capture the generation there, so a later retain of that error can't
+// pick up a new child just because its PID is the same.
+let retentionOffer: { child: ChildGeneration; claimed: boolean } | undefined;
+const errorChildren = new WeakMap<SQLiteHelperExitUnconfirmed, ChildGeneration>();
 
 /** The child did not exit within the bounded wait. Private copy directories
  * must not be removed while it may still be writing into them. */
@@ -301,6 +332,11 @@ export class SQLiteHelperExitUnconfirmed extends Error {
     readonly childPid?: number,
   ) {
     super(message);
+    const offer = retentionOffer;
+    if (offer && !offer.claimed && offer.child.pid === childPid) {
+      offer.claimed = true;
+      errorChildren.set(this, offer.child);
+    }
   }
 }
 // Each importing JS thread owns its helper. It permits only one request at a
@@ -318,11 +354,11 @@ let faultOnce:
   | 'during-backup'
   | 'pause-proxy'
   | 'failure-reap'
-  | 'delay-reap'
   | 'reap-silent'
   | 'stop-notice'
   | undefined;
 let reapGateOnce: string | undefined;
+let onZombieGrace: (() => void) | undefined;
 let forceUnconfirmedOnce = false;
 let lastDisposeConfirmed = false;
 let reclaimProbe: ((pid: number) => boolean) | undefined;
@@ -335,6 +371,7 @@ let fallbacks = 0;
 type DirectoryIdentity = { dev: bigint; ino: bigint };
 type RetainedPending = {
   childPid: number | undefined;
+  child?: ChildGeneration;
   identity?: DirectoryIdentity;
   markerId?: string;
 };
@@ -348,10 +385,33 @@ const PRIVATE_COPY_NAME = /^(?:\.pending-checkpoint-|\.backup-export-|\.subdb-)[
 const positivePid = (pid: unknown): pid is number =>
   typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0;
 
+function releaseChild(child: ChildGeneration | undefined) {
+  if (child && --child.owners === 0) procIdentities.delete(child);
+}
+
+function releaseRetentionOffer(offer = retentionOffer) {
+  if (!offer || retentionOffer !== offer) return;
+  retentionOffer = undefined;
+  releaseChild(offer.child);
+}
+
+function releasePending(path: string) {
+  releaseChild(retainedPending.get(path)?.child);
+  retainedPending.delete(path);
+}
+
 export function retainSQLitePending(error: SQLiteHelperExitUnconfirmed, path: string) {
   // Record the directory identity before persisting the marker, so the
   // in-process fast path remains safe even if the marker cannot be written.
   const pending: RetainedPending = { childPid: error.childPid };
+  const child = errorChildren.get(error);
+  if (child && procIdentities.has(child)) {
+    child.owners++;
+    pending.child = child;
+    if (retentionOffer?.child === child) releaseRetentionOffer();
+  }
+  // Transfer the reference before releasing any earlier entry at this path.
+  releasePending(path);
   try {
     pending.identity = directoryIdentity(toNamespacedPath(path));
   } catch {
@@ -521,8 +581,13 @@ export function sweepRetainedSQLitePending(parent: string) {
 }
 function reclaimRetainedPending() {
   for (const [path, pending] of retainedPending) {
-    if (!reclaimGone(pending.childPid) || (!pending.identity && !pending.markerId)) continue;
     const namespaced = toNamespacedPath(path);
+    if (definitelyMissing(namespaced)) {
+      releasePending(path);
+      continue;
+    }
+    if (!reclaimGone(pending.childPid, pending.child) || (!pending.identity && !pending.markerId))
+      continue;
     const claimed = claimAndRemove(namespaced, 'process', (tombstone) => {
       const currentIdentity = directoryIdentity(tombstone);
       if (pending.identity && !sameIdentity(pending.identity, currentIdentity)) return false;
@@ -537,18 +602,43 @@ function reclaimRetainedPending() {
         )
           return false;
       }
-      return reclaimGone(pending.childPid);
+      return reclaimGone(pending.childPid, pending.child);
     });
-    if (claimed) retainedPending.delete(path);
+    if (claimed) releasePending(path);
   }
 }
 
-/** The child's PID is known to the owner only through the proxy's spawn
- * report; record the Linux spawn identity at that moment, once. */
-function noteSpawn(value: Client, pid: number | undefined) {
-  if (!positivePid(pid)) return;
-  value.pid = pid;
-  observeProcIdentity(pid);
+function noteSpawn(value: Client, { pid, stat }: HelperMessage) {
+  if (value.child || !positivePid(pid)) return;
+  const snapshot =
+    posixStateSource?.kind === 'linux'
+      ? procStat(posixStateSource.proc, pid)
+      : stat === undefined
+        ? undefined
+        : parseProcStat(stat, pid);
+  value.child = recordChild(pid, snapshot);
+}
+
+function noteReap(child: ChildGeneration | undefined) {
+  if (child) procIdentities.delete(child);
+}
+
+function isReapNotice(message: HelperMessage) {
+  return message.type === 'exit' || (message.type === 'failure' && message.exited === true);
+}
+
+// Used when the request cannot continue, and only lifecycle messages matter.
+function drainForReap(value: Client) {
+  let received;
+  while ((received = receiveMessageOnPort(value.port))) {
+    const message = received.message as HelperMessage;
+    if (message.type === 'spawn') noteSpawn(value, message);
+    else if (isReapNotice(message)) {
+      noteReap(value.child);
+      return true;
+    }
+  }
+  return false;
 }
 
 function startClient(): Client {
@@ -566,12 +656,16 @@ function startClient(): Client {
     },
     transferList: [port2],
   });
+  const value: Client = { worker, port: port1, signal };
   // A late Worker error must not become an unhandled event in the owner.
   worker.on('error', () => {});
+  worker.on('message', (message) => {
+    if (message === 'reaped') noteReap(value.child);
+  });
   worker.unref();
   port1.unref();
   starts++;
-  return { worker, port: port1, signal };
+  return value;
 }
 
 /** Stop through the proxy's ChildProcess handle; the owner never signals a PID.
@@ -579,75 +673,63 @@ function startClient(): Client {
  * numeric PID is used only for a bounded best-effort existence probe that also
  * recognizes an unreaped child. A backup caller must retain its private files if
  * exit is unconfirmed. */
-function dispose(value: Client, alreadyExited = false, alreadyReaped = false): boolean {
+function dispose(value: Client, observed?: ChildExit, mayRetain = false): boolean {
   if (client === value) client = undefined;
   const forceUnconfirmed = forceUnconfirmedOnce;
   forceUnconfirmedOnce = false;
-  let exited = alreadyExited;
-  let reaped = alreadyReaped;
-  if (!exited) {
+  if (!observed) {
     try {
       value.port.postMessage({ type: 'stop' });
     } catch {
       /* proxy unavailable */
     }
     const until = process.hrtime.bigint() + BigInt(STOP_REQUEST_MS) * 1_000_000n;
-    while (!exited && process.hrtime.bigint() < until) {
-      const sequence = Atomics.load(value.signal, 0);
-      let received;
-      while ((received = receiveMessageOnPort(value.port))) {
-        const message = received.message as HelperMessage;
-        if (message.type === 'spawn') noteSpawn(value, message.pid);
-        else if (message.type === 'exit' || (message.type === 'failure' && message.exited)) {
-          exited = true;
-          reaped = true;
-        }
-      }
-      if (!exited) Atomics.wait(value.signal, 0, sequence, 20);
-    }
-  }
-  // Z means dead but not reaped. Only two observations complete a reap: the
-  // proxy's exit report (authoritative even if the PID was reused) or the PID
-  // leaving the table (ESRCH, which is a confirmed exit without a notice).
-  // When only a zombie is known, keep waiting within the bounded grace for one
-  // of those, so a child the proxy could still reap is not left behind as a
-  // zombie once this thread (and then the proxy) is torn down.
-  if (!reaped && value.pid) {
-    const until = process.hrtime.bigint() + BigInt(CHILD_EXIT_WAIT_MS) * 1_000_000n;
     while (process.hrtime.bigint() < until) {
-      let received;
-      while ((received = receiveMessageOnPort(value.port))) {
-        const message = received.message as HelperMessage;
-        if (message.type === 'spawn') noteSpawn(value, message.pid);
-        else if (message.type === 'exit' || (message.type === 'failure' && message.exited)) {
-          exited = true;
-          reaped = true;
-        }
-      }
-      if (reaped) break;
-      if (pidLeftTable(value.pid)) {
-        exited = true;
+      const sequence = Atomics.load(value.signal, 0);
+      if (drainForReap(value)) {
+        observed = 'reaped';
         break;
       }
-      // Signal 0 only probes existence; it never signals the PID. childGone
-      // also resolves an unreaped zombie, which waiting alone cannot clear.
-      if (!exited && childGone(value.pid)) exited = true;
-      Atomics.wait(value.signal, 0, Atomics.load(value.signal, 0), 25);
+      Atomics.wait(value.signal, 0, sequence, 20);
+    }
+  }
+  const child = value.child;
+  // Z means dead but not reaped. Keep waiting within the bounded grace for
+  // the proxy's report or the first ESRCH, even after confirming a zombie.
+  if (observed !== 'reaped' && child) {
+    let signalledZombieGrace = false;
+    const until = process.hrtime.bigint() + BigInt(CHILD_EXIT_WAIT_MS) * 1_000_000n;
+    while (process.hrtime.bigint() < until) {
+      const sequence = Atomics.load(value.signal, 0);
+      if (drainForReap(value)) {
+        observed = 'reaped';
+        break;
+      }
+      observed = probeChildExit(child.pid, child, observed !== 'zombie') ?? observed;
+      if (observed === 'reaped') break;
+      if (observed === 'zombie' && !signalledZombieGrace) {
+        signalledZombieGrace = true;
+        onZombieGrace?.();
+      }
+      Atomics.wait(value.signal, 0, sequence, 25);
     }
   }
   value.port.close();
-  // Only the proxy's ChildProcess handle can reap the child. Terminating its
-  // worker first would orphan an unreaped child forever, so stop it only once
-  // the PID has left the process table entirely; otherwise the unref'd proxy
-  // stays as the reaper and ends by itself once the child has exited.
-  if (exited && !pidEntryRemains(value.pid)) void value.worker.terminate();
-  // A confirmed exit with an empty PID entry leaves the record useless; an
-  // unconfirmed exit or a remaining entry keeps it for later reclamation.
-  if (exited && value.pid !== undefined && pidLeftTable(value.pid))
-    procIdentities.delete(value.pid);
+  // Only the proxy can reap the child. If a PID entry remains, let the unref'd
+  // proxy finish on its own. This last probe is for worker teardown only, not
+  // a condition on retiring a generation from an earlier notice or ESRCH.
+  if (observed && (!child || probeChildExit(child.pid, child, false) === 'reaped'))
+    void value.worker.terminate();
+  const confirmed = !forceUnconfirmed && (observed !== undefined || !child);
+  if (!confirmed && mayRetain && child && procIdentities.has(child)) {
+    // Lend the client reference to the synchronous backup error/retain path.
+    // An ignored failure is not an owner beyond the current turn.
+    const offer = (retentionOffer = { child, claimed: false });
+    queueMicrotask(() => releaseRetentionOffer(offer));
+  } else releaseChild(child);
   reclaimRetainedPending();
-  lastDisposeConfirmed = exited;
-  return !forceUnconfirmed && (exited || value.pid === undefined);
+  lastDisposeConfirmed = observed !== undefined;
+  return confirmed;
 }
 
 // Each importing JS thread owns its helper. When a worker thread's event loop
@@ -662,67 +744,45 @@ if (!isMainThread)
     if (client) dispose(client);
   });
 
-/** Whether any process-table entry for the PID remains, which for one of our
- * killed children means it has not been reaped yet. An error other than a
- * successful probe means the entry cannot still be this child's zombie: PID
- * reuse requires the original child to have been fully reaped first. */
-function pidEntryRemains(pid: number | undefined): boolean {
-  if (!pid) return false;
-  try {
-    // Signal 0 only probes existence; it never sends a signal to this PID.
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** ESRCH only: the PID has left the process table, so nothing can still be
- * reaped. A permission error keeps a possibly recycled entry conservatively
- * present, exactly like childGone. */
-function pidLeftTable(pid: number | undefined): boolean {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ESRCH';
-  }
-}
-
-/** An unreaped POSIX child remains in the table as a zombie while kill(pid, 0)
- * still succeeds. Such an entry has already exited, cannot run or write again,
- * and its PID cannot be recycled while it exists, so it is confirmed gone.
- * Windows has no zombie state and is left unchanged. */
 type PsProbe = { command: string; prefix: string[] };
-type PosixStateSource = { kind: 'linux' | 'darwin'; procRoot?: string; ps?: PsProbe };
+type ProcReader = { readSelf: () => string; readStat: (pid: number) => string };
+type PosixStateSource = { kind: 'linux'; proc: ProcReader } | { kind: 'darwin'; ps: PsProbe };
 let posixStateSource: PosixStateSource | undefined;
+const linuxProc: ProcReader = {
+  readSelf: () => readlinkSync('/proc/self'),
+  readStat: (pid) => readFileSync(`/proc/${pid}/stat`, 'utf8'),
+};
 
-// The Linux classification is conclusive only for our own children: the
-// identity recorded at spawn (parent and start time) cannot be satisfied by a
-// numeric coincidence, and only the recorded child's own proxy can reap it.
 type ProcIdentity = { ppid: number; starttime: string };
-const procIdentities = new Map<number, ProcIdentity>();
+const procIdentities = new Map<ChildGeneration, ProcIdentity>();
 
-type ProcStat = { state: string; ppid: number; numThreads: number; starttime: string };
+type ProcStat = ProcIdentity & { state: string; numThreads: number };
 
-function procStat(root: string, entry: string): ProcStat | undefined {
+function procStat(proc: ProcReader, pid: number): ProcStat | undefined {
   let stat: string;
   try {
-    // "pid (comm) state ppid ..."; comm may contain spaces and parentheses, so
-    // the fields are parsed after the final closing parenthesis.
-    stat = readFileSync(`${root}/${entry}/stat`, 'utf8');
+    // Check at both spawn and probe: PPID and tick-based starttime can match
+    // by coincidence when /proc describes a different PID namespace.
+    if (proc.readSelf() !== String(process.pid)) return undefined;
+    stat = proc.readStat(pid);
   } catch {
     // A missing entry is not proof of exit (for example a chroot without a
     // mounted /proc); the next signal-0 probe observes ESRCH once it is gone.
     return undefined;
   }
+  return parseProcStat(stat, pid);
+}
+
+function parseProcStat(stat: string, pid: number): ProcStat | undefined {
+  // "pid (comm) state ppid ..."; comm can contain spaces and parentheses.
+  const endOfComm = stat.lastIndexOf(')');
+  if (endOfComm < 0 || !stat.startsWith(`${pid} (`)) return undefined;
   const fields = stat
-    .slice(stat.lastIndexOf(')') + 1)
+    .slice(endOfComm + 1)
     .trim()
     .split(/\s+/);
   // state(3), ppid(4) ... num_threads(20), starttime(22) follow the comm field.
-  if (fields.length < 20) return undefined;
+  if (fields.length < 20 || !/^\d+$/.test(fields[19]!)) return undefined;
   const ppid = Number(fields[1]);
   const numThreads = Number(fields[17]);
   if (!Number.isSafeInteger(ppid) || ppid <= 0 || !Number.isSafeInteger(numThreads))
@@ -730,35 +790,24 @@ function procStat(root: string, entry: string): ProcStat | undefined {
   return { state: fields[0]!, ppid, numThreads, starttime: fields[19]! };
 }
 
-function posixProcRoot(): string | undefined {
-  const source = posixStateSource;
-  const linux = source ? source.kind === 'linux' : process.platform === 'linux';
-  return linux ? (source?.procRoot ?? '/proc') : undefined;
+function posixProc(): ProcReader | undefined {
+  if (posixStateSource)
+    return posixStateSource.kind === 'linux' ? posixStateSource.proc : undefined;
+  return process.platform === 'linux' ? linuxProc : undefined;
 }
 
-/** Record the spawn identity of a helper child. Only the child's own proxy can
- * reap it, so a zombie we confirm must be our own child: the parent recorded
- * here is this process, and a failed read or a foreign parent disables zombie
- * confirmation for that child, which is conservatively "alive". */
-function observeProcIdentity(pid: number) {
-  const root = posixProcRoot();
-  if (!root) return;
-  const stat = procStat(root, String(pid));
-  if (!stat || stat.ppid !== process.pid) {
-    procIdentities.delete(pid);
-    return;
-  }
-  procIdentities.set(pid, { ppid: stat.ppid, starttime: stat.starttime });
+function recordChild(pid: number, stat?: ProcStat): ChildGeneration {
+  const child: ChildGeneration = { pid, owners: 1 };
+  if (stat?.ppid === process.pid)
+    procIdentities.set(child, { ppid: stat.ppid, starttime: stat.starttime });
+  return child;
 }
 
-function zombieFromProc(root: string, pid: number): boolean {
-  // A separate namespace preflight is redundant here: the recorded parent is
-  // this process and the start time identifies one process instance, so a
-  // foreign /proc can only satisfy both by describing the very same process,
-  // while a chroot without /proc simply leaves no record at all.
-  const identity = procIdentities.get(pid);
+function zombieFromProc(proc: ProcReader, child: ChildGeneration | undefined): boolean {
+  if (!child) return false;
+  const identity = procIdentities.get(child);
   if (!identity) return false;
-  const stat = procStat(root, String(pid));
+  const stat = procStat(proc, child.pid);
   if (!stat) return false;
   return (
     stat.state === 'Z' &&
@@ -788,42 +837,37 @@ function zombieFromPs(probe: PsProbe, pid: number): boolean {
   return fields.length === 1 && /^Z[+<>slLW]*$/.test(fields[0]!);
 }
 
-function zombieConfirmed(pid: number): boolean {
+function zombieConfirmed(pid: number, child: ChildGeneration | undefined): boolean {
+  const proc = posixProc();
+  if (proc) return zombieFromProc(proc, child);
   const source = posixStateSource;
-  const linux = source ? source.kind === 'linux' : process.platform === 'linux';
-  const darwin = source ? source.kind === 'darwin' : process.platform === 'darwin';
-  if (linux) return zombieFromProc(source?.procRoot ?? '/proc', pid);
-  if (darwin) return zombieFromPs(source?.ps ?? { command: '/bin/ps', prefix: [] }, pid);
-  return false;
+  if (source?.kind === 'darwin') return zombieFromPs(source.ps, pid);
+  return process.platform === 'darwin' && zombieFromPs({ command: '/bin/ps', prefix: [] }, pid);
 }
 
-/** Only a confirmed exit counts: ESRCH, or an unreaped zombie which is equally
- * dead. Permission errors and PID reuse must conservatively keep a potentially
- * live writer's backup pending. */
-function childGone(pid: number | undefined): boolean {
-  if (!pid) return false;
+/** A notice or ESRCH ends the generation's record; Z alone does not. An
+ * unknown PID, failed state read, or permission error proves nothing. */
+function probeChildExit(
+  pid: number | undefined,
+  child?: ChildGeneration,
+  checkZombie = true,
+): ChildExit | undefined {
+  if (!positivePid(pid)) return undefined;
   try {
     // Signal 0 only probes existence; it never sends a signal to this PID.
     process.kill(pid, 0);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
-    // The PID left the table entirely: any future probe confirms through
-    // ESRCH without a record, so the identity is of no further use.
-    procIdentities.delete(pid);
-    return true;
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return undefined;
+    noteReap(child);
+    return 'reaped';
   }
-  // Signal 0 also succeeds for an unreaped zombie on POSIX. The identity is
-  // deliberately kept so repeated probes of the same dead child stay
-  // conclusive and idempotent: a stale record cannot confirm a foreign
-  // process (its parent differs), and a new child of ours at the same PID
-  // re-records its own identity at spawn.
-  return zombieConfirmed(pid);
+  return checkZombie && zombieConfirmed(pid, child) ? 'zombie' : undefined;
 }
 
 // Test injection applies only to retained-copy reclamation, never to the
 // helper's live-backup protocol or disposal.
-function reclaimGone(pid: number | undefined) {
-  return positivePid(pid) && (reclaimProbe ? reclaimProbe(pid) : childGone(pid));
+function reclaimGone(pid: number | undefined, child?: ChildGeneration) {
+  return positivePid(pid) && (reclaimProbe ? reclaimProbe(pid) : !!probeChildExit(pid, child));
 }
 
 /** Internal synchronous transport. A failure is deliberately distinguished from
@@ -832,6 +876,7 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
   if (inFlight) throw new Error('SQLite helper does not permit re-entrant requests.');
   inFlight = true;
   try {
+    releaseRetentionOffer();
     reclaimRetainedPending();
     if (forcedFallbacks > 0) {
       forcedFallbacks--;
@@ -854,14 +899,15 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
     let backupPipeFailure = false;
     const fault = faultOnce;
     faultOnce = undefined;
-    const failed = (exited = false, reaped = exited): HelperResult => {
-      const childExitConfirmed = dispose(value, exited, reaped);
-      if (kind === 'backup' && acknowledged)
+    const failed = (observed?: ChildExit): HelperResult => {
+      const mayRetain = kind === 'backup' && acknowledged;
+      const childExitConfirmed = dispose(value, observed, mayRetain);
+      if (mayRetain)
         return {
           kind: 'failed',
           message: 'SQLite backup helper exited after acknowledgment.',
           childExitConfirmed,
-          childPid: value.pid,
+          childPid: value.child?.pid,
         };
       fallbacks++;
       return { kind: 'fallback' };
@@ -887,17 +933,10 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
         let received;
         while ((received = receiveMessageOnPort(value.port))) {
           const message = received.message as HelperMessage;
-          if (message.type === 'spawn') noteSpawn(value, message.pid);
-          else if (message.type === 'failure') {
-            // A pipe error is not proof that an acknowledged backup's child died.
-            if (kind === 'backup' && acknowledged && !message.exited) {
-              backupPipeFailure = true;
-              continue;
-            }
-            // An observed exit is already reaped; never signal a possibly reused PID.
-            return failed(message.exited);
-          } else if (message.type === 'exit' && kind === 'backup' && acknowledged) {
-            return failed(true);
+          if (message.type === 'spawn') noteSpawn(value, message);
+          else if (isReapNotice(message)) {
+            noteReap(value.child);
+            return failed('reaped');
           } else if (message.type === 'ack' && !acknowledged && message.at) {
             acknowledged = true;
             if (fault === 'read-after-ack') testAckObserved = true;
@@ -913,6 +952,7 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
           } else if (message.type === 'result' && finished && message.body !== undefined) {
             return { kind: 'reply', body: message.body };
           } else {
+            // A transport/pipe failure is not proof that a backup writer died.
             if (kind === 'backup' && acknowledged) backupPipeFailure = true;
             else return failed();
           }
@@ -931,13 +971,16 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
           if (kind === 'backup' && acknowledged) {
             // A stalled proxy can be healthy but unscheduled. A recycled PID can
             // only make this probe conservatively report alive and keep waiting.
-            if (childGone(value.pid)) return failed(true, false);
+            const observed = probeChildExit(value.child?.pid, value.child);
+            if (observed) return failed(observed);
           } else return failed();
         }
         // There is no backup deadline after acknowledgement, even after result
         // production. Probe after a pipe error too, but keep waiting while alive.
-        if (kind === 'backup' && acknowledged && backupPipeFailure && childGone(value.pid))
-          return failed(true, false);
+        if (kind === 'backup' && acknowledged && backupPipeFailure) {
+          const observed = probeChildExit(value.child?.pid, value.child);
+          if (observed) return failed(observed);
+        }
         const remaining =
           kind === 'backup' && acknowledged
             ? PROXY_LIVENESS_NS
@@ -959,10 +1002,14 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
     } catch {
       if (kind === 'backup' && acknowledged) {
         // Do not turn a transport exception into an inferred backup failure.
-        // If its PID was reused, this safely waits rather than deleting a writer.
-        while (!childGone(value.pid))
-          Atomics.wait(value.signal, 0, Atomics.load(value.signal, 0), HEARTBEAT_MS);
-        return failed(true, false);
+        // Still accept an authoritative reap report even after PID reuse.
+        for (;;) {
+          const sequence = Atomics.load(value.signal, 0);
+          if (drainForReap(value)) return failed('reaped');
+          const observed = probeChildExit(value.child?.pid, value.child);
+          if (observed) return failed(observed);
+          Atomics.wait(value.signal, 0, sequence, HEARTBEAT_MS);
+        }
       }
       return failed();
     }
@@ -973,9 +1020,21 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
 
 /** Explicit internal test hook, not a product configuration surface. */
 export const __sqliteHelperTest = {
-  pid: () => client?.pid,
-  childGone: (pid: number | undefined) => childGone(pid),
-  observeProcIdentity: (pid: number) => observeProcIdentity(pid),
+  pid: () => client?.child?.pid,
+  childGone: (pid: number | undefined) => !!probeChildExit(pid),
+  observeProcIdentity: (pid: number) => {
+    const proc = posixProc();
+    const child = recordChild(pid, proc && procStat(proc, pid));
+    return {
+      gone: () => !!probeChildExit(pid, child),
+      reap: () => noteReap(child),
+      release: () => releaseChild(child),
+    };
+  },
+  procIdentityCount: () => procIdentities.size,
+  observeZombieGrace: (observer: (() => void) | undefined) => {
+    onZombieGrace = observer;
+  },
   setPosixStateSource: (source: PosixStateSource | undefined) => {
     posixStateSource = source;
   },
@@ -1001,6 +1060,7 @@ export const __sqliteHelperTest = {
     forcedFallbacks = 0;
     killOnAckOnce = false;
     reapGateOnce = undefined;
+    onZombieGrace = undefined;
     faultOnce = undefined;
     forceUnconfirmedOnce = false;
     raceOrderObserved = false;
@@ -1043,7 +1103,6 @@ export const __sqliteHelperTest = {
     faultOnce = 'pause-proxy';
   },
   delayReapGateOnce: (gate: string) => {
-    faultOnce = 'delay-reap';
     reapGateOnce = gate;
   },
   reapSilentOnce: () => {

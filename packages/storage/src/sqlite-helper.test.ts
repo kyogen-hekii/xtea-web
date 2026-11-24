@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { MessagePort, Worker } from 'node:worker_threads';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { oneShotOperatorBootstrap, oneShotOperatorSource } from './application-operator-child';
 import {
@@ -552,71 +552,169 @@ test('an external kill during an acknowledged, locked backup never retries', asy
   }
 });
 
-test.skipIf(!['linux', 'darwin'].includes(process.platform))(
-  'dispose waits within its grace for a gated proxy to reap the killed child',
-  async () => {
+test.skipIf(!['linux', 'darwin'].includes(process.platform)).each(['notice', 'ESRCH'])(
+  'dispose enters the zombie grace before releasing the proxy to reap (%s)',
+  async (via) => {
     const root = mkdtempSync(join(tmpdir(), 'xtea-delay-reap-'));
     const gate = join(root, 'reap-gate');
     const source = join(root, 'source.sqlite');
-    // The main thread blocks inside the synchronous call, so the gate file is
-    // released from a separate thread on a timer. workerData is not a global
-    // in an eval worker; it must be required or the release never happens.
-    const releaser = new Worker(
-      `const { writeFileSync } = require('node:fs');
-       const { workerData } = require('node:worker_threads');
-       setTimeout(() => writeFileSync(workerData.gate, 'release'), workerData.delay);`,
-      { eval: true, workerData: { gate, delay: 1_200 } },
-    );
-    // A releaser failure must surface as the gate never opening, not as an
-    // unhandled worker error.
-    releaser.on('error', () => {});
     const db = new DatabaseSync(source);
+    let pid: number | undefined;
     try {
       db.exec('CREATE TABLE items(n INTEGER); INSERT INTO items VALUES (42)');
       expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
-      const pid = helper.pid()!;
+      pid = helper.pid()!;
       const before = helper.counts();
-      // The proxy kills the child on the acknowledgement but holds its exit
-      // handling behind the gate: the child is an unreaped zombie while
-      // dispose() decides, and the reap happens only when the gate opens.
       helper.killOnAckOnce();
       helper.delayReapGateOnce(gate);
+      if (via === 'ESRCH') helper.reapSilentOnce();
+      let observedBeforeRelease = false;
+      helper.observeZombieGrace(() => {
+        observedBeforeRelease = !existsSync(gate) && alive(pid!);
+        writeFileSync(gate, 'release');
+      });
       const target = join(root, 'backup.sqlite');
-      const start = performance.now();
       expect(() => copySQLiteSnapshotSync(source, target)).toThrow(
         'SQLite backup helper exited after acknowledgment.',
       );
-      const elapsed = performance.now() - start;
-      // dispose() entered while the child was an unreaped zombie, kept waiting,
-      // and returned only after the gated reap: never before the release.
-      expect(elapsed).toBeGreaterThanOrEqual(1_000);
-      expect(elapsed).toBeLessThan(6_000);
+      expect(observedBeforeRelease).toBe(true);
+      expect(existsSync(gate)).toBe(true);
+      // Check immediately at return, not after waiting for a later reap.
+      expect(alive(pid)).toBe(false);
       expect(helper.counts().fallbacks).toBe(before.fallbacks);
       expect(existsSync(target)).toBe(false);
-      // The release really happened before dispose returned; a releaser that
-      // crashed would leave this file missing and the grace unexercised.
-      expect(existsSync(gate)).toBe(true);
-      // Not merely dead: the reaped PID left the table entirely.
-      expect(alive(pid)).toBe(false);
     } finally {
+      writeFileSync(gate, 'release');
       db.close();
-      await releaser.terminate();
+      helper.reset();
+      if (pid) await expectExit(pid);
       rmSync(root, { recursive: true, force: true });
     }
   },
 );
 
-test('an ESRCH reap without a notice confirms the exit immediately', () => {
+test.each([
+  ['notice', 3],
+  ['last retained copy released', 1],
+  ['client released without retention', 1],
+] as const)(
+  'a generation surviving the zombie grace drops its identity on %s',
+  async (end, rounds) => {
+    const root = mkdtempSync(join(tmpdir(), 'xtea-late-reap-'));
+    const source = join(root, 'source.sqlite');
+    const db = new DatabaseSync(source);
+    try {
+      db.exec('CREATE TABLE items(n INTEGER); INSERT INTO items VALUES (42)');
+      for (let i = 0; i < rounds; i++) {
+        const gate = join(root, `reap-gate-${i}`);
+        const pending = mkdtempSync(join(root, '.pending-checkpoint-'));
+        // On Linux use real /proc and signal 0. Elsewhere inject the same
+        // observations to test the generation/notice path, not the OS state.
+        let state = 'S';
+        if (process.platform !== 'linux') injectLinuxProc((pid) => procStatLine(pid, state));
+        expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
+        expect(helper.procIdentityCount()).toBe(1);
+        const pid = helper.pid()!;
+        const realKill = process.kill.bind(process);
+        const spy = vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+          if (process.platform !== 'linux' && target === pid && signal === 0) return true;
+          return realKill(target, signal);
+        });
+        try {
+          helper.killOnAckOnce();
+          helper.delayReapGateOnce(gate);
+          let observedGrace = false;
+          helper.observeZombieGrace(() => {
+            observedGrace = true;
+          });
+          state = 'Z';
+          helper.forceExitUnconfirmedOnce();
+          let error: unknown;
+          try {
+            copySQLiteSnapshotSync(source, join(pending, 'backup.sqlite'));
+          } catch (cause) {
+            error = cause;
+          }
+          expect(error).toBeInstanceOf(SQLiteHelperExitUnconfirmed);
+          if (end === 'client released without retention') {
+            await Promise.resolve(); // let the unused synchronous handoff expire
+            expect(helper.procIdentityCount()).toBe(0);
+          } else {
+            retainSQLitePending(error as SQLiteHelperExitUnconfirmed, pending);
+            expect(helper.procIdentityCount()).toBe(1);
+            if (end === 'last retained copy released') {
+              const second = mkdtempSync(join(root, '.pending-checkpoint-'));
+              retainSQLitePending(error as SQLiteHelperExitUnconfirmed, second);
+              // Neither this path nor the first is being reclaimed by a PID
+              // probe. Remove each copy to exercise the ownership releases.
+              helper.setReclaimProbe(() => false);
+              rmSync(pending, { recursive: true });
+              helper.reset();
+              expect(helper.procIdentityCount()).toBe(1);
+              rmSync(second, { recursive: true });
+              helper.reset();
+              expect(helper.procIdentityCount()).toBe(0);
+            }
+          }
+          expect(observedGrace).toBe(true);
+          expect(existsSync(gate)).toBe(false);
+          expect(alive(pid)).toBe(true);
+          writeFileSync(gate, 'release');
+          if (end === 'notice') {
+            // No probe or release on the way to zero: the copy still owns its
+            // reference and only the old proxy's async notice can end the record.
+            await vi.waitFor(() => expect(helper.procIdentityCount()).toBe(0), { timeout: 5_000 });
+            expect(existsSync(pending)).toBe(true);
+          }
+        } finally {
+          spy.mockRestore();
+          writeFileSync(gate, 'release');
+          helper.reset();
+          await expectExit(pid);
+          rmSync(pending, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test('an ESRCH reap without a notice ends the record even if the PID is then reused', () => {
   const db = database();
   try {
-    // The proxy reaps the killed child but sends no exit report, so only the
-    // empty PID entry can confirm the exit: it must, and without delay.
+    injectLinuxProc();
+    // The proxy reaps the killed child but sends no report.
     helper.reapSilentOnce();
     expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
     const pid = helper.pid()!;
+    expect(helper.procIdentityCount()).toBe(1);
     process.kill(pid, 'SIGKILL');
+    const realKill = process.kill.bind(process);
+    let sawESRCH = false;
+    let countOnReuse: number | undefined;
+    const spy = vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+      if (target !== pid || signal !== 0) return realKill(target, signal);
+      if (sawESRCH) {
+        countOnReuse = helper.procIdentityCount();
+        return true;
+      }
+      try {
+        return realKill(target, signal);
+      } catch (error) {
+        sawESRCH = (error as NodeJS.ErrnoException).code === 'ESRCH';
+        throw error;
+      }
+    });
     const start = performance.now();
-    helper.reset();
+    try {
+      helper.reset();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(sawESRCH).toBe(true);
+    expect(countOnReuse).toBe(0);
     expect(helper.lastDisposeConfirmed()).toBe(true);
     expect(performance.now() - start).toBeLessThan(6_000);
     expect(alive(pid)).toBe(false);
@@ -625,27 +723,93 @@ test('an ESRCH reap without a notice confirms the exit immediately', () => {
   }
 });
 
-test('a reap notice confirms the exit while the PID entry remains', async () => {
+test('a reap notice ends the record while the PID entry remains', async () => {
   const db = database();
+  let pid: number | undefined;
   try {
-    // The proxy reports the child's exit on the stop request without killing
-    // it: the state a reap notice presents when the PID was reused by another
-    // process, so the notice alone must confirm and the grace must not wait.
+    injectLinuxProc();
+    // The proxy reports the child's exit on stop without killing it, mimicking
+    // a reap notice for a PID already reused by another process.
     helper.stopNoticeOnce();
     expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
-    const pid = helper.pid()!;
+    pid = helper.pid()!;
+    expect(helper.procIdentityCount()).toBe(1);
+    const realKill = process.kill.bind(process);
+    let countWhilePresent: number | undefined;
+    const spy = vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+      const present = realKill(target, signal);
+      if (target === pid && signal === 0) countWhilePresent = helper.procIdentityCount();
+      return present;
+    });
     const start = performance.now();
-    helper.reset();
-    const elapsed = performance.now() - start;
+    try {
+      helper.reset();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(countWhilePresent).toBe(0);
     expect(helper.lastDisposeConfirmed()).toBe(true);
-    expect(elapsed).toBeLessThan(2_000);
-    // The PID entry is still present (the child was never killed): the notice,
-    // not the table, ended the grace.
+    expect(performance.now() - start).toBeLessThan(2_000);
     expect(alive(pid)).toBe(true);
-    process.kill(pid, 'SIGKILL');
+  } finally {
+    db.close();
+    if (pid && alive(pid)) {
+      process.kill(pid, 'SIGKILL');
+      await expectExit(pid);
+    }
+  }
+});
+
+test('a transport exception after acknowledgment still drains the reap notice on PID reuse', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-reap-exception-'));
+  const source = join(root, 'source.sqlite');
+  const db = new DatabaseSync(source);
+  try {
+    db.exec('CREATE TABLE items(n INTEGER); INSERT INTO items VALUES (42)');
+    expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    const pid = helper.pid()!;
+    const before = helper.counts();
+    const postMessage = MessagePort.prototype.postMessage;
+    let injected = false;
+    let gaveUpSimulatingReuse = false;
+    let reuseUntil = 0;
+    const post = vi.spyOn(MessagePort.prototype, 'postMessage').mockImplementation(function (
+      this: MessagePort,
+      ...args
+    ) {
+      if (args[0]?.type === 'continue') {
+        injected = true;
+        reuseUntil = performance.now() + 5_000;
+        throw new Error('Injected transport failure');
+      }
+      return postMessage.apply(this, args);
+    });
+    const realKill = process.kill.bind(process);
+    const kill = vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+      if (target === pid && signal === 0 && injected) {
+        // Bound the fixture even if the reap report is ignored by the owner.
+        if (performance.now() < reuseUntil) return true;
+        gaveUpSimulatingReuse = true;
+      }
+      return realKill(target, signal);
+    });
+    try {
+      helper.killOnAckOnce();
+      expect(() => copySQLiteSnapshotSync(source, join(root, 'backup.sqlite'))).toThrow(
+        'SQLite backup helper exited after acknowledgment.',
+      );
+    } finally {
+      post.mockRestore();
+      kill.mockRestore();
+    }
+    expect(injected).toBe(true);
+    expect(gaveUpSimulatingReuse).toBe(false);
+    expect(helper.lastDisposeConfirmed()).toBe(true);
+    expect(helper.counts().fallbacks).toBe(before.fallbacks);
     await expectExit(pid);
   } finally {
     db.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -1526,167 +1690,222 @@ test('the child watchdog exits on owner death even during synchronous SQLite', a
   }
 });
 
-// POSIX keeps a killed, unreaped child in the process table while kill(pid, 0)
-// still succeeds; that state is exactly what FIX-1124a must classify as gone —
-// but only for a child whose spawn identity this process recorded.
-test.skipIf(!['linux', 'darwin'].includes(process.platform))(
-  'an unreaped zombie is confirmed gone only when its spawn identity is recorded',
-  async () => {
-    const gate = new Int32Array(new SharedArrayBuffer(4));
-    // Worker threads of this process own the children, so each child's PPID is
-    // this process (the identity the classifier requires) while the gated
-    // thread is the only possible reaper.
-    const holder = new Worker(
-      `
+async function withHeldChildren(count: number, check: (pids: number[]) => Promise<void>) {
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  // The worker thread owns the ChildProcess handles but has the same process
+  // PID as the test. Its event loop cannot reap while the gate is closed.
+  const holder = new Worker(
+    `
 const { spawn } = require('node:child_process');
 const { parentPort, workerData } = require('node:worker_threads');
-const children = [0, 1].map(() =>
+const children = Array.from({ length: workerData.count }, () =>
   spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }));
-for (const child of children) child.unref();
 parentPort.postMessage(children.map((child) => child.pid));
 const gate = new Int32Array(workerData.gate);
-// A synchronous gate: this thread's event loop cannot reap while blocked, so
-// the killed children stay genuine zombies of this process.
 while (Atomics.load(gate, 0) === 0) Atomics.wait(gate, 0, 0, 100);
-// The holder waits for its children's exits itself and reaps them; PID 1 is
-// never involved, which also holds in containers.
-const keep = setInterval(() => {}, 1000);
-let remaining = children.length;
-for (const child of children)
-  child.on('exit', () => { if (--remaining === 0) clearInterval(keep); });
+// After releasing the gate, the referenced handles keep this thread alive
+// until it reaps its own children. PID 1 is not involved.
 for (const child of children) { try { child.kill('SIGKILL'); } catch {} }
 `,
-      { eval: true, workerData: { gate: gate.buffer } },
-    );
-    // Registered immediately: an early holder exit must not strand the await.
-    const holderExited = once(holder, 'exit');
-    let recordedPid = 0;
-    let unrecordedPid = 0;
-    try {
-      const reported = new Promise<[number, number]>((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error('Holder never reported its children')),
-          10_000,
+    { eval: true, workerData: { count, gate: gate.buffer } },
+  );
+  const holderExited = once(holder, 'exit'); // register before waiting for the PIDs
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pids: number[] = [];
+  try {
+    const [reported] = await Promise.race([
+      once(holder, 'message'),
+      holderExited.then(() => {
+        throw new Error('Holder exited before reporting its children');
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Holder never reported its children')), 10_000);
+      }),
+    ]);
+    expect(reported).toHaveLength(count);
+    expect(reported.every((pid: number) => Number.isSafeInteger(pid) && pid > 0)).toBe(true);
+    pids = reported;
+    await check(pids);
+  } finally {
+    clearTimeout(timer);
+    Atomics.store(gate, 0, 1);
+    Atomics.notify(gate, 0);
+    await holderExited;
+    for (const pid of pids) await expectExit(pid);
+  }
+}
+
+test.skipIf(process.platform !== 'linux')(
+  'an unreaped Linux zombie is confirmed gone only with its recorded identity',
+  () =>
+    withHeldChildren(2, async ([recordedPid, unrecordedPid]) => {
+      const recorded = helper.observeProcIdentity(recordedPid!);
+      try {
+        process.kill(recordedPid!, 'SIGKILL');
+        process.kill(unrecordedPid!, 'SIGKILL');
+        await vi.waitFor(() => expect(recorded.gone()).toBe(true), { timeout: 5_000 });
+        expect(alive(recordedPid!)).toBe(true);
+        expect(recorded.gone()).toBe(true); // the first Z probe did not consume it
+        // Verify the unrecorded child is also Z before testing the negative.
+        // Signal 0 alone would succeed even if the kill hadn't taken effect yet.
+        await vi.waitFor(
+          () => {
+            const stat = readFileSync(`/proc/${unrecordedPid}/stat`, 'utf8');
+            expect(
+              stat
+                .slice(stat.lastIndexOf(')') + 1)
+                .trimStart()
+                .split(/\s+/)[0],
+            ).toBe('Z');
+          },
+          { timeout: 5_000 },
         );
-        holder.once('message', (pids) => {
-          clearTimeout(timer);
-          if (
-            Array.isArray(pids) &&
-            pids.length === 2 &&
-            pids.every((pid) => typeof pid === 'number' && pid > 0)
-          )
-            resolve(pids as [number, number]);
-          else reject(new Error('Holder reported invalid child PIDs'));
-        });
-      });
-      [recordedPid, unrecordedPid] = await Promise.race([
-        reported,
-        holderExited.then(() => {
-          throw new Error('Holder exited before reporting its children');
-        }),
-      ]);
-      // The spawn-time record, as the product takes it for helper children.
-      helper.observeProcIdentity(recordedPid);
-      process.kill(recordedPid, 'SIGKILL');
-      process.kill(unrecordedPid, 'SIGKILL');
-      const until = Date.now() + 2_000;
-      while (!helper.childGone(recordedPid) && Date.now() < until)
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      expect(alive(recordedPid)).toBe(true); // the zombie entry itself remains
-      // Repeated probes of the same recorded child stay conclusive.
-      expect(helper.childGone(recordedPid)).toBe(true);
-      // An equally dead zombie without a recorded identity is not confirmed.
-      expect(alive(unrecordedPid)).toBe(true);
-      expect(helper.childGone(unrecordedPid)).toBe(false);
-      expect(helper.childGone(process.pid)).toBe(false);
-      expect(helper.childGone(undefined)).toBe(false);
-    } finally {
-      // Release the gate: the holder reaps its own children and then exits, so
-      // the test settles without depending on anyone else.
-      Atomics.store(gate, 0, 1);
-      Atomics.notify(gate, 0);
-      await holderExited;
-      if (recordedPid > 0) await expectExit(recordedPid);
-      if (unrecordedPid > 0) await expectExit(unrecordedPid);
-    }
-  },
+        expect(alive(unrecordedPid!)).toBe(true);
+        expect(helper.childGone(unrecordedPid)).toBe(false);
+        expect(helper.childGone(process.pid)).toBe(false);
+        expect(helper.childGone(undefined)).toBe(false);
+      } finally {
+        recorded.release();
+      }
+    }),
 );
 
-test('a Linux zombie is confirmed only by spawn identity, one thread and state', () => {
-  const root = mkdtempSync(join(tmpdir(), 'xtea-proc-identity-'));
-  // A genuinely live child answers signal 0, so childGone can only return
-  // through the classifier: exactly the misreport that must stay impossible.
+test.skipIf(process.platform !== 'darwin')('macOS confirms a killed, unreaped child is gone', () =>
+  withHeldChildren(1, async ([pid]) => {
+    process.kill(pid!, 'SIGKILL');
+    // The gate is still closed; ps must see an actual zombie, not a vanished PID.
+    await vi.waitFor(
+      () => {
+        const result = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {
+          encoding: 'utf8',
+          timeout: 1_000,
+          killSignal: 'SIGKILL',
+        });
+        expect(result.status).toBe(0);
+        expect(result.stdout.trim().startsWith('Z')).toBe(true);
+      },
+      { timeout: 5_000 },
+    );
+    expect(helper.childGone(pid)).toBe(true);
+  }),
+);
+
+function procStatLine(
+  pid: number,
+  state = 'S',
+  ppid = process.pid,
+  threads = 1,
+  starttime = '999',
+) {
+  // After comm: state(3), ppid(4), 15 fields (5..19), num_threads(20),
+  // itrealvalue(21), starttime(22). Include parentheses in comm.
+  return `${pid} (node ) test) ${state} ${ppid}${' 0'.repeat(15)} ${threads} 0 ${starttime}\n`;
+}
+
+function injectLinuxProc(
+  readStat = (pid: number) => procStatLine(pid),
+  readSelf = () => String(process.pid),
+) {
+  helper.setPosixStateSource({ kind: 'linux', proc: { readStat, readSelf } });
+}
+
+test('Linux requires its PID namespace and matching spawn identity, one thread and Z', async () => {
+  // A genuinely live child answers signal 0. Only the injected classifier can
+  // say it's gone, even when the stat fields alone would match perfectly.
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
     stdio: 'ignore',
     windowsHide: true,
   });
-  const writeStat = (state: string, ppid: number, threads: number, starttime: string) => {
-    // Fields after the comm: state(3) ppid(4) pgrp(5) session(6) tty(7)
-    // tpgid(8) flags(9) minflt(10) cminflt(11) majflt(12) cmajflt(13) utime(14)
-    // stime(15) cutime(16) cstime(17) priority(18) nice(19) num_threads(20)
-    // itrealvalue(21) starttime(22); comm may contain spaces and parentheses.
-    const fields = [
-      state,
-      String(ppid),
-      '1',
-      '1',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      '0',
-      String(threads),
-      '0',
-      starttime,
-    ];
-    mkdirSync(join(root, String(child.pid)), { recursive: true });
-    writeFileSync(
-      join(root, String(child.pid), 'stat'),
-      `${child.pid} (node) ${fields.join(' ')}\n`,
-    );
+  const exited = once(child, 'exit');
+  const records: ReturnType<typeof helper.observeProcIdentity>[] = [];
+  const record = () => {
+    const generation = helper.observeProcIdentity(child.pid!);
+    records.push(generation);
+    return generation;
   };
+  const ownPid = String(process.pid);
+  const otherPid = process.pid + 1;
+  let self: string | undefined = ownPid;
+  let stat: string | undefined;
+  const writeStat = (...fields: Parameters<typeof procStatLine>) =>
+    (stat = procStatLine(...fields));
   try {
     expect(child.pid).toBeGreaterThan(0);
-    helper.setPosixStateSource({ kind: 'linux', procRoot: root });
-    // Without a recorded spawn identity nothing is confirmable, including a
-    // foreign PID (such as a marker child of another process).
-    writeStat('Z', process.pid, 1, '999');
-    expect(helper.childGone(child.pid!)).toBe(false);
-    // A foreign parent or a failed read disables confirmation for the child.
-    writeStat('S', 4242, 1, '77');
-    helper.observeProcIdentity(child.pid!);
-    writeStat('Z', 4242, 1, '77');
-    expect(helper.childGone(child.pid!)).toBe(false);
-    helper.observeProcIdentity(child.pid!);
-    rmSync(join(root, String(child.pid)), { recursive: true, force: true });
-    expect(helper.childGone(child.pid!)).toBe(false);
-    // With our identity recorded, any mismatch stays alive.
-    writeStat('S', process.pid, 1, '999');
-    helper.observeProcIdentity(child.pid!);
-    writeStat('Z', 4242, 1, '999');
-    expect(helper.childGone(child.pid!)).toBe(false);
-    writeStat('Z', process.pid, 1, '4242');
-    expect(helper.childGone(child.pid!)).toBe(false);
-    writeStat('Z', process.pid, 3, '999');
-    expect(helper.childGone(child.pid!)).toBe(false);
-    writeStat('S', process.pid, 1, '999');
-    expect(helper.childGone(child.pid!)).toBe(false);
-    // The recorded identity, a zombie and a single remaining thread: gone.
-    writeStat('Z', process.pid, 1, '999');
-    expect(helper.childGone(child.pid!)).toBe(true);
+    const pid = child.pid!;
+    injectLinuxProc(
+      () => {
+        if (stat === undefined) throw new Error('No stat');
+        return stat;
+      },
+      () => {
+        if (self === undefined) throw new Error('No /proc/self');
+        return self;
+      },
+    );
+    writeStat(pid, 'Z');
+    expect(helper.childGone(pid)).toBe(false); // unrecorded, despite matching PPID
+    for (const badSelf of [String(otherPid), undefined]) {
+      self = badSelf;
+      const unrecorded = record();
+      self = ownPid;
+      expect(unrecorded.gone()).toBe(false); // failed at record time, not just at probe time
+    }
+    writeStat(pid, 'S', otherPid);
+    const foreign = record();
+    writeStat(pid, 'Z', otherPid);
+    expect(foreign.gone()).toBe(false);
+    stat = undefined;
+    const unavailable = record();
+    writeStat(pid, 'Z');
+    expect(unavailable.gone()).toBe(false);
+    writeStat(pid, 'S');
+    const recorded = record();
+    expect(helper.procIdentityCount()).toBe(1);
+    expect(recorded.gone()).toBe(false);
+    writeStat(pid, 'Z', otherPid);
+    expect(recorded.gone()).toBe(false);
+    writeStat(pid, 'Z', process.pid, 1, '4242');
+    expect(recorded.gone()).toBe(false);
+    writeStat(pid, 'Z', process.pid, 3);
+    expect(recorded.gone()).toBe(false);
+    stat = undefined;
+    expect(recorded.gone()).toBe(false);
+    writeStat(pid, 'Z');
+    for (const badSelf of [String(otherPid), undefined]) {
+      self = badSelf;
+      expect(recorded.gone()).toBe(false); // matching fields, bad namespace at probe time
+    }
+    self = ownPid;
+    expect(recorded.gone()).toBe(true);
   } finally {
-    helper.setPosixStateSource(undefined);
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    rmSync(root, { recursive: true, force: true });
+    for (const generation of records) generation.release();
+    child.kill('SIGKILL');
+    await exited;
   }
+});
+
+test('a late notice and release cannot touch the next generation at a reused PID', () => {
+  const pid = process.pid; // a PID that answers signal 0 throughout the simulation
+  let starttime = '1';
+  injectLinuxProc(() => procStatLine(pid, 'Z', process.pid, 1, starttime));
+  const older = helper.observeProcIdentity(pid);
+  starttime = '2';
+  const newer = helper.observeProcIdentity(pid);
+  try {
+    expect(helper.procIdentityCount()).toBe(2);
+    expect(older.gone()).toBe(false);
+    expect(newer.gone()).toBe(true);
+    older.reap();
+    expect(helper.procIdentityCount()).toBe(1);
+  } finally {
+    older.release();
+    try {
+      expect(newer.gone()).toBe(true);
+    } finally {
+      newer.release();
+    }
+  }
+  expect(helper.procIdentityCount()).toBe(0);
 });
 
 test('the ps zombie probe judges one state field and stays alive on failure', () => {
