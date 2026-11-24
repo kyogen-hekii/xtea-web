@@ -219,6 +219,7 @@ export class RuleExecution {
   private scopeTables = new Map<number, ModelTable>();
   private headerScope?: RecordValues;
   private activeDetailScope?: RecordValues;
+  private aggregateDetailReadInitialization?: RecordValues;
   private aggregateCandidateScopes = new Set<number>();
   /** Query rows are not members of the XF310 grid, even if they use its detail table.
    * Mark before BR/read-scope reuse; ownership follows the VM ID through transfers. */
@@ -231,6 +232,10 @@ export class RuleExecution {
   }
   beginAggregateRead() {
     this.activeDetailScope = undefined;
+  }
+  /** Private XF310 load: initialize the next BR on the same detail column objects. */
+  initializeNextAggregateDetailRead(scope: RecordValues) {
+    this.aggregateDetailReadInitialization = scope;
   }
   private retainedReadScopes?: Map<string, number>;
   private batchReadScopes = new Map<string, number>();
@@ -261,6 +266,7 @@ export class RuleExecution {
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
   private control?: RuleControl;
+  private aggregateLoadCancel?: () => void;
   private offerLog?: (text: string) => void;
   private syncControl?: (input: { action: string; args: unknown[] }) => unknown;
 
@@ -372,10 +378,21 @@ export class RuleExecution {
     }
   }
 
-  async enableAsync(control: RuleControl, onWrite?: () => void, offerLog?: (text: string) => void) {
+  async enableAsync(
+    control: RuleControl,
+    onWrite?: () => void,
+    offerLog?: (text: string) => void,
+    aggregateLoadCancel?: () => void,
+  ) {
     if (this.vm || this.closed) throw new Error('ルール開始前に対話実行を設定してください。');
+    if (
+      aggregateLoadCancel &&
+      (!this.registeredProjection || this.ownerClose?.main?.kind !== 'XF310')
+    )
+      throw terminalHostError(new Error('Unregistered XF310 load cancellation.'));
     this.asyncVm = await newAsyncContext();
     this.control = control;
+    this.aggregateLoadCancel = aggregateLoadCancel;
     this.offerLog = offerLog;
     this.onWrite = onWrite;
   }
@@ -632,6 +649,38 @@ export class RuleExecution {
         guardProjected('log');
         return this.offerLog!(text);
       });
+    const cancelAggregateLoad = this.aggregateLoadCancel;
+    if (cancelAggregateLoad) {
+      // Only empty-message cancel is registered. A separate synchronous
+      // bridge cannot suspend or grant dialog/checkpoint authority.
+      bridgeHandles.set(
+        '__cancelAggregateLoad',
+        vm.newFunction('__cancelAggregateLoad', () => {
+          const previousFailure = this.terminalHostFailure ?? this.registeredProjection?.failure;
+          if (previousFailure) throw previousFailure;
+          try {
+            guardProjected('cancel');
+            if (
+              this.closed ||
+              this.serializationTurns ||
+              !this.ruleBodyTurns ||
+              this.pendingHostControls ||
+              isOfferProjection(this.db)
+            )
+              throw new Error('Invalid XF310 load cancellation turn.');
+            if (this.vmFailure || Date.now() > this.deadline)
+              throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
+            this.countApi();
+            evaluators.assertActive();
+            cancelAggregateLoad();
+          } catch (error) {
+            const refusal = terminalHostError(error);
+            this.rememberHostFailure(refusal);
+            throw refusal;
+          }
+        }),
+      );
+    }
     if (this.asyncVm && this.control) {
       const handle = this.asyncVm.newAsyncifiedFunction('__control', (request) => {
         if (this.terminalHostFailure) throw this.terminalHostFailure;
@@ -774,7 +823,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge)}
+      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, false, !!cancelAggregateLoad)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
@@ -795,7 +844,7 @@ export class RuleExecution {
         ${this.ownerCloseBridge && ownerType === 'XF110' ? '__showOwnerReceiver(sublist);' : ''}
         __expose(__stageCells[sublist ? 'sublist' : 'main'],sublist);
       }
-      function __activate(id,entries,sublist,batchScope) {
+      function __activate(id,entries,sublist,batchScope,initializeAggregateDetail=false) {
         __dynamicBatchEditing=sublist;
         const cells=__scopes[id] ??= Object.create(null);
         const specifications=Object.values(entries);
@@ -816,7 +865,13 @@ export class RuleExecution {
           cell.blobComponent=!!spec.blobComponent;
           cell.implicitTextComponent=!!spec.implicitTextComponent;
           // A detail row sees the same header object as the parent, including unsaved changes.
-          if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
+          if (initializeAggregateDetail && spec.kind==='detail310') {
+            // XF310:1504–1514,7767–7774: reset current value/controls in place;
+            // header cells and the previous-value slot are not reinitialized.
+            cell.initializeCurrent();
+            cell.valueList=null;
+            if(!cell.permanent) cell.editable=true;
+          } else if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
               (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value))) {
             // Batch BC reinitializes its reference environment on every CHECK,
             // but it does not re-select an unchanged native object. Explicit
@@ -1414,6 +1469,8 @@ export class RuleExecution {
     this.retainReadScope(table, values, scope);
     const retired = this.retiredListReads.get(scope);
     if (retired) retired.snapshot = undefined;
+    const initializeAggregateDetail = this.aggregateDetailReadInitialization === scope;
+    if (initializeAggregateDetail) this.aggregateDetailReadInitialization = undefined;
     const owner = this.document.functions.find((fn) => fn.id === this.functionId);
     const headerTable =
       owner && ['XF310', 'XF390'].includes(owner.type)
@@ -1634,7 +1691,7 @@ export class RuleExecution {
     );
     if (!this.bindListTemplate(table, scope, entries, deniedFields, fromRead))
       this.serialize(
-        `__setDeniedFieldBindings({}); __activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope}); __setDeniedFieldBindings(${JSON.stringify(deniedFields)})`,
+        `__setDeniedFieldBindings({}); __activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope}${initializeAggregateDetail ? ',true' : ''}); __setDeniedFieldBindings(${JSON.stringify(deniedFields)})`,
       ).dispose();
   }
 

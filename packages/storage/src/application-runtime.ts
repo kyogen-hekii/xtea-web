@@ -1353,7 +1353,7 @@ function* listRecordSteps(
   readCompleted?: (lastRow?: AppRecord, liveScope?: RecordValues) => void,
   aggregateCandidate = false,
   nativeHeaderRead?: { primaryAccepted: () => void; scope: RecordValues },
-  onAggregateReferenceFault?: (error: RuleScriptError) => void,
+  nativeAggregateRead?: { scope: RecordValues; onReferenceFault: (error: RuleScriptError) => void },
 ): RuleSteps<AppPage> {
   if (
     !preview &&
@@ -1568,7 +1568,7 @@ function* listRecordSteps(
     // Native lists dispatch BR once per source row, never for a zero-row query.
     const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
     // BR sees initialized fields, never the row fetched by the SQL cursor.
-    const readScope: RecordValues = nativeHeaderRead?.scope ?? {};
+    const readScope: RecordValues = nativeHeaderRead?.scope ?? nativeAggregateRead?.scope ?? {};
     for (const key of Object.keys(readScope)) delete readScope[key];
     Object.assign(readScope, ambient);
     if (aggregateCandidate) rules.setAggregateCandidateScope(readScope);
@@ -1578,6 +1578,7 @@ function* listRecordSteps(
         readScope[(reference.alias || reference.target) + '.' + field.id] = null;
     }
     if (nativeHeaderRead) rules.initializeHeaderReadColumns(table, readScope);
+    if (nativeAggregateRead) rules.initializeNextAggregateDetailRead(readScope);
     const prepared = preview
       ? item.values
       : yield [
@@ -1663,11 +1664,11 @@ function* listRecordSteps(
         if (transientReadScope) rules.releaseListReadScope(readScope, false);
         continue;
       }
-      if (!onAggregateReferenceFault || !isOrdinaryScriptFault(error)) throw error;
+      if (!nativeAggregateRead || !isOrdinaryScriptFault(error)) throw error;
       // XF310.java:1399–1405,1519–1534: the failed phase doesn't copy its
       // columns to the row Map. Keep the last seeded values there, and retain
       // the actual live cells separately for summary (including partial edits).
-      onAggregateReferenceFault(error);
+      nativeAggregateRead.onReferenceFault(error);
       seededOnFault = { ...readScope };
       rules.collectAfterScriptError(table, {}, readScope);
       rules.setupByteaTypes(readScope);
@@ -1680,9 +1681,9 @@ function* listRecordSteps(
     const displayValues = preview ? {} : rules.binaryDisplayValues(readScope);
     const readRecord: AppRecord = {
       ...item,
-      // Native XF300 reuses its column cells for the next source row. Offered
-      // records are immutable row snapshots, not aliases of that live binding.
-      values: seededOnFault ?? (nativeHeaderRead ? { ...values } : values),
+      // Native XF300 and the private XF310 load reuse the live column objects.
+      // The next BR must never clear or overwrite an earlier row's stored values.
+      values: seededOnFault ?? (nativeHeaderRead || nativeAggregateRead ? { ...values } : values),
       ...(Object.keys(displayValues).length ? { displayValues } : {}),
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
       ...(!preview && ['XF100', 'XF110'].includes(fn.type)
@@ -3123,9 +3124,24 @@ export async function readHeaderDetailReportBlock(
   }
   return ordered;
 }
-function loadHeader(...args: Parameters<typeof loadHeaderSteps>): AppRecord {
+const NO_HEADER_ROW = Symbol('generated header lookup did not return a row');
+type HeaderLoadArgs = [
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  key: RecordValues,
+  readEvents?: string,
+  scope?: RecordValues,
+];
+function loadHeader(...args: HeaderLoadArgs): AppRecord {
   return runRuleSteps(args[1], loadHeaderSteps(...args));
 }
+function loadHeaderSteps(...args: HeaderLoadArgs): RuleSteps<AppRecord>;
+function loadHeaderSteps(
+  ...args: [...Required<HeaderLoadArgs>, native: NativeAggregateLoad | undefined]
+): RuleSteps<AppRecord | typeof NO_HEADER_ROW>;
 function* loadHeaderSteps(
   db: DatabaseSync,
   rules: RuleExecution,
@@ -3135,8 +3151,8 @@ function* loadHeaderSteps(
   key: RecordValues,
   readEvents = 'AR',
   scope: RecordValues = {},
-  closedBeforeOffer?: () => boolean,
-): RuleSteps<AppRecord> {
+  native?: NativeAggregateLoad,
+): RuleSteps<AppRecord | typeof NO_HEADER_ROW> {
   const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
     fail('見出しのキーを入力してください。');
@@ -3196,7 +3212,10 @@ function* loadHeaderSteps(
       );
     },
   );
-  if (!rows?.length) throw new StorageError('見出しレコードが見つかりません。', 404);
+  if (!rows?.length) {
+    if (native) return NO_HEADER_ROW;
+    throw new StorageError('見出しレコードが見つかりません。', 404);
+  }
   if (rows.length > 1) fail('見出しキーでレコードを一意に選択できません。');
   const item = record(db, document, table, rows[0]!);
   for (const field of table.fields.filter((field) => field.virtual))
@@ -3212,7 +3231,7 @@ function* loadHeaderSteps(
     scope,
     readEvents,
   );
-  if (closedBeforeOffer?.()) return { ...item, values };
+  if (native?.isClosing()) return { ...item, values };
   const displayValues = rules.binaryDisplayValues(scope);
   return {
     ...item,
@@ -5081,6 +5100,10 @@ function assertRuleChoices(
       fail('候補から選択してください。', source);
   }
 }
+type NativeAggregateLoad = Readonly<{
+  isClosing: () => boolean;
+  onFault: (error: RuleScriptError) => void;
+}>;
 type AggregateLoadArgs = [
   db: DatabaseSync,
   rules: RuleExecution,
@@ -5095,18 +5118,22 @@ function loadAggregate(...args: AggregateLoadArgs): AppAggregate {
 export function loadAggregateAsync(...args: AggregateLoadArgs) {
   return runRuleStepsAsync(args[1], loadAggregateSteps(...args));
 }
-/** Private load-only boundary. No snapshot is built for a closed owner. */
-export function loadBorrowedAggregateAsync(
+/** Private load-only boundary. Missing is a normal ending of the generated
+ * header SELECT, not a catch for any 404 thrown by the definition or rules. */
+export async function loadBorrowedAggregateAsync(
   db: DatabaseSync,
   rules: RuleExecution,
   functionId: string,
   key: RecordValues,
-  native: { isClosing: () => boolean; onFault: (error: RuleScriptError) => void },
+  native: NativeAggregateLoad,
 ) {
-  return runRuleStepsAsync(
+  const result = await runRuleStepsAsync(
     rules,
-    loadAggregateSteps(db, rules, functionId, key, undefined, native.isClosing, native.onFault),
+    loadAggregateSteps(db, rules, functionId, key, undefined, undefined, native),
   );
+  if (result === NO_HEADER_ROW) return { kind: 'not-found' } as const;
+  if (!result) return { kind: 'closed' } as const;
+  return { kind: 'loaded', snapshot: result } as const;
 }
 const emptyAggregateDetailScopes = new WeakMap<RuleExecution, RecordValues>();
 /** Header summary/after scripts keep the final detail scope active (XF310:1579/1644/1744).
@@ -5139,8 +5166,8 @@ const incompleteAggregateReads = new WeakSet<AppAggregate>();
 
 function loadAggregateSteps(...args: AggregateLoadArgs): RuleSteps<AppAggregate>;
 function loadAggregateSteps(
-  ...args: [...AggregateLoadArgs, onNativeFault: (error: RuleScriptError) => void]
-): RuleSteps<AppAggregate | undefined>;
+  ...args: [...AggregateLoadArgs, native: NativeAggregateLoad]
+): RuleSteps<AppAggregate | typeof NO_HEADER_ROW | undefined>;
 function* loadAggregateSteps(
   db: DatabaseSync,
   rules: RuleExecution,
@@ -5148,8 +5175,8 @@ function* loadAggregateSteps(
   key: RecordValues,
   retainedHeader?: RecordValues,
   isClosing?: () => boolean,
-  onNativeFault?: (error: RuleScriptError) => void,
-): RuleSteps<AppAggregate | undefined> {
+  native?: NativeAggregateLoad,
+): RuleSteps<AppAggregate | typeof NO_HEADER_ROW | undefined> {
   const ctx = aggregateContext(db, functionId);
   const { document, revision, fn, headerTable, detail } = ctx;
   const failuresBeforeRead = rules.generatedReadFailures;
@@ -5163,7 +5190,7 @@ function* loadAggregateSteps(
   // retained reference objects keep their identity/state and typed NULL sentinels.
   initializeReferenceFields(db, document, headerTable, headerScope);
   rules.initialize(headerTable, key, headerScope);
-  let header: AppRecord;
+  let header: AppRecord | typeof NO_HEADER_ROW;
   try {
     header = yield* loadHeaderSteps(
       db,
@@ -5174,35 +5201,28 @@ function* loadAggregateSteps(
       key,
       'AR,BU',
       headerScope,
-      onNativeFault ? isClosing : undefined,
+      native,
     );
   } catch (error) {
-    if (!onNativeFault || !isOrdinaryScriptFault(error)) throw error;
-    onNativeFault(error);
+    if (!native || !isOrdinaryScriptFault(error)) throw error;
+    native.onFault(error);
     return;
   }
 
+  // XF310:1220–1227: an entered key with no row closes 01 without rewinding.
+  if (header === NO_HEADER_ROW) return header;
   // XF310.execute:468–476 checks isClosing after the header fetch and
   // before reading detail rows or running header AS.
+  if (native?.isClosing()) return;
   if (isClosing?.())
-    return onNativeFault
-      ? undefined
-      : { header, rows: [], detailId: detail.id, definitionRevision: revision, revision: '' };
+    return { header, rows: [], detailId: detail.id, definitionRevision: revision, revision: '' };
   try {
-    return yield* loadAggregateDetails(
-      db,
-      rules,
-      ctx,
-      header,
-      failuresBeforeRead,
-      isClosing,
-      onNativeFault,
-    );
+    return yield* loadAggregateDetails(db, rules, ctx, header, failuresBeforeRead, native);
   } catch (error) {
     // XF310.java:1591–1594: the outer BR/summary catch exits the detail
     // list. Unlike a caught per-row reference failure, it cannot resume it.
-    if (!onNativeFault || !isOrdinaryScriptFault(error)) throw error;
-    onNativeFault(error);
+    if (!native || !isOrdinaryScriptFault(error)) throw error;
+    native.onFault(error);
   }
 }
 
@@ -5212,8 +5232,7 @@ function* loadAggregateDetails(
   { document, revision, fn, table, headerTable, detail }: ReturnType<typeof aggregateContext>,
   header: AppRecord,
   failuresBeforeRead: number,
-  isClosing?: () => boolean,
-  onNativeFault?: (error: RuleScriptError) => void,
+  native?: NativeAggregateLoad,
 ): RuleSteps<AppAggregate | undefined> {
   const scoped = detailFunction(fn, detail);
   const prequeryBr = detailPrequeryBr(table, scoped, detail);
@@ -5240,7 +5259,7 @@ function* loadAggregateDetails(
     },
     false,
     undefined,
-    onNativeFault,
+    native && { scope: {}, onReferenceFault: native.onFault },
   )).records;
   const summaryScope = aggregateHeaderScope(
     db,
@@ -5248,7 +5267,7 @@ function* loadAggregateDetails(
     document,
     table,
     header.values,
-    (onNativeFault ? finalLiveScope : undefined) ?? finalRead?.values,
+    (native ? finalLiveScope : undefined) ?? finalRead?.values,
     [...headerTable.scripts, ...fn.scripts].some((script) =>
       matchesRuleEvent(script, 'AR,BU', 'AS()'),
     ),
@@ -5266,7 +5285,7 @@ function* loadAggregateDetails(
   ];
   // A close inside the detail traversal doesn't skip the summary, but it
   // does suppress offers and add-on-open (XF310.java:529–545).
-  if (onNativeFault && isClosing?.()) return;
+  if (native?.isClosing()) return;
   if (finalRead) finalRead.fieldStates = offeredStates(rules, summaryScope);
   for (const [id, value] of Object.entries(summarized))
     header.values[headerTable.id + '.' + id] = value;

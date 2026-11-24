@@ -235,6 +235,7 @@ export function scriptHostEnvironment(
   initialReturn?: InitialReturnEdits,
   privateOwnerClose = false,
   borrowedXf000 = false,
+  aggregateLoadCancel = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -745,7 +746,13 @@ export function scriptHostEnvironment(
       createTableEvaluator: (table) => new TableEvaluator(table),
       cancelWithMessage: (message) => {
         try {
-          __xteaControl('cancel',String(message));
+          ${
+            aggregateLoadCancel
+              ? `const text=String(message);
+          if(text==='') __cancelAggregateLoad();
+          else __xteaControl('cancel',text);`
+              : "__xteaControl('cancel',String(message));"
+          }
           // Mutate the live guest Map before returning to the script, not when
           // the frame later closes: subsequent writes/callFunction may replace it.
           // XF110 main:779–784; SubList:973–982 does not change the Map.

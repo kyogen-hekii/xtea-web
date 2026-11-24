@@ -10,6 +10,7 @@ import {
   importLegacyFiles,
 } from '@xtea/legacy-import';
 import detail from '../../../docs/inventory/driver-detail-reference-endings-1118-reference.json';
+import jdbc from '../../../docs/inventory/driver-jdbc-read-endings-1118-reference.json';
 import reference from '../../../docs/inventory/driver-reference-phase-endings-1118-reference.json';
 import {
   automaticDataKeys,
@@ -30,7 +31,8 @@ import { ProjectStore } from './index';
 
 type Capture =
   | (typeof detail.binary.detailReferenceEndings)[number]
-  | (typeof reference.binary.referencePhaseEndings)[number];
+  | (typeof reference.binary.referencePhaseEndings)[number]
+  | (typeof jdbc.binary.jdbcReadEndings)[number];
 type Document = ReturnType<typeof automaticOwnerModel>['document'];
 const captures = [
   ...detail.binary.detailReferenceEndings.filter(
@@ -41,6 +43,22 @@ const captures = [
   ),
 ];
 const base = captures[0]!;
+const detailCancel = detail.binary.detailReferenceEndings.find(
+  (row) => row.case === 'XF310-BR-cancel-pending',
+)!;
+const cancelCases = [
+  [
+    'header',
+    reference.binary.referencePhaseEndings.find(
+      (row) => row.case === 'XF310-BR-HR-cancel-pending',
+    )!,
+  ],
+  ['detail', detailCancel],
+  ['detail with a later row', detailCancel],
+] as const;
+const missingHeader = jdbc.binary.jdbcReadEndings.find(
+  (row) => row.case === 'XF310-primary-pending',
+)!;
 const explicit = { kind: 'explicit', permitted: true } as const;
 const auditProbe = 'instance.createTableOperator("INSERT INTO AE_AUDIT (ID) VALUES(2)").execute();';
 const key = { ID: 'head' };
@@ -57,7 +75,7 @@ async function fixture(
   imported: boolean,
   item: Capture,
   configure: (document: Document) => void = () => {},
-  faultMissing?: 'RE_ROWS' | 'RE_LOOK',
+  faultMissing?: 'RE_HEAD' | 'RE_ROWS' | 'RE_LOOK',
 ) {
   const f = automaticOwnerModel(false, item);
   // 10a registers only the load graph, not guest operator dispatch (1c/2c).
@@ -161,8 +179,15 @@ async function fixture(
           ),
         ),
       ).toBe(1);
-    const load = (onStatus?: (text: string) => void) =>
-      loadBorrowedAggregateInvocation(tx, owner, f.target, key, item.parameters, { onStatus });
+    const load = (onStatus?: (text: string) => void, lookupKey = key) =>
+      loadBorrowedAggregateInvocation(
+        tx,
+        owner,
+        f.target,
+        lookupKey,
+        { ...item.parameters, ...lookupKey },
+        { onStatus },
+      );
     return {
       ...f,
       db: connection,
@@ -249,6 +274,15 @@ for (const imported of [false, true]) {
       const rows = document.tables.find((t) => t.id === 'RE_ROWS')!;
       rows.scripts = [
         script(
+          'init',
+          'BR',
+          '',
+          `
+          const held=instance.getVariant('held-reference');
+          if(held) instance.getReturnMap().put('NEXT_BR', held===DR_LABEL && held.getValue()==='');
+        `,
+        ),
+        script(
           'failed-helper',
           'AR',
           'AR(DR)',
@@ -257,11 +291,17 @@ for (const imported of [false, true]) {
           const map=instance.getReturnMap();
           map.put('ROWS',(map.get('ROWS')||'')+seq+':'+RE_ROWS_LABEL.getValue()+'|');
           if(seq==='1') {
+            instance.setVariant('held-reference', DR_LABEL);
             RE_ROWS_LABEL.setValue('partial cell');
             map.put('BEFORE_THROW','saved');
             instance.setStatusMessage('fault');
             throw Error('first row reference failure');
-          } else instance.setStatusMessage('later-'+seq);
+          } else {
+            const held=instance.getVariant('held-reference');
+            map.put('LATER_REFERENCE', held.getValue());
+            map.put('SAME_REFERENCE', held===DR_LABEL);
+            instance.setStatusMessage('later-'+seq);
+          }
         `,
         ),
         script(
@@ -276,7 +316,8 @@ for (const imported of [false, true]) {
           'summary-ar',
           'AR',
           'AS()',
-          `const m=instance.getReturnMap();m.put('AS',(m.get('AS')||'')+'AR:'+String(RE_ROWS_SEQ.getValue()).trim());instance.setStatusMessage('summary');`,
+          `const m=instance.getReturnMap();m.put('AS',(m.get('AS')||'')+'AR:'+String(RE_ROWS_SEQ.getValue()).trim());
+          m.put('SUMMARY_REFERENCE',instance.getVariant('held-reference').getValue());instance.setStatusMessage('summary');`,
         ),
         script(
           'summary-bu',
@@ -287,9 +328,10 @@ for (const imported of [false, true]) {
       ];
     });
     try {
+      f.sql('insert', "INSERT INTO RE_LOOK (ID,LABEL) VALUES ('second','second reference')");
       f.sql(
         'insert',
-        "INSERT INTO RE_ROWS (OWNER,SEQ,LOOK_ID,LABEL) VALUES ('head','2','known','durable second')",
+        "INSERT INTO RE_ROWS (OWNER,SEQ,LOOK_ID,LABEL) VALUES ('head','2','second','durable second')",
       );
       f.sql(
         'insert',
@@ -328,6 +370,10 @@ for (const imported of [false, true]) {
           RETURN_CODE: '99',
           RETURN_TO: 'MENU',
           ROWS: '1:detail one|2:cursor second|',
+          NEXT_BR: true,
+          SAME_REFERENCE: true,
+          LATER_REFERENCE: 'second reference',
+          SUMMARY_REFERENCE: 'second reference',
           DETAIL_TAIL: '2',
           AS: 'AR:2|BU',
         },
@@ -367,7 +413,7 @@ for (const imported of [false, true]) {
           id: 'sql-receipt-2',
           auditRows: 1,
           changedRows: 1,
-          revision: '3',
+          revision: '4',
           outputIds: [],
         },
       });
@@ -424,6 +470,125 @@ for (const imported of [false, true]) {
     }
   });
 
+  for (const [where, item] of cancelCases)
+    test(`private XF310 ordinary ${where} cancel, imported=${imported}`, async () => {
+      const laterRow = where === 'detail with a later row';
+      const f = await fixture(imported, item, (document) => {
+        const table = document.tables.find(
+          (table) => table.id === (where === 'header' ? 'RE_HEAD' : 'RE_ROWS'),
+        )!;
+        const call = "instance.cancelWithMessage('');";
+        const rule = table.scripts.find((script) => script.text.includes(call))!;
+        // Enter with a different code; 21 must be visible in the same body.
+        rule.text = rule.text.replace(
+          call,
+          `
+          instance.getReturnMap().put('RETURN_CODE','00');
+          ${call}
+          if(instance.getReturnMap().get('RETURN_CODE')!=='21') throw Error('cancel did not set 21');
+        `,
+        );
+        if (laterRow) rule.text = `if(String(RE_ROWS_SEQ.getValue()).trim()==='1'){${rule.text}}`;
+      });
+      try {
+        const p = f.committed();
+        f.sql('insert', 'INSERT INTO AE_PENDING (ID) VALUES (1)');
+        if (laterRow)
+          f.sql(
+            'insert',
+            "INSERT INTO RE_ROWS (OWNER,SEQ,LOOK_ID,LABEL) VALUES ('head','2','known','second row')",
+          );
+        const beforeCancel = f.live();
+        let afterRule: ReturnType<typeof f.live> | undefined;
+        const outcome = await f.load((status) => {
+          expect(status).toBe('fixture-audit');
+          expect(afterRule).toBeUndefined();
+          expect(f.live()).toEqual(beforeCancel);
+          f.sql('insert', 'INSERT INTO AE_AUDIT (ID) VALUES (2)');
+          afterRule = f.live();
+        });
+        expect(outcome).toMatchObject({
+          kind: 'closed',
+          normalErrorReturn: false,
+          diagnostics: [],
+        });
+        if (outcome.kind !== 'closed') throw Error('unexpected offer');
+        // Both captured traces include the rest of the active helper. A second
+        // detail row repeats the detail phases, then AS runs once.
+        const trace = item.childReturn.TRACE;
+        const rowTrace = trace.slice(trace.indexOf('D/BR|'), trace.indexOf('H/AR/AS()|'));
+        expect(outcome.returnMap).toEqual({
+          ...item.childReturn,
+          TRACE: laterRow ? trace.replace('H/AR/AS()|', rowTrace + 'H/AR/AS()|') : trace,
+        });
+        expect(outcome.parameters).toEqual(item.parameters);
+        expect(outcome).not.toHaveProperty('snapshot');
+        const live = f.live();
+        expect(live).toEqual(afterRule);
+        expect(live.data).toEqual({
+          ...beforeCancel.data,
+          pending: [{ ID: 1 }],
+          audit: [{ ID: 2 }],
+        });
+        expect(live.audit.slice(beforeCancel.audit.length)).toEqual([
+          expect.objectContaining({
+            after_json: JSON.stringify({ table: 'AE_AUDIT', rows: [{ ID: '2' }] }),
+          }),
+        ]);
+        expect(live.versions).toEqual([
+          expect.objectContaining({
+            table_id: 'AE_AUDIT',
+            record_key: '["2"]',
+            token: expect.any(String),
+          }),
+          ...beforeCancel.versions,
+        ]);
+        expect(f.committed()).toEqual(p);
+        expect(f.calls).toEqual([]);
+        expect(f.receipts).toEqual([]);
+        expect(f.tx.checkpoint(f.owner, 'caller after cancel', explicit).kind).toBe('committed');
+        expect(f.committed()).toEqual(afterRule);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+  for (const miss of ['absent row', 'generated missing relation'] as const)
+    test(`private XF310 closes 01 for ${miss} without settling pending SQL, imported=${imported}`, async () => {
+      const missingRelation = miss === 'generated missing relation';
+      const lookupKey = missingRelation ? key : { ID: 'absent' };
+      const f = await fixture(
+        imported,
+        missingHeader,
+        undefined,
+        missingRelation ? 'RE_HEAD' : undefined,
+      );
+      try {
+        const p = f.committed();
+        f.sql('insert', 'INSERT INTO AE_PENDING (ID) VALUES (1)');
+        const pending = f.live();
+        const outcome = await f.load((status) => {
+          throw Error('unexpected post-BR phase: ' + status);
+        }, lookupKey);
+        expect(outcome).toMatchObject({ kind: 'closed', normalErrorReturn: false });
+        if (outcome.kind !== 'closed') throw Error('unexpected offer');
+        expect(outcome.returnMap).toEqual({ ...missingHeader.childReturn, ...lookupKey });
+        expect(outcome).not.toHaveProperty('snapshot');
+        expect(outcome.parameters).toEqual({ ...missingHeader.parameters, ...lookupKey });
+        expect(outcome.diagnostics).toEqual(
+          missingRelation ? [expect.stringContaining('no such table')] : [],
+        );
+        expect(f.live()).toEqual(pending);
+        expect(f.committed()).toEqual(p);
+        expect(f.calls).toEqual([]);
+        expect(f.receipts).toEqual([]);
+        expect(f.tx.checkpoint(f.owner, 'caller after miss', explicit).kind).toBe('committed');
+        expect(f.committed()).toEqual(pending);
+      } finally {
+        await f.dispose();
+      }
+    });
+
   for (const variant of ['header setter', 'header map99', 'outer detail BR', 'terminal'] as const)
     test(`XF310 ${variant} takes only its registered load boundary, imported=${imported}`, async () => {
       const f = await fixture(imported, base, (document) => {
@@ -462,9 +627,15 @@ for (const imported of [false, true]) {
       try {
         const p = f.committed();
         f.sql('insert', 'INSERT INTO AE_PENDING (ID) VALUES (1)');
+        if (variant === 'header map99')
+          f.sql(
+            'insert',
+            "INSERT INTO RE_ROWS (OWNER,SEQ,LOOK_ID,LABEL) VALUES ('head','2','known','second row')",
+          );
         const pending = f.live();
         const observed: string[] = [];
-        const denied = new StorageError('load grant revoked', 401);
+        // A real 404 refusal is not the generated-header not-found outcome.
+        const denied = new StorageError('load grant revoked', 404);
         const load = f.load((status) => {
           observed.push(status);
           if (status === 'deny') throw denied;
@@ -496,10 +667,20 @@ for (const imported of [false, true]) {
             expect(f.live()).toEqual(p);
             expect(f.calls).toEqual(['rewind']);
           } else {
-            expect(observed).toEqual(['detail BR', 'detail helper', 'summary']);
+            expect(observed).toEqual([
+              'detail BR',
+              'detail helper',
+              'detail BR',
+              'detail helper',
+              'summary',
+            ]);
             expect(result).toMatchObject({
               kind: 'loaded',
-              snapshot: { rows: [expect.anything()] },
+              snapshot: {
+                rows: ['detail one', 'second row'].map((label) => ({
+                  values: { 'RE_ROWS.LABEL': label },
+                })),
+              },
             });
             expect(f.live()).toEqual(pending);
           }
@@ -511,6 +692,38 @@ for (const imported of [false, true]) {
       }
     });
 }
+
+test.each([false, true])(
+  'private XF310 cancel from field serialization still fails terminally, imported=%s',
+  async (imported) => {
+    const f = await fixture(imported, base, (document) => {
+      document.tables.find((table) => table.id === 'RE_HEAD')!.scripts = [
+        script(
+          'close',
+          'AR',
+          'AR()',
+          `
+          Object.defineProperty(RE_HEAD_LABEL, 'warning', {
+            get() { try { instance.cancelWithMessage(''); } catch(e) {} return ''; }
+          });
+        `,
+        ),
+      ];
+    });
+    try {
+      const p = f.committed();
+      f.sql('insert', 'INSERT INTO AE_PENDING (ID) VALUES (1)');
+      await expect(f.load()).rejects.toSatisfy(
+        (error: unknown) => isTerminalHostError(error) && error.message.includes('cancel'),
+      );
+      expect(f.calls).toEqual(['discard']);
+      expect(f.receipts).toEqual([]);
+      expect(f.committed()).toEqual(p);
+    } finally {
+      await f.dispose();
+    }
+  },
+);
 
 test.each([false, true])(
   'private XF310 generated read refusal remains degraded, not native close, imported=%s',

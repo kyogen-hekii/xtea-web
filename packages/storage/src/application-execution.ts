@@ -1519,20 +1519,30 @@ export async function loadBorrowedAggregateInvocation(
       projection,
     );
     rules.onGeneratedReadFailure = (message) => diagnostics.push(message);
-    await rules.enableAsync(async (input) => {
-      if (input.action !== 'status')
-        throw terminalHostError(new Error('Unported XF310 load control: ' + input.action));
-      try {
+    await rules.enableAsync(
+      async (input) => {
+        if (input.action !== 'status')
+          throw terminalHostError(new Error('Unported XF310 load control: ' + input.action));
+        try {
+          assertView();
+          options.onStatus?.(String(input.args[0] ?? ''));
+          assertView();
+        } catch (error) {
+          throw terminalHostError(error);
+        }
+        return null;
+      },
+      undefined,
+      undefined,
+      () => {
         assertView();
-        options.onStatus?.(String(input.args[0] ?? ''));
-        assertView();
-      } catch (error) {
-        throw terminalHostError(error);
-      }
-      return null;
-    });
+        // XF310:1086–1092 sets the flag without settling or stopping the
+        // current helper; the guest adapter sets 21 in the live Map on return.
+        closing = true;
+      },
+    );
     assertView();
-    const snapshot = await loadBorrowedAggregateAsync(db, rules, functionId, key, {
+    const result = await loadBorrowedAggregateAsync(db, rules, functionId, key, {
       isClosing: () => closing,
       onFault: (error) => {
         diagnostics.push(error.message);
@@ -1549,8 +1559,11 @@ export async function loadBorrowedAggregateInvocation(
       },
     });
     assertView();
-    if (!snapshot) {
-      const maps = rules.snapshotMaps(true);
+    if (result.kind !== 'loaded') {
+      const maps = rules.snapshotMaps(
+        true,
+        result.kind === 'not-found' ? { RETURN_CODE: '01' } : undefined,
+      );
       validateReturnMap(maps.returnMap, functionId);
       return {
         kind: 'closed',
@@ -1559,7 +1572,7 @@ export async function loadBorrowedAggregateInvocation(
         diagnostics,
       } as const;
     }
-    return { kind: 'loaded', snapshot, diagnostics } as const;
+    return { ...result, diagnostics } as const;
   } catch (cause) {
     const error = terminalHostError(cause);
     if (tx.activeEpoch(owner)) tx.failOwner(owner, { kind: 'failed', cause: error });
