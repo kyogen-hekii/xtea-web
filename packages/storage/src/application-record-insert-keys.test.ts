@@ -246,14 +246,26 @@ test.each([
   },
 );
 
-test.each([false, true])(
-  'XF200 INSERT normalizes integer -0 to +0 and publishes DOUBLE 0 as JS number (imported=%s)',
-  async (imported) => {
+test.each([
+  { imported: false, api: 'instance' as const },
+  { imported: true, api: 'instance' as const },
+  { imported: false, api: 'session' as const },
+  { imported: true, api: 'session' as const },
+])(
+  'XF200 INSERT normalizes integer -0 to +0 while preserving DOUBLE and DECIMAL -0 in AC and $api caller (imported=$imported)',
+  async ({ imported, api }) => {
     const h = createHarness('U4NegZero', imported, (doc) => {
       const table = newTable('NZ', 'NegZero');
+      const idField = makeField('ID', 'ID', 'INTEGER', 9, false);
+      idField.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const dblField = makeField('DBL', 'Dbl', 'DOUBLE', 15, true, 2);
+      dblField.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const decField = makeField('DEC', 'Dec', 'DECIMAL', 8, true, 2);
+      decField.attributes.TypeOptions = 'ACCEPT_MINUS';
       table.fields = [
-        makeField('ID', 'ID', 'INTEGER', 9, false),
-        makeField('DBL', 'Dbl', 'DOUBLE', 15, true, 2),
+        idField,
+        dblField,
+        decField,
         makeField('LABEL', 'Label', 'VARCHAR', 20, false),
       ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
@@ -271,35 +283,79 @@ test.each([false, true])(
           `
           var id = instance.returnMap.get('ID');
           var dbl = instance.returnMap.get('DBL');
+          var dec = instance.returnMap.get('DEC');
           instance.returnMap.put('AC_ID_POS_ZERO', Object.is(id, 0));
           instance.returnMap.put('AC_ID_NEG_ZERO', Object.is(id, -0));
-          instance.returnMap.put('AC_DBL_IS_ZERO_NUM', typeof dbl === 'number' && dbl === 0);
+          instance.returnMap.put('AC_DBL_NEG_ZERO', Object.is(dbl, -0));
+          instance.returnMap.put('AC_DBL_INV_NEG_INF', 1 / dbl === -Infinity);
+          instance.returnMap.put('AC_DBL_MATCH_FIELD', Object.is(dbl, NZ_DBL.value));
+          instance.returnMap.put('AC_DEC_NEG_ZERO', Object.is(dec, -0));
+          instance.returnMap.put('AC_DEC_INV_NEG_INF', 1 / dec === -Infinity);
+          instance.returnMap.put('AC_DEC_MATCH_FIELD', Object.is(dec, NZ_DEC.value));
           `,
         ),
       ];
       const form = newFunction('NZ_FORM', table, 'XF200');
-      form.attributes.KeyFields = 'ID;DBL';
+      form.attributes.KeyFields = 'ID;DBL;DEC';
       form.fields = [];
       addScreenField(form, table, 'ID');
       addScreenField(form, table, 'DBL');
+      addScreenField(form, table, 'DEC');
       addScreenField(form, table, 'LABEL');
+      const caller = newFunction('NZ_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          ${
+            api === 'instance'
+              ? `instance.callFunction('NZ_FORM');`
+              : `instance.returnMap = session.executeFunction('NZ_FORM', instance.parmMap);`
+          }
+          var id = instance.returnMap.get('ID');
+          var dbl = instance.returnMap.get('DBL');
+          var dec = instance.returnMap.get('DEC');
+          instance.returnMap.put('CALLER_ID_POS_ZERO', Object.is(id, 0));
+          instance.returnMap.put('CALLER_ID_NEG_ZERO', Object.is(id, -0));
+          instance.returnMap.put('CALLER_DBL_NEG_ZERO', Object.is(dbl, -0));
+          instance.returnMap.put('CALLER_DBL_INV_NEG_INF', 1 / dbl === -Infinity);
+          instance.returnMap.put('CALLER_DEC_NEG_ZERO', Object.is(dec, -0));
+          instance.returnMap.put('CALLER_DEC_INV_NEG_INF', 1 / dec === -Infinity);
+          `,
+        ),
+      ];
       doc.tables.push(table);
-      doc.functions.push(form);
+      doc.functions.push(form, caller);
     });
     try {
-      let state = await h.start('NZ_FORM', {});
+      let state = await h.start('NZ_CALLER', {});
       state = await h.reply(state, {
         action: 'save',
-        values: { 'NZ.ID': '0', 'NZ.DBL': '-0.0', 'NZ.LABEL': 'neg-zero' },
+        values: { 'NZ.ID': '0', 'NZ.DBL': '-0.0', 'NZ.DEC': '-0.0', 'NZ.LABEL': 'neg-zero' },
       });
       expect(state.status, state.error).toBe('completed');
       expect(state.result).toMatchObject({
         RETURN_CODE: '10',
         ID: 0,
-        DBL: 0,
         AC_ID_POS_ZERO: true,
         AC_ID_NEG_ZERO: false,
-        AC_DBL_IS_ZERO_NUM: true,
+        AC_DBL_NEG_ZERO: true,
+        AC_DBL_INV_NEG_INF: true,
+        AC_DBL_MATCH_FIELD: true,
+        AC_DEC_NEG_ZERO: true,
+        AC_DEC_INV_NEG_INF: true,
+        AC_DEC_MATCH_FIELD: true,
+        CALLER_ID_POS_ZERO: true,
+        CALLER_ID_NEG_ZERO: false,
+        CALLER_DBL_NEG_ZERO: true,
+        CALLER_DBL_INV_NEG_INF: true,
+        CALLER_DEC_NEG_ZERO: true,
+        CALLER_DEC_INV_NEG_INF: true,
       });
       expect(Object.is(state.result!.ID, 0)).toBe(true);
     } finally {
@@ -508,7 +564,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'XF200 INSERT nullable KeyFields preserve SQL NULL and map native empty numeric text to 0 (imported=%s)',
+  'XF200 INSERT nullable numeric KeyFields publish 0 matching XF200_Field.getValue() while SQLite stores SQL NULL and text NULL stays null (imported=%s)',
   async (imported) => {
     const h = createHarness('U4NullableKey', imported, (doc) => {
       const table = newTable('NKEYS', 'NullableKeys');
@@ -516,6 +572,7 @@ test.each([false, true])(
         makeField('ID', 'ID', 'INTEGER', 9, false),
         makeField('OPT_INT', 'OptInt', 'INTEGER', 9, true),
         makeField('OPT_DEC', 'OptDec', 'DECIMAL', 8, true, 2),
+        makeField('OPT_TXT', 'OptTxt', 'VARCHAR', 20, true),
         makeField('MODE', 'Mode', 'VARCHAR', 16, false),
       ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
@@ -536,21 +593,23 @@ test.each([false, true])(
           `
           var r = instance.returnMap;
           r.put('AC_HAS_INT', r.containsKey('OPT_INT'));
-          r.put('AC_INT_IS_NULL', r.get('OPT_INT') === null);
+          r.put('AC_INT_MATCHES_GETTER', r.get('OPT_INT') === NKEYS_OPT_INT.getValue());
+          r.put('AC_DEC_MATCHES_GETTER', r.get('OPT_DEC') === NKEYS_OPT_DEC.getValue());
           r.put('AC_INT_TYPE', typeof r.get('OPT_INT'));
           r.put('AC_DEC_TYPE', typeof r.get('OPT_DEC'));
+          r.put('AC_TXT_IS_NULL', r.get('OPT_TXT') === null);
           `,
         ),
       ];
       const form = newFunction('NKEYS_FORM', table, 'XF200');
-      form.attributes.KeyFields = 'OPT_INT;OPT_DEC';
+      form.attributes.KeyFields = 'OPT_INT;OPT_DEC;OPT_TXT';
       form.fields = [];
       for (const field of table.fields) addScreenField(form, table, field.id);
       doc.tables.push(table);
       doc.functions.push(form);
     });
     try {
-      // SQL NULL stays null
+      // Nullable numeric KeyFields left NULL: SQLite stores NULL, returnMap publishes 0 matching field.getValue()
       let state = await h.start('NKEYS_FORM', {});
       state = await h.reply(state, {
         action: 'save',
@@ -559,13 +618,23 @@ test.each([false, true])(
       expect(state.status, state.error).toBe('completed');
       expect(state.result).toMatchObject({
         RETURN_CODE: '10',
-        OPT_INT: null,
-        OPT_DEC: null,
+        OPT_INT: 0,
+        OPT_DEC: 0,
+        OPT_TXT: null,
         AC_HAS_INT: true,
-        AC_INT_IS_NULL: true,
+        AC_INT_MATCHES_GETTER: true,
+        AC_DEC_MATCHES_GETTER: true,
+        AC_INT_TYPE: 'number',
+        AC_DEC_TYPE: 'number',
+        AC_TXT_IS_NULL: true,
       });
       expect(state.result).not.toHaveProperty('ID');
-      expect(h.rows('NKEYS')[0]).toMatchObject({ ID: 1n, OPT_INT: null, OPT_DEC: null });
+      expect(h.rows('NKEYS')[0]).toMatchObject({
+        ID: 1n,
+        OPT_INT: null,
+        OPT_DEC: null,
+        OPT_TXT: null,
+      });
 
       // Native empty string on numeric fields persists 0 and publishes 0
       state = await h.start('NKEYS_FORM', {});
@@ -578,10 +647,194 @@ test.each([false, true])(
         RETURN_CODE: '10',
         OPT_INT: 0,
         OPT_DEC: 0,
+        OPT_TXT: null,
+        AC_INT_MATCHES_GETTER: true,
+        AC_DEC_MATCHES_GETTER: true,
         AC_INT_TYPE: 'number',
         AC_DEC_TYPE: 'number',
       });
       expect(h.rows('NKEYS')[1]).toMatchObject({ ID: 2n, OPT_INT: 0n });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 INSERT VIRTUAL numeric KeyFields normalize whitespace, invalid, overflow and non-finite inputs to 0 (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4VirtKeys', imported, (doc) => {
+      const table = newTable('VKEYS', 'VirtualKeys');
+      const vField = (id: string, type: string, size: number, scale = 0): ModelField => ({
+        ...makeField(id, id, type, size, true, scale),
+        virtual: true,
+        attributes: { TypeOptions: 'VIRTUAL' },
+      });
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        vField('V_WS', 'INTEGER', 9),
+        vField('V_ALPHA', 'INTEGER', 9),
+        vField('V_AUTO', 'INTEGER', 9),
+        vField('V_OVER', 'BIGINT', 25),
+        vField('V_DEC_WS', 'DECIMAL', 8, 2),
+        vField('V_INF', 'DOUBLE', 15, 2),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+          var r = instance.returnMap;
+          r.put('AC_WS_OK', r.get('V_WS') === 0 && r.get('V_WS') === VKEYS_V_WS.getValue());
+          r.put('AC_ALPHA_OK', r.get('V_ALPHA') === 0 && r.get('V_ALPHA') === VKEYS_V_ALPHA.getValue());
+          r.put('AC_AUTO_OK', r.get('V_AUTO') === 0 && r.get('V_AUTO') === VKEYS_V_AUTO.getValue());
+          r.put('AC_OVER_OK', r.get('V_OVER') === 0 && r.get('V_OVER') === VKEYS_V_OVER.getValue());
+          r.put('AC_DEC_WS_OK', r.get('V_DEC_WS') === 0 && r.get('V_DEC_WS') === VKEYS_V_DEC_WS.getValue());
+          r.put('AC_INF_OK', r.get('V_INF') === 0 && typeof r.get('V_INF') === 'number');
+          `,
+        ),
+      ];
+      const form = newFunction('VKEYS_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;V_WS;V_ALPHA;V_AUTO;V_OVER;V_DEC_WS;V_INF';
+      form.fields = [];
+      for (const field of table.fields) addScreenField(form, table, field.id);
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      let state = await h.start('VKEYS_FORM', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: {
+          'VKEYS.ID': '5',
+          'VKEYS.V_WS': '   ',
+          'VKEYS.V_ALPHA': 'abc',
+          'VKEYS.V_AUTO': '*AUTO',
+          'VKEYS.V_OVER': '99999999999999999999',
+          'VKEYS.V_DEC_WS': '   ',
+          'VKEYS.V_INF': '1e400',
+        },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '10',
+        ID: 5,
+        V_WS: 0,
+        V_ALPHA: 0,
+        V_AUTO: 0,
+        V_OVER: 0,
+        V_DEC_WS: 0,
+        V_INF: 0,
+        AC_WS_OK: true,
+        AC_ALPHA_OK: true,
+        AC_AUTO_OK: true,
+        AC_OVER_OK: true,
+        AC_DEC_WS_OK: true,
+        AC_INF_OK: true,
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 INSERT numeric boundaries: REAL, NUMERIC, BIGINT Long.MIN/MAX exact $xteaLong, and DECIMAL(31,2) exact storage vs JS number returnMap (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4NumBounds', imported, (doc) => {
+      const table = newTable('NBOUNDS', 'NumericBounds');
+      const minField = makeField('K_MIN', 'MinLong', 'BIGINT', 19, false);
+      minField.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const maxField = makeField('K_MAX', 'MaxLong', 'BIGINT', 19, false);
+      const realField = makeField('K_REAL', 'Real', 'REAL', 15, false, 2);
+      const numField = makeField('K_NUM', 'Numeric', 'NUMERIC', 10, false, 2);
+      const hiDec = makeField('K_HIDEC', 'HighDec', 'DECIMAL', 31, false, 2);
+      table.fields = [
+        minField,
+        maxField,
+        realField,
+        numField,
+        hiDec,
+        makeField('LABEL', 'Label', 'VARCHAR', 20, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['K_MIN', 'K_MAX'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+          var r = instance.returnMap;
+          r.put('AC_MIN_STR', String(r.get('K_MIN')));
+          r.put('AC_MIN_JSON', JSON.stringify(r.get('K_MIN')));
+          r.put('AC_MAX_STR', String(r.get('K_MAX')));
+          r.put('AC_MAX_JSON', JSON.stringify(r.get('K_MAX')));
+          r.put('AC_REAL_OK', typeof r.get('K_REAL') === 'number' && r.get('K_REAL') === 1.5);
+          r.put('AC_NUM_OK', typeof r.get('K_NUM') === 'number' && r.get('K_NUM') === 3.25);
+          r.put('AC_HIDEC_MATCH_GETTER', typeof r.get('K_HIDEC') === 'number' && r.get('K_HIDEC') === NBOUNDS_K_HIDEC.getValue());
+          `,
+        ),
+      ];
+      const form = newFunction('NBOUNDS_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'K_MIN;K_MAX;K_REAL;K_NUM;K_HIDEC';
+      form.fields = [];
+      for (const field of table.fields) addScreenField(form, table, field.id);
+      const caller = newFunction('NBOUNDS_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          instance.callFunction('NBOUNDS_FORM');
+          var r = instance.returnMap;
+          r.put('CALLER_MIN_JSON', JSON.stringify(r.get('K_MIN')));
+          r.put('CALLER_MAX_JSON', JSON.stringify(r.get('K_MAX')));
+          `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      let state = await h.start('NBOUNDS_CALLER', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: {
+          'NBOUNDS.K_MIN': '-9223372036854775808',
+          'NBOUNDS.K_MAX': '9223372036854775807',
+          'NBOUNDS.K_REAL': '1.5',
+          'NBOUNDS.K_NUM': '3.25',
+          'NBOUNDS.K_HIDEC': '999999999999999999.99',
+          'NBOUNDS.LABEL': 'bounds',
+        },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '10',
+        K_MIN: { $xteaLong: '-9223372036854775808' },
+        K_MAX: { $xteaLong: '9223372036854775807' },
+        K_REAL: 1.5,
+        K_NUM: 3.25,
+        K_HIDEC: 1e18,
+        AC_MIN_STR: '-9223372036854775808',
+        AC_MIN_JSON: '-9223372036854775808',
+        AC_MAX_STR: '9223372036854775807',
+        AC_MAX_JSON: '9223372036854775807',
+        AC_REAL_OK: true,
+        AC_NUM_OK: true,
+        AC_HIDEC_MATCH_GETTER: true,
+        CALLER_MIN_JSON: '-9223372036854775808',
+        CALLER_MAX_JSON: '9223372036854775807',
+      });
+      expect(h.rows('NBOUNDS')[0]).toMatchObject({
+        K_MIN: -9223372036854775808n,
+        K_MAX: 9223372036854775807n,
+        K_HIDEC: '999999999999999999.99',
+      });
     } finally {
       await h.close();
     }

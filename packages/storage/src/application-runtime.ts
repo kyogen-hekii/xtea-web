@@ -40,7 +40,6 @@ import {
   optionTokens,
   filterInitialValue,
   isLongTransfer,
-  xf100ReturnColumn,
   detailKeyMapping,
   functionFixedWhere,
   functionKeyFields,
@@ -2541,7 +2540,8 @@ export class RecordInvocation {
           ? (values) => {
               // XF200.java:1597–1611: AC sees the already-published INSERT keys and
               // can replace or remove them independently of the field values.
-              this.rules.mergeReturnMap(this.functionKeys(values));
+              const published = this.functionKeys(values);
+              this.rules.mergeReturnMap(published.values, published.roots);
             }
           : undefined,
       ),
@@ -2552,36 +2552,72 @@ export class RecordInvocation {
     return { RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30' };
   }
 
-  private functionKeys(values: RecordValues): ScriptParameters {
+  private functionKeys(values: RecordValues): {
+    values: ScriptParameters;
+    roots?: MapTransfer['returned'];
+  } {
     const { fn, table } = this.ctx;
-    return Object.fromEntries(
-      functionKeyFields(fn, table).map((id) => {
-        const field = table.fields.find((item) => item.id === id);
-        const type = field?.type ?? '';
-        const raw = values[id] ?? null;
-        if (type === 'CHAR') return [id, raw != null ? unpadChar(raw) : null];
-        const integer = ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type);
-        const float = [
-          'DECIMAL',
-          'NUMERIC',
-          'REAL',
-          'FLOAT',
-          'DOUBLE',
-          'DOUBLE PRECISION',
-        ].includes(type);
-        if (integer || float) {
-          if (raw === null) return [id, null];
-          // XF200.java:1597–1611 publishes XF200_Field.getValue() (XF200.java:2991–3014):
-          // Long for INTEGER basic types (safe JS number or exact $xteaLong per ADR 0007,
-          // without signed zero) and Double for FLOAT basic types. Native numeric empty
-          // text persists as 0 and reads as 0; SQL NULL stays null.
-          if (raw === '') return [id, 0];
-          const parsed = xf100ReturnColumn(type, raw.trim());
-          return [id, integer && typeof parsed === 'number' && parsed === 0 ? 0 : parsed];
+    const published: ScriptParameters = {};
+    const rootEntries: Record<string, unknown> = {};
+    for (const id of functionKeyFields(fn, table)) {
+      const field = table.fields.find((item) => item.id === id);
+      const type = field?.type ?? '';
+      const raw = values[id] ?? null;
+      if (type === 'CHAR') {
+        published[id] = raw != null ? unpadChar(raw) : null;
+        continue;
+      }
+      const integer = ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type);
+      const float = ['DECIMAL', 'NUMERIC', 'REAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION'].includes(
+        type,
+      );
+      if (integer || float) {
+        // XF200.java:1597–1611 publishes XF200_Field.getValue() (XF200.java:2991–3014):
+        // Long for INTEGER basic types (safe JS number without signed zero, or exact
+        // $xteaLong per ADR 0007) and Double for FLOAT basic types (preserving -0 via
+        // MapTransfer roots). NULL, blank, invalid, out-of-range, and non-finite inputs
+        // fall back to 0 to match XF200_Field.getValue().
+        const trimmed = raw == null ? '' : raw.trim();
+        if (trimmed === '') {
+          published[id] = 0;
+          continue;
         }
-        return [id, raw];
-      }),
-    );
+        if (integer) {
+          if (!/^[-+]?\d+$/.test(trimmed)) {
+            published[id] = 0;
+            continue;
+          }
+          const exact = BigInt(trimmed);
+          if (exact < -9223372036854775808n || exact > 9223372036854775807n) {
+            published[id] = 0;
+            continue;
+          }
+          const number = Number(trimmed);
+          published[id] = Number.isSafeInteger(number)
+            ? number === 0
+              ? 0
+              : number
+            : { $xteaLong: exact.toString() };
+          continue;
+        }
+        if (!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)) {
+          published[id] = 0;
+          continue;
+        }
+        const number = Number(trimmed);
+        if (!Number.isFinite(number)) {
+          published[id] = 0;
+          continue;
+        }
+        published[id] = number;
+        if (Object.is(number, -0)) rootEntries[id] = { t: 'number', v: '-0' };
+        continue;
+      }
+      published[id] = raw;
+    }
+    return Object.keys(rootEntries).length
+      ? { values: published, roots: { t: 'props', v: rootEntries } }
+      : { values: published };
   }
 
   afterInsert() {
