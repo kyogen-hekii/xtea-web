@@ -52,6 +52,13 @@ test('W07 BatchField DATE original BC JDBC writer and artifacts qualify independ
         value:
           item.case === 'sql-date' ? batchDateEn01('2026-03-04') : batchDateEn01(item.clockBefore),
       });
+      // XF110_SubList:2229–2261: the field-label and column-heading styles set no
+      // data format, so the original's label cells are General, not text (@).
+      expect(sheet.cells.A1).toMatchObject({ type: 'string', format: 'General' });
+      expect(sheet.cells.B1).toMatchObject({ type: 'blank', format: 'General' });
+      expect(sheet.cells.A3).toMatchObject({ type: 'string', value: 'No.', format: 'General' });
+      // The SubList sequence cell (:2370) uses styleDataInteger (#,##0).
+      expect(sheet.cells.A4).toMatchObject({ type: 'number', value: '1.0', format: '#,##0' });
       expect(sheet.cells.D4).toMatchObject({ type: 'string', value: '', format: '@' });
       expect(sheet.cells.D5).toMatchObject({
         type: 'string',
@@ -186,13 +193,11 @@ async function observe(imported: boolean, item: BatchDateCase) {
         value: cell.value,
         format: cell.format,
       });
-    // Labels remain strings with identical text; General versus @ does not change their value.
-    for (const at of ['A1', 'B3', 'C3', 'D3', 'E3'])
-      expect({ type: web.cells[at]!.type, value: web.cells[at]!.value }).toEqual({
-        type: native.cells[at]!.type,
-        value: native.cells[at]!.value,
-      });
-    for (const at of ['B4', 'C4', 'D4', 'E4', 'B5', 'C5', 'D5', 'E5']) {
+    // Labels and headings keep the original's General format; data cells keep
+    // their own per-type formats (XF110_SubList:2229–2261, :2370).
+    for (const at of ['A1', 'B1', 'A3', 'B3', 'C3', 'D3', 'E3'])
+      expect(shape(web.cells[at]!)).toEqual(shape(native.cells[at]!));
+    for (const at of ['A4', 'A5', 'B4', 'C4', 'D4', 'E4', 'B5', 'C5', 'D5', 'E5']) {
       const w = shape(web.cells[at]!),
         n = shape(native.cells[at]!);
       expect(w.type, at).toBe(n.type);

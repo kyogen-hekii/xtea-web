@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import map from '../../../docs/inventory/o09-version-closure-map.json';
 import manifest from '../../../docs/inventory/sources.json';
@@ -39,8 +39,26 @@ test('W01 exactly six domains preserve pins, all four classifications and explic
       expect(r.next.scope).not.toBe('');
       expect(r.next.pointer).toMatch(/^(planned:|docs\/inventory\/)/);
       if (r.classification === 'after-M1') {
-        expect(d.id).toBe('relationship');
-        expect(r.next.owner).toBe('X2');
+        if (r.next.owner === 'X2') {
+          expect(d.id).toBe('relationship');
+        } else {
+          // The coordinator's 2026-11-25 D21(a) deferral: an uncaptured original
+          // comparison kept visible, never open Web work named as the next capture.
+          expect(r.next.owner).toBe('D21');
+          expect(r.basis).toBe('uncaptured-original');
+          expect(r.next.pointer.startsWith('planned:')).toBe(true);
+        }
+      }
+      if ('webBoundary' in r && r.webBoundary) {
+        // A recorded Web non-comparison boundary is attached to a measured row and
+        // stays a recorded fact - never an unverified row whose next work is a Web
+        // counterpart capture, and never mixed into the D21 remainder rows.
+        expect(r.classification).toBe('same');
+        expect(r.webBoundary.record).toBe('non-comparison');
+        expect(r.webBoundary.scope.length).toBeGreaterThan(40);
+        expect(r.webBoundary.reader.endsWith('.test.ts')).toBe(true);
+        expect(existsSync(r.webBoundary.reader)).toBe(true);
+        expect(r.webBoundary.scope).toContain('non-comparison');
       }
       if (r.next.pointer.startsWith('docs/')) {
         const [file, p] = r.next.pointer.split('#');
@@ -268,7 +286,7 @@ test('W01 additional owner cohorts bind exact current captures, case counts and 
   ] as const;
   expect(
     map.domains.flatMap((d) => d.rows as (typeof map.domains)[number]['rows'][number][]),
-  ).toHaveLength(22);
+  ).toHaveLength(23);
   for (const [domain, id, slug, root, count, projection] of expected) {
     const file = `docs/inventory/driver-${slug}-1118-reference.json`;
     const row = map.domains.find((d) => d.id === domain)!.rows.find((r) => r.id === id)!;
@@ -296,6 +314,44 @@ test('W01 removal projection preserves reply, counts and state, dropping only di
   expect(projectRemoval(changed)).not.toEqual(before);
   changed.stages[1]!.state.scriptedChoice.stack = null;
   expect(() => projectRemoval(changed)).toThrow();
+});
+test('W01 dispatch row separates the W06 matched range, the Web non-comparison boundary and the D21 remainder', () => {
+  const call = map.domains.find((d) => d.id === 'call')!;
+  const range = call.rows.find((r) => r.id === 'batch-dispatch-range-1113b')!;
+  expect(range.classification).toBe('same');
+  const capture = range.captures.find((c) =>
+    c.file.endsWith('driver-batch-dispatch-1113b-reference.json'),
+  )!;
+  // The W06 capture pointer and its exact comparison range are reflected here.
+  expect(capture.projection).toBe('exact-json');
+  expect(capture.pointers).toEqual([
+    '/binary/batchDispatchOutcomes',
+    '/pinned/batchDispatchOutcomes',
+  ]);
+  const value = read(capture.file);
+  for (const p of capture.pointers.filter((p) => p.startsWith('/binary/')))
+    expect(pointer(value, p.replace('/binary/', '/pinned/'))).toEqual(pointer(value, p));
+  // The Web transport/return boundary is a recorded non-comparison on the measured
+  // row, distinct from the uncaptured D21 remainder row.
+  const boundary = 'webBoundary' in range ? range.webBoundary : undefined;
+  if (!boundary) throw Error('missing webBoundary on the range row');
+  expect(boundary.record).toBe('non-comparison');
+  expect(boundary.scope).toContain('batch-transport-boundary');
+  expect(range.next.scope).toContain('D21');
+  const remainder = call.rows.find((r) => r.id === 'batch-transport-boundary')!;
+  expect(remainder.classification).toBe('after-M1');
+  expect(remainder.basis).toBe('uncaptured-original');
+  expect(remainder.next.owner).toBe('D21');
+  expect(remainder.next.pointer.startsWith('planned:')).toBe(true);
+  expect('webBoundary' in remainder).toBe(false);
+  expect(remainder.captures).toHaveLength(0);
+  // The stale state the review found is rejected: the historical injected boundary
+  // now lives on the measured range row, and no row names a Web counterpart capture
+  // as the next work for the boundary or the remainder.
+  expect(range.captures.some((c) => c.file.endsWith('driver-batch-1111a-reference.json'))).toBe(
+    true,
+  );
+  for (const row of call.rows) expect(row.next.scope).not.toMatch(/supply .*Web.*counterpart/i);
 });
 test('W01 no absent Modeler release or historical key javap becomes a relationship execution claim', () => {
   const relationship = map.domains.find((d) => d.id === 'relationship')!;

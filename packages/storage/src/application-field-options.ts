@@ -48,13 +48,13 @@ export function userVariantChoices(
   const items = rows.map((row) => {
     if (!preserveDuplicates && (row.KBUSERKUBUN == null || row.TXUSERKUBUN == null))
       throw new StorageError('区分コード・名称のNULLを確認してください: ' + id, 422);
+    // Both branches mirror the original's value-list construction: every owner
+    // reads KBUSERKUBUN/TXUSERKUBUN through XFTableOperator.getValueOf followed by
+    // String.trim() (XF100:3263/4637, XF110:2929/4275, XF200:3329/3330, XF290:1068),
+    // i.e. Java trim (≤ U+0020); NBSPs survive and stay distinct from "A".
     return {
-      value: preserveDuplicates
-        ? driverPromptTrim(String(row.KBUSERKUBUN ?? ''))
-        : String(row.KBUSERKUBUN).trim(),
-      label: preserveDuplicates
-        ? driverPromptTrim(String(row.TXUSERKUBUN ?? ''))
-        : String(row.TXUSERKUBUN).trim(),
+      value: driverPromptTrim(String(row.KBUSERKUBUN ?? '')),
+      label: driverPromptTrim(String(row.TXUSERKUBUN ?? '')),
     };
   });
   if (!preserveDuplicates && new Set(items.map((item) => item.value)).size !== items.length)

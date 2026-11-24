@@ -106,6 +106,9 @@ export function applicationExcelOutput(
                 : [],
             )
             .join('、'),
+        // XF100:1784–1786 / XF110:1668–1670: the remarks cell style sets only its
+        // font, so its number format stays the default General, not text (@).
+        format: 'General',
       },
     ]);
   }
@@ -249,11 +252,15 @@ export function applicationExcelOutput(
       if (!layout.visible || (visible && !visible(item))) continue;
       const start = sheet.rows.length + 1;
       const line: ExcelCell[] = Array.from({ length: end + 1 }, () => ({ value: null }));
+      // XF110_SubList:2229–2238, XF200:1881–1890, XF300:2761+, XF310:3119+: every
+      // owner's field-label style sets borders/fill/alignment/font only, so label
+      // cells keep the default General number format, not text (@).
       line[0] = {
         value: layout.noCaption ? '' : captions?.[item.source] || layout.caption,
         heading: true,
+        format: 'General',
       };
-      line[1] = { value: null, heading: true };
+      line[1] = { value: null, heading: true, format: 'General' };
       line[2] = cell(item, table, row, 'field');
       line[2].align = alignment(layout.alignment);
       if (line[2].image) {
@@ -294,9 +301,11 @@ export function applicationExcelOutput(
     )
       throw new StorageError('Excel出力の上限（10万行・50万セル・512列）を超えています。', 422);
     sheet.widths = [42, ...(selected ? [42] : []), ...columns.map(({ width }) => width)];
+    // Column-heading styles (XF100:1669/1681, XF110:1509/1521/1532 and SubList
+    // :2240/:2252, XF300:2772/2784, XF310:3130/3142) set no data format: General.
     sheet.rows.push([
-      { value: 'No.', heading: true },
-      ...(selected ? [{ value: '選択', heading: true }] : []),
+      { value: 'No.', heading: true, format: 'General' },
+      ...(selected ? [{ value: '選択', heading: true, format: 'General' }] : []),
       ...columns.map(({ item }, i) => {
         const owner = document.tables.find((t) => t.id === table),
           field = owner && sourceField(document, owner, item.source)?.field;
@@ -304,6 +313,7 @@ export function applicationExcelOutput(
         return {
           value: layouts[i]!.caption,
           heading: true,
+          format: 'General',
           numeric:
             !!field &&
             /^(INTEGER|SMALLINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)$/.test(field.type) &&
@@ -312,12 +322,21 @@ export function applicationExcelOutput(
         };
       }),
     ]);
+    // Sequence data cells: XF100:1761 and XF110 main-list :1635 use styleRowNumber
+    // (###0); the XF110 SubList edit stage (:2370), XF300 (:2894) and XF310 (:3252)
+    // use styleDataInteger (#,##0) for the same cell.
+    const rowNumberFormat =
+      fn!.type === 'XF100' || (fn!.type === 'XF110' && !!selected) ? '###0' : '#,##0';
     const marks = new Set(selected?.map(key));
     rows.forEach((row, i) => {
       const displayed = { ...row, fieldChoices: { ...choices, ...row.fieldChoices } };
       sheet.rows.push([
-        { value: i + 1, format: '0' },
-        ...(selected ? [{ value: marks.has(key(row.key)) ? 'v' : '' }] : []),
+        { value: i + 1, format: rowNumberFormat },
+        // XF110:1532–1549 styleHeaderSelect/styleDataSelect set no data format, so
+        // the check-box marks cell is General, unlike text (@) data cells.
+        ...(selected
+          ? [{ value: marks.has(key(row.key)) ? 'v' : '', format: 'General' as const }]
+          : []),
         ...columns.map(({ item }, i) => ({
           ...cell(item, table, displayed, 'column'),
           align: alignment(layouts[i]!.alignment),

@@ -28,7 +28,7 @@
     }
   },
   "runtimePolicy": "Fresh1111a/1113a captures: Temurin8u512-b09, exact pinned producers and argv. Historical unknown argv/runtime labels remain as captured; no inferred Oracle run or historical repair.",
-  "statusPolicy": "same/different refers to distribution versus pinned version for the exact stated basis/scope, never to Web parity. unverified and after-M1 remain visible; no ledger/progress promotion.",
+  "statusPolicy": "same/different refers to distribution versus pinned version for the exact stated basis/scope, never to Web parity. unverified and after-M1 remain visible; after-M1 covers the X2 release hold and the coordinator's 2026-11-25 D21(a) deferral of uncaptured original comparisons (basis uncaptured-original, next owner D21), never open Web work; a recorded Web non-comparison boundary is attached to a measured same row via webBoundary. No ledger/progress promotion.",
   "domains": [
     {
       "id": "call",
@@ -182,10 +182,10 @@
           }
         },
         {
-          "id": "batch-transport-boundary",
-          "classification": "unverified",
-          "basis": "captured-original-only",
-          "scope": "Second successor dispatch exception is not a returned99; original inline HeadlessException/outer rollback retained, no equivalent Web transport failure measured.",
+          "id": "batch-dispatch-range-1113b",
+          "classification": "same",
+          "basis": "executed-methods",
+          "scope": "W06 bounded dispatch range measured in both Driver versions with actual handlers: child99 (successor Map 99; the SubList continues to B and commits it) and dispatch-error (inline notification, then SubList UPDATE reply); exact-json equality of the whole dispatch outcome cohort, including the historical injected second-dispatch exception boundary. Version agreement is not Web parity: the Web counterpart is the recorded non-comparison boundary in webBoundary, not open Web work.",
           "help": [
             {
               "id": "driver/help/Function110.HTML",
@@ -206,6 +206,28 @@
             }
           ],
           "captures": [
+            {
+              "file": "docs/inventory/driver-batch-dispatch-1113b-reference.json",
+              "sha256": "e2c95e9f937f762965ad07fba6f3ed79ded8018846b76a73b60244d75131b43e",
+              "payloadSha256": "418a14a97d0da0a095071ebd1b3a329d75a170a902bf96d5839806ae34f7073a",
+              "versions": {
+                "binary": "1.3.36",
+                "pinned": "1.3.34"
+              },
+              "projection": "exact-json",
+              "pointers": [
+                "/binary/batchDispatchOutcomes",
+                "/pinned/batchDispatchOutcomes"
+              ],
+              "probe": {
+                "path": "tools/reference-probe/DriverProbe.java",
+                "revision": "caa598b9d8115843c85cc9edd4a8c7e49c25b9fd",
+                "sha256": "db13766d190063812c782ef1cb511974fd686a65c66728b115d35d097b3dcadd",
+                "snapshot": "tests/fixtures/reference-probe/db13766d190063812c782ef1cb511974fd686a65c66728b115d35d097b3dcadd.java"
+              },
+              "exactCommandKnown": true,
+              "runtime": "Temurin 8u512-b09"
+            },
             {
               "file": "docs/inventory/driver-batch-1111a-reference.json",
               "sha256": "0478af6e1f8e21d95fe4625608e7f41b6c2cece36fe4853e0dc0c60b6863a5be",
@@ -229,10 +251,46 @@
               "runtime": "Temurin 8u512-b09"
             }
           ],
+          "webBoundary": {
+            "record": "non-comparison",
+            "reader": "packages/storage/src/application-o09-batch-dispatch.test.ts",
+            "scope": "The W06 Web reader (W06 actual batch dispatch-error) asserts durable-data equality, while the transport/return shape - native post-notification SubList UPDATE versus the Web terminal host denial - remains the recorded non-comparison in the O09 catalog. This boundary is recorded, not open Web work; the uncaptured whole-invocation continuation is the separate after-M1 row batch-transport-boundary."
+          },
           "next": {
             "owner": "W06",
-            "pointer": "docs/inventory/driver-batch-1111a-reference.json#/binary/batchWrites/8",
-            "scope": "Supply true terminal Web dispatch counterpart or source-delimit absent analogue; never substitute caught child99."
+            "pointer": "docs/inventory/driver-batch-dispatch-1113b-reference.json#/binary/batchDispatchOutcomes",
+            "scope": "Bounded dispatch cohort pinned (three cases with and without caller checkpoint per version); never substitute an ordinary caught XF000 exception or child99 for the injected dispatch failure, and never reopen the recorded Web boundary as next Web work - the remainder is the after-M1 (D21) row."
+          }
+        },
+        {
+          "id": "batch-transport-boundary",
+          "classification": "after-M1",
+          "basis": "uncaptured-original",
+          "scope": "Whole-invocation transport continuation beyond the bounded W06 dispatch capture, including the original post-modal dispatch recovery path, is an uncaptured original comparison. Deferred after M1 under the coordinator's 2026-11-25 D21(a) ruling; it is distinct from the recorded Web non-comparison boundary on row batch-dispatch-range-1113b and is not open Web work.",
+          "help": [
+            {
+              "id": "driver/help/Function110.HTML",
+              "start": 234,
+              "end": 260,
+              "sha256": "8fd840919b38439db2cd0afee7d9ea1e67a6e42aed067ca6c01c27b6f5af06ad",
+              "version": "1.3.36"
+            }
+          ],
+          "sources": [
+            {
+              "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+              "start": 1429,
+              "end": 1464,
+              "pin": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+              "version": "1.3.34",
+              "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717"
+            }
+          ],
+          "captures": [],
+          "next": {
+            "owner": "D21",
+            "pointer": "planned:W06/whole-invocation-transport-continuation",
+            "scope": "Capture the original whole-invocation transport continuation after M1 (D21); no Web counterpart is named as next work here."
           }
         },
         {

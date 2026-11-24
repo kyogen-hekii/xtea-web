@@ -39,7 +39,9 @@ export function formatNextNumber(state: NumberState) {
   const { current: number, width } = validState(state);
   const text = (number < 0 ? '-' : '') + String(Math.abs(number)).padStart(width, '0');
   let check = '';
-  if (state.FGWITHCD.trim() === 'T') {
+  // XFTableOperator.getValueOf:1095 Java-trims DB String reads (≤ U+0020), so an
+  // NBSP-wrapped "T" survives and does not equal "T" (Session.java:1993,2044).
+  if (driverPromptTrim(state.FGWITHCD) === 'T') {
     // Session.java:1980–2011,2033–2059: formatting fails before the UPDATE;
     // getNextNumber catches that failure and returns its initial empty string.
     if (number < 0) throw new NegativeCheckCharacter();

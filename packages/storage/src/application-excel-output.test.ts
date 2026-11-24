@@ -10,6 +10,8 @@ import batchDateReference from '../../../docs/inventory/driver-batch-date-export
 import {
   excelOutputSchema,
   newField,
+  newFunction,
+  newTable,
   type AggregateWrite,
   type ApplicationDefinition,
   type ProjectAsset,
@@ -133,6 +135,144 @@ test.each(['XF100', 'XF200', 'XF300', 'XF310', 'XF110'])(
     ).toThrow('終了');
   },
 );
+
+test.each(['XF100', 'XF200', 'XF300', 'XF310', 'XF110'])(
+  'label, heading, remarks and sequence cells keep the original number formats (%s)',
+  async (type) => {
+    const m = await setup(type);
+    const cells = inspectO09Xlsx(m.output().bytes).cells;
+    // Every owner's label/heading styles set no data format (XF100:1669/1681,
+    // XF110:1509/1521/1532 and SubList:2229–2261, XF200:1881, XF300:2761,
+    // XF310:3119), so those cells are General — not text (@) like data cells.
+    if (type === 'XF200') {
+      expect(cells.A1).toMatchObject({ type: 'string', format: 'General' });
+      expect(cells.B1).toMatchObject({ type: 'blank', format: 'General' });
+      // XF200:1965: the field data cell keeps the original's text (@) format.
+      expect(cells.C1!.format).toBe('@');
+      expect(Object.values(cells).some((c) => c.format === 'General')).toBe(true);
+    } else {
+      const heading = Object.entries(cells).find(([, c]) => c.value === 'No.')!;
+      expect(heading[1]).toMatchObject({ type: 'string', format: 'General' });
+      if (type === 'XF110') {
+        // XF110:1532–1549: the check-box heading/marks cells are General too.
+        const marks = 'B' + heading[0].slice(1);
+        expect(cells[marks]!.format).toBe('General');
+        expect(cells['B' + (Number(heading[0].slice(1)) + 1)]!.format).toBe('General');
+      }
+      // Sequence data cells: XF100:1761 and XF110 main-list :1635 use styleRowNumber
+      // (###0); the XF110 SubList edit stage (:2370), XF300 (:2894) and XF310 (:3252)
+      // use styleDataInteger (#,##0) — the SubList case is compared by the O09 reader.
+      const sequence = cells['A' + (Number(heading[0].slice(1)) + 1)]!;
+      expect(sequence).toMatchObject({
+        type: 'number',
+        format: type === 'XF110' ? '###0' : type === 'XF100' ? '###0' : '#,##0',
+      });
+      if (type === 'XF100' || type === 'XF110') {
+        // XF100:1784–1786 / XF110:1668–1670: the remarks style sets only a font → General.
+        const remarks = Object.values(cells).find((c) => c.value.startsWith('検索条件:'))!;
+        expect(remarks.format).toBe('General');
+      }
+    }
+    await m.reply({ cancel: true });
+  },
+);
+
+test('RV-KUBUN-03 XLSX record output resolves NBSP-wrapped KUBUN codes and saves the selected value', async () => {
+  const path = mkdtempSync(join(tmpdir(), 'xtea-excel-'));
+  const store = new ProjectStore(path);
+  const cleanup = { store, path, id: '', execution: '' };
+  stores.push(cleanup);
+  const model: OutputFixture = excelOutputFixture('KubunNbsp', 'XF200');
+  const codes = newTable('KubunNbsp_Codes', '区分');
+  codes.fields = [
+    { ...newField('IDUSERKUBUN', '区分ID'), size: 16, nullable: false },
+    { ...newField('KBUSERKUBUN', 'コード'), size: 8, nullable: false },
+    { ...newField('TXUSERKUBUN', '名称'), size: 60, nullable: false },
+    { ...newField('SQLIST', '並び順'), type: 'INTEGER', size: 8, nullable: false },
+  ];
+  codes.keys = [{ type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+  model.document.tables.push(codes);
+  model.document.attributes.UserVariantsTable = codes.id;
+  model.header.fields.push({
+    ...newField('STATUS', '状態'),
+    size: 8,
+    nullable: true,
+    attributes: { TypeOptions: 'KUBUN(STAT)' },
+  });
+  model.target.fields.push({
+    source: model.header.id + '.STATUS',
+    caption: '状態',
+    options: '',
+    visible: true,
+  });
+  // An EDIT button gives the record dialog a save action for the selected value.
+  model.target.buttons.push({ action: 'EDIT', caption: '保存', number: '8', position: 5 });
+  const codesEdit = newFunction('KubunNbsp_CodesEdit', codes, 'XF200');
+  model.document.functions.push(codesEdit);
+  const id = store.create({ name: 'KubunNbsp' }).id;
+  store.saveApplication(id, 0, model.definition);
+  store.applyApplication(id, 1, model.document.id);
+  cleanup.id = id;
+  // Seed the candidates before the business records. The original reads them
+  // through getValueOf + String.trim (XF100:3263): Java trim keeps the NBSPs, so
+  // the two codes stay distinct; under the old JavaScript trim they collapsed
+  // onto "A" and the record form was refused before it could open.
+  for (const [code, label, order] of [
+    ['A', 'Alpha', '10'],
+    [' \t\u00a0A\u00a0 ', 'Nbsp Alpha', '20'],
+  ] as const)
+    store.writeApplicationRecord(id, codesEdit.id, 'create', {
+      definitionRevision: 1,
+      values: { IDUSERKUBUN: 'STAT', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },
+    });
+  for (const values of model.headers)
+    store.writeApplicationRecord(id, model.form.id, 'create', { definitionRevision: 1, values });
+  let state = await store.startExecution(
+    id,
+    model.root.id,
+    { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    'owner',
+  );
+  cleanup.execution = state.id;
+  const output = (input = {}) =>
+    store.outputExecutionExcel(
+      id,
+      state.id,
+      excelOutputSchema.parse({
+        stepId: state.pending!.stepId,
+        source: 'definition-0',
+        values: {},
+        ...input,
+      }),
+      'owner',
+    );
+  const reply = async (input = {}) => {
+    state = await store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, values: {}, cancel: false, ...input },
+      'owner',
+    );
+    return state;
+  };
+  const source = model.header.id + '.STATUS';
+  const dialog = state.pending!.dialog;
+  if (dialog.kind !== 'record') throw Error('record expected');
+  expect(dialog.choices[source]!.items).toEqual([
+    { value: 'A', label: 'Alpha' },
+    { value: '\u00a0A\u00a0', label: 'Nbsp Alpha' },
+  ]);
+  // The XLSX business cell shows the label of the NBSP-wrapped code, not of "A".
+  // (The invisible SECRET field is skipped, so STATUS is the fifth output row.)
+  const cells = inspectO09Xlsx(output({ values: { [source]: '\u00a0A\u00a0' } }).bytes).cells;
+  expect(cells.C5).toMatchObject({ type: 'string', value: 'Nbsp Alpha', format: '@' });
+  // The selected NBSP code is a saveable value and persists exactly.
+  const saved = await reply({ action: 'save', values: { [source]: '\u00a0A\u00a0' } });
+  expect(saved.status, saved.error).toBe('completed');
+  expect(store.applicationRecord(id, model.form.id, { ID: '001' }, 'owner').values[source]).toBe(
+    '\u00a0A\u00a0',
+  );
+});
 
 test.each(['Stockroom', 'Volunteer'])(
   'unrelated definitions export unsaved XF200 input, dynamic presentation, not stale SQL: %s',

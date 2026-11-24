@@ -1,4 +1,10 @@
-import { optionArgument, formatReportField, isDateEditCode, isNumericEditCode } from '@xtea/model';
+import {
+  optionArgument,
+  formatReportField,
+  isDateEditCode,
+  isNumericEditCode,
+  driverPromptTrim,
+} from '@xtea/model';
 import { userVariantChoices } from './application-field-options';
 import { renderReportGraphic } from './application-report-graphics';
 import type { ReportAdapters, ReportFormatProvider } from './application-report-text';
@@ -10,10 +16,12 @@ export const formatReportData: ReportFormatProvider = (input) => {
     throw new Error('PDF編集コードが不正です: ' + input.format);
   // XF290:909–916: only KUBUN (not panel VALUES/BOOLEAN) uses a choice label.
   // Read metadata on this invocation connection; never re-read the scalar value.
+  // XF290:1261–1273: the original Java-trims the field value (≤ U+0020) before
+  // comparing it with the getValueOf-trimmed kubun value list (XF290:1068).
   const kubun = optionArgument(input.field.attributes.TypeOptions ?? '', 'KUBUN');
   const externalText = kubun
     ? (userVariantChoices(input.db, input.document, kubun).find(
-        (item) => item.value === input.value?.trim(),
+        (item) => item.value === driverPromptTrim(String(input.value ?? '')),
       )?.label ??
       input.value ??
       '')

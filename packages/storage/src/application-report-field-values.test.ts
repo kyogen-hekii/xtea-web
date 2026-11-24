@@ -13,6 +13,7 @@ import {
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { reportFieldValuesFixture } from '../../../tests/fixtures/report-field-values';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
+import { fieldOptionsFixture } from '../../../tests/fixtures/field-options';
 import { inspectPdf, spacedPdfText } from '../../../tests/fixtures/pdf-inspection';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -282,6 +283,47 @@ test('report FLOAT component uses shared binary64 HALF_EVEN even at scale zero; 
   expect(inputNumericText('1.125', 2, true)).toBe('1.12');
   expect(inputNumericText('1.375', 2, true)).toBe('1.38');
   expect(inputNumericText('-0.0', 2, true)).toBe('-0.00');
+});
+
+test('RV-KUBUN-02 report KUBUN labels resolve NBSP-wrapped codes with the original Java trim (XF290:1267)', () => {
+  // XF290:1261–1273: getExternalValue Java-trims (≤ U+0020) the field value before
+  // comparing it with the getValueOf-trimmed kubun list (XF290:1068); NBSPs survive
+  // both trims, so an NBSP-wrapped code keeps its own label and an unmatched code
+  // keeps the raw value. Under the old JavaScript trim the candidates collapsed
+  // onto the plain code and the lookup resolved the wrong label (or refused).
+  const root = mkdtempSync(join(tmpdir(), 'xtea-report-kubun-'));
+  const store = new ProjectStore(root);
+  const id = store.create({ name: 'Report KUBUN' }).id;
+  const model = fieldOptionsFixture('ReportKubun');
+  store.saveApplication(id, 0, model.definition);
+  store.applyApplication(id, 1, model.document.id);
+  const db = openDatabase(join(root, id, 'data.sqlite3'));
+  try {
+    const codes = quote(physicalTable(db, model.document.id, model.variants.id));
+    const insert = db.prepare(
+      `INSERT INTO ${codes} (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)`,
+    );
+    insert.run('STATUS', 'A', 'Alpha', 10);
+    insert.run('STATUS', ' \t\u00a0A\u00a0 ', 'Nbsp Alpha', 20);
+    const state = model.table.fields.find((field) => field.id === 'STATE')!;
+    const label = (value: string | null) =>
+      formatReportData({
+        db,
+        document: model.document,
+        fn: model.edit,
+        source: model.table.id + '.STATE',
+        field: state,
+        value,
+        format: '',
+        context: { now: () => new Date(0), offsetMinutes: 0 },
+      });
+    expect(label('A')).toBe('Alpha');
+    expect(label('\u00a0A\u00a0')).toBe('Nbsp Alpha');
+    // No kubun match keeps the original internal value (XF290:1267–1273).
+    expect(label('B')).toBe('B');
+  } finally {
+    db.close();
+  }
 });
 
 test('XF290 result-set conversion distinguishes setters, virtuals, NULL, empty and ASCII trim for all supported scalar types', () => {

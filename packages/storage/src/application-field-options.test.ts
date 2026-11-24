@@ -11,9 +11,11 @@ import {
   fieldChoices,
   userVariantChoices,
   userVariantDescription,
+  validateFieldChoices,
 } from './application-field-options';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import { fieldChoiceLabel } from '@xtea/model';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -74,6 +76,44 @@ test('user-variant category and code keys preserve VARCHAR spaces and accept CHA
     category.type = code.type = 'CHAR';
     expect(userVariantChoices(db, document, 'STATUS')).toEqual([{ value: 'A', label: 'padded' }]);
     expect(userVariantDescription(db, document, 'STATUS', 'A')).toBe('padded');
+  } finally {
+    db.close();
+  }
+});
+
+test('RV-KUBUN-01 NBSP-wrapped and plain codes stay distinct candidates with per-code selected and saved values', () => {
+  const { db, codes, document, table, values } = setup('NbspCodes');
+  try {
+    // The original reads KBUSERKUBUN/TXUSERKUBUN through XFTableOperator.getValueOf
+    // followed by String.trim() (XF100:3263/4637, XF110:2929, XF200:3329, XF290:1068),
+    // i.e. Java trim: an NBSP-wrapped code stays distinct from the plain code.
+    // Under the old JavaScript trim both candidates collapsed to "A" and the
+    // record-form dedup refused the definition outright.
+    db.exec(`DELETE FROM ${codes}`);
+    const state = table.fields.find((field) => field.id === 'STATE')!;
+    state.type = 'VARCHAR';
+    state.size = 8;
+    db.prepare(
+      `INSERT INTO ${codes} (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)`,
+    ).run('STATUS', 'A', 'Alpha', 10);
+    db.prepare(
+      `INSERT INTO ${codes} (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)`,
+    ).run('STATUS', ' \t\u00a0A\u00a0 ', 'Nbsp Alpha', 20);
+    const choices = fieldChoices(db, document, state)!;
+    expect(choices.items).toEqual([
+      { value: 'A', label: 'Alpha' },
+      { value: '\u00a0A\u00a0', label: 'Nbsp Alpha' },
+    ]);
+    // Either code is a selectable, saveable value; the screen label follows the code.
+    for (const code of ['A', '\u00a0A\u00a0'] as const) {
+      expect(() =>
+        validateFieldChoices(db, document, table, { ...values, STATE: code }),
+      ).not.toThrow();
+      expect(fieldChoiceLabel(choices, code)).toBe(code === 'A' ? 'Alpha' : 'Nbsp Alpha');
+    }
+    expect(() => validateFieldChoices(db, document, table, { ...values, STATE: 'B' })).toThrow(
+      '定義された候補から選択してください。',
+    );
   } finally {
     db.close();
   }
