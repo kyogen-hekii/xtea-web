@@ -79,6 +79,8 @@ export function testApplicationWorkspacePort(
     | undefined;
   let parked: { owners: string[]; step: WorkspaceStep; retained: WorkspaceWait } | undefined;
   let discarded = false;
+  let resumeFailure: Error | undefined;
+  let fenced = false;
   const auditCount = () =>
     Number(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n);
   let baseAudit = auditCount();
@@ -102,6 +104,7 @@ export function testApplicationWorkspacePort(
   };
   const port: SessionWorkspacePort<DatabaseSync> = {
     borrow(owner, parent) {
+      if (fenced) return lost;
       if (!sameSession(owner.session)) return { kind: 'refused', reason: 'foreign' };
       if (discarded) return { kind: 'refused', reason: 'stale' };
       if (parked || (parent ? !owned(parent) || active?.receipt : active))
@@ -123,6 +126,7 @@ export function testApplicationWorkspacePort(
       return { kind: 'waiting', retained };
     },
     resume(request) {
+      if (fenced) return lost;
       if (!sameSession(request.session)) return { kind: 'refused', reason: 'foreign' };
       if (active) return { kind: 'refused', reason: 'busy' };
       if (
@@ -137,16 +141,30 @@ export function testApplicationWorkspacePort(
       if (request.ownerId !== parked.owners.at(-1)) return { kind: 'refused', reason: 'foreign' };
       turns.push('resume');
       calls.push('resume');
+      if (resumeFailure) {
+        const cause = resumeFailure;
+        resumeFailure = undefined;
+        // An admitted resume failure confirms old-epoch disposal before it
+        // reports `failed`; without that confirmation the fixture stays fenced.
+        fenced = true;
+        db.exec('ROLLBACK');
+        parked = undefined;
+        epoch = fresh<WorkspaceEpoch>();
+        db.exec('BEGIN IMMEDIATE');
+        baseAudit = auditCount();
+        fenced = false;
+        return { kind: 'failed', cause };
+      }
       const owners = parked.owners;
       parked = undefined;
       return admit(owners);
     },
     returnBorrow(use) {
       if ('wait' in use) {
-        if (!parked || use.wait !== parked.retained.wait) return { kind: 'returned' };
-        if (use.epoch !== parked.retained.epoch) return lost;
-        turns.push('return');
-        parked = undefined;
+        if (parked?.retained.wait === use.wait && parked.retained.epoch === use.epoch) {
+          turns.push('return');
+          parked = undefined;
+        }
         return { kind: 'returned' };
       }
       if (!owned(use) || active?.receipt) return lost;
@@ -230,7 +248,17 @@ export function testApplicationWorkspacePort(
     beginEnd: () => lost,
     finishEnd: () => lost,
   };
-  return { port, calls, turns, commits, receipts, conflicts };
+  return {
+    port,
+    calls,
+    turns,
+    commits,
+    receipts,
+    conflicts,
+    failNextResume(cause: Error) {
+      resumeFailure = cause;
+    },
+  };
 }
 
 const schema = `

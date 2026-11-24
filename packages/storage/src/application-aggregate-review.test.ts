@@ -22,7 +22,10 @@ import { RegisteredOfferProjection } from './application-offer-projection';
 import { RuleExecution } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
 import { executeTableOperator } from './application-table-operator';
-import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import {
+  ApplicationTransactionCoordinator,
+  type CheckpointPreparation,
+} from './application-transaction-coordinator';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
@@ -157,6 +160,9 @@ test('4b keeps the live aggregate field/Map across wait and rewind without expor
         const count=instance.createTableOperator("UPDATE Review_PROJECT SET TITLE='getter only' WHERE CODE='A'").execute();
         const reread=read();
         if(count!==1 || reread!=='getter only') throw Error('getter SQL did not share its disposable image: '+count+' / '+reread);
+        if(instance.createTableOperator('DELETE FROM Review_TASK WHERE SEQ=2').execute()!==1 ||
+           instance.createTableOperator('SELECT COUNT(*) FROM Review_TASK WHERE SEQ=2').execute()!==0)
+          throw Error('getter DELETE is not visible in its own image');
         held.put('GETTER',title+':'+reads);
         if(held.get('THROW')) throw Error('ordinary recovery getter');
         return title+':'+reads;
@@ -182,7 +188,10 @@ test('4b keeps the live aggregate field/Map across wait and rewind without expor
     definitionRevision,
   };
   const { port, calls, receipts } = testApplicationWorkspacePort(db, identity);
-  const tx = new ApplicationTransactionCoordinator(port, identity);
+  let prepare: ((borrow: CheckpointPreparation<DatabaseSync>) => void) | undefined;
+  const tx = new ApplicationTransactionCoordinator(port, identity, {
+    prepare: (_, borrow) => prepare?.(borrow),
+  });
   const admitted = tx.borrow(f.fn.id);
   if (admitted.kind !== 'owned') throw Error('workspace admission');
   const { owner } = admitted;
@@ -276,10 +285,30 @@ test('4b keeps the live aggregate field/Map across wait and rewind without expor
     expect(rules.returnMap()).toMatchObject({ GETTER: 'before:2', RETURN_CODE: '99' });
     expect(live()).toEqual(prefix);
     update('real B');
+    tx.manual(owner, (view) =>
+      expect(
+        executeTableOperator(view, f.document, {
+          operation: 'delete',
+          table: 'Review_TASK',
+          sqlConstructor: true,
+          order: '',
+          fields: '',
+          distinct: false,
+          keys: [],
+          sqlText: 'DELETE FROM Review_TASK WHERE SEQ=1',
+        }),
+      ).toBe(1),
+    );
     const b = live();
-    arm(false);
-    expect(rules.states(scope).Review_PROJECT_TITLE!.warning).toBe('real B:3');
-    expect(live()).toEqual(b);
+    expect(b.rows).toEqual(prefix.rows.filter((row) => row.SEQ !== 1));
+    const removedKey = (row: (typeof b.versions)[number]) =>
+      row.table_id === 'Review_TASK' && row.record_key === '["2026","A","1"]';
+    const retained = (row: (typeof b.versions)[number]) =>
+      !removedKey(row) && row.table_id !== table.id;
+    expect(b.versions.filter(retained)).toEqual(prefix.versions.filter(retained));
+    expect(b.versions.find(removedKey)?.token).toEqual(expect.any(String));
+    expect(b.versions.find(removedKey)?.token).not.toBe(prefix.versions.find(removedKey)?.token);
+    expect(b.versions).toHaveLength(prefix.versions.length);
     expect(f.raw()).toEqual(prefix);
     expect(b.audit.slice(prefix.audit.length)).toMatchObject([
       {
@@ -287,11 +316,25 @@ test('4b keeps the live aggregate field/Map across wait and rewind without expor
         before_json: expect.stringContaining('before'),
         after_json: expect.stringContaining('real B'),
       },
+      {
+        operation: 'operator-delete',
+        before_json: expect.stringContaining('before 1'),
+        after_json: JSON.stringify({ table: 'Review_TASK', rows: [] }),
+      },
     ]);
-    expect(b.versions).not.toEqual(prefix.versions);
+    expect(b.audit.slice(0, prefix.audit.length)).toEqual(prefix.audit);
+    arm(false);
+    prepare = (borrow) =>
+      projection.preflight(borrow, () => {
+        expect(rules.states(scope).Review_PROJECT_TITLE!.warning).toBe('real B:3');
+        expect(rules.snapshotMaps().returnMap).toMatchObject({
+          GETTER: 'real B:3',
+          RETURN_CODE: '99',
+        });
+      });
     expect(tx.checkpoint(owner, 'real-B', { kind: 'explicit', permitted: true })).toMatchObject({
       kind: 'committed',
-      receipt: { auditRows: 1, outputIds: [] },
+      receipt: { auditRows: 2, outputIds: [] },
     });
     expect(f.raw()).toEqual(b);
     arm(false);
@@ -321,6 +364,129 @@ test('4b keeps the live aggregate field/Map across wait and rewind without expor
     rmSync(f.store.root, { recursive: true, force: true });
   }
 });
+
+test.each(['session named', 'session SQL', 'resume failure'] as const)(
+  '4b RuleExecution %s does not settle pending work or disclose it',
+  async (scenario) => {
+    const f = fixture();
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    const session = newRuntimeSession(db, f.document, 1);
+    bindSession(db, session, f.document);
+    const identity = {
+      sessionId: session.id,
+      projectId: f.id,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const { port, calls, receipts, failNextResume } = testApplicationWorkspacePort(db, identity);
+    const tx = new ApplicationTransactionCoordinator(port, identity);
+    const admitted = tx.borrow(f.fn.id);
+    if (admitted.kind !== 'owned') throw Error('workspace admission');
+    const { owner, epoch } = admitted;
+    const projection = new RegisteredOfferProjection(tx, owner, f.document);
+    const close = new OwnerClose('XF310', () => {}, { coordinator: tx, owner });
+    const rules = new RuleExecution(
+      db,
+      f.document,
+      f.fn.id,
+      {},
+      undefined,
+      undefined,
+      { main: close },
+      projection,
+    );
+    const step = { stepId: 'registered-projection', revision: 'offered' };
+    try {
+      const prefix = f.raw();
+      tx.manual(owner, (view) =>
+        expect(
+          executeTableOperator(view, f.document, {
+            operation: 'update',
+            table: 'Review_PROJECT',
+            sqlConstructor: true,
+            order: '',
+            fields: '',
+            distinct: false,
+            keys: [],
+            sqlText: "UPDATE Review_PROJECT SET TITLE='A' WHERE CODE='A'",
+          }),
+        ).toBe(1),
+      );
+      const pending = tx.manual(owner, f.raw);
+      expect(pending.header).toMatchObject([{ TITLE: 'A' }]);
+      expect(pending.audit).toHaveLength(prefix.audit.length + 1);
+      expect(pending.versions).not.toEqual(prefix.versions);
+      expect(f.raw()).toEqual(prefix);
+      if (scenario === 'resume failure') {
+        expect(rules.snapshotMaps().returnMap).toMatchObject({ RETURN_CODE: '00' });
+        const parked = tx.wait(owner, step);
+        if (parked.kind !== 'waiting') throw Error('projection did not wait');
+        const failure = new Error('validated resume failed');
+        failNextResume(failure);
+        expect(tx.resume(owner, { ...step, epoch, revision: 'stale' })).toEqual({
+          kind: 'refused',
+          reason: 'stale',
+        });
+        expect(f.raw(db)).toEqual(pending);
+        expect(tx.resume(owner, { ...step, epoch })).toEqual({
+          kind: 'terminal',
+          fault: { kind: 'failed', cause: failure },
+        });
+        expect(f.raw(db)).toEqual(prefix);
+        expect(tx.resume(owner, { ...step, epoch })).toEqual({ kind: 'refused', reason: 'stale' });
+        const successor = tx.borrow('successor');
+        if (successor.kind !== 'owned') throw Error('fresh epoch did not admit');
+        expect(successor.epoch).not.toBe(epoch);
+        const next = tx.wait(successor.owner, step);
+        if (next.kind !== 'waiting') throw Error('successor did not wait');
+        expect(port.returnBorrow(parked.retained)).toEqual({ kind: 'returned' });
+        expect(tx.resume(successor.owner, { ...step, epoch: successor.epoch }).kind).toBe(
+          'resumed',
+        );
+        expect(port.returnBorrow(next.retained)).toEqual({ kind: 'returned' });
+        expect(tx.manual(successor.owner, f.raw)).toEqual(prefix);
+        expect(() => rules.snapshotMaps()).toThrow('no active owner use-right');
+        expect(tx.manual(successor.owner, f.raw)).toEqual(prefix);
+        expect(calls).toEqual(['wait', 'resume', 'wait', 'resume']);
+      } else {
+        const args =
+          scenario === 'session named'
+            ? "'Select','Review_PROJECT'"
+            : "'SELECT TITLE FROM Review_PROJECT'";
+        rules.run(
+          [
+            script(
+              'getter',
+              'execute',
+              '',
+              `
+          const held=instance.returnMap;
+          Object.defineProperty(instance,'returnMap',{get(){
+            try {const read=session.createTableOperator(${args}); if(read.next())held.put('LEAK',read.getValueOf('TITLE'));} catch(e) {}
+            return held;
+          }});`,
+            ),
+          ],
+          'Session factory',
+        );
+        expect(() => rules.snapshotMaps()).toThrow('Session TableOperator factory');
+        expect(tx.checkpoint(owner, 'forbidden', { kind: 'explicit', permitted: true })).toEqual({
+          kind: 'refused',
+          reason: 'stale',
+        });
+        expect(f.raw(db)).toEqual(prefix);
+        expect(calls).toEqual(['discard']); // no scratch acquisition or independent SQL
+      }
+      expect(f.raw()).toEqual(prefix);
+      expect(receipts).toEqual([]);
+    } finally {
+      rules.close();
+      db.close();
+      await f.store.closeExecutions();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('RV-ACC-1111A-02 XF310 header/detail native empty numeric setters preserve CHECK and write zero', async () => {
   const f = fixture();

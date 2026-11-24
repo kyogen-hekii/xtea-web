@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { constants, DatabaseSync } from 'node:sqlite';
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import type { ModelDocument } from '@xtea/model';
@@ -10,10 +13,12 @@ import {
   withSqlPolicy,
 } from './connection-sql-policy';
 import { bindSqlNativeFunctions } from './sql-native-functions';
+import { sqlitePath } from './sqlite-path';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import type { OwnerClose } from './application-owner-close';
 import type {
   ApplicationTransactionCoordinator,
+  CheckpointPreparation,
   TransactionOwner,
   TransactionScope,
 } from './application-transaction-coordinator';
@@ -82,7 +87,8 @@ type ProjectionCoordinator = Pick<
   ApplicationTransactionCoordinator<DatabaseSync>,
   'session' | 'activeEpoch' | 'openScope' | 'finishScope' | 'manual' | 'trial' | 'failOwner'
 >;
-type ProjectionSegment = { scratch?: DatabaseSync };
+type ProjectionScratch = { db: DatabaseSync; dispose: () => void };
+type ProjectionSegment = { scratch?: ProjectionScratch };
 
 /** 4b host-only registration. A logical scope may outlive a wait/checkpoint;
  * each synchronous guest segment owns only its disposable SQL image. No
@@ -91,6 +97,7 @@ export class RegisteredOfferProjection {
   #epoch?: WorkspaceEpoch;
   #scope: TransactionScope;
   #segment?: ProjectionSegment;
+  #preparation?: CheckpointPreparation<DatabaseSync>;
   #failure?: Error;
   #closed = false;
 
@@ -150,6 +157,22 @@ export class RegisteredOfferProjection {
     this.#manual(() => {});
   }
 
+  /** Only the coordinator's lexical, owner-bound pre-merge borrow may enter
+   * a registered serializer during a checkpoint. It never reopens normal dispatch. */
+  preflight<T>(borrow: CheckpointPreparation<DatabaseSync>, work: () => T): T {
+    if (this.#segment || this.#preparation || !borrow.isFor(this.tx, this.owner))
+      throw terminalHostError(new Error('Invalid projection preparation borrow.'));
+    this.#preparation = borrow;
+    try {
+      return this.run(work);
+    } catch (error) {
+      borrow.fail(error);
+      throw error;
+    } finally {
+      this.#preparation = undefined;
+    }
+  }
+
   run<T>(work: () => T): T {
     this.authorize();
     const outer = !this.#segment;
@@ -168,7 +191,7 @@ export class RegisteredOfferProjection {
       if (outer) {
         this.#segment = undefined;
         try {
-          segment.scratch?.close();
+          segment.scratch?.dispose();
         } catch (error) {
           this.poison(error);
         }
@@ -186,7 +209,7 @@ export class RegisteredOfferProjection {
     if (!segment) throw this.poison(new Error('Projection SQL outside serialization.'));
     this.authorize();
     try {
-      const db = (segment.scratch ??= this.#scratch());
+      const { db } = (segment.scratch ??= this.#scratch());
       const result = withSqlPolicy(
         db,
         (code) =>
@@ -196,16 +219,6 @@ export class RegisteredOfferProjection {
         () => executeTableOperator(db, this.document, input, functionId),
       );
       if (!db.isTransaction) throw new Error('Projection lost its scratch transaction.');
-      // Node's sqlite3_serialize() on a deserialized memory DB reads its backing
-      // buffer, not the unflushed pager. Refresh only that private buffer so the
-      // next bounded SELECT sees this getter's DML. This connection has no file,
-      // journal, workspace use-right or receipt, and is always destroyed at exit.
-      if (
-        typeof result === 'number' &&
-        result > 0 &&
-        ['insert', 'update', 'delete'].includes(input.operation.toLowerCase())
-      )
-        db.exec('COMMIT; BEGIN');
       return result;
     } catch (error) {
       // Ordinary constraint rejection already returns a count. Fail closed on
@@ -221,7 +234,8 @@ export class RegisteredOfferProjection {
     const error = (this.#failure = terminalHostError(cause));
     // Do not settle through an expired, parked, or foreign use-right. If the
     // scope can resume, quiesce still fences a subsequent checkpoint.
-    if (!this.#closed && this.#epoch && this.#epoch === this.tx.activeEpoch(this.owner))
+    if (this.#preparation) this.#preparation.fail(error);
+    else if (!this.#closed && this.#epoch && this.#epoch === this.tx.activeEpoch(this.owner))
       this.tx.failOwner(this.owner, { kind: 'failed', cause: error });
     return error;
   }
@@ -242,19 +256,23 @@ export class RegisteredOfferProjection {
   #assertTurn() {
     if (this.#failure) throw this.#failure;
     if (this.#closed) throw terminalHostError(new Error('Projection scope is closed.'));
-    if (!this.#epoch || this.#epoch !== this.tx.activeEpoch(this.owner))
+    const epoch = this.#preparation ? this.#preparation.epoch : this.tx.activeEpoch(this.owner);
+    if (!this.#epoch || this.#epoch !== epoch)
       throw this.poison(new Error('Projection has no active owner use-right.'));
   }
 
   #manual<T>(work: (view: DatabaseSync) => T): T {
     this.#assertTurn();
     try {
-      return this.tx.manual(this.owner, (view) => {
+      const inspect = (view: DatabaseSync) => {
         if (!view.isOpen || !view.isTransaction)
           throw new Error('Projection lost its manual transaction.');
         authorizeConnection(view);
         return work(view);
-      });
+      };
+      return this.#preparation
+        ? this.#preparation.read(inspect)
+        : this.tx.manual(this.owner, inspect);
     } catch (error) {
       throw this.poison(error);
     }
@@ -265,7 +283,7 @@ export class RegisteredOfferProjection {
     // Ask the port for the authoritative pending image, independent of how it
     // stores the manual view. Only detached bytes leave this host callback;
     // neither a view nor a guest callback crosses the port's trial boundary.
-    const snapshot = this.tx.trial(this.owner, (view) => {
+    const copy = (view: DatabaseSync) => {
       const pragma = (name: string) => Number(view.prepare('PRAGMA main.' + name).get()![name]);
       const size = pragma('page_count') * pragma('page_size');
       if (size > 128_000_000) throw new Error('Projection DB snapshot exceeds its resource limit.');
@@ -279,23 +297,40 @@ export class RegisteredOfferProjection {
       // The private image is self-contained; only its header leaves WAL mode.
       if (image[18] === 2 && image[19] === 2) image[18] = image[19] = 1;
       return image;
-    });
+    };
+    const snapshot = this.#preparation
+      ? this.#preparation.trial(copy)
+      : this.tx.trial(this.owner, copy);
     if (snapshot.kind !== 'probed') throw this.#scopeFailure(snapshot);
-    const db = new DatabaseSync(':memory:') as DatabaseSync & {
-      deserialize(image: Uint8Array): void;
+    // sqlite3_serialize on a deserialized in-memory DB reads its backing
+    // buffer, not dirty pages. A private regular pager lets our bounded reader
+    // serialize the current SQL image without a COMMIT (deferred constraints
+    // must not run). Do not spill getter changes or temp pages to disk.
+    const directory = mkdtempSync(join(tmpdir(), 'xtea-projection-'));
+    let db: DatabaseSync | undefined;
+    const dispose = () => {
+      try {
+        db?.close(); // rolls back the scratch transaction
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
     };
     try {
-      db.deserialize(snapshot.result);
+      const file = sqlitePath(join(directory, 'scratch.sqlite3'));
+      writeFileSync(file, snapshot.result, { flag: 'wx', mode: 0o600 });
+      db = new DatabaseSync(file);
       bindSqlNativeFunctions(db);
       if (credentials.length) {
         bindCredentialSqlPolicy(db, this.document, true);
         if (JSON.stringify(credentials) !== JSON.stringify(credentialSqlRules(db)))
           throw new Error('Projection credential policy does not match the manual view.');
       }
-      db.exec('BEGIN');
-      return db;
+      db.exec(
+        'PRAGMA journal_mode=MEMORY; PRAGMA temp_store=MEMORY; PRAGMA cache_spill=OFF; BEGIN',
+      );
+      return { db, dispose };
     } catch (error) {
-      db.close();
+      dispose();
       throw error;
     }
   }

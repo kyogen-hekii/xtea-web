@@ -61,6 +61,18 @@ export type TransactionEffect = Readonly<{
   discard: () => void;
 }>;
 
+/** Scoped host capability for a pre-merge serializer. Only detached work may
+ * leave its callbacks. It carries no authority for guest SQL or checkpoints. */
+export type CheckpointPreparation<View, TrialView = View> = Readonly<{
+  epoch: WorkspaceEpoch;
+  isFor: (coordinator: object, owner: TransactionOwner) => boolean;
+  read: <T>(inspect: (view: View) => T) => T;
+  trial: <T>(
+    probe: (view: TrialView) => T,
+  ) => Readonly<{ kind: 'probed'; result: T }> | WorkspaceFault;
+  fail: (cause: unknown) => void;
+}>;
+
 type Scope<View> = {
   owner: TransactionOwner;
   token: TransactionScope;
@@ -113,7 +125,10 @@ export class ApplicationTransactionCoordinator<
     session: WorkspaceSession,
     private readonly hooks: Readonly<{
       /** Map/numbering/serialization preflight, before the first merge attempt only. */
-      prepare?: (checkpoint: WorkspaceCheckpoint) => void;
+      prepare?: (
+        checkpoint: WorkspaceCheckpoint,
+        borrow: CheckpointPreparation<View, TrialView>,
+      ) => void;
       /** Receipt delivery and publication only after replacement view and scopes are usable. */
       publish?: (receipt: WorkspaceCommitReceipt) => void;
     }> = {},
@@ -421,7 +436,8 @@ export class ApplicationTransactionCoordinator<
         reason: authority.kind,
       };
       this.#quiesce(turn);
-      this.hooks.prepare?.(checkpoint);
+      const preflightFault = this.#prepare(turn, frame, checkpoint);
+      if (preflightFault) return this.#fail(turn, preflightFault);
       for (const effect of this.#effects) effect.prepare?.();
       const outputIds = this.#effects.flatMap((effect) =>
         effect.outputId === undefined ? [] : [effect.outputId],
@@ -430,6 +446,62 @@ export class ApplicationTransactionCoordinator<
     });
     attempts!.set(attemptId, { outcome });
     return outcome;
+  }
+
+  #prepare(turn: Turn<View>, frame: Frame, checkpoint: WorkspaceCheckpoint) {
+    const prepare = this.hooks.prepare;
+    if (!prepare) return;
+    const use = turn.use!;
+    let active = true;
+    let insideCallback = false;
+    let fault: WorkspaceFault | undefined;
+    const fail = (cause: unknown) => {
+      fault ??= { kind: 'failed', cause };
+    };
+    const check = () => {
+      if (!active || insideCallback) throw new Error('No active checkpoint preparation borrow.');
+    };
+    const inspect = <T>(work: () => T) => {
+      check();
+      insideCallback = true;
+      try {
+        const value = work();
+        if (value instanceof Promise)
+          throw new Error('Checkpoint preparation must be synchronous.');
+        return value;
+      } catch (cause) {
+        fail(cause);
+        throw cause;
+      } finally {
+        insideCallback = false;
+      }
+    };
+    const borrow: CheckpointPreparation<View, TrialView> = Object.freeze({
+      epoch: use.epoch,
+      isFor: (coordinator, owner) => active && coordinator === this && owner === frame.token,
+      read: (read) => inspect(() => read(use.view)),
+      trial: (probe) =>
+        inspect(() => {
+          const result = this.port.trial(use, probe);
+          if (result.kind !== 'probed') fault ??= result;
+          return result;
+        }),
+      fail: (cause) => {
+        check();
+        fail(cause);
+      },
+    });
+    // Keep #busy set throughout; only the exact, lexical capability can read
+    // this view/probe, including when a nested guest call attempts a checkpoint.
+    try {
+      const result: unknown = prepare(checkpoint, borrow);
+      if (result instanceof Promise) throw new Error('Checkpoint preparation must be synchronous.');
+    } catch (cause) {
+      fail(cause);
+    } finally {
+      active = false;
+    }
+    return fault;
   }
 
   /** Called only after host resolution/revalidation. The stored conflict is the

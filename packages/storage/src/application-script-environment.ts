@@ -115,7 +115,7 @@ export function xf000Environment(
   borrowedXf000 = false,
 ) {
   return `
-    (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose' : ''}${borrowedXf000 ? ', __borrowedXf000' : ''}) {
+    (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose, __refuseSessionTableOperator' : ''}${borrowedXf000 ? ', __borrowedXf000' : ''}) {
       const host=this, __cells={}, globalThis=host;
       ${guestIntrinsics}
       ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000)}
@@ -815,7 +815,13 @@ export function scriptHostEnvironment(
     __installOwnerCloseSetter(instance,__ownerClose);`
         : ''
     }
-    const session = new Proxy({ createTableOperator: ${borrowedXf000 ? "(operation,table)=>__makeBorrowedOperator('session',operation,table)" : 'instance.createTableOperator'} }, {
+    const session = new Proxy({ createTableOperator: ${
+      borrowedXf000
+        ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
+        : privateOwnerClose
+          ? '() => __refuseSessionTableOperator()'
+          : 'instance.createTableOperator'
+    } }, {
       get(target, name) {
         if (!Object.hasOwn(target, name)) throw new Error('未対応のSession APIです: ' + String(name));
         return target[name];

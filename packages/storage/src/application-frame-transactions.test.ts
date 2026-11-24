@@ -31,7 +31,10 @@ import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import {
+  ApplicationTransactionCoordinator,
+  type CheckpointPreparation,
+} from './application-transaction-coordinator';
 import {
   currentApplicationRevision,
   planApplicationAggregateTrial,
@@ -216,11 +219,18 @@ test.each([
   'dialog',
   'I/O',
   'numbering',
+  'setter',
+  'session named',
+  'session SQL',
+  'deferred FK',
+  'preflight',
+  'preflight commit',
 ] as const)(
   '4b imported XF000 snapshot: %s never lends the real commit lane to a getter',
   async (scenario) => {
     const xml = `<System Name="RecoveryScope">
       <Table ID="H" Name="Rows"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="TITLE" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="ID"/></Table>
+      <Table ID="D" Name="Child"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="PARENT" Type="INTEGER" Size="4" Nullable="F"/><Key Type="PK" Fields="ID"/></Table>
       <Function ID="Edit" Type="XF200" PrimaryTable="H"><Field DataSource="H.ID"/><Field DataSource="H.TITLE"/></Function>
       <Function ID="Root" Type="XF000"/>
     </System>`;
@@ -246,8 +256,10 @@ test.each([
     const observer = new DatabaseSync(path, { readOnly: true });
     const vm = await newAsyncContext();
     const header = quote(physicalTable(db, document.id, 'H'));
+    const detail = quote(physicalTable(db, document.id, 'D'));
     const snapshot = (view: DatabaseSync) => ({
       rows: view.prepare(`SELECT * FROM ${header}`).all(),
+      details: view.prepare(`SELECT * FROM ${detail}`).all(),
       audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
       versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
     });
@@ -256,6 +268,11 @@ test.each([
       if (scenario === 'sql')
         db.exec(`CREATE TRIGGER fault BEFORE UPDATE ON ${header}
         WHEN NEW.TITLE='getter' BEGIN SELECT RAISE(ROLLBACK,'scratch transaction lost'); END;`);
+      if (scenario === 'deferred FK') {
+        // Physical fixture constraint, not a generated application relation.
+        db.exec(`DROP TABLE ${detail}; CREATE TABLE ${detail}(ID INTEGER PRIMARY KEY,
+          PARENT INTEGER NOT NULL REFERENCES ${header}(ID) DEFERRABLE INITIALLY DEFERRED);`);
+      }
       const prefix = snapshot(observer);
       const identity = {
         sessionId: 'projection-session',
@@ -264,7 +281,10 @@ test.each([
         definitionRevision: 1,
       };
       const { port, calls, receipts } = testApplicationWorkspacePort(db, identity);
-      const tx = new ApplicationTransactionCoordinator(port, identity);
+      let preflight: ((borrow: CheckpointPreparation<DatabaseSync>) => void) | undefined;
+      const tx = new ApplicationTransactionCoordinator(port, identity, {
+        prepare: (_, borrow) => preflight?.(borrow),
+      });
       const admitted = tx.borrow('Root');
       if (admitted.kind !== 'owned') throw Error('workspace admission');
       const { owner } = admitted;
@@ -322,19 +342,44 @@ test.each([
         dialog: "const d=session.getOptionDialog();d.addOption('one');d.request('getter');",
         'I/O': "session.existsFile('do-not-open');",
         numbering: "session.getNextNumber('PLAIN');",
+        setter: 'instance.setErrorAndCloseFunction();',
+        'session named':
+          "const op=session.createTableOperator('Select','H');if(op.next())held.put('LEAK',op.getValueOf('TITLE'));",
+        'session SQL': `const op=instance.getSession().createTableOperator("SELECT TITLE FROM H WHERE ID=1");if(op.next())held.put('LEAK',op.getValueOf('TITLE'));`,
+        'deferred FK': `
+          if(instance.createTableOperator('INSERT INTO D(ID,PARENT) VALUES (1,9)').execute()!==1) throw Error('deferred child insert');
+          const child=instance.createTableOperator('SELECT PARENT FROM D WHERE ID=1');
+          if(!child.next() || child.getValueOf('PARENT')!=='9') throw Error('bounded read missed uncommitted child');
+          if(instance.createTableOperator("INSERT INTO H(ID,TITLE) VALUES (9,'getter parent')").execute()!==1) throw Error('deferred parent insert');
+          held.put('DEFERRED',true);`,
+        preflight: "held.put('PREPARED',true);",
+        'preflight commit': 'instance.commit();',
       }[scenario];
+      const fromPrepare = scenario === 'preflight' || scenario === 'preflight commit';
+      const sessionFactory = scenario === 'session named' || scenario === 'session SQL';
+      const simpleGetter = fromPrepare || sessionFactory || scenario === 'setter';
       const source = `
         globalThis.held=instance.returnMap;globalThis.caught=false;let armed=true;
         Object.defineProperty(instance,'returnMap',{configurable:true,get(){
           if(armed){armed=false;try {
-            const sel=instance.createTableOperator('Select','H');
+            ${
+              simpleGetter
+                ? ''
+                : `const sel=instance.createTableOperator('Select','H');
             if(!sel.next() || sel.getValueOf('TITLE')!=='A') throw Error('pending row missing');
             if(instance.createTableOperator("UPDATE H SET TITLE='getter' WHERE ID=1").execute()!==1) throw Error('getter write failed');
-            held.put('AFTER_GETTER',true);
+            held.put('AFTER_GETTER',true);`
+            }
             ${operation}
           } catch(error) {
             caught=true;
-            ${scenario === 'recovery' ? 'throw error;' : 'try{instance.commit();}catch(denial){}'}
+            ${
+              scenario === 'recovery' || scenario === 'deferred FK'
+                ? 'throw error;'
+                : scenario === 'setter' || sessionFactory
+                  ? '' // no second refusal may stand in for this one
+                  : 'try{instance.commit();}catch(denial){}'
+            }
           }}
           return held;
         }});`;
@@ -349,7 +394,54 @@ test.each([
       const read = boot.snapshot!;
       const checkpoint = () =>
         tx.checkpoint(owner, 'continuation', { kind: 'explicit', permitted: true });
-      if (scenario === 'recovery') {
+      if (fromPrepare) {
+        let prepared: ReturnType<typeof read> | undefined;
+        let expired: CheckpointPreparation<DatabaseSync> | undefined;
+        preflight = (borrow) => {
+          expired = borrow;
+          expect(tx.activeEpoch(owner)).toBeUndefined();
+          expect(tx.checkpoint(owner, 'reentrant', { kind: 'explicit', permitted: true })).toEqual({
+            kind: 'refused',
+            reason: 'stale',
+          });
+          expect(() => tx.manual(owner, snapshot)).toThrow('No active manual');
+          if (scenario === 'preflight') prepared = projection.preflight(borrow, read);
+          // Even an upstream host handler cannot turn the caught guest refusal into a merge.
+          else expect(() => projection.preflight(borrow, read)).toThrow('control');
+        };
+        if (scenario === 'preflight') {
+          expect(checkpoint()).toMatchObject({
+            kind: 'committed',
+            receipt: { auditRows: 1, outputIds: [] },
+          });
+          expect(prepared?.returnMap).toEqual({ RETURN_CODE: '00', PREPARED: true });
+          expect(snapshot(observer)).toEqual(pending);
+          expect(calls).toEqual(['commit', 'rebase']);
+          expect(receipts).toHaveLength(1);
+        } else {
+          expect(checkpoint()).toMatchObject({
+            kind: 'terminal',
+            fault: { kind: 'failed', cause: projection.failure },
+          });
+          expect(isTerminalHostError(projection.failure)).toBe(true);
+          expect(snapshot(db)).toEqual(prefix);
+          expect(snapshot(observer)).toEqual(prefix);
+          expect(calls).toEqual(['discard']);
+          expect(receipts).toEqual([]);
+        }
+        expect(() => expired!.read(snapshot)).toThrow('No active checkpoint preparation borrow');
+      } else if (scenario === 'deferred FK') {
+        expect(read().returnMap).toMatchObject({ AFTER_GETTER: true, DEFERRED: true });
+        expect(tx.manual(owner, snapshot)).toEqual(pending);
+        expect(snapshot(observer)).toEqual(prefix);
+        expect(checkpoint()).toMatchObject({
+          kind: 'committed',
+          receipt: { auditRows: 1, outputIds: [] },
+        });
+        expect(snapshot(observer)).toEqual(pending);
+        expect(calls).toEqual(['trial', 'commit', 'rebase']);
+        expect(receipts).toHaveLength(1);
+      } else if (scenario === 'recovery') {
         expect(read).toThrow('ordinary recovery failure');
         expect(projection.failure).toBeUndefined();
         expect(tx.manual(owner, snapshot)).toEqual(pending);
@@ -386,12 +478,22 @@ test.each([
         if (scenario === 'sql')
           expect(projection.failure?.message).toMatch(/savepoint|transaction lost/);
         if (scenario === 'ownership') expect(projection.failure).toBe(granted);
+        if (scenario === 'setter')
+          expect(projection.failure?.message).toContain('not allowed during serialization');
+        if (sessionFactory) {
+          expect(projection.failure?.message).toContain('Session TableOperator factory');
+          unwrap(
+            vm.evalCode("if(held.containsKey('LEAK'))throw Error('pending row disclosed');"),
+          ).dispose();
+        }
         using caught = vm.getProp(vm.global, 'caught');
         expect(vm.eq(caught, vm.true)).toBe(true);
         expect(checkpoint()).toEqual({ kind: 'refused', reason: 'stale' });
         expect(snapshot(observer)).toEqual(prefix);
         expect(snapshot(db)).toEqual(prefix);
-        expect(calls).toEqual(scenario === 'ownership' ? ['discard'] : ['trial', 'discard']);
+        expect(calls).toEqual(
+          scenario === 'ownership' || simpleGetter ? ['discard'] : ['trial', 'discard'],
+        );
         expect(receipts).toEqual([]);
       }
       expect(legacyCalls).toBe(0);

@@ -153,7 +153,10 @@ export class RuleExecution {
   private terminalHostFailure?: Error;
 
   private rememberHostFailure(error: unknown) {
-    if (isTerminalHostError(error)) this.terminalHostFailure ??= error;
+    if (isTerminalHostError(error)) {
+      this.terminalHostFailure ??= error;
+      this.registeredProjection?.poison(this.terminalHostFailure);
+    }
   }
   private pendingHostControls = 0;
   private synchronousTurns = 0;
@@ -454,6 +457,16 @@ export class RuleExecution {
           '__ownerCloseSublist',
           this.ownerCloseBridge.createFunction(this.ownerClose.sublist, '__ownerCloseSublist'),
         );
+      bridgeHandles.set(
+        '__refuseSessionTableOperator',
+        vm.newFunction('__refuseSessionTableOperator', () => {
+          const error = terminalHostError(
+            new Error('Owner close: unported Session TableOperator factory.'),
+          );
+          this.rememberHostFailure(error);
+          throw this.terminalHostFailure;
+        }),
+      );
     }
     // The stage 2b probe is not a borrowed execution graph. An accidental
     // private-to-legacy dispatch must stop before child input or SQL (2c/3a).
@@ -494,7 +507,7 @@ export class RuleExecution {
     };
     const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
       // Read only a plain string message through the VM, without guest coercion.
-      this.terminalHostFailure ??= terminalHostError(adapterTransferError(vm, error));
+      this.rememberHostFailure(terminalHostError(adapterTransferError(vm, error)));
     });
     bridgeHandles.set('__adapterRefusal', adapterRefusal);
     const refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) => {

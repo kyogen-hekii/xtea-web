@@ -294,12 +294,18 @@ export function createXf000VmOwner(
       throw terminalHostError(new Error('Owner close: incorrect XF000 receiver.'));
     return live;
   };
+  const rememberFailure = (error: Error) => {
+    const failure = projection?.poison(error) ?? error;
+    route?.rememberFailure(failure);
+    return failure;
+  };
   const close =
     route &&
     new OwnerCloseBridge(vm, {
       ...route,
       serialization: () => projection?.serializing === true || route.serialization?.() === true,
       failure: () => projection?.failure ?? route.failure?.(),
+      rememberFailure,
       guard: (signal) => {
         route.guard(signal);
         // The borrowed connection check is itself within coordinator.manual.
@@ -322,9 +328,7 @@ export function createXf000VmOwner(
               : 'Owner close: unported bridge: ') + operation,
           ),
         );
-      if (projection?.serializing) projection.poison(error);
-      route?.rememberFailure(error);
-      throw error;
+      throw rememberFailure(error);
     };
     const own = (handle: QuickJSHandle) => {
       privateBridges.push(handle);
@@ -369,21 +373,49 @@ export function createXf000VmOwner(
         vm.newFunction('__table', (request) => {
           // 4b registers only this synchronous dispatch, on the scratch image.
           if (!projection?.serializing) return refuse('TableOperator');
-          projection.assertReceiver(receiver());
-          const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
-          return vm.newString(JSON.stringify(projection.table(input, functionId) ?? null));
+          try {
+            projection.assertReceiver(receiver());
+            const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
+            return vm.newString(JSON.stringify(projection.table(input, functionId) ?? null));
+          } catch (cause) {
+            throw rememberFailure(terminalHostError(cause));
+          }
         }),
       );
+      if (projection) {
+        setters[6] = own(
+          vm.newFunction('__refuseGuestTransport', (detail) => {
+            return refuse('transport: ' + primitiveGuestString(vm, detail));
+          }),
+        );
+        setters[7] = own(
+          vm.newFunction('__adapterRefusal', (error) => {
+            rememberFailure(terminalHostError(adapterTransferError(vm, error)));
+          }),
+        );
+      }
     }
     using factory = unwrap(
       vm.evalCode(xf000Environment(functionId, methods, parameters, transfer, !!close, !!borrowed)),
       'environment',
     );
     using setter = close?.createFunction(boundOwner);
+    using refuseSessionTableOperator =
+      close &&
+      vm.newFunction('__refuseSessionTableOperator', () => {
+        const failure = projection?.failure ?? route?.failure?.();
+        if (failure) throw rememberFailure(failure);
+        // 2c only ports construction classification on a running owner turn.
+        // No private projection may use a Session factory, even to coerce its arguments.
+        if (borrowed && !projection?.serializing) return;
+        throw rememberFailure(
+          terminalHostError(new Error('Owner close: unported Session TableOperator factory.')),
+        );
+      });
     command = unwrap(
       vm.callFunction(factory, vm.global, [
         ...setters,
-        ...(setter ? [setter] : []),
+        ...(setter ? [setter, refuseSessionTableOperator!] : []),
         ...(borrowed ? [borrowed.dispatch] : []),
       ]),
       'environment',
@@ -398,13 +430,21 @@ export function createXf000VmOwner(
       ((...updates: string[]) => {
         projection.assertReceiver(receiver());
         const failure = route.failure?.();
-        if (failure) throw failure;
+        if (failure) throw projection.poison(failure);
         return readXf000Snapshot(
           route.db,
           vm,
           (action) => {
             using name = vm.newString(action);
-            return unwrap(vm.callFunction(command!, vm.undefined, name), action);
+            const result = vm.callFunction(command!, vm.undefined, name);
+            // Some transport callbacks report failures without throwing. Refuse
+            // in this same snapshot, even if the getter caught the guest error.
+            const failure = projection.failure ?? route.failure?.();
+            if (failure) {
+              (result.error ?? result.value).dispose();
+              throw projection.poison(failure);
+            }
+            return unwrap(result, action);
           },
           updates,
           projection,

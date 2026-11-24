@@ -426,6 +426,38 @@ test('XF110 Main alias cannot signal SubList after switching receivers', async (
   expect(sublist).not.toHaveBeenCalled();
 });
 
+test('XF110 keeps the Session factory refused after a receiver switch, without coercing its arguments', async () => {
+  const f = fixture();
+  const main = vi.fn(),
+    sublist = vi.fn();
+  const rules = f.rules(
+    { main: new OwnerClose('XF110', main), sublist: new OwnerClose('XF110_SubList', sublist) },
+    f.batch.id,
+  );
+  await body(
+    f,
+    rules,
+    `globalThis.mainAlias=instance; globalThis.sessionFactory=session.createTableOperator;`,
+  );
+  rules.setBatchEditing(true);
+  const prepare = vi.spyOn(f.db, 'prepare');
+  await expect(
+    body(
+      f,
+      rules,
+      `
+    if(instance===mainAlias || instance.getSession().createTableOperator!==sessionFactory)
+      throw Error('expected the same Session on a distinct SubList receiver');
+    const query={toString(){instance.setErrorAndCloseFunction();return 'SELECT NOTE FROM ${f.table.id}';}};
+    try {sessionFactory.call(instance,query);} catch(e) {}
+  `,
+    ),
+  ).rejects.toThrow('Session TableOperator factory');
+  expect(prepare).not.toHaveBeenCalled();
+  expect(main).not.toHaveBeenCalled();
+  expect(sublist).not.toHaveBeenCalled();
+});
+
 test('Map rejection never invokes a guest error hook that could re-enter owner close', async () => {
   const f = fixture();
   const transition = vi.fn(),
