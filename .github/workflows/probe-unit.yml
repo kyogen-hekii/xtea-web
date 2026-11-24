@@ -1,0 +1,80 @@
+name: Probe one unit file
+
+# Diagnostic only: runs one Vitest file alone on the Hyper-V runner, prints a
+# START/END line per test, and on a hang records the process tree, wait
+# channels, open files and Node diagnostic reports before killing it.
+on:
+  push:
+    branches: ['ci-probe/**']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: [self-hosted, Linux, X64, ci-hyperv]
+    timeout-minutes: 40
+    env:
+      CI: 'true'
+      TZ: Asia/Tokyo
+      PROBE_FILE: packages/storage/src/sqlite-helper.test.ts
+      PROBE_SECONDS: '600'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.19.0'
+          cache: npm
+      - run: npm ci
+      - name: Run the file alone
+        shell: bash
+        run: |
+          out=.scratch/probe
+          mkdir -p "$out/reports"
+          export NODE_OPTIONS="--report-on-signal --report-signal=SIGUSR2 --report-directory=$PWD/$out/reports"
+          (
+            npx --no-install vitest run "$PROBE_FILE" --reporter=default --reporter=./.github/probe-reporter.mjs > "$out/vitest.log" 2>&1
+            echo $? > "$out/exit"
+          ) &
+          runner=$!
+          descendants() { for c in $(pgrep -P "$1"); do echo "$c"; descendants "$c"; done; }
+          for _ in $(seq 1 $((PROBE_SECONDS / 5))); do
+            sleep 5
+            kill -0 "$runner" 2>/dev/null || break
+          done
+          if kill -0 "$runner" 2>/dev/null; then
+            echo "HUNG after ${PROBE_SECONDS}s" | tee "$out/state"
+            ps -eo pid,ppid,stat,wchan:32,etime,pcpu,rss,args --forest | cut -c1-260 > "$out/ps.txt"
+            pids=$(descendants "$runner")
+            for p in $pids; do
+              {
+                echo "== $p $(cat /proc/$p/comm 2>/dev/null)"
+                tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-400; echo
+                echo "wchan: $(cat /proc/$p/wchan 2>/dev/null)"
+                grep -E '^(State|Threads)' /proc/$p/status 2>/dev/null
+                for t in /proc/$p/task/*; do echo "  task $(basename $t) $(cat $t/comm 2>/dev/null) $(cat $t/wchan 2>/dev/null) $(awk '{print $3}' $t/stat 2>/dev/null)"; done
+                ls -l /proc/$p/fd 2>/dev/null | awk '{print $9, $10, $11}' | head -60
+              } >> "$out/procs.txt"
+            done
+            for p in $pids; do
+              [ "$(cat /proc/$p/comm 2>/dev/null)" = node ] && kill -USR2 "$p" 2>/dev/null
+            done
+            sleep 20
+            kill -KILL $pids "$runner" 2>/dev/null || true
+          else
+            echo "finished: exit $(cat $out/exit 2>/dev/null)" | tee "$out/state"
+          fi
+          echo '--- START/END lines ---'
+          grep -E '^(START|END) ' "$out/vitest.log" || true
+          echo '--- tail ---'
+          tail -60 "$out/vitest.log"
+      - name: Upload the probe output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-${{ github.sha }}
+          path: .scratch/probe/
+          if-no-files-found: warn
+          retention-days: 14
