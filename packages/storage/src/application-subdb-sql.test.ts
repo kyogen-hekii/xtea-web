@@ -15,7 +15,9 @@ import {
 import * as isolate from './application-operator-isolate';
 import { installSqlReplay } from './application-sql-replay';
 import { TableEvaluators } from './application-table-evaluator';
+import { BoundOperatorRead, extremaCandidates } from './application-operator-bound';
 import {
+  compileDerbyOperatorRead,
   compileOperatorRead,
   observeUnparsedDecimalReads,
   withOperatorReadAuthorization,
@@ -201,6 +203,49 @@ test('RV-I04-R2B-01: qualified wildcards use the logical sub-DB relation, includ
     expect(() =>
       f.run('SELECT REMOTE_B.* FROM REMOTE_B JOIN MAIN_T ON REMOTE_B.ID=MAIN_T.ID'),
     ).toThrow(/異なるDB/);
+  } finally {
+    f.close();
+  }
+});
+
+test('D-04/D-07 bound attached names use legacy implicit aliases and nested physical roots', () => {
+  const f = fixture();
+  try {
+    for (const sql of [
+      'SELECT MIN(REMOTE_B.LABEL) FROM REMOTE_B',
+      `SELECT MAX(CASE WHEN EXISTS (SELECT 1 FROM REMOTE_B) THEN REMOTE_A.LABEL ELSE 'REMOTE_B.LABEL' END) FROM REMOTE_A`,
+    ]) {
+      const view = new BoundOperatorRead();
+      const previous = compileOperatorRead(f.db, f.document, sql);
+      const [name] = withOperatorReadAuthorization(
+        f.db,
+        f.document,
+        () =>
+          f.db
+            .prepare(previous.sql)
+            .columns()
+            .map((column) => column.name),
+        previous.ctes,
+        undefined,
+        previous.remote,
+      );
+      expect(compileDerbyOperatorRead(f.db, f.document, sql, undefined, view)).toMatchObject({
+        kind: 'query',
+      });
+      const block = view.blocks.get(0)!;
+      expect(block.visible[0]?.publicName).toBe(name);
+      expect(extremaCandidates(block).character).toHaveLength(1);
+      if (sql.startsWith('SELECT MIN')) {
+        expect(name).toBe('MIN ( "REMOTE_B" . LABEL )');
+        expect(block.from[0]).toMatchObject({
+          root: expect.stringContaining('"details" AS "REMOTE_B"'),
+          qualifierReplacement: '"REMOTE_B"',
+        });
+      } else
+        expect(name).toContain(
+          `FROM "${previous.remote[0]!.schema}"."details" AS "REMOTE_B" ) THEN "REMOTE_A" . "LABEL" ELSE 'REMOTE_B.LABEL'`,
+        );
+    }
   } finally {
     f.close();
   }

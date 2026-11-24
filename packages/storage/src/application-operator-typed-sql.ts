@@ -33,6 +33,18 @@ import {
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
 import { exactDecimalOperation } from './application-decimal';
+import { locateReadExpressions } from './application-operator-write-locations';
+import {
+  authoredOrderOrdinal,
+  bindDerbyOrder,
+  bindSourceExpression,
+  type BoundBlock,
+  type BoundColumn,
+  type BoundExpression,
+  type BoundOperatorRead,
+  type BoundSlot,
+  type BoundSpan,
+} from './application-operator-bound';
 import {
   derbyJoinSlots,
   fromSpelling,
@@ -176,6 +188,7 @@ type LayoutCompilation = {
   ordinals: { block: number; position: number; name?: string; span: StatementLocation }[];
   shapes: number;
   missingName?: boolean;
+  inspection?: BoundOperatorRead;
 };
 type Scope = {
   bindings: Map<string, Relation>;
@@ -188,6 +201,7 @@ type Scope = {
   layout?: JoinLayout;
   read?: OperatorLayoutHost['read'];
   legacyScopes?: OperatorRenderScope[];
+  capturedColumns?: WeakMap<Node, VisibleColumn[]>;
   preferAlias?: boolean;
 };
 const key = (name: unknown) => String(name).toUpperCase();
@@ -370,7 +384,15 @@ function projectionLists(text: string) {
 export type AuthoredOperatorCall = { name: string; offset: number };
 export type AuthoredOperatorQuery = { text: string; offset: number };
 type AuthoredJoin = { offset: number; natural?: string; right: boolean };
-type AuthoredBlock = { joins: AuthoredJoin[]; projections: number[]; order: number[] };
+type AuthoredBlock = {
+  joins: AuthoredJoin[];
+  projections: number[];
+  order: number[];
+  group: number[];
+  on: number[];
+  where?: number;
+  having?: number;
+};
 
 /** The SQLite PEG treats NATURAL as an alias and accepts only INNER/LEFT.
  * Bridge the two Derby join operators, not arbitrary unsupported grammar.
@@ -386,7 +408,7 @@ function annotateDerbyLayout(source: SqlSource) {
     const { text, at } = words[i]!;
     const token = key(text);
     if (token === 'SELECT') {
-      const block: AuthoredBlock = { joins: [], projections: [], order: [] };
+      const block: AuthoredBlock = { joins: [], projections: [], order: [], group: [], on: [] };
       source.layoutBlocks.set(source.original(at), block);
       active.set(depth, { block, clause: 'SELECT', term: true });
       continue;
@@ -407,11 +429,18 @@ function annotateDerbyLayout(source: SqlSource) {
         ].includes(token)
       )
         current.clause = token;
-      if (token === 'ORDER' && key(words[i + 1]?.text) === 'BY') {
-        current.clause = 'ORDER';
+      if (['ORDER', 'GROUP'].includes(token) && key(words[i + 1]?.text) === 'BY') {
+        current.clause = token;
         current.term = true;
         i++;
         continue;
+      }
+      const next = words[i + 1]?.at;
+      if (next !== undefined) {
+        if (token === 'WHERE') current.block.where = source.original(next);
+        if (token === 'HAVING') current.block.having = source.original(next);
+        if (current.clause === 'FROM' && token === 'ON')
+          current.block.on.push(source.original(next));
       }
       if (current.clause === 'FROM' && token === 'JOIN') {
         const previous = (n: number) => key(words[i - n]?.text);
@@ -422,7 +451,7 @@ function annotateDerbyLayout(source: SqlSource) {
           key(words[naturalAt]?.text) === 'NATURAL' && key(words[naturalAt - 1]?.text) !== 'AS'
             ? words[naturalAt]
             : undefined;
-        const right = previous(style) === 'RIGHT';
+        const right = previous(style) === 'RIGHT' && previous(style + 1) !== 'AS';
         current.block.joins.push({
           offset: source.original(natural?.at ?? (right ? words[i - style]!.at : at)),
           right,
@@ -431,12 +460,15 @@ function annotateDerbyLayout(source: SqlSource) {
         if (natural) edits.push({ ...natural, replacement: ' '.repeat(natural.text.length) });
         if (right) edits.push({ ...words[i - style]!, replacement: 'LEFT ' });
       }
-      if (['SELECT', 'ORDER'].includes(current.clause)) {
+      if (['SELECT', 'ORDER', 'GROUP'].includes(current.clause)) {
         if (token === ',') current.term = true;
         else if (current.term && !['DISTINCT', 'ALL', ')'].includes(token)) {
-          (current.clause === 'SELECT' ? current.block.projections : current.block.order).push(
-            source.original(at),
-          );
+          (current.clause === 'SELECT'
+            ? current.block.projections
+            : current.clause === 'ORDER'
+              ? current.block.order
+              : current.block.group
+          ).push(source.original(at));
           current.term = false;
         }
       }
@@ -465,6 +497,7 @@ class SqlSource {
   readonly layoutBlocks = new Map<number, AuthoredBlock>();
   readonly slotSites = new WeakMap<Node, { id: string; offset: number }>();
   readonly joins = new WeakMap<Node, AuthoredJoin>();
+  readonly orderOffsets = new WeakMap<Node, number>();
   constructor(
     public sql: string,
     readonly maskedCalls?: AuthoredOperatorCall[],
@@ -1023,6 +1056,7 @@ type QueryVisitor = ((
   consumer?: SubqueryConsumer,
 ) => Relation) & {
   derbyLayout?: boolean;
+  inferred?: (node: Node, kind: ValueType) => void;
   invalidSubquery?: (query: Node, wildcard: boolean, width: number) => boolean;
   at: (operand: Node, operation: string) => StatementLocation;
   lowerDecimalReal: (cast: Node) => ValueType | undefined;
@@ -1184,7 +1218,8 @@ function fieldType(
     return kind;
   };
   if (scope.layout && (!scope.preferAlias || qualifier)) {
-    const matches = layoutColumns(scope, name, qualifier);
+    const matches =
+      (operand && scope.capturedColumns?.get(operand)) ?? layoutColumns(scope, name, qualifier);
     if (matches.length !== 1) return 'unknown';
     const slot = matches[0]!;
     if (operand && slot.derbyType) resolvedDerbyTypes.set(operand, slot.derbyType);
@@ -1217,6 +1252,7 @@ function visitExpr(
   subqueryMode: SubqueryConsumer = 'scalar',
 ): ValueType {
   const kind = resolveExpr(node, scope, visitQuery, subqueryMode);
+  if (node) visitQuery.inferred?.(node, kind);
   if (kind === 'computedBinary')
     checkComparison(visitQuery, kind, 'SQL式', node, {
       proof: derbyComputedByteRefusal(
@@ -1296,7 +1332,7 @@ function resolveExpr(
         !node.table &&
         (!scope.preferAlias || !scope.aliases.has(key(node.column)))
       ) {
-        const candidates = layoutColumns(scope, node.column);
+        const candidates = scope.capturedColumns?.get(node) ?? layoutColumns(scope, node.column);
         if (candidates.length === 1) {
           readPhysicalColumn(scope, node.column);
           const slot = candidates[0]!;
@@ -1325,7 +1361,10 @@ function resolveExpr(
     case 'hex_string':
       return 'binary';
     case 'double_quote_string': {
-      if (scope.layout && layoutColumns(scope, node.value).length === 1) {
+      if (
+        scope.layout &&
+        (scope.capturedColumns?.get(node) ?? layoutColumns(scope, node.value)).length === 1
+      ) {
         Object.assign(node, { type: 'column_ref', table: null, column: node.value });
         delete node.value;
         return visitExpr(node, scope, visitQuery);
@@ -2072,7 +2111,8 @@ function resolveExpr(
       return decimal ? 'decimal' : character ? 'character' : 'other';
     }
     case 'exists':
-      if (node.expr) visitExpr(node.expr, scope, visitQuery, 'set');
+      if (node.expr)
+        visitExpr(node.expr, scope, visitQuery, visitQuery.derbyLayout ? 'exists' : 'set');
       return 'other';
     default: {
       // Inspect parsed children using resolved bindings, not a token/name match.
@@ -2341,6 +2381,7 @@ export function compileTypedOperatorLayout(
   validate: () => void,
   authorize: (tree: ReturnType<typeof parseTypedOperatorTree>, tokens: SqlToken[]) => void,
   projection: ReadProjection,
+  inspection?: BoundOperatorRead,
 ) {
   return withGuestOperatorSql(
     input,
@@ -2378,6 +2419,7 @@ export function compileTypedOperatorLayout(
         ordinals: [],
         shapes: 0,
         names,
+        inspection,
       };
       const result = typeParsedSql(
         text,
@@ -2438,6 +2480,14 @@ function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>, leg
       const start = source.original(offset);
       source.selectOffsets.set(query, start);
       const authored = source.layoutBlocks.get(start);
+      if (authored) {
+        let orderIndex = 0;
+        for (const order of query.orderby ?? []) {
+          if (nullOrder.markers.some(({ marker }) => functionName(order.expr) === key(marker)))
+            continue;
+          source.orderOffsets.set(order.expr, authored.order[orderIndex++] ?? start);
+        }
+      }
       let joinIndex = 0;
       for (const from of query.from ?? []) {
         if (from.join && authored?.joins[joinIndex])
@@ -2773,6 +2823,124 @@ function typeParsedSql(
     }
     return undefined;
   }
+  const inspection = layout?.inspection;
+  const boundSchemas = new WeakMap<Relation, BoundSlot[]>();
+  const boundSpans = new WeakMap<Node, BoundSpan>();
+  const boundValues = new WeakMap<Node, BoundExpression>();
+  const span = (offset: number, end: number): BoundSpan => ({
+    ...layoutSpan({ source: source.statementSource, offset }, layout!.input),
+    end: layoutSpan({ source: source.statementSource, offset: end }, layout!.input).offset,
+  });
+  const locate =
+    inspection &&
+    locateReadExpressions(text, (node, start, end) => boundSpans.set(node, span(start, end)));
+  const adjustBoundName = (slot: VisibleColumn): VisibleColumn => {
+    const published = boundSchemas.get(slot.occurrence.relation)?.[slot.slot];
+    return published
+      ? { ...slot, name: published.lookupKey, publicName: published.publicName }
+      : slot;
+  };
+  const boundColumn = (slot: VisibleColumn): BoundColumn => ({
+    block: slot.occurrence.block,
+    occurrence: slot.occurrence.id,
+    slot: slot.slot,
+    name: slot.publicName ?? slot.name ?? '',
+    kind: slot.kind,
+    scale: slot.scale,
+    sourceName: boundSchemas.get(slot.occurrence.relation)?.[slot.slot]?.sourceName ?? slot.name,
+  });
+  function captureExpression(
+    node: Node,
+    scope: Scope,
+    start: number,
+    local = false,
+    share = true,
+  ): BoundExpression {
+    locate?.(node, start);
+    const position = (value: Node) =>
+      boundSpans.get(value) ?? span(value.sourceOffset ?? start, value.sourceOffset ?? start);
+    return bindSourceExpression(node, {
+      span: position,
+      text: (value) => {
+        const { offset, end } = position(value);
+        const delta = layout!.input.statementOffset ?? 0;
+        return text.slice(delta + offset, delta + end).trim();
+      },
+      id: (query) => inspection!.id(query),
+      rowNumberMarker: key(window.marker),
+      nullOrder: (name) => nullOrder.markers.find(({ marker }) => key(marker) === name)?.placement,
+      frame: (name) => frames.find(({ marker }) => key(marker) === name)?.text,
+      remember: (value, expression) => {
+        boundValues.set(value, expression);
+      },
+      column: (value, name, qualifier) => {
+        const wanted = key(name);
+        let matches: VisibleColumn[] = [];
+        let problem: 'missing' | 'ambiguous' | 'uncertain' = 'missing';
+        for (
+          let current: Scope | undefined = scope;
+          current;
+          current = local ? undefined : current.parent
+        ) {
+          if (!current.layout) continue;
+          const exposed = qualifier
+            ? current.occurrences!.filter((occurrence) => occurrence.qualifier === key(qualifier))
+            : [];
+          const candidates = qualifier
+            ? exposed.flatMap((occurrence) =>
+                positionsOf(occurrence.relation).map((slot) => ({ ...slot, occurrence })),
+              )
+            : current.layout.output;
+          const slots = candidates.map(adjustBoundName);
+          matches = slots.filter((slot) => slot.name === wanted);
+          if (exposed.length > 1 || matches.length > 1) {
+            problem = 'ambiguous';
+            break;
+          }
+          if (matches.length || exposed.length) {
+            if (!matches.length && slots.some((slot) => slot.name === undefined))
+              problem = 'uncertain';
+            break;
+          }
+          if (slots.some((slot) => slot.name === undefined)) {
+            problem = 'uncertain';
+            break;
+          }
+        }
+        if (share) scope.capturedColumns?.set(value, problem === 'ambiguous' ? [] : matches);
+        return matches.length === 1 && problem !== 'ambiguous'
+          ? {
+              kind: 'column',
+              span: position(value),
+              binding: boundColumn(matches[0]!),
+              valueKind: matches[0]!.kind,
+            }
+          : { kind: 'lookup', span: position(value), name, problem };
+      },
+    });
+  }
+  function captureOrder(block: BoundBlock, query: Node, scope: Scope, set: boolean) {
+    for (const order of query.orderby ?? []) {
+      const expr = order.expr as Node;
+      if (nullOrder.markers.some(({ marker }) => functionName(expr) === key(marker))) continue;
+      const start = source.orderOffsets.get(expr) ?? at(expr, 'ORDER BY').offset;
+      const expression = captureExpression(expr, scope, start, false, false);
+      const width = expression.span.end - expression.span.offset;
+      block.order.push(
+        bindDerbyOrder(block, expression, {
+          ordinal: authoredOrderOrdinal(expr, text.slice(start, start + width)),
+          name:
+            expr.type === 'column_ref'
+              ? expr.column
+              : expr.type === 'double_quote_string'
+                ? expr.value
+                : undefined,
+          qualified: !!expr.table,
+          set,
+        }),
+      );
+    }
+  }
   let nextBlock = 0;
   let nextOccurrence = 0;
   function visitQuery(
@@ -2785,7 +2953,19 @@ function typeParsedSql(
     consumer?: SubqueryConsumer,
   ): Relation {
     if (query.type !== 'select') return fail('SELECT読取のみ対応します。');
-    const block = nextBlock++;
+    const block = inspection?.id(query) ?? nextBlock++;
+    const bound: BoundBlock | undefined = inspection && {
+      id: block,
+      parent: outer?.block,
+      from: [],
+      children: [],
+      joins: [],
+      visible: [],
+      hidden: [],
+      order: [],
+      distinct: !!query.distinct,
+    };
+    if (bound) inspection!.blocks.set(block, bound);
     const blockStart = source.selectOffsets.get(query) ?? 0;
     const authoredBlock = source.layoutBlocks.get(blockStart);
     let deduplicatingUnion = inheritedUnion ?? false;
@@ -2796,6 +2976,7 @@ function typeParsedSql(
     const inherited: Scope = {
       bindings: new Map(),
       ctes,
+      block,
       parent: outer,
       aliases: new Map(),
       legacyScopes: legacy
@@ -2814,6 +2995,7 @@ function typeParsedSql(
       ctes.set(name, declared);
       const body = item.stmt?.ast as Node;
       if (!body) return fail('CTEの問合せが不正です。');
+      if (bound) bound.children.push(inspection!.id(body));
       const projected = visitQuery(
         body,
         inherited,
@@ -2837,6 +3019,19 @@ function typeParsedSql(
             if (scale !== undefined) scales.set(name, scale);
           }
           if (layout) declared.laidOut = columns.laidOut;
+          const visible = boundSchemas.get(columns);
+          if (visible)
+            boundSchemas.set(
+              declared,
+              aliases?.length
+                ? visible.map((slot, index) => {
+                    const id = aliases[index]?.column;
+                    return id
+                      ? { ...slot, publicName: id, lookupKey: key(id), candidateNames: [key(id)] }
+                      : slot;
+                  })
+                : visible,
+            );
           relationScales.set(declared, scales);
         },
         false,
@@ -2860,12 +3055,14 @@ function typeParsedSql(
       using: new Map(),
       layout: layout && { output: [], stars: new Map() },
       read: layout?.host.read,
+      capturedColumns: inspection && new WeakMap(),
     };
     let activeOutput: VisibleColumn[] = [];
     let activeOccurrences: FromOccurrence[] = [];
     const finished: VisibleColumn[] = [];
     const fromGroups: Node[][] = [];
     let layoutChanged = false;
+    let onIndex = 0;
     if (legacy) {
       const names = new Map<string, string | null>();
       for (const from of query.from ?? []) {
@@ -2887,8 +3084,10 @@ function typeParsedSql(
       if (from.db) return fail('外部DBは接続されていません。');
       let fields: Relation;
       let route: OperatorFromRoute | undefined;
-      if (from.expr?.ast) fields = visitQuery(from.expr.ast, scope);
-      else {
+      if (from.expr?.ast) {
+        if (bound) bound.children.push(inspection!.id(from.expr.ast));
+        fields = visitQuery(from.expr.ast, scope);
+      } else {
         const name = key(from.table);
         const binding = ctes.get(name) ?? findCte(outer, name);
         const table = binding ? undefined : tables.get(name);
@@ -2970,6 +3169,35 @@ function typeParsedSql(
         scope.layout.stars.set(occurrence, right);
         const using = from.using as Node[] | undefined;
         const natural = !!site?.natural;
+        const authoredOn = from.on && authoredBlock?.on[onIndex++];
+        // NATURAL also reads common physical columns omitted from the model.
+        // Read authorization must see those, not just the narrowed typed keys.
+        if (natural && route?.columns) {
+          for (const other of activeOccurrences.slice(0, -1)) {
+            const common =
+              other.route?.columns?.filter((column) =>
+                route.columns!.some((right) => key(right) === key(column)),
+              ) ?? [];
+            if (common.length) {
+              layout.host.read(other.route!, common);
+              layout.host.read(
+                route,
+                route.columns.filter((column) => common.some((left) => key(left) === key(column))),
+              );
+            }
+          }
+        }
+        // A USING key can be physically present but absent from the typed
+        // schema. Retain both authored reads even if the join cannot bind.
+        if (using?.length) {
+          const requested = new Set(using.map((column) => key(column.value)));
+          for (const member of activeOccurrences)
+            if (member.route?.columns)
+              layout.host.read(
+                member.route,
+                member.route.columns.filter((column) => requested.has(key(column))),
+              );
+        }
         const names = natural
           ? activeOutput.flatMap(({ name }) =>
               name && right.some((column) => column.name === name) ? [name] : [],
@@ -2991,6 +3219,23 @@ function typeParsedSql(
                 (using?.[index] && usingOffsets.get(using[index]!)) ?? site?.offset ?? blockStart;
               const leftOperand = visibleRef(pair.left, pos);
               const rightOperand = visibleRef(pair.right, pos);
+              if (bound) {
+                const at = span(
+                  pos,
+                  pos + (using?.[index]?.value?.length ?? site?.natural?.length ?? 0),
+                );
+                bound.joins.push({
+                  kind: 'scalar',
+                  operator: 'binary:=',
+                  span: at,
+                  operands: [pair.left, pair.right].map((column) => ({
+                    kind: 'column',
+                    span: at,
+                    binding: boundColumn(column),
+                    valueKind: column.kind,
+                  })),
+                });
+              }
               check(
                 fieldType(scope, leftOperand.column, leftOperand.table, leftOperand),
                 'JOIN USING',
@@ -3033,6 +3278,8 @@ function typeParsedSql(
         } else activeOutput.push(...right);
         scope.layout.output = [...finished, ...activeOutput];
         if (fields.laidOut) layoutChanged = true;
+        if (bound && authoredOn !== undefined && from.on)
+          bound.joins.push(captureExpression(from.on, scope, authoredOn));
         if (
           from.on &&
           !using?.length &&
@@ -3143,6 +3390,16 @@ function typeParsedSql(
         }
       }
     }
+    if (bound)
+      bound.from = occurrences.map((from) => ({
+        occurrence: from.id,
+        qualifier: from.qualifier,
+        root: from.render?.root,
+        qualifierReplacement: from.render?.qualifier,
+        columns: positionsOf(from.relation).map((slot) =>
+          boundColumn(adjustBoundName({ ...slot, occurrence: from })),
+        ),
+      }));
     if (layout && scope.layout) {
       if (
         fromGroups.length > 1 &&
@@ -3275,8 +3532,65 @@ function typeParsedSql(
     output.positions = positions;
     if (layout) output.laidOut = layoutChanged;
     let wildcard = false;
+    const publishBound = (
+      expression: BoundExpression,
+      publicName: string | undefined,
+      provenance: BoundSlot['provenance'],
+      alias?: string,
+      kind?: ValueType,
+      scale?: number,
+    ) => {
+      if (!bound) return;
+      const sourceName =
+        expression.kind === 'column'
+          ? (expression.binding.sourceName ?? expression.binding.name)
+          : undefined;
+      const selectedName = expression.kind === 'column' ? expression.binding.name : undefined;
+      bound.visible.push({
+        block,
+        slot: bound.visible.length,
+        publicName,
+        lookupKey: publicName === undefined ? undefined : key(publicName),
+        candidateNames: [
+          ...new Set(
+            [alias, selectedName, sourceName].flatMap((name) =>
+              name === undefined ? [] : [key(name)],
+            ),
+          ),
+        ],
+        sourceName,
+        expression,
+        provenance,
+        valueKind: kind ?? expression.valueKind,
+        scale,
+      });
+    };
     for (const [columnIndex, entry] of (query.columns ?? []).entries()) {
       let expr = entry.expr as Node;
+      const authoredSite = source.slotSites.get(entry);
+      const projectedFrom = projectionSites.get(entry);
+      const explicit = authoredSite ? (entry.as as string | undefined) : undefined;
+      const start = authoredSite?.offset ?? expr.sourceOffset ?? blockStart;
+      const original = bound && captureExpression(expr, scope, start);
+      if (bound && original && expr.type === 'column_ref' && expr.column === '*') {
+        const slots = expr.table
+          ? [...scope.layout!.stars]
+              .filter(([occurrence]) => occurrence.qualifier === key(expr.table))
+              .flatMap(([, slots]) => slots)
+          : scope.layout!.output;
+        for (const raw of slots) {
+          const slot = adjustBoundName(raw);
+          const binding = boundColumn(slot);
+          publishBound(
+            { kind: 'column', span: original.span, valueKind: slot.kind, binding },
+            slot.publicName ?? slot.name,
+            'wildcard',
+            undefined,
+            slot.kind,
+            slot.scale,
+          );
+        }
+      }
       if (
         !entry.as &&
         expr.type === 'column_ref' &&
@@ -3379,6 +3693,21 @@ function typeParsedSql(
           derbyType: derbyTypeOf(expr),
         });
         positionExpressions.push(expr);
+        if (bound && original) {
+          const renderedName = projectedFrom
+            ? (adjustBoundName(projectedFrom).publicName ?? projectedFrom.name)
+            : ((authoredSite && layout!.names.get(authoredSite.id)) ??
+              entry.as ??
+              (original.kind === 'column' ? original.binding.name : undefined));
+          publishBound(
+            original,
+            renderedName,
+            projectedFrom ? 'wildcard' : 'projection',
+            explicit,
+            kind,
+            scale,
+          );
+        }
         if (name && !output.has(key(name))) {
           output.set(key(name), kind);
           scope.aliases.set(key(name), kind);
@@ -3393,6 +3722,18 @@ function typeParsedSql(
         check(kind, 'SELECT DISTINCT', positionExpressions[index] ?? query, { derbyType });
     relationScales.set(output, outputScales);
     queryKinds.set(query, projectedKinds);
+    if (bound) {
+      boundSchemas.set(output, bound.visible);
+      if (query.where)
+        bound.where = captureExpression(query.where, scope, authoredBlock?.where ?? blockStart);
+      if (query.groupby)
+        bound.groups = (query.groupby.columns ?? query.groupby).map((expr: Node, index: number) =>
+          captureExpression(expr, scope, authoredBlock?.group[index] ?? blockStart, true, false),
+        );
+      if (query.having)
+        bound.having = captureExpression(query.having, scope, authoredBlock?.having ?? blockStart);
+      if (!query._next && !compoundChild) captureOrder(bound, query, scope, false);
+    }
     projection?.(output);
     if (query.where && visitExpr(query.where, scope, visitQuery) === 'decimal')
       query.where = decimalTruthy(query.where);
@@ -3442,11 +3783,15 @@ function typeParsedSql(
         if (nullOrder.markers.some(({ marker }) => functionName(order.expr) === key(marker)))
           continue;
         const expr = order.expr as Node;
-        const ordinalExpr = expr.type === 'number' && Number.isInteger(Number(expr.value));
-        const position = expr.type === 'number' ? Number(expr.value) - 1 : -1;
-        if (layout && ordinalExpr) {
+        const ordinalExpr = layout ? authoredOrderOrdinal(expr, '') : undefined;
+        const position = layout
+          ? (ordinalExpr ?? 0) - 1
+          : expr.type === 'number'
+            ? Number(expr.value) - 1
+            : -1;
+        if (layout && ordinalExpr !== undefined) {
           const column = positions[position];
-          const offset = authoredBlock?.order[i] ?? at(expr, 'ORDER BY').offset;
+          const offset = source.orderOffsets.get(expr) ?? at(expr, 'ORDER BY').offset;
           expr.sourceOffset = offset;
           if (!column) {
             diagnostic('ORDER BY', 'LANG_COLUMN_OUT_OF_RANGE', offset);
@@ -3471,7 +3816,7 @@ function typeParsedSql(
                 ? sourceIllegal('order-column-position')
                 : undefined,
         });
-        const ordinal = ordinalDecimal(order.expr);
+        const ordinal = !layout || ordinalExpr !== undefined ? ordinalDecimal(order.expr) : null;
         const alias =
           order.expr?.type === 'column_ref' && !order.expr.table ? key(order.expr.column) : null;
         const projected =
@@ -3511,6 +3856,7 @@ function typeParsedSql(
     scope.preferAlias = false;
     if (query._next) {
       const following = query._next as Node;
+      if (bound) bound.children.push(inspection!.id(following));
       const followingPositions = positionsOf(
         visitQuery(following, inherited, undefined, true, undefined, deduplicatingUnion),
       );
@@ -3648,6 +3994,11 @@ function typeParsedSql(
         while (part._next) part = part._next;
         return part;
       })();
+      if (bound) {
+        for (const [index, slot] of bound.visible.entries())
+          bound.visible[index] = { ...slot, valueKind: positions[index]?.kind ?? slot.valueKind };
+        if (!compoundChild) captureOrder(bound, last, scope, true);
+      }
       let keyedOrder = false;
       if (
         first.length !== second.length ||
@@ -3685,7 +4036,7 @@ function typeParsedSql(
           retainProjectionLabel(second[index]!);
           const name = first[index]!.as;
           if (name) output.set(key(name), 'decimal');
-          for (const order of last.orderby ?? []) {
+          for (const order of layout ? [] : (last.orderby ?? [])) {
             if (
               (order.expr?.type === 'number' && Number(order.expr.value) === index + 1) ||
               (name &&
@@ -3710,25 +4061,21 @@ function typeParsedSql(
           const expr = order.expr as Node;
           if (nullOrder.markers.some(({ marker }) => functionName(expr) === key(marker))) continue;
           if (functionName(expr) !== 'XTEA_DECIMAL_KEY') {
+            const ordinal = layout
+              ? authoredOrderOrdinal(expr, '')
+              : expr.type === 'number'
+                ? Number(expr.value)
+                : undefined;
             const index =
-              expr.type === 'number'
-                ? Number(expr.value) - 1
+              ordinal !== undefined
+                ? ordinal - 1
                 : expr.type === 'column_ref' && !expr.table
                   ? positions.findIndex(({ name }) => name === key(expr.column))
                   : -1;
-            if (index >= 0) {
+            if (index >= 0 && (positions[index] || !layout)) {
               const column = positions[index]!;
-              check(column.kind, 'ORDER BY', column.unresolved ?? expr, {
-                derbyType: column.derbyType,
-                proof:
-                  expr.type === 'number' && !derbyOrderOrdinal(expr)
-                    ? undecided('order-column-position')
-                    : undefined,
-              });
-              if (layout && expr.type === 'number') {
-                const offset =
-                  source.layoutBlocks.get(source.selectOffsets.get(last) ?? -1)?.order[i] ??
-                  at(expr, 'ORDER BY').offset;
+              if (layout && ordinal !== undefined) {
+                const offset = source.orderOffsets.get(expr) ?? at(expr, 'ORDER BY').offset;
                 expr.sourceOffset = offset;
                 layout.ordinals.push({
                   block,
@@ -3737,27 +4084,34 @@ function typeParsedSql(
                   span: layoutSpan(at(expr, 'ORDER BY'), layout.input),
                 });
               }
-              if (column.kind === 'character') {
-                if (
-                  !column.name ||
-                  positions.filter((item) => item.name === column.name).length !== 1
-                )
+              check(column.kind, 'ORDER BY', column.unresolved ?? expr, {
+                derbyType: column.derbyType,
+                proof: expr.type === 'number' && !derbyOrderOrdinal(expr)
+                  ? undecided('order-column-position') : undefined,
+              });
+              if (column.kind === 'character' || (layout && column.kind === 'decimal')) {
+                const name = layout
+                  ? (first[index]?.as ?? column.publicName ?? column.name)
+                  : column.name;
+                if (!name || positions.filter((item) => item.name === column.name).length !== 1)
                   return typeRefusal(
-                    'ORDER BY: 集合演算の文字列には一意のAS別名を指定してください。',
+                    column.kind === 'character'
+                      ? 'ORDER BY: 集合演算の文字列には一意のAS別名を指定してください。'
+                      : 'ORDER BY: 集合演算のDECIMAL列には一意のAS別名を指定してください。',
                     derbyOrderOrdinal(expr)
                       ? legalUnsupported('compound-order-projection')
                       : undecided('compound-order-binding'),
                     at(expr, 'ORDER BY'),
                   );
-                order.expr = characterOrderKey({ type: 'column_ref', column: column.name });
+                const ref = { type: 'column_ref', column: name };
+                order.expr = column.kind === 'decimal' ? decimalKey(ref) : characterOrderKey(ref);
                 keyedOrder = true;
               }
-            } else if (layout && expr.type === 'number') {
+            } else if (layout && ordinal !== undefined) {
               diagnostic(
                 'ORDER BY',
                 'LANG_COLUMN_OUT_OF_RANGE',
-                source.layoutBlocks.get(source.selectOffsets.get(last) ?? -1)?.order[i] ??
-                  at(expr, 'ORDER BY').offset,
+                source.orderOffsets.get(expr) ?? at(expr, 'ORDER BY').offset,
               );
             } else check('unknown', 'ORDER BY', expr);
           }
@@ -3796,6 +4150,11 @@ function typeParsedSql(
   }
   let unresolved: Node | undefined;
   visitQuery.at = at;
+  if (inspection)
+    visitQuery.inferred = (node: Node, kind: ValueType) => {
+      const bound = boundValues.get(node);
+      if (bound) bound.valueKind = kind;
+    };
   if (layout)
     visitQuery.invalidSubquery = (query: Node, wildcard: boolean, width: number) => {
       if (!wildcard && width === 1) return false;

@@ -18,9 +18,17 @@ import * as isolate from './application-operator-isolate';
 import { installSqlReplay } from './application-sql-replay';
 import { TableEvaluators } from './application-table-evaluator';
 import { guestIntrinsics, scriptHostEnvironment } from './application-script-environment';
+import { registerQueryFunctions } from './application-sql';
+import {
+  BoundOperatorRead,
+  extremaCandidates,
+  subqueryFacts,
+  verifyBoundOperatorRead,
+} from './application-operator-bound';
 
 function setup() {
   const db = new DatabaseSync(':memory:');
+  registerQueryFunctions(db);
   const document = newDocument('runtime', 'Layout', 'Layout');
   db.exec(`CREATE TABLE xtea_table_bindings(document TEXT, table_id TEXT, physical TEXT, definition TEXT);
     CREATE TABLE xtea_app_history(id TEXT, document TEXT, function_id TEXT, event TEXT, at TEXT, before_data TEXT, after_data TEXT);
@@ -125,6 +133,19 @@ function setup() {
       statementPolicy,
     });
   const layout = (sql: string) => compileDerbyOperatorRead(db, document, sql);
+  const inspect = (sql: string, input?: Parameters<typeof compileDerbyOperatorRead>[3]) => {
+    const view = new BoundOperatorRead();
+    let plan: ReturnType<typeof compileDerbyOperatorRead> | undefined;
+    let error: unknown;
+    try {
+      plan = compileDerbyOperatorRead(db, document, sql, input, view);
+    } catch (failure) {
+      error = failure;
+    }
+    const root = view.blocks.get(0);
+    if (!root) throw error ?? Error('missing binding');
+    return { view, plan, error, root, diagnostics: verifyBoundOperatorRead(view) };
+  };
   const metadata = (sql: string, mode?: PrivateOperatorStatementPolicy) => {
     const plan = mode
       ? layout(sql)
@@ -186,7 +207,7 @@ function setup() {
       vm.dispose();
     }
   }
-  return { db, document, run, metadata, policy, outcome, layout, named, withVm };
+  return { db, document, run, metadata, policy, outcome, layout, inspect, named, withVm };
 }
 
 const keys = (rows: unknown, name: string) => {
@@ -256,6 +277,12 @@ test('D-06 one ordered layout feeds public keys, shifted ordinals, consumers and
     expect(() => f.run(bytes, f.policy)).toThrow(
       new RegExp(`ORDER BY.*位置 ${bytes.lastIndexOf('2') + 1}`),
     );
+    f.db.exec(`UPDATE p_Q SET N=CASE ID WHEN 1 THEN '10.00' ELSE '2.00' END`);
+    const set =
+      'SELECT q.* FROM Q q JOIN I i USING(ID) WHERE q.ID=1 UNION ALL SELECT y.N,y.BYTES FROM Q y WHERE y.ID=2 ORDER BY 1';
+    expect(f.layout(set)).toMatchObject({ kind: 'query', ordinals: [{ position: 1, name: 'N' }] });
+    expect(keys(f.run(set, f.policy), 'N')).toEqual(['2.00', '10.00']);
+    expect(() => f.run(set.replace('ORDER BY 1', 'ORDER BY 2'), f.policy)).toThrow(/ORDER BY/);
   } finally {
     f.db.close();
   }
@@ -402,6 +429,9 @@ test('D-09/D-14/D-18 authorized empty projection, direct EXISTS and its sibling 
     );
     f.outcome.mockClear();
     expect(() => f.run(empty.replace('I a', 'X a'), f.policy)).toThrow(
+      /PRIVATE|prohibit|authoriz/i,
+    );
+    expect(() => f.run('SELECT a.ID FROM X a JOIN X b USING(PRIVATE)', f.policy)).toThrow(
       /PRIVATE|prohibit|authoriz/i,
     );
     expect(() => f.run(`${outer}(SELECT a.* FROM X a JOIN J b USING(ID))`, f.policy)).toThrow(
@@ -611,6 +641,324 @@ test('D-12/D-16/D-17 real named mint and trusted replay defer only authorized in
   } finally {
     prepare.mockRestore();
     dispatch.mockRestore();
+    f.db.close();
+  }
+});
+
+test('bound names compare the legacy whole slot across layout, aliases, CTEs and sets', () => {
+  const f = setup();
+  try {
+    for (const sql of [
+      'SELECT MIN(NOTE),max( note ) FROM T',
+      'SELECT MIN("NOTE") FROM T',
+      'SELECT MIN(T.NOTE) FROM T',
+      'SELECT MIN(d.NOTE) FROM T d',
+      'SELECT DISTINCT MIN(NOTE) FROM T',
+      'SELECT MAX(DISTINCT NOTE) FROM T',
+      'SELECT MAX(NOTE) AS L FROM T',
+      `SELECT MAX(NOTE) || 'x' FROM T`,
+      `SELECT MAX(CASE WHEN EXISTS (SELECT 1 FROM I) THEN NOTE ELSE 'z' END) FROM T`,
+      `SELECT CASE WHEN EXISTS (SELECT Y.* FROM I NATURAL JOIN Y) THEN ID ELSE 0 END FROM T`,
+      'SELECT d.* FROM (SELECT MIN(T.NOTE) FROM T AS T) d JOIN T ON 1=1',
+      'SELECT d.* FROM (SELECT MIN(T.NOTE) FROM T) d JOIN T AS T ON 1=1',
+      'WITH c(H) AS (SELECT MIN(NOTE) FROM T) SELECT c.H FROM c',
+      'SELECT MIN(NOTE) FROM T UNION ALL SELECT MAX(NOTE) AS OTHER FROM T',
+      'SELECT d.* FROM (SELECT MIN(NOTE) FROM T UNION ALL SELECT MAX(NOTE) AS OTHER FROM T) d',
+      'SELECT NULL FROM I UNION SELECT NOTE FROM T',
+      `SELECT ID AS "XTEA_EXTREMA_LABEL:?", 'XTEA_EXTREMA_LABEL:ID', MAX(NOTE) AS H FROM T GROUP BY ID ORDER BY ID`,
+    ]) {
+      const { root, plan, error, diagnostics } = f.inspect(sql);
+      expect(error, sql).toBeUndefined();
+      expect(plan, sql).toEqual(f.layout(sql));
+      expect(diagnostics, sql).toEqual([]);
+      expect(
+        root.visible.map((slot) => slot.publicName),
+        sql,
+      ).toEqual(f.metadata(sql));
+    }
+    const wrap = f.inspect('SELECT d."MIN ( NOTE )" FROM (SELECT MIN(NOTE) FROM T) d');
+    expect(wrap.root.visible[0]).toMatchObject({
+      publicName: 'MIN ( NOTE )',
+      expression: { kind: 'column', binding: { name: 'MIN ( NOTE )' } },
+    });
+    const cte = f.inspect('WITH c(H) AS (SELECT MIN(NOTE) FROM T) SELECT c.H FROM c');
+    expect(cte.view.blocks.get(cte.root.children[0]!)?.visible[0]?.publicName).toBe('MIN ( NOTE )');
+    expect(cte.root.from[0]?.columns[0]?.name).toBe('H');
+    const set = f.inspect(
+      'SELECT MIN(NOTE) AS N FROM T UNION ALL SELECT MAX(NOTE) AS OTHER FROM T ORDER BY 1',
+    );
+    expect(set.root.order[0]?.target).toMatchObject({
+      kind: 'visible',
+      slot: { publicName: 'N', slot: 0 },
+    });
+    expect(set.view.blocks.get(set.root.children[0]!)?.visible[0]?.publicName).toBe('OTHER');
+  } finally {
+    f.db.close();
+  }
+});
+
+test('pure grouping verifier checks identities, GROUP local visibility and HAVING replacements', () => {
+  const f = setup();
+  try {
+    const cases = [
+      [
+        'SELECT ID,MAX(NOTE) AS H FROM T',
+        'SELECT',
+        'ID',
+        'LANG_INVALID_COL_REF_NON_GROUPED_SELECT_LIST',
+      ],
+      [
+        'SELECT ID+1,MAX(NOTE) FROM T',
+        'SELECT',
+        'ID',
+        'LANG_INVALID_COL_REF_NON_GROUPED_SELECT_LIST',
+      ],
+      ['SELECT ID+1,MAX(NOTE) FROM T GROUP BY ID', null],
+      ['SELECT T.ID+1,MAX(NOTE) FROM T GROUP BY ID+1', null],
+      [
+        'SELECT T.ID+1,MAX(NOTE) FROM T GROUP BY 1+ID',
+        'SELECT',
+        'T.ID',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      [
+        'SELECT d.*, MAX(d.NOTE) AS H FROM (SELECT ID,NOTE FROM T) d GROUP BY d.ID,d.NOTE ORDER BY d.ID',
+        null,
+      ],
+      [
+        'SELECT d.*, MAX(d.NOTE) AS H FROM (SELECT ID,NOTE FROM T) d GROUP BY d.ID ORDER BY d.ID',
+        'SELECT',
+        'd.*',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      [
+        'SELECT *,MAX(NOTE) AS H FROM T GROUP BY ID',
+        'SELECT',
+        '*',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      [
+        'SELECT b.ID,MAX(a.NOTE) FROM T a JOIN T b ON a.ID=b.ID GROUP BY a.ID',
+        'SELECT',
+        'b.ID',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      ['SELECT a.ID,MAX(a.NOTE) FROM T a JOIN T b ON a.ID=b.ID GROUP BY a.ID', null],
+      [
+        'WITH c AS (SELECT ID,NOTE FROM T) SELECT b.ID,MAX(b.NOTE) FROM c a JOIN c b ON a.ID=b.ID GROUP BY a.ID',
+        'SELECT',
+        'b.ID',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      ['SELECT MAX(NOTE) FROM T GROUP BY ID+1 HAVING ID+1>2 ORDER BY ID+1', null],
+      [
+        'SELECT MAX(NOTE) FROM T GROUP BY ID+1 HAVING ID>2',
+        'HAVING',
+        'ID',
+        'LANG_INVALID_COL_HAVING_CLAUSE',
+      ],
+      [
+        'SELECT MAX(NOTE) FROM T GROUP BY ID+1 ORDER BY ID',
+        'ORDER BY',
+        'ID',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      [
+        'SELECT ID,MAX(NOTE) FROM T GROUP BY 1',
+        'SELECT',
+        'ID',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+      ['SELECT MAX(NOTE) FROM T GROUP BY 1', null],
+      [
+        'SELECT MAX(NOTE) AS ID FROM T GROUP BY NOTE HAVING ID=1',
+        'HAVING',
+        'ID',
+        'LANG_INVALID_COL_HAVING_CLAUSE',
+      ],
+      [
+        'SELECT MAX(NOTE) AS H FROM T GROUP BY NOTE HAVING H IS NULL',
+        'HAVING',
+        'H',
+        'LANG_COLUMN_NOT_FOUND',
+      ],
+      ['SELECT MAX(NOTE) FROM T HAVING ID=1', 'HAVING', 'ID', 'LANG_INVALID_COL_HAVING_CLAUSE'],
+      [
+        'SELECT MAX(NOTE) FROM T ORDER BY ID',
+        'ORDER BY',
+        'ID',
+        'LANG_INVALID_COL_REF_NON_GROUPED_SELECT_LIST',
+      ],
+      ['SELECT MAX(NOTE) FROM T ORDER BY 2', 'ORDER BY', '2', 'LANG_COLUMN_OUT_OF_RANGE'],
+      [
+        'SELECT a.*,MAX(b.LABEL) AS H FROM A a JOIN B b USING(ID,K) GROUP BY a.NOTE ORDER BY 1',
+        null,
+      ],
+      [
+        'SELECT a.ID,a.*,MAX(b.LABEL) AS H FROM A a JOIN B b USING(ID,K) GROUP BY a.NOTE ORDER BY 1',
+        'SELECT',
+        'a.ID',
+        'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST',
+      ],
+    ] as const;
+    for (const [sql, clause, token, reason] of cases) {
+      const { diagnostics } = f.inspect(sql);
+      if (!clause) expect(diagnostics, sql).toEqual([]);
+      else {
+        const found = diagnostics.find(
+          (diagnostic) => diagnostic.clause === clause && diagnostic.reason === reason,
+        );
+        expect(found, sql).toBeDefined();
+        expect(sql.slice(found!.span.offset, found!.span.end), sql).toBe(token);
+      }
+    }
+    const bare = 'SELECT ID,MAX(NOTE) AS H FROM T';
+    expect(f.run(bare)).toEqual([{ ID: '4', H: 'a\t' }]);
+    expect(f.run(bare, f.policy)).toEqual(f.run(bare));
+    const grouped = f.inspect('SELECT MAX(NOTE) FROM T GROUP BY 1');
+    expect(grouped.root.groups?.[0]).toMatchObject({ kind: 'literal', value: '1' });
+  } finally {
+    f.db.close();
+  }
+});
+
+test('bound ORDER candidates, hidden aggregates and correlation are distinct from SQLite execution', () => {
+  const f = setup();
+  try {
+    const order =
+      'SELECT a.ID AS X,b.ID AS ID,MAX(a.NOTE) AS H FROM T a JOIN T b ON 1=1 GROUP BY a.ID,b.ID ORDER BY ';
+    expect(f.inspect(order + 'ID').diagnostics).toMatchObject([
+      { clause: 'ORDER BY', reason: 'LANG_DUPLICATE_COLUMN_FOR_ORDER_BY' },
+    ]);
+    expect(f.inspect(order + 'X').root.order[0]?.target).toMatchObject({
+      kind: 'visible',
+      slot: { slot: 0 },
+    });
+    expect(f.inspect(order + 'b.ID').root.order[0]?.target).toMatchObject({
+      kind: 'visible',
+      slot: { slot: 1 },
+    });
+    expect(
+      f.inspect(order.replace('b.ID AS ID', 'a.ID AS ID') + 'ID').root.order[0]?.target,
+    ).toMatchObject({ kind: 'visible', slot: { slot: 0 } });
+    expect(
+      f.inspect('SELECT ID AS X,MAX(NOTE) AS H FROM T GROUP BY ID ORDER BY ID').root.order[0]
+        ?.target,
+    ).toMatchObject({ kind: 'visible', slot: { publicName: 'X' } });
+    const alias = 'SELECT MAX(NOTE) AS ID FROM T GROUP BY NOTE ORDER BY ';
+    expect(f.inspect(alias + 'ID').root.order[0]?.target).toMatchObject({
+      kind: 'visible',
+      slot: { publicName: 'ID' },
+    });
+    for (const suffix of ['T.ID', 'ID+1'])
+      expect(f.inspect(alias + suffix).diagnostics).toMatchObject([
+        { clause: 'ORDER BY', reason: 'LANG_INVALID_COL_REF_GROUPED_SELECT_LIST' },
+      ]);
+    expect(f.inspect('SELECT DISTINCT ID FROM T ORDER BY NOTE').diagnostics).toMatchObject([
+      { reason: 'LANG_DISTINCT_ORDER_BY' },
+    ]);
+    expect(
+      f.inspect('SELECT ID AS X FROM T UNION ALL SELECT ID FROM I ORDER BY T.ID').diagnostics,
+    ).toMatchObject([{ reason: 'LANG_QUALIFIED_COLUMN_NAME_NOT_ALLOWED' }]);
+    expect(f.inspect('SELECT 1 AS N FROM T ORDER BY MAX(NOTE)').root.hidden[0]).toMatchObject({
+      slot: 1,
+      provenance: 'hidden-order',
+      expression: { kind: 'aggregate', operator: 'MAX' },
+    });
+    expect(f.inspect('SELECT ID FROM T ORDER BY MAX(NOTE)').diagnostics).toMatchObject([
+      { clause: 'SELECT', reason: 'LANG_INVALID_COL_REF_NON_GROUPED_SELECT_LIST' },
+    ]);
+    expect(f.inspect('SELECT ID FROM T HAVING 1=1').diagnostics).toMatchObject([
+      { clause: 'SELECT', reason: 'LANG_INVALID_COL_REF_NON_GROUPED_SELECT_LIST' },
+    ]);
+    expect(f.inspect('SELECT 1 AS N FROM T HAVING MAX(NOTE) IS NULL').diagnostics).toEqual([]);
+    expect(f.inspect('SELECT ID,ROW_NUMBER() OVER () AS N FROM T').diagnostics).toEqual([]);
+    for (const [sql, reason] of [
+      [
+        "SELECT O.ID FROM T O WHERE 'a'=(SELECT MAX(I.NOTE) FROM T I GROUP BY I.ID+O.ID)",
+        'LANG_COLUMN_NOT_FOUND',
+      ],
+      [
+        "SELECT O.ID FROM T O WHERE O.ID=2 AND 'a'=(SELECT MAX(I.NOTE) FROM T I GROUP BY I.ID HAVING MAX(I.NOTE)='a' AND O.ID=2)",
+        null,
+      ],
+      [
+        'SELECT MAX(V) FROM F t GROUP BY t.ID HAVING EXISTS(SELECT 1 FROM I u WHERE u.ID=t.ID)',
+        null,
+      ],
+      [
+        'SELECT MAX(V) FROM F t GROUP BY t.ID HAVING EXISTS(SELECT 1 FROM I u WHERE u.ID=t.V)',
+        'LANG_INVALID_COL_HAVING_CLAUSE',
+      ],
+      ['SELECT MAX(NOTE),(SELECT u.ID FROM I u WHERE u.ID=1) FROM T', null],
+      [
+        'SELECT MAX(NOTE),(SELECT u.ID FROM I u WHERE u.ID=T.ID) FROM T',
+        'LANG_INVALID_NON_GROUPED_SELECT_LIST',
+      ],
+      [
+        'SELECT MAX(NOTE),(SELECT MAX(u.ID) FROM I u) FROM T',
+        'LANG_INVALID_NON_GROUPED_SELECT_LIST',
+      ],
+      ['SELECT MAX(NOTE) FROM T WHERE ID=(SELECT MAX(ID) FROM I)', null],
+    ] as const) {
+      const inspection = f.inspect(sql);
+      if (reason) expect(inspection.diagnostics, sql).toMatchObject([{ reason }]);
+      else expect(inspection.diagnostics, sql).toEqual([]);
+    }
+    const fragment =
+      'ID IN (SELECT d.V FROM (SELECT a.*,MAX(b.V) AS H FROM F a JOIN J b USING(ID)) d)';
+    const prefix = 'SELECT ID FROM T WHERE ';
+    expect(
+      f.inspect(prefix + fragment, {
+        kind: 'where',
+        text: fragment,
+        statementOffset: prefix.length,
+      }).diagnostics,
+    ).toMatchObject([
+      {
+        clause: 'SELECT',
+        span: { offset: fragment.indexOf('a.*') },
+        reason: 'LANG_INVALID_COL_REF_NON_GROUPED_SELECT_LIST',
+      },
+    ]);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('U6 candidates are private sidecar information, not execution or verifier activation', () => {
+  const f = setup();
+  try {
+    for (const [sql, count] of [
+      ['SELECT MIN(NOTE),MAX(NOTE) FROM T', 2],
+      ['SELECT DISTINCT MAX(NOTE) FROM T', 1],
+      ['SELECT MAX(DISTINCT NOTE) FROM T', 0],
+      ['SELECT ID,MAX(DISTINCT NOTE),MAX(NOTE) FROM T', 1],
+      ['SELECT MAX(ID) FROM T', 0],
+      ['SELECT MIN(ID,2) FROM T', 0],
+      ['SELECT (SELECT MAX(NOTE) FROM T) FROM I', 0],
+      ['SELECT 1 AS N FROM T HAVING MAX(NOTE) IS NULL ORDER BY MIN(NOTE)', 2],
+    ] as const) {
+      const { root } = f.inspect(sql);
+      expect(extremaCandidates(root).character, sql).toHaveLength(count);
+    }
+    const nested = f.inspect('SELECT (SELECT MAX(NOTE) FROM T) FROM I');
+    const expression = nested.root.visible[0]!.expression;
+    expect(expression.kind).toBe('subquery');
+    if (expression.kind !== 'subquery') throw Error('subquery expected');
+    expect(subqueryFacts(nested.view, expression.block)).toMatchObject({
+      hasAggregate: true,
+      correlations: [],
+    });
+    expect(extremaCandidates(nested.view.blocks.get(expression.block)!).character).toHaveLength(1);
+    for (const fn of ['MIN', 'MAX']) {
+      const sql = `SELECT ${fn}(BYTES) FROM Q`;
+      const { root } = f.inspect(sql);
+      const [operand] = extremaCandidates(root).binary;
+      expect(sql.slice(operand!.offset, operand!.end)).toBe('BYTES');
+      expect(f.run(sql, f.policy)).toEqual(f.run(sql));
+    }
+  } finally {
     f.db.close();
   }
 });

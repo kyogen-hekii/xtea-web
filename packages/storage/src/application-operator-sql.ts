@@ -39,6 +39,7 @@ import {
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
 import { credentialSqlColumns } from './connection-sql-policy';
+import type { BoundOperatorRead } from './application-operator-bound';
 import {
   fromSpelling,
   type OperatorFromRoute,
@@ -880,6 +881,7 @@ export function compileDerbyOperatorRead(
   document: ModelDocument,
   text: string,
   input: SqlInput = { kind: 'read', text },
+  inspection?: BoundOperatorRead,
 ) {
   const tables = operatorTables(db, document);
   const routes = operatorReadRoutes(db, document, tables);
@@ -940,6 +942,7 @@ export function compileDerbyOperatorRead(
         for (const [name, kind] of named) if (kind === 'decimal') names.add(name);
         for (const kind of ordinal) positions.push(kind === 'decimal');
       },
+      inspection,
     );
   } finally {
     // Trusted, metadata-only probes: the identifiers come exclusively from

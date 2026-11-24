@@ -7677,6 +7677,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Pure SQL byte-provenance preflight for the Web runtime's typed operator adapter."
     },
+    "packages/storage/src/application-operator-bound.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Host-only bound expression sidecar and source-backed Derby grouping and ORDER verification."
+    },
     "packages/storage/src/application-operator-layout.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
