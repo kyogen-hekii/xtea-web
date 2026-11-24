@@ -139,7 +139,7 @@ import {
   primitiveGuestString,
   projectOffer,
   readGuestError,
-  type RegisteredOfferProjection,
+  RegisteredOfferProjection,
 } from './application-offer-projection';
 import { CheckList } from './application-check-list';
 import { ProtectedFieldReadError } from './application-reference-table';
@@ -280,10 +280,20 @@ export function createXf000VmOwner(
   const projection = route?.projection;
   if (
     borrowed &&
-    (boundOwner?.kind !== 'XF000' || !boundOwner.transaction || !route?.withConnection || replay)
+    (boundOwner?.kind !== 'XF000' ||
+      !boundOwner.transaction ||
+      !route?.withConnection ||
+      !projection ||
+      replay)
   )
     throw terminalHostError(new Error('Invalid borrowed XF000 bridge registration.'));
   if (projection) projection.assertReceiver(boundOwner, route?.db);
+  const receiver = () => {
+    const live = route?.receiver();
+    if (live !== boundOwner || (live && live.kind !== 'XF000'))
+      throw terminalHostError(new Error('Owner close: incorrect XF000 receiver.'));
+    return live;
+  };
   const close =
     route &&
     new OwnerCloseBridge(vm, {
@@ -296,12 +306,7 @@ export function createXf000VmOwner(
         // Do not try to open a second use of the same lease from inside it.
         if (!route.withConnection) projection?.authorize();
       },
-      receiver: () => {
-        const owner = route.receiver();
-        if (owner && owner.kind !== 'XF000')
-          throw new Error('Owner close: incorrect XF000 receiver.');
-        return owner;
-      },
+      receiver,
     });
   let command: QuickJSHandle | undefined;
   const privateBridges: QuickJSHandle[] = [];
@@ -364,7 +369,7 @@ export function createXf000VmOwner(
         vm.newFunction('__table', (request) => {
           // 4b registers only this synchronous dispatch, on the scratch image.
           if (!projection?.serializing) return refuse('TableOperator');
-          projection.assertReceiver(route.receiver());
+          projection.assertReceiver(receiver());
           const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
           return vm.newString(JSON.stringify(projection.table(input, functionId) ?? null));
         }),
@@ -391,7 +396,7 @@ export function createXf000VmOwner(
       projection &&
       route &&
       ((...updates: string[]) => {
-        projection.assertReceiver(route.receiver());
+        projection.assertReceiver(receiver());
         const failure = route.failure?.();
         if (failure) throw failure;
         return readXf000Snapshot(
@@ -735,15 +740,18 @@ export class BorrowedXf000Execution {
       fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T'),
       shared,
     );
+    // The coordinator finishes this exact receiver's scope on return and
+    // rebinds it on rewind/commit. It has no guest or SQL effects of its own.
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
     let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     let hostPending = false;
-    let serializing = false;
     vm.runtime.setInterruptHandler(() => !hostPending && Date.now() > deadline);
     const onGuestTurn = () => {
-      if (hostPending || serializing) throw new Error('Borrowed XF000 is not on its guest turn.');
+      if (hostPending || projection.serializing)
+        throw new Error('Borrowed XF000 is not on its guest turn.');
       if (Date.now() > deadline) throw new RuleVMError('スクリプトエンジンを中断しました。');
       if (++this.#operations > 10000)
         throw webLimitRefusal('処理のAPI呼出回数が上限を超えました。');
@@ -787,10 +795,10 @@ export class BorrowedXf000Execution {
       return unwrap(vm.callFunction(boot!.command, vm.undefined, action), name);
     };
     const snapshot = (): BorrowedReturn => {
-      serializing = true;
       try {
-        using result = command('result');
-        const raw = JSON.parse(primitiveGuestString(vm, result));
+        // The transfer snapshot is still descriptor-only. Its preflight must
+        // stay on the registered lane, rather than the legacy savepoint.
+        const raw = boot!.snapshot!();
         const returnMap = validateReturnMap(readCallWireParameters(raw.returnMap), fn.id);
         return {
           parameters: readCallWireParameters(raw.parameters),
@@ -800,8 +808,6 @@ export class BorrowedXf000Execution {
         };
       } catch (error) {
         throw this.#terminal(error);
-      } finally {
-        serializing = false;
       }
     };
     const closeMessage = (map: ScriptParameters) => {
@@ -1005,8 +1011,8 @@ export class BorrowedXf000Execution {
         {
           receiver: () => receiver,
           withConnection: (check) => this.#manual(frame, check),
+          projection,
           guard: onGuestTurn,
-          serialization: () => serializing,
           failure: () => this.#failure,
           rememberFailure: (error) => {
             this.#terminal(error);

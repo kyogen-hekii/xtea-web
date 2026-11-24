@@ -22,6 +22,7 @@ import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import * as sqlReplayHost from './application-sql-replay';
 import {
   executeTableOperator,
   privateOperatorStatementPolicy,
@@ -1995,7 +1996,9 @@ for (const definition of borrowedXf000Routes) {
     'protected SQL',
     'live grant',
     'child authorization',
+    'foreign receiver',
     'Map getter',
+    'guest error hook',
     'read-only code',
     'malformed code',
     'malformed child',
@@ -2008,7 +2011,12 @@ for (const definition of borrowedXf000Routes) {
         'protected SQL': `instance.createTableOperator('SELECT * FROM main.${borrowedIds.table}')`,
         'live grant': `instance.setErrorAndCloseFunction()`,
         'child authorization': `instance.callFunction('${borrowedIds.child}')`,
+        'foreign receiver': `instance.callFunction.call({get parmMap(){session.setAttribute('GETTER','ran');return instance.parmMap}},'${borrowedIds.child}')`,
         'Map getter': `Object.defineProperty(instance,'returnMap',{get(){session.setAttribute('GETTER','ran');return instance.parmMap}});instance.callFunction('${borrowedIds.child}')`,
+        'guest error hook': `
+          const kept=instance.returnMap, original=Error;
+          globalThis.Error=function(message){session.setAttribute('ERROR_HOOK','ran');instance.returnMap=kept;instance.setErrorAndCloseFunction();return new original(message);};
+          instance.returnMap={};instance.setErrorAndCloseFunction();`,
         'read-only code': `Object.defineProperty(instance.returnMap.data,'RETURN_CODE',{writable:false});instance.setErrorAndCloseFunction()`,
         'malformed code': `instance.cancelWithMessage('sticky');instance.returnMap.remove('RETURN_CODE')`,
         'malformed child': `instance.callFunction('${borrowedIds.child}')`,
@@ -2025,6 +2033,8 @@ for (const definition of borrowedXf000Routes) {
       `,
         `session.setAttribute('CHILD_RAN','1');${mode === 'malformed child' ? "instance.returnMap.put('RETURN_CODE',null);" : ''}`,
       );
+      const install =
+        mode === 'legacy replay' ? vi.spyOn(sqlReplayHost, 'installSqlReplay') : undefined;
       try {
         if (mode === 'live grant')
           bindTransactionGuard(f.db, () => {
@@ -2042,7 +2052,9 @@ for (const definition of borrowedXf000Routes) {
           'protected SQL': '単一DB',
           'live grant': denied.message,
           'child authorization': denied.message,
+          'foreign receiver': 'Incorrect XF000 call receiver',
           'Map getter': 'registered parameter and return Map slots',
+          'guest error hook': 'registered return Map update refused',
           'read-only code': 'registered return Map update refused',
           'malformed code': 'RETURN_CODE must be',
           'malformed child': 'RETURN_CODE must be',
@@ -2062,7 +2074,9 @@ for (const definition of borrowedXf000Routes) {
         );
         expect(f.committed()).toEqual(f.seed);
         expect(f.pending()).toEqual(f.seed);
+        if (install) expect(install).not.toHaveBeenCalled();
       } finally {
+        install?.mockRestore();
         await f.close();
       }
     });
