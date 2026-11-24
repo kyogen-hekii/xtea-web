@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
   compileOperatorRead,
+  guestOperatorRelations,
   operatorTables,
   preflightOperatorOrder,
   withOperatorReadAuthorization,
@@ -20,6 +21,7 @@ import {
   nativeBinaryType,
   sqlTypeBinary,
   type ModelDocument,
+  type ModelTable,
 } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
@@ -43,11 +45,13 @@ import { isTerminalHostError, terminalHostError } from './errors';
 import {
   isOperatorResourceLimit,
   operatorInputLimit,
+  withGuestOperatorSql,
   type OperatorInputLabel,
   type SqlInput,
 } from './application-operator-input';
 import {
-  isUnresolvedOperatorTypeRefusal,
+  isOperatorRewriteGapRefusal,
+  isPositiveOperatorD16Refusal,
   transformTypedOperatorSql,
 } from './application-operator-typed-sql';
 
@@ -828,20 +832,23 @@ export function executeTableOperator(
 // stage 12), so the guest constructor in application-script-environment.ts and
 // both factory spellings (instance/session) keep today's behavior.
 //
-// Outcome order (FIX-1124b design §3, TableOperator origin and precedence):
-//   (c) refusal — a positively decided D16(a)/authorization/quota refusal with
-//       its existing terminal provenance, decided before probing definitions
-//       (review r1: quota via the admission limits and the shared pre-guards'
-//       resource refusals; authorization via protected host roots and the
-//       protected internal helper namespace, kept distinct from D16; D16 only
-//       from a proven refusal of a resolved type, never from an unresolved
-//       type or reference, parser inability, or a form decidable only after
-//       physical sub-DB resolution — the inspection never resolves or attaches);
-//   (a) constructor-failure — the native constructor throws, so the factory
-//       catch returns null (Session.java:3759–3774 returns null with no owner
-//       transition; owner receivers get their transition in later stages);
-//   (b) constructed — anything failing later is decided at execute (FIX-1124c
-//       stages 1b–1c), never by this classifier.
+// Review r2 pipeline, applied to every native (a) candidate in this order:
+//   1. resource quotas for reads AND writes (the shared lexer pre-guards with
+//      the statement's own semantics, including the write preflight's
+//      concatenation budget);
+//   2. authorization over the actual relation references of the statement
+//      (quoted identifiers, CTE bodies and subqueries included, never string
+//      literals) plus the protected internal helper namespace;
+//   3. positive D16 proof over the one shared parse in classification mode —
+//      unresolved types are recorded and the check continues, and only a
+//      positively proven resolved-type refusal counts (the ORDER BY rewrite
+//      gap keeps its own origin); no physical resolution and no attach;
+//   4. the construction decision (a)/(b) from Java's text extraction.
+// Outcome order (FIX-1124b design §3): (c) refusal keeps its existing terminal
+//       provenance and precedes the native null; (a) constructor-failure is the
+//       factory catch returning null (Session.java:3759–3774 returns null with
+//       no owner transition); (b) constructed — anything failing later belongs
+//       to execute (FIX-1124c stages 1b–1c), never to this classifier.
 // ---------------------------------------------------------------------------
 
 export type TableOperatorConstructionForm =
@@ -867,9 +874,10 @@ export type TableOperatorConstruction =
       outcome: 'refusal';
       receiver: TableOperatorConstructionReceiver;
       /** quota = admission/resource limit; authorization = protected root or
-       *  protected internal helper namespace; d16 = positively identified
-       *  unsupported form of a resolved type. */
-      kind: 'quota' | 'authorization' | 'd16';
+       *  protected internal helper namespace; d16 = positively proven
+       *  unsupported form of a resolved type; rewrite-gap = a known type and
+       *  position with no rewrite expression (own origin, review r2). */
+      kind: 'quota' | 'authorization' | 'd16' | 'rewrite-gap';
       error: Error;
     }
   | {
@@ -963,42 +971,79 @@ function protectedConstructionRoot(name: string): boolean {
   return /^sqlite_/i.test(name) || /^xtea_/i.test(name);
 }
 
-/** The authorization layer of outcome (c): protected host roots on the requested
- * relation, and the protected internal helper namespace in guest SQL. Runs
- * before the definition probe and keeps its own origin, distinct from D16. */
-function constructionAuthorization(
-  db: DatabaseSync,
-  text: string | null,
-  relation: string | null,
-): Error | undefined {
-  if (relation !== null && protectedConstructionRoot(relation))
-    return terminalHostError(
-      new Error('TableOperator SQL: 保護された内部表 ' + relation + ' は指定できません。'),
-    );
-  if (text === null) return undefined;
+/** RV-OC1A-08: the shared lexer pre-guards with the statement's own semantics —
+ * write-prefixed statements get the write preflight's limits, including the
+ * concatenation budget — for reads AND writes. Runs before any definition
+ * probe, for every (a) candidate; no parse, no compile, no execution. */
+function constructionResourceQuota(
+  text: string,
+  write: boolean,
+): { kind: 'quota'; error: Error } | undefined {
   try {
-    assertGuestOperatorFunctions(db, text);
+    withGuestOperatorSql(
+      write ? { kind: 'write', text, write: true } : { kind: 'read', text },
+      () => null,
+      () => undefined,
+      () => null,
+    );
   } catch (error) {
-    if (isTerminalHostError(error)) return error;
+    if (isTerminalHostError(error)) return { kind: 'quota', error: error as Error };
   }
   return undefined;
 }
 
-/** The certain-D16 part of the policy inspection: ONE parse through the shared
- * pre-guards (input limits, nesting, stack), the shared normalization and the
- * definition-level typed checks (transformTypedOperatorSql). No physical
- * relation resolution, no sub-DB attach and no data read ever happen here: the
- * transform works from the definition and the already-verified binding
- * metadata (operatorTables). Only a proven terminal refusal of a resolved type
- * wins; real syntax failures, unresolved types/references and ordinary errors
- * stay with the native (a) outcome. */
-function certainConstructionRefusal(
+/** RV-OC1A-03: authorization over the ACTUAL relation references of the
+ * statement — quoted identifiers, CTE bodies and subqueries included, never
+ * string literals — plus the protected internal helper namespace. Runs after
+ * the quotas, before the D16 proof. Definition-level only: no physical
+ * resolution and no attach. Java's extraction is never used here. */
+function constructionAuthorization(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-): { kind: 'quota' | 'd16'; error: Error } | undefined {
+): { kind: 'authorization'; error: Error } | undefined {
+  let tables: ReadonlyMap<string, ModelTable>;
   try {
-    transformTypedOperatorSql(document, text, operatorTables(db, document), false, undefined, {
+    tables = operatorTables(db, document);
+  } catch {
+    return undefined;
+  }
+  for (const relation of guestOperatorRelations(text))
+    if (!tables.has(relation) && protectedConstructionRoot(relation))
+      return {
+        kind: 'authorization',
+        error: terminalHostError(
+          new Error('TableOperator SQL: 保護された内部表 ' + relation + ' は指定できません。'),
+        ),
+      };
+  try {
+    assertGuestOperatorFunctions(db, text);
+  } catch (error) {
+    if (isTerminalHostError(error)) return { kind: 'authorization', error: error as Error };
+  }
+  return undefined;
+}
+
+/** RV-OC1A-01: positive D16 proof. ONE shared parse through the pre-guards,
+ * the shared normalization and the definition-level typed checks, in
+ * classification mode: unresolved scopes or types are recorded and the check
+ * continues, so an independent, decidable refusal elsewhere still wins; only a
+ * positively proven resolved-type refusal counts as D16, and the ORDER BY
+ * rewrite gap keeps its own origin. Read-prefixed statements only (writes have
+ * no read-form D16 at construction). No physical resolution, no attach. */
+function certainD16Refusal(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+): { kind: 'quota' | 'd16' | 'rewrite-gap'; error: Error } | undefined {
+  let tables: ReadonlyMap<string, ModelTable>;
+  try {
+    tables = operatorTables(db, document);
+  } catch {
+    return undefined;
+  }
+  try {
+    transformTypedOperatorSql(document, text, tables, false, undefined, {
       input: { kind: 'read', text },
       validate: () => {
         if (!/^\s*(?:SELECT|WITH)\b/i.test(text))
@@ -1007,33 +1052,38 @@ function certainConstructionRefusal(
       syntax: () => {
         throw new ConstructionSyntaxError();
       },
+      policy: { onUnresolved: () => undefined },
     });
   } catch (error) {
     if (error instanceof ConstructionSyntaxError) return undefined;
-    if (!isTerminalHostError(error) || isUnresolvedOperatorTypeRefusal(error)) return undefined;
-    // Keep the resource/quota origin distinct from D16.
-    return { kind: isOperatorResourceLimit(error) ? 'quota' : 'd16', error };
+    if (!isTerminalHostError(error)) return undefined;
+    if (isOperatorResourceLimit(error)) return { kind: 'quota', error };
+    if (isPositiveOperatorD16Refusal(error)) return { kind: 'd16', error };
+    if (isOperatorRewriteGapRefusal(error)) return { kind: 'rewrite-gap', error };
+    // Any other terminal error is not proof of a certain D16 policy hit.
   }
   return undefined;
 }
 
-/** Every native (a) candidate passes the certain refusal layers first
- * (design §3 outcome order): quota already decided, then authorization, then
- * the certain D16 inspection; only then does the native null stand. */
+/** Every native (a) candidate passes the certain refusal layers in order
+ * (review r2 pipeline): 1. resource quotas for reads and writes, 2.
+ * authorization over the actual relations, 3. positive D16 proof over the one
+ * shared parse, 4. only then does the native null stand. */
 function certainRefusalConstruction(
   db: DatabaseSync,
   document: ModelDocument,
   receiver: TableOperatorConstructionReceiver,
-  text: string | null,
-  relation: string | null,
+  text: string,
+  write: boolean,
   candidate: TableOperatorConstruction,
 ): TableOperatorConstruction {
-  const authorization = constructionAuthorization(db, text, relation);
-  if (authorization)
-    return { outcome: 'refusal', receiver, kind: 'authorization', error: authorization };
-  if (text !== null) {
-    const certain = certainConstructionRefusal(db, document, text);
-    if (certain) return { outcome: 'refusal', receiver, kind: certain.kind, error: certain.error };
+  const quota = constructionResourceQuota(text, write);
+  if (quota) return { outcome: 'refusal', receiver, ...quota };
+  const authorization = constructionAuthorization(db, document, text);
+  if (authorization) return { outcome: 'refusal', receiver, ...authorization };
+  if (!write) {
+    const certain = certainD16Refusal(db, document, text);
+    if (certain) return { outcome: 'refusal', receiver, ...certain };
   }
   return candidate;
 }
@@ -1106,37 +1156,45 @@ export function classifyTableOperatorConstruction(
     const table = resolveConstructionTable(document, tableId);
     // The named overload stores the operation verbatim without validating it;
     // a verified replay carrier keeps its plan's operation/table provenance
-    // and is never re-classified from text.
+    // and is never re-classified from text. The requested ID itself is the
+    // relation reference, so a protected host root is an authorization refusal.
     if (table) return finishConstruction(receiver, form.operation, table, document);
-    return certainRefusalConstruction(db, document, receiver, null, tableId, {
+    if (protectedConstructionRoot(tableId))
+      return {
+        outcome: 'refusal',
+        receiver,
+        kind: 'authorization',
+        error: terminalHostError(
+          new Error('TableOperator SQL: 保護された内部表 ' + tableId + ' は指定できません。'),
+        ),
+      };
+    return {
       outcome: 'constructor-failure',
       receiver,
       reason: 'unknown-table',
       diagnostic: `'${tableId}' is invalid to get Table-Operator.`,
-    });
+    };
   }
   const sqlQuota = constructionQuota('SQL', form.text.length);
   if (sqlQuota) return { outcome: 'refusal', receiver, kind: 'quota', error: sqlQuota };
   const extraction = extractSqlTableOperatorForm(form.text);
+  const write =
+    extraction.kind === 'statement' &&
+    ['INSERT', 'UPDATE', 'DELETE'].includes(extraction.operation);
   if (extraction.kind === 'statement') {
     const table = resolveConstructionTable(document, extraction.tableId);
     if (table) {
       const finished = finishConstruction(receiver, extraction.operation, table, document);
       if (finished.outcome === 'constructed') return finished;
       // An undeclared DB is a native (a) candidate; certain refusals still win.
-      return certainRefusalConstruction(
-        db,
-        document,
-        receiver,
-        form.text,
-        extraction.tableId,
-        finished,
-      );
+      return certainRefusalConstruction(db, document, receiver, form.text, write, finished);
     }
   }
   // The original constructor throws here (inverted bounds, an unrecognized
-  // statement prefix or an unknown table). Certain policy, authorization and
-  // resource refusals precede the native null (design §3 outcome 1).
+  // statement prefix or an unknown table). The ordered certain-refusal layers
+  // (review r2 pipeline: resource quotas for reads and writes, authorization
+  // over the actual relations, positive D16 proof over the one shared parse)
+  // run before the native null stands.
   const candidate: TableOperatorConstruction =
     extraction.kind === 'bounds'
       ? {
@@ -1158,12 +1216,5 @@ export function classifyTableOperatorConstruction(
             reason: 'unknown-table',
             diagnostic: `'${extraction.tableId}' is invalid to get Table-Operator.`,
           };
-  return certainRefusalConstruction(
-    db,
-    document,
-    receiver,
-    form.text,
-    extraction.kind === 'statement' ? extraction.tableId : null,
-    candidate,
-  );
+  return certainRefusalConstruction(db, document, receiver, form.text, write, candidate);
 }

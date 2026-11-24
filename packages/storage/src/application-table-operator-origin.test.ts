@@ -38,6 +38,7 @@ function authoredFixture() {
       { ...newField('ID', '番号'), type: 'INTEGER', size: 8, nullable: false },
       { ...newField('NOTE', '記録'), size: 100, type: 'LONG VARCHAR' },
       { ...newField('AMOUNT', '金額'), type: 'DECIMAL', size: 20, scale: 2 },
+      { ...newField('LABEL', '分類'), size: 40 },
     ],
     keys: [{ type: 'PK', fields: ['ID'] }],
     attributes,
@@ -87,11 +88,13 @@ function authoredFixture() {
   };
   const bind = db.prepare('INSERT INTO xtea_table_bindings VALUES (?,?,?,?)');
   for (const table of [upper, lower, modded]) {
-    db.exec(`CREATE TABLE ${physical[table.id]!}(ID INTEGER PRIMARY KEY, NOTE TEXT, AMOUNT TEXT)`);
+    db.exec(
+      `CREATE TABLE ${physical[table.id]!}(ID INTEGER PRIMARY KEY, NOTE TEXT, AMOUNT TEXT, LABEL TEXT)`,
+    );
     bind.run(document.id, table.id, physical[table.id]!, JSON.stringify(table));
   }
   db.prepare(
-    "INSERT INTO origin_upper(ID,NOTE,AMOUNT) VALUES (1,'first','1.00'),(2,'second','2.00')",
+    "INSERT INTO origin_upper(ID,NOTE,AMOUNT,LABEL) VALUES (1,'first','1.00','A'),(2,'second','2.00','B')",
   ).run();
   const state = newRuntimeSession(db, document, 0);
   bindSession(db, state, document);
@@ -278,6 +281,21 @@ test('FIX-1124b 1a: imported definitions use the same named-overload matrix', ()
     edited.tables.find((table) => table.id === subTable.id)!.attributes.DB = 'Missing';
     expect(
       f.classify({ form: { kind: 'named', operation: 'Select', tableId: subTable.id } }, edited),
+    ).toMatchObject({ outcome: 'constructor-failure', reason: 'missing-db' });
+    // RV-OC1A-09: save that missing-DB edit as a stored draft revision, reload
+    // it from the store, and classify the SQL overload against the reloaded
+    // imported definition.
+    const state = f.store.application(f.id);
+    f.store.saveApplication(f.id, state.revision, {
+      ...state.definition,
+      documents: [edited],
+    });
+    const reloaded = f.reload();
+    expect(reloaded.tables.find((table) => table.id === subTable.id)!.attributes.DB).toBe(
+      'Missing',
+    );
+    expect(
+      f.classify({ form: { kind: 'sql', text: `SELECT KEY_I FROM ${subTable.id}` } }, reloaded),
     ).toMatchObject({ outcome: 'constructor-failure', reason: 'missing-db' });
   } finally {
     f.db.close();
@@ -690,6 +708,242 @@ test('FIX-1124b 1a: classification never resolves or attaches a sub-DB (connecti
     expect(
       connection().some((row: { name?: string }) => /^xtea_sub_/i.test(String(row.name))),
     ).toBe(false);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('FIX-1124b 1a review r2: ordered guard combination matrix over the shared parse', () => {
+  const f = authoredFixture();
+  try {
+    // Each certain refusal × each native (a) cause, plus the order-sensitive
+    // pairings and the negative controls. The certain refusal always wins,
+    // with its own origin (quota → authorization → D16 → rewrite gap).
+    const nesting = ' AND ID IN (' + '('.repeat(300);
+    const concat = "SET NOTE='a'||'b'||'c'||'d'";
+    const matrix: {
+      refusal: string;
+      cause: string;
+      text: string;
+      expected: Record<string, unknown>;
+    }[] = [
+      // quota (read pre-guards) × (a) causes
+      {
+        refusal: 'quota-read',
+        cause: 'undefined-cte',
+        text: `WITH D(V) AS (SELECT NOTE FROM NOPE_T) SELECT V FROM D${nesting}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      {
+        refusal: 'quota-read',
+        cause: 'undefined-main',
+        text: `SELECT ID FROM NOPE_T${nesting}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      {
+        refusal: 'quota-read',
+        cause: 'missing-db',
+        text: `SELECT ID FROM GONE_T${nesting}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      {
+        refusal: 'quota-read',
+        cause: 'undeclared-db-write',
+        text: `UPDATE GONE_T SET NOTE='a'${nesting}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      {
+        refusal: 'quota-read',
+        cause: 'malformed-with',
+        text: `WITH q(V) AS (SELECT NOTE FROM UPPER_T) SELECT V FROM q${nesting}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      // quota (write preflight, concatenation budget) × (a) causes
+      {
+        refusal: 'quota-write',
+        cause: 'missing-db',
+        text: `UPDATE GONE_T ${concat}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      {
+        refusal: 'quota-write',
+        cause: 'undefined-main',
+        text: `UPDATE NOPE_T ${concat}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      {
+        refusal: 'quota-write',
+        cause: 'missing-db-insert',
+        text: `INSERT INTO GONE_T (ID) VALUES ('a'||'b'||'c'||'d')`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      // authorization (protected root, quoted) × (a) causes
+      {
+        refusal: 'authorization-quoted',
+        cause: 'undefined-main',
+        text: 'SELECT * FROM "sqlite_schema"',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'authorization-quoted',
+        cause: 'malformed-with-cte-body',
+        text: 'WITH Q AS (SELECT name FROM "sqlite_schema") SELECT name FROM Q',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'authorization-quoted',
+        cause: 'undefined-main-subquery',
+        text: 'SELECT ID FROM NOPE_T WHERE ID IN (SELECT ID FROM "sqlite_schema")',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'authorization-quoted',
+        cause: 'missing-db-subquery',
+        text: 'SELECT ID FROM GONE_T WHERE ID IN (SELECT ID FROM "xtea_app_versions")',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      // authorization (protected root, unquoted) × (a) causes
+      {
+        refusal: 'authorization-unquoted',
+        cause: 'undefined-main',
+        text: 'SELECT * FROM sqlite_schema',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'authorization-unquoted',
+        cause: 'malformed-with-cte-body',
+        text: 'WITH Q AS (SELECT name FROM sqlite_schema) SELECT name FROM Q',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'authorization-unquoted',
+        cause: 'undefined-main-subquery',
+        text: 'SELECT ID FROM NOPE_T WHERE ID IN (SELECT ID FROM xtea_app_versions)',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'authorization-unquoted',
+        cause: 'undefined-write-main',
+        text: "UPDATE xtea_app_versions SET NOTE='a'",
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'authorization-unquoted',
+        cause: 'missing-db-subquery',
+        text: 'SELECT ID FROM GONE_T WHERE ID IN (SELECT ID FROM sqlite_schema)',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      // positive D16 in the main query × (a) causes elsewhere
+      {
+        refusal: 'd16-main',
+        cause: 'undefined-cte-wrapper',
+        text: 'WITH q AS (SELECT ID FROM NOPE_T) SELECT COUNT(DISTINCT NOTE) AS N FROM UPPER_T',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      {
+        refusal: 'd16-main',
+        cause: 'missing-db',
+        text: 'SELECT COUNT(DISTINCT NOTE) AS N FROM GONE_T',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      {
+        refusal: 'd16-main',
+        cause: 'malformed-with',
+        text: 'WITH q(V) AS (SELECT NOTE FROM UPPER_T) SELECT COUNT(DISTINCT V) AS N FROM q',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      {
+        refusal: 'd16-main',
+        cause: 'undefined-cte',
+        text: 'WITH D AS (SELECT COUNT(DISTINCT NOTE) AS N FROM NOPE_T) SELECT COUNT(DISTINCT NOTE) AS N FROM UPPER_T',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      // positive D16 in a CTE × (a) causes elsewhere
+      {
+        refusal: 'd16-cte',
+        cause: 'undefined-main',
+        text: 'WITH D AS (SELECT COUNT(DISTINCT NOTE) AS N FROM UPPER_T) SELECT V FROM NOPE_T',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      {
+        refusal: 'd16-cte',
+        cause: 'missing-db',
+        text: 'WITH D AS (SELECT COUNT(DISTINCT NOTE) AS N FROM UPPER_T) SELECT ID FROM GONE_T',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      // positive D16 in a subquery × (a) causes elsewhere
+      {
+        refusal: 'd16-subquery',
+        cause: 'undefined-main',
+        text: 'SELECT ID FROM NOPE_T WHERE ID IN (SELECT COUNT(DISTINCT NOTE) AS N FROM UPPER_T)',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      {
+        refusal: 'd16-subquery',
+        cause: 'missing-db',
+        text: 'SELECT ID FROM GONE_T WHERE ID IN (SELECT COUNT(DISTINCT NOTE) AS N FROM UPPER_T)',
+        expected: { outcome: 'refusal', kind: 'd16' },
+      },
+      // order-sensitive pairings: quota > authorization > D16
+      {
+        refusal: 'quota-over-authorization',
+        cause: 'protected-and-nesting',
+        text: `SELECT * FROM sqlite_schema${nesting}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      {
+        refusal: 'authorization-over-d16',
+        cause: 'd16-and-protected',
+        text: 'WITH q(V) AS (SELECT NOTE FROM UPPER_T) SELECT COUNT(DISTINCT V) AS N FROM q WHERE V IN (SELECT ID FROM xtea_app_versions)',
+        expected: { outcome: 'refusal', kind: 'authorization' },
+      },
+      {
+        refusal: 'quota-over-d16',
+        cause: 'd16-and-nesting',
+        text: `SELECT COUNT(DISTINCT NOTE) AS N FROM GONE_T${nesting}`,
+        expected: { outcome: 'refusal', kind: 'quota' },
+      },
+      // negative controls
+      {
+        refusal: 'none-literal-only',
+        cause: 'protected-in-string-literal',
+        text: "SELECT * FROM NOPE_T WHERE NOTE = ' FROM xtea_app_versions '",
+        expected: { outcome: 'constructor-failure', reason: 'unknown-table' },
+      },
+      {
+        refusal: 'none-unresolved-only',
+        cause: 'unresolved-cte',
+        text: 'WITH D(V) AS (SELECT NOTE FROM NOPE_T) SELECT COUNT(DISTINCT V) AS N FROM D',
+        expected: { outcome: 'constructor-failure', reason: 'unrecognized-statement' },
+      },
+      {
+        refusal: 'none-unmarked-terminal',
+        cause: 'unresolved-scalar-subquery',
+        text: 'WITH D(V) AS (SELECT NOTE FROM NOPE_T) SELECT AMOUNT + (SELECT * FROM D) AS A FROM UPPER_T',
+        expected: { outcome: 'constructor-failure', reason: 'unrecognized-statement' },
+      },
+      {
+        refusal: 'rewrite-gap',
+        cause: 'malformed-with',
+        text: 'WITH q AS (SELECT NOTE, LABEL FROM UPPER_T) SELECT * FROM q ORDER BY 2',
+        expected: { outcome: 'refusal', kind: 'rewrite-gap' },
+      },
+    ];
+    for (const row of matrix) {
+      const outcome = f.classify({ form: { kind: 'sql', text: row.text } });
+      expect(
+        { refusal: row.refusal, cause: row.cause, ...outcome, error: undefined },
+        `${row.refusal} × ${row.cause}`,
+      ).toMatchObject(row.expected);
+      if (outcome.outcome === 'refusal') {
+        expect(isTerminalHostError(outcome.error), `${row.refusal} × ${row.cause}`).toBe(true);
+        expect(
+          isOperatorResourceLimit(outcome.error) === (outcome.kind === 'quota'),
+          `${row.refusal} × ${row.cause}`,
+        ).toBe(true);
+      }
+    }
+    expect(matrix).toHaveLength(32);
   } finally {
     f.db.close();
   }

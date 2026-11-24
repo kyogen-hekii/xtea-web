@@ -214,6 +214,122 @@ export function compileGeneratedOperatorRead(
   };
 }
 
+/** FIX-1124b 1a (review r2): definition-level relation references of a guest
+ * statement, for the construction classifier's authorization layer. Collects
+ * every FROM/JOIN/INTO relation and a leading UPDATE target, honoring CTE
+ * names (including nested/shadowed WITH), quoted identifiers and subquery
+ * scopes; string literals are single lexer tokens and never contribute a
+ * reference. Read-only and best-effort: a statement the shared lexer refuses
+ * (comments, stacked statements, parameters) yields no relations. No physical
+ * resolution, no attach. */
+export function guestOperatorRelations(text: string): string[] {
+  let tokens: string[];
+  try {
+    tokens = tokenize(text);
+  } catch {
+    return [];
+  }
+  const relations: string[] = [];
+  const cteScopes: Set<string>[] = [new Set()];
+  const clauseEnds = new Set([
+    'WHERE',
+    'GROUP',
+    'HAVING',
+    'ORDER',
+    'LIMIT',
+    'OFFSET',
+    'UNION',
+    'INTERSECT',
+    'EXCEPT',
+    'WINDOW',
+    'RETURNING',
+    'ON',
+    'USING',
+    'SET',
+    'VALUES',
+    'SELECT',
+    'WITH',
+    'AS',
+    'JOIN',
+    'LEFT',
+    'RIGHT',
+    'FULL',
+    'INNER',
+    'CROSS',
+    'NATURAL',
+  ]);
+  // WITH [RECURSIVE] name [(columns)] AS [(NOT MATERIALIZED)] (query), ...
+  const collectCteNames = (at: number) => {
+    let i = word(tokens[at]) === 'RECURSIVE' ? at + 1 : at;
+    while (i < tokens.length) {
+      if (!identifier(tokens[i])) break;
+      const name = idText(tokens[i]!).toUpperCase();
+      i++;
+      if (tokens[i] === '(') {
+        for (let depth = 1; depth && ++i < tokens.length;) {
+          if (tokens[i] === '(') depth++;
+          if (tokens[i] === ')') depth--;
+        }
+        if (i >= tokens.length) break;
+      }
+      if (word(tokens[i]) !== 'AS') break;
+      i++;
+      if (word(tokens[i]) === 'NOT') i++;
+      if (word(tokens[i]) === 'MATERIALIZED') i++;
+      if (tokens[i] !== '(') break;
+      cteScopes.at(-1)!.add(name);
+      i++;
+    }
+  };
+  let expect = false;
+  let fromMode = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    const w = word(t);
+    if (t === '(') {
+      cteScopes.push(new Set());
+      expect = false;
+      fromMode = false;
+      continue;
+    }
+    if (t === ')') {
+      if (cteScopes.length > 1) cteScopes.pop();
+      expect = false;
+      fromMode = false;
+      continue;
+    }
+    if (w === 'WITH') {
+      collectCteNames(i + 1);
+      continue;
+    }
+    if (w === 'FROM' || w === 'JOIN' || w === 'INTO') {
+      expect = true;
+      fromMode = w === 'FROM';
+      continue;
+    }
+    if (i === 0 && w === 'UPDATE') {
+      expect = true;
+      continue;
+    }
+    if (fromMode && t === ',') {
+      expect = true;
+      continue;
+    }
+    if (expect) {
+      if (identifier(t) && tokens[i + 1] !== '.') {
+        const name = idText(t).toUpperCase();
+        if (!cteScopes.some((scope) => scope.has(name))) relations.push(name);
+        expect = false;
+      } else if (t !== '(' || clauseEnds.has(w)) {
+        expect = false;
+        fromMode = false;
+      }
+      continue;
+    }
+  }
+  return relations;
+}
+
 function resolveTranslatedOperatorRead(
   db: DatabaseSync,
   document: ModelDocument,

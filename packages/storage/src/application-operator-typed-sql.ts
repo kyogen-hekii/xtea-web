@@ -607,20 +607,38 @@ function fail(message: string): never {
 function typeRefusal(message: string): never {
   throw terminalHostError(new Error('TableOperator SQL: ' + message));
 }
-/** FIX-1124b 1a (review r1): refusals whose trigger is an unresolved type or
- * reference, not a proven incompatibility of a resolved type. The thrown error
- * keeps its public message and terminal provenance; the marker only lets the
- * private construction classifier treat these as a native null (a) instead of a
- * certain D16 refusal (design §3: only a proven policy hit wins). */
-const unresolvedOperatorTypeRefusals = new WeakSet<Error>();
-function unresolvedTypeRefusal(message: string): never {
+/** FIX-1124b 1a (review r2): positively proven D16 policy refusals of a
+ * resolved type. The thrown error keeps its public message and terminal
+ * provenance; the marker lets the private construction classifier count only
+ * these as certain D16 (an unmarked terminal error is never proof of D16). */
+const positiveOperatorD16Refusals = new WeakSet<Error>();
+function positiveD16Refusal(message: string): never {
   const error = terminalHostError(new Error('TableOperator SQL: ' + message));
-  unresolvedOperatorTypeRefusals.add(error);
+  positiveOperatorD16Refusals.add(error);
   throw error;
 }
-export function isUnresolvedOperatorTypeRefusal(error: unknown): boolean {
-  return error instanceof Error && unresolvedOperatorTypeRefusals.has(error);
+export function isPositiveOperatorD16Refusal(error: unknown): boolean {
+  return error instanceof Error && positiveOperatorD16Refusals.has(error);
 }
+/** FIX-1124b 1a (review r2): the ORDER BY (and similar) rewrite gap — the type
+ * and position are known, but no rewrite expression exists. Its own origin,
+ * distinct from unresolved types and from resolved-type D16 refusals; the
+ * public error is unchanged. */
+const operatorRewriteGapRefusals = new WeakSet<Error>();
+function rewriteGapRefusal(message: string): never {
+  const error = terminalHostError(new Error('TableOperator SQL: ' + message));
+  operatorRewriteGapRefusals.add(error);
+  throw error;
+}
+export function isOperatorRewriteGapRefusal(error: unknown): boolean {
+  return error instanceof Error && operatorRewriteGapRefusals.has(error);
+}
+/** FIX-1124b 1a (review r2): classification mode for the private construction
+ * classifier. An unresolved scope or type is recorded instead of throwing, so
+ * an independent, decidable refusal elsewhere still wins; positively proven
+ * resolved-type refusals keep throwing. The public path passes no policy and
+ * throws exactly as before. */
+export type OperatorTypePolicy = { onUnresolved?: (operation: string) => void };
 type QueryVisitor = ((query: Node, scope: Scope) => Relation) & {
   check?: (kind: ValueType | undefined, operation: string, operand: Node) => void;
   rowNumberMarker?: string;
@@ -648,7 +666,7 @@ function wrapOperatorSubquery(node: Node, mode: 'scalar' | 'in', kind: ValueType
   const inner = node.ast as Node;
   const distinct = mode === 'scalar' && inner.distinct === 'DISTINCT' && !inner._next;
   if (distinct && kind === 'unknown')
-    return unresolvedTypeRefusal('DISTINCTスカラー副問合せの列型を解決できません。');
+    return typeRefusal('DISTINCTスカラー副問合せの列型を解決できません。');
   const equalityKey =
     kind === 'character'
       ? 'xtea_fixed_char_key(v)'
@@ -916,7 +934,7 @@ function resolveExpr(
           (left === 'unknown' && right === 'character')
         )
           if (comparison.has(op) || ['IN', 'NOT IN', 'BETWEEN', 'NOT BETWEEN'].includes(op))
-            return unresolvedTypeRefusal(
+            return typeRefusal(
               '文字列比較の列型を解決できません。副問合せの列と別名を確認してください。',
             );
         // Do not force text comparison against a known nontext value (for
@@ -1064,7 +1082,9 @@ function resolveExpr(
         }
         if (kinds[0] === 'character') {
           if (['SUM', 'AVG', 'TOTAL'].includes(name))
-            return typeRefusal(name + ' DISTINCT: 数値集約には型付き数値式を指定してください。');
+            return positiveD16Refusal(
+              name + ' DISTINCT: 数値集約には型付き数値式を指定してください。',
+            );
           if (['MIN', 'MAX'].includes(name) && !node.over) {
             // DISTINCT does not change extrema. Use Derby ordering rather than
             // applying the equality-only RTRIM collation as a sort key.
@@ -1507,6 +1527,9 @@ export function transformTypedOperatorSql(
     scanOnly?: boolean;
     syntax?: (error: Error) => never;
     projection?: ReadProjection;
+    /** Classification mode (FIX-1124b 1a review r2): record unresolved types
+     *  instead of throwing; public callers pass none. */
+    policy?: OperatorTypePolicy;
   },
 ): string {
   if (prepared)
@@ -1536,6 +1559,7 @@ export function transformTypedOperatorSql(
             parsed,
             undefined,
             guest?.projection,
+            guest?.policy,
           ),
   );
 }
@@ -1662,19 +1686,13 @@ function typeParsedSql(
   text: string,
   tables: ReadonlyMap<string, ModelTable>,
   decimalAssignment: boolean,
-  {
-    ast,
-    source,
-    window,
-    nullOrder,
-    frames,
-    bounds,
-    projections,
-    quotedColumns,
-  }: ReturnType<typeof parseTypedSql>,
+  parsed: ReturnType<typeof parseTypedSql>,
   prepared?: { clause: 'WHERE' | 'SET' | 'VALUES' },
   projection?: ReadProjection,
+  policy?: OperatorTypePolicy,
 ): string {
+  const typed: ReturnType<typeof parseTypedSql> = parsed;
+  const { ast, source, window, nullOrder, frames, bounds, projections, quotedColumns } = typed;
   if (Array.isArray(ast) || ast.type !== 'select') return fail('SELECT読取のみ対応します。');
   const retainProjectionLabel = (entry: Node) => {
     const source = projections.get(entry);
@@ -1788,11 +1806,11 @@ function typeParsedSql(
   }
   function check(kind: ValueType | undefined, operation: string, operand: Node) {
     if (kind === 'computedBinary')
-      return typeRefusal(
+      return positiveD16Refusal(
         `D16(a)区分3 ${operation}: computed binary の生成は許可されません（位置 ${operandOffset(operand, operation) + 1}）。`,
       );
     if (kind === 'nonComparable')
-      return typeRefusal(
+      return positiveD16Refusal(
         `${operation}: この型は原本で比較・重複比較できません（位置 ${operandOffset(operand, operation) + 1}）。`,
       );
     if (kind === 'binary') {
@@ -1801,11 +1819,18 @@ function typeParsedSql(
         operation === 'JOIN USING' ? '=' : operation,
       );
       if (refusal)
-        return typeRefusal(`${refusal}（位置 ${operandOffset(operand, operation) + 1}）`);
+        return positiveD16Refusal(`${refusal}（位置 ${operandOffset(operand, operation) + 1}）`);
     }
     if (kind && kind !== 'unknown') return;
+    // Classification mode: record the unresolved item and continue, so an
+    // independent decidable refusal elsewhere still wins. The public path
+    // keeps throwing exactly as before.
+    if (policy) {
+      policy.onUnresolved?.(operation);
+      return;
+    }
     const offset = operandOffset(unresolvedIn(operand) ?? operand, operation);
-    return unresolvedTypeRefusal(
+    return typeRefusal(
       `D16(3) ${operation}: 列型を解決できません（位置 ${Math.min(text.length, offset) + 1}）。`,
     );
   }
@@ -1980,7 +2005,7 @@ function typeParsedSql(
           for (const [index, name] of names.entries()) {
             const left = leftOf(name);
             if (left.length !== 1 || !fields.has(name))
-              return unresolvedTypeRefusal('型付き JOIN USING の列を一意に解決できません: ' + name);
+              return typeRefusal('型付き JOIN USING の列を一意に解決できません: ' + name);
             const lhs = scope.using?.get(name)?.left ?? left[0]![0];
             const sourceOffset = usingOffsets.get(columns[index]!);
             const lhsRef = { type: 'column_ref', table: lhs, column: name, sourceOffset };
@@ -2064,7 +2089,7 @@ function typeParsedSql(
         if (
           sources.some(([, fields]) => !fields?.size || positionsOf(fields).length !== fields.size)
         )
-          return unresolvedTypeRefusal('型付きの重複比較に必要な*取得列を解決できません。');
+          return typeRefusal('型付きの重複比較に必要な*取得列を解決できません。');
         return sources.flatMap(([alias, fields]) =>
           [...fields!.keys()].flatMap((name) => {
             const merged = unqualified ? scope.using?.get(name) : undefined;
@@ -2219,8 +2244,7 @@ function typeParsedSql(
         else if (kind === 'decimal') Object.assign(group, decimalKey(structuredClone(group)));
         else if (kind === 'character') {
           const source = position >= 0 ? positionExpressions[position] : group;
-          if (!source)
-            return unresolvedTypeRefusal('文字列GROUP BYの位置指定に必要な列を解決できません。');
+          if (!source) return typeRefusal('文字列GROUP BYの位置指定に必要な列を解決できません。');
           Object.assign(group, expression('xtea_fixed_char_key', [structuredClone(source)]));
         }
       }
@@ -2252,7 +2276,7 @@ function typeParsedSql(
         else if (kind === 'decimal') order.expr = decimalKey(order.expr);
         else if (kind === 'character') {
           const value = position >= 0 ? positionExpressions[position] : order.expr;
-          if (!value) return unresolvedTypeRefusal('ORDER BY: 文字列の取得位置を解決できません。');
+          if (!value) return rewriteGapRefusal('ORDER BY: 文字列の取得位置を解決できません。');
           if (alias) {
             const entryIndex = positions.findIndex(({ name }) => name === alias);
             order.expr = characterOrderKey(
@@ -2317,7 +2341,7 @@ function typeParsedSql(
               arm.columns.length !== positions.length ||
               arm.columns.some((entry: Node) => entry.expr?.column === '*')
             )
-              return unresolvedTypeRefusal('文字列UNIONの取得位置を解決できません。');
+              return typeRefusal('文字列UNIONの取得位置を解決できません。');
             padDeduplicationInput(arm.columns[index]!);
           }
         }
