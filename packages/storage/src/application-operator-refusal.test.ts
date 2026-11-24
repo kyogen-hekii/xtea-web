@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest';
 import { newDocument, newField, newTable, type ModelField } from '@xtea/model';
 import {
-  compileParsedOperatorRead,
   parseTypedOperatorTree,
   transformGeneratedOperatorRead,
   transformTypedOperatorSql,
@@ -34,6 +33,12 @@ table.fields = (
 ).map(([id, type]) => ({ ...newField(id, id), type }));
 document.tables = [table];
 const tables = new Map([['T', table]]);
+
+function compileAdmittedRead(sql: string, tree: ReturnType<typeof parseTypedOperatorTree>) {
+  return transformTypedOperatorSql(document, sql, tables, false, undefined, {
+    admitted: { tree, tokens: operatorSqlTokens(sql) },
+  });
+}
 
 function thrown(run: () => unknown): Error {
   try {
@@ -177,7 +182,7 @@ test.each(readCases)('execute origin for %s', (sql, marker, kind, reason, legacy
 test('saved normalization refusal retains its first reason/position after private parsing', () => {
   const sql = ' SELECT ROW_NUMBER() OVER (ORDER BY ID) FROM T';
   const tree = parseTypedOperatorTree(sql, undefined, undefined, []);
-  const error = thrown(() => compileParsedOperatorRead(sql, tables, tree, operatorSqlTokens(sql)));
+  const error = thrown(() => compileAdmittedRead(sql, tree));
   expect(error.message).toBe(thrown(() => transformTypedOperatorSql(document, sql)).message);
   expect(operatorStatementRefusal(error)).toEqual({
     kind: 'source-illegal',
@@ -236,9 +241,7 @@ test.each([
   (sql, reason, marker, change) => {
     const tree = parseTypedOperatorTree(sql);
     change(tree);
-    const error = thrown(() =>
-      compileParsedOperatorRead(sql, tables, tree, operatorSqlTokens(sql)),
-    );
+    const error = thrown(() => compileAdmittedRead(sql, tree));
     expect(operatorStatementRefusal(error)).toEqual({
       kind: 'undecided',
       reason,

@@ -258,15 +258,20 @@ export function operatorCteName(item: SqlNode): string {
  * FROM/JOIN. A query's entire WITH namespace is visible in that scope (as in
  * read relation resolution), never in its sibling or parent query. Output
  * aliases and expression qualifiers do not introduce relation references. */
-export function visitOperatorStatement(
+export function visitOperatorStatement<Source>(
   statement: SqlNode,
-  relation: (source: SqlNode, cte: boolean) => void,
-  expression: (node: SqlNode) => void,
+  source: Source,
+  relation: (node: SqlNode, cte: boolean, source: Source) => void,
+  expression: (
+    node: SqlNode,
+    source: Source,
+    visit: (fragment: SqlNode, source: Source) => void,
+  ) => void,
 ) {
-  function walk(value: unknown, scope?: OperatorCteScope<true>) {
+  function walk(value: unknown, source: Source, scope?: OperatorCteScope<true>) {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) {
-      for (const child of value) walk(child, scope);
+      for (const child of value) walk(child, source, scope);
       return;
     }
     const node = value as SqlNode;
@@ -275,15 +280,16 @@ export function visitOperatorStatement(
       const ctes = new Map<string, true>();
       for (const item of node.with ?? []) ctes.set(operatorCteName(item), true);
       inner = { ctes, parent: scope };
-      for (const item of node.with ?? []) walk(item.stmt, inner);
-      for (const source of node.table ?? []) if (source.table != null) relation(source, false); // A write target is not a CTE.
-      for (const source of node.from ?? [])
-        if (source.table != null)
-          relation(source, operatorCte(inner, operatorRelationKey(source.table)) === true);
+      for (const item of node.with ?? []) walk(item.stmt, source, inner);
+      for (const target of node.table ?? [])
+        if (target.table != null) relation(target, false, source); // A write target is not a CTE.
+      for (const from of node.from ?? [])
+        if (from.table != null)
+          relation(from, operatorCte(inner, operatorRelationKey(from.table)) === true, source);
     }
-    expression(node);
+    expression(node, source, (fragment, location) => walk(fragment, location, inner));
     for (const [name, child] of Object.entries(node))
-      if (name !== 'with' || inner === scope) walk(child, inner);
+      if (name !== 'with' || inner === scope) walk(child, source, inner);
   }
-  walk(statement);
+  walk(statement, source);
 }

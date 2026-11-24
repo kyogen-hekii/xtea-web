@@ -4,11 +4,13 @@ import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
-  compileParsedOperatorRead,
+  operatorReadRelationOffsets,
   parseTypedOperatorTree,
   transformGeneratedOperatorRead,
   transformTypedOperatorSql,
+  type AdmittedOperatorRead,
   type AuthoredOperatorCall,
+  type AuthoredOperatorQuery,
 } from './application-operator-typed-sql';
 import {
   operatorDefinitionTables,
@@ -152,12 +154,12 @@ class TranslatedReadSql {
     document: ModelDocument,
     tables: ReadonlyMap<string, ModelTable>,
     text: string,
-    input: SqlInput,
+    input: SqlInput | AdmittedOperatorRead,
     lowerDecimalReal: boolean,
   ) {
     return TranslatedReadSql.compile((projection) =>
       transformTypedOperatorSql(document, text, tables, false, undefined, {
-        input,
+        ...('tree' in input ? { admitted: input } : { input }),
         projection,
         lowerDecimalReal,
         validate: () => {
@@ -204,22 +206,33 @@ function operatorTables(
   return tables;
 }
 
+/** The admitted-tree caller stops at typing, before physical resolution. */
 export function compileOperatorRead(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-  input: SqlInput = { kind: 'read', text },
+  admitted: AdmittedOperatorRead,
+): void;
+export function compileOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  input?: SqlInput,
+  lowerDecimalReal?: boolean,
+): ReturnType<typeof resolveTranslatedOperatorRead>;
+export function compileOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  input: SqlInput | AdmittedOperatorRead = { kind: 'read', text },
   lowerDecimalReal = false,
 ) {
+  // In particular, do not substitute a logical-ID-only map at construction:
+  // installed aliases can resolve or make an operand ambiguous before typing.
   const tables = operatorTables(db, document);
-  // User SQL must pass the typed transformation. Unparsed SQL never reaches
-  // SQLite, even when its physical tables would otherwise be authorized.
-  return resolveTranslatedOperatorRead(
-    db,
-    document,
-    TranslatedReadSql.guest(db, document, tables, text, input, lowerDecimalReal),
-    tables,
-  );
+  const translated = TranslatedReadSql.guest(db, document, tables, text, input, lowerDecimalReal);
+  if ('tree' in input) return;
+  return resolveTranslatedOperatorRead(db, document, translated, tables);
 }
 
 export function compileGeneratedOperatorRead(
@@ -236,13 +249,27 @@ export function compileGeneratedOperatorRead(
   };
 }
 
-export function assertOperatorDefinitionRoot(name: string, resolved: boolean) {
-  if (!resolved && /^(?:sqlite|xtea)_/i.test(name))
+function protectedOperatorRoot(name: string) {
+  return /^(?:sqlite|xtea)_/i.test(name);
+}
+
+export function assertOperatorDefinitionRoot(name: string, resolved: boolean, offset?: number) {
+  if (!resolved && protectedOperatorRoot(name))
     operatorRefusal(
       'authorization',
-      'TableOperator SQL: 保護された内部表 ' + name + ' は指定できません。',
+      'TableOperator SQL: 保護された内部表 ' +
+        name +
+        ' は指定できません' +
+        (offset === undefined ? '。' : `（位置 ${offset + 1}）。`),
     );
 }
+
+type AuthorizationSource = {
+  original: (offset: number) => number;
+  tree?: AdmittedOperatorRead['tree'];
+  span?: AuthoredOperatorQuery;
+  fromOffsets?: WeakMap<SqlNode, number>;
+};
 
 /** Relations and calls are proved by AST nodes/scopes or by the normalizer
  * that masked an authored call. Tokens just supply spelling and offsets for
@@ -252,15 +279,16 @@ function authorizeOperatorConstruction(
   ast: SqlNode,
   tables: ReadonlyMap<string, ModelTable>,
   tokens: readonly SqlToken[],
-  original: (offset: number) => number,
-  maskedCalls: readonly AuthoredOperatorCall[] = [],
-  maskedAggregates?: WeakSet<SqlNode>,
+  leading: number,
+  tree?: AdmittedOperatorRead['tree'],
 ) {
   const locations = new Map<string, { name: string; offset: number }[]>();
   const atOffset = new Map<number, { name: string; offset: number }>();
   for (const [i, token] of tokens.entries()) {
     if (tokens[i + 1]?.text !== '(') continue;
-    const name = idText(token.text);
+    const name = token.text.startsWith("'")
+      ? token.text.slice(1, -1).replaceAll("''", "'")
+      : idText(token.text);
     const call = { name, offset: token.offset };
     const key = operatorRelationKey(name);
     const offsets = locations.get(key);
@@ -268,28 +296,92 @@ function authorizeOperatorConstruction(
     else locations.set(key, [call]);
     atOffset.set(token.offset, call);
   }
-  const calls = new Map(maskedCalls.map((call) => [call.offset, call]));
+  const calls = new Map<number, AuthoredOperatorCall>();
+  const rememberCalls = (source: AuthorizationSource) => {
+    const base = source.span?.offset ?? 0;
+    for (const { name, offset } of source.tree?.source.maskedCalls ?? [])
+      calls.set(base + offset, { name, offset: base + offset });
+  };
+  const inSpan = (offset: number, span?: AuthoredOperatorQuery) =>
+    !span || (offset >= span.offset && offset < span.offset + span.text.length);
+  const relationOffset = (relation: SqlNode, source: AuthorizationSource) => {
+    if (!source.span) return undefined; // Preserve the existing whole-statement diagnostics.
+    const offset = source.fromOffsets?.get(relation);
+    return offset === undefined ? source.span.offset : source.span.offset + offset;
+  };
+  const root: AuthorizationSource = {
+    original: (offset) => (tree ? tree.source.original(offset) : leading + offset),
+    tree,
+  };
+  rememberCalls(root);
   visitOperatorStatement(
     ast,
-    (source, cte) => {
-      if (source.db != null)
+    root,
+    (relation, cte, source) => {
+      if (relation.db != null) {
+        const offset = relationOffset(relation, source);
         operatorRefusal(
           'authorization',
-          'TableOperator SQL: 定義された単一DBのテーブルIDのみ指定できます。',
+          'TableOperator SQL: 定義された単一DBのテーブルIDのみ指定できます' +
+            (offset === undefined ? '。' : `（位置 ${offset + 1}）。`),
         );
-      const name = operatorRelationKey(source.table);
-      assertOperatorDefinitionRoot(name, cte || tables.has(name));
+      }
+      const name = operatorRelationKey(relation.table);
+      if (!cte && !tables.has(name) && protectedOperatorRoot(name))
+        assertOperatorDefinitionRoot(name, false, relationOffset(relation, source));
     },
-    (node) => {
-      if ((node.type !== 'function' && node.type !== 'aggr_func') || maskedAggregates?.has(node))
-        return;
+    (node, source, visit) => {
+      if (node.type !== 'function' && node.type !== 'aggr_func') return;
       const name = operatorRelationKey(node.name?.name?.at(-1)?.value ?? node.name);
+      const normalized = source.tree?.source;
+      for (const query of normalized?.maskedFrameQueries?.get(name) ?? []) {
+        const offset = (source.span?.offset ?? 0) + query.offset;
+        // The original statement was already byte/depth guarded. Parse only
+        // this erased operand, never the complete statement a second time.
+        let fragment;
+        try {
+          fragment = parseTypedOperatorTree(
+            query.text,
+            undefined,
+            (error) => rejectOperatorSyntax(error.message),
+            [],
+          );
+          if (Array.isArray(fragment.ast) || fragment.ast.type !== 'select')
+            rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
+        } catch (error) {
+          if (!(error instanceof OperatorSqlSyntax)) throw error;
+          // The parent parser accepted a masked frame, not this hidden query.
+          // A failed fragment parse cannot certify authorization of its sources.
+          operatorRefusal(
+            'authorization',
+            `TableOperator SQL: 窓枠の副問合せの参照を確認できません（位置 ${offset + 1}）。`,
+          );
+        }
+        const child: AuthorizationSource = {
+          tree: fragment,
+          span: { text: query.text, offset },
+          fromOffsets: operatorReadRelationOffsets(fragment),
+          original: (at) => offset + fragment.source.original(at),
+        };
+        rememberCalls(child);
+        visit(fragment.ast, child); // Inherit the marker's CTE scope, not a new root.
+      }
+      if (normalized?.maskedAggregateNodes?.has(node)) return;
       const candidates = locations.get(name);
       if (!candidates) return;
       const start = node.loc?.start.offset;
-      const at = Number.isInteger(start) ? atOffset.get(original(start)) : undefined;
-      const call = at && operatorRelationKey(at.name) === name ? at : candidates[0]!;
-      calls.set(call.offset, call);
+      const from = source.fromOffsets?.get(node);
+      const offset = Number.isInteger(start)
+        ? source.original(start)
+        : from === undefined
+          ? undefined
+          : (source.span?.offset ?? 0) + from;
+      const at = offset === undefined ? undefined : atOffset.get(offset);
+      const call =
+        at && operatorRelationKey(at.name) === name
+          ? at
+          : candidates.find(({ offset }) => inSpan(offset, source.span));
+      if (call) calls.set(call.offset, call);
     },
   );
   const refusal = guestOperatorFunctionRefusal(
@@ -334,22 +426,15 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
           ast,
           operatorDefinitionTables(document, 'last'),
           tokens,
-          (offset) => (parsed ? parsed.source.original(offset) : leading + offset),
-          parsed?.source.maskedCalls,
-          parsed?.source.maskedAggregateNodes,
+          leading,
+          parsed,
         );
       },
       ({ ast, parsed, tokens }) => {
         const native = construct();
         if (native.outcome !== 'constructed') return native;
         constructed = native;
-        if (parsed)
-          compileParsedOperatorRead(
-            text,
-            operatorDefinitionTables(document, 'reject'),
-            parsed,
-            tokens,
-          );
+        if (parsed) compileOperatorRead(db, document, text, { tree: parsed, tokens });
         else compileDefinitionOperatorWrite(document, text, write!, ast, tokens);
         return native;
       },

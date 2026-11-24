@@ -280,34 +280,49 @@ function projectionLists(text: string) {
   return lists;
 }
 export type AuthoredOperatorCall = { name: string; offset: number };
+export type AuthoredOperatorQuery = { text: string; offset: number };
 class SqlSource {
   private offsets: number[];
+  private readonly authored: string;
   /** First public pre-PEG refusal, saved only to allow the authorization parse. */
   windowRefusal?: { message: string; proof: StatementRefusalProof; location: StatementLocation };
+  /** Authorization can follow a nested frame fragment even if the public
+   * normalizer's overlapping edits cannot establish a usable typed tree. */
+  overlappingFrames = false;
   readonly maskedAggregateNodes?: WeakSet<Node>;
+  readonly maskedFrameQueries?: Map<string, AuthoredOperatorQuery[]>;
   readonly selectOffsets = new WeakMap<Node, number>();
   constructor(
     public sql: string,
     readonly maskedCalls?: AuthoredOperatorCall[],
     readonly statementSource: 'raw-sql' | 'generated-sql' = 'raw-sql',
   ) {
+    this.authored = sql;
     this.offsets = Array.from({ length: sql.length + 1 }, (_, i) => i);
-    if (maskedCalls) this.maskedAggregateNodes = new WeakSet();
+    if (maskedCalls) {
+      this.maskedAggregateNodes = new WeakSet();
+      this.maskedFrameQueries = new Map();
+    }
   }
   original(offset: number): number {
     return this.offsets[offset] ?? this.offsets.at(-1)!;
   }
-  keepCall(spelling: string, offset: number): boolean {
-    if (!this.maskedCalls || !spelling) return false;
+  keepCall(spelling: string, offset: number) {
+    if (!this.maskedCalls || !spelling) return;
     const start = this.original(offset);
-    // An earlier edit may have inserted a synthetic COUNT or marker here.
     // The earlier edit already recorded any authored name it replaced.
-    if (this.original(offset + spelling.length - 1) !== start + spelling.length - 1) return false;
-    const name = /^["`[]/.test(spelling)
+    if (!this.authoredRange(offset, spelling.length)) return;
+    const name = /^['"`[]/.test(spelling)
       ? spelling.slice(1, -1).replaceAll(spelling[0]! + spelling[0]!, spelling[0]!)
       : spelling;
     this.maskedCalls.push({ name, offset: start });
-    return true;
+  }
+  authoredRange(offset: number, length: number): boolean {
+    return this.original(offset + length - 1) === this.original(offset) + length - 1;
+  }
+  authoredQuery(open: number, close: number): AuthoredOperatorQuery {
+    const offset = this.original(open) + 1;
+    return { text: this.authored.slice(offset, this.original(close)), offset };
   }
   replace(start: number, end: number, replacement: string, origin = this.original(start)) {
     this.sql = this.sql.slice(0, start) + replacement + this.sql.slice(end);
@@ -470,6 +485,50 @@ function encodeDerbyWindows(source: SqlSource) {
   for (const [start, end] of edits.reverse()) source.replace(start, end, `${marker}()`);
   return { marker, used: edits.length !== 0 };
 }
+/** Separate subquery operands from frame grammar that SQLite PEG cannot read.
+ * The token walk only groups balanced spans. Relation names and CTE visibility
+ * will come from the same scoped AST visitor as the rest of the statement. */
+function keepFrameReferences(
+  source: SqlSource,
+  marker: string,
+  tokens: string[],
+  offsets: number[],
+  start: number,
+  end: number,
+) {
+  if (!source.maskedFrameQueries) return;
+  const queries: AuthoredOperatorQuery[] = [];
+  let previous = start;
+  for (let at = start; at < end; at++) {
+    const token = tokens[at]!;
+    if (/^\s+$/.test(token)) continue;
+    if (token === '(') {
+      let head = at + 1;
+      while (head < end && /^\s+$/.test(tokens[head]!)) head++;
+      if (['SELECT', 'WITH'].includes(key(tokens[head]))) {
+        let close = head;
+        for (let depth = 1; close < end && depth; close++) {
+          if (tokens[close] === '(') depth++;
+          else if (tokens[close] === ')') depth--;
+        }
+        // The enclosing frame scan checked balance. Keep the maximal query:
+        // its own AST, not a flattened list of names, gives it lexical scope.
+        queries.push(source.authoredQuery(offsets[at]!, offsets[close - 1]!));
+        at = close - 1;
+      }
+      const spelling = tokens[previous]!;
+      if (
+        /^['"`[]/.test(spelling) ||
+        (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(spelling) &&
+          !['ROWS', 'RANGE', 'GROUPS', 'BETWEEN', 'AND'].includes(key(spelling)))
+      )
+        source.keepCall(spelling, offsets[previous]!);
+    }
+    previous = at;
+  }
+  if (queries.length) source.maskedFrameQueries.set(key(marker), queries);
+}
+
 function encodeWindowFrames(source: SqlSource) {
   const tokens = sqlTokens(source.sql);
   const offsets = tokenOffsets(tokens);
@@ -489,26 +548,13 @@ function encodeWindowFrames(source: SqlSource) {
     let depth = 1,
       close = open + 1;
     let frame = -1,
-      hasOrder = false,
-      previous = open;
+      hasOrder = false;
     for (; close < tokens.length && depth; close++) {
-      const token = tokens[close]!;
-      if (token === '(') {
-        depth++;
-        if (source.maskedCalls && frame >= 0) {
-          const spelling = tokens[previous]!;
-          if (
-            /^["`[]/.test(spelling) ||
-            (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(spelling) &&
-              !['ROWS', 'RANGE', 'GROUPS', 'BETWEEN', 'AND'].includes(key(spelling)))
-          )
-            source.keepCall(spelling, offsets[previous]!);
-        }
-      } else if (token === ')') depth--;
-      else if (depth === 1 && key(token) === 'ORDER') hasOrder = true;
-      else if (depth === 1 && ['ROWS', 'RANGE', 'GROUPS'].includes(key(token)) && frame < 0)
+      if (tokens[close] === '(') depth++;
+      else if (tokens[close] === ')') depth--;
+      else if (depth === 1 && key(tokens[close]) === 'ORDER') hasOrder = true;
+      else if (depth === 1 && ['ROWS', 'RANGE', 'GROUPS'].includes(key(tokens[close])) && frame < 0)
         frame = close;
-      if (source.maskedCalls && !/^\s+$/.test(token)) previous = close;
     }
     if (depth) return normalizationSyntax(source, '窓関数の括弧が不正です。');
     const start = next(open);
@@ -520,6 +566,7 @@ function encodeWindowFrames(source: SqlSource) {
         .join('')
         .trim();
       frames.push({ marker, text: original, hadOrder: hasOrder });
+      keepFrameReferences(source, marker, tokens, offsets, frame, close - 1);
       edits.push({
         start: offsets[frame]!,
         end: offsets[close - 1]!,
@@ -531,7 +578,23 @@ function encodeWindowFrames(source: SqlSource) {
     if (missingPartition && start !== frame)
       edits.push({ start: offsets[start]!, end: offsets[start]!, text: 'PARTITION BY 1 ' });
   }
-  for (const { start, end, text } of edits.sort((a, b) => b.start - a.start))
+  let selected = edits;
+  if (source.maskedFrameQueries) {
+    // An inner edit in a masked frame belongs to its retained fragment, not
+    // the main PEG tree. Don't shift the outer replacement's right boundary.
+    let covered = -1;
+    selected = edits
+      .sort((a, b) => a.start - b.start || b.end - a.end)
+      .filter((edit) => {
+        if (edit.start < covered) {
+          source.overlappingFrames = true;
+          return false;
+        }
+        covered = edit.end;
+        return true;
+      });
+  }
+  for (const { start, end, text } of selected.sort((a, b) => b.start - a.start))
     source.replace(start, end, text);
   return frames;
 }
@@ -1698,6 +1761,11 @@ function resolveExpr(
   }
 }
 
+export type AdmittedOperatorRead = {
+  tree: ReturnType<typeof parseTypedOperatorTree>;
+  tokens: SqlToken[];
+};
+
 /** Return validated typed SQL. Physical table rewriting and authorizer follow this stage. */
 export function transformTypedOperatorSql(
   document: ModelDocument,
@@ -1717,6 +1785,8 @@ export function transformTypedOperatorSql(
     syntax?: (error: Error) => never;
     projection?: ReadProjection;
     lowerDecimalReal?: boolean;
+    /** Host-only: admission and authorization already ran on this tree. */
+    admitted?: AdmittedOperatorRead;
   },
 ): string {
   if (prepared)
@@ -1729,6 +1799,25 @@ export function transformTypedOperatorSql(
       undefined,
       prepared.decimalRealAssignment !== undefined,
     );
+  const scan = ({ ast, source }: ReturnType<typeof parseTypedSql>, tokens: SqlToken[]) =>
+    scanOperatorBinary(ast, resolvedTables, tokens, (offset) => source.original(offset));
+  const compile = (parsed: ReturnType<typeof parseTypedSql>) =>
+    guest?.scanOnly
+      ? ''
+      : typeParsedSql(
+          text,
+          resolvedTables,
+          decimalAssignment,
+          parsed,
+          undefined,
+          guest?.projection,
+          guest?.lowerDecimalReal,
+        );
+  if (guest?.admitted) {
+    const parsed = completeTypedParse(guest.admitted.tree);
+    scan(parsed, guest.admitted.tokens);
+    return compile(parsed);
+  }
   return withGuestOperatorSql(
     guest?.input ?? { kind: 'read', text },
     (tokens) => {
@@ -1736,20 +1825,8 @@ export function transformTypedOperatorSql(
       guest?.validate?.(sql);
       return parseTypedSql(sql, undefined, guest?.syntax);
     },
-    ({ ast, source }, tokens) =>
-      scanOperatorBinary(ast, resolvedTables, tokens, (offset) => source.original(offset)),
-    (parsed) =>
-      guest?.scanOnly
-        ? ''
-        : typeParsedSql(
-            text,
-            resolvedTables,
-            decimalAssignment,
-            parsed,
-            undefined,
-            guest?.projection,
-            guest?.lowerDecimalReal,
-          ),
+    scan,
+    compile,
   );
 }
 
@@ -1793,6 +1870,66 @@ function sqlShape(expr: Node) {
   return JSON.stringify(expr, (name, value) => (name === 'loc' ? undefined : value));
 }
 
+function orderedSelects(ast: Node) {
+  const queries: Node[] = [];
+  function collect(value: unknown) {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const child of value) collect(child);
+    } else {
+      const node = value as Node;
+      // WITH bodies precede their owning SELECT; compound arms follow it.
+      if (node.type === 'select') {
+        collect(node.with);
+        queries.push(node);
+      }
+      for (const [name, child] of Object.entries(node))
+        if (node.type !== 'select' || name !== 'with') collect(child);
+    }
+  }
+  collect(ast);
+  return queries;
+}
+
+/** SQLite PEG leaves FROM items unlocated. Pair each parsed SELECT's FROM
+ * list with its own source-token spans. This only recovers positions: all
+ * reference identity and CTE binding still come from the AST. */
+export function operatorReadRelationOffsets({ ast, source }: AdmittedOperatorRead['tree']) {
+  const tokens = operatorSqlTokens(source.sql);
+  const sources: SqlToken[][] = [];
+  const scopes: { starts?: SqlToken[]; from?: boolean }[] = [{}];
+  const ends = new Set(['WHERE', 'GROUP', 'HAVING', 'ORDER', 'LIMIT', 'UNION', 'WINDOW', 'FOR']);
+  for (const [index, { text }] of tokens.entries()) {
+    const scope = scopes.at(-1)!;
+    const word = key(text);
+    if (text === '(') scopes.push({});
+    else if (text === ')') scopes.pop();
+    else if (word === 'SELECT') {
+      scope.starts = [];
+      scope.from = false;
+      sources.push(scope.starts);
+    } else if (ends.has(word)) scope.from = false;
+    else if (scope.starts && (word === 'FROM' || (scope.from && [',', 'JOIN'].includes(word)))) {
+      scope.from = true;
+      scope.starts.push(tokens[index + 1]!);
+    }
+  }
+  const offsets = new WeakMap<Node, number>();
+  const queries = orderedSelects(ast);
+  if (queries.length !== sources.length) return offsets;
+  for (const [index, query] of queries.entries()) {
+    const starts = sources[index]!;
+    const relations: Node[] = query.from ?? [];
+    if (relations.length !== starts.length) continue;
+    for (const [ordinal, relation] of relations.entries()) {
+      const start = source.original(starts[ordinal]!.offset);
+      if (relation.table != null) offsets.set(relation, start);
+      else if (relation.expr?.type === 'function') offsets.set(relation.expr, start);
+    }
+  }
+  return offsets;
+}
+
 function parseTypedSql(text: string, prepared?: Node, syntax?: (error: Error) => never) {
   return completeTypedParse(parseTypedOperatorTree(text, prepared, syntax));
 }
@@ -1834,73 +1971,48 @@ export function parseTypedOperatorTree(
           );
         }),
     );
-  // Restore parser-only DISTINCT markers before authorization and before
-  // taking the projection snapshot. Do not consume a real reserved helper
-  // on the authorization path, even if it has no arguments.
-  if (!prepared)
+  const maskedAggregates = source.maskedAggregateNodes;
+  if (maskedAggregates)
     walkSqlNodes(ast, (node) => {
-      if (
-        node.type !== 'aggr_func' ||
-        functionName(node) !== 'COUNT' ||
-        !node.args?.distinct ||
-        node.args.expr?.type !== 'function'
-      )
-        return;
-      const name = functionName(node.args.expr);
-      const marker = /^XTEA_MARKER_(SUM|AVG|TOTAL|MIN|MAX)$/.exec(name);
-      if (marker) {
-        const start = node.args.expr.loc?.start.offset;
-        if (source.maskedAggregateNodes && Number.isInteger(start)) {
-          const width = name.length + (/^["`[]/.test(source.sql[start] ?? '') ? 2 : 0);
-          if (source.keepCall(source.sql.slice(start, start + width), start)) return;
-          source.maskedAggregateNodes.add(node); // The rename already recorded its real position.
-        }
-        node.name = marker[1];
-        node.args.expr = node.args.expr.args.value[0];
-      }
+      const marker = distinctAggregateMarker(node);
+      if (!marker) return;
+      const start = node.args.expr.loc?.start.offset;
+      if (Number.isInteger(start) && !source.authoredRange(start, marker[0].length))
+        maskedAggregates.add(node); // The rename already saved its authored name.
     });
-  return { ast, source, window, nullOrder, frames, bounds, labels };
+  return { ast, source, window, nullOrder, frames, bounds, labels, prepared };
 }
 
-/** Use the public typing/lowering on the admitted tree. No second parse of
- * the guest statement and no connection, statement preparation or execution. */
-export function compileParsedOperatorRead(
-  text: string,
-  tables: ReadonlyMap<string, ModelTable>,
-  tree: ReturnType<typeof parseTypedOperatorTree>,
-  tokens: SqlToken[],
-) {
-  const parsed = completeTypedParse(tree);
-  scanOperatorBinary(parsed.ast, tables, tokens, (offset) => parsed.source.original(offset));
-  typeParsedSql(text, tables, false, parsed);
+function distinctAggregateMarker(node: Node) {
+  return node.type === 'aggr_func' &&
+    functionName(node) === 'COUNT' &&
+    node.args?.distinct &&
+    node.args.expr?.type === 'function'
+    ? /^XTEA_MARKER_(SUM|AVG|TOTAL|MIN|MAX)$/.exec(functionName(node.args.expr))
+    : null;
 }
 
 function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>) {
-  const { ast, source, window, nullOrder, frames, bounds, labels } = tree;
+  const { ast, source, window, nullOrder, frames, bounds, labels, prepared } = tree;
   if (source.windowRefusal) {
     const { message, proof, location } = source.windowRefusal;
     return typeRefusal(message, proof, location);
   }
+  if (source.overlappingFrames) return fail('窓関数のフレームを復元できません。');
+  // Authorization sees all arguments, not just the first operand retained by
+  // DISTINCT lowering. Public restoration still precedes the label snapshot.
+  if (!prepared)
+    walkSqlNodes(ast, (node) => {
+      const marker = distinctAggregateMarker(node);
+      if (marker) {
+        node.name = marker[1];
+        node.args.expr = node.args.expr.args.value[0];
+      }
+    });
   const projections = new WeakMap<Node, { label: string; original: string; column?: string }>();
   const quotedColumns = new WeakSet<Node>();
   if (labels) {
-    const queries: Node[] = [];
-    const collect = (node: unknown) => {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) {
-        for (const child of node) collect(child);
-      } else {
-        const item = node as Node;
-        // WITH bodies precede the owning SELECT; compound arms follow it.
-        if (item.type === 'select') {
-          collect(item.with);
-          queries.push(item);
-        }
-        for (const [property, child] of Object.entries(item))
-          if (item.type !== 'select' || property !== 'with') collect(child);
-      }
-    };
-    collect(ast);
+    const queries = orderedSelects(ast);
     if (queries.length !== labels.length)
       return typeRefusal(
         'SQL式: 取得式の範囲を特定できません（位置 1）。',

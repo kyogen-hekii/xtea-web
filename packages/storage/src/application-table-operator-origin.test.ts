@@ -20,6 +20,7 @@ import {
   isOperatorResourceLimit,
   operatorParser,
   operatorRefusalKind,
+  operatorStatementRefusal,
 } from './application-operator-input';
 import { compileOperatorRead } from './application-operator-sql';
 import { compileOperatorWrite } from './application-operator-write-sql';
@@ -614,7 +615,7 @@ test('FIX-1124b 1a: protected host roots are an authorization refusal, distinct 
   }
 });
 
-test('FIX-1124b 1a: classification does not read data, resolve physical names or attach', () => {
+test('FIX-1124b 1a: classification only consults metadata and never resolves physical tables or attaches', () => {
   const f = authoredFixture();
   const connection = f.db.prepare('PRAGMA database_list');
   const functions = f.db.prepare('PRAGMA function_list');
@@ -623,8 +624,8 @@ test('FIX-1124b 1a: classification does not read data, resolve physical names or
   const prepare = vi.spyOn(f.db, 'prepare');
   const exec = vi.spyOn(f.db, 'exec');
   try {
-    // SUB is declared and really bound. Only already-registered function
-    // metadata may be consulted; neither binding metadata nor data is read.
+    // SUB is declared and really bound. After native success, the read
+    // compiler can consult its alias catalog, but not resolve or attach SUB.
     expect(before.some((row: { name?: string }) => /^xtea_sub_/i.test(String(row.name)))).toBe(
       false,
     );
@@ -633,6 +634,7 @@ test('FIX-1124b 1a: classification does not read data, resolve physical names or
         form: { kind: 'sql', text: 'WITH q(V) AS (SELECT ID FROM SUB_T) SELECT V FROM q' },
       }),
     ).toMatchObject({ outcome: 'constructor-failure', reason: 'unrecognized-statement' });
+    expect(prepare).not.toHaveBeenCalled(); // No binding probe for native WITH null.
     expect(f.classify({ form: { kind: 'sql', text: 'SELECT ID FROM SUB_T' } })).toMatchObject({
       outcome: 'constructed',
       database: { kind: 'sub', id: 'SUB' },
@@ -650,7 +652,10 @@ test('FIX-1124b 1a: classification does not read data, resolve physical names or
     });
     expect(connection.all()).toEqual(before);
     expect(functions.all()).toEqual(beforeFunctions);
-    expect(prepare.mock.calls.every(([text]) => text === 'PRAGMA function_list')).toBe(true);
+    expect(prepare.mock.calls.map(([text]) => text)).toEqual([
+      'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
+      'PRAGMA function_list',
+    ]);
     expect(exec).not.toHaveBeenCalled();
   } finally {
     prepare.mockRestore();
@@ -1000,6 +1005,69 @@ test('FIX-1124b 1a r5: only the public compiler’s first positive D16 becomes a
   }
 });
 
+test('FIX-1124b 1a r6: construction uses the public first refusal with installed alias bindings', () => {
+  const f = authoredFixture();
+  const execute = (sqlText: string) =>
+    executeTableOperator(f.db, f.document, {
+      operation: 'select',
+      table: 'UPPER_T',
+      keys: [],
+      fields: '',
+      order: '',
+      distinct: false,
+      sqlText,
+    });
+  try {
+    // The pinned SQLite PEG rejects explicit CROSS JOIN after AS U. Preserve
+    // that public refusal; JOIN ... ON 1=1 reaches the same binding case.
+    const cross = 'SELECT COUNT(DISTINCT NOTE) FROM UPPER_T AS U CROSS JOIN origin_upper AS P';
+    const syntax = thrownError(() => execute(cross));
+    expect(syntax.message).toContain('SQL式を解析できません（位置 47）');
+    expect(isTerminalHostError(syntax)).toBe(true);
+    expect(operatorRefusalKind(syntax)).toBeUndefined();
+    expect(f.classify(sqlForm(cross))).toMatchObject(constructed);
+    const from = 'FROM UPPER_T AS U JOIN origin_upper AS P ON 1=1';
+    const ambiguous = `SELECT COUNT(DISTINCT NOTE) ${from}`;
+    const publicError = thrownError(() => execute(ambiguous));
+    expect(publicError.message).toBe(
+      'TableOperator SQL: D16(3) COUNT DISTINCT: 列型を解決できません（位置 23）。',
+    );
+    expect(operatorRefusalKind(publicError)).toBeUndefined();
+    expect(isTerminalHostError(publicError)).toBe(true);
+    expect(operatorStatementRefusal(publicError)).toEqual({
+      kind: 'undecided',
+      reason: 'unresolved-binding',
+      source: 'raw-sql',
+      offset: ambiguous.indexOf('NOTE'),
+    });
+    expect(f.classify(sqlForm(ambiguous))).toMatchObject(constructed);
+    // The constructor D16 bit and the execute origin are independent.
+    const qualified = `SELECT COUNT(DISTINCT P.NOTE) ${from}`;
+    const admittedError = assertRefusal(f, qualified, 'd16', 'resolved alias');
+    const executeError = thrownError(() => execute(qualified));
+    expect(admittedError.message).toBe(executeError.message);
+    expect(operatorStatementRefusal(admittedError)).toMatchObject({
+      kind: 'source-illegal',
+      reason: 'noncomparable-type',
+    });
+    expect(operatorStatementRefusal(admittedError)).toEqual(operatorStatementRefusal(executeError));
+    const withoutCatalog = new DatabaseSync(':memory:');
+    try {
+      const sql = 'SELECT COUNT(DISTINCT NOTE) FROM UPPER_T';
+      expect(
+        classifyTableOperatorConstruction(withoutCatalog, f.document, {
+          receiver: 'owner',
+          ...sqlForm(sql),
+        }),
+      ).toMatchObject(constructed);
+    } finally {
+      withoutCatalog.close();
+    }
+  } finally {
+    f.db.close();
+  }
+});
+
 test('FIX-1124b 1a r5: one bounded guest parse and no public typing before native success', () => {
   const f = authoredFixture();
   const parse = vi.spyOn(operatorParser, 'astify');
@@ -1221,6 +1289,77 @@ test('FIX-1124b 1a r5: ROW_NUMBER and renamed DISTINCT calls retain authored aut
     }
   } finally {
     parse.mockRestore();
+    f.db.close();
+  }
+});
+
+test('FIX-1124b 1a r6: erased frame queries retain authored references and their CTE scope', () => {
+  const f = authoredFixture();
+  try {
+    const blocked =
+      'SELECT SUM(ID) OVER (ORDER BY ID ROWS (SELECT 1 FROM main.sqlite_schema) PRECEDING) FROM GONE_T';
+    expect(assertRefusal(f, blocked, 'authorization', 'removed physical schema').message).toContain(
+      `位置 ${blocked.indexOf('main.sqlite_schema') + 1}）`,
+    );
+    expect(
+      f.classify(sqlForm(blocked.replace('FROM main.sqlite_schema', 'FROM\tUPPER_T'))),
+    ).toMatchObject(nativeFailure('missing-db'));
+    // Scope is inherited into erased operands, and never leaked to a sibling.
+    const scoped =
+      'WITH "Xtea_App_Versions" AS (SELECT 1 AS B FROM UPPER_T) SELECT SUM(ID) OVER (ORDER BY ID ROWS (SELECT B FROM xtea_app_versions) PRECEDING) FROM GONE_T';
+    expect(f.classify(sqlForm(scoped))).toMatchObject(nativeFailure('unrecognized-statement'));
+    const local =
+      '(WITH q AS (SELECT 1 AS B FROM UPPER_T), "Xtea_App_Versions" AS (SELECT B FROM q) SELECT B FROM xtea_app_versions)';
+    const two = `WITH q AS (SELECT 1 FROM UPPER_T) SELECT SUM(ID) OVER (ORDER BY ID RANGE BETWEEN ${local} PRECEDING AND (SELECT 1 FROM xtea_app_versions) FOLLOWING) FROM GONE_T`;
+    expect(assertRefusal(f, two, 'authorization', 'CTE name does not leak').message).toContain(
+      `位置 ${two.lastIndexOf('xtea_app_versions') + 1}）`,
+    );
+    expect(
+      f.classify(
+        sqlForm(
+          two.replace('(SELECT 1 FROM xtea_app_versions) FOLLOWING', '(SELECT 1 FROM q) FOLLOWING'),
+        ),
+      ),
+    ).toMatchObject(nativeFailure('unrecognized-statement'));
+    const unbound = 'SELECT 1 FROM "xtea_app_versions"';
+    const scopedEarlier =
+      'WITH xtea_app_versions AS (SELECT 1 FROM UPPER_T) SELECT 1 FROM xtea_app_versions';
+    const sameName = `SELECT SUM(ID) OVER (ROWS (SELECT EXISTS (${scopedEarlier}) AND EXISTS (${unbound})) PRECEDING) FROM GONE_T`;
+    expect(
+      assertRefusal(f, sameName, 'authorization', 'offset of actual unbound reference').message,
+    ).toContain(`位置 ${sameName.lastIndexOf('"xtea_app_versions"') + 1}）`);
+    const nested =
+      'SELECT SUM(ID) OVER (ORDER BY ID ROWS (SELECT SUM(ID) OVER (ORDER BY ID ROWS (SELECT 1 FROM main.sqlite_schema) PRECEDING) FROM UPPER_T) PRECEDING) FROM GONE_T';
+    expect(assertRefusal(f, nested, 'authorization', 'nested frame').message).toContain(
+      `位置 ${nested.indexOf('main.sqlite_schema') + 1}）`,
+    );
+    const fn =
+      '  SELECT SUM(ID) OVER (ORDER BY ID GROUPS (SELECT MIN(DISTINCT ID) FROM UPPER_T LIMIT Xtea_Query_Bound(0,1,0,1,1)) PRECEDING) FROM GONE_T';
+    expect(
+      assertRefusal(f, fn, 'authorization', 'helper removed inside erased query').message,
+    ).toBe(
+      `TableOperator SQL: 内部関数 Xtea_Query_Bound は指定できません（位置 ${fn.indexOf('Xtea_Query_Bound') + 1}）。`,
+    );
+    const quoted =
+      "SELECT SUM(ID) OVER (ORDER BY ID ROWS (SELECT 'Xtea_Upper'(1)) PRECEDING) FROM GONE_T";
+    expect(assertRefusal(f, quoted, 'authorization', 'quoted call in erased query').message).toBe(
+      `TableOperator SQL: 内部関数 Xtea_Upper は指定できません（位置 ${quoted.indexOf("'Xtea_Upper'") + 1}）。`,
+    );
+    expect(
+      f.classify(
+        sqlForm(
+          "SELECT SUM(ID) OVER (ORDER BY ID ROWS ('SELECT 1 FROM main.sqlite_schema') PRECEDING) FROM GONE_T",
+        ),
+      ),
+    ).toMatchObject(nativeFailure('unknown-table'));
+    // The DISTINCT restoration itself discards arguments after the first one.
+    assertRefusal(
+      f,
+      'SELECT MIN(DISTINCT ID, (SELECT 1 FROM main.sqlite_schema)) FROM GONE_T',
+      'authorization',
+      'discarded DISTINCT argument',
+    );
+  } finally {
     f.db.close();
   }
 });
