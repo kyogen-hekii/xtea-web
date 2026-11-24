@@ -504,12 +504,14 @@ export class ApplicationTransactionCoordinator<
     return fault;
   }
 
-  /** Called only after host resolution/revalidation. The stored conflict is the
-   * checkpoint capability; normal replies and original actions cannot use it. */
+  /** Called only after host resolution/revalidation. Normal replies and original
+   * actions cannot use the conflict. A host connection guard is checked on the
+   * reacquired view, within this serialized operation and before any merge. */
   retryCheckpoint(
     owner: TransactionOwner,
     retryId: string,
     conflict: WorkspaceMergeConflict,
+    authorizeMerge?: (view: View) => boolean,
   ): TransactionCheckpointOutcome {
     const attempts = this.#attempts.get(owner);
     const recorded = attempts?.get(retryId);
@@ -521,6 +523,21 @@ export class ApplicationTransactionCoordinator<
     const outcome = this.#run(turn, () => {
       const resume = this.#resume(turn, turn.retained!);
       if (resume.kind !== 'resumed') return resume;
+      if (authorizeMerge) {
+        let permitted = false;
+        try {
+          permitted = authorizeMerge(turn.use!.view) === true;
+        } catch {
+          // A live authority denial is not a fault in the pending epoch.
+        }
+        if (!permitted) {
+          const wait = this.#park(turn, turn.frames.at(-1)!, {
+            stepId: blocked.checkpoint.checkpointId,
+          });
+          // Retain the exact checkpoint and continuation for an authorized retry.
+          return wait.kind === 'waiting' ? refuse('unauthorized') : wait;
+        }
+      }
       turn.blocked = undefined;
       return this.#merge(turn, blocked.checkpoint, blocked.outputIds);
     });

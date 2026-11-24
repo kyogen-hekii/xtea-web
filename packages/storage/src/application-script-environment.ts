@@ -699,20 +699,27 @@ export function scriptHostEnvironment(
     __restoreGraph(__incomingGraph);
     const __parameterMap=__restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph,'parameters');
     const __parameters=__mapBacking(__parameterMap);
-    // A checkpoint envelope has no guest data and must not call guest JSON hooks.
-    const __controlWire = (action, makeArgs) => __adapterBridge(__control,()=>{
-      const envelope={action,args:makeArgs()};
-      return action==='commit' || action==='rollback' ? __hostWireJSON(envelope) : __stringify(envelope);
-    },__parse);
+    // The borrowed adapter supplies its control kind separately from the
+    // argument payload; guest JSON hooks cannot choose an owner operation.
+    const __sendControl = ${
+      borrowedXf000
+        ? '(action,makeArgs,parse)=>__adapterBridge(wire=>__control(action,wire),()=>__hostWireJSON(makeArgs()),parse)'
+        : `(action,makeArgs,parse,strict)=>__adapterBridge(__control,()=>{
+        const envelope={action,args:makeArgs()};
+        // Checkpoints and call wire must not call guest JSON hooks.
+        return strict || action==='commit' || action==='rollback' ? __hostWireJSON(envelope) : __stringify(envelope);
+      },parse)`
+    };
+    const __controlWire = (action, makeArgs) => __sendControl(action,makeArgs,__parse);
     const __xteaControl = (action,...args) => __controlWire(action,()=>args);
     const __callControl = (action,id,parameters,returned) => {
       if(!__isScriptMap(parameters) || returned!==undefined && !__isScriptMap(returned))
         __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
-      return __adapterBridge(__control,()=>{
+      return __sendControl(action,()=>{
         const graph=__exportGraph(parameters,returned??{},true);
         graph.callWire=true;
-        return __hostWireJSON({action,args:[id,__hostMapValues(parameters),graph]});
-      },__nativeParse);
+        return [id,__hostMapValues(parameters),graph];
+      },__nativeParse,true);
     };
     const __initialReturn = new ScriptMap({...__parameters,RETURN_CODE:'00'});
     ${
@@ -753,8 +760,13 @@ export function scriptHostEnvironment(
       executeScript: (text) => { __runDynamicScript(text); },
       callFunction(id) {
         const {parameters,parameterId,returned,functionId}=__adapterWire(()=>{
-          ${borrowedXf000 ? "if(this!==instance) __transportRefusal('Incorrect XF000 call receiver'); const {parmMap:parameters,returnMap:returned}=__borrowedMaps(true);" : 'const parameters=this.parmMap, returned=this.returnMap;'}
-          return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned,functionId:String(id)};
+          ${
+            borrowedXf000
+              ? `if(this!==instance) __transportRefusal('Incorrect XF000 call receiver');
+          const functionId=String(id), {parmMap:parameters,returnMap:returned}=__borrowedMaps(true);
+          return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned,functionId};`
+              : 'const parameters=this.parmMap; return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned:this.returnMap,functionId:String(id)};'
+          }
         });
         const child=__callControl('call',functionId,parameters,returned);
         ${borrowedXf000 ? `if(child===null) __borrowedRequest({action:'dispatchCatch'}); else __adapterWire(()=>{` : ''}
@@ -764,10 +776,14 @@ export function scriptHostEnvironment(
         if(!child.graph?.parametersMapId || child.graph.parametersMapId===(parameterId??__wireWeakGet(__objectIds,parameters)))
           child.graph?.parametersMapId ? __restoreMapObject(child.parameters,child.graph,'parameters') :
             __replaceMapData(parameters,__restoreMap(child.parameters,null));
-        ${borrowedXf000 ? "Object.defineProperty(instance,'returnMap',{__proto__:null,value:__restoreMapObject(child.returnMap,child.graph,'returned')}); }); __routeBorrowedReturn();" : "this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');"}
+        ${borrowedXf000 ? "__wireDefine(instance,'returnMap',{__proto__:null,value:__restoreMapObject(child.returnMap,child.graph,'returned')}); }); __routeBorrowedReturn();" : "this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');"}
       },
-      setProcessLog: (text) => typeof __processLog === 'function'
-        ? __parse(__processLog(__stringify(String(text)))) : __xteaControl('log',String(text)),
+      setProcessLog: (text) => ${
+        borrowedXf000
+          ? "__xteaControl('log',String(text))"
+          : `typeof __processLog === 'function'
+        ? __parse(__processLog(__stringify(String(text)))) : __xteaControl('log',String(text))`
+      },
       setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
     };
     ${borrowedXf000 ? borrowedXf000Routing : ''}

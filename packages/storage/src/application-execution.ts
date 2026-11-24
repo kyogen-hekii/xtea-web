@@ -588,9 +588,20 @@ export class BorrowedXf000Execution {
       parked.frame.owner,
       retryId,
       conflict,
+      (view) => {
+        // Resolution authority isn't commit authority and the port may have
+        // reacquired a different view. Don't enter a guest turn on denial.
+        this.#options.authorize('commit', parked.frame.functionId);
+        this.#assertWorkspaceView(view);
+        this.#assertCommitView(view);
+        return true;
+      },
     );
     if (outcome.kind === 'refused')
-      throw new StorageError('XF000 checkpoint retry refused: ' + outcome.reason, 409);
+      throw new StorageError(
+        'XF000 checkpoint retry refused: ' + outcome.reason,
+        outcome.reason === 'unauthorized' ? 401 : 409,
+      );
     const result = (this.#next = deferred<BorrowedXf000Outcome>()).promise;
     this.#retries.set(retryId, { frame: parked.frame, conflict, result });
     if (outcome.kind === 'merge-conflict') this.#park({ ...parked, conflict: outcome });
@@ -676,16 +687,20 @@ export class BorrowedXf000Execution {
     }
   }
 
+  #assertWorkspaceView(view: DatabaseSync) {
+    const { session } = this.#options.coordinator;
+    const state = runtimeSession(view);
+    if (
+      state.id !== session.sessionId ||
+      runtimeApplication(view).document !== this.#options.document ||
+      state.revision !== session.definitionRevision
+    )
+      throw new Error('Borrowed XF000 workspace binding mismatch.');
+  }
+
   #manual<T>(frame: BorrowedFrame, operation: (view: DatabaseSync) => T) {
     return this.#options.coordinator.manual(frame.owner, (view) => {
-      const { session } = this.#options.coordinator;
-      const state = runtimeSession(view);
-      if (
-        state.id !== session.sessionId ||
-        runtimeApplication(view).document !== this.#options.document ||
-        state.revision !== session.definitionRevision
-      )
-        throw new Error('Borrowed XF000 workspace binding mismatch.');
+      this.#assertWorkspaceView(view);
       return operation(view);
     });
   }
@@ -747,12 +762,14 @@ export class BorrowedXf000Execution {
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
   }
 
+  #assertCommitView(view: DatabaseSync) {
+    assertTransactionCheckpointAllowed(view);
+    authorizeConnection(view);
+  }
+
   async #commit(frame: BorrowedFrame) {
     this.#authorize('commit', frame.functionId);
-    this.#manual(frame, (view) => {
-      assertTransactionCheckpointAllowed(view);
-      authorizeConnection(view);
-    });
+    this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), {
       kind: 'explicit',
       permitted: true,
@@ -974,11 +991,13 @@ export class BorrowedXf000Execution {
           }
         }),
       );
-      using control = vm.newAsyncifiedFunction('__control', (request) => {
-        const input = host(() => {
-          const input = JSON.parse(primitiveGuestString(vm, request)) as BorrowedControl;
-          if (input.action === 'commit') snapshot(); // fallible Map preflight before requesting a receipt
-          return input;
+      using control = vm.newAsyncifiedFunction('__control', (kind, request) => {
+        const input = host((): BorrowedControl => {
+          const action = primitiveGuestString(vm, kind);
+          const args = JSON.parse(primitiveGuestString(vm, request)) as unknown[];
+          if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
+          if (action === 'commit') snapshot(); // fallible Map preflight before requesting a receipt
+          return { action, args };
         });
         const began = Date.now();
         hostPending = true;

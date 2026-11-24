@@ -216,3 +216,41 @@ export function borrowedXf000Fixture(
     document,
   };
 }
+
+type BorrowedSnapshot = ReturnType<ReturnType<typeof borrowedXf000Fixture>['pending']>;
+
+export function borrowedVersionTokens(snapshot: BorrowedSnapshot) {
+  return Object.fromEntries(
+    snapshot.versions.map(({ record_key, token }) => [String(record_key), token]),
+  );
+}
+
+export function borrowedAuditDelta(before: BorrowedSnapshot, after: BorrowedSnapshot) {
+  return after.audit
+    .slice(before.audit.length)
+    .map(({ function_id, operation, before_json, after_json }) => ({
+      function_id,
+      operation,
+      before: JSON.parse(String(before_json)),
+      after: JSON.parse(String(after_json)),
+    }));
+}
+
+export function borrowedAuditEntry(
+  kind: 'insert' | 'update' | 'delete',
+  id: number,
+  before: string | null,
+  after: string | null,
+  functionId = borrowedIds.root,
+) {
+  const image = (note: string | null) => ({
+    table: borrowedIds.table,
+    rows: note === null ? [] : [{ ID: String(id), COUNT: String(id), NOTE: note, UPDCOUNTER: '0' }],
+  });
+  return {
+    function_id: functionId,
+    operation: 'operator-' + kind,
+    before: image(before),
+    after: image(after),
+  };
+}

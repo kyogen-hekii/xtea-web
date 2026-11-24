@@ -7,8 +7,11 @@ import { join } from 'node:path';
 import { newDocument, newField, newFunction, newTable, type ModelTable } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import {
+  borrowedAuditDelta,
+  borrowedAuditEntry,
   borrowedIds,
   borrowedRead,
+  borrowedVersionTokens,
   borrowedXf000Fixture,
   borrowedXf000Routes,
   deleteBorrowed,
@@ -1936,7 +1939,17 @@ for (const definition of borrowedXf000Routes) {
         expect(f.session.attributes.AT_SIGNAL).toBe(session ? 'A:missing:00' : 'P:seed 2:99');
         const rewinds = f.images.filter(({ kind }) => kind === 'rewind');
         const [prefix, b] = f.images.filter(({ kind }) => kind === 'commit');
-        expect(prefix!.durable.rows).toEqual([{ ID: 1, NOTE: 'P' }, f.seed.rows[1]]);
+        const durablePrefix = prefix!.durable;
+        const seedVersions = borrowedVersionTokens(f.seed);
+        const prefixVersions = borrowedVersionTokens(durablePrefix);
+        expect(durablePrefix.rows).toEqual([{ ID: 1, NOTE: 'P' }, f.seed.rows[1]]);
+        expect(durablePrefix.audit.slice(0, f.seed.audit.length)).toEqual(f.seed.audit);
+        expect(borrowedAuditDelta(f.seed, durablePrefix)).toEqual([
+          borrowedAuditEntry('update', 1, 'seed 1', 'P'),
+        ]);
+        expect(prefixVersions).toEqual({ ...seedVersions, '["1"]': expect.any(String) });
+        expect(prefixVersions['["1"]']).not.toBe(seedVersions['["1"]']);
+        expect(outcome.receipts).toEqual(f.workspace.receipts);
         expect(outcome.result.returnMap.FACTORY_NULL).toBe(mode === 'setter' ? undefined : true);
         if (mode === 'uncaught dereference') {
           expect(outcome.diagnostics).toEqual([
@@ -1946,8 +1959,8 @@ for (const definition of borrowedXf000Routes) {
           expect(outcome.result.returnMap).not.toHaveProperty('DYNAMIC');
           expect(rewinds).toHaveLength(3);
           expect(f.workspace.receipts).toHaveLength(1);
-          expect(f.committed()).toEqual(prefix!.durable);
-          expect(f.pending()).toEqual(prefix!.durable);
+          expect(f.committed()).toEqual(durablePrefix);
+          expect(f.pending()).toEqual(durablePrefix);
         } else {
           expect(outcome.result.returnMap).toMatchObject({
             DYNAMIC: session ? 'A' : 'P',
@@ -1961,36 +1974,116 @@ for (const definition of borrowedXf000Routes) {
           );
           expect(rewinds).toHaveLength(session ? 0 : 2);
           expect(f.workspace.receipts).toHaveLength(2);
-          expect(f.committed()).toEqual(b!.durable);
-          expect(f.committed().rows).toEqual([
-            ...(session ? [{ ID: 1, NOTE: 'A' }] : prefix!.durable.rows),
+          const durableB = b!.durable;
+          expect(b!.before).toEqual(durableB);
+          expect(f.committed()).toEqual(durableB);
+          expect(durableB.rows).toEqual([
+            ...(session ? [{ ID: 1, NOTE: 'A' }] : durablePrefix.rows),
             { ID: 3, NOTE: 'B' },
           ]);
+          expect(durableB.audit.slice(0, durablePrefix.audit.length)).toEqual(durablePrefix.audit);
+          expect(borrowedAuditDelta(durablePrefix, durableB)).toEqual([
+            ...(session
+              ? [
+                  borrowedAuditEntry('update', 1, 'P', 'A'),
+                  borrowedAuditEntry('delete', 2, 'seed 2', null),
+                ]
+              : []),
+            borrowedAuditEntry('insert', 3, null, 'B'),
+          ]);
+          const versionsB = borrowedVersionTokens(durableB);
+          expect(versionsB).toEqual({
+            ...(session
+              ? { '["1"]': expect.any(String), '["2"]': expect.any(String) }
+              : prefixVersions),
+            '["3"]': expect.any(String),
+          });
           if (session) {
-            expect(f.pending().rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
-            expect(f.pending().audit.length).toBe(b!.durable.audit.length + 1);
-            expect(f.pending().versions.length).toBe(b!.durable.versions.length + 1);
-          } else {
-            expect(rewinds[1]!.before.rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
-            expect(rewinds[1]!.after).toEqual(b!.durable);
-            expect(f.pending()).toEqual(b!.durable);
+            expect(versionsB['["1"]']).not.toBe(prefixVersions['["1"]']);
+            expect(versionsB['["2"]']).not.toBe(prefixVersions['["2"]']);
+          }
+          const tail = session ? f.pending() : rewinds[1]!.before;
+          expect(tail.rows).toEqual([...durableB.rows, { ID: 4, NOTE: 'C' }]);
+          expect(tail.audit.slice(0, durableB.audit.length)).toEqual(durableB.audit);
+          expect(borrowedAuditDelta(durableB, tail)).toEqual([
+            borrowedAuditEntry('insert', 4, null, 'C'),
+          ]);
+          expect(borrowedVersionTokens(tail)).toEqual({
+            ...versionsB,
+            '["4"]': expect.any(String),
+          });
+          if (!session) {
+            expect(rewinds[1]!.after).toEqual(durableB);
+            expect(f.pending()).toEqual(durableB);
           }
         }
         if (!session) {
-          expect(rewinds[0]!.before.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
-          expect(
-            rewinds[0]!.before.audit
-              .slice(prefix!.durable.audit.length)
-              .map(({ operation }) => operation),
-          ).toEqual(['operator-update', 'operator-delete']);
-          expect(rewinds[0]!.before.versions).not.toEqual(prefix!.durable.versions);
-          expect(rewinds[0]!.after).toEqual(prefix!.durable);
-          expect(rewinds[0]!.durable).toEqual(prefix!.durable);
+          const preSignal = rewinds[0]!.before;
+          expect(preSignal.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+          expect(preSignal.audit.slice(0, durablePrefix.audit.length)).toEqual(durablePrefix.audit);
+          expect(borrowedAuditDelta(durablePrefix, preSignal)).toEqual([
+            borrowedAuditEntry('update', 1, 'P', 'A'),
+            borrowedAuditEntry('delete', 2, 'seed 2', null),
+          ]);
+          const signalVersions = borrowedVersionTokens(preSignal);
+          expect(signalVersions).toEqual({
+            '["1"]': expect.any(String),
+            '["2"]': expect.any(String),
+          });
+          expect(signalVersions['["1"]']).not.toBe(prefixVersions['["1"]']);
+          expect(signalVersions['["2"]']).not.toBe(prefixVersions['["2"]']);
+          expect(rewinds[0]!.after).toEqual(durablePrefix);
+          expect(rewinds[0]!.durable).toEqual(durablePrefix);
         }
       } finally {
         await f.close();
       }
     });
+
+  test(`2c ${definition}: log control cannot become child dispatch through a JSON hook`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')}
+      instance.returnMap={};
+      var hooks=0;
+      Object.prototype.toJSON=function(){
+        if(this.action==='log') {
+          hooks++;
+          return {action:'call',args:['${borrowedIds.child}',{}]};
+        }
+        return this;
+      };
+      try { instance.setProcessLog('log only'); }
+      finally { delete Object.prototype.toJSON; }
+      session.setAttribute('LOG_HOOKS',String(hooks));
+    `,
+      `session.setAttribute('CHILD_RAN','1');instance.commit();`,
+    );
+    try {
+      const childAdmissions: string[] = [];
+      const outcome = await f
+        .run((phase, id) => {
+          if (phase === 'dispatch' && id === borrowedIds.child) childAdmissions.push(id);
+        })
+        .start();
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        logs: ['log only'],
+        receipts: [],
+        diagnostics: [],
+      });
+      expect(childAdmissions).toEqual([]);
+      expect(f.session.attributes).toEqual({ LOG_HOOKS: '0' });
+      expect(f.workspace.turns).toEqual(['borrow']);
+      expect(f.workspace.calls).toEqual(['discard']);
+      expect(f.workspace.receipts).toEqual([]);
+      expect(f.committed()).toEqual(f.seed);
+      expect(f.pending()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
 
   for (const mode of [
     'protected SQL',

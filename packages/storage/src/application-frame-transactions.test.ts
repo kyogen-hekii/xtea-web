@@ -19,8 +19,11 @@ import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import {
+  borrowedAuditDelta,
+  borrowedAuditEntry,
   borrowedIds,
   borrowedRead,
+  borrowedVersionTokens,
   borrowedXf000Fixture,
   borrowedXf000Routes,
   deleteBorrowed,
@@ -1435,21 +1438,22 @@ for (const definition of borrowedXf000Routes) {
           ]);
           const [prefix, checkpoint] = f.images.filter(({ kind }) => kind === 'commit');
           const [childReturn] = f.images.filter(({ kind }) => kind === 'returnBorrow');
+          expect(borrowedAuditDelta(f.seed, prefix!.durable)).toEqual([
+            borrowedAuditEntry('update', 1, 'seed 1', 'P'),
+          ]);
+          const seedVersions = borrowedVersionTokens(f.seed);
+          const prefixVersions = borrowedVersionTokens(prefix!.durable);
+          expect(prefixVersions).toEqual({ ...seedVersions, '["1"]': expect.any(String) });
+          expect(prefixVersions['["1"]']).not.toBe(seedVersions['["1"]']);
           expect(childReturn!.before.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
-          expect(
-            childReturn!.before.audit
-              .slice(prefix!.durable.audit.length)
-              .map(({ operation }) => operation),
-          ).toEqual(['operator-update', 'operator-delete']);
-          expect(JSON.parse(String(childReturn!.before.audit.at(-1)!.before_json))).toMatchObject({
-            rows: [{ ID: '2', NOTE: 'seed 2' }],
-          });
-          expect(JSON.parse(String(childReturn!.before.audit.at(-1)!.after_json))).toEqual({
-            table: borrowedIds.table,
-            rows: [],
-          });
-          expect(childReturn!.before.versions).toHaveLength(2);
-          expect(childReturn!.before.versions[1]).not.toEqual(prefix!.durable.versions[1]);
+          expect(borrowedAuditDelta(prefix!.durable, childReturn!.before)).toEqual([
+            borrowedAuditEntry('update', 1, 'P', 'A'),
+            borrowedAuditEntry('delete', 2, 'seed 2', null),
+          ]);
+          const aVersions = borrowedVersionTokens(childReturn!.before);
+          expect(aVersions).toEqual({ '["1"]': expect.any(String), '["2"]': expect.any(String) });
+          expect(aVersions['["1"]']).not.toBe(prefixVersions['["1"]']);
+          expect(aVersions['["2"]']).not.toBe(prefixVersions['["2"]']);
           expect(childReturn!.durable).toEqual(prefix!.durable);
           if (routedRewind) {
             const rewind = f.images.find(({ kind }) => kind === 'rewind')!;
@@ -1468,23 +1472,90 @@ for (const definition of borrowedXf000Routes) {
                   { ID: 3, NOTE: 'B' },
                 ],
           );
-          expect(checkpoint!.durable.audit.at(-1)).toMatchObject({ operation: 'operator-insert' });
-          expect(checkpoint!.durable.versions.slice(0, 2)).toEqual(
-            routedRewind ? prefix!.durable.versions : childReturn!.before.versions,
-          );
+          const base = routedRewind ? prefix!.durable : childReturn!.before;
+          expect(checkpoint!.before).toEqual(checkpoint!.durable);
+          expect(checkpoint!.durable.audit.slice(0, base.audit.length)).toEqual(base.audit);
+          expect(borrowedAuditDelta(base, checkpoint!.durable)).toEqual([
+            borrowedAuditEntry('insert', 3, null, 'B'),
+          ]);
+          const bVersions = borrowedVersionTokens(checkpoint!.durable);
+          expect(bVersions).toEqual({
+            ...(routedRewind ? prefixVersions : aVersions),
+            '["3"]': expect.any(String),
+          });
           const final = f.images.filter(({ kind }) => kind === 'rewind').at(-1)!;
-          expect(final.before.rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
-          expect(final.before.audit.length).toBe(checkpoint!.durable.audit.length + 1);
-          expect(final.before.versions.length).toBe(checkpoint!.durable.versions.length + 1);
+          expect(final.before.rows).toEqual([...checkpoint!.durable.rows, { ID: 4, NOTE: 'C' }]);
+          expect(final.before.audit.slice(0, checkpoint!.durable.audit.length)).toEqual(
+            checkpoint!.durable.audit,
+          );
+          expect(borrowedAuditDelta(checkpoint!.durable, final.before)).toEqual([
+            borrowedAuditEntry('insert', 4, null, 'C'),
+          ]);
+          expect(borrowedVersionTokens(final.before)).toEqual({
+            ...bVersions,
+            '["4"]': expect.any(String),
+          });
           expect(final.after).toEqual(checkpoint!.durable);
           expect(f.committed()).toEqual(checkpoint!.durable);
           expect(f.pending()).toEqual(f.committed());
           expect(await run.start()).toBe(outcome);
           expect(f.workspace.receipts).toHaveLength(2);
+          expect(outcome.receipts).toEqual(f.workspace.receipts);
         } finally {
           await f.close();
         }
       });
+
+  test(`2c ${definition}: child Map adoption and final rewind do not use guest defineProperty`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')}
+      const original=Object.defineProperty, old=instance.returnMap;
+      var hooks=0;
+      Object.defineProperty=function(target,key,descriptor){
+        if(target===instance && key==='returnMap'){hooks++;return target;}
+        return original(target,key,descriptor);
+      };
+      instance.callFunction('${borrowedIds.child}');
+      Object.defineProperty=original;
+      instance.returnMap.put('HOOKS',hooks);
+      instance.returnMap.put('ADOPTED',instance.returnMap!==old);
+      session.setAttribute('AT_ROUTE',note(1));
+      ${insertBorrowed(3, 'tail')}
+      ${borrowedRead}
+    `,
+      `instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_TO','MENU');instance.returnMap.put('CHILD_MARKER',true);`,
+      '',
+      'XF110',
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: {
+          returnMap: {
+            RETURN_CODE: '99',
+            RETURN_TO: 'MENU',
+            CHILD_MARKER: true,
+            HOOKS: 0,
+            ADOPTED: true,
+          },
+        },
+        receipts: [],
+      });
+      expect(f.session.attributes).toEqual({ AT_ROUTE: 'A' }); // no prior latch at routing
+      expect(f.workspace.calls).toEqual(['rewind']);
+      const rewind = f.images.find(({ kind }) => kind === 'rewind')!;
+      expect(borrowedAuditDelta(f.seed, rewind.before)).toEqual([
+        borrowedAuditEntry('update', 1, 'seed 1', 'A'),
+        borrowedAuditEntry('insert', 3, null, 'tail'),
+      ]);
+      expect(f.pending()).toEqual(f.seed);
+      expect(f.committed()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
 
   test(`2c ${definition}: after a setter, healthy child00 is live until sticky final close`, async () => {
     const f = borrowedXf000Fixture(
@@ -1723,7 +1794,7 @@ for (const definition of borrowedXf000Routes) {
         }
       });
       try {
-        f.workspace.conflicts.remaining = 2;
+        f.workspace.conflicts.remaining = 1;
         const blocked = await run.start();
         expect(blocked).toMatchObject({
           kind: 'merge-conflict',
@@ -1739,13 +1810,21 @@ for (const definition of borrowedXf000Routes) {
           { ID: 1, NOTE: 'A' },
           { ID: 3, NOTE: 'B' },
         ]);
-        expect(pending.audit.slice(f.seed.audit.length).map(({ operation }) => operation)).toEqual([
-          'operator-update',
-          'operator-delete',
-          'operator-insert',
+        expect(pending.audit.slice(0, f.seed.audit.length)).toEqual(f.seed.audit);
+        expect(borrowedAuditDelta(f.seed, pending)).toEqual([
+          borrowedAuditEntry('update', 1, 'seed 1', 'A'),
+          borrowedAuditEntry('delete', 2, 'seed 2', null),
+          borrowedAuditEntry('insert', 3, null, 'B', borrowedIds.child),
         ]);
-        expect(pending.versions.slice(0, 2)).not.toEqual(f.seed.versions);
-        expect(pending.versions.at(-1)).toMatchObject({ record_key: '["3"]' });
+        const versions = borrowedVersionTokens(pending);
+        const seedVersions = borrowedVersionTokens(f.seed);
+        expect(versions).toEqual({
+          '["1"]': expect.any(String),
+          '["2"]': expect.any(String),
+          '["3"]': expect.any(String),
+        });
+        expect(versions['["1"]']).not.toBe(seedVersions['["1"]']);
+        expect(versions['["2"]']).not.toBe(seedVersions['["2"]']);
         expect(f.committed()).toEqual(f.seed);
         expect(f.workspace.calls).toEqual(['commit', 'wait']);
         expect(f.workspace.turns).toEqual(['borrow', 'borrow', 'wait']);
@@ -1756,6 +1835,26 @@ for (const definition of borrowedXf000Routes) {
         expect(() => run.retryCheckpoint('forged', { ...blocked.conflict })).toThrow('Stale');
         expect(f.workspace.calls).toEqual(['commit', 'wait']);
         permitRetry = true;
+        // The host has resolution authority but the reacquired view denies commit.
+        // The next port commit would succeed if the connection guard were omitted.
+        const connectionChecks: string[] = [];
+        bindTransactionGuard(f.db, () => {
+          connectionChecks.push(f.workspace.calls.at(-1)!);
+          throw new StorageError('connection grant lost during conflict', 401);
+        });
+        expect(() => run.retryCheckpoint('connection-denied', blocked.conflict)).toThrow(
+          'unauthorized',
+        );
+        expect(connectionChecks).toEqual(['resume']);
+        expect(f.workspace.calls).toEqual(['commit', 'wait', 'resume', 'wait']);
+        expect(f.workspace.commits).toHaveLength(1);
+        expect(f.workspace.receipts).toEqual([]);
+        expect(f.pending()).toEqual(pending);
+        expect(f.committed()).toEqual(f.seed);
+        expect(f.session.attributes).toEqual({ ENTER: '1' });
+        expect(await run.start()).toBe(blocked);
+        bindTransactionGuard(f.db);
+        f.workspace.conflicts.remaining = 1;
         const again = await run.retryCheckpoint('retry-1', blocked.conflict);
         expect(again).toMatchObject({ kind: 'merge-conflict', diagnostics: [], receipts: [] });
         if (again.kind !== 'merge-conflict') throw Error('Expected repeated conflict');
@@ -1780,10 +1879,9 @@ for (const definition of borrowedXf000Routes) {
         expect(await run.start()).toBe(blocked);
         expect(await run.retryCheckpoint('retry-2', again.conflict)).toBe(done);
         expect(() => run.retryCheckpoint('stale', again.conflict)).toThrow('Stale');
-        expect(authority).toEqual([
-          blocked.conflict.checkpoint.checkpointId,
-          blocked.conflict.checkpoint.checkpointId,
-        ]);
+        expect(authority).toEqual(Array(3).fill(blocked.conflict.checkpoint.checkpointId));
+        expect(done.receipts).toHaveLength(1);
+        expect(done.receipts[0]).toBe(f.workspace.receipts[0]);
         expect(f.session.attributes).toEqual({
           ENTER: '1',
           CHILD_AFTER: '1',
@@ -1792,11 +1890,17 @@ for (const definition of borrowedXf000Routes) {
           PARENT_FINALLY: '1',
         });
         expect(f.committed()).toEqual(pending);
-        expect(f.pending().rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
-        expect(f.pending().audit.slice(0, pending.audit.length)).toEqual(pending.audit);
-        expect(f.pending().versions.slice(0, pending.versions.length)).toEqual(pending.versions);
+        const tail = f.pending();
+        expect(tail.rows).toEqual([...pending.rows, { ID: 4, NOTE: 'C' }]);
+        expect(tail.audit.slice(0, pending.audit.length)).toEqual(pending.audit);
+        expect(borrowedAuditDelta(pending, tail)).toEqual([
+          borrowedAuditEntry('insert', 4, null, 'C'),
+        ]);
+        expect(borrowedVersionTokens(tail)).toEqual({ ...versions, '["4"]': expect.any(String) });
         expect(f.workspace.calls).toEqual([
           'commit',
+          'wait',
+          'resume',
           'wait',
           'resume',
           'commit',
@@ -1808,6 +1912,8 @@ for (const definition of borrowedXf000Routes) {
         expect(f.workspace.turns).toEqual([
           'borrow',
           'borrow',
+          'wait',
+          'resume',
           'wait',
           'resume',
           'wait',
