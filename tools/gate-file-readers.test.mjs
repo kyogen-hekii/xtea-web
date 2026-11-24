@@ -121,10 +121,13 @@ test('this checkout: known file readers are selected for their inputs', () => {
   // This file names the record itself; no unit module or fixture reads it.
   const record = real(['docs/adr/0007-web-numbers-without-java-boxing.md']);
   assert.deepEqual(record, ['tools/gate-file-readers.test.mjs']);
-  // An ordinary component change adds only the source scan, never a config module.
+  // An ordinary component change adds only the source scans, never a config module.
   assert.deepEqual(
     real(['apps/web/src/AggregateEditor.tsx']).filter((path) => !path.startsWith('tools/')),
-    ['packages/storage/src/dormant-attributes-boundary.test.ts'],
+    [
+      'packages/storage/src/application-table-operator-origin.test.ts',
+      'packages/storage/src/dormant-attributes-boundary.test.ts',
+    ],
   );
   // Vitest's globalSetup is outside its graph and its rerun triggers: the config selects it.
   assert.ok(real(['tools/unit-temp-setup.mjs']).includes('vite.config.ts'));

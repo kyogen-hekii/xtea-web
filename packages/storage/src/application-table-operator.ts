@@ -7,13 +7,12 @@ import {
   type OperatorRemoteRead,
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
-import { terminalHostError } from './errors';
-import { operatorInputLimit, type SqlInput } from './application-operator-input';
 import { nativeFieldWriteValue } from './application-physical-values';
 import { compileOperatorWrite } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
   driverPromptTrim,
+  editorSystemOf,
   unpadChar,
   newField,
   primaryKey,
@@ -38,6 +37,13 @@ import {
   derbyNullOrder,
   registerQueryFunctions,
 } from './application-sql';
+import { isTerminalHostError, terminalHostError } from './errors';
+import {
+  operatorInputLimit,
+  parseOperatorSql,
+  type OperatorInputLabel,
+  type SqlInput,
+} from './application-operator-input';
 
 function scriptOperatorValue(value: string, type?: string) {
   if (type === 'DECIMAL' || type === 'NUMERIC') return { $xteaDecimal: driverPromptTrim(value) };
@@ -805,4 +811,267 @@ export function executeTableOperator(
       ]),
     ),
   );
+}
+
+// ---------------------------------------------------------------------------
+// FIX-1124b stage 1a — private constructor/policy origin matrix.
+//
+// Decides, before a guest construction could be reported as successful, what
+// the original XFTableOperator constructor would have done. PRIVATE in this
+// stage: nothing in the shipped public path calls it (the public switch is
+// stage 12), so the guest constructor in application-script-environment.ts and
+// both factory spellings (instance/session) keep today's behavior.
+//
+// Outcome order (FIX-1124b design §3, TableOperator origin and precedence):
+//   (c) refusal — a positively decided D16(a)/authorization/quota refusal with
+//       its existing terminal provenance, decided before probing definitions;
+//   (a) constructor-failure — the native constructor throws, so the factory
+//       catch returns null (Session.java:3759–3774 returns null with no owner
+//       transition; owner receivers get their transition in later stages);
+//   (b) constructed — anything failing later is decided at execute (FIX-1124c
+//       stages 1b–1c), never by this classifier.
+// ---------------------------------------------------------------------------
+
+export type TableOperatorConstructionForm =
+  /** Named overload createTableOperator(operation, tableID): the operation is merely stored. */
+  | { kind: 'named'; operation: string; tableId: string }
+  /** SQL-text overload createTableOperator(sqlText), including string copies of replay text. */
+  | { kind: 'sql'; text: string }
+  /** Verified replay carrier (application-sql-replay.ts bridge): keeps host provenance. */
+  | { kind: 'replay'; operation: string; table: string };
+
+export type TableOperatorConstructionReceiver = 'owner' | 'session';
+
+export type TableOperatorConstructionRequest = {
+  receiver: TableOperatorConstructionReceiver;
+  form: TableOperatorConstructionForm;
+  /** Neutral setOrderBy length preflight (UTF-16 units), applied to reads, writes
+   *  and unresolved direct requests alike: 100,000 passes, 100,001 is terminal. */
+  orderByLength?: number;
+};
+
+export type TableOperatorConstruction =
+  | {
+      outcome: 'refusal';
+      receiver: TableOperatorConstructionReceiver;
+      /** quota = admission/resource limit; d16 = positively identified unsupported form
+       *  (registered D16 form or protected authorization hit from the policy inspection). */
+      kind: 'quota' | 'd16';
+      error: Error;
+    }
+  | {
+      outcome: 'constructor-failure';
+      receiver: TableOperatorConstructionReceiver;
+      reason: 'unknown-table' | 'missing-db' | 'unrecognized-statement' | 'extraction-bounds';
+      diagnostic: string;
+    }
+  | {
+      outcome: 'constructed';
+      receiver: TableOperatorConstructionReceiver;
+      operation: string;
+      tableId: string;
+      moduleId: string;
+      database: { kind: 'local' } | { kind: 'sub'; id: string };
+    };
+
+type SqlExtraction =
+  | {
+      kind: 'statement';
+      operation: 'SELECT' | 'COUNT' | 'INSERT' | 'UPDATE' | 'DELETE';
+      tableId: string;
+    }
+  | { kind: 'bounds' }
+  | { kind: 'none' };
+
+/** Java's purely textual extraction (XFTableOperator.java:116–171): prefix
+ * recognition on the uppercased text (trailing space required, no trim), the
+ * token bounded by the next space in the original text (end of text when
+ * absent) and taken from the uppercased text — except the nested `FROM (`
+ * fallback, which searches the next " FROM " from pos1+1 and reads the
+ * original text without uppercasing. No quoting, no trimming and no AST
+ * substitution: a successful parser's first relation never replaces this. */
+function extractSqlTableOperatorForm(text: string): SqlExtraction {
+  const upper = text.toUpperCase();
+  const bound = (pos1: number) => {
+    const pos2 = text.indexOf(' ', pos1);
+    return pos2 < 0 ? text.length : pos2;
+  };
+  // Java String.substring throws when the range is inverted or past the end;
+  // the factory catch turns that into the same null as any other failure.
+  const cut = (source: string, pos1: number, pos2: number): string | null =>
+    pos1 > pos2 || pos1 > source.length || pos2 > source.length
+      ? null
+      : source.substring(pos1, pos2);
+  if (upper.startsWith('SELECT ')) {
+    const operation = upper.startsWith('SELECT COUNT(*)') ? 'COUNT' : 'SELECT';
+    const pos1 = upper.indexOf(' FROM ') + 6;
+    let token = cut(upper, pos1, bound(pos1));
+    if (token !== null && token.startsWith('(')) {
+      const nested = upper.indexOf(' FROM ', pos1 + 1) + 6;
+      token = cut(text, nested, bound(nested));
+    }
+    return token === null ? { kind: 'bounds' } : { kind: 'statement', operation, tableId: token };
+  }
+  for (const [operation, keyword] of [
+    ['INSERT', 'INSERT INTO '],
+    ['UPDATE', 'UPDATE '],
+    ['DELETE', 'DELETE FROM '],
+  ] as const) {
+    if (!upper.startsWith(operation + ' ')) continue;
+    const pos1 = upper.indexOf(keyword) + keyword.length;
+    const token = cut(upper, pos1, bound(pos1));
+    return token === null ? { kind: 'bounds' } : { kind: 'statement', operation, tableId: token };
+  }
+  return { kind: 'none' };
+}
+
+/** Existing admission limits keep their terminal provenance; capture the
+ * refusal object instead of throwing so the classifier can report outcome (c). */
+function constructionQuota(label: OperatorInputLabel, length: number): Error | undefined {
+  try {
+    operatorInputLimit(label, length);
+  } catch (error) {
+    return error as Error;
+  }
+  return undefined;
+}
+
+const constructionParseUnable = Symbol('constructionParseUnable');
+
+/** Parser inability is not a policy hit: the current syntax callback tags PEG
+ * failures terminal ("D16(3) SQL式を解析できません"), a blanket use of
+ * typeRefusal that stage 1b splits by origin. Detect it structurally with the
+ * same parser instead of matching message text. */
+function constructionParserUnable(text: string): boolean {
+  try {
+    parseOperatorSql(text, () => {
+      throw constructionParseUnable;
+    });
+    return false;
+  } catch (error) {
+    return error === constructionParseUnable;
+  }
+}
+
+/** Bounded, non-executing policy inspection (design §3 outcome 1): only a
+ * proven terminal hit — a registered D16 form, protected internal helper
+ * functions or a resource limit — may preempt a native constructor failure.
+ * Generic parser inability, unknown relations and ordinary syntax errors do
+ * not. compileOperatorRead parses/transforms without executing the statement. */
+function positiveConstructionRefusal(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+): Error | undefined {
+  if (constructionParserUnable(text)) return undefined;
+  try {
+    compileOperatorRead(db, document, text);
+  } catch (error) {
+    if (isTerminalHostError(error)) return error;
+  }
+  return undefined;
+}
+
+/** Session.getTableElement (Session.java:4343–4354): the first table whose ID
+ * equals the request, case-sensitively. A physical ModuleID is not an ID. */
+function resolveConstructionTable(document: ModelDocument, tableId: string) {
+  return document.tables.find((table) => table.id === tableId);
+}
+
+/** XFTableOperator.java:98–109/173–186: after the ID hit, resolve ModuleID
+ * (empty → ID) and the DB attribute (empty → local database; otherwise an exact
+ * lookup in the definition's sub-DB list — Session.getSubDBName's indexOf/get
+ * throws for a missing ID, which the factory catch also turns into null). */
+function finishConstruction(
+  receiver: TableOperatorConstructionReceiver,
+  operation: string,
+  table: NonNullable<ReturnType<typeof resolveConstructionTable>>,
+  document: ModelDocument,
+): TableOperatorConstruction {
+  const moduleId = table.attributes.ModuleID || table.id;
+  const dbId = table.attributes.DB;
+  if (dbId) {
+    const declared = editorSystemOf(document).subDBs.some(
+      (entry) => (entry.attributes.ID ?? entry.id) === dbId,
+    );
+    if (!declared)
+      return {
+        outcome: 'constructor-failure',
+        receiver,
+        reason: 'missing-db',
+        diagnostic: `'${dbId}' is invalid to get Table-Operator.`,
+      };
+    return {
+      outcome: 'constructed',
+      receiver,
+      operation,
+      tableId: table.id,
+      moduleId,
+      database: { kind: 'sub', id: dbId },
+    };
+  }
+  return {
+    outcome: 'constructed',
+    receiver,
+    operation,
+    tableId: table.id,
+    moduleId,
+    database: { kind: 'local' },
+  };
+}
+
+/** FIX-1124b stage 1a: private origin matrix for TableOperator construction.
+ * Test-only entry point until stage 12; no production caller may exist yet. */
+export function classifyTableOperatorConstruction(
+  db: DatabaseSync,
+  document: ModelDocument,
+  request: TableOperatorConstructionRequest,
+): TableOperatorConstruction {
+  const { receiver, form } = request;
+  // Outcome (c) runs first: admission/resource limits with their existing
+  // terminal provenance, before probing definitions.
+  const orderQuota =
+    request.orderByLength === undefined
+      ? undefined
+      : constructionQuota('setOrderBy', request.orderByLength);
+  if (orderQuota) return { outcome: 'refusal', receiver, kind: 'quota', error: orderQuota };
+  if (form.kind !== 'sql') {
+    const tableId = form.kind === 'named' ? form.tableId : form.table;
+    const table = resolveConstructionTable(document, tableId);
+    // The named overload stores the operation verbatim without validating it;
+    // a verified replay carrier keeps its plan's operation/table provenance
+    // and is never re-classified from text.
+    return table
+      ? finishConstruction(receiver, form.operation, table, document)
+      : {
+          outcome: 'constructor-failure',
+          receiver,
+          reason: 'unknown-table',
+          diagnostic: `'${tableId}' is invalid to get Table-Operator.`,
+        };
+  }
+  const sqlQuota = constructionQuota('SQL', form.text.length);
+  if (sqlQuota) return { outcome: 'refusal', receiver, kind: 'quota', error: sqlQuota };
+  const extraction = extractSqlTableOperatorForm(form.text);
+  if (extraction.kind === 'bounds')
+    return {
+      outcome: 'constructor-failure',
+      receiver,
+      reason: 'extraction-bounds',
+      diagnostic: 'TableOperator SQL: テーブル位置が文字列の範囲外です。',
+    };
+  if (extraction.kind === 'statement') {
+    const table = resolveConstructionTable(document, extraction.tableId);
+    if (table) return finishConstruction(receiver, extraction.operation, table, document);
+  }
+  // The original constructor throws here; where a positively decided policy
+  // form overlaps, its terminal refusal keeps precedence over the null.
+  const refusal = positiveConstructionRefusal(db, document, form.text);
+  if (refusal) return { outcome: 'refusal', receiver, kind: 'd16', error: refusal };
+  return {
+    outcome: 'constructor-failure',
+    receiver,
+    reason: extraction.kind === 'none' ? 'unrecognized-statement' : 'unknown-table',
+    diagnostic: `'${extraction.kind === 'statement' ? extraction.tableId : 'null'}' is invalid to get Table-Operator.`,
+  };
 }
