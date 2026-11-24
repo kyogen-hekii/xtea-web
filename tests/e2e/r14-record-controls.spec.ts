@@ -950,7 +950,7 @@ test('R13 shared numbering: XF200 COPY and repeated ADD retain tab scalar drafts
   await repeat.getByRole('button', { name: '終了する', exact: true }).click();
   await expect(parent).toHaveCount(0);
   const saved = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
-  expect(saved.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: '3' });
+  expect(saved.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: 3 });
   const rows = (
     await readRecords(page, base + '/execute/' + f.form.id + '/records', { settle: true })
   ).records;

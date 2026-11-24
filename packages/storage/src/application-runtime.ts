@@ -40,6 +40,7 @@ import {
   optionTokens,
   filterInitialValue,
   isLongTransfer,
+  xf100ReturnColumn,
   detailKeyMapping,
   functionFixedWhere,
   functionKeyFields,
@@ -2551,15 +2552,35 @@ export class RecordInvocation {
     return { RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30' };
   }
 
-  private functionKeys(values: RecordValues): RecordValues {
+  private functionKeys(values: RecordValues): ScriptParameters {
     const { fn, table } = this.ctx;
     return Object.fromEntries(
-      functionKeyFields(fn, table).map((id) => [
-        id,
-        table.fields.find((field) => field.id === id)?.type === 'CHAR' && values[id] != null
-          ? unpadChar(values[id])
-          : (values[id] ?? null),
-      ]),
+      functionKeyFields(fn, table).map((id) => {
+        const field = table.fields.find((item) => item.id === id);
+        const type = field?.type ?? '';
+        const raw = values[id] ?? null;
+        if (type === 'CHAR') return [id, raw != null ? unpadChar(raw) : null];
+        const integer = ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type);
+        const float = [
+          'DECIMAL',
+          'NUMERIC',
+          'REAL',
+          'FLOAT',
+          'DOUBLE',
+          'DOUBLE PRECISION',
+        ].includes(type);
+        if (integer || float) {
+          if (raw === null) return [id, null];
+          // XF200.java:1597–1611 publishes XF200_Field.getValue() (XF200.java:2991–3014):
+          // Long for INTEGER basic types (safe JS number or exact $xteaLong per ADR 0007,
+          // without signed zero) and Double for FLOAT basic types. Native numeric empty
+          // text persists as 0 and reads as 0; SQL NULL stays null.
+          if (raw === '') return [id, 0];
+          const parsed = xf100ReturnColumn(type, raw.trim());
+          return [id, integer && typeof parsed === 'number' && parsed === 0 ? 0 : parsed];
+        }
+        return [id, raw];
+      }),
     );
   }
 

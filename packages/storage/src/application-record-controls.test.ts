@@ -1023,7 +1023,7 @@ test('R13 shared detail numbering stays protected through XF200 COPY/ADD tabs, r
     'copy draft',
   );
   state = await f.reply(state, { action: 'save' });
-  expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'A', TIME: '2' });
+  expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'A', TIME: 2 });
   state = await f.start({ ID: 'A' }, true);
   expect(record(state).mode).toBe('ADD');
   state = await f.reply(state, {
@@ -1038,7 +1038,7 @@ test('R13 shared detail numbering stays protected through XF200 COPY/ADD tabs, r
     action: 'save',
     values: { [s + 'TITLE']: 'added', [s + 'YM']: '202701' },
   });
-  expect(state.result).toMatchObject({ RETURN_CODE: '10', TIME: '3' });
+  expect(state.result).toMatchObject({ RETURN_CODE: '10', TIME: 3 });
   const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
   try {
     const rows = db
