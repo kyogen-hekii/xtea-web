@@ -241,17 +241,24 @@ export function createXf000VmOwner(
   bridges: readonly QuickJSHandle[],
   unwrap: (result: ReturnType<QuickJSContext['evalCode']>, label: string) => QuickJSHandle,
   route?: OwnerCloseRoute & { projection?: RegisteredOfferProjection },
+  replay?: Readonly<{
+    db: DatabaseSync;
+    document: ModelDocument;
+    evaluators: TableEvaluators;
+    turn: Parameters<typeof installSqlReplay>[5];
+  }>,
 ) {
+  const boundOwner = route?.receiver();
   const projection = route?.projection;
-  if (projection && route) projection.assertReceiver(route.receiver(), route.db);
+  if (projection && route) projection.assertReceiver(boundOwner, route.db);
   const close =
     route &&
     new OwnerCloseBridge(vm, {
       ...route,
       serialization: () => projection?.serializing === true || route.serialization?.() === true,
       failure: () => projection?.failure ?? route.failure?.(),
-      guard: () => {
-        route.guard();
+      guard: (signal) => {
+        route.guard(signal);
         projection?.authorize();
       },
       receiver: () => {
@@ -264,48 +271,68 @@ export function createXf000VmOwner(
   let command: QuickJSHandle | undefined;
   const privateBridges: QuickJSHandle[] = [];
   try {
-    // The registered snapshot harness can exercise only synchronous TableOperator
-    // calls during serialization. Never fall back to supplied legacy SQL, replay,
-    // control, or I/O adapters elsewhere in this private XF000 graph (2c/3a).
-    const setters = [...bridges];
-    if (projection && route) {
-      if (setters.length !== 9) throw new Error('Incorrect XF000 projection bridge set.');
-      const refuse = (name: string) => {
-        const error = terminalHostError(
-          new Error('Webの画面表示中・未登録の処理では実行できません: ' + name),
+    const refuse = (operation: string): never => {
+      const error =
+        projection?.failure ??
+        route?.failure?.() ??
+        terminalHostError(
+          new Error(
+            (projection
+              ? 'Webの画面表示中・未登録の処理では実行できません: '
+              : 'Owner close: unported bridge: ') + operation,
+          ),
         );
-        if (projection.serializing) projection.poison(error);
-        route.rememberFailure(error);
-        throw error;
-      };
-      const own = (handle: QuickJSHandle) => {
-        privateBridges.push(handle);
-        return handle;
-      };
+      if (projection?.serializing) projection.poison(error);
+      route?.rememberFailure(error);
+      throw error;
+    };
+    const own = (handle: QuickJSHandle) => {
+      privateBridges.push(handle);
+      return handle;
+    };
+    // Both mint and already issued replay callbacks must pass the construction
+    // policy. The private path never captures the caller's legacy replay turn.
+    if (replay)
+      installSqlReplay(
+        vm,
+        replay.db,
+        replay.document,
+        functionId,
+        replay.evaluators,
+        route ? () => refuse('SQL replay') : replay.turn,
+      );
+    else if (route)
+      for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
+        vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
+    else throw new Error('Missing XF000 SQL replay registration.');
+
+    const setters = [...bridges];
+    if (route) {
+      if (setters.length !== 9) throw new Error('Incorrect private XF000 bridge set.');
       for (const [index, name] of [
         [0, 'Session'],
         [2, 'Evaluator'],
         [3, 'Evaluator compile'],
         [4, 'executeScript'],
         [5, 'control'],
+        [8, 'Evaluator recovery'],
       ] as const)
         setters[index] = own(vm.newFunction(name, () => refuse(name)));
       setters[1] = own(
         vm.newFunction('__table', (request) => {
-          if (!projection.serializing) return refuse('TableOperator');
+          // 4b registers only this synchronous dispatch, on the scratch image.
+          if (!projection?.serializing) return refuse('TableOperator');
           projection.assertReceiver(route.receiver());
           const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
           return vm.newString(JSON.stringify(projection.table(input, functionId) ?? null));
         }),
       );
-      for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
-        vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
     }
     using factory = unwrap(
       vm.evalCode(xf000Environment(functionId, methods, parameters, transfer, !!close)),
       'environment',
     );
-    using setter = close?.createFunction();
+    using setter = close?.createFunction(boundOwner);
     command = unwrap(
       vm.callFunction(factory, vm.global, setter ? [...setters, setter] : setters),
       'environment',
@@ -6232,12 +6259,6 @@ export class ScriptExecution {
         return response;
       }),
     );
-    installSqlReplay(vm, this.db, this.document, functionId, evaluators, (run) =>
-      this.hostTurn(() => {
-        this.guard();
-        return run();
-      }),
-    );
     const tableBridge = vm.newFunction('__table', (request) =>
       this.hostTurn(() => {
         this.guard();
@@ -6348,7 +6369,7 @@ export class ScriptExecution {
       refuseTransport,
       adapterRefusal,
       vm.newFunction('__nativeEvaluatorInsertAC', () => vm.false),
-    ];
+    ] as const;
     let errorReader: QuickJSHandle | undefined;
     let owner: QuickJSHandle | undefined;
     try {
@@ -6403,6 +6424,17 @@ export class ScriptExecution {
           transfer,
           bridges,
           unwrap,
+          undefined,
+          {
+            db: this.db,
+            document: this.document,
+            evaluators,
+            turn: (run) =>
+              this.hostTurn(() => {
+                this.guard();
+                return run();
+              }),
+          },
         ).command;
         using errorCommand = vm.newString('errorReader');
         errorReader = unwrap(vm.callFunction(owner, vm.undefined, errorCommand), 'environment');

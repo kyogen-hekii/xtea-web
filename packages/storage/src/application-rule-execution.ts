@@ -158,6 +158,7 @@ export class RuleExecution {
   private pendingHostControls = 0;
   private synchronousTurns = 0;
   private serializationTurns = 0;
+  private ruleBodyTurns = 0;
   private readonly ownerClose?: OwnerCloseReceivers;
   private ownerCloseBridge?: OwnerCloseBridge;
   projectOffer<T>(work: () => T): T {
@@ -349,9 +350,11 @@ export class RuleExecution {
   signalOwnerClose(owner: OwnerClose, signal: Exclude<OwnerCloseSignal, { origin: 'setter' }>) {
     if (!this.ownerCloseBridge)
       throw terminalHostError(new Error('Owner close: no active VM binding.'));
+    // The bridge refuses re-entry from a running rule or serializer. Only idle
+    // host work may temporarily use a fresh budget on the retained VM.
+    if (this.ruleBodyTurns || this.serializationTurns || this.pendingHostControls)
+      return this.ownerCloseBridge.signal(owner, signal);
     const previous = this.deadline;
-    // Only trusted, between-turn work earns its own budget. A guest bridge always
-    // uses the current rule deadline, including calls made after Asyncify resumes.
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     try {
       this.ownerCloseBridge.signal(owner, signal);
@@ -425,24 +428,32 @@ export class RuleExecution {
         !!this.recoverBatchEvaluatorInsert?.(message),
     );
     this.evaluators = evaluators;
+    const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     if (this.ownerClose) {
       this.ownerCloseBridge = new OwnerCloseBridge(vm, {
         db: this.db,
         receiver: () => (this.batchEditing ? this.ownerClose!.sublist : this.ownerClose!.main),
         serialization: () => this.serializationTurns > 0,
         failure: () => this.terminalHostFailure ?? this.registeredProjection?.failure,
-        guard: () => {
+        guard: (signal) => {
           if (this.closed || this.pendingHostControls)
             throw new Error('Owner close: the rule VM is not on its guest turn.');
           if (this.vmFailure || Date.now() > this.deadline)
             throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
+          if (this.ruleBodyTurns && signal.origin !== 'setter')
+            throw new Error('Owner close: a host signal requires an idle rule VM.');
           evaluators.assertActive();
           this.registeredProjection?.authorize();
           this.countApi();
         },
         rememberFailure: (error) => this.rememberHostFailure(error),
       });
-      bridgeHandles.set('__ownerClose', this.ownerCloseBridge.createFunction());
+      bridgeHandles.set('__ownerClose', this.ownerCloseBridge.createFunction(this.ownerClose.main));
+      if (ownerType === 'XF110')
+        bridgeHandles.set(
+          '__ownerCloseSublist',
+          this.ownerCloseBridge.createFunction(this.ownerClose.sublist, '__ownerCloseSublist'),
+        );
     }
     // The stage 2b probe is not a borrowed execution graph. An accidental
     // private-to-legacy dispatch must stop before child input or SQL (2c/3a).
@@ -507,7 +518,6 @@ export class RuleExecution {
       legacyOnly('Evaluator');
       return evaluators.program(input);
     });
-    const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     const shared = scriptFunctionsText(this.document.scripts);
     const pending = new Map<number, { cache: string; source: string }>();
     let nextProgram = 0;
@@ -739,6 +749,7 @@ export class RuleExecution {
       ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
+      ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
       __reportEvaluator=__evalReportScript;
       function __expose(cells,sublist) {
         // Remove the bindings actually exposed, including batch-only overlay names.
@@ -753,6 +764,7 @@ export class RuleExecution {
       }
       function __setBatchEditing(sublist) {
         __dynamicBatchEditing=sublist;
+        ${this.ownerCloseBridge && ownerType === 'XF110' ? '__showOwnerReceiver(sublist);' : ''}
         __expose(__stageCells[sublist ? 'sublist' : 'main'],sublist);
       }
       function __activate(id,entries,sublist,batchScope) {
@@ -2378,6 +2390,7 @@ export class RuleExecution {
     const bodyFinished = scripts.length ? observeRuleBody?.() : undefined;
     for (const source of this.sources(scripts, event + '/' + phase)) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+      this.ruleBodyTurns++;
       try {
         this.unwrap(
           await callGuestAsync(this.asyncVm, this.ownerCommand!, [source.text]),
@@ -2386,6 +2399,8 @@ export class RuleExecution {
         this.evaluators?.assertActive();
       } catch (error) {
         markRuleBodyError(error);
+      } finally {
+        this.ruleBodyTurns--;
       }
     }
     bodyFinished?.();
@@ -2468,12 +2483,15 @@ export class RuleExecution {
     this.context();
     for (const source of this.sources(scripts, label)) {
       // Native read scripts may commit/rollback; trusted host serializers may not.
+      this.ruleBodyTurns++;
       try {
         const ruleBody = () => this.evalOwner(source.text, source.label, ruleBodyTurn);
         (this.syncControl ? ruleBody() : this.withSynchronousBudget(ruleBody)).dispose();
         this.evaluators?.assertActive();
       } catch (error) {
         markRuleBodyError(error);
+      } finally {
+        this.ruleBodyTurns--;
       }
     }
   }

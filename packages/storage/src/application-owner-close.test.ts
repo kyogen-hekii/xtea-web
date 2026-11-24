@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { QuickJSContext, newAsyncContext, type QuickJSHandle } from 'quickjs-emscripten';
+import { QuickJSContext, QuickJSAsyncContext, newAsyncContext } from 'quickjs-emscripten';
 import {
   applicationFromLegacy,
   exportRuntimeFunctionsXml,
@@ -17,7 +17,7 @@ import { ProjectStore } from './index';
 import { bindSession, newRuntimeSession } from './application-session';
 import { bindTransactionGuard } from './connection-authorization';
 import { classifyTableOperatorConstruction } from './application-table-operator';
-import { installSqlReplay } from './application-sql-replay';
+import * as sqlReplayHost from './application-sql-replay';
 import { TableEvaluators } from './application-table-evaluator';
 import { projectOffer } from './application-offer-projection';
 import { isTerminalHostError, StorageError, terminalHostError } from './errors';
@@ -220,15 +220,14 @@ test('async RuleExecution routes synchronously after a real retained Asyncify co
   expect(rules.returnMap()).toMatchObject({ RETURN_CODE: '99', AFTER: true });
 });
 
-test('XF000 uses the same private synchronous setter in the real async VM bootstrap, without running a legacy root transaction', async () => {
-  const f = fixture();
+async function xf000Probe(f: Fixture) {
   const vm = await newAsyncContext();
   cleanups.push(() => vm.dispose());
   const transition = vi.fn();
   const owner = new OwnerClose('XF000', transition);
   const evaluators = new TableEvaluators(f.db, f.document, f.root.id);
-  installSqlReplay(vm, f.db, f.document, f.root.id, evaluators, (work) => work());
   cleanups.push(() => evaluators.close());
+  const legacyTurn = vi.fn<Parameters<typeof sqlReplayHost.installSqlReplay>[5]>((work) => work());
   let failure: Error | undefined;
   const unwrap = (result: ReturnType<QuickJSContext['evalCode']>) => {
     if (failure) {
@@ -248,16 +247,18 @@ test('XF000 uses the same private synchronous setter in the real async VM bootst
         [],
         {},
         undefined,
-        Array<QuickJSHandle>(9).fill(unused),
+        [unused, unused, unused, unused, unused, unused, unused, unused, unused],
         unwrap,
         {
           db: f.db,
           receiver: () => owner,
           guard: () => {},
+          failure: () => failure,
           rememberFailure: (error) => {
             failure ??= error;
           },
         },
+        { db: f.db, document: f.document, evaluators, turn: legacyTurn },
       );
     } finally {
       unused.dispose();
@@ -267,7 +268,26 @@ test('XF000 uses the same private synchronous setter in the real async VM bootst
     boot.close?.dispose();
     boot.command.dispose();
   });
-  unwrap(await vm.evalCodeAsync(mapProbe)).dispose();
+  return {
+    vm,
+    boot,
+    owner,
+    unwrap,
+    transition,
+    legacyTurn,
+    evaluators,
+    failure: () => failure,
+    async run(text: string) {
+      unwrap(await vm.evalCodeAsync(text)).dispose();
+    },
+  };
+}
+
+test('XF000 uses the same private synchronous setter in the real async VM bootstrap, without running a legacy root transaction', async () => {
+  const f = fixture();
+  const probe = await xf000Probe(f);
+  const { vm, boot, owner, unwrap, transition } = probe;
+  await probe.run(mapProbe);
   expect(transition).toHaveBeenCalledExactlyOnceWith({ origin: 'setter' });
   const signal = {
     origin: 'evaluator-field',
@@ -290,9 +310,61 @@ test('XF000 uses the same private synchronous setter in the real async VM bootst
   }});`),
   ).dispose();
   expect(() => projectOffer(f.db, snapshot)).toThrow('not allowed during serialization');
-  expect(isTerminalHostError(failure)).toBe(true);
+  expect(isTerminalHostError(probe.failure())).toBe(true);
   expect(transition).toHaveBeenCalledTimes(2);
 });
+
+for (const operation of ['mint', 'replay'] as const)
+  test(`XF000 private bootstrap refuses legacy SQL ${operation} before touching SQL`, async () => {
+    const f = fixture();
+    if (operation === 'replay') {
+      const install = sqlReplayHost.installSqlReplay;
+      vi.spyOn(sqlReplayHost, 'installSqlReplay').mockImplementationOnce(
+        (vm, db, document, functionId, evaluators, turn) => {
+          // Seed one real legacy-issued callback in host test setup only. Replay
+          // must still pass the private gate installed by the actual XF000 bootstrap.
+          let seeding = true;
+          install(vm, db, document, functionId, evaluators, (work) =>
+            seeding ? work() : turn(work),
+          );
+          try {
+            using mint = vm.getProp(vm.global, '__mintNamedSql');
+            using input = vm.newString(
+              JSON.stringify({
+                operation: 'Select',
+                table: f.table.id,
+                keys: [],
+                order: '',
+                fields: '',
+                distinct: false,
+              }),
+            );
+            using issued = vm.unwrapResult(vm.callFunction(mint, vm.undefined, input));
+            using replay = vm.getProp(issued, 3);
+            expect(vm.typeof(replay)).toBe('function');
+            vm.setProp(vm.global, 'priorReplay', replay);
+          } finally {
+            seeding = false;
+          }
+        },
+      );
+    }
+    const probe = await xf000Probe(f);
+    const active = vi.spyOn(probe.evaluators, 'assertActive');
+    const prepare = vi.spyOn(f.db, 'prepare');
+    const expression =
+      operation === 'mint'
+        ? `instance.createTableOperator('Select','${f.table.id}').getSqlText()`
+        : `priorReplay('Select','${f.table.id}',0)`;
+    await expect(probe.run(`try { ${expression}; } catch(e) {}`)).rejects.toThrow(
+      'unported bridge: SQL replay',
+    );
+    expect(isTerminalHostError(probe.failure())).toBe(true);
+    expect(probe.legacyTurn).not.toHaveBeenCalled();
+    expect(active).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(probe.transition).not.toHaveBeenCalled();
+  });
 
 test('XF110 main and SubList have different receivers on the same retained VM', async () => {
   const f = fixture();
@@ -317,6 +389,95 @@ test('XF110 main and SubList have different receivers on the same retained VM', 
     rules.signalOwnerClose(main, { origin: 'native-catch', error: Error('stale receiver') }),
   ).toThrow('incorrect receiver');
   expect(mainSignal).toHaveBeenCalledTimes(1);
+});
+
+test('XF110 Main alias cannot signal SubList after switching receivers', async () => {
+  const f = fixture();
+  const main = vi.fn(),
+    sublist = vi.fn();
+  const rules = f.rules(
+    { main: new OwnerClose('XF110', main), sublist: new OwnerClose('XF110_SubList', sublist) },
+    f.batch.id,
+  );
+  await body(f, rules, `globalThis.mainAlias=instance; globalThis.mainMap=instance.returnMap;`);
+  rules.setBatchEditing(true);
+  await body(
+    f,
+    rules,
+    `
+    if(instance===mainAlias || instance.returnMap!==mainMap) throw Error('expected distinct receiver and shared Map');
+    globalThis.sublistAlias=instance;
+  `,
+  );
+  rules.setBatchEditing(false);
+  await body(f, rules, `if(instance!==mainAlias) throw Error('main receiver identity changed');`);
+  rules.setBatchEditing(true);
+  await expect(
+    body(
+      f,
+      rules,
+      `
+    if(instance!==sublistAlias) throw Error('SubList receiver identity changed');
+    try { mainAlias.setErrorAndCloseFunction(); } catch (e) {}
+  `,
+    ),
+  ).rejects.toThrow('incorrect receiver');
+  expect(main).not.toHaveBeenCalled();
+  expect(sublist).not.toHaveBeenCalled();
+});
+
+test('Map rejection never invokes a guest error hook that could re-enter owner close', async () => {
+  const f = fixture();
+  const transition = vi.fn(),
+    hook = vi.fn();
+  const rules = f.rules({ main: new OwnerClose('XF200', transition) });
+  rules.enableSyncControl(hook, () => {});
+  await expect(
+    body(
+      f,
+      rules,
+      `
+    const receiver=instance, good=receiver.returnMap;
+    const original=Error;
+    globalThis.Error=function(message){
+      instance.setStatusMessage('error hook ran');
+      receiver.returnMap=good;
+      receiver.setErrorAndCloseFunction();
+      return new original(message);
+    };
+    instance.returnMap={};
+    try { receiver.setErrorAndCloseFunction(); } catch(e) {}
+  `,
+    ),
+  ).rejects.toThrow('registered return Map update refused');
+  expect(hook).not.toHaveBeenCalled();
+  expect(transition).not.toHaveBeenCalled();
+});
+
+test('D16 read-only RETURN_CODE is refused without modifying value or attributes', async () => {
+  const f = fixture();
+  const probe = await xf000Probe(f);
+  await expect(
+    probe.run(`
+    const map=instance.returnMap;
+    Object.defineProperty(map.data,'RETURN_CODE',{value:'20',writable:false,enumerable:true,configurable:true});
+    try { instance.setErrorAndCloseFunction(); } catch(e) {}
+  `),
+  ).rejects.toThrow('registered return Map update refused');
+  const { vm } = probe;
+  // Inspect a descriptor in the test VM; no production serializer reenters a failed owner.
+  using descriptor = vm.unwrapResult(
+    vm.evalCode(
+      `JSON.stringify(Object.getOwnPropertyDescriptor(instance.returnMap.data,'RETURN_CODE'))`,
+    ),
+  );
+  expect(JSON.parse(vm.getString(descriptor))).toEqual({
+    value: '20',
+    writable: false,
+    enumerable: true,
+    configurable: true,
+  });
+  expect(probe.transition).not.toHaveBeenCalled();
 });
 
 for (const wrong of [
@@ -458,43 +619,82 @@ test('private probes fail closed before unported child, SQL or replay dispatch',
   expect(transition).not.toHaveBeenCalled();
 });
 
-test('retained idle VM applies host signals without re-evaluation or budget renewal for guest calls', async () => {
+test('host signal from a running synchronous status callback cannot renew an expired deadline', async () => {
   const f = fixture();
   const transition = vi.fn();
   const owner = new OwnerClose('XF200', transition);
   const rules = f.rules({ main: owner });
   let now = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
-  await body(f, rules, `globalThis.saved=instance.returnMap; saved.put('KEPT',true);`);
-  now += SCRIPT_STEP_BUDGET_MS * 100;
-  const evalCode = vi.spyOn(QuickJSContext.prototype, 'evalCode');
-  rules.signalOwnerClose(owner, { origin: 'native-catch', error: new Error('reader') });
-  expect(evalCode).not.toHaveBeenCalled();
-  await body(
-    f,
-    rules,
-    `if(saved!==instance.returnMap || !saved.get('KEPT') || saved.get('RETURN_CODE')!=='99') throw Error('retained owner lost');`,
-  );
-  expect(transition).toHaveBeenCalledTimes(1);
-
-  // Move the same guest turn past its deadline from the real guard. Repeated
-  // successful synchronous bridge calls must not credit/renew that guest time.
-  bindTransactionGuard(f.db, () => {
-    now += Math.ceil(SCRIPT_STEP_BUDGET_MS / 4);
+  const status = vi.fn(() => {
+    const original = Reflect.get(rules, 'deadline');
+    now = original + 1;
+    try {
+      rules.signalOwnerClose(owner, {
+        origin: 'native-catch',
+        error: new Error('status callback'),
+      });
+    } finally {
+      expect(Reflect.get(rules, 'deadline')).toBe(original);
+    }
   });
+  rules.enableSyncControl(status, () => {});
   await expect(
-    body(
+    body(f, rules, `try {instance.setStatusMessage('expired')} catch(e) {}`),
+  ).rejects.toBeInstanceOf(RuleVMError);
+  expect(status).toHaveBeenCalledTimes(1);
+  expect(transition).not.toHaveBeenCalled();
+});
+
+for (const mode of ['sync', 'async'] as const)
+  test(`${mode} retained idle VM applies host signals without re-evaluation or budget renewal for guest calls`, async () => {
+    const f = fixture();
+    const transition = vi.fn();
+    const owner = new OwnerClose('XF200', transition);
+    const rules = f.rules({ main: owner });
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    if (mode === 'async')
+      await rules.enableAsync(async () => {
+        throw new Error('unexpected host control');
+      });
+    await body(f, rules, `globalThis.saved=instance.returnMap; saved.put('KEPT',true);`, mode);
+    const original = Reflect.get(rules, 'deadline');
+    now += SCRIPT_STEP_BUDGET_MS * 100;
+    expect(now).toBeGreaterThan(original);
+    const evalCode = vi.spyOn(QuickJSContext.prototype, 'evalCode');
+    const evalAsync = vi.spyOn(QuickJSAsyncContext.prototype, 'evalCodeAsync');
+    rules.signalOwnerClose(owner, { origin: 'native-catch', error: new Error('reader') });
+    expect(evalCode).not.toHaveBeenCalled();
+    expect(evalAsync).not.toHaveBeenCalled();
+    expect(Reflect.get(rules, 'deadline')).toBe(original);
+    await body(
       f,
       rules,
-      `
-    for(let i=0;i<40;i++) { instance.setErrorAndCloseFunction(); for(let j=0;j<10000;j++) {} }
-    throw Error('guest deadline renewed');
-  `,
-    ),
-  ).rejects.toBeInstanceOf(RuleVMError);
-  expect(transition.mock.calls.length).toBeGreaterThan(1);
-  expect(transition.mock.calls.length).toBeLessThan(10);
-});
+      `if(saved!==instance.returnMap || !saved.get('KEPT') || saved.get('RETURN_CODE')!=='99') throw Error('retained owner lost');`,
+      mode,
+    );
+    expect(transition).toHaveBeenCalledTimes(1);
+
+    // Move the same guest turn past its deadline from the real guard. Repeated
+    // successful synchronous bridge calls must not credit/renew that guest time.
+    bindTransactionGuard(f.db, () => {
+      now += Math.ceil(SCRIPT_STEP_BUDGET_MS / 4);
+    });
+    await expect(
+      body(
+        f,
+        rules,
+        `
+      for(let i=0;i<40;i++) { instance.setErrorAndCloseFunction(); for(let j=0;j<10000;j++) {} }
+      throw Error('guest deadline renewed');
+    `,
+        mode,
+      ),
+    ).rejects.toBeInstanceOf(RuleVMError);
+    expect(transition.mock.calls.length).toBeGreaterThan(1);
+    expect(transition.mock.calls.length).toBeLessThan(10);
+  });
 
 test('a typed terminal failure cannot be nominated as native catch or evaluator field conversion', async () => {
   const f = fixture();

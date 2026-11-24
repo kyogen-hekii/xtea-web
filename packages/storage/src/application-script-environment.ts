@@ -705,23 +705,46 @@ export function scriptHostEnvironment(
     ${
       privateOwnerClose
         ? `
-    // Private bootstrap only. Capture both the real receiver and the registered
-    // slot updater; neither reads an authored accessor or calls Map.put.
+    // Reflect only on ordinary objects allocated and registered by the adapter.
+    // Rejection is a primitive result, not a guest Error, accessor or proxy trap.
     const __writeOwnerCloseCode=(()=>{
       const own=Object.getOwnPropertyDescriptor, has=Object.hasOwn, extensible=Object.isExtensible;
+      const define=Object.defineProperty, proto=Object.getPrototypeOf, integer=Number.isSafeInteger;
+      const plain=Object.prototype, mapProto=ScriptMap.prototype, arrayProto=Array.prototype;
+      const sameSlot=(object,key,value)=>{
+        const slot=own(object,key);
+        return slot && has(slot,'value') && slot.value===value;
+      };
       return ()=>{
         const slot=own(instance,'returnMap');
-        if(!slot || !has(slot,'value') || !__isScriptMap(slot.value)) throw Error('Unregistered owner return Map');
-        const map=slot.value, storage=__mapBacking(map), code=own(storage,'RETURN_CODE');
-        if(code ? !has(code,'value') || !code.configurable : !extensible(storage))
-          throw Error('Invalid owner RETURN_CODE slot');
-        __putHostMapKey(map,'RETURN_CODE','99');
+        if(!slot || !has(slot,'value')) return false;
+        const map=slot.value, backing=__allocatedMapBacking(map);
+        if(!backing || proto(map)!==mapProto || proto(mapProto)!==plain) return false;
+        const {data,extra,entries}=backing;
+        if(!sameSlot(map,'data',data) || !sameSlot(map,'extra',extra) || !sameSlot(extra,'entries',entries)) return false;
+        if((proto(data)!==null && proto(data)!==plain) || (proto(entries)!==null && proto(entries)!==arrayProto)) return false;
+        const code=own(data,'RETURN_CODE');
+        if(code) {
+          // Same data-slot attributes required by the strict child wire. Never
+          // normalize an illegal descriptor into a valid one on owner close.
+          if(!has(code,'value') || !code.writable || !code.configurable || !code.enumerable) return false;
+          define(data,'RETURN_CODE',{__proto__:null,value:'99'});
+        } else {
+          const epoch=own(map,'version');
+          if(!extensible(data) || !epoch || !has(epoch,'value') || !epoch.writable || !integer(epoch.value) || epoch.value<0) return false;
+          define(map,'version',{__proto__:null,value:epoch.value+1});
+          define(data,'RETURN_CODE',{__proto__:null,value:'99',writable:true,configurable:true,enumerable:true});
+        }
+        return true;
       };
     })();
-    instance.setErrorAndCloseFunction=function setErrorAndCloseFunction() {
-      'use strict';
-      __ownerClose(this===instance);
-    };`
+    const __installOwnerCloseSetter=(receiver,signal)=>{
+      receiver.setErrorAndCloseFunction=function setErrorAndCloseFunction() {
+        'use strict';
+        signal(this===receiver);
+      };
+    };
+    __installOwnerCloseSetter(instance,__ownerClose);`
         : ''
     }
     const session = new Proxy({ createTableOperator: instance.createTableOperator }, {
@@ -779,5 +802,22 @@ export function scriptHostEnvironment(
       userEmployeeNo: { get: () => session.getUserEmployeeNo() },
       userEmailAddress: { get: () => session.getUserEmailAddress() },
     });
+    ${
+      privateOwnerClose && functionType === 'XF110'
+        ? `
+    // XF110_SubList.java:534–541,937–938,969–970: its own receiver,
+    // sharing the main dialog's live parameter and return Maps.
+    const __showOwnerReceiver=((host,define)=>{
+      const sublist=Object.create(Object.getPrototypeOf(instance),Object.getOwnPropertyDescriptors(instance));
+      for(const slot of ['parmMap','returnMap']) define(sublist,slot,{
+        __proto__:null,get:()=>instance[slot],set:value=>{instance[slot]=value;},enumerable:true,configurable:true,
+      });
+      __installOwnerCloseSetter(sublist,__ownerCloseSublist);
+      return editing=>define(host,'instance',{
+        __proto__:null,value:editing?sublist:instance,writable:true,configurable:true,enumerable:false,
+      });
+    })(globalThis,Object.defineProperty);`
+        : ''
+    }
   `;
 }

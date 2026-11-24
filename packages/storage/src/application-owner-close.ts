@@ -57,7 +57,7 @@ export type OwnerCloseRoute = Readonly<{
   db: DatabaseSync;
   receiver: () => OwnerClose | undefined;
   serialization?: () => boolean;
-  guard: () => void;
+  guard: (signal: OwnerCloseSignal) => void;
   failure?: () => Error | undefined;
   rememberFailure: (error: Error) => void;
 }>;
@@ -74,9 +74,11 @@ export class OwnerCloseBridge {
     private readonly options: OwnerCloseRoute,
   ) {}
 
-  createFunction() {
-    return this.vm.newFunction('__ownerClose', (correctReceiver) => {
-      this.#dispatch(undefined, { origin: 'setter' }, this.vm.eq(correctReceiver, this.vm.true));
+  createFunction(owner: OwnerClose | undefined, name = '__ownerClose') {
+    // Bind the setter to the receiver at construction. Active-owner lookup can
+    // revoke its use across a phase change, never redirect a retained alias.
+    return this.vm.newFunction(name, (correctReceiver) => {
+      this.#dispatch(owner, { origin: 'setter' }, this.vm.eq(correctReceiver, this.vm.true));
     });
   }
 
@@ -96,12 +98,12 @@ export class OwnerCloseBridge {
       if (this.#disposed) throw new Error('Owner close: expired VM binding.');
       if ('error' in signal && isTerminalHostError(signal.error)) throw signal.error;
       const live = this.options.receiver();
-      if (!live) throw new Error('Owner close: no active owner.');
-      if (!correctReceiver || (expected && live !== expected))
+      if (!live || !expected) throw new Error('Owner close: no active owner.');
+      if (!correctReceiver || live !== expected)
         throw new Error('Owner close: incorrect receiver.');
       if (this.options.serialization?.() || isOfferProjection(this.options.db))
         throw new Error('Owner close is not allowed during serialization.');
-      this.options.guard();
+      this.options.guard(signal);
       authorizeConnection(this.options.db);
       // The SubList uses its own flow/reply instead of writing main RETURN_CODE.
       if (live.kind !== 'XF110_SubList') {
@@ -112,7 +114,9 @@ export class OwnerCloseBridge {
           result.error.dispose(); // never dump/format a guest error at this boundary
           throw new Error('Owner close: registered return Map update refused.');
         }
-        result.value.dispose();
+        using updated = result.value;
+        if (!this.vm.eq(updated, this.vm.true))
+          throw new Error('Owner close: registered return Map update refused.');
       }
       live[applySignal](signal);
     } catch (cause) {
