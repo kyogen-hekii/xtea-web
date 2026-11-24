@@ -1,0 +1,500 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { closeDatabase, transaction } from '../../packages/storage/src/sqlite';
+import type {
+  SessionWorkspacePort,
+  WorkspaceAdmission,
+  WorkspaceBorrow,
+  WorkspaceCommitEffects,
+  WorkspaceCommitOutcome,
+  WorkspaceCommitReceipt,
+  WorkspaceCommitRequest,
+  WorkspaceDiscard,
+  WorkspaceEpoch,
+  WorkspaceIndependentOutcome,
+  WorkspaceIndependentReceipt,
+  WorkspaceIndependentRequest,
+  WorkspaceOwner,
+  WorkspaceResume,
+  WorkspaceSession,
+  WorkspaceStep,
+  WorkspaceUse,
+  WorkspaceUseRight,
+  WorkspaceWait,
+  WorkspaceWaitRight,
+} from '../../packages/storage/src/application-workspace-port';
+
+type Row = { id: string; value: string };
+type Audit = { token: number; id: string; before: string | null; after: string | null };
+type Version = { id: string; token: number };
+export type TestWorkspaceSnapshot = { rows: Row[]; audit: Audit[]; versions: Version[] };
+export type TestWorkspaceCommand =
+  | { op: 'put'; id: string; value: string }
+  | { op: 'delete'; id: string }
+  | { op: 'read' };
+type StatementResult = TestWorkspaceSnapshot | { count: number };
+export type TestWorkspaceView = {
+  snapshot(): TestWorkspaceSnapshot;
+  run(command: TestWorkspaceCommand): StatementResult;
+  /** Trusted test scope callbacks only (SAVEPOINT, RELEASE, ROLLBACK TO). */
+  scope(sql: string): void;
+};
+
+type Turn = { owners: string[]; right: WorkspaceUseRight; receipt?: WorkspaceCommitReceipt };
+type Session = {
+  identity: WorkspaceSession;
+  epoch: WorkspaceEpoch;
+  db?: DatabaseSync;
+  base?: TestWorkspaceSnapshot;
+  active?: Turn;
+  ending: boolean;
+  settledEnd: boolean;
+  independent: Map<string, WorkspaceIndependentOutcome<StatementResult>>;
+};
+type Waiting = { state: Session; epoch: WorkspaceEpoch; owners: string[]; step: WorkspaceStep };
+
+const lost = { kind: 'ownership-lost' } as const;
+const dependencyConflict = new Error('fixture dependency conflict');
+const fresh = <T>() => Object.freeze({}) as T;
+const schema = `
+  CREATE TABLE item(id TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+  CREATE TABLE xtea_app_audit(token INTEGER PRIMARY KEY, id TEXT NOT NULL, before TEXT, after TEXT) STRICT;
+  CREATE TABLE xtea_app_versions(id TEXT PRIMARY KEY, token INTEGER NOT NULL) STRICT;
+  CREATE TABLE constraint_parent (id INTEGER PRIMARY KEY);
+  CREATE TABLE deferred_failure (id INTEGER REFERENCES constraint_parent(id) DEFERRABLE INITIALLY DEFERRED);
+`;
+
+function snapshot(db: DatabaseSync): TestWorkspaceSnapshot {
+  return {
+    rows: db.prepare('SELECT id, value FROM item ORDER BY id').all() as Row[],
+    audit: db
+      .prepare('SELECT token, id, before, after FROM xtea_app_audit ORDER BY token')
+      .all() as Audit[],
+    versions: db.prepare('SELECT id, token FROM xtea_app_versions ORDER BY id').all() as Version[],
+  };
+}
+function setRow(
+  db: DatabaseSync,
+  id: string,
+  value: string | undefined,
+  token: number | undefined,
+) {
+  if (value === undefined) {
+    db.prepare('DELETE FROM item WHERE id = ?').run(id);
+    db.prepare('DELETE FROM xtea_app_versions WHERE id = ?').run(id);
+  } else {
+    db.prepare('INSERT OR REPLACE INTO item VALUES (?, ?)').run(id, value);
+    db.prepare('INSERT OR REPLACE INTO xtea_app_versions VALUES (?, ?)').run(id, token!);
+  }
+}
+function addAudit(db: DatabaseSync, audit: Audit) {
+  db.prepare('INSERT INTO xtea_app_audit VALUES (?, ?, ?, ?)').run(
+    audit.token,
+    audit.id,
+    audit.before,
+    audit.after,
+  );
+}
+function image(source: TestWorkspaceSnapshot) {
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema);
+  for (const row of source.rows)
+    setRow(db, row.id, row.value, source.versions.find((version) => version.id === row.id)!.token);
+  for (const audit of source.audit) addAudit(db, audit);
+  db.exec('BEGIN');
+  return db;
+}
+function execute(
+  db: DatabaseSync,
+  command: TestWorkspaceCommand,
+  token: () => number,
+): StatementResult {
+  if (command.op === 'read') return snapshot(db);
+  const before = db.prepare('SELECT value FROM item WHERE id = ?').get(command.id)?.value as
+    | string
+    | undefined;
+  const after = command.op === 'put' ? command.value : undefined;
+  if (before === undefined && after === undefined) return { count: 0 };
+  const version = token();
+  setRow(db, command.id, after, version);
+  addAudit(db, { token: version, id: command.id, before: before ?? null, after: after ?? null });
+  return { count: 1 };
+}
+
+/** Test-only adapter for a single fixture table, not a workspace engine. Only its
+ * fixed commands contribute to validation/merge. Rows, audits, and versions are
+ * real SQLite writes, observed from a separate committed connection. */
+export class TestSessionWorkspacePort implements SessionWorkspacePort<
+  TestWorkspaceView,
+  TestWorkspaceCommand,
+  StatementResult
+> {
+  #dir = mkdtempSync(join(tmpdir(), 'xtea-workspace-test-'));
+  #main = new DatabaseSync(join(this.#dir, 'committed.db'));
+  #observer = new DatabaseSync(join(this.#dir, 'committed.db'), { readOnly: true });
+  #sessions = new Map<string, Session>();
+  #rights = new WeakMap<WorkspaceUseRight, Session>();
+  #waiting = new Map<WorkspaceWaitRight, Waiting>();
+  #token = 0;
+  #receipt = 0;
+  readonly calls: string[] = [];
+  readonly commits: WorkspaceCommitRequest[] = [];
+  readonly receipts: (WorkspaceCommitReceipt | WorkspaceIndependentReceipt)[] = [];
+  forcedConflicts = 0;
+  failCommit = false;
+  failRebase = false;
+  failRewind = false;
+
+  constructor() {
+    this.#main.exec(schema);
+  }
+
+  create(identity: WorkspaceSession) {
+    if (this.#sessions.has(identity.sessionId)) throw new Error('Duplicate fixture Session.');
+    this.#sessions.set(identity.sessionId, {
+      identity: { ...identity },
+      epoch: fresh<WorkspaceEpoch>(),
+      ending: false,
+      settledEnd: false,
+      independent: new Map(),
+    });
+  }
+
+  close() {
+    for (const state of this.#sessions.values()) if (state.db) closeDatabase(state.db);
+    this.#observer.close();
+    this.#main.close();
+    rmSync(this.#dir, { recursive: true, force: true });
+  }
+
+  committed() {
+    return snapshot(this.#observer);
+  }
+
+  /** Harness evidence only: never an application data path or admission bypass. */
+  pending(identity: WorkspaceSession) {
+    const db = this.#session(identity)?.db;
+    return db && snapshot(db);
+  }
+
+  borrow(owner: WorkspaceOwner, parent?: WorkspaceUse): WorkspaceAdmission<TestWorkspaceView> {
+    this.calls.push('borrow');
+    const state = this.#session(owner.session);
+    if (!state) return { kind: 'refused', reason: 'missing' };
+    if (parent) {
+      if (this.#owned(parent) !== state) return lost;
+      return this.#admit(state, [...state.active!.owners, owner.ownerId]);
+    }
+    if (state.ending) return { kind: 'refused', reason: 'ending' };
+    if (state.active) return { kind: 'refused', reason: 'busy' };
+    return this.#admit(state, [owner.ownerId]);
+  }
+
+  wait(use: WorkspaceUse, step: WorkspaceStep) {
+    this.calls.push('wait');
+    const state = this.#owned(use);
+    if (!state) return lost;
+    const wait = fresh<WorkspaceWaitRight>();
+    this.#waiting.set(wait, {
+      state,
+      step: { ...step },
+      epoch: state.epoch,
+      owners: state.active!.owners,
+    });
+    state.active = undefined;
+    return { kind: 'waiting', retained: { wait, epoch: state.epoch } } as const;
+  }
+
+  resume(request: WorkspaceResume): WorkspaceAdmission<TestWorkspaceView> {
+    this.calls.push('resume');
+    const parked = this.#waiting.get(request.wait);
+    if (!parked) return { kind: 'refused', reason: 'stale' };
+    const { state, owners, epoch, step } = parked;
+    if (this.#session(request.session) !== state || owners.at(-1) !== request.ownerId)
+      return { kind: 'refused', reason: 'foreign' };
+    if (
+      request.epoch !== epoch ||
+      state.epoch !== epoch ||
+      request.stepId !== step.stepId ||
+      request.approvalId !== step.approvalId ||
+      request.revision !== step.revision
+    )
+      return { kind: 'refused', reason: 'stale' };
+    if (state.active) return { kind: 'refused', reason: 'busy' };
+    this.#waiting.delete(request.wait);
+    return this.#admit(state, owners);
+  }
+
+  returnBorrow(use: WorkspaceUse | WorkspaceWait) {
+    this.calls.push('return');
+    if ('wait' in use) {
+      const parked = this.#waiting.get(use.wait);
+      if (!parked || parked.epoch !== use.epoch || parked.state.ending) return lost;
+      this.#waiting.delete(use.wait);
+      return { kind: 'returned' } as const;
+    }
+    const state = this.#owned(use);
+    if (!state) return lost;
+    const owners = state.active!.owners.slice(0, -1);
+    if (!owners.length && state.ending) return lost;
+    state.active = undefined;
+    return {
+      kind: 'returned',
+      parent: owners.length ? this.#issue(state, owners) : undefined,
+    } as const;
+  }
+
+  rewind(use: WorkspaceUse) {
+    this.calls.push('rewind');
+    const state = this.#owned(use);
+    if (!state) return lost;
+    if (this.failRewind)
+      return { kind: 'failed', cause: new Error('injected rewind failure') } as const;
+    return this.#replace(state);
+  }
+
+  commit(request: WorkspaceCommitRequest): WorkspaceCommitOutcome {
+    this.calls.push('commit');
+    this.commits.push(request);
+    const { use, outputIds, ...checkpoint } = request;
+    const state = this.#owned(use);
+    if (
+      !state ||
+      state !== this.#session(checkpoint.session) ||
+      state.active!.owners.at(-1) !== checkpoint.ownerId
+    )
+      return lost;
+    if ((state.ending && !state.settledEnd) !== (checkpoint.reason === 'explicit-end')) return lost;
+    const base = state.base!;
+    const local = snapshot(state.db!);
+    const baseTokens = new Set(base.audit.map((entry) => entry.token));
+    const delta = local.audit.filter((entry) => !baseTokens.has(entry.token));
+    const touched = new Set(delta.map((entry) => entry.id));
+    try {
+      const effects = transaction(this.#main, () => {
+        const main = snapshot(this.#main);
+        const version = (view: TestWorkspaceSnapshot, id: string) =>
+          view.versions.find((row) => row.id === id)?.token;
+        if (
+          this.forcedConflicts > 0 ||
+          [...touched].some((id) => version(base, id) !== version(main, id))
+        ) {
+          if (this.forcedConflicts) this.forcedConflicts--;
+          throw dependencyConflict;
+        }
+        for (const id of touched)
+          setRow(
+            this.#main,
+            id,
+            local.rows.find((row) => row.id === id)?.value,
+            version(local, id),
+          );
+        for (const row of delta) addAudit(this.#main, row);
+        if (this.failCommit) {
+          this.failCommit = false;
+          this.#main.exec('INSERT INTO deferred_failure VALUES (1)');
+        }
+        return this.#effects(delta.length, outputIds);
+      });
+      const receipt = Object.freeze({
+        ...checkpoint,
+        ...effects,
+        id: this.#id(),
+        epoch: use.epoch,
+      });
+      this.receipts.push(receipt);
+      state.active!.receipt = receipt;
+      if (checkpoint.reason === 'explicit-end') state.settledEnd = true;
+      return { kind: 'committed', receipt };
+    } catch (cause) {
+      if (cause === dependencyConflict)
+        return {
+          kind: 'merge-conflict',
+          checkpoint,
+          epoch: use.epoch,
+          reason: dependencyConflict.message,
+        };
+      return { kind: 'failed', cause };
+    }
+  }
+
+  rebase({ use, receipt }: { use: WorkspaceUse; receipt: WorkspaceCommitReceipt }) {
+    this.calls.push('rebase');
+    const state = this.#owned(use, true);
+    if (!state || state.active!.receipt !== receipt) return lost;
+    if (this.failRebase)
+      return { kind: 'failed', cause: new Error('injected rebase failure') } as const;
+    return this.#replace(state);
+  }
+
+  trial<T>(use: WorkspaceUse, probe: (view: TestWorkspaceView) => T) {
+    this.calls.push('trial');
+    const state = this.#owned(use);
+    if (!state) return lost;
+    const db = image(snapshot(state.db!));
+    let token = this.#token;
+    try {
+      const result = probe(
+        this.#view(
+          () => db,
+          () => ++token,
+        ),
+      );
+      if (result instanceof Promise) throw new Error('Asynchronous trial probe.');
+      return { kind: 'probed', result } as const;
+    } catch (cause) {
+      return { kind: 'failed', cause } as const;
+    } finally {
+      closeDatabase(db);
+    }
+  }
+
+  executeIndependent(
+    request: WorkspaceIndependentRequest<TestWorkspaceCommand>,
+  ): WorkspaceIndependentOutcome<StatementResult> {
+    this.calls.push('independent');
+    const { session, origin, command, statementId } = request;
+    const state = this.#session(session);
+    if (!state) return { kind: 'refused', reason: 'missing' };
+    if (origin.kind === 'owner') {
+      if (state !== this.#owned(origin.use) || state.active!.owners.at(-1) !== origin.ownerId)
+        return lost;
+      if (state.ending && !state.settledEnd) return { kind: 'refused', reason: 'ending' };
+    } else if (state.ending || state.active)
+      return { kind: 'refused', reason: state.ending ? 'ending' : 'busy' };
+    const previous = state.independent.get(statementId);
+    if (previous) return previous;
+    try {
+      let execution: WorkspaceIndependentOutcome<StatementResult>;
+      if (command.op === 'read') execution = { kind: 'executed', result: this.committed() };
+      else {
+        const { result, effects } = transaction(this.#main, () => {
+          const result = execute(this.#main, command, () => ++this.#token) as { count: number };
+          return { result, effects: this.#effects(result.count, []) };
+        });
+        const receipt = Object.freeze({ ...effects, session, statementId, id: this.#id() });
+        this.receipts.push(receipt);
+        execution = { kind: 'executed', result, receipt };
+      }
+      state.independent.set(statementId, execution);
+      return execution;
+    } catch (cause) {
+      return { kind: 'failed', cause };
+    }
+  }
+
+  beginEnd(owner: WorkspaceOwner): WorkspaceAdmission<TestWorkspaceView> {
+    this.calls.push('begin-end');
+    const state = this.#session(owner.session);
+    if (!state) return { kind: 'refused', reason: 'missing' };
+    if (state.ending) return { kind: 'refused', reason: 'ending' };
+    if (state.active || [...this.#waiting.values()].some((wait) => wait.state === state))
+      return { kind: 'refused', reason: 'busy' };
+    state.ending = true;
+    return this.#admit(state, [owner.ownerId]);
+  }
+
+  finishEnd(use: WorkspaceUse) {
+    this.calls.push('finish-end');
+    const state = this.#owned(use);
+    if (!state?.ending || !state.settledEnd || state.active!.owners.length !== 1) return lost;
+    this.#discard(state, true);
+    return { kind: 'ended' } as const;
+  }
+
+  forceDiscard(identity: WorkspaceSession, discard: WorkspaceDiscard) {
+    this.calls.push(discard.kind === 'fault' ? 'discard-fault' : 'discard-lifecycle');
+    const state = this.#session(identity);
+    if (discard.kind === 'fault' && (!state || state !== this.#owned(discard.use, true)))
+      return lost;
+    if (state) this.#discard(state, discard.kind !== 'fault' || state.ending);
+    return { kind: 'discarded' } as const;
+  }
+
+  #session(identity: WorkspaceSession) {
+    const state = this.#sessions.get(identity.sessionId);
+    if (
+      state?.identity.projectId === identity.projectId &&
+      state.identity.definitionId === identity.definitionId &&
+      state.identity.definitionRevision === identity.definitionRevision
+    )
+      return state;
+  }
+
+  #owned(use: WorkspaceUse, includeCommitted = false) {
+    const state = this.#rights.get(use.right);
+    if (
+      state?.active?.right === use.right &&
+      state.epoch === use.epoch &&
+      (includeCommitted || !state.active.receipt)
+    )
+      return state;
+  }
+
+  #admit(state: Session, owners: string[]) {
+    return { kind: 'borrowed', borrow: this.#issue(state, owners) } as const;
+  }
+
+  #issue(state: Session, owners: string[]): WorkspaceBorrow<TestWorkspaceView> {
+    if (!state.db) {
+      state.base = this.committed();
+      state.db = image(state.base);
+    }
+    const right = fresh<WorkspaceUseRight>();
+    const use = { right, epoch: state.epoch };
+    state.active = { right, owners };
+    this.#rights.set(right, state);
+    return {
+      ...use,
+      view: this.#view(
+        () => {
+          if (!this.#owned(use)) throw new Error('Stale fixture workspace view.');
+          return state.db!;
+        },
+        () => ++this.#token,
+      ),
+    };
+  }
+
+  #view(db: () => DatabaseSync, token: () => number): TestWorkspaceView {
+    return {
+      snapshot: () => snapshot(db()),
+      run: (command) => execute(db(), command, token),
+      scope: (sql) => db().exec(sql),
+    };
+  }
+
+  #replace(state: Session) {
+    const owners = state.active!.owners;
+    closeDatabase(state.db!);
+    state.db = undefined;
+    state.epoch = fresh<WorkspaceEpoch>();
+    return this.#admit(state, owners);
+  }
+
+  #discard(state: Session, remove: boolean) {
+    if (state.db) closeDatabase(state.db);
+    state.db = state.active = state.base = undefined;
+    state.epoch = fresh<WorkspaceEpoch>();
+    for (const [right, pending] of this.#waiting)
+      if (pending.state === state) this.#waiting.delete(right);
+    if (remove) this.#sessions.delete(state.identity.sessionId);
+  }
+
+  #id() {
+    return `receipt-${++this.#receipt}`;
+  }
+
+  #effects(count: number, outputIds: readonly string[]): WorkspaceCommitEffects {
+    return {
+      changedRows: count,
+      auditRows: count,
+      revision: String(
+        this.#main.prepare('SELECT COUNT(*) AS count FROM xtea_app_audit').get()!.count,
+      ),
+      outputIds: Object.freeze([...outputIds]),
+    };
+  }
+}
