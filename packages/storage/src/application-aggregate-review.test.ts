@@ -1,4 +1,5 @@
 import { test, expect } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,14 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { ProjectStore } from './index';
+import { OwnerClose } from './application-owner-close';
+import { RegisteredOfferProjection } from './application-offer-projection';
+import { RuleExecution } from './application-rule-execution';
+import { bindSession, newRuntimeSession } from './application-session';
+import { executeTableOperator } from './application-table-operator';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
@@ -44,8 +52,8 @@ function fixture() {
     store.saveApplication(id, revision, definition);
     store.applyApplication(id, revision + 1, document.id);
   };
-  const raw = () => {
-    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  const raw = (view?: DatabaseSync) => {
+    const db = view ?? openDatabase(join(store.root, id, 'data.sqlite3'));
     try {
       return {
         header: db
@@ -65,7 +73,7 @@ function fixture() {
         versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
       };
     } finally {
-      db.close();
+      if (!view) db.close();
     }
   };
   const start = (functionId = fn.id, parameters: Record<string, unknown> = key) =>
@@ -130,6 +138,189 @@ function input(snapshot: AppAggregate): AggregateWrite {
     })),
   };
 }
+
+test('4b keeps the live aggregate field/Map across wait and rewind without exporting projection SQL', async () => {
+  const f = fixture();
+  const table = f.document.tables[0]!;
+  f.fn.scripts.push(
+    script(
+      'install',
+      'AR',
+      'AR()',
+      `
+      globalThis.held=instance.returnMap; globalThis.reads=0; globalThis.armed=false;
+      Object.defineProperty(Review_PROJECT_TITLE,'warning',{get(){
+        if(!armed) return '';
+        armed=false; reads++;
+        const read=()=>{const op=instance.createTableOperator('Select','Review_PROJECT');if(!op.next())throw Error('missing row');return op.getValueOf('TITLE');};
+        const title=read();
+        const count=instance.createTableOperator("UPDATE Review_PROJECT SET TITLE='getter only' WHERE CODE='A'").execute();
+        const reread=read();
+        if(count!==1 || reread!=='getter only') throw Error('getter SQL did not share its disposable image: '+count+' / '+reread);
+        held.put('GETTER',title+':'+reads);
+        if(held.get('THROW')) throw Error('ordinary recovery getter');
+        return title+':'+reads;
+      }});`,
+    ),
+    script(
+      'suspend',
+      'BU',
+      'AS()',
+      `instance.setStatusMessage('wait'); held.put('RESUMED',held===instance.returnMap);`,
+    ),
+  );
+  f.apply();
+  const definitionRevision = f.store.application(f.id).activeRevision!;
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  const session = newRuntimeSession(db, f.document, definitionRevision);
+  bindSession(db, session, f.document);
+  const prefix = f.raw();
+  const identity = {
+    sessionId: session.id,
+    projectId: f.id,
+    definitionId: f.document.id,
+    definitionRevision,
+  };
+  const { port, calls, receipts } = testApplicationWorkspacePort(db, identity);
+  const tx = new ApplicationTransactionCoordinator(port, identity);
+  const admitted = tx.borrow(f.fn.id);
+  if (admitted.kind !== 'owned') throw Error('workspace admission');
+  const { owner } = admitted;
+  const projection = new RegisteredOfferProjection(tx, owner, f.document);
+  const close = new OwnerClose('XF310', () => {}, { coordinator: tx, owner });
+  const rules = new RuleExecution(
+    db,
+    f.document,
+    f.fn.id,
+    {},
+    undefined,
+    undefined,
+    { main: close },
+    projection,
+  );
+  const values = { ...f.key, TITLE: 'before' };
+  const scope = Object.fromEntries(
+    Object.entries(values).map(([id, value]) => [table.id + '.' + id, value]),
+  );
+  const live = () => tx.manual(owner, f.raw);
+  const update = (title: string) =>
+    tx.manual(owner, (view) =>
+      expect(
+        executeTableOperator(view, f.document, {
+          operation: 'update',
+          table: table.id,
+          sqlConstructor: true,
+          order: '',
+          fields: '',
+          distinct: false,
+          keys: [],
+          sqlText: `UPDATE Review_PROJECT SET TITLE='${title}' WHERE CODE='A'`,
+        }),
+      ).toBe(1),
+    );
+  const arm = (fail: boolean) =>
+    rules.run([script('arm', 'execute', '', `armed=true;held.put('THROW',${fail});`)], 'arm');
+  let markWaiting!: () => void;
+  let release!: () => void;
+  const waiting = new Promise<void>((ready) => {
+    markWaiting = ready;
+  });
+  const resume = new Promise<void>((ready) => {
+    release = ready;
+  });
+  let suspended: Promise<RecordValues> | undefined;
+  try {
+    await rules.enableAsync(async (input) => {
+      expect(input.action).toBe('status');
+      expect(tx.wait(owner, { stepId: 'resume-projection' }).kind).toBe('waiting');
+      markWaiting();
+      await resume;
+      return null;
+    });
+    await rules.evaluateAsync(table, f.fn, values, 'AR', 'AR()', undefined, scope);
+    update('pending A');
+    const a = live();
+    arm(false);
+    expect(rules.states(scope).Review_PROJECT_TITLE!.warning).toBe('pending A:1');
+    expect(live()).toEqual(a);
+    expect(f.raw()).toEqual(prefix);
+    expect(receipts).toEqual([]);
+
+    suspended = rules.evaluateAsync(table, f.fn, values, 'BU', 'AS()', undefined, scope);
+    await Promise.race([waiting, suspended]);
+    expect(calls).toEqual(['trial', 'wait']);
+    expect(f.raw()).toEqual(prefix);
+    expect(tx.resume(owner, { stepId: 'resume-projection', epoch: admitted.epoch }).kind).toBe(
+      'resumed',
+    );
+    expect(live()).toEqual(a);
+    const rewound = tx.rewind(owner);
+    expect(rewound.kind).toBe('rewound');
+    if (rewound.kind === 'rewound') expect(rewound.epoch).not.toBe(admitted.epoch);
+    expect(live()).toEqual(prefix);
+    release();
+    await suspended;
+    rules.signalOwnerClose(close, {
+      origin: 'operator-constructor',
+      diagnostic: 'host-classified constructor result',
+    });
+    expect(rules.returnMap()).toMatchObject({
+      RESUMED: true,
+      RETURN_CODE: '99',
+      GETTER: 'pending A:1',
+    });
+    expect(close.lastSignal?.origin).toBe('operator-constructor');
+
+    arm(true);
+    expect(() => rules.states(scope)).toThrow('ordinary recovery getter');
+    expect(rules.returnMap()).toMatchObject({ GETTER: 'before:2', RETURN_CODE: '99' });
+    expect(live()).toEqual(prefix);
+    update('real B');
+    const b = live();
+    arm(false);
+    expect(rules.states(scope).Review_PROJECT_TITLE!.warning).toBe('real B:3');
+    expect(live()).toEqual(b);
+    expect(f.raw()).toEqual(prefix);
+    expect(b.audit.slice(prefix.audit.length)).toMatchObject([
+      {
+        operation: 'operator-update',
+        before_json: expect.stringContaining('before'),
+        after_json: expect.stringContaining('real B'),
+      },
+    ]);
+    expect(b.versions).not.toEqual(prefix.versions);
+    expect(tx.checkpoint(owner, 'real-B', { kind: 'explicit', permitted: true })).toMatchObject({
+      kind: 'committed',
+      receipt: { changedRows: 1, auditRows: 1, outputIds: [] },
+    });
+    expect(f.raw()).toEqual(b);
+    arm(false);
+    expect(rules.states(scope).Review_PROJECT_TITLE!.warning).toBe('real B:4');
+    projection.close();
+    projection.close();
+    expect(tx.retire(owner)).toEqual({ kind: 'returned' });
+    expect(calls).toEqual([
+      'trial',
+      'wait',
+      'resume',
+      'rewind',
+      'trial',
+      'trial',
+      'commit',
+      'rebase',
+      'trial',
+    ]);
+    expect(receipts).toHaveLength(1);
+    expect(f.raw()).toEqual(b);
+  } finally {
+    release();
+    await suspended?.catch(() => {});
+    rules.close();
+    db.close();
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
 
 test('RV-ACC-1111A-02 XF310 header/detail native empty numeric setters preserve CHECK and write zero', async () => {
   const f = fixture();

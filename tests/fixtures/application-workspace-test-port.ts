@@ -60,7 +60,7 @@ const lost = { kind: 'ownership-lost' } as const;
 const dependencyConflict = new Error('fixture dependency conflict');
 const fresh = <T>() => Object.freeze({}) as T;
 
-/** SQL integration variant for 4a: one test Session/project and no competing writer.
+/** SQL integration variant for 4a/4b: one test Session/project and no competing writer.
  * Pending application data stays under a SQLite transaction; a separate connection
  * can observe commits. This does not model production workspace merge or admission. */
 export function testApplicationWorkspacePort(
@@ -74,6 +74,7 @@ export function testApplicationWorkspacePort(
   let active:
     | { owner: string; right: WorkspaceUseRight; receipt?: WorkspaceCommitReceipt }
     | undefined;
+  let parked: (WorkspaceWait & WorkspaceStep & { owner: string }) | undefined;
   const auditCount = () =>
     Number(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n);
   let baseAudit = auditCount();
@@ -98,12 +99,41 @@ export function testApplicationWorkspacePort(
   const port: SessionWorkspacePort<DatabaseSync> = {
     borrow(owner, parent) {
       if (!sameSession(owner.session)) return { kind: 'refused', reason: 'foreign' };
-      if (active || parent) return { kind: 'refused', reason: 'busy' };
+      if (active || parked || parent) return { kind: 'refused', reason: 'busy' };
       return admit(owner.ownerId);
     },
-    returnBorrow(use) {
-      if (!('right' in use) || !owned(use) || active?.receipt) return lost;
+    wait(use, step) {
+      if (!owned(use) || !active || active.receipt) return lost;
+      const retained = { wait: fresh<WorkspaceWaitRight>(), epoch };
+      parked = { ...step, ...retained, owner: active.owner };
       active = undefined;
+      calls.push('wait');
+      return { kind: 'waiting', retained };
+    },
+    resume(request) {
+      if (
+        !parked ||
+        request.wait !== parked.wait ||
+        request.epoch !== epoch ||
+        request.stepId !== parked.stepId ||
+        request.approvalId !== parked.approvalId ||
+        request.revision !== parked.revision
+      )
+        return { kind: 'refused', reason: 'stale' };
+      if (!sameSession(request.session) || request.ownerId !== parked.owner)
+        return { kind: 'refused', reason: 'foreign' };
+      parked = undefined;
+      calls.push('resume');
+      return admit(request.ownerId);
+    },
+    returnBorrow(use) {
+      if ('wait' in use) {
+        if (parked?.wait !== use.wait || parked.epoch !== use.epoch) return lost;
+        parked = undefined;
+      } else {
+        if (!owned(use) || active?.receipt) return lost;
+        active = undefined;
+      }
       return { kind: 'returned' };
     },
     rewind(use) {
@@ -167,12 +197,10 @@ export function testApplicationWorkspacePort(
       if (!sameSession(session) || (discard.kind === 'fault' && !owned(discard.use))) return lost;
       calls.push('discard');
       if (db.isTransaction) db.exec('ROLLBACK');
-      active = undefined;
+      active = parked = undefined;
       epoch = fresh<WorkspaceEpoch>();
       return { kind: 'discarded' };
     },
-    wait: () => lost,
-    resume: () => lost,
     executeIndependent: () => lost,
     beginEnd: () => lost,
     finishEnd: () => lost,

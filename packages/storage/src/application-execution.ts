@@ -121,6 +121,7 @@ import {
   primitiveGuestString,
   projectOffer,
   readGuestError,
+  type RegisteredOfferProjection,
 } from './application-offer-projection';
 import { CheckList } from './application-check-list';
 import { ProtectedFieldReadError } from './application-reference-table';
@@ -214,6 +215,21 @@ export type ExecutionFrameObserver = {
   leave: (frame: ExecutionFrame) => void;
 };
 
+function readXf000Snapshot(
+  db: DatabaseSync,
+  vm: QuickJSContext,
+  command: (action: string) => QuickJSHandle,
+  updates: readonly string[],
+  projection?: RegisteredOfferProjection,
+) {
+  const read = () => {
+    for (const update of updates) if (update) command(update).dispose();
+    using result = command('result');
+    return JSON.parse(primitiveGuestString(vm, result));
+  };
+  return projection ? projection.run(read) : projectOffer(db, read);
+}
+
 /** The XF000 VM bootstrap is also a private host construction seam. No ScriptExecution
  * entry configures owner-close yet; the harness can exercise it without a legacy root run. */
 export function createXf000VmOwner(
@@ -224,12 +240,20 @@ export function createXf000VmOwner(
   transfer: MapTransfer | undefined,
   bridges: readonly QuickJSHandle[],
   unwrap: (result: ReturnType<QuickJSContext['evalCode']>, label: string) => QuickJSHandle,
-  route?: OwnerCloseRoute,
+  route?: OwnerCloseRoute & { projection?: RegisteredOfferProjection },
 ) {
+  const projection = route?.projection;
+  if (projection && route) projection.assertReceiver(route.receiver(), route.db);
   const close =
     route &&
     new OwnerCloseBridge(vm, {
       ...route,
+      serialization: () => projection?.serializing === true || route.serialization?.() === true,
+      failure: () => projection?.failure ?? route.failure?.(),
+      guard: () => {
+        route.guard();
+        projection?.authorize();
+      },
       receiver: () => {
         const owner = route.receiver();
         if (owner && owner.kind !== 'XF000')
@@ -238,25 +262,83 @@ export function createXf000VmOwner(
       },
     });
   let command: QuickJSHandle | undefined;
+  const privateBridges: QuickJSHandle[] = [];
   try {
+    // The registered snapshot harness can exercise only synchronous TableOperator
+    // calls during serialization. Never fall back to supplied legacy SQL, replay,
+    // control, or I/O adapters elsewhere in this private XF000 graph (2c/3a).
+    const setters = [...bridges];
+    if (projection && route) {
+      if (setters.length !== 9) throw new Error('Incorrect XF000 projection bridge set.');
+      const refuse = (name: string) => {
+        const error = terminalHostError(
+          new Error('Webの画面表示中・未登録の処理では実行できません: ' + name),
+        );
+        if (projection.serializing) projection.poison(error);
+        route.rememberFailure(error);
+        throw error;
+      };
+      const own = (handle: QuickJSHandle) => {
+        privateBridges.push(handle);
+        return handle;
+      };
+      for (const [index, name] of [
+        [0, 'Session'],
+        [2, 'Evaluator'],
+        [3, 'Evaluator compile'],
+        [4, 'executeScript'],
+        [5, 'control'],
+      ] as const)
+        setters[index] = own(vm.newFunction(name, () => refuse(name)));
+      setters[1] = own(
+        vm.newFunction('__table', (request) => {
+          if (!projection.serializing) return refuse('TableOperator');
+          projection.assertReceiver(route.receiver());
+          const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
+          return vm.newString(JSON.stringify(projection.table(input, functionId) ?? null));
+        }),
+      );
+      for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
+        vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
+    }
     using factory = unwrap(
       vm.evalCode(xf000Environment(functionId, methods, parameters, transfer, !!close)),
       'environment',
     );
     using setter = close?.createFunction();
     command = unwrap(
-      vm.callFunction(factory, vm.global, setter ? [...bridges, setter] : [...bridges]),
+      vm.callFunction(factory, vm.global, setter ? [...setters, setter] : setters),
       'environment',
     );
     if (close) {
       using action = vm.newString('ownerCloseMapWriter');
       close.bindMapWriter(unwrap(vm.callFunction(command, vm.undefined, action), 'environment'));
     }
-    return { command, close };
+    const snapshot =
+      projection &&
+      route &&
+      ((...updates: string[]) => {
+        projection.assertReceiver(route.receiver());
+        const failure = route.failure?.();
+        if (failure) throw failure;
+        return readXf000Snapshot(
+          route.db,
+          vm,
+          (action) => {
+            using name = vm.newString(action);
+            return unwrap(vm.callFunction(command!, vm.undefined, name), action);
+          },
+          updates,
+          projection,
+        );
+      });
+    return { command, close, snapshot };
   } catch (error) {
     command?.dispose();
     close?.dispose();
     throw error;
+  } finally {
+    for (const handle of privateBridges) handle.dispose();
   }
 }
 
@@ -6337,11 +6419,7 @@ export class ScriptExecution {
         return unwrap(vm.callFunction(owner!, vm.undefined, action), name);
       };
       const readSnapshot = (...updates: string[]) =>
-        projectOffer(this.db, () => {
-          for (const update of updates) if (update) command(update).dispose();
-          using result = command('result');
-          return JSON.parse(primitiveGuestString(vm, result));
-        });
+        readXf000Snapshot(this.db, vm, command, updates);
       let stickyError = false;
       for (;;) {
         // A clean parent can carry an uncommitted in-memory session draft into a

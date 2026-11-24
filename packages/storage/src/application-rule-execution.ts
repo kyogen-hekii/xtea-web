@@ -70,6 +70,7 @@ import {
   primitiveGuestString,
   projectOffer,
   readGuestError,
+  type RegisteredOfferProjection,
 } from './application-offer-projection';
 
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
@@ -160,7 +161,17 @@ export class RuleExecution {
   private readonly ownerClose?: OwnerCloseReceivers;
   private ownerCloseBridge?: OwnerCloseBridge;
   projectOffer<T>(work: () => T): T {
-    return this.aggregateOwner ? projectOffer(this.db, work) : work();
+    if (!this.registeredProjection)
+      return this.aggregateOwner ? projectOffer(this.db, work) : work();
+    try {
+      this.registeredProjection.assertReceiver(
+        this.batchEditing ? this.ownerClose?.sublist : this.ownerClose?.main,
+      );
+      return this.registeredProjection.run(work);
+    } catch (error) {
+      this.rememberHostFailure(error);
+      throw error;
+    }
   }
 
   private get aggregateOwner() {
@@ -320,7 +331,9 @@ export class RuleExecution {
     private transfer?: MapTransfer,
     private initialReturn?: InitialReturnEdits,
     ownerClose?: OwnerCloseReceivers,
+    private readonly registeredProjection?: RegisteredOfferProjection,
   ) {
+    registeredProjection?.assertReceiver(ownerClose?.main, db);
     if (ownerClose) {
       const kind = document.functions.find((fn) => fn.id === functionId)?.type;
       if (
@@ -367,6 +380,7 @@ export class RuleExecution {
   private context(turn: HostSerializationTurn | typeof ruleBodyTurn): QuickJSContext;
   private context(_turn?: HostSerializationTurn | typeof ruleBodyTurn) {
     if (this.terminalHostFailure) throw this.terminalHostFailure;
+    if (this.registeredProjection?.failure) throw this.registeredProjection.failure;
     if (this.vmFailure) throw new RuleVMError(this.vmFailure);
     if (this.closed) throw new Error('終了したルール実行は再利用できません。');
     if (this.vm) return this.vm;
@@ -416,13 +430,14 @@ export class RuleExecution {
         db: this.db,
         receiver: () => (this.batchEditing ? this.ownerClose!.sublist : this.ownerClose!.main),
         serialization: () => this.serializationTurns > 0,
-        failure: () => this.terminalHostFailure,
+        failure: () => this.terminalHostFailure ?? this.registeredProjection?.failure,
         guard: () => {
           if (this.closed || this.pendingHostControls)
             throw new Error('Owner close: the rule VM is not on its guest turn.');
           if (this.vmFailure || Date.now() > this.deadline)
             throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
           evaluators.assertActive();
+          this.registeredProjection?.authorize();
           this.countApi();
         },
         rememberFailure: (error) => this.rememberHostFailure(error),
@@ -438,7 +453,14 @@ export class RuleExecution {
         throw error;
       }
     };
+    const guardProjected = (operation: string) => {
+      if (this.registeredProjection?.serializing)
+        throw this.registeredProjection.poison(
+          new Error('Webの画面表示中は実行できません: ' + operation),
+        );
+    };
     const guardControl = (action: string) => {
+      guardProjected(action);
       if (action !== 'status' && action !== 'log') legacyOnly(action);
     };
     const bridge = <T>(name: string, run: (input: T) => unknown) => {
@@ -490,6 +512,7 @@ export class RuleExecution {
     const pending = new Map<number, { cache: string; source: string }>();
     let nextProgram = 0;
     bridge('__dynamicProgram', (input: string | number) => {
+      guardProjected('executeScript');
       if (typeof input === 'number') {
         const selected = pending.get(Math.abs(input));
         pending.delete(Math.abs(input));
@@ -519,6 +542,7 @@ export class RuleExecution {
       return { ...program, token: nextProgram };
     });
     bridge('__session', (input: { name: string; args: unknown[] }) => {
+      guardProjected(input.name);
       legacyOnly('Session');
       evaluators.assertActive();
       if (!Object.hasOwn(methods, input.name))
@@ -552,6 +576,8 @@ export class RuleExecution {
       }
     });
     bridge('__table', (input: OperatorRequest) => {
+      if (this.serializationTurns && this.registeredProjection?.serializing)
+        return this.registeredProjection.table(input, this.functionId);
       legacyOnly('TableOperator');
       evaluators.assertActive();
       const result = executeTableOperator(this.db, this.document, input, this.functionId);
@@ -563,7 +589,11 @@ export class RuleExecution {
         evaluators.noteWrite();
       return result;
     });
-    if (this.offerLog) bridge('__processLog', (text: string) => this.offerLog!(text));
+    if (this.offerLog)
+      bridge('__processLog', (text: string) => {
+        guardProjected('log');
+        return this.offerLog!(text);
+      });
     if (this.asyncVm && this.control) {
       const handle = this.asyncVm.newAsyncifiedFunction('__control', (request) => {
         if (this.terminalHostFailure) throw this.terminalHostFailure;

@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { newAsyncContext, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -29,6 +30,12 @@ import {
 } from './application-runtime';
 import { bindSession, newRuntimeSession } from './application-session';
 import { RuleExecution } from './application-rule-execution';
+import { createXf000VmOwner } from './application-execution';
+import { RegisteredOfferProjection } from './application-offer-projection';
+import { OwnerClose } from './application-owner-close';
+import { bindTransactionGuard } from './connection-authorization';
+import { executeTableOperator } from './application-table-operator';
+import { isTerminalHostError, StorageError } from './errors';
 
 const script = (text: string, event = 'execute', phase = ''): ModelScript => ({
   id: randomUUID(),
@@ -190,6 +197,206 @@ for (const operation of ['commit', 'rollback'] as const)
         pending: 'discard',
       });
     });
+
+test.each([
+  'recovery',
+  'sql',
+  'ownership',
+  'commit',
+  'rollback',
+  'dialog',
+  'I/O',
+  'numbering',
+] as const)(
+  '4b imported XF000 snapshot: %s never lends the real commit lane to a getter',
+  async (scenario) => {
+    const xml = `<System Name="RecoveryScope">
+      <Table ID="H" Name="Rows"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="TITLE" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="ID"/></Table>
+      <Function ID="Edit" Type="XF200" PrimaryTable="H"><Field DataSource="H.ID"/><Field DataSource="H.TITLE"/></Function>
+      <Function ID="Root" Type="XF000"/>
+    </System>`;
+    const { bundle, sources } = importLegacyFiles({
+      name: 'recovery.xeaf',
+      files: [{ name: 'recovery.xeaf', base64: Buffer.from(xml).toString('base64') }],
+    });
+    const definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+    );
+    const document = definition.documents[0]!;
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-projection-recovery-')));
+    const id = store.create({ name: '4b projection' }).id;
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, document.id);
+    store.writeApplicationRecord(id, 'Edit', 'create', {
+      definitionRevision: 1,
+      values: { ID: '1', TITLE: 'P' },
+    });
+    const path = join(store.root, id, 'data.sqlite3');
+    const db = openDatabase(path);
+    const observer = new DatabaseSync(path, { readOnly: true });
+    const vm = await newAsyncContext();
+    const header = quote(physicalTable(db, document.id, 'H'));
+    const snapshot = (view: DatabaseSync) => ({
+      rows: view.prepare(`SELECT * FROM ${header}`).all(),
+      audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+    });
+    let boot: ReturnType<typeof createXf000VmOwner> | undefined;
+    try {
+      if (scenario === 'sql')
+        db.exec(`CREATE TRIGGER fault BEFORE UPDATE ON ${header}
+        WHEN NEW.TITLE='getter' BEGIN SELECT RAISE(ROLLBACK,'scratch transaction lost'); END;`);
+      const prefix = snapshot(observer);
+      const identity = {
+        sessionId: 'projection-session',
+        projectId: id,
+        definitionId: document.id,
+        definitionRevision: 1,
+      };
+      const { port, calls, receipts } = testApplicationWorkspacePort(db, identity);
+      const tx = new ApplicationTransactionCoordinator(port, identity);
+      const admitted = tx.borrow('Root');
+      if (admitted.kind !== 'owned') throw Error('workspace admission');
+      const { owner } = admitted;
+      const projection = new RegisteredOfferProjection(tx, owner, document);
+      let hostFailure: Error | undefined;
+      let legacyCalls = 0;
+      const close = new OwnerClose('XF000', () => {}, { coordinator: tx, owner });
+      const unwrap = (result: ReturnType<QuickJSContext['evalCode']>) => vm.unwrapResult(result);
+      using unused = vm.newFunction('never', () => {
+        legacyCalls++;
+        throw Error('legacy bridge called');
+      });
+      boot = createXf000VmOwner(
+        vm,
+        'Root',
+        ['existsFile', 'getNextNumber'],
+        {},
+        undefined,
+        Array<QuickJSHandle>(9).fill(unused),
+        unwrap,
+        {
+          db,
+          projection,
+          receiver: () => close,
+          guard: () => {},
+          failure: () => hostFailure,
+          rememberFailure: (error) => {
+            hostFailure ??= error;
+          },
+        },
+      );
+      const setTitle = (title: string) =>
+        tx.manual(owner, (view) =>
+          expect(
+            executeTableOperator(view, document, {
+              operation: 'update',
+              table: 'H',
+              sqlConstructor: true,
+              order: '',
+              fields: '',
+              distinct: false,
+              keys: [],
+              sqlText: `UPDATE H SET TITLE='${title}' WHERE ID=1`,
+            }),
+          ).toBe(1),
+        );
+      setTitle('A');
+      const pending = tx.manual(owner, snapshot);
+      const operation = {
+        recovery: "throw Error('ordinary recovery failure');",
+        sql: '',
+        ownership: '',
+        commit: 'instance.commit();',
+        rollback: 'instance.rollback();',
+        dialog: "const d=session.getOptionDialog();d.addOption('one');d.request('getter');",
+        'I/O': "session.existsFile('do-not-open');",
+        numbering: "session.getNextNumber('PLAIN');",
+      }[scenario];
+      const source = `
+        globalThis.held=instance.returnMap;globalThis.caught=false;let armed=true;
+        Object.defineProperty(instance,'returnMap',{configurable:true,get(){
+          if(armed){armed=false;try {
+            const sel=instance.createTableOperator('Select','H');
+            if(!sel.next() || sel.getValueOf('TITLE')!=='A') throw Error('pending row missing');
+            if(instance.createTableOperator("UPDATE H SET TITLE='getter' WHERE ID=1").execute()!==1) throw Error('getter write failed');
+            held.put('AFTER_GETTER',true);
+            ${operation}
+          } catch(error) {
+            caught=true;
+            ${scenario === 'recovery' ? 'throw error;' : 'try{instance.commit();}catch(denial){}'}
+          }}
+          return held;
+        }});`;
+      unwrap(await vm.evalCodeAsync(source)).dispose();
+      const granted = new StorageError('workspace grant lost during getter SQL', 401);
+      if (scenario === 'ownership') {
+        let checks = 0;
+        bindTransactionGuard(db, () => {
+          if (++checks > 1) throw granted;
+        });
+      }
+      const read = boot.snapshot!;
+      const checkpoint = () =>
+        tx.checkpoint(owner, 'continuation', { kind: 'explicit', permitted: true });
+      if (scenario === 'recovery') {
+        expect(read).toThrow('ordinary recovery failure');
+        expect(projection.failure).toBeUndefined();
+        expect(tx.manual(owner, snapshot)).toEqual(pending);
+        expect(snapshot(observer)).toEqual(prefix);
+        unwrap(
+          vm.evalCode(
+            `Object.defineProperty(instance,'returnMap',{value:held,writable:true,configurable:true});`,
+          ),
+        ).dispose();
+        boot.close!.signal(close, {
+          origin: 'native-catch',
+          error: new Error('ordinary native failure'),
+        });
+        expect(read().returnMap).toEqual({ RETURN_CODE: '99', AFTER_GETTER: true });
+        unwrap(vm.evalCode(`if(held!==instance.returnMap) throw Error('lost map');`)).dispose();
+        setTitle('B');
+        const expected = tx.manual(owner, snapshot);
+        expect(expected.audit.slice(prefix.audit.length).map((row) => row.operation)).toEqual([
+          'operator-update',
+          'operator-update',
+        ]);
+        expect(checkpoint()).toMatchObject({
+          kind: 'committed',
+          receipt: { changedRows: 2, auditRows: 2, outputIds: [] },
+        });
+        expect(snapshot(observer)).toEqual(expected);
+        expect(calls).toEqual(['trial', 'commit', 'rebase']);
+        expect(receipts).toHaveLength(1);
+        projection.close();
+        expect(tx.retire(owner).kind).toBe('returned');
+      } else {
+        expect(read).toThrow();
+        expect(isTerminalHostError(projection.failure)).toBe(true);
+        if (scenario === 'sql')
+          expect(projection.failure?.message).toMatch(/savepoint|transaction lost/);
+        if (scenario === 'ownership') expect(projection.failure).toBe(granted);
+        using caught = vm.getProp(vm.global, 'caught');
+        expect(vm.eq(caught, vm.true)).toBe(true);
+        expect(checkpoint()).toEqual({ kind: 'refused', reason: 'stale' });
+        expect(snapshot(observer)).toEqual(prefix);
+        expect(snapshot(db)).toEqual(prefix);
+        expect(calls).toEqual(scenario === 'ownership' ? ['discard'] : ['trial', 'discard']);
+        expect(receipts).toEqual([]);
+      }
+      expect(legacyCalls).toBe(0);
+    } finally {
+      boot?.close?.dispose();
+      boot?.command.dispose();
+      vm.dispose();
+      observer.close();
+      db.close();
+      await store.closeExecutions();
+      rmSync(store.root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('R13 RV-01: XF200 successor XF310 AR commit then pending write/exception keeps registration, successor checkpoint and parent code 10', async () => {
   const prefix = 'SuccessorAggregateCheckpoint';
