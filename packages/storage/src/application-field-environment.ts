@@ -240,6 +240,47 @@ export const fieldEnvironment = `
     setTypeField(field) { this.typeField_=field;this.type_=String(field.getValue()); }
     getTypeField() { return this.typeField_; }
   }
+  // Only registered XF200 INSERT key combos have component state. Keep it
+  // separate from raw wire values and out of ScriptField's transferable slots.
+  const __insertKeyCombos=new WeakMap();
+  let __insertKeyChoices=Object.create(null), __insertKeyEditing=false;
+  const __initInsertKeyCombo=(cell,items)=>__weakMapSet(__insertKeyCombos,cell,{__proto__:null,items,selected:items[0]});
+  // XF200_ComboBox.setValue finds the first exact item after Java trim;
+  // a failed search does not deselect the previous item (XF200:3499–3516).
+  const __matchInsertKeyCombo=(combo,text)=>__arrayFind(combo.items,item=>item.code===text) ?? combo.selected;
+  const __insertKeySetterText=(cell,value)=> {
+    if(value==null || value==='')return value==null && cell.definition.type==='DATE' ? undefined : '';
+    if(!__arrayIncludes(['string','number','boolean'],typeof value) && !__isLongBox(value))return undefined;
+    if(!cell.detailNumeric())return cell.detailTrim(value);
+    // The field setter first applies XFUtility's numeric adapter. The combo
+    // sees Long/Double.toString(), not the SQL-normalized draft.
+    const integer=__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],cell.definition.type);
+    if(integer && value==='*AUTO')return value;
+    const digits=__javaNumeric.getStringNumber(value);
+    if(!integer)return digits ? __javaNumeric.numberText(__javaNumeric.parseDouble(digits)) : '';
+    const text=digits.replaceAll('.0','');
+    if(!text)return '';
+    if(!/^[-+]?\\d+$/.test(text))throw Error('数値形式を確認してください: '+String(value));
+    const exact=BigInt(text);
+    if(exact<-9223372036854775808n || exact>9223372036854775807n)throw Error('数値範囲を確認してください: '+String(value));
+    return String(exact);
+  };
+  const __assignInsertKeyCombo=(cell,combo,value)=> {
+    const text=__insertKeySetterText(cell,value);
+    combo.selected=text===undefined ? undefined : __matchInsertKeyCombo(combo,text);
+    if(__insertKeyEditing && combo.selected)cell.raw=combo.selected.value;
+  };
+  const __selectInsertKeyCombo=(cell,combo,value)=> {
+    let choice;
+    for(let i=0;i<combo.items.length;i++) {
+      const item=combo.items[i];
+      if(item.value!==value)continue;
+      if(choice && choice.code!==item.code) {choice=undefined;break;}
+      choice=item;
+    }
+    combo.selected=choice;
+    cell.raw=value;
+  };
   class ScriptField {
     #brand;
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
@@ -289,7 +330,11 @@ export const fieldEnvironment = `
         this.binaryPrevious=this.binaryValue;this.binaryPreviousPending=null;
       }
     }
-    get value() { if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
+    get value() {
+      const selected=__insertKeyEditing && !this.valueList && __weakMapGet(__insertKeyCombos,this)?.selected;
+      if(selected)return this.scriptValue(selected.code,false);
+      if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
+    }
     // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
     // persistence rather than accidentally rejecting it as a submitted empty number.
     blobValue() {
@@ -325,7 +370,9 @@ export const fieldEnvironment = `
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
-      this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      const combo=!this.valueList && __weakMapGet(__insertKeyCombos,this);
+      if(combo) __assignInsertKeyCombo(this,combo,value);
+      if(!combo || !__insertKeyEditing) this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
     }
     // XF290:1228 uses editable setters, but its public numeric getters (:1287)
@@ -829,6 +876,11 @@ export const fieldEnvironment = `
         }
       }
       this.raw=value===undefined ? null : value;
+      const combo=!this.valueList && __weakMapGet(__insertKeyCombos,this);
+      if(combo) {
+        combo.selected=__matchInsertKeyCombo(combo,this.detailTrim(this.raw ?? ''));
+        if(__insertKeyEditing && combo.selected)this.raw=combo.selected.value;
+      }
     }
     toJSON() {
       if(this.isClob() && (this.ruleAssigned || this.kind==='evaluator')) this.raw=this.evaluatorTransfer();

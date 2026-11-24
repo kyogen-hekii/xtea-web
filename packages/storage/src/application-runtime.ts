@@ -125,6 +125,7 @@ import { runtimeFunction } from './application-preparation';
 import { saveFilterValues } from './application-filter-history';
 import {
   RuleExecution,
+  type InsertKeyChoice,
   type RuleScriptError,
   isOrdinaryScriptFault,
   withRules,
@@ -162,7 +163,12 @@ import {
   type MapTransfer,
   type MapTransferRoots,
 } from './application-map-transfer';
-import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
+import {
+  fieldChoices,
+  tableFieldChoices,
+  userVariantChoices,
+  validateFieldChoices,
+} from './application-field-options';
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
 import { filterPromptLists as preparePromptLists } from './application-prompt-list';
@@ -1825,6 +1831,7 @@ export class RecordInvocation {
   private readOnAdd = false;
   private closing = false;
   private initialMessage: string | undefined;
+  private readonly insertChoiceFields = new Set<string>();
 
   get isClosing() {
     return this.closing;
@@ -1907,12 +1914,59 @@ export class RecordInvocation {
     });
     if (this.closing) return;
     if (this.mode !== 'DISPLAY') assertMainWrite(this.db, document.id, table, 'XF200');
+    const keyChoices: Record<string, InsertKeyChoice[]> = Object.create(null);
+    if (
+      this.mode === 'ADD' ||
+      (this.mode === 'DISPLAY' &&
+        this.parameters.INSTANCE_MODE !== 'INQ' &&
+        !table.attributes.DB &&
+        !['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
+    ) {
+      for (const id of functionKeyFields(fn, table)) {
+        const field = table.fields.find((item) => item.id === id);
+        const source = table.id + '.' + id;
+        const item = fn.fields.find((field) => field.source === source);
+        if (!field || !item || !['choice', 'list'].includes(recordInput(field, item).kind))
+          continue;
+        const choices = fieldChoices(this.db, document, field);
+        if (!choices || choices.kind === 'boolean') continue;
+        // Keep the Web input value and the native combo code separate. CHAR
+        // unpadding (and numeric input normalization) can collapse distinct items.
+        const kubun =
+          choices.kind === 'kubun'
+            ? userVariantChoices(
+                this.db,
+                document,
+                optionArgument(field.attributes.TypeOptions ?? '', 'KUBUN')!,
+                true,
+              )
+            : undefined;
+        keyChoices[source] = [
+          ...(field.nullable ? [{ value: null, code: '' }] : []),
+          ...choices.items.map(({ value, label }, i) => ({
+            value,
+            code: kubun ? kubun[i]!.value : label,
+          })),
+        ];
+        this.insertChoiceFields.add(source);
+      }
+    }
+    this.rules.configureInsertKeyChoices(keyChoices, this.mode === 'ADD');
     const input = this.parameterInput(this.parameters);
     if (this.mode !== 'ADD' || this.readOnAdd) await this.fetch(input);
     else {
       const choices = screenChoices(this.db, document, table, fn);
+      const assigned: RecordValues = {};
       for (const field of table.fields) {
-        const choice = choices[table.id + '.' + field.id];
+        const source = table.id + '.' + field.id;
+        const choice = choices[source];
+        if (this.insertChoiceFields.has(source)) {
+          // Start with the component's default selection before any supplied
+          // value is passed through XF200_Field.setValue.
+          if (this.supplied.has(source)) assigned[source] = input[field.id] ?? null;
+          input[field.id] = null;
+          continue;
+        }
         if (input[field.id] === null && choice && !autoNumberId(field))
           input[field.id] =
             choice.kind === 'boolean'
@@ -1925,6 +1979,7 @@ export class RecordInvocation {
         Object.entries(input).map(([key, value]) => [table.id + '.' + key, value]),
       );
       this.rules.initialize(table, input, this.scope);
+      if (Object.keys(assigned).length) this.applyDraftValues(assigned);
       this.rules.initializeOldForCreate(this.scope, table);
     }
     if (this.closing) return;
@@ -2272,8 +2327,23 @@ export class RecordInvocation {
       accepted[source] = internal;
     }
     // The whole request is checked before applying any value.
-    Object.assign(this.scope, accepted);
+    this.applyDraftValues(accepted, 'selection');
     this.rules.applyBinaryInputs(this.scope, binaryInputs);
+  }
+
+  private applyDraftValues(
+    values: RecordValues,
+    origin: 'selection' | 'assignment' = 'assignment',
+  ) {
+    Object.assign(this.scope, values);
+    if (this.insertChoiceFields.size && (this.mode === 'ADD' || this.mode === 'COPY'))
+      this.rules.applyInsertKeyChoices(
+        this.scope,
+        Object.fromEntries(
+          Object.entries(values).filter(([source]) => this.insertChoiceFields.has(source)),
+        ),
+        origin,
+      );
   }
 
   validateTab(id: string) {
@@ -2323,7 +2393,7 @@ export class RecordInvocation {
     const zip = this.scope[predecessor];
     if (!zip) return; // Native button does not call the service for an empty predecessor.
     const address = sessionApi(this.db, this.ctx.document).getAddressFromZipNo!(zip);
-    if (typeof address === 'string' && address) this.scope[source] = address;
+    if (typeof address === 'string' && address) this.applyDraftValues({ [source]: address });
   }
 
   validateList(source: string, choice?: number) {
@@ -2366,7 +2436,7 @@ export class RecordInvocation {
           fail('変更できないリスト依存項目です: ' + name);
       }
     }
-    Object.assign(this.scope, candidate.key, { [source]: candidate.label });
+    this.applyDraftValues({ ...candidate.key, [source]: candidate.label });
   }
 
   selection(action: 'prompt' | 'reference', source: string) {
@@ -2447,7 +2517,7 @@ export class RecordInvocation {
           fail('変更できない項目です: ' + name);
       }
     }
-    Object.assign(this.scope, mapped);
+    this.applyDraftValues(mapped);
   }
 
   async transition(action: 'edit' | 'copy') {
@@ -2459,6 +2529,7 @@ export class RecordInvocation {
       this.rules.mergeReturnMap({ RETURN_CODE: '21' });
     if (action === 'copy') {
       this.rules.mergeReturnMap({ RETURN_CODE: '11' });
+      if (this.insertChoiceFields.size) this.rules.beginInsertKeyChoiceEditing(this.scope);
       this.supplied.clear();
       this.rules.resetEditable(this.scope);
     }
@@ -2547,10 +2618,10 @@ export class RecordInvocation {
         undefined,
         undefined,
         operation === 'create'
-          ? () => {
+          ? (generated) => {
               // XF200.java:1597–1611: AC sees the already-published INSERT keys and
               // can replace or remove them independently of the field values.
-              const published = this.functionKeys();
+              const published = this.functionKeys(generated);
               this.rules.mergeReturnMap(published.values, published.roots);
             }
           : undefined,
@@ -2562,10 +2633,13 @@ export class RecordInvocation {
     return { RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30' };
   }
 
-  private functionKeys(): { values: ScriptParameters; roots?: MapTransfer['returned'] } {
+  private functionKeys(generated: RecordValues): {
+    values: ScriptParameters;
+    roots?: MapTransfer['returned'];
+  } {
     const values: ScriptParameters = Object.create(null);
     const roots: MapTransferRoots = Object.create(null);
-    for (const { field, internal, numeric } of this.keyComponents('INSERT')) {
+    for (const { field, internal, numeric } of this.keyComponents('INSERT', generated)) {
       const id = field.id;
       // XF200_Field.getValue() parses the component's internal text, not the
       // SQL parameter. Only NumberFormatException substitutes zero.
@@ -2615,13 +2689,17 @@ export class RecordInvocation {
     );
   }
 
-  private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert') {
+  private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert', generated: RecordValues = {}) {
     const {
       db,
       ctx: { document, fn, table },
     } = this;
     const insert = purpose === 'INSERT';
     const states = this.rules.states(this.scope);
+    const choiceCodes =
+      insert && this.insertChoiceFields.size
+        ? this.rules.insertKeyChoiceCodes(this.scope, generated)
+        : {};
     return functionKeyFields(fn, table).map((id) => {
       const field = table.fields.find((f) => f.id === id)!;
       const source = table.id + '.' + id;
@@ -2650,29 +2728,9 @@ export class RecordInvocation {
         refuse('unsupported binary key component');
       else if (states[source.replace('.', '_')]?.valueList)
         refuse('native list selection is not retained');
-      else if (
-        insert &&
-        (kind === 'choice' ||
-          (kind === 'list' &&
-            (optionArgument(typeOptions, 'VALUES') || optionArgument(typeOptions, 'KUBUN'))))
-      ) {
-        // XF200_ComboBox uses VALUES/KUBUN ahead of the record list. Its getter
-        // reads the selected item, not its programmatic setter's trimmed argument.
-        const choices = fieldChoices(db, document, field)!;
-        const code = (choice: (typeof choices.items)[number]) =>
-          choices.kind === 'values' ? choice.label : choice.value;
-        const exact = choices.items.filter((choice) => choice.value === text);
-        const matches = exact.length
-          ? exact
-          : choices.items.filter((choice) => code(choice) === trimmed);
-        const codes = new Set(matches.map(code));
-        internal =
-          field.nullable && text === ''
-            ? ''
-            : codes.size === 1
-              ? [...codes][0]!
-              : refuse('native choice selection is not retained');
-      } else if (kind === 'list') refuse('native list selection is not retained');
+      else if (insert && this.insertChoiceFields.has(source))
+        internal = choiceCodes[source] ?? refuse('native combo selection cannot be reconstructed');
+      else if (kind === 'list') refuse('native list selection is not retained');
       else if (kind === 'choice') {
         const choices = fieldChoices(db, document, field);
         const value =
@@ -4587,7 +4645,7 @@ function* persistWriteSteps(
   afterRule: 'checked' | 'unchecked' | 'deferred' = 'checked',
   onConstraint?: (error: Error) => void,
   rewound?: { current: AppRecord | undefined },
-  beforeInsert?: () => void,
+  beforeInsert?: (generated: RecordValues) => void,
 ): RuleSteps<AppRecord | null> {
   const { table, fn, operation, before, event, scope } = prepared;
   assertMainWrite(db, document.id, table, fn.type);
@@ -4649,6 +4707,7 @@ function* persistWriteSteps(
     validateUniqueKeys(db, document, table, values);
     prepared.values = values;
     for (const [id, value] of Object.entries(generated)) scope[table.id + '.' + id] = value;
+    beforeInsert?.(generated);
   }
   const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
   const physical = quote(physicalTable(db, document.id, table.id));
@@ -4658,7 +4717,6 @@ function* persistWriteSteps(
       .prepare('PRAGMA table_info(' + physical + ')')
       .all()
       .some((column) => column.name === counter);
-  if (operation === 'create') beforeInsert?.();
   try {
     if (operation === 'create') {
       const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];

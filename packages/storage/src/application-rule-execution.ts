@@ -128,6 +128,8 @@ type FieldState = {
   valueList: string[] | null;
 };
 
+export type InsertKeyChoice = { value: string | null; code: string };
+
 type BindingEntry = {
   definition: ModelField;
   value: unknown;
@@ -660,6 +662,8 @@ export class RuleExecution {
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
+            const insertChoices=__insertKeyChoices[spec.alias+'.'+spec.definition.id];
+            if(insertChoices) __initInsertKeyCombo(cell,insertChoices);
             // Native byte snapshots must be captured after owner/report flags
             // and the current object have been initialized, not from wire text.
             if (!inherited && !__arrayIncludes(['BYTEA','BINARY','VARBINARY','BLOB','CLOB'],spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
@@ -1555,6 +1559,90 @@ export class RuleExecution {
       else if(cell?.isBytea() || cell?.isBlobType()) cell.load(value,false);
       else if(cell?.isDetail()) cell.columnOrigin='set';
     }`).dispose();
+  }
+
+  /** Configured only by the retained XF200 owner for its static INSERT key controls. */
+  configureInsertKeyChoices(choices: Record<string, InsertKeyChoice[]>, editing: boolean) {
+    if (!Object.keys(choices).length) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.trustedExpression`(__insertKeyChoices=${choices},__insertKeyEditing=${editing})`.dispose();
+  }
+
+  /** COPY uses the same components as DISPLAY; promote their selected values
+   * to the editable draft without re-selecting via a raw-text rebind. */
+  beginInsertKeyChoiceEditing(scope: RecordValues) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const selected = this.stringResult(
+      () => this.trustedExpression`(()=> {
+      __insertKeyEditing=true;
+      const cells=__scopes[${this.id(scope)}], values=Object.create(null);
+      const sources=Object.keys(__insertKeyChoices);
+      for(let i=0;i<sources.length;i++) {
+        const source=sources[i],cell=cells?.[source.replace('.','_')];
+        const selected=cell && __weakMapGet(__insertKeyCombos,cell)?.selected;
+        if(selected)values[source]=cell.raw=selected.value;
+      }
+      return __hostWireJSON(values);
+    })()`,
+    );
+    Object.assign(scope, JSON.parse(selected) as RecordValues);
+  }
+
+  applyInsertKeyChoices(
+    scope: RecordValues,
+    values: RecordValues,
+    origin: 'selection' | 'assignment',
+  ) {
+    const entries = Object.entries(values).map(([source, value]) => [
+      source,
+      source.replace('.', '_'),
+      value,
+    ]);
+    if (!entries.length) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const selected = this.stringResult(
+      () => this.trustedExpression`(()=> {
+      const cells=__scopes[${this.id(scope)}], entries=${entries}, values=Object.create(null);
+      const direct=${origin === 'selection'};
+      for(let i=0;i<entries.length;i++) {
+        const entry=entries[i], cell=cells?.[entry[1]];
+        const combo=cell && __weakMapGet(__insertKeyCombos,cell);
+        if(!combo)continue;
+        if(cell.valueList) {
+          combo.selected=undefined;
+          cell.raw=entry[2];
+        } else if(direct)__selectInsertKeyCombo(cell,combo,entry[2]);
+        else __assignInsertKeyCombo(cell,combo,entry[2]);
+        values[entry[0]]=cell.raw;
+      }
+      return __hostWireJSON(values);
+    })()`,
+    );
+    Object.assign(scope, JSON.parse(selected) as RecordValues);
+  }
+
+  insertKeyChoiceCodes(scope: RecordValues, generated: RecordValues): RecordValues {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    return JSON.parse(
+      this.stringResult(
+        () => this.trustedExpression`(()=> {
+      const cells=__scopes[${this.id(scope)}], result=Object.create(null);
+      const generated=__fromEntries(${Object.entries(generated)});
+      const sources=Object.keys(__insertKeyChoices);
+      for(let i=0;i<sources.length;i++) {
+        const source=sources[i],cell=cells?.[source.replace('.','_')];
+        const combo=cell && __weakMapGet(__insertKeyCombos,cell);
+        if(combo && Object.hasOwn(generated,cell.definition.id)) {
+          // Generation uses the field setter, just like an in-script assignment.
+          const text=__insertKeySetterText(cell,generated[cell.definition.id]);
+          combo.selected=text===undefined ? undefined : __matchInsertKeyCombo(combo,text);
+        }
+        result[source]=combo?.selected?.code ?? null;
+      }
+      return __hostWireJSON(result);
+    })()`,
+      ),
+    );
   }
 
   /** A chooser is a new native object even when its bytes equal the prior value. */

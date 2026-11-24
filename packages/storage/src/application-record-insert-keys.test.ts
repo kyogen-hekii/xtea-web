@@ -964,6 +964,17 @@ test.each([false, true])(
   'XF200 publishes retained FYEAR and static combo selections verbatim (imported=%s)',
   async (imported) => {
     const h = createHarness('U4Codes', imported, (doc) => {
+      const variants = newTable('VARIANTS', 'Variants');
+      variants.fields = [
+        makeField('IDUSERKUBUN', 'Category', 'CHAR', 8, false),
+        makeField('KBUSERKUBUN', 'Code', 'CHAR', 8, false),
+        makeField('TXUSERKUBUN', 'Label', 'VARCHAR', 20, false),
+        makeField('SQLIST', 'Order', 'INTEGER', 9, false),
+      ];
+      variants.keys = [{ id: 'PK', type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+      doc.attributes.UserVariantsTable = variants.id;
+      doc.tables.push(variants);
+      doc.functions.push(newFunction('SEED_VARIANTS', variants, 'XF200'));
       const table = newTable('CODES', 'Codes');
       const fiscal = makeField('YR', 'Fiscal year', 'CHAR', 4, false);
       fiscal.attributes.TypeOptions = 'FYEAR';
@@ -971,40 +982,229 @@ test.each([false, true])(
       promptList.attributes.TypeOptions = 'VALUES(A;B)';
       const spaced = makeField('SPACE', 'Significant space', 'VARCHAR', 8, false);
       spaced.attributes.TypeOptions = 'VALUES(A;A )';
-      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal, promptList, spaced];
+      const kubun = makeField('KU', 'Variant', 'VARCHAR', 8, false);
+      kubun.attributes.TypeOptions = 'KUBUN(CATEGORY)';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        fiscal,
+        promptList,
+        spaced,
+        kubun,
+      ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
+        script('set-code', 'BC', `if(CODES_ID.getValue()===1) CODES_KU.setValue(' B ');`),
         script(
           'check',
           'AC',
           `
         var r=instance.returnMap;
-        if(r.get('YR')!=='9999' || r.get('PICK')!=='B' || r.get('SPACE')!=='A ')
+        if(r.get('YR')!=='9999' || r.get('PICK')!=='B' || r.get('SPACE')!=='A ' || r.get('KU')!=='B')
           throw Error('changed selected code');
       `,
         ),
       ];
       const form = newFunction('CODE_FORM', table, 'XF200');
-      form.attributes.KeyFields = 'ID;YR;PICK;SPACE';
+      form.attributes.KeyFields = 'ID;YR;PICK;SPACE;KU';
       form.fields.find((item) => item.source === 'CODES.PICK')!.options = 'PROMPT_LIST';
       doc.tables.push(table);
       doc.functions.push(form);
     });
     try {
+      for (const [code, label, order] of [
+        ['A', 'First', '1'],
+        ['B', 'Second', '2'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'SEED_VARIANTS', 'create', {
+          definitionRevision: 1,
+          values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },
+        });
       const state = await h.start('CODE_FORM');
       const offered = state.pending?.dialog as RecordDialog;
       expect(offered.choices['CODES.SPACE']?.items.map(({ value }) => value)).toEqual(['A', 'A ']);
       const done = await h.reply(state, {
         action: 'save',
-        values: { 'CODES.ID': '1', 'CODES.YR': '9999', 'CODES.PICK': 'B', 'CODES.SPACE': 'A ' },
+        values: {
+          'CODES.ID': '1',
+          'CODES.YR': '9999',
+          'CODES.PICK': 'B',
+          'CODES.SPACE': 'A ',
+          'CODES.KU': 'A',
+        },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toEqual({ RETURN_CODE: '10', ID: 1, YR: '9999', PICK: 'B', SPACE: 'A ' });
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 1,
+        YR: '9999',
+        PICK: 'B',
+        SPACE: 'A ',
+        KU: 'B',
+      });
     } finally {
       await h.close();
     }
   },
 );
+
+test.each([
+  ['direct selection', 'A ', '', 'A ', false, false],
+  ['BC setter trims before matching', 'A', "CODES_SPACE.setValue('A ');", 'A', true, false],
+  [
+    'BC setter even when the input has the same spelling',
+    'A ',
+    "CODES_SPACE.value='A ';",
+    'A',
+    false,
+    false,
+  ],
+  [
+    'BC miss retains the direct selection across CHECK',
+    'A ',
+    "CODES_SPACE.setValue('missing');",
+    'A ',
+    false,
+    true,
+  ],
+  [
+    'BC miss leaves the last successful assignment',
+    'A ',
+    "CODES_SPACE.setValue('A'); CODES_SPACE.setValue('missing');",
+    'A',
+    false,
+    false,
+  ],
+  ['COPY without a new selection retains the loaded combo code', undefined, '', 'A', false, false],
+] as const)(
+  'XF200 INSERT %s returns the selected code to AC and its caller',
+  async (_case, picked, bc, expected, imported, checkFirst) => {
+    const h = createHarness('U4SelectionOrigin', imported, (doc) => {
+      const table = newTable('CODES', 'Codes');
+      const choice = makeField('SPACE', 'Choice', 'VARCHAR', 8, false);
+      choice.attributes.TypeOptions = 'VALUES(A;A )';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), choice];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        // Run only during CHECK/SAVE, not on entry (ID has not been set yet).
+        script('set', 'BC', `if(CODES_ID.getValue()===1) {${bc}}`),
+        script(
+          'check',
+          'AC',
+          `
+          instance.returnMap.put('AC_CODE', instance.returnMap.get('SPACE'));
+          instance.returnMap.put('AC_FIELD', CODES_SPACE.getValue());
+        `,
+        ),
+      ];
+      const form = newFunction('CODE_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;SPACE';
+      const root = newFunction('CALLER', table, 'XF000');
+      root.table = '';
+      root.scripts = [
+        script(
+          'call',
+          'execute',
+          `
+      instance.callFunction('CODE_FORM');
+      instance.returnMap.put('CALLER_CODE', instance.returnMap.get('SPACE'));
+    `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, root);
+    });
+    try {
+      let state;
+      if (picked === undefined) {
+        h.store.writeApplicationRecord(h.projectId, 'CODE_FORM', 'create', {
+          definitionRevision: 1,
+          values: { ID: '2', SPACE: 'A ' },
+        });
+        state = await h.start('CALLER', { ID: 2, SPACE: 'A ' });
+        state = await h.reply(state, { action: 'copy' });
+        expect((state.pending?.dialog as RecordDialog | undefined)?.mode, state.error).toBe('COPY');
+      } else state = await h.start('CALLER');
+      const values = {
+        'CODES.ID': '1',
+        ...(picked === undefined ? {} : { 'CODES.SPACE': picked }),
+      };
+      if (checkFirst) {
+        state = await h.reply(state, { action: 'check', values });
+        expect((state.pending?.dialog as RecordDialog)?.messageKind).toBe('success');
+        expect(h.rows('CODES')).toEqual([]);
+      }
+      // When CHECK already submitted the item, SAVE uses the retained state.
+      const done = await h.reply(state, { action: 'save', values: checkFirst ? {} : values });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 1,
+        SPACE: expected,
+        AC_CODE: expected,
+        AC_FIELD: expected,
+        CALLER_CODE: expected,
+      });
+      expect(h.rows('CODES').find((row) => row.ID === 1n)).toMatchObject({ SPACE: expected });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('an indistinguishable combo choice is refused before INSERT and AC and rolls back caller writes', async () => {
+  const h = createHarness('U4UnrestorableCombo', false, (doc) => {
+    const table = newTable('CODES', 'Codes');
+    const choice = makeField('SPACE', 'Choice', 'CHAR', 8, false);
+    choice.attributes.TypeOptions = 'VALUES(A;A ;B)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), choice];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [script('ac', 'AC', `instance.setProcessLog('unexpected AC');`)];
+    const form = newFunction('CODE_FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;SPACE';
+    const root = newFunction('CALLER', table, 'XF000');
+    root.table = '';
+    root.scripts = [
+      script(
+        'call',
+        'execute',
+        `
+      var op=instance.createTableOperator('Insert','CODES');
+      op.addValue('ID',50);op.addValue('SPACE','B');op.execute();
+      try {instance.callFunction('CODE_FORM');} catch (e) {instance.commit();}
+    `,
+      ),
+    ];
+    doc.tables.push(table);
+    doc.functions.push(form, root);
+  });
+  try {
+    const state = await h.start('CALLER');
+    expect(
+      (state.pending?.dialog as RecordDialog | undefined)?.choices['CODES.SPACE']?.items.map(
+        ({ value }) => value,
+      ),
+    ).toEqual(['A', 'A', 'B']);
+    const done = await h.reply(state, {
+      action: 'save',
+      values: { 'CODES.ID': '1', 'CODES.SPACE': 'A' },
+    });
+    expect(done.status, done.error).toBe('failed');
+    expect(done.error).toContain(
+      'CODES.SPACE: native combo selection cannot be reconstructed (D16(a))',
+    );
+    expect(done.commits).toBe(0);
+    expect(done.result).toBeUndefined();
+    expect(done.logs).not.toContain('unexpected AC');
+    expect(h.rows('CODES')).toEqual([]);
+    const design = h.store.application(h.projectId);
+    design.definition.documents[0]!.tables[0]!.fields[1]!.attributes.TypeOptions = 'VALUES(A;B)';
+    expect(h.store.saveApplication(h.projectId, design.revision, design.definition).revision).toBe(
+      design.revision + 1,
+    );
+  } finally {
+    await h.close();
+  }
+});
 
 test('an out-of-window fiscal-year code is refused before INSERT; the saved definition remains editable', async () => {
   const h = createHarness('U4RefusedKey', false, (doc) => {
