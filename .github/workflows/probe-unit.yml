@@ -18,7 +18,7 @@ jobs:
       CI: 'true'
       TZ: Asia/Tokyo
       PROBE_FILE: packages/storage/src/sqlite-helper.test.ts
-      PROBE_SECONDS: '600'
+      PROBE_SECONDS: '300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

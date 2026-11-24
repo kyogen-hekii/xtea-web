@@ -304,10 +304,6 @@ test('independent worker threads read different snapshots concurrently and their
       const rows = runBoundedOperatorRead(db, 'WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<2000000) SELECT (SELECT value FROM marker) AS value, sum(x) AS total FROM n');
       const finished = Date.now();
       db.close();
-      // Reap before the thread ends: only this thread's proxy can waitpid its
-      // helper child, and an unreaped POSIX zombie would keep answering
-      // signal 0 and outlive the thread that spawned it.
-      __sqliteHelperTest.reset();
       parentPort.postMessage({ pid, started, finished, rows });
     })().catch(error => { parentPort.postMessage({ error: String(error) }); process.exitCode = 1; });
   `;
