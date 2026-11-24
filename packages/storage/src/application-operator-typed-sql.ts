@@ -6,15 +6,22 @@ import {
   rethrowOperatorStack,
   parseOperatorSql,
   withGuestOperatorSql,
+  legalUnsupported,
+  markOperatorStatementRefusal,
+  positiveD16,
+  sourceIllegal,
+  undecided,
   type SqlInput,
   type SqlToken,
+  type StatementLocation,
+  type StatementRefusalProof,
 } from './application-operator-input';
 import {
   generatesOperatorBinaryFunction,
   operatorPredicateComparisons as predicateComparisons,
   scanOperatorBinary,
 } from './application-operator-binary-scan';
-import { sqlTypeBinary, type ModelDocument, type ModelTable } from '@xtea/model';
+import { sqlTypeBinary, sqlTypeFamily, type ModelDocument, type ModelTable } from '@xtea/model';
 import { terminalHostError } from './errors';
 import {
   characterDeduplicationCollation,
@@ -26,6 +33,11 @@ import {
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
 import { exactDecimalOperation } from './application-decimal';
+import {
+  derbyByteComparisonRefusal,
+  derbyCharacterCompoundRefusal,
+  derbyDecimalCastRefusal,
+} from './application-derby-compare';
 const nativeFunctions = new Set(
   [...sqlNativeFunctionNames(), ...sqlQueryAggregateNames].map((name) => name.toUpperCase()),
 );
@@ -51,17 +63,46 @@ function declaredValueType(type: string): ValueType {
   if (['DECIMAL', 'NUMERIC'].includes(type)) return 'decimal';
   return characterDeduplicationType(type) ? 'character' : 'other';
 }
-type ProjectedColumn = { name?: string; kind: ValueType; scale?: number; unresolved?: Node };
+type ProjectedColumn = {
+  name?: string;
+  kind: ValueType;
+  scale?: number;
+  unresolved?: Node;
+  derbyType?: string;
+};
 const unresolvedOrigin = new WeakMap<Node, Node>();
+// The legacy value kinds are not Derby descriptors (e.g. binary includes LOBs).
+// Retain positive evidence separately, without changing the lowering decisions.
+const resolvedDerbyTypes = new WeakMap<Node, string>();
+function derbyTypeOf(node: Node): string | undefined {
+  switch (node.type) {
+    case 'number':
+    case 'bigint':
+      return 'DECIMAL'; // Sufficient here to prove numeric, not its exact width.
+    case 'hex_string':
+      return 'BINARY';
+    case 'bool':
+      return 'BOOLEAN';
+    default:
+      return resolvedDerbyTypes.get(node);
+  }
+}
 function unresolvedIn(node: Node): Node | undefined {
   return unresolvedOrigin.get(node);
 }
 // Name lookup addresses columns, but scalar/compound/declared CTE projections
 // are ordered even when a value has no name (or names are duplicated).
-type Relation = Map<string, ValueType> & { positions?: ProjectedColumn[] };
-const scalarOperands = new WeakMap<Node, { query: Node; kind: ValueType }>();
+type Relation = Map<string, ValueType> & {
+  positions?: ProjectedColumn[];
+  derbyTypes?: ReadonlyMap<string, string>;
+};
+const scalarOperands = new WeakMap<
+  Node,
+  { query: Node; kind: ValueType; location: StatementLocation }
+>();
 const positionsOf = (relation: Relation): ProjectedColumn[] =>
-  relation.positions ?? [...relation].map(([name, kind]) => ({ name, kind }));
+  relation.positions ??
+  [...relation].map(([name, kind]) => ({ name, kind, derbyType: relation.derbyTypes?.get(name) }));
 type Scope = {
   bindings: Map<string, Relation>;
   parent?: Scope;
@@ -178,7 +219,8 @@ function restoreBareProjectionIdentifiers(expr: Node, source: string): string | 
  * projection changes the parser's scalar-subquery grammar. */
 function projectionLists(text: string) {
   const tokens = sqlTokens(text);
-  const lists: string[][][] = [];
+  const offsets = tokenOffsets(tokens);
+  const lists: { parts: string[][]; offset: number }[] = [];
   const active = new Map<number, { parts: string[][]; start: number }>();
   const ends = new Set([
     'FROM',
@@ -213,7 +255,7 @@ function projectionLists(text: string) {
       while (/^\s+$/.test(tokens[at] ?? '')) at++;
       if (['ALL', 'DISTINCT'].includes(key(tokens[at]))) at++;
       const parts: string[][] = [];
-      lists.push(parts);
+      lists.push({ parts, offset: offsets[i]! });
       active.set(depth, { parts, start: at });
     }
   }
@@ -224,11 +266,13 @@ export type AuthoredOperatorCall = { name: string; offset: number };
 class SqlSource {
   private offsets: number[];
   /** First public pre-PEG refusal, saved only to allow the authorization parse. */
-  windowRefusal?: string;
+  windowRefusal?: { message: string; proof: StatementRefusalProof; location: StatementLocation };
   readonly maskedAggregateNodes?: WeakSet<Node>;
+  readonly selectOffsets = new WeakMap<Node, number>();
   constructor(
     public sql: string,
     readonly maskedCalls?: AuthoredOperatorCall[],
+    readonly statementSource: 'raw-sql' | 'generated-sql' = 'raw-sql',
   ) {
     this.offsets = Array.from({ length: sql.length + 1 }, (_, i) => i);
     if (maskedCalls) this.maskedAggregateNodes = new WeakSet();
@@ -389,11 +433,17 @@ function encodeDerbyWindows(source: SqlSource) {
         tokens[end] === ')' ||
         (!hasFrame && !(aggregate === 'COUNT' && key(tokens[end]) === 'PARTITION'))
       ) {
-        const message = `D16(3) この窓関数は対応していません（ROW_NUMBER() OVER () は使用可能、位置 ${source.original(offsets[i]!) + 1}）。`;
-        if (!source.maskedCalls) return typeRefusal(message);
+        const offset = source.original(offsets[i]!);
+        const message = `D16(3) この窓関数は対応していません（ROW_NUMBER() OVER () は使用可能、位置 ${offset + 1}）。`;
+        // Derby 10.12 only implements ROW_NUMBER() OVER (). Bare OVER can
+        // also be a legal projection alias (e.g. SELECT ABS(N) OVER FROM T).
+        const proof =
+          tokens[open] === '(' ? sourceIllegal('derby-window-form') : undecided('window-or-alias');
+        const location = { source: source.statementSource, offset };
+        if (!source.maskedCalls) return typeRefusal(message, proof, location);
         // Get relation/function evidence even if public normalization would
         // stop here. The saved first refusal still prevents any typed compile.
-        source.windowRefusal ??= message;
+        source.windowRefusal ??= { message, proof, location };
       }
       continue;
     }
@@ -586,7 +636,11 @@ function exactOperand(node: Node): Node {
         for (let part: Node | undefined = source.query; part; part = part._next) {
           const columns = part.columns as Node[] | undefined;
           if (columns?.length !== 1 || columns[0]!.expr?.column === '*')
-            return typeRefusal('DECIMALスカラー副問合せは明示的な一列を指定してください。');
+            return typeRefusal(
+              'DECIMALスカラー副問合せは明示的な一列を指定してください。',
+              scalarShapeRefusal(part) ?? undecided('exact-scalar-projection'),
+              source.location,
+            );
           columns[0]!.expr = exactOperand(columns[0]!.expr);
         }
       return node;
@@ -650,12 +704,40 @@ function fail(message: string): never {
 function normalizationSyntax(source: SqlSource, message: string): never {
   return source.maskedCalls ? rejectOperatorSyntax('TableOperator SQL: ' + message) : fail(message);
 }
-function typeRefusal(message: string, d16 = false): never {
-  if (d16) return operatorRefusal('d16', 'TableOperator SQL: ' + message);
-  throw terminalHostError(new Error('TableOperator SQL: ' + message));
+function typeRefusal(
+  message: string,
+  proof: StatementRefusalProof,
+  location: StatementLocation,
+  legacy: 'terminal' | 'd16' | 'ordinary' = 'terminal',
+): never {
+  const diagnostic = 'TableOperator SQL: ' + message;
+  if (legacy === 'd16') return operatorRefusal('d16', diagnostic, { ...proof, ...location });
+  const error = new Error(diagnostic);
+  throw markOperatorStatementRefusal(
+    legacy === 'terminal' ? terminalHostError(error) : error,
+    proof,
+    location,
+  );
 }
+
+/** Derby SubqueryNode: * is limited to EXISTS/NOT EXISTS; a scalar or
+ * IN operand must have exactly one column. No guesses from unresolved * width. */
+function scalarShapeRefusal(query?: Node): StatementRefusalProof | undefined {
+  const columns = query?.columns;
+  if (!Array.isArray(columns)) return undefined;
+  if (columns.length > 1) return sourceIllegal('subquery-column-count');
+  if (columns[0]?.expr?.column === '*') return sourceIllegal('subquery-wildcard');
+  return undefined;
+}
+
 type QueryVisitor = ((query: Node, scope: Scope) => Relation) & {
-  check?: (kind: ValueType | undefined, operation: string, operand: Node, d16?: boolean) => void;
+  at: (operand: Node, operation: string) => StatementLocation;
+  check?: (
+    kind: ValueType | undefined,
+    operation: string,
+    operand: Node,
+    extra?: { proof?: StatementRefusalProof; derbyType?: string },
+  ) => void;
   rowNumberMarker?: string;
   frames?: ReturnType<typeof encodeWindowFrames>;
   nullOrder?: ReturnType<typeof encodeNullOrdering>['markers'];
@@ -666,9 +748,9 @@ function checkComparison(
   kind: ValueType | undefined,
   operation: string,
   operand: Node,
-  d16?: boolean,
+  extra?: { proof?: StatementRefusalProof; derbyType?: string },
 ) {
-  visitQuery.check?.(kind, operation, operand, d16);
+  visitQuery.check?.(kind, operation, operand, extra);
 }
 function characterOrderKey(node: Node) {
   return derbyCharacterOrder(node, (fn, kind, width, operand) =>
@@ -678,11 +760,20 @@ function characterOrderKey(node: Node) {
 
 // Give an unnamed result a fixed column name *outside* its projected query;
 // do not modify names or ordering in any branch, wildcard, or inner CTE.
-function wrapOperatorSubquery(node: Node, mode: 'scalar' | 'in', kind: ValueType) {
+function wrapOperatorSubquery(
+  node: Node,
+  mode: 'scalar' | 'in',
+  kind: ValueType,
+  at: QueryVisitor['at'],
+) {
   const inner = node.ast as Node;
   const distinct = mode === 'scalar' && inner.distinct === 'DISTINCT' && !inner._next;
   if (distinct && kind === 'unknown')
-    return typeRefusal('DISTINCTスカラー副問合せの列型を解決できません。');
+    return typeRefusal(
+      'DISTINCTスカラー副問合せの列型を解決できません。',
+      scalarShapeRefusal(inner) ?? undecided('distinct-scalar-type'),
+      at(node, 'SELECT'),
+    );
   const equalityKey =
     kind === 'character'
       ? 'xtea_fixed_char_key(v)'
@@ -709,7 +800,8 @@ function wrapOperatorSubquery(node: Node, mode: 'scalar' | 'in', kind: ValueType
   }) as Node;
   if (countRows) wrapper.with[0].stmt.ast.from[0].expr.ast = inner;
   else wrapper.with[0].stmt.ast = inner;
-  if (mode === 'scalar') scalarOperands.set(node, { query: inner, kind });
+  if (mode === 'scalar')
+    scalarOperands.set(node, { query: inner, kind, location: at(node, 'SELECT') });
   node.ast = wrapper;
   node.parentheses = true;
   return kind;
@@ -741,8 +833,11 @@ function fieldType(
 ): ValueType {
   const type = (relation: Relation) => {
     const kind = relation.get(key(name)) ?? 'unknown';
-    const origin = relation.positions?.find((column) => column.name === key(name))?.unresolved;
-    if (kind === 'unknown' && operand && origin) unresolvedOrigin.set(operand, origin);
+    const projected = relation.positions?.find((column) => column.name === key(name));
+    if (kind === 'unknown' && operand && projected?.unresolved)
+      unresolvedOrigin.set(operand, projected.unresolved);
+    const derbyType = projected?.derbyType ?? relation.derbyTypes?.get(key(name));
+    if (operand && derbyType) resolvedDerbyTypes.set(operand, derbyType);
     return kind;
   };
   for (let current: Scope | undefined = scope; current; current = current.parent) {
@@ -804,17 +899,26 @@ function resolveExpr(
     )
       return typeRefusal(
         'D16(3) スカラー副問合せの括弧付き連結は空白補完・型付き比較を保証できません。',
+        [expr.left, expr.right].every((part) => part?.type === 'single_quote_string')
+          ? legalUnsupported('parenthesized-scalar-concat')
+          : undecided('scalar-concat-binding'),
+        visitQuery.at(expr, '||'),
       );
     const positions = positionsOf(visitQuery(node.ast, scope));
-    if (positions.length === 1 && positions[0]!.unresolved)
-      unresolvedOrigin.set(node, positions[0]!.unresolved!);
+    if (positions.length === 1) {
+      const column = positions[0]!;
+      if (column.unresolved) unresolvedOrigin.set(node, column.unresolved);
+      if (column.derbyType) resolvedDerbyTypes.set(node, column.derbyType);
+    }
     if (subqueryMode === 'set') return positions.length === 1 ? positions[0]!.kind : 'unknown';
     if (positions.length !== 1) {
-      checkComparison(visitQuery, 'unknown', 'スカラー副問合せ', node);
+      checkComparison(visitQuery, 'unknown', 'スカラー副問合せ', node, {
+        proof: scalarShapeRefusal(node.ast),
+      });
       return 'unknown';
     }
     const kind = positions[0]!.kind;
-    return wrapOperatorSubquery(node, 'scalar', kind);
+    return wrapOperatorSubquery(node, 'scalar', kind, visitQuery.at);
   }
   switch (node.type) {
     case 'column_ref': {
@@ -913,21 +1017,28 @@ function resolveExpr(
               : 'character';
       if (predicateComparisons.has(op) && !((op === 'IS' || op === 'IS NOT') && right === 'null')) {
         checkComparison(visitQuery, left, op, node.left);
-        checkComparison(visitQuery, right, op, node.right);
+        const subquery =
+          right === 'unknown' && (op === 'IN' || op === 'NOT IN') && node.right.type === 'expr_list'
+            ? node.right.value.find((value: Node) => value.ast)
+            : undefined;
+        checkComparison(visitQuery, right, op, node.right, {
+          proof: scalarShapeRefusal(subquery?.ast),
+        });
       }
       if (
         (left === 'binary' || right === 'binary') &&
         predicateComparisons.has(op) &&
         !((op === 'IS' || op === 'IS NOT') && right === 'null')
       ) {
-        if (![left, right].every((kind) => kind === 'binary' || kind === 'null'))
-          checkComparison(
-            visitQuery,
-            'nonComparable',
-            op,
-            left === 'binary' ? node.right : node.left,
-            false, // A mixed type is not proof of a decided binary policy.
-          );
+        if (![left, right].every((kind) => kind === 'binary' || kind === 'null')) {
+          const operand = left === 'binary' ? node.right : node.left;
+          const other = left === 'binary' ? right : left;
+          const proof =
+            other === 'character' || other === 'decimal' || derbyTypeOf(operand)
+              ? sourceIllegal('mixed-byte-comparison')
+              : undecided('mixed-byte-binding');
+          checkComparison(visitQuery, 'nonComparable', op, operand, { proof });
+        }
         if (comparison.has(op)) {
           node.left = binaryComparison(node.left, node.right);
           node.right = integer(0);
@@ -937,7 +1048,7 @@ function resolveExpr(
             checkComparison(visitQuery, 'unknown', op, node.right);
           node.right.value = node.right.value.map((value: Node) => {
             if (!value.ast) return binaryKey(value);
-            wrapOperatorSubquery(value, 'in', 'binary');
+            wrapOperatorSubquery(value, 'in', 'binary', visitQuery.at);
             return value;
           });
         }
@@ -947,13 +1058,22 @@ function resolveExpr(
         return 'computedBinary';
       if (left !== 'decimal' && right !== 'decimal') {
         if (
-          (left === 'character' && right === 'unknown') ||
-          (left === 'unknown' && right === 'character')
-        )
-          if (comparison.has(op) || ['IN', 'NOT IN', 'BETWEEN', 'NOT BETWEEN'].includes(op))
-            return typeRefusal(
-              '文字列比較の列型を解決できません。副問合せの列と別名を確認してください。',
-            );
+          ((left === 'character' && right === 'unknown') ||
+            (left === 'unknown' && right === 'character')) &&
+          (comparison.has(op) || ['IN', 'NOT IN', 'BETWEEN', 'NOT BETWEEN'].includes(op))
+        ) {
+          const unknown = left === 'unknown' ? node.left : node.right;
+          const selected =
+            unknown.ast ??
+            (unknown.type === 'expr_list'
+              ? unknown.value.find((item: Node) => item.ast)?.ast
+              : undefined);
+          return typeRefusal(
+            '文字列比較の列型を解決できません。副問合せの列と別名を確認してください。',
+            scalarShapeRefusal(selected) ?? undecided('character-comparison-binding'),
+            visitQuery.at(unresolvedIn(unknown) ?? unknown, op),
+          );
+        }
         // Do not force text comparison against a known nontext value (for
         // example an INTEGER column compared to a quoted numeric literal).
         if (left === 'character' && right === 'character') {
@@ -962,17 +1082,26 @@ function resolveExpr(
             node.right = integer(0);
           } else if (op === 'IN' || op === 'NOT IN') {
             node.left = expression('xtea_fixed_char_key', [node.left]);
-            if (node.right.type !== 'expr_list') return typeRefusal('文字列INの式が不正です。');
+            if (node.right.type !== 'expr_list')
+              return typeRefusal(
+                '文字列INの式が不正です。',
+                undecided('character-in-ast-shape'),
+                visitQuery.at(node.right, op),
+              );
             node.right.value = node.right.value.map((value: Node) => {
               if (value.ast) {
-                wrapOperatorSubquery(value, 'in', 'character');
+                wrapOperatorSubquery(value, 'in', 'character', visitQuery.at);
                 return value;
               }
               return expression('xtea_fixed_char_key', [value]);
             });
           } else if (op === 'BETWEEN' || op === 'NOT BETWEEN') {
             if (node.right.type !== 'expr_list' || node.right.value.length !== 2)
-              return typeRefusal('文字列BETWEENの式が不正です。');
+              return typeRefusal(
+                '文字列BETWEENの式が不正です。',
+                undecided('character-between-ast-shape'),
+                visitQuery.at(node.right, op),
+              );
             const [lower, upper] = node.right.value;
             Object.assign(node, {
               type: 'binary_expr',
@@ -1053,7 +1182,9 @@ function resolveExpr(
       let name = functionName(node);
       if (name === key(visitQuery.rowNumberMarker)) return 'other';
       if (name === 'ROW_NUMBER' && !node.over)
-        checkComparison(visitQuery, 'unknown', 'ROW_NUMBER() OVER ()', node);
+        checkComparison(visitQuery, 'unknown', 'ROW_NUMBER() OVER ()', node, {
+          proof: sourceIllegal('derby-window-form'),
+        });
       if (
         node.type === 'aggr_func' &&
         name === 'COUNT' &&
@@ -1092,7 +1223,12 @@ function resolveExpr(
         checkComparison(visitQuery, kinds[0], name + ' DISTINCT', args[0]!);
         if (name === 'COUNT' && kinds[0] === 'character') {
           const { pad } = visitQuery as typeof visitQuery & { pad: (value: Node) => Node };
-          if (node.over) return typeRefusal('窓関数のDISTINCTはSQLiteでサポートされません。');
+          if (node.over)
+            return typeRefusal(
+              '窓関数のDISTINCTはSQLiteでサポートされません。',
+              sourceIllegal('derby-window-form'),
+              visitQuery.at(node, 'OVER'),
+            );
           node.args.expr = pad(args[0]!);
           node.name = 'xtea_query_distinct_count';
           return 'other';
@@ -1101,7 +1237,9 @@ function resolveExpr(
           if (['SUM', 'AVG', 'TOTAL'].includes(name))
             return typeRefusal(
               name + ' DISTINCT: 数値集約には型付き数値式を指定してください。',
-              true,
+              sourceIllegal(name === 'TOTAL' ? 'derby-total-aggregate' : 'numeric-aggregate-type'),
+              visitQuery.at(args[0]!, name + ' DISTINCT'),
+              'd16',
             );
           if (['MIN', 'MAX'].includes(name) && !node.over) {
             // DISTINCT does not change extrema. Use Derby ordering rather than
@@ -1443,7 +1581,13 @@ function resolveExpr(
         return 'decimal';
       }
       if (kind === 'decimal' && !characterDeduplicationType(target))
-        return fail('DECIMALを浮動小数点/整数へCASTすると精度を失います。');
+        return typeRefusal(
+          'DECIMALを浮動小数点/整数へCASTすると精度を失います。',
+          derbyDecimalCastRefusal(target),
+          visitQuery.at(node, 'CAST'),
+          'ordinary',
+        );
+      resolvedDerbyTypes.set(node, sqlTypeFamily(target));
       return declaredValueType(target);
     }
     case 'case': {
@@ -1588,9 +1732,15 @@ export function transformGeneratedOperatorRead(
   projection?: ReadProjection,
 ) {
   try {
-    const parsed = parseTypedSql(text);
-    scanOperatorBinary(parsed.ast, tables, operatorSqlTokens(text), (offset) =>
-      parsed.source.original(offset),
+    const parsed = completeTypedParse(
+      parseTypedOperatorTree(text, undefined, undefined, undefined, 'generated-sql'),
+    );
+    scanOperatorBinary(
+      parsed.ast,
+      tables,
+      operatorSqlTokens(text),
+      (offset) => parsed.source.original(offset),
+      'generated-sql',
     );
     return typeParsedSql(text, tables, false, parsed, undefined, projection);
   } catch (error) {
@@ -1623,8 +1773,9 @@ export function parseTypedOperatorTree(
   prepared?: Node,
   syntax?: (error: Error) => never,
   maskedCalls?: AuthoredOperatorCall[],
+  statementSource?: SqlSource['statementSource'],
 ) {
-  const source = new SqlSource(text, maskedCalls);
+  const source = new SqlSource(text, maskedCalls, statementSource);
   // node-sql-parser trims the input before reporting locations.
   source.replace(0, text.length - text.trimStart().length, '');
   const labels = prepared ? undefined : projectionLists(source.sql);
@@ -1644,8 +1795,11 @@ export function parseTypedOperatorTree(
           const offset =
             (error as Error & { location?: { start?: { offset?: number } } }).location?.start
               ?.offset ?? 0;
+          const original = source.original(offset);
           return typeRefusal(
-            `D16(3) SQL式を解析できません（位置 ${source.original(offset) + 1}）。空白補完・型付き比較を保証できません: ${String(error)}`,
+            `D16(3) SQL式を解析できません（位置 ${original + 1}）。空白補完・型付き比較を保証できません: ${String(error)}`,
+            undecided('sqlite-parser-grammar'),
+            { source: source.statementSource, offset: original },
           );
         }),
     );
@@ -1692,7 +1846,10 @@ export function compileParsedOperatorRead(
 
 function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>) {
   const { ast, source, window, nullOrder, frames, bounds, labels } = tree;
-  if (source.windowRefusal) return typeRefusal(source.windowRefusal);
+  if (source.windowRefusal) {
+    const { message, proof, location } = source.windowRefusal;
+    return typeRefusal(message, proof, location);
+  }
   const projections = new WeakMap<Node, { label: string; original: string; column?: string }>();
   const quotedColumns = new WeakSet<Node>();
   if (labels) {
@@ -1714,12 +1871,21 @@ function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>) {
     };
     collect(ast);
     if (queries.length !== labels.length)
-      return typeRefusal('SQL式: 取得式の範囲を特定できません（位置 1）。');
+      return typeRefusal(
+        'SQL式: 取得式の範囲を特定できません（位置 1）。',
+        undecided('projection-query-map'),
+        { source: source.statementSource, offset: 0 },
+      );
     queries.forEach((query, ordinal) => {
+      const { parts, offset } = labels[ordinal]!;
+      source.selectOffsets.set(query, source.original(offset));
       if (!Array.isArray(query.columns)) return;
-      const parts = labels[ordinal]!;
       if (parts.length !== query.columns.length)
-        return typeRefusal('SQL式: 取得式の範囲を特定できません（位置 1）。');
+        return typeRefusal(
+          'SQL式: 取得式の範囲を特定できません（位置 1）。',
+          undecided('projection-column-map'),
+          { source: source.statementSource, offset: 0 },
+        );
       query.columns.forEach((entry: Node, index: number) => {
         if (entry.as) return;
         const expr = entry.expr;
@@ -1805,6 +1971,8 @@ function typeParsedSql(
         )
           return typeRefusal(
             `JOIN USING: 列の位置を解決できません（位置 ${(list?.[0]?.offset ?? 0) + 1}）。`,
+            undecided('using-column-map'),
+            { source: source.statementSource, offset: list?.[0]?.offset ?? 0 },
           );
         child.forEach((column, i) => usingOffsets.set(column, list[i]!.offset));
       } else bindUsingPositions(child);
@@ -1863,16 +2031,54 @@ function typeParsedSql(
         : -1;
     return index >= 0 ? offsets[index]! : Math.max(0, inputText.indexOf(operation));
   }
-  function check(kind: ValueType | undefined, operation: string, operand: Node, d16 = true) {
+  function at(operand: Node, operation: string): StatementLocation {
+    const offset =
+      source.selectOffsets.get(operand.ast ?? operand) ?? operandOffset(operand, operation);
+    // The PEG omits some leaf locations; the legacy diagnostic can fall back
+    // to a clause. Give the private annotation the actual literal when found.
+    const literal = operand.type === 'number' ? String(operand.value) : undefined;
+    const located =
+      literal !== undefined &&
+      !Number.isInteger(operand.loc?.start.offset) &&
+      operand.sourceOffset === undefined
+        ? tokens.find((part) => part.offset >= offset && part.token === literal)?.offset
+        : undefined;
+    return { source: source.statementSource, offset: Math.min(text.length, located ?? offset) };
+  }
+  function compoundAt(query: Node, following: Node): StatementLocation {
+    const start = at(query, 'SELECT').offset;
+    const end = source.selectOffsets.get(following);
+    const word = key(query.set_op).split(' ')[0];
+    const candidates = tokens.filter(
+      (part) =>
+        part.offset >= start &&
+        (end === undefined || part.offset < end) &&
+        key(part.token) === word,
+    );
+    return {
+      source: source.statementSource,
+      offset: (end === undefined ? candidates[0] : candidates.at(-1))?.offset ?? start,
+    };
+  }
+  function check(
+    kind: ValueType | undefined,
+    operation: string,
+    operand: Node,
+    extra?: { proof?: StatementRefusalProof; derbyType?: string },
+  ) {
     if (kind === 'computedBinary')
       return typeRefusal(
         `D16(a)区分3 ${operation}: computed binary の生成は許可されません（位置 ${operandOffset(operand, operation) + 1}）。`,
-        d16,
+        positiveD16('computed-binary'),
+        at(operand, operation),
+        'd16',
       );
     if (kind === 'nonComparable')
       return typeRefusal(
         `${operation}: この型は原本で比較・重複比較できません（位置 ${operandOffset(operand, operation) + 1}）。`,
-        d16,
+        extra?.proof ?? sourceIllegal('noncomparable-type'),
+        at(operand, operation),
+        extra?.proof ? 'terminal' : 'd16',
       );
     if (kind === 'binary') {
       const refusal = operatorComparisonRefusal(
@@ -1880,12 +2086,20 @@ function typeParsedSql(
         operation === 'JOIN USING' ? '=' : operation,
       );
       if (refusal)
-        return typeRefusal(`${refusal}（位置 ${operandOffset(operand, operation) + 1}）`, d16);
+        return typeRefusal(
+          `${refusal}（位置 ${operandOffset(operand, operation) + 1}）`,
+          derbyByteComparisonRefusal(operation, extra?.derbyType ?? derbyTypeOf(operand)),
+          at(operand, operation),
+          'd16',
+        );
     }
     if (kind && kind !== 'unknown') return;
-    const offset = operandOffset(unresolvedIn(operand) ?? operand, operation);
+    const unbound = unresolvedIn(operand) ?? operand;
+    const offset = operandOffset(unbound, operation);
     return typeRefusal(
       `D16(3) ${operation}: 列型を解決できません（位置 ${Math.min(text.length, offset) + 1}）。`,
+      extra?.proof ?? undecided('unresolved-binding'),
+      at(unbound, operation),
     );
   }
   function defaultNullOrder(orders: Node[], index: number) {
@@ -2014,6 +2228,11 @@ function typeParsedSql(
         if (table && !binding) {
           const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
           if (counter !== '*NONE' && !fields.has(key(counter))) fields.set(key(counter), 'other');
+          fields.derbyTypes = new Map(
+            table.fields
+              .filter((field) => !field.virtual)
+              .map((field) => [key(field.id), sqlTypeFamily(field.type)]),
+          );
         }
         if (table && !binding)
           relationScales.set(
@@ -2058,10 +2277,14 @@ function typeParsedSql(
         if (typed) {
           for (const [index, name] of names.entries()) {
             const left = leftOf(name);
-            if (left.length !== 1 || !fields.has(name))
-              return typeRefusal('型付き JOIN USING の列を一意に解決できません: ' + name);
-            const lhs = scope.using?.get(name)?.left ?? left[0]![0];
             const sourceOffset = usingOffsets.get(columns[index]!);
+            if (left.length !== 1 || !fields.has(name))
+              return typeRefusal(
+                '型付き JOIN USING の列を一意に解決できません: ' + name,
+                undecided('using-column-binding'),
+                { ...at(columns[index]!, 'JOIN USING'), offset: sourceOffset ?? 0 },
+              );
+            const lhs = scope.using?.get(name)?.left ?? left[0]![0];
             const lhsRef = { type: 'column_ref', table: lhs, column: name, sourceOffset };
             const rhsRef = { type: 'column_ref', table: alias, column: name, sourceOffset };
             // Resolve through the same relation lineage as authored column refs.
@@ -2143,7 +2366,11 @@ function typeParsedSql(
         if (
           sources.some(([, fields]) => !fields?.size || positionsOf(fields).length !== fields.size)
         )
-          return typeRefusal('型付きの重複比較に必要な*取得列を解決できません。');
+          return typeRefusal(
+            '型付きの重複比較に必要な*取得列を解決できません。',
+            undecided('deduplication-wildcard-binding'),
+            at(entry.expr, 'SELECT DISTINCT'),
+          );
         return sources.flatMap(([alias, fields]) =>
           [...fields!.keys()].flatMap((name) => {
             const merged = unqualified ? scope.using?.get(name) : undefined;
@@ -2253,6 +2480,7 @@ function typeParsedSql(
           kind,
           scale,
           unresolved: kind === 'unknown' ? (unresolvedIn(expr) ?? expr) : undefined,
+          derbyType: derbyTypeOf(expr),
         });
         positionExpressions.push(expr);
         if (name && !output.has(key(name))) {
@@ -2265,8 +2493,8 @@ function typeParsedSql(
       if (query.distinct && kind === 'character') padDeduplicationInput(entry);
     }
     if (query.distinct)
-      for (const [index, { kind }] of positions.entries())
-        check(kind, 'SELECT DISTINCT', positionExpressions[index] ?? query);
+      for (const [index, { kind, derbyType }] of positions.entries())
+        check(kind, 'SELECT DISTINCT', positionExpressions[index] ?? query, { derbyType });
     relationScales.set(output, outputScales);
     queryKinds.set(query, projectedKinds);
     projection?.(output);
@@ -2292,13 +2520,18 @@ function typeParsedSql(
             : -1;
         const kind =
           position >= 0 ? positions[position]?.kind : visitExpr(group, scope, visitQuery);
-        check(kind, 'GROUP BY', group);
+        check(kind, 'GROUP BY', group, { derbyType: positions[position]?.derbyType });
         const ordinal = ordinalDecimal(group);
         if (ordinal) Object.assign(group, decimalKey(structuredClone(ordinal)));
         else if (kind === 'decimal') Object.assign(group, decimalKey(structuredClone(group)));
         else if (kind === 'character') {
           const source = position >= 0 ? positionExpressions[position] : group;
-          if (!source) return typeRefusal('文字列GROUP BYの位置指定に必要な列を解決できません。');
+          if (!source)
+            return typeRefusal(
+              '文字列GROUP BYの位置指定に必要な列を解決できません。',
+              undecided('group-projection-binding'),
+              at(group, 'GROUP BY'),
+            );
           Object.assign(group, expression('xtea_fixed_char_key', [structuredClone(source)]));
         }
       }
@@ -2313,7 +2546,13 @@ function typeParsedSql(
         const position = order.expr?.type === 'number' ? Number(order.expr.value) - 1 : -1;
         const kind =
           position >= 0 ? positions[position]?.kind : visitExpr(order.expr, scope, visitQuery);
-        check(kind, 'ORDER BY', order.expr);
+        check(kind, 'ORDER BY', order.expr, {
+          derbyType: positions[position]?.derbyType,
+          proof:
+            Number.isInteger(position) && position >= positions.length && !wildcard
+              ? sourceIllegal('order-column-position')
+              : undefined,
+        });
         const ordinal = ordinalDecimal(order.expr);
         const alias =
           order.expr?.type === 'column_ref' && !order.expr.table ? key(order.expr.column) : null;
@@ -2330,7 +2569,12 @@ function typeParsedSql(
         else if (kind === 'decimal') order.expr = decimalKey(order.expr);
         else if (kind === 'character') {
           const value = position >= 0 ? positionExpressions[position] : order.expr;
-          if (!value) return typeRefusal('ORDER BY: 文字列の取得位置を解決できません。');
+          if (!value)
+            return typeRefusal(
+              'ORDER BY: 文字列の取得位置を解決できません。',
+              legalUnsupported('order-wildcard-position'),
+              at(order.expr, 'ORDER BY'),
+            );
           if (alias) {
             const entryIndex = positions.findIndex(({ name }) => name === alias);
             order.expr = characterOrderKey(
@@ -2346,24 +2590,44 @@ function typeParsedSql(
       const followingPositions = positionsOf(
         visitQuery(following, inherited, undefined, true, undefined, deduplicatingUnion),
       );
-      if (key(query.set_op) !== 'UNION ALL')
+      const setOperator = key(query.set_op);
+      if (setOperator !== 'UNION ALL')
         for (const column of [...positions, ...followingPositions])
-          check(column.kind, key(query.set_op), column.unresolved ?? query);
+          check(column.kind, setOperator, column.unresolved ?? query, {
+            derbyType: column.derbyType,
+          });
       if (
-        !['UNION', 'UNION ALL'].includes(key(query.set_op)) &&
+        !['UNION', 'UNION ALL'].includes(setOperator) &&
         [...positions, ...followingPositions].some((column) => column.kind === 'character')
-      )
+      ) {
+        const policy =
+          positions.length === followingPositions.length &&
+          positions.some(({ kind }, i) => {
+            const next = followingPositions[i]!.kind;
+            return (
+              (kind === 'character' && (next === 'character' || next === 'null')) ||
+              (kind === 'null' && next === 'character')
+            );
+          });
+        const illegal = positions.findIndex(({ kind, derbyType }, i) => {
+          const next = followingPositions[i];
+          if (!next) return false;
+          return kind === 'character'
+            ? derbyCharacterCompoundRefusal(next.derbyType).kind === 'source-illegal'
+            : next.kind === 'character' &&
+                derbyCharacterCompoundRefusal(derbyType).kind === 'source-illegal';
+        });
         return typeRefusal(
           '文字列の集合演算は重複比較の空白補完を保証できません。UNION ALLまたは固定検索条件を使用してください。',
-          positions.length === followingPositions.length &&
-            positions.some(({ kind }, i) => {
-              const next = followingPositions[i]!.kind;
-              return (
-                (kind === 'character' && (next === 'character' || next === 'null')) ||
-                (kind === 'null' && next === 'character')
-              );
-            }),
+          policy
+            ? positiveD16('character-set-policy')
+            : illegal >= 0
+              ? sourceIllegal('compound-column-types')
+              : undecided('character-set-binding'),
+          compoundAt(query, following),
+          policy ? 'd16' : 'terminal',
         );
+      }
       if (positions.length === followingPositions.length) {
         const exposed = new Set<string>();
         for (let index = 0; index < positions.length; index++) {
@@ -2383,9 +2647,18 @@ function typeParsedSql(
           )
             return typeRefusal(
               '集合演算の同じ位置に互換性のない文字列型があります。明示的なCASTを指定してください。',
+              derbyCharacterCompoundRefusal(
+                kind === 'character' ? next.derbyType : first.derbyType,
+              ),
+              compoundAt(query, following),
             );
           else if (kind !== 'nonComparable' && next.kind === 'decimal') kind = 'decimal';
-          positions[index] = { ...first, kind, unresolved: first.unresolved ?? next.unresolved };
+          positions[index] = {
+            ...first,
+            kind,
+            unresolved: first.unresolved ?? next.unresolved,
+            derbyType: first.derbyType === next.derbyType ? first.derbyType : undefined,
+          };
           if (first.name && !exposed.has(first.name)) {
             output.set(first.name, kind);
             exposed.add(first.name);
@@ -2403,7 +2676,11 @@ function typeParsedSql(
               arm.columns.length !== positions.length ||
               arm.columns.some((entry: Node) => entry.expr?.column === '*')
             )
-              return typeRefusal('文字列UNIONの取得位置を解決できません。');
+              return typeRefusal(
+                '文字列UNIONの取得位置を解決できません。',
+                undecided('union-projection-binding'),
+                compoundAt(query, following),
+              );
             padDeduplicationInput(arm.columns[index]!);
           }
         }
@@ -2486,7 +2763,9 @@ function typeParsedSql(
                   : -1;
             if (index >= 0) {
               const column = positions[index]!;
-              check(column.kind, 'ORDER BY', column.unresolved ?? expr);
+              check(column.kind, 'ORDER BY', column.unresolved ?? expr, {
+                derbyType: column.derbyType,
+              });
               if (column.kind === 'character') {
                 if (
                   !column.name ||
@@ -2494,6 +2773,10 @@ function typeParsedSql(
                 )
                   return typeRefusal(
                     'ORDER BY: 集合演算の文字列には一意のAS別名を指定してください。',
+                    expr.type === 'number'
+                      ? legalUnsupported('compound-order-projection')
+                      : undecided('compound-order-binding'),
+                    at(expr, 'ORDER BY'),
                   );
                 order.expr = characterOrderKey({ type: 'column_ref', column: column.name });
                 keyedOrder = true;
@@ -2534,6 +2817,7 @@ function typeParsedSql(
     return undefined;
   }
   let unresolved: Node | undefined;
+  visitQuery.at = at;
   Object.assign(visitQuery, {
     rowNumberMarker: window.marker,
     frames,

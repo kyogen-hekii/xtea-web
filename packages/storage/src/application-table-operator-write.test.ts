@@ -10,8 +10,12 @@ import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import { executeTableOperator } from './application-table-operator';
-import { operatorParser } from './application-operator-input';
+import {
+  executeTableOperator,
+  type OperatorReplay,
+  type OperatorRequest,
+} from './application-table-operator';
+import { operatorParser, operatorStatementRefusal } from './application-operator-input';
 import { __sqliteHelperTest } from './sqlite-helper';
 
 test('RV-10 rejected replay INSERT leaves the DB unchanged and a child timer can run', async () => {
@@ -210,6 +214,74 @@ function setup(id: string, configure?: (table: ModelTable) => void, commitProbe 
     );
   return { db, table, document, physical, run, start, store };
 }
+
+test('FIX-1124c 1b keeps actual business constraints separate from replay text and host metadata', () => {
+  const { db, document, table, physical } = setup('ConstraintOrigin');
+  const request: OperatorRequest = {
+    operation: 'insert',
+    table: table.id,
+    keys: [],
+    fields: '',
+    order: '',
+    distinct: false,
+    values: { ID: 1 },
+  };
+  const failure = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    throw new Error('Expected the original exception');
+  };
+  try {
+    let plan: OperatorReplay | undefined;
+    const display = executeTableOperator(db, document, { ...request, renderSql: true }, '', {
+      capture: (compiled) => {
+        plan = compiled;
+      },
+    });
+    expect(typeof display).toBe('string');
+    expect(plan).toBeDefined();
+    db.exec(`BEGIN; INSERT INTO ${physical} (ID) VALUES (1);`);
+    for (const [origin, options] of [
+      ['verified-replay', { replay: plan }],
+      ['raw-sql', {}],
+    ] as const) {
+      const input = { ...request, sqlText: String(display) };
+      const error = failure(() =>
+        executeTableOperator(db, document, input, '', { ...options, throwWriteFailure: true }),
+      );
+      expect(operatorStatementRefusal(error)).toEqual({
+        kind: 'business-constraint',
+        reason: 'primary-key',
+        source: origin,
+        offset: 0,
+      });
+      expect(executeTableOperator(db, document, input, '', options)).toBe(-1); // Legacy count unchanged.
+    }
+    // Same SQLite extended error class, but from the audit DML, not the RETURNING step.
+    db.exec('CREATE UNIQUE INDEX audit_once ON xtea_app_history(operation)');
+    expect(executeTableOperator(db, document, { ...request, values: { ID: 2 } })).toBe(1);
+    const metadata = failure(() =>
+      executeTableOperator(db, document, { ...request, values: { ID: 3 } }, '', {
+        throwWriteFailure: true,
+      }),
+    );
+    expect(metadata).toMatchObject({ code: 'ERR_SQLITE_ERROR', errcode: 2067 });
+    expect(operatorStatementRefusal(metadata)).toBeUndefined();
+    expect(db.prepare(`SELECT ID FROM ${physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1 },
+      { ID: 2 },
+    ]);
+    expect(db.prepare('SELECT record_key FROM xtea_app_versions').all()).toEqual([
+      { record_key: '["2"]' },
+    ]);
+    db.exec('ROLLBACK');
+  } finally {
+    db.close();
+  }
+});
 
 test.each(['ordinary-script', 'hostile-hook'])(
   'RV-29 %s: XF000 TableOperator renders, commits and later matches typed SQL values',

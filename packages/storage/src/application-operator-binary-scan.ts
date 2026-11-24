@@ -1,6 +1,11 @@
 import { sqlTypeBinary, type ModelTable } from '@xtea/model';
 import { operatorComparisonRefusal } from './application-sql';
-import { operatorRefusal, type SqlNode as Node, type SqlToken } from './application-operator-input';
+import {
+  operatorRefusal,
+  type SqlNode as Node,
+  type SqlToken,
+  type StatementSource,
+} from './application-operator-input';
 
 const key = (value: unknown) => (typeof value === 'string' ? value.toUpperCase() : '');
 const identifier = (value: string) => key(value.replace(/^["`[]|["`\]]$/g, ''));
@@ -65,6 +70,7 @@ export function scanOperatorBinary(
   tables: ReadonlyMap<string, ModelTable>,
   tokens: SqlToken[],
   original: (offset: number) => number,
+  source: StatementSource = 'raw-sql',
 ) {
   function reject(node: Node): never {
     let leaf = node;
@@ -92,6 +98,7 @@ export function scanOperatorBinary(
     return operatorRefusal(
       'd16',
       `TableOperator SQL: D16(a)区分3 SQL式: computed binary の生成は許可されません（位置 ${offset + 1}）。`,
+      { kind: 'd16', reason: 'computed-binary', offset, source },
     );
   }
   function functionName(node: Node): string {

@@ -10,7 +10,7 @@ import {
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { nativeFieldWriteValue } from './application-physical-values';
-import { compileOperatorWrite } from './application-operator-write-sql';
+import { compileOperatorWrite, iterateOperatorWrite } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
   driverPromptTrim,
@@ -45,6 +45,7 @@ import {
   operatorRefusalKind,
   type OperatorRefusalKind,
   type SqlInput,
+  type StatementLocation,
 } from './application-operator-input';
 
 function scriptOperatorValue(value: string, type?: string) {
@@ -577,6 +578,13 @@ export function executeTableOperator(
       const returning = ' RETURNING ' + runtimeReadProjection(db, document, table);
       const statement = explicit?.insertRows ? null : db.prepare(single + returning);
       statement?.setReadBigInts(true);
+      // This comes from the already-selected execution lane, not from SQL
+      // spelling. A copied string can only enter the raw compiler above.
+      const location: StatementLocation = replay
+        ? { source: 'verified-replay', offset: 0 }
+        : input.sqlText
+          ? { source: 'raw-sql', offset: input.sqlText.length - input.sqlText.trimStart().length }
+          : { source: 'generated-sql', offset: 0 };
       const rows = collect(
         (function* () {
           if (operation === 'insert') {
@@ -585,16 +593,20 @@ export function executeTableOperator(
                 checkDeadline();
                 const one = db.prepare(tuple.sql + returning);
                 one.setReadBigInts(true);
-                yield* one.iterate(...tuple.params);
+                yield* iterateOperatorWrite(one, tuple.params, location);
               }
             } else {
               checkDeadline();
-              yield* statement!.iterate(...(explicit?.params ?? bound));
+              yield* iterateOperatorWrite(statement!, explicit?.params ?? bound, location);
             }
           } else {
             for (const rowid of rowids) {
               checkDeadline();
-              yield* statement!.iterate(...(explicit?.params ?? bound), rowid);
+              yield* iterateOperatorWrite(
+                statement!,
+                [...(explicit?.params ?? bound), rowid],
+                location,
+              );
             }
           }
         })(),

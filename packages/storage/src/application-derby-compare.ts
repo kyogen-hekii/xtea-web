@@ -1,5 +1,52 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { sqlTimestampComparisonKey } from '@xtea/model';
+import { sqlPredicateComparable, sqlTypeBinary, sqlTimestampComparisonKey } from '@xtea/model';
+import {
+  legalUnsupported,
+  positiveD16,
+  sourceIllegal,
+  undecided,
+} from './application-operator-input';
+
+// Local Derby 10.12 bind/grammar proofs, not a validator for the rest of the
+// statement. Keep these distinct from the old Web plan-safety decisions.
+const numeric = new Set([
+  'SMALLINT',
+  'INTEGER',
+  'INT',
+  'BIGINT',
+  'DECIMAL',
+  'NUMERIC',
+  'REAL',
+  'FLOAT',
+  'DOUBLE',
+  'DOUBLE PRECISION',
+]);
+const temporal = new Set(['DATE', 'TIME', 'TIMESTAMP']);
+
+export function derbyDecimalCastRefusal(target: string) {
+  if (numeric.has(target)) return legalUnsupported('decimal-numeric-cast');
+  if (temporal.has(target) || target === 'BOOLEAN') return sourceIllegal('decimal-cast-type');
+  return undecided('decimal-cast-binding');
+}
+
+export function derbyByteComparisonRefusal(operation: string, family: string | undefined) {
+  if (['LIKE', 'NOT LIKE', 'GLOB', 'NOT GLOB', 'IS', 'IS NOT'].includes(operation))
+    return sourceIllegal('byte-predicate-type');
+  if (['SUM DISTINCT', 'AVG DISTINCT'].includes(operation))
+    return sourceIllegal('numeric-aggregate-type');
+  // Actual BLOB/long-bit descriptors are not comparable, even though the
+  // existing Web policy uses VARBINARY's message for every byte carrier.
+  if (family && !sqlPredicateComparable(family)) return sourceIllegal('noncomparable-type');
+  return positiveD16('plain-byte-policy');
+}
+
+export function derbyCharacterCompoundRefusal(other: string | undefined) {
+  if (other && (numeric.has(other) || sqlTypeBinary(other) || other === 'BOOLEAN'))
+    return sourceIllegal('compound-column-types');
+  // Derby can coerce characters in some cross-family cases (e.g. DATE),
+  // and a compiler kind of 'other' is not a resolved Derby descriptor.
+  return undecided('compound-column-types');
+}
 
 /** Closed serialization boundary: runtime dependencies are explicit parameters. */
 function createPredicateFunctions(dependencies: {

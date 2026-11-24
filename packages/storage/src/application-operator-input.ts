@@ -19,12 +19,67 @@ const nestingMessage = '式の入れ子がリソース制限を超えました';
  * use of terminalHostError. Public errors keep the same object shape/message. */
 export type OperatorRefusalKind = 'quota' | 'authorization' | 'd16';
 const operatorRefusals = new WeakMap<Error, OperatorRefusalKind>();
+
+/** Execute-time evidence only (FIX-1124c), independent of the existing
+ * terminal/constructor markers. No guest-visible error properties. */
+export type StatementRefusalProof = Readonly<{
+  kind: 'source-illegal' | 'legal-unsupported' | 'd16' | 'business-constraint' | 'undecided';
+  reason: string;
+}>;
+export type StatementSource = 'raw-sql' | 'generated-sql' | 'verified-replay';
+export type StatementLocation = Readonly<{ source: StatementSource; offset: number }>;
+export type StatementRefusal = StatementRefusalProof & StatementLocation;
+
+const statementRefusals = new WeakMap<Error, StatementRefusal>();
+export function operatorStatementRefusal(error: unknown): StatementRefusal | undefined {
+  return error instanceof Error ? statementRefusals.get(error) : undefined;
+}
+
+export function markOperatorStatementRefusal(
+  error: Error,
+  proof: StatementRefusalProof,
+  location: StatementLocation,
+): Error {
+  statementRefusals.set(error, Object.freeze({ ...proof, ...location }));
+  return error;
+}
+
+/** A synthetic SELECT/DELETE prefix isn't part of the authored fragment. */
+function rebaseOperatorStatementRefusal(
+  error: Error,
+  positioned: Error,
+  delta: number,
+  length: number,
+) {
+  const refusal = operatorStatementRefusal(error);
+  if (refusal)
+    markOperatorStatementRefusal(positioned, refusal, {
+      source: refusal.source,
+      offset: Math.min(length, Math.max(0, refusal.offset - delta)),
+    });
+}
+
+export const sourceIllegal = (reason: string): StatementRefusalProof => ({
+  kind: 'source-illegal',
+  reason,
+});
+export const legalUnsupported = (reason: string): StatementRefusalProof => ({
+  kind: 'legal-unsupported',
+  reason,
+});
+export const positiveD16 = (reason: string): StatementRefusalProof => ({ kind: 'd16', reason });
+export const undecided = (reason: string): StatementRefusalProof => ({ kind: 'undecided', reason });
 export function operatorRefusalKind(error: unknown): OperatorRefusalKind | undefined {
   return error instanceof Error ? operatorRefusals.get(error) : undefined;
 }
-export function operatorRefusal(kind: OperatorRefusalKind, message: string): never {
+export function operatorRefusal(
+  kind: OperatorRefusalKind,
+  message: string,
+  statement?: StatementRefusal,
+): never {
   const error = terminalHostError(new Error(message));
   operatorRefusals.set(error, kind);
+  if (statement) markOperatorStatementRefusal(error, statement, statement);
   throw error;
 }
 export function isOperatorResourceLimit(error: unknown): boolean {
@@ -139,8 +194,11 @@ export function withGuestOperatorSql<S, T>(
       );
       const kind = operatorRefusalKind(error);
       if (kind) operatorRefusals.set(positioned, kind);
+      rebaseOperatorStatementRefusal(error, positioned, delta, input.text.length);
       throw positioned;
     }
+    if (delta && error instanceof Error)
+      rebaseOperatorStatementRefusal(error, error, delta, input.text.length);
     throw error;
   }
 }
