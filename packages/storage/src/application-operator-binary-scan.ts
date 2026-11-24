@@ -1,12 +1,6 @@
 import { sqlTypeBinary, type ModelTable } from '@xtea/model';
 import { operatorComparisonRefusal } from './application-sql';
-import {
-  operatorCte,
-  operatorCteName,
-  operatorRefusal,
-  type SqlNode as Node,
-  type SqlToken,
-} from './application-operator-input';
+import { operatorRefusal, type SqlNode as Node, type SqlToken } from './application-operator-input';
 
 const key = (value: unknown) => (typeof value === 'string' ? value.toUpperCase() : '');
 const identifier = (value: string) => key(value.replace(/^["`[]|["`\]]$/g, ''));
@@ -71,7 +65,6 @@ export function scanOperatorBinary(
   tables: ReadonlyMap<string, ModelTable>,
   tokens: SqlToken[],
   original: (offset: number) => number,
-  inspection = false,
 ) {
   function reject(node: Node): never {
     let leaf = node;
@@ -96,7 +89,7 @@ export function scanOperatorBinary(
     const offset = Number.isInteger(node.loc?.start.offset)
       ? original(node.loc.start.offset)
       : (tokens[index]?.offset ?? tokens[0]?.offset ?? 0);
-    operatorRefusal(
+    return operatorRefusal(
       'd16',
       `TableOperator SQL: D16(a)区分3 SQL式: computed binary の生成は許可されません（位置 ${offset + 1}）。`,
     );
@@ -203,17 +196,18 @@ export function scanOperatorBinary(
     for (const child of Object.values(node)) walk(child, scope, preferAlias);
   }
   function relation(name: string, scope: Scope): ByteColumn[] {
-    const cte = operatorCte(scope, name);
+    for (let current: Scope | undefined = scope; current; current = current.parent) {
+      const cte = current.ctes.get(name);
+      if (cte) return cte;
+    }
     return (
-      cte ??
       tables
         .get(name)
         ?.fields.filter((field) => !field.virtual)
         .map((field) => ({
           name: key(field.id),
           bytes: sqlTypeBinary(field.type) && !operatorComparisonRefusal(field.type, '='),
-        })) ??
-      []
+        })) ?? []
     );
   }
   function query(
@@ -228,9 +222,8 @@ export function scanOperatorBinary(
       aliases: [],
       using: new Map(),
     };
-    if (inspection) for (const item of node.with ?? []) scope.ctes.set(operatorCteName(item), []);
     for (const item of node.with ?? []) {
-      const name = operatorCteName(item);
+      const name = key(item.name?.value);
       scope.ctes.set(name, []);
       if (item.stmt?.ast)
         query(item.stmt.ast, scope, (columns) => {
@@ -252,11 +245,11 @@ export function scanOperatorBinary(
         : relation(key(source.table), scope);
       for (const using of source.using ?? []) {
         const name = key(using.value);
-        const left = isColumnBytes(scope, name);
-        const right = columns.some((column) => column.name === name && column.bytes);
-        // A single known half does not resolve a merged column. The typed
-        // visitor checks each side independently and owns the merged type.
-        scope.using.set(name, inspection ? left && right : left || right);
+        scope.using.set(
+          name,
+          isColumnBytes(scope, name) ||
+            columns.some((column) => column.name === name && column.bytes),
+        );
       }
       if (alias) scope.relations.set(alias, columns);
       expr(source.on, scope);
@@ -300,8 +293,7 @@ export function scanOperatorBinary(
         using: new Map(),
       });
       output.forEach((column, i) => {
-        if (inspection) column.bytes &&= output.length === other.length && other[i]?.bytes === true;
-        else column.bytes ||= other[i]?.bytes === true;
+        column.bytes ||= other[i]?.bytes === true;
       });
       publish?.(output);
     }

@@ -7,6 +7,7 @@ import {
   withGuestOperatorSql,
   type SqlInput,
   type SqlNode as Node,
+  type SqlToken,
 } from './application-operator-input';
 import { scanOperatorBinary } from './application-operator-binary-scan';
 import { locateWriteExpressions } from './application-operator-write-locations';
@@ -93,6 +94,43 @@ export function parseOperatorWrite(
   return ast;
 }
 
+function scanParsedWrite(document: ModelDocument, text: string, ast: Node, tokens: SqlToken[]) {
+  const leading = text.length - text.trimStart().length;
+  scanOperatorBinary(
+    ast,
+    operatorDefinitionTables(document, 'last'),
+    tokens,
+    (offset) => leading + offset,
+  );
+}
+
+/** Run the public write checks up to the first refusal, on the already
+ * admitted statement. Installed-column order and other physical requirements
+ * are execute-time checks; don't invent them from the logical definition. */
+export function compileDefinitionOperatorWrite(
+  document: ModelDocument,
+  text: string,
+  operation: string,
+  ast: Node,
+  tokens: SqlToken[],
+) {
+  scanParsedWrite(document, text, ast, tokens);
+  const table = writeTarget(document, ast);
+  if (table.attributes.DB) return;
+  compileWriteBody(
+    document,
+    text,
+    operation,
+    ast,
+    table,
+    writeFields(table),
+    quote(table.id),
+    () => {
+      throw new Error('TableOperator SQL: INSERTの列を解決できません。');
+    },
+  );
+}
+
 // Unlike SELECT, a write SQL string is a single-table statement. Parse the entire
 // statement before touching the connection: no stacked statements, subqueries,
 // attached databases, schema operations, or unbound identifiers can reach SQLite.
@@ -103,7 +141,6 @@ export function compileOperatorWrite(
   operation: string,
   input: SqlInput = { kind: 'write', text },
 ) {
-  const leading = text.length - text.trimStart().length;
   return withGuestOperatorSql(
     input,
     () => {
@@ -112,31 +149,13 @@ export function compileOperatorWrite(
     },
     (ast, tokens) => {
       preflightWriteExpressions(ast);
-      scanOperatorBinary(
-        ast,
-        operatorDefinitionTables(document, 'last'),
-        tokens,
-        (offset) => leading + offset,
-      );
+      scanParsedWrite(document, text, ast, tokens);
     },
     (ast) => compileParsedWrite(db, document, text, operation, ast),
   );
 }
 
-function compileParsedWrite(
-  db: DatabaseSync,
-  document: ModelDocument,
-  text: string,
-  operation: string,
-  ast: Node,
-): {
-  table: ModelTable;
-  sql: string;
-  params: SQLInputValue[];
-  where: string;
-  whereParams: SQLInputValue[];
-  insertRows?: { sql: string; params: SQLInputValue[] }[];
-} {
+function writeTarget(document: ModelDocument, ast: Node): ModelTable {
   const relation = ast.table?.[0];
   if (
     ast.table?.length !== 1 ||
@@ -152,9 +171,23 @@ function compileParsedWrite(
     throw new Error('TableOperator SQL: 単一の定義済みテーブルだけを更新できます。');
   const found = document.tables.find((item) => name(item.id) === name(relation.table));
   if (!found) throw new Error('TableOperator SQL: 定義されていないテーブルです: ' + relation.table);
-  const table: ModelTable = found;
+  return found;
+}
+
+function writeFields(table: ModelTable) {
+  return new Map(table.fields.filter((f) => !f.virtual).map((f) => [name(f.id), f]));
+}
+
+function compileParsedWrite(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  operation: string,
+  ast: Node,
+) {
+  const table = writeTarget(document, ast);
   assertMainWrite(db, document.id, table, 'TableOperator SQL');
-  const fields = new Map(table.fields.filter((f) => !f.virtual).map((f) => [name(f.id), f]));
+  const fields = writeFields(table);
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   if (
     counter !== '*NONE' &&
@@ -174,6 +207,32 @@ function compileParsedWrite(
         nullable: false,
       } as ModelTable['fields'][number]);
   }
+  const physical = quote(physicalTable(db, document.id, table.id));
+  return compileWriteBody(document, text, operation, ast, table, fields, physical, () =>
+    db
+      .prepare('PRAGMA table_info(' + physical + ')')
+      .all()
+      .map((field) => String(field.name)),
+  );
+}
+
+function compileWriteBody(
+  document: ModelDocument,
+  text: string,
+  operation: string,
+  ast: Node,
+  table: ModelTable,
+  fields: ReadonlyMap<string, ModelTable['fields'][number]>,
+  physical: string,
+  installedColumns: () => string[],
+): {
+  table: ModelTable;
+  sql: string;
+  params: SQLInputValue[];
+  where: string;
+  whereParams: SQLInputValue[];
+  insertRows?: { sql: string; params: SQLInputValue[] }[];
+} {
   const column = (id: string) => {
     const field = fields.get(name(id));
     if (!field) throw new Error('TableOperator SQL: 定義外/仮想項目です: ' + id);
@@ -281,7 +340,6 @@ function compileParsedWrite(
     }
     throw new Error('TableOperator SQL: 副問合せ・関数・未対応の式は禁止です。');
   }
-  const physical = quote(physicalTable(db, document.id, table.id));
   const params: SQLInputValue[] = [];
   const whereParams: SQLInputValue[] = [];
   function expression(
@@ -316,12 +374,7 @@ function compileParsedWrite(
       throw new Error('TableOperator SQL: INSERTにはVALUESを指定してください。');
     // Derby's omitted column list means the installed table's physical order,
     // including its implicit update counter, not only the visible model fields.
-    const columns =
-      ast.columns ??
-      db
-        .prepare('PRAGMA table_info(' + physical + ')')
-        .all()
-        .map((field) => String(field.name));
+    const columns = ast.columns ?? installedColumns();
     if (!Array.isArray(columns) || !columns.length)
       throw new Error('TableOperator SQL: INSERTの列を解決できません。');
     const cols = columns.map((id: string) => column(id));

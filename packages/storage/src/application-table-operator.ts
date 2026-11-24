@@ -43,11 +43,9 @@ import { terminalHostError } from './errors';
 import {
   operatorInputLimit,
   operatorRefusalKind,
-  OperatorSqlSyntax,
   type OperatorRefusalKind,
   type SqlInput,
 } from './application-operator-input';
-import type { OperatorTypeDeferral } from './application-operator-typed-sql';
 
 function scriptOperatorValue(value: string, type?: string) {
   if (type === 'DECIMAL' || type === 'NUMERIC') return { $xteaDecimal: driverPromptTrim(value) };
@@ -826,9 +824,8 @@ export function executeTableOperator(
 // stage 12), so the guest constructor in application-script-environment.ts and
 // both factory spellings (instance/session) keep today's behavior.
 //
-// FIX-1124b §3: (c) quota, authorization or proven policy refusal over the
-// shared parse; then Java's extraction and exact-ID/DB lookup decide (a) null
-// or (b) constructed. Undecided legality belongs to execute (stages 1b–1c).
+// FIX-1124b §3: quota → authorization → native null → first public typed
+// refusal (only positive D16) → constructed. No SQL execution here.
 // ---------------------------------------------------------------------------
 
 export type TableOperatorConstructionForm =
@@ -976,26 +973,32 @@ export function classifyTableOperatorConstruction(
   db: DatabaseSync,
   document: ModelDocument,
   request: TableOperatorConstructionRequest,
-  onDeferred?: (deferral: OperatorTypeDeferral) => void,
 ): TableOperatorConstruction {
   const { receiver, form } = request;
+  const construct = () => classifyNativeConstruction(document, receiver, form);
   try {
     if (request.orderByLength !== undefined)
       operatorInputLimit('setOrderBy', request.orderByLength);
-    if (form.kind === 'sql') inspectGuestOperatorConstruction(db, document, form.text, onDeferred);
-    else if (form.kind === 'named')
+    if (form.kind === 'sql')
+      return inspectGuestOperatorConstruction(db, document, form.text, construct);
+    if (form.kind === 'named')
       assertOperatorDefinitionRoot(
         form.tableId,
         !!resolveConstructionTable(document, form.tableId),
       );
+    return construct();
   } catch (error) {
-    if (!(error instanceof OperatorSqlSyntax)) {
-      const kind = operatorRefusalKind(error);
-      if (kind && error instanceof Error) return { outcome: 'refusal', receiver, kind, error };
-      throw error; // Unexpected host failures aren't native constructor nulls.
-    }
-    // Parser inability alone proves nothing except that there is no usable AST.
+    const kind = operatorRefusalKind(error);
+    if (kind && error instanceof Error) return { outcome: 'refusal', receiver, kind, error };
+    throw error; // Unexpected admission/auth failures aren't native constructor nulls.
   }
+}
+
+function classifyNativeConstruction(
+  document: ModelDocument,
+  receiver: TableOperatorConstructionReceiver,
+  form: TableOperatorConstructionForm,
+): TableOperatorConstruction {
   // The named operation is stored verbatim; a verified replay is never
   // reclassified from text. Java's extraction is used only for native binding.
   const binding: SqlExtraction | { kind: 'statement'; operation: string; tableId: string } =

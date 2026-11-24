@@ -17,7 +17,7 @@ const depthLimit = 256;
 const nestingMessage = '式の入れ子がリソース制限を超えました';
 /** The private constructor inspects only positively marked refusals, not every
  * use of terminalHostError. Public errors keep the same object shape/message. */
-export type OperatorRefusalKind = 'quota' | 'authorization' | 'd16' | 'rewrite-gap';
+export type OperatorRefusalKind = 'quota' | 'authorization' | 'd16';
 const operatorRefusals = new WeakMap<Error, OperatorRefusalKind>();
 export function operatorRefusalKind(error: unknown): OperatorRefusalKind | undefined {
   return error instanceof Error ? operatorRefusals.get(error) : undefined;
@@ -160,27 +160,17 @@ export function parseOperatorSql(text: string, syntax: (error: Error) => never):
 
 export const operatorRelationKey = (name: unknown) => String(name).toUpperCase();
 
-/** Public reads reject ambiguous IDs, while the legacy write pre-scan takes
- * the last definition. Inspection leaves a collision unresolved without
- * losing independent type proofs. */
+/** Public reads reject ambiguous IDs; the write pre-scan takes the last
+ * definition. Authorization only needs to know whether a logical ID exists. */
 export function operatorDefinitionTables(
   document: ModelDocument,
-  duplicates: 'reject' | 'last' | 'unresolved',
+  duplicates: 'reject' | 'last',
 ): Map<string, ModelTable> {
   const tables = new Map<string, ModelTable>();
-  const ambiguous = new Set<string>();
   for (const table of document.tables) {
     const name = operatorRelationKey(table.id);
-    if (ambiguous.has(name)) continue;
-    if (tables.has(name)) {
-      if (duplicates === 'reject')
-        throw new Error('TableOperator SQL: テーブルIDが重複しています: ' + table.id);
-      if (duplicates === 'unresolved') {
-        ambiguous.add(name);
-        tables.delete(name);
-        continue;
-      }
-    }
+    if (duplicates === 'reject' && tables.has(name))
+      throw new Error('TableOperator SQL: テーブルIDが重複しています: ' + table.id);
     tables.set(name, table);
   }
   return tables;

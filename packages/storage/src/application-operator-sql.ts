@@ -4,18 +4,18 @@ import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
-  inspectParsedOperatorTypes,
-  parseTypedSql,
+  compileParsedOperatorRead,
+  parseTypedOperatorTree,
   transformGeneratedOperatorRead,
   transformTypedOperatorSql,
-  type MaskedOperatorCall,
-  type OperatorTypeDeferral,
-  type OperatorTypeInspection,
+  type AuthoredOperatorCall,
 } from './application-operator-typed-sql';
 import {
   operatorDefinitionTables,
   operatorRefusal,
+  operatorRefusalKind,
   operatorRelationKey,
+  OperatorSqlSyntax,
   rejectOperatorSyntax,
   visitOperatorStatement,
   withGuestOperatorSql,
@@ -24,8 +24,11 @@ import {
   type SqlToken,
 } from './application-operator-input';
 import { assertGuestOperatorFunctions, guestOperatorFunctionRefusal } from './application-sql';
-import { scanOperatorBinary } from './application-operator-binary-scan';
-import { parseOperatorWrite, preflightWriteExpressions } from './application-operator-write-sql';
+import {
+  compileDefinitionOperatorWrite,
+  parseOperatorWrite,
+  preflightWriteExpressions,
+} from './application-operator-write-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
 
@@ -247,7 +250,8 @@ function authorizeOperatorConstruction(
   tables: ReadonlyMap<string, ModelTable>,
   tokens: readonly SqlToken[],
   original: (offset: number) => number,
-  maskedCalls: readonly MaskedOperatorCall[],
+  maskedCalls: readonly AuthoredOperatorCall[] = [],
+  maskedAggregates?: WeakSet<SqlNode>,
 ) {
   const locations = new Map<string, { name: string; offset: number }[]>();
   const atOffset = new Map<number, { name: string; offset: number }>();
@@ -274,7 +278,8 @@ function authorizeOperatorConstruction(
       assertOperatorDefinitionRoot(name, cte || tables.has(name));
     },
     (node) => {
-      if (node.type !== 'function' && node.type !== 'aggr_func') return;
+      if ((node.type !== 'function' && node.type !== 'aggr_func') || maskedAggregates?.has(node))
+        return;
       const name = operatorRelationKey(node.name?.name?.at(-1)?.value ?? node.name);
       const candidates = locations.get(name);
       if (!candidates) return;
@@ -291,44 +296,68 @@ function authorizeOperatorConstruction(
   if (refusal) operatorRefusal('authorization', refusal);
 }
 
-/** Private constructor path: resource admission → one shared parse → write
- * node budget → authorization → binary and typed policy. Only definition IDs
- * are probed; no physical binding lookup, attach or data read. */
-export function inspectGuestOperatorConstruction(
+/** Resource admission and scoped authorization before the native decision.
+ * Only a constructor success feeds the already-parsed tree to public typing. */
+export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-  onDeferred?: (deferral: OperatorTypeDeferral) => void,
-) {
+  construct: () => T,
+): T {
   // SQL whitespace, not the Java constructor's exact space-delimited prefix.
-  const write = /^\s*(INSERT|UPDATE|DELETE)\b/i.exec(text)?.[1];
-  const inspection: OperatorTypeInspection = { onDeferred };
-  let tables: ReadonlyMap<string, ModelTable>;
-  return withGuestOperatorSql(
-    { kind: write ? 'write' : 'read', text },
-    () => {
-      if (write) return parseTypedSql(text, parseOperatorWrite(text, write, rejectOperatorSyntax));
-      validateOperatorRead(text, rejectOperatorSyntax);
-      const parsed = parseTypedSql(
-        text,
-        undefined,
-        () => rejectOperatorSyntax('TableOperator SQL: SQL式を解析できません。'),
-        inspection,
-      );
-      if (Array.isArray(parsed.ast) || parsed.ast.type !== 'select')
-        rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
-      return parsed;
-    },
-    (parsed, tokens) => {
-      const { ast, source } = parsed;
-      if (write) preflightWriteExpressions(ast);
-      tables = operatorDefinitionTables(document, 'unresolved');
-      const original = (offset: number) => source.original(offset);
-      authorizeOperatorConstruction(db, ast, tables, tokens, original, source.maskedCalls);
-      scanOperatorBinary(ast, tables, tokens, original, true);
-    },
-    (parsed) => inspectParsedOperatorTypes(text, tables, parsed, inspection),
-  );
+  const write = /^\s*(INSERT|UPDATE|DELETE)\b/i.exec(text)?.[1]?.toLowerCase();
+  const leading = text.length - text.trimStart().length;
+  let constructed: T | undefined;
+  try {
+    return withGuestOperatorSql(
+      { kind: write ? 'write' : 'read', text },
+      (tokens) => {
+        if (write) return { ast: parseOperatorWrite(text, write, rejectOperatorSyntax), tokens };
+        validateOperatorRead(text, rejectOperatorSyntax);
+        const parsed = parseTypedOperatorTree(
+          text,
+          undefined,
+          () => rejectOperatorSyntax('TableOperator SQL: SQL式を解析できません。'),
+          [],
+        );
+        if (Array.isArray(parsed.ast) || parsed.ast.type !== 'select')
+          rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
+        return { ast: parsed.ast, parsed, tokens };
+      },
+      ({ ast, parsed }, tokens) => {
+        if (write) preflightWriteExpressions(ast);
+        authorizeOperatorConstruction(
+          db,
+          ast,
+          operatorDefinitionTables(document, 'last'),
+          tokens,
+          (offset) => (parsed ? parsed.source.original(offset) : leading + offset),
+          parsed?.source.maskedCalls,
+          parsed?.source.maskedAggregateNodes,
+        );
+      },
+      ({ ast, parsed, tokens }) => {
+        const native = construct();
+        if (native.outcome !== 'constructed') return native;
+        constructed = native;
+        if (parsed)
+          compileParsedOperatorRead(
+            text,
+            operatorDefinitionTables(document, 'reject'),
+            parsed,
+            tokens,
+          );
+        else compileDefinitionOperatorWrite(document, text, write!, ast, tokens);
+        return native;
+      },
+    );
+  } catch (error) {
+    if (error instanceof OperatorSqlSyntax) return construct();
+    // Only a marked first refusal is constructor evidence. The shared stack
+    // guard has already tagged any resource error; never search past an error.
+    if (constructed && error instanceof Error && !operatorRefusalKind(error)) return constructed;
+    throw error;
+  }
 }
 
 function resolveTranslatedOperatorRead(
