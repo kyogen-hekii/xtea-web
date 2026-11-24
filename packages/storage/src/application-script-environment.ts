@@ -361,7 +361,7 @@ export function scriptHostEnvironment(
         return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),display);
       }
       execute() { const result=${borrowedXf000 ? '__executeBorrowedOperator(this)' : '__sqlReplay.has(this.sqlText)?__sqlReplay.execute(this):__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse)'}; if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
-      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
+      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); if (!this.rows) return false; this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
       setCursorAt(index) { if (this.rows) this.index=Number.isInteger(index)?index:-1; }

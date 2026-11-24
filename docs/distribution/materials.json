@@ -7847,6 +7847,11 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Private Web coordinator for epoch ownership, native checkpoints and durable receipt delivery; no Java bodies copied."
     },
+    "packages/storage/src/application-statement-diagnostics.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],
+      "change": "Private runtime diagnostic storage and projection; no verbatim Java."
+    },
     "packages/storage/src/application-list-invocation.ts": {
       "classification": "ported",
       "originals": ["XeadDriver/LICENSE"],

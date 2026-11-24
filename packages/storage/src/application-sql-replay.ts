@@ -2,10 +2,13 @@ import type { ModelDocument } from '@xtea/model';
 import type { DatabaseSync } from 'node:sqlite';
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import {
+  assertOperatorStatementTurn,
+  dispatchTableOperator,
   evaluatorReadReplay,
   executeTableOperator,
   type OperatorReplay,
   type OperatorRequest,
+  type OperatorStatementTurn,
 } from './application-table-operator';
 import type { TableEvaluators, EvaluatorRequest } from './application-table-evaluator';
 
@@ -17,6 +20,7 @@ export function installSqlReplay(
   functionId: string,
   evaluators: TableEvaluators,
   turn: (run: () => QuickJSHandle) => QuickJSHandle,
+  statementTurn?: OperatorStatementTurn,
 ) {
   // Attach the compiled plan to a GC-owned host function, not to a string-key
   // cache. Only the private VM WeakMap can find the function for a SQL value.
@@ -25,7 +29,7 @@ export function installSqlReplay(
     const replay = vm.newFunction('replaySql', (operation, table, constructor) => {
       return turn(() => {
         evaluators.assertActive();
-        const output = executeTableOperator(
+        const output = dispatchTableOperator(
           db,
           document,
           {
@@ -38,9 +42,10 @@ export function installSqlReplay(
             distinct: false,
           },
           functionId,
-          { replay: plan },
+          () => evaluators.noteWrite(),
+          statementTurn,
+          plan,
         );
-        if ('write' in plan && typeof output === 'number' && output > 0) evaluators.noteWrite();
         return vm.newString(JSON.stringify(output ?? null));
       });
     });
@@ -66,6 +71,7 @@ export function installSqlReplay(
     const handle = vm.newFunction(name, (request, display) => {
       return turn(() => {
         evaluators.assertActive();
+        if (statementTurn) assertOperatorStatementTurn(db, statementTurn);
         return run(JSON.parse(vm.getString(request)) as T, display ? vm.getString(display) : '');
       });
     });
@@ -74,7 +80,9 @@ export function installSqlReplay(
   };
   sqlBridge('__mintEvaluatorSql', (input: EvaluatorRequest) => {
     const sql = evaluators.diagnostic(input);
-    return sql.text ? publishSql(sql.text, evaluatorReadReplay(sql)) : vm.newString('');
+    return sql.text
+      ? publishSql(sql.text, evaluatorReadReplay(sql, statementTurn))
+      : vm.newString('');
   });
   sqlBridge('__mintNamedSql', (input: OperatorRequest, display) => {
     let plan: OperatorReplay | undefined;
@@ -84,6 +92,7 @@ export function installSqlReplay(
       { ...input, sqlText: undefined, renderSql: true },
       functionId,
       {
+        statementPolicy: statementTurn?.policy,
         capture: (compiled) => {
           plan = compiled;
         },

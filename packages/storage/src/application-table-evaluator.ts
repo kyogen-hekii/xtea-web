@@ -25,7 +25,13 @@ import {
   ProtectedFieldReadError,
 } from './application-reference-table';
 import { comparableSqlValue, nativeFieldWriteValue } from './application-physical-values';
-import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import {
+  consumeOperatorStatement,
+  executeOperatorStatement,
+  executeTableOperator,
+  type OperatorRequest,
+  type OperatorStatementTurn,
+} from './application-table-operator';
 import {
   boundValue,
   normalizeFieldValue,
@@ -82,6 +88,8 @@ type Entry = {
   currentVersion: string;
   deniedFields: Record<string, string>;
   referenceDraft: RecordValues | null;
+  selected?: Pick<OperatorRequest, 'keys' | 'order'>;
+  fetched?: boolean;
 };
 type WriteStart = { id: number; checkOnly: boolean; kind?: WriteKind };
 type LegacyOperation = WriteStart & {
@@ -206,6 +214,7 @@ export class TableEvaluators {
     private functionId: string,
     private changed = () => {},
     private onInsertScriptError?: (message: string) => boolean,
+    private statementTurn?: OperatorStatementTurn,
   ) {
     if ('coordinator' in source) {
       if (source.coordinator.session.definitionId !== document.id)
@@ -302,6 +311,46 @@ export class TableEvaluators {
   noteWrite() {
     // A private writer's data effects are already part of the workspace epoch.
     if (!this.#transaction) TableEvaluators.noteWrite(this.db, this.changed);
+  }
+
+  private readSelected(entry: Entry, query: Pick<OperatorRequest, 'keys' | 'order'>) {
+    const request: OperatorRequest = {
+      operation: 'select',
+      table: entry.table.id,
+      keys: query.keys,
+      order: query.order,
+      fields: '',
+      distinct: false,
+    };
+    const options = { literalValues: true, rawRows: true };
+    const rows = this.statementTurn
+      ? consumeOperatorStatement(
+          executeOperatorStatement(
+            this.db,
+            this.document,
+            request,
+            this.functionId,
+            this.statementTurn,
+            options,
+          ),
+          this.statementTurn,
+          () => {},
+        )
+      : executeTableOperator(this.db, this.document, request, this.functionId, options);
+    if (this.statementTurn && rows === -1) return -1;
+    if (
+      !Array.isArray(rows) ||
+      rows.some((row) =>
+        Object.values(row).some((value) => value !== null && typeof value !== 'string'),
+      )
+    )
+      throw new Error('取得結果が不正です。');
+    const rawRows = rows as RecordValues[];
+    entry.rows = rawRows;
+    entry.versions = rawRows.map((row) => this.version(entry.table, row));
+    entry.index = -1;
+    entry.current = null;
+    return rawRows.length;
   }
 
   private from(table: ModelTable) {
@@ -706,49 +755,41 @@ export class TableEvaluators {
       entry.rows = null;
       entry.index = -1;
       entry.current = null;
+      entry.selected = undefined;
+      entry.fetched = false;
       return null;
     }
     if (input.action === 'select') {
       const query = arg as Pick<OperatorRequest, 'keys' | 'order'>;
-      const rows = executeTableOperator(
-        this.db,
-        this.document,
-        {
-          operation: 'select',
-          table: table.id,
-          keys: query.keys,
-          order: query.order,
-          fields: '',
-          distinct: false,
-        },
-        this.functionId,
-        { literalValues: true, rawRows: true },
-      );
-      if (
-        !Array.isArray(rows) ||
-        rows.some((row) =>
-          Object.values(row).some((value) => value !== null && typeof value !== 'string'),
-        )
-      )
-        throw new Error('取得結果が不正です。');
-      const rawRows = rows as RecordValues[];
-      entry.rows = rawRows;
-      entry.versions = rawRows.map((row) => this.version(table, row));
-      entry.index = -1;
-      entry.current = null;
-      return rawRows.length;
+      if (this.statementTurn) {
+        entry.selected = structuredClone(query);
+        entry.fetched = false;
+        entry.rows = null;
+        entry.current = null;
+        entry.index = -1;
+      }
+      return this.readSelected(entry, query);
     }
     if (input.action === 'next') {
-      if (!entry.rows) throw new Error('selectを先に実行してください。');
+      if (this.statementTurn && entry.selected && !entry.fetched)
+        this.readSelected(entry, entry.selected);
+      if (!entry.rows) {
+        if (this.statementTurn && entry.selected) return null;
+        throw new Error('selectを先に実行してください。');
+      }
       entry.index = Math.min(entry.index + 1, entry.rows.length);
       const row = entry.rows[entry.index];
       if (!row) return null;
+      entry.fetched = true;
       entry.current = { ...row };
       entry.currentVersion = entry.versions[entry.index]!;
       return row;
     }
     if (input.action === 'readPhase') {
-      if (arg === 'select' || (arg === 'next' && entry.rows === null))
+      if (
+        arg === 'select' ||
+        (arg === 'next' && (this.statementTurn ? !entry.selected : entry.rows === null))
+      )
         return { event: 'BR', phase: '' };
       return null;
     }
@@ -1111,31 +1152,43 @@ export class TableEvaluators {
         fields[counter] = String(value);
       }
     }
-    const count = executeTableOperator(
-      this.db,
-      this.document,
-      {
-        operation: kind,
-        table: table.id,
-        keys:
-          kind === 'insert'
-            ? []
-            : primaryKey(table).map((id, index) => ({
-                field: id,
-                value: before![id]!,
-                prefix: index ? 'AND' : '',
-                postfix: '',
-              })),
-        values: fields,
-        order: '',
-        fields: '',
-        distinct: false,
-      },
-      this.functionId,
-      { literalValues: true, throwWriteFailure: true },
-    );
+    const request: OperatorRequest = {
+      operation: kind,
+      table: table.id,
+      keys:
+        kind === 'insert'
+          ? []
+          : primaryKey(table).map((id, index) => ({
+              field: id,
+              value: before![id]!,
+              prefix: index ? 'AND' : '',
+              postfix: '',
+            })),
+      values: fields,
+      order: '',
+      fields: '',
+      distinct: false,
+    };
+    const options = { literalValues: true, throwWriteFailure: true };
+    const count = this.statementTurn
+      ? consumeOperatorStatement(
+          executeOperatorStatement(
+            this.db,
+            this.document,
+            request,
+            this.functionId,
+            this.statementTurn,
+            options,
+          ),
+          this.statementTurn,
+          () => {
+            // Coordinated writes are already tracked by the workspace epoch.
+            if (operation.mode === 'legacy') operation.changed = true;
+          },
+        )
+      : executeTableOperator(this.db, this.document, request, this.functionId, options);
     if (operation.mode === 'legacy') {
-      operation.changed = true;
+      if (!this.statementTurn) operation.changed = true;
       operation.inserted = kind === 'insert' && count === 1;
     }
     return { count, values, generated };

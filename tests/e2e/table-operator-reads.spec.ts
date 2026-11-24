@@ -1,6 +1,7 @@
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
+import { executionFixture } from '../fixtures/execution';
 import { settled, startAndSettle } from './support/settle';
 import { newField, newTable, type ApplicationDefinition, type ExecutionState } from '@xtea/model';
 import { borrowedIds, borrowedXf000Fixture, updateBorrowed } from '../fixtures/owner-close-xf000';
@@ -284,6 +285,78 @@ test('private owner-close oracle: native null, caught dereference, and sticky XF
     expect(f.workspace.calls).toEqual(['rewind', 'rewind', 'rewind', 'rewind']);
   } finally {
     await f.close();
+  }
+});
+
+test('retained TableOperator rejection is atomic across a reply and the legacy log is unchanged', async ({
+  page,
+}) => {
+  const f = executionFixture('StatementReplyLegacy');
+  f.root.scripts[0]!.text = `
+    const t='${f.table.id}';
+    instance.createTableOperator('INSERT INTO '+t+' (ID,COUNT) VALUES (1,10)').execute();
+    const partial=session.createTableOperator('INSERT INTO '+t+' (ID,COUNT) VALUES (2,20),(1,21)');
+    const replay=instance.createTableOperator('Insert',t);
+    replay.setValueOf('ID',1); replay.setValueOf('COUNT',99); replay.setSqlText(replay.getSqlText());
+    instance.returnMap.put('RESULTS',[partial.execute(), replay.execute()]);
+    const dialog=session.getOptionDialog(); dialog.addOption('Commit'); dialog.request('Continue after rejection');
+    instance.createTableOperator('INSERT INTO '+t+' (ID,COUNT) VALUES (3,30)').execute(); instance.commit();
+  `;
+  const created = await page.request.post('/api/projects', { data: { name: f.document.id } });
+  expect(created.ok()).toBe(true);
+  const { project } = await created.json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const start = await page.request.post(base + '/execute/' + f.root.id + '/start', {
+    data: { requestId: randomUUID(), parameters: {}, definitionRevision: 1 },
+  });
+  expect(start.ok()).toBe(true);
+  const waiting = await start.json();
+  expect(waiting).toMatchObject({ status: 'waiting', commits: 0 });
+  const data = { stepId: waiting.pending.stepId, cancel: false, choice: 0, values: {} };
+  const reply = async () => {
+    const response = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
+      data,
+    });
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const done = await reply();
+  expect(done).toMatchObject({ status: 'completed', commits: 1, result: { RESULTS: [-1, -1] } });
+  expect(done.logs.join('\n')).not.toContain('primary-key'); // The private statement record is not activated.
+  expect(await reply()).toEqual(done);
+  const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), { readOnly: true });
+  try {
+    const physical = String(
+      db
+        .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+        .get(f.document.id, f.table.id)!.physical,
+    );
+    expect(
+      db.prepare('SELECT ID FROM "' + physical.replaceAll('"', '""') + '" ORDER BY ID').all(),
+    ).toEqual([{ ID: 1 }, { ID: 3 }]);
+    expect(db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
+      { operation: 'operator-insert' },
+      { operation: 'operator-insert' },
+    ]);
+    expect(
+      db.prepare('SELECT record_key FROM xtea_app_versions ORDER BY record_key').all(),
+    ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }]);
+  } finally {
+    db.close();
   }
 });
 

@@ -21,6 +21,7 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { assertGuestOperatorFunctions, bindQueryValue } from './application-sql';
+import { assertRuntimeReadFields } from './application-reference-table';
 import {
   isLoweredDecimalRealCast,
   transformTypedOperatorSql,
@@ -215,6 +216,7 @@ export function compileOperatorWrite(
   operation: string,
   input: SqlInput = { kind: 'write', text },
   lowerDecimalReal = false,
+  statementAdmission = false,
 ) {
   return withGuestOperatorSql(
     input,
@@ -224,6 +226,8 @@ export function compileOperatorWrite(
     },
     (ast, tokens) => {
       preflightWriteExpressions(ast);
+      if (statementAdmission)
+        assertStatementWriteColumns(db, document, writeTarget(document, ast), ast);
       scanParsedWrite(document, text, ast, tokens);
     },
     (ast) => compileParsedWrite(db, document, text, operation, ast, lowerDecimalReal),
@@ -247,6 +251,29 @@ function writeTarget(document: ModelDocument, ast: Node): ModelTable {
   const found = document.tables.find((item) => name(item.id) === name(relation.table));
   if (!found) throw new Error('TableOperator SQL: 定義されていないテーブルです: ' + relation.table);
   return found;
+}
+
+/** Walk authored write operands before any typed error could map to −1.
+ * Do not traverse nested statements as though they held the target's grant. */
+function assertStatementWriteColumns(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  ast: Node,
+) {
+  const columns: string[] = Array.isArray(ast.columns) ? [...ast.columns] : [];
+  for (const set of ast.set ?? []) columns.push(set.column);
+  const stack = [ast.where, ...(ast.set ?? []).map((set: Node) => set.value), ast.values];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    if (node.ast || node.type === 'select') continue; // The write grammar won't execute these.
+    if (node.type === 'column_ref') columns.push(String(node.column));
+    if (node.type === 'double_quote_string') columns.push(String(node.value));
+    stack.push(...Object.values(node));
+  }
+  assertRuntimeReadFields(db, document, table, columns);
+  assertMainWrite(db, document.id, table, 'TableOperator SQL');
 }
 
 function writeFields(table: ModelTable) {

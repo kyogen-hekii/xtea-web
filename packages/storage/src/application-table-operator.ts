@@ -40,9 +40,16 @@ import {
   registerQueryFunctions,
 } from './application-sql';
 import { terminalHostError } from './errors';
+import type {
+  StatementDiagnostic,
+  StatementDiagnosticRecord,
+} from './application-statement-diagnostics';
 import {
   operatorInputLimit,
   operatorRefusalKind,
+  operatorStatementRefusal,
+  markOperatorStatementRefusal,
+  sourceIllegal,
   type OperatorRefusalKind,
   type SqlInput,
   type StatementLocation,
@@ -113,12 +120,192 @@ export function privateOperatorStatementPolicy(db: DatabaseSync): PrivateOperato
   return policy;
 }
 
-export function evaluatorReadReplay(sql: {
-  query: ReturnType<typeof compileOperatorRead> | null;
-}): OperatorReplay {
+export function evaluatorReadReplay(
+  sql: {
+    query: ReturnType<typeof compileOperatorRead> | null;
+  },
+  turn?: OperatorStatementTurn,
+): OperatorReplay {
   const query = sql.query;
   if (!query) throw new Error('TableOperator SQL: 診断SQLがありません。');
-  return { operation: 'select', table: query.sources[0] ?? '', query, params: [] };
+  const plan: OperatorReplay = {
+    operation: 'select',
+    table: query.sources[0] ?? '',
+    query,
+    params: [],
+  };
+  if (turn) replayPolicies.set(plan, turn.policy);
+  return plan;
+}
+
+type WriteKind = 'insert' | 'update' | 'delete';
+export type OperatorStatementEffect = Readonly<{
+  operation: WriteKind;
+  count: number;
+  tables: readonly string[];
+  lane: DatabaseSync;
+}>;
+export type OperatorStatementTurn = Readonly<{
+  policy: PrivateOperatorStatementPolicy;
+  record: StatementDiagnosticRecord;
+  assertActive?: () => void;
+  onDiagnostic?: (diagnostic: StatementDiagnostic) => void;
+  onEffect?: (effect: OperatorStatementEffect) => void;
+}>;
+const statementTurns = new WeakMap<DatabaseSync, OperatorStatementTurn>();
+const processLogs = new WeakMap<OperatorStatementTurn, (entry: StatementDiagnostic) => void>();
+const statementFailures = new WeakMap<OperatorStatementTurn, Error>();
+export function assertOperatorStatementTurn(db: DatabaseSync, turn: OperatorStatementTurn) {
+  const failure = statementFailures.get(turn);
+  if (failure) throw failure;
+  if (operatorStatementTurn(db) !== turn || !db.isOpen)
+    throw terminalHostError(new Error('TableOperator SQL: statement is not on its admitted turn.'));
+  turn.assertActive?.();
+}
+export function bindOperatorStatementLog(
+  turn: OperatorStatementTurn,
+  log: (entry: StatementDiagnostic) => void,
+) {
+  if (processLogs.has(turn))
+    throw terminalHostError(new Error('TableOperator SQL: statement log already bound.'));
+  processLogs.set(turn, log);
+}
+/** Private harness lease: bind the entire graph before admitting a VM. No
+ * request, definition or guest input can select a statement contract. */
+export function bindOperatorStatementTurn(db: DatabaseSync, turn: OperatorStatementTurn) {
+  if (statementTurns.has(db) || policyConnections.get(turn.policy) !== db)
+    throw terminalHostError(new Error('TableOperator SQL: invalid statement turn binding.'));
+  statementTurns.set(db, turn);
+  return () => {
+    if (statementTurns.get(db) === turn) statementTurns.delete(db);
+  };
+}
+export function operatorStatementTurn(db: DatabaseSync): OperatorStatementTurn | undefined {
+  return statementTurns.get(db);
+}
+
+type OperatorOptions = {
+  literalValues?: boolean;
+  /** Evaluator-generated writes retain their legacy error/rollback contract. */
+  throwWriteFailure?: boolean;
+  rawRows?: boolean;
+  capture?: (plan: OperatorReplay) => void;
+  replay?: OperatorReplay;
+  statementPolicy?: PrivateOperatorStatementPolicy;
+  selectPredicate?: { sql: string; params: SQLInputValue[] };
+};
+type OperatorValue = number | Record<string, ReturnType<typeof scriptOperatorValue> | null>[];
+export type OperatorStatementResult =
+  | { kind: 'success'; value: OperatorValue; effect?: OperatorStatementEffect }
+  | { kind: 'rejected'; diagnostic: StatementDiagnostic }
+  | { kind: 'failure'; error: Error };
+
+type StatementAttempt = { effect?: OperatorStatementEffect };
+
+export function executeOperatorStatement(
+  db: DatabaseSync,
+  document: ModelDocument,
+  input: OperatorRequest,
+  functionId: string,
+  turn: OperatorStatementTurn,
+  options: OperatorOptions = {},
+): OperatorStatementResult {
+  try {
+    assertOperatorStatementTurn(db, turn);
+    if (input.resolveTable || input.renderSql)
+      throw new Error('Invalid statement execution request.');
+    const ordinal = turn.record.nextAttempt();
+    const attempt: StatementAttempt = {};
+    try {
+      const value = executeTableOperator(
+        db,
+        document,
+        input,
+        functionId,
+        {
+          ...options,
+          statementPolicy: turn.policy,
+        },
+        attempt,
+      );
+      if (value === null || typeof value === 'string') throw new Error('Invalid statement result.');
+      return { kind: 'success', value, effect: attempt.effect };
+    } catch (error) {
+      const refusal = operatorStatementRefusal(error);
+      if (refusal?.kind === 'source-illegal' || refusal?.kind === 'business-constraint') {
+        const diagnostic = turn.record.append(ordinal, refusal);
+        return { kind: 'rejected', diagnostic };
+      }
+      throw error;
+    }
+  } catch (error) {
+    const failure = terminalHostError(error);
+    if (operatorStatementTurn(db) === turn) statementFailures.set(turn, failure);
+    return { kind: 'failure', error: failure };
+  }
+}
+
+/** Shared VM adapter: rejection is a value, never a VM exception or a write. */
+export function consumeOperatorStatement(
+  result: OperatorStatementResult,
+  turn: OperatorStatementTurn,
+  noteWrite: () => void,
+): OperatorValue {
+  if (result.kind === 'failure') throw result.error;
+  try {
+    if (result.kind === 'rejected') {
+      processLogs.get(turn)?.(result.diagnostic);
+      turn.onDiagnostic?.(result.diagnostic);
+      return -1;
+    }
+    if (result.effect) {
+      turn.onEffect?.(result.effect);
+      noteWrite();
+    }
+    return result.value;
+  } catch (error) {
+    const failure = terminalHostError(error);
+    statementFailures.set(turn, failure);
+    throw failure;
+  }
+}
+
+/** Shared raw/replay VM bridge. Construction/diagnostic rendering is not a
+ * statement attempt and never appends a diagnostic or registers a write. */
+export function dispatchTableOperator(
+  db: DatabaseSync,
+  document: ModelDocument,
+  input: OperatorRequest,
+  functionId: string,
+  noteWrite: () => void,
+  turn?: OperatorStatementTurn,
+  replay?: OperatorReplay,
+) {
+  if (turn) {
+    if (input.resolveTable) {
+      assertOperatorStatementTurn(db, turn);
+      return executeTableOperator(db, document, input, functionId, {
+        statementPolicy: turn.policy,
+      });
+    }
+    if (input.renderSql)
+      throw terminalHostError(new Error('TableOperator SQL: invalid statement bridge request.'));
+    return consumeOperatorStatement(
+      executeOperatorStatement(db, document, input, functionId, turn, { replay }),
+      turn,
+      noteWrite,
+    );
+  }
+  const result = executeTableOperator(db, document, input, functionId, { replay });
+  if (
+    (replay
+      ? 'write' in replay
+      : ['insert', 'update', 'delete'].includes(input.operation.toLowerCase())) &&
+    typeof result === 'number' &&
+    result > 0
+  )
+    noteWrite();
+  return result;
 }
 
 export function executeTableOperator(
@@ -126,17 +313,8 @@ export function executeTableOperator(
   document: ModelDocument,
   input: OperatorRequest,
   functionId = '',
-  options: {
-    literalValues?: boolean;
-    /** Evaluator-generated writes own their error/rollback contract, unlike TableOperator.execute. */
-    throwWriteFailure?: boolean;
-    rawRows?: boolean;
-    capture?: (plan: OperatorReplay) => void;
-    replay?: OperatorReplay;
-    statementPolicy?: PrivateOperatorStatementPolicy;
-    /** Already validated and bound by compileFixedWhere; used only by Evaluator selects. */
-    selectPredicate?: { sql: string; params: SQLInputValue[] };
-  } = {},
+  options: OperatorOptions = {},
+  attempt?: StatementAttempt,
 ) {
   const { replay, statementPolicy } = options;
   if (
@@ -165,7 +343,7 @@ export function executeTableOperator(
     const query =
       replay && 'query' in replay
         ? replay.query
-        : compileOperatorRead(db, document, input.sqlText!, undefined, lowerDecimalReal);
+        : compileOperatorRead(db, document, input.sqlText!, undefined, lowerDecimalReal, !!attempt);
     // Explicit SQL overrides the operation-name constructor's filters and projections.
     // Authorize the exact prepared statement before it leaves this connection.
     // Execution is isolated: a synchronous SQLite loop cannot be interrupted
@@ -265,7 +443,15 @@ export function executeTableOperator(
     replay && 'write' in replay
       ? replay.write
       : input.sqlText && writeOperation
-        ? compileOperatorWrite(db, document, input.sqlText, operation, undefined, lowerDecimalReal)
+        ? compileOperatorWrite(
+            db,
+            document,
+            input.sqlText,
+            operation,
+            undefined,
+            lowerDecimalReal,
+            !!attempt,
+          )
         : null;
   if (input.resolveTable && explicit) return explicit.table.id;
   if (
@@ -283,7 +469,7 @@ export function executeTableOperator(
           input.additionalWhere,
           `SELECT 1 FROM ${quote(table.id)} WHERE (`,
           false,
-          (sql, origin) => compileOperatorRead(db, document, sql, origin),
+          (sql, origin) => compileOperatorRead(db, document, sql, origin, false, !!attempt),
         )
       : null;
   const extraWrite =
@@ -292,7 +478,8 @@ export function executeTableOperator(
           input.additionalWhere,
           `DELETE FROM ${quote(table.id)} WHERE (`,
           true,
-          (sql, origin) => compileOperatorWrite(db, document, sql, 'delete', origin),
+          (sql, origin) =>
+            compileOperatorWrite(db, document, sql, 'delete', origin, false, !!attempt),
         )
       : null;
   if (writeOperation) assertMainWrite(db, document.id, table, 'TableOperator');
@@ -588,8 +775,9 @@ export function executeTableOperator(
           '更新対象',
         )
       : [];
-    // A caught statement failure must not leave a partial history/version update behind.
-    db.exec('SAVEPOINT xtea_operator');
+    // The admitted logical statement includes all lowered tuples and metadata.
+    const savepoint = attempt ? 'operator_' + randomUUID().replaceAll('-', '') : 'xtea_operator';
+    db.exec('SAVEPOINT ' + savepoint);
     try {
       // SQLite materializes the entire RETURNING result before yielding its first
       // row. Execute one selected row/VALUES tuple per step inside one SAVEPOINT;
@@ -661,14 +849,24 @@ export function executeTableOperator(
           JSON.stringify({ table: table.id, rows: after }),
         );
       checkDeadline();
-      db.exec('RELEASE xtea_operator');
+      db.exec('RELEASE ' + savepoint);
+      if (attempt && rows.length)
+        attempt.effect = { operation, count: rows.length, tables: [table.id], lane: db };
       return rows.length;
     } catch (error) {
-      db.exec('ROLLBACK TO xtea_operator; RELEASE xtea_operator');
+      try {
+        db.exec('ROLLBACK TO ' + savepoint + '; RELEASE ' + savepoint);
+      } catch (cleanup) {
+        if (!attempt) throw cleanup;
+        throw terminalHostError(
+          new Error('TableOperator SQL: 文の保存点を復旧できません。', { cause: cleanup }),
+        );
+      }
       // XFTableOperator.execute returns -1 for a rejected SQL write; it does not
       // cancel the owner. Restrict this to SQLite constraint failures: policy,
       // compilation, resource and transaction failures must remain visible errors.
       if (
+        !attempt &&
         !options.throwWriteFailure &&
         error instanceof Error &&
         'errcode' in error &&
@@ -762,7 +960,27 @@ export function executeTableOperator(
   const order = input.order
     ? input.order.split(/[,;]/).map((entry) => {
         const match = /^(.*?)(?:\s+(ASC|DESC)|\((A|D)\))?$/i.exec(entry.trim())!;
-        const column = field(match[1]!.trim());
+        const id = match[1]!.trim();
+        if (attempt) {
+          assertRuntimeReadFields(db, document, table, [id]);
+          // This named grammar has a single declared base table and no
+          // output aliases. Do not infer absent columns from a PEG error.
+          if (
+            !remote &&
+            /^[A-Za-z_][A-Za-z0-9_]*$/.test(id) &&
+            !physicalFields.some((item) => item.id.toUpperCase() === id.toUpperCase()) &&
+            !db
+              .prepare('PRAGMA table_xinfo(' + from + ')')
+              .all()
+              .some((item) => String(item.name).toUpperCase() === id.toUpperCase())
+          )
+            throw markOperatorStatementRefusal(
+              new Error('物理項目がありません: ' + id),
+              sourceIllegal('order-column-not-found'),
+              { source: 'generated-sql', offset: input.order.indexOf(id) },
+            );
+        }
+        const column = field(id);
         if (input.distinct && !selected.some((item) => item.id === column.id))
           throw new Error('DISTINCTの並べ替えには取得項目を指定してください。');
         return orderValue(column, /^(DESC|D)$/i.test(match[2] ?? match[3] ?? ''));

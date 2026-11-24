@@ -1780,6 +1780,7 @@ export function transformTypedOperatorSql(
   guest?: {
     input?: SqlInput;
     validate?: (sql: string) => void;
+    inspect?: (tree: ReturnType<typeof parseTypedOperatorTree>, tokens: SqlToken[]) => void;
     normalize?: (tokens: SqlToken[]) => string;
     scanOnly?: boolean;
     syntax?: (error: Error) => never;
@@ -1816,9 +1817,11 @@ export function transformTypedOperatorSql(
   const parse = (tokens: SqlToken[]) => {
     const sql = guest?.normalize?.(tokens) ?? text;
     guest?.validate?.(sql);
-    return guest?.admitted
-      ? completeTypedParse(guest.admitted.tree)
-      : parseTypedSql(sql, undefined, guest?.syntax);
+    if (guest?.admitted) return completeTypedParse(guest.admitted.tree);
+    if (!guest?.inspect) return parseTypedSql(sql, undefined, guest?.syntax);
+    const tree = parseTypedOperatorTree(sql, undefined, guest.syntax, []);
+    guest.inspect(tree, tokens);
+    return completeTypedParse(tree);
   };
   if (guest?.admitted) {
     // Reuse the parsed tree and the resource admission, not a different

@@ -45,7 +45,11 @@ import {
   type OwnerCloseSignal,
 } from './application-owner-close';
 import { sessionApi } from './application-session';
-import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import {
+  dispatchTableOperator,
+  operatorStatementTurn,
+  type OperatorRequest,
+} from './application-table-operator';
 import {
   callGuestAsync,
   guestIntrinsics,
@@ -151,6 +155,7 @@ export class RuleExecution {
   private operations = 0;
   private vmFailure?: string;
   private terminalHostFailure?: Error;
+  private readonly statementTurn;
 
   private rememberHostFailure(error: unknown) {
     if (isTerminalHostError(error)) {
@@ -338,6 +343,7 @@ export class RuleExecution {
     private readonly registeredProjection?: RegisteredOfferProjection,
   ) {
     registeredProjection?.assertReceiver(ownerClose?.main, db);
+    this.statementTurn = operatorStatementTurn(db);
     if (ownerClose) {
       const kind = document.functions.find((fn) => fn.id === functionId)?.type;
       if (
@@ -429,6 +435,7 @@ export class RuleExecution {
         !this.terminalHostFailure &&
         !this.vmFailure &&
         !!this.recoverBatchEvaluatorInsert?.(message),
+      this.statementTurn,
     );
     this.evaluators = evaluators;
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
@@ -587,30 +594,38 @@ export class RuleExecution {
         this.deadline += Date.now() - began;
       return result;
     });
-    installSqlReplay(vm, this.db, this.document, this.functionId, evaluators, (run) => {
-      if (this.terminalHostFailure) throw this.terminalHostFailure;
-      legacyOnly('SQL replay');
-      this.countApi();
-      try {
-        return run();
-      } catch (error) {
-        this.rememberHostFailure(error);
-        throw error;
-      }
-    });
+    installSqlReplay(
+      vm,
+      this.db,
+      this.document,
+      this.functionId,
+      evaluators,
+      (run) => {
+        if (this.terminalHostFailure) throw this.terminalHostFailure;
+        legacyOnly('SQL replay');
+        this.countApi();
+        try {
+          return run();
+        } catch (error) {
+          this.rememberHostFailure(error);
+          throw error;
+        }
+      },
+      this.statementTurn,
+    );
     bridge('__table', (input: OperatorRequest) => {
       if (this.serializationTurns && this.registeredProjection?.serializing)
         return this.registeredProjection.table(input, this.functionId);
       legacyOnly('TableOperator');
       evaluators.assertActive();
-      const result = executeTableOperator(this.db, this.document, input, this.functionId);
-      if (
-        ['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) &&
-        typeof result === 'number' &&
-        result > 0
-      )
-        evaluators.noteWrite();
-      return result;
+      return dispatchTableOperator(
+        this.db,
+        this.document,
+        input,
+        this.functionId,
+        () => evaluators.noteWrite(),
+        this.statementTurn,
+      );
     });
     if (this.offerLog)
       bridge('__processLog', (text: string) => {

@@ -21,14 +21,21 @@ import {
 import { bindTransactionGuard } from './connection-authorization';
 import { StorageError } from './errors';
 import { ProjectStore } from './index';
+import { ScriptExecution } from './application-execution';
+import { RuleExecution } from './application-rule-execution';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import * as sqlReplayHost from './application-sql-replay';
 import {
+  bindOperatorStatementTurn,
   executeTableOperator,
   privateOperatorStatementPolicy,
+  type OperatorStatementEffect,
   type OperatorReplay,
   type OperatorRequest,
 } from './application-table-operator';
@@ -302,6 +309,276 @@ test('FIX-1124c 1b keeps actual business constraints separate from replay text a
     db.exec('ROLLBACK');
   } finally {
     db.close();
+  }
+});
+
+function privateStatementFixture(id: string, configure?: (table: ModelTable) => void) {
+  const f = setup(id, configure);
+  const path = String(f.db.prepare('PRAGMA database_list').get()!.file);
+  const sidecar = path + '.statement-test';
+  const diagnostics = new StatementDiagnosticStore(sidecar);
+  const record = diagnostics.createRecord();
+  const effects: OperatorStatementEffect[] = [];
+  const session = newRuntimeSession(f.db, f.document, 1);
+  const turn = Object.freeze({
+    policy: privateOperatorStatementPolicy(f.db),
+    record,
+    onEffect: (effect: OperatorStatementEffect) => effects.push(effect),
+  });
+  const unbind = bindOperatorStatementTurn(f.db, turn);
+  const observer = openDatabase(path, true);
+  const snapshot = (conn: DatabaseSync = observer) => ({
+    rows: conn.prepare(`SELECT ID,NOTE FROM ${f.physical} ORDER BY ID`).all(),
+    audit: conn
+      .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY rowid')
+      .all(),
+    versions: conn
+      .prepare(
+        'SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY table_id,record_key',
+      )
+      .all(),
+  });
+  const script = (text: string, event = 'execute') => ({
+    id: 'PrivateProbe',
+    name: 'PrivateProbe',
+    event,
+    phase: '',
+    attributes: {},
+    text,
+  });
+  const run = (text: string) => {
+    const fn = newFunction('PrivateProbe', f.table, 'XF000');
+    fn.scripts = [script(text)];
+    f.document.functions.push(fn);
+    return new ScriptExecution(
+      f.db,
+      f.document,
+      session,
+      fn.id,
+      {},
+      () => {},
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+  };
+  const close = () => {
+    unbind();
+    diagnostics.close();
+    observer.close();
+    if (f.db.isOpen) f.db.close();
+  };
+  return {
+    ...f,
+    turn,
+    session,
+    sidecar,
+    diagnostics,
+    record,
+    effects,
+    snapshot,
+    run,
+    close,
+    script,
+  };
+}
+
+test('FIX-1124c 1c later tuple rejection and replay survive A/B commit and repeated reply', async () => {
+  const f = privateStatementFixture('StatementReply');
+  const name = f.table.id;
+  try {
+    const run = f.run(`
+      var p=instance.returnMap;
+      instance.createTableOperator("INSERT INTO ${name} (ID,NOTE) VALUES (1,'A')").execute();
+      var rejected=instance.createTableOperator("INSERT INTO ${name} (ID,NOTE) VALUES (2,'first'),(1,'duplicate secret')");
+      var count; try {count=rejected.execute();} catch(e) {p.put('CAUGHT',true);}
+      var replay=session.createTableOperator('Insert','${name}'); replay.setValueOf('ID',1);
+      replay.setSqlText(replay.getSqlText());
+      p.put('COUNTS',[count,replay.execute()]);
+      var option=session.getOptionDialog(); option.addOption('continue'); option.request('After rejection');
+      session.createTableOperator("INSERT INTO ${name} (ID,NOTE) VALUES (3,'B')").execute();
+      instance.commit();
+    `);
+    const outside = f.snapshot();
+    const waiting = await run.start();
+    expect(waiting, waiting.error).toMatchObject({ status: 'waiting', commits: 0 });
+    const pending = f.snapshot(f.db);
+    expect(f.snapshot()).toEqual(outside);
+    expect(pending.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+    expect(pending.audit.map((entry) => entry.operation)).toEqual(['operator-insert']);
+    expect(pending.versions.map((entry) => entry.record_key)).toEqual(['["1"]']);
+    expect(Number(f.db.prepare('SELECT total_changes() n').get()!.n)).toBeGreaterThan(3);
+    const entries = f.diagnostics.read(f.record.id);
+    expect(entries.map(({ source, reason }) => [source, reason])).toEqual([
+      ['raw-sql', 'primary-key'],
+      ['verified-replay', 'primary-key'],
+    ]);
+    const reply = { stepId: waiting.pending!.stepId, choice: 0, cancel: false, values: {} };
+    const done = await run.reply(reply);
+    expect(done, done.error).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      result: { COUNTS: [-1, -1] },
+    });
+    expect(done.result).not.toHaveProperty('CAUGHT');
+    for (const entry of entries)
+      expect(done.logs.filter((line) => line.includes(entry.id))).toHaveLength(1);
+    expect(done.logs.join('\n')).not.toContain('duplicate secret');
+    expect(await run.reply(reply)).toEqual(done);
+    expect(f.diagnostics.read(f.record.id)).toEqual(entries);
+    expect(f.effects.map(({ operation, count }) => [operation, count])).toEqual([
+      ['insert', 1],
+      ['insert', 1],
+    ]);
+    const committed = f.snapshot();
+    expect(committed.rows).toEqual([
+      { ID: 1, NOTE: 'A' },
+      { ID: 3, NOTE: 'B' },
+    ]);
+    expect(committed.versions).toEqual([
+      ...pending.versions,
+      expect.objectContaining({ record_key: '["3"]' }),
+    ]);
+    expect(committed.audit).toHaveLength(2);
+    expect(committed.audit[0]).toEqual(pending.audit[0]);
+    const reopened = new StatementDiagnosticStore(f.sidecar);
+    try {
+      expect(reopened.read(f.record.id)).toEqual(entries);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    f.close();
+  }
+});
+
+test.each(['audit', 'version', 'cleanup', 'infrastructure'] as const)(
+  'FIX-1124c 1c %s fault poisons catch and commit',
+  async (fault) => {
+    const f = privateStatementFixture('StatementFault');
+    const before = f.snapshot();
+    const name = f.table.id;
+    const table = fault === 'audit' ? 'xtea_app_history' : 'xtea_app_versions';
+    let hits = 0;
+    if (fault === 'audit' || fault === 'version')
+      f.db.exec(
+        `CREATE TEMP TRIGGER fault BEFORE INSERT ON ${table} WHEN ${fault === 'audit' ? "NEW.operation='operator-delete'" : `NEW.record_key='["2"]'`} BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END`,
+      );
+    if (fault === 'cleanup') {
+      const exec = f.db.exec.bind(f.db);
+      vi.spyOn(f.db, 'exec').mockImplementation((sql) => {
+        if (sql.startsWith('ROLLBACK TO operator_')) {
+          hits++;
+          throw new Error('savepoint unavailable');
+        }
+        return exec(sql);
+      });
+    }
+    if (fault === 'infrastructure') {
+      const prepare = f.db.prepare.bind(f.db);
+      vi.spyOn(f.db, 'prepare').mockImplementation((sql) => {
+        if (sql.startsWith('DELETE FROM ') && sql.includes('RETURNING')) {
+          hits++;
+          throw new Error('database unavailable');
+        }
+        return prepare(sql);
+      });
+    }
+    try {
+      const run = f.run(`
+      instance.createTableOperator('INSERT INTO ${name} (ID) VALUES (1)').execute();
+      try { instance.createTableOperator('${fault === 'cleanup' ? `INSERT INTO ${name} (ID) VALUES (2),(1)` : fault === 'version' ? `INSERT INTO ${name} (ID) VALUES (2)` : `DELETE FROM ${name} WHERE ID=1`}').execute(); } catch(e) {}
+      try { instance.commit(); } catch(e) {}
+      instance.returnMap.put('AFTER',true);
+    `);
+      const done = await run.start();
+      expect(done).toMatchObject({ status: 'failed', commits: 0 });
+      expect(done.error).toMatch(
+        fault === 'cleanup'
+          ? /保存点/
+          : fault === 'infrastructure'
+            ? /database unavailable/
+            : /metadata unavailable/,
+      );
+      if (fault === 'cleanup' || fault === 'infrastructure') expect(hits).toBe(1);
+      expect(f.snapshot()).toEqual(before);
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      f.close();
+    }
+  },
+);
+
+test('FIX-1124c 1c the generated Evaluator rejection releases only its statement on the borrowed lane', () => {
+  const f = privateStatementFixture('StatementEvaluator', (table) => {
+    const side = table.id;
+    const rule = (id: string, event: string, text: string) => ({
+      id,
+      event,
+      text,
+      name: id,
+      phase: '',
+      attributes: {},
+    });
+    table.scripts = [
+      {
+        ...rule(
+          'before',
+          'BC',
+          `instance.createTableOperator("INSERT INTO ${side} (ID,NOTE) VALUES (99,'before')").execute();`,
+        ),
+        phase: 'BR()',
+      },
+      rule('after', 'AC', "throw Error('unexpected AC');"),
+    ];
+  });
+  const id = f.table.id;
+  f.db.exec(
+    `CREATE UNIQUE INDEX unique_actual_note ON ${f.physical}(NOTE); INSERT INTO ${f.physical}(ID,NOTE) VALUES(1,'taken')`,
+  );
+  const identity = {
+    sessionId: f.session.id,
+    projectId: 'fixture',
+    definitionId: f.document.id,
+    definitionRevision: 1,
+  };
+  const { port } = testApplicationWorkspacePort(f.db, identity);
+  const tx = new ApplicationTransactionCoordinator(port, identity);
+  const borrowed = tx.borrow('Probe');
+  if (borrowed.kind !== 'owned') throw new Error('Test owner unavailable');
+  const rules = new RuleExecution(f.db, f.document);
+  try {
+    rules.run(
+      [
+        f.script(`
+      var e=instance.createTableEvaluator('${id}');
+      e.getFieldOf('${id}_ID').setValue(2); e.getFieldOf('${id}_NOTE').setValue('taken');
+      instance.returnMap.put('RESULT',e.insert());
+      session.createTableOperator('INSERT INTO ${id} (ID) VALUES (3)').execute();
+    `),
+      ],
+      'private generated DML',
+    );
+    expect(rules.returnMap()).toMatchObject({ RESULT: -1 });
+    expect(f.diagnostics.read(f.record.id)).toMatchObject([
+      { source: 'generated-sql', reason: 'unique' },
+    ]);
+    expect(tx.manual(borrowed.owner, f.snapshot).rows).toEqual([
+      { ID: 1, NOTE: 'taken' },
+      { ID: 3, NOTE: null },
+      { ID: 99, NOTE: 'before' },
+    ]);
+    expect(f.snapshot().rows).toEqual([{ ID: 1, NOTE: 'taken' }]);
+    expect(f.effects.map(({ count }) => count)).toEqual([1, 1]);
+    expect(tx.rewind(borrowed.owner).kind).toBe('rewound');
+    expect(tx.manual(borrowed.owner, f.snapshot)).toEqual(f.snapshot());
+    expect(f.diagnostics.read(f.record.id)).toHaveLength(1);
+  } finally {
+    rules.close();
+    f.close();
   }
 });
 

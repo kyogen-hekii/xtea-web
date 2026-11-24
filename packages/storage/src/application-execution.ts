@@ -79,12 +79,16 @@ import {
   startScriptSource,
 } from './application-script-source';
 import {
+  bindOperatorStatementLog,
+  dispatchTableOperator,
   executeTableOperator,
+  operatorStatementTurn,
   type OperatorRequest,
   type TableOperatorConstruction,
   type TableOperatorConstructionRequest,
   type TableOperatorConstructionReceiver,
 } from './application-table-operator';
+import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { missingReferenceValue } from './application-record-values';
 import { validateHeaderKeyDialogValue } from './application-header-key-input';
 import {
@@ -273,6 +277,7 @@ export function createXf000VmOwner(
     document: ModelDocument;
     evaluators: TableEvaluators;
     turn: Parameters<typeof installSqlReplay>[5];
+    statementTurn?: Parameters<typeof installSqlReplay>[6];
   }>,
   borrowed?: BorrowedXf000Bridges,
 ) {
@@ -344,6 +349,7 @@ export function createXf000VmOwner(
         functionId,
         replay.evaluators,
         route ? () => refuse('SQL replay') : replay.turn,
+        route ? undefined : replay.statementTurn,
       );
     else if (route)
       for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
@@ -1145,6 +1151,7 @@ export class ScriptExecution {
   /** Whole-transaction loss is fatal to every frame sharing this connection. */
   private transactionFailure?: Error;
   private terminalHostFailure?: Error;
+  private readonly statementTurn;
   /** Native catches show an error independently of their returned Map99. */
   private readonly exceptionDiagnostics = new Set<string>();
   private assertTransactionOwner() {
@@ -2047,6 +2054,13 @@ export class ScriptExecution {
       commits: 0,
       logs: [],
     };
+    this.statementTurn = operatorStatementTurn(db);
+    if (this.statementTurn)
+      bindOperatorStatementLog(this.statementTurn, (entry) => {
+        this.appendLog(formatStatementDiagnostic(entry));
+        if (!this.state.console && !this.retainedConsoleRecord)
+          while (this.state.logs.length > 200) this.deleteLog(0);
+      });
     this.checkpoint = structuredClone(session);
     if (authorizationHook) bindTransactionGuard(db, () => this.authorize('commit'));
     bindSession(db, session, this.document, preparation);
@@ -6950,7 +6964,14 @@ export class ScriptExecution {
       if (!isOfferProjection(this.db)) this.markWrite();
     };
     const methods = sessionApi(this.db, this.document, undefined, noteWrite);
-    const evaluators = new TableEvaluators(this.db, this.document, functionId, noteWrite);
+    const evaluators = new TableEvaluators(
+      this.db,
+      this.document,
+      functionId,
+      noteWrite,
+      undefined,
+      this.statementTurn,
+    );
     // Only the original protected-field denial escaping the rule is terminal.
     let protectedRead: QuickJSHandle | undefined;
     const evaluatorBridge = vm.newFunction('__evaluator', (request) =>
@@ -7008,14 +7029,18 @@ export class ScriptExecution {
         this.guard();
         evaluators.assertActive();
         const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
-        const result = executeTableOperator(this.db, this.document, input, functionId);
-        if (
-          ['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) &&
-          typeof result === 'number' &&
-          result > 0
-        )
-          evaluators.noteWrite();
-        return vm.newString(JSON.stringify(result));
+        return vm.newString(
+          JSON.stringify(
+            dispatchTableOperator(
+              this.db,
+              this.document,
+              input,
+              functionId,
+              () => evaluators.noteWrite(),
+              this.statementTurn,
+            ),
+          ),
+        );
       }),
     );
     const evaluatorCompileBridge = vm.newFunction('__evaluatorCompile', (source) =>
@@ -7173,6 +7198,7 @@ export class ScriptExecution {
             db: this.db,
             document: this.document,
             evaluators,
+            statementTurn: this.statementTurn,
             turn: (run) =>
               this.hostTurn(() => {
                 this.guard();

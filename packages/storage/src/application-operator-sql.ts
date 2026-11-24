@@ -37,6 +37,7 @@ import {
 } from './application-operator-write-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
+import { credentialSqlColumns } from './connection-sql-policy';
 
 function rejectReadText(message: string): never {
   throw new Error(message);
@@ -165,12 +166,26 @@ class TranslatedReadSql {
     text: string,
     input: SqlInput | AdmittedReadCompilation,
     lowerDecimalReal: boolean,
+    statementAdmission: boolean,
   ) {
     return TranslatedReadSql.compile((projection) =>
       transformTypedOperatorSql(document, text, tables, false, undefined, {
         ...('tree' in input ? { admitted: input } : { input }),
         projection,
         lowerDecimalReal,
+        inspect: statementAdmission
+          ? (tree, tokens) => {
+              authorizeOperatorConstruction(
+                () => guestOperatorFunctionNames(db),
+                tree.ast,
+                tables,
+                tokens,
+                0,
+                tree,
+                { db, documentId: document.id },
+              );
+            }
+          : undefined,
         validate: () => {
           // Newly registered query helpers all use the reserved XTEA_
           // namespace. A snapshot plus that namespace gives the same check.
@@ -230,6 +245,7 @@ export function compileOperatorRead(
   text: string,
   input?: SqlInput,
   lowerDecimalReal?: boolean,
+  statementAdmission?: boolean,
 ): ReturnType<typeof resolveTranslatedOperatorRead>;
 export function compileOperatorRead(
   db: DatabaseSync,
@@ -237,9 +253,18 @@ export function compileOperatorRead(
   text: string,
   input: SqlInput | AdmittedReadCompilation = { kind: 'read', text },
   lowerDecimalReal = false,
+  statementAdmission = false,
 ) {
   const tables = 'tree' in input ? input.tables : operatorTables(db, document);
-  const translated = TranslatedReadSql.guest(db, document, tables, text, input, lowerDecimalReal);
+  const translated = TranslatedReadSql.guest(
+    db,
+    document,
+    tables,
+    text,
+    input,
+    lowerDecimalReal,
+    statementAdmission,
+  );
   if ('tree' in input) return;
   return resolveTranslatedOperatorRead(db, document, translated, tables);
 }
@@ -290,7 +315,12 @@ function authorizeOperatorConstruction(
   tokens: readonly SqlToken[],
   leading: number,
   tree?: AdmittedOperatorRead['tree'],
+  statement?: { db: DatabaseSync; documentId: string },
 ) {
+  // Only execute admission checks installed column rights here. Walk masked
+  // and ordinary query nodes together before an early type refusal can be −1.
+  const restricted = new Set<string>();
+  const fields = new Set<string>();
   const locations = new Map<string, { name: string; offset: number }[]>();
   const atOffset = new Map<number, { name: string; offset: number }>();
   for (const [i, token] of tokens.entries()) {
@@ -338,8 +368,23 @@ function authorizeOperatorConstruction(
       const name = operatorRelationKey(relation.table);
       if (!cte && !tables.has(name) && protectedOperatorRoot(name))
         assertOperatorDefinitionRoot(name, false, relationOffset(relation, source));
+      if (!statement || cte) return;
+      const table = tables.get(name);
+      if (!table)
+        return operatorRefusal('authorization', 'TableOperator SQL: 未許可の参照テーブルです。');
+      for (const field of credentialSqlColumns(statement.db, statement.documentId, table.id))
+        restricted.add(field);
     },
     (node, source, visit) => {
+      if (statement) {
+        const field =
+          node.type === 'column_ref'
+            ? node.column
+            : node.type === 'double_quote_string' || node.type === 'default'
+              ? node.value
+              : undefined;
+        if (typeof field === 'string') fields.add(field.toLowerCase());
+      }
       if (node.type !== 'function' && node.type !== 'aggr_func') return;
       const name = operatorRelationKey(node.name?.name?.at(-1)?.value ?? node.name);
       const normalized = source.tree?.source;
@@ -359,9 +404,14 @@ function authorizeOperatorConstruction(
             rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
         } catch (error) {
           if (!(error instanceof OperatorSqlSyntax)) throw error;
-          // This span supplies no additional authorization evidence. Keep
-          // checking other references; the admitted outer tree still follows
-          // the public compiler after native construction succeeds.
+          // Execute cannot map a typed refusal across an opaque query span.
+          // Construction has no execute outcome; continue inspecting its
+          // admitted outer tree and follow the first public compiler refusal.
+          if (statement)
+            operatorRefusal(
+              'authorization',
+              `TableOperator SQL: 窓枠の副問合せの参照を確認できません（位置 ${offset + 1}）。`,
+            );
           continue;
         }
         const child: AuthorizationSource = {
@@ -396,6 +446,8 @@ function authorizeOperatorConstruction(
     registeredFunctions,
   );
   if (refusal) operatorRefusal('authorization', refusal);
+  if (restricted.size && (fields.has('*') || [...restricted].some((field) => fields.has(field))))
+    operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
 }
 
 /** Resource admission and scoped authorization before the native decision.

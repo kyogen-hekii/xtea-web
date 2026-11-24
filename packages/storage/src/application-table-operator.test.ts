@@ -9,6 +9,11 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { compileOperatorRead, observeUnparsedDecimalReads } from './application-operator-sql';
+import {
+  bindOperatorStatementTurn,
+  privateOperatorStatementPolicy,
+} from './application-table-operator';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
 
 function fixture(prefix = 'LEDGER') {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-operator-')));
@@ -72,6 +77,57 @@ function fixture(prefix = 'LEDGER') {
   };
   return { db, run, insert, document, table, companion, physical, reference };
 }
+
+test('FIX-1124c 1c read rejection retains relation and retries only the selected SQL', () => {
+  const { db, run, table } = fixture('TypedRead');
+  const path = String(db.prepare('PRAGMA database_list').get()!.file) + '.diagnostics';
+  const store = new StatementDiagnosticStore(path);
+  const record = store.createRecord();
+  const unbind = bindOperatorStatementTurn(
+    db,
+    Object.freeze({ policy: privateOperatorStatementPolicy(db), record }),
+  );
+  try {
+    expect(
+      run(`
+      const id='${table.id}';
+      const bad='SELECT ID FROM '+id+' ORDER BY 99';
+      const invalid=session.createTableOperator(bad);
+      const rejected=invalid.execute(), next=invalid.next();
+      const retained=instance.createTableOperator('Select',id); retained.setSqlText('SELECT ID FROM '+id+' ORDER BY ID');
+      retained.execute(); retained.setSqlText(bad);
+      const retainedCount=retained.execute(), oldNext=retained.next(), kept=retained.getValueOf('ID');
+      const count=instance.createTableOperator('Count',id); count.setSqlText(bad);
+      const e=instance.createTableEvaluator(id); e.setOrderBy('ABSENT_COLUMN');
+      const ec=e.select(); e.setOrderBy('ID'); const en=e.next();
+      session.setAttribute('Result',JSON.stringify([rejected,next, retainedCount,oldNext,kept,count.execute(),count.next(),ec,en]));
+    `),
+    ).toEqual([-1, false, -1, true, '1', -1, false, -1, false]);
+    const history = store.read(record.id);
+    expect(history.map(({ reason }) => reason)).toEqual([
+      ...Array(4).fill('order-column-position'),
+      ...Array(2).fill('order-column-not-found'),
+      'order-column-position',
+    ]);
+    expect(new Set(history.map(({ id }) => id)).size).toBe(7);
+    expect(store.read(record.id, history[2]!.attempt)).toEqual(history.slice(3));
+    transaction(db, () => {
+      expect(
+        run(`
+        const e=instance.createTableEvaluator('${table.id}'); e.addKeyValue('ID',5);
+        const before=e.select();
+        instance.createTableOperator("UPDATE ${table.id} SET NOTE='fresh' WHERE ID=5").execute();
+        const found=e.next(), label=e.getFieldOf('${table.id}_NOTE').getValue(), exhausted=e.next();
+        session.setAttribute('Result',JSON.stringify([before,found,label,exhausted]));
+      `),
+      ).toEqual([1, true, 'fresh', false]);
+    });
+  } finally {
+    unbind();
+    db.close();
+    store.close();
+  }
+});
 
 test('main-only operator reads remain authorized in a mixed document without reading an imported sub-DB copy', () => {
   const { db, run, document, table, companion, physical, reference } = fixture('Mixed');
