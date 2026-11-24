@@ -79,6 +79,8 @@ function declaredValueType(type: string): ValueType {
   return characterDeduplicationType(type) ? 'character' : 'other';
 }
 type ProjectedColumn = {
+  /** Ordinal identity within this ordered schema, independent of its name. */
+  slot: number;
   name?: string;
   kind: ValueType;
   scale?: number;
@@ -138,9 +140,17 @@ const scalarOperands = new WeakMap<
 >();
 const positionsOf = (relation: Relation): ProjectedColumn[] =>
   relation.positions ??
-  [...relation].map(([name, kind]) => ({ name, kind, derbyType: relation.derbyTypes?.get(name) }));
+  [...relation].map(([name, kind], slot) => ({
+    slot,
+    name,
+    kind,
+    derbyType: relation.derbyTypes?.get(name),
+  }));
+type FromOccurrence = { id: number; block: number; qualifier: string; relation: Relation };
 type Scope = {
   bindings: Map<string, Relation>;
+  block?: number;
+  occurrences?: FromOccurrence[];
   parent?: Scope;
   aliases: Relation;
   ctes?: Map<string, Relation>;
@@ -2410,6 +2420,8 @@ function typeParsedSql(
     }
     return undefined;
   }
+  let nextBlock = 0;
+  let nextOccurrence = 0;
   function visitQuery(
     query: Node,
     outer?: Scope,
@@ -2419,6 +2431,7 @@ function typeParsedSql(
     inheritedUnion?: boolean,
   ): Relation {
     if (query.type !== 'select') return fail('SELECT読取のみ対応します。');
+    const block = nextBlock++;
     let deduplicatingUnion = inheritedUnion ?? false;
     if (inheritedUnion === undefined)
       for (let arm = query; !deduplicatingUnion && arm._next; arm = arm._next)
@@ -2443,6 +2456,7 @@ function typeParsedSql(
             ? aliases.map((alias, index) => ({
                 kind: 'unknown',
                 ...positions[index],
+                slot: index,
                 name: key(alias.column),
               }))
             : positions;
@@ -2458,8 +2472,11 @@ function typeParsedSql(
       );
       if (!declared.size) for (const [field, kind] of projected) declared.set(field, kind);
     }
+    const occurrences: FromOccurrence[] = [];
     const scope: Scope = {
       bindings: new Map(),
+      block,
+      occurrences,
       parent: inherited,
       aliases: new Map(),
       using: new Map(),
@@ -2502,6 +2519,7 @@ function typeParsedSql(
       }
       const previous = [...scope.bindings] as [string, Relation][];
       const alias = key(source.as ?? source.table);
+      occurrences.push({ id: nextOccurrence++, block, qualifier: alias, relation: fields });
       if (source.table || source.as) scope.bindings.set(alias, fields);
       if (source.on && visitExpr(source.on, scope, visitQuery) === 'decimal')
         source.on = decimalTruthy(source.on);
@@ -2706,7 +2724,7 @@ function typeParsedSql(
           for (const column of columns) {
             if (!expr.table && column.name && scope.using?.get(column.name)?.right === alias)
               continue;
-            positions.push(column);
+            positions.push({ ...column, slot: positions.length });
             positionExpressions.push(
               column.name && names.has(column.name) && !ambiguous.has(column.name)
                 ? { type: 'column_ref', table: alias, column: column.name }
@@ -2732,6 +2750,7 @@ function typeParsedSql(
                 })
               : null);
         positions.push({
+          slot: positions.length,
           name: name ? key(name) : undefined,
           kind,
           scale,
