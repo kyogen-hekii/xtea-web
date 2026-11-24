@@ -52,10 +52,14 @@ const manual = (tx: Coordinator, owner: TransactionOwner) =>
 function data(
   rows: [id: string, value: string, token: number][],
   audit: (readonly [token: number, id: string, before: string | null, after: string | null])[],
+  deletedKeys: [id: string, token: number][] = [],
 ): TestWorkspaceSnapshot {
   return {
     rows: rows.map(([id, value]) => ({ id, value })),
-    versions: rows.map(([id, , token]) => ({ id, token })),
+    versions: [
+      ...rows.map(([id, , token]) => ({ id, token })),
+      ...deletedKeys.map(([id, token]) => ({ id, token })),
+    ].sort((a, b) => a.id.localeCompare(b.id)),
     audit: audit.map(([token, id, before, after]) => ({ token, id, before, after })),
   };
 }
@@ -188,6 +192,7 @@ test('two rewinds rebase nested logical scopes LIFO; only explicit prefixes surv
         [6, 'A', null, 'A'],
         [7, 'X', null, 'X'],
       ],
+      [['D', 5]],
     ),
   );
   expect(port.committed()).toEqual(prefixData);
@@ -243,6 +248,7 @@ test('two rewinds rebase nested logical scopes LIFO; only explicit prefixes surv
       [10, 'D', 'old', null],
       [11, 'B', null, 'B'],
     ],
+    [['D', 10]],
   );
   expect(manual(tx, child)).toEqual(afterData);
   const final = tx.checkpoint(child, 'B', explicit);
@@ -273,13 +279,14 @@ test('two rewinds rebase nested logical scopes LIFO; only explicit prefixes surv
 });
 
 test('automatic checkpoints follow the active native owner decision, not explicit permission or a prior child rewind', () => {
-  const { port, tx } = fixture();
+  const { port, tx, identity } = fixture();
   const root = seed(tx);
   tx.manual(root, (view) => view.run(put('A')));
   const { owner: child } = kind(tx.borrow('child', root), 'owned');
-  kind(tx.rewind(child), 'rewound');
+  const { epoch } = kind(tx.rewind(child), 'rewound');
   kind(tx.retire(child), 'returned');
   tx.manual(root, (view) => view.run(put('B')));
+  tx.stage(root, { outputId: 'automatic-B', discard: vi.fn() });
   expect(tx.checkpoint(child, 'child-tail', automatic('commit'))).toEqual({
     kind: 'refused',
     reason: 'stale',
@@ -291,13 +298,10 @@ test('automatic checkpoints follow the active native owner decision, not explici
   expect(tx.checkpoint(root, 'skip-close', automatic('skip'))).toEqual({ kind: 'skipped' });
   expect(port.committed()).toEqual(p);
   const committed = kind(tx.checkpoint(root, 'parent-bu', automatic('commit')), 'committed');
-  expect(committed.receipt).toMatchObject({
-    ownerId: 'root',
-    reason: 'native-automatic',
-    changedRows: 1,
-    auditRows: 1,
-    revision: '2',
-  });
+  expect(committed.receipt).toEqual(
+    receipt(identity, epoch, 2, 'parent-bu', 'root', 1, '2', ['automatic-B'], 'native-automatic'),
+  );
+  expect(committed.receipt.epoch).toBe(epoch);
   const pb = data(
     [
       ['B', 'B', 3],
@@ -355,6 +359,7 @@ test('trial probes see real pending rows but never enter the real epoch or publi
         [4, 'A', 'A', 'trial-value'],
         [5, 'TRIAL', null, 'TRIAL'],
       ],
+      [['P', 3]],
     ),
   );
   expect(manual(tx, owner)).toEqual(pa);
@@ -595,10 +600,110 @@ test('waiting yields the right; foreign or obsolete approval cannot consume it, 
     kind: 'refused',
     reason: 'stale',
   });
-  kind(tx.retire(owner), 'returned');
+  expect(tx.retire(owner)).toEqual({ kind: 'refused', reason: 'stale' });
   expect(port.pending(identity)).toEqual(ps);
   expect(port.committed()).toEqual(ps);
 });
+
+test('failed resume discards pending SQL and output before a new use-right and preserves the receipt', () => {
+  const publish = vi.fn();
+  const { port, tx, identity } = fixture({ publish });
+  const { owner, epoch } = kind(tx.borrow('root'), 'owned');
+  tx.manual(owner, (view) => view.run(put('P')));
+  const discardPrefix = vi.fn();
+  tx.stage(owner, { outputId: 'prefix-bytes', discard: discardPrefix });
+  const prefix = tx.checkpoint(owner, 'prefix', explicit);
+  const saved = receipt(identity, epoch, 1, 'prefix', 'root', 1, '1', ['prefix-bytes']);
+  expect(prefix).toEqual({ kind: 'committed', receipt: saved });
+
+  tx.manual(owner, (view) => view.run(put('A')));
+  const pendingOutput = new Map([['pending-A', 'bytes for A']]);
+  const discard = vi.fn(() => {
+    pendingOutput.delete('pending-A');
+  });
+  tx.stage(owner, { outputId: 'pending-A', discard });
+  const step = { stepId: 'step', approvalId: 'approval', revision: 'row revision' };
+  const { retained } = kind(tx.wait(owner, step), 'waiting');
+  expect(port.pending(identity)).toEqual(pa);
+  expect(port.committed()).toEqual(p);
+  port.failResume = true;
+  expect(tx.resume(owner, { ...step, epoch: retained.epoch, revision: 'incorrect' })).toEqual({
+    kind: 'refused',
+    reason: 'stale',
+  });
+  expect(port.pending(identity)).toEqual(pa);
+  expect(pendingOutput.get('pending-A')).toBe('bytes for A');
+
+  const calls = port.calls.length;
+  expect(tx.resume(owner, { ...step, epoch: retained.epoch })).toEqual({
+    kind: 'terminal',
+    fault: { kind: 'failed', cause: new Error('injected resume failure') },
+  });
+  expect(port.pending(identity)).toBeUndefined();
+  expect(port.committed()).toEqual(p);
+  expect(pendingOutput.size).toBe(0);
+  expect(discard).toHaveBeenCalledTimes(1);
+  expect(discardPrefix).not.toHaveBeenCalled();
+  expect(port.receipts).toEqual([saved]);
+  expect(publish.mock.calls).toEqual([[saved]]);
+  expect(tx.checkpoint(owner, 'prefix', explicit)).toBe(prefix);
+  expect(tx.resume(owner, { ...step, epoch: retained.epoch })).toEqual({
+    kind: 'refused',
+    reason: 'stale',
+  });
+  expect(port.calls.slice(calls)).toEqual(['resume']);
+  const next = kind(tx.borrow('next'), 'owned');
+  expect(next.epoch).not.toBe(retained.epoch);
+  expect(manual(tx, next.owner)).toEqual(p);
+  expect(kind(tx.checkpoint(next.owner, 'empty', explicit), 'committed').receipt).toEqual(
+    receipt(identity, next.epoch, 2, 'empty', 'next', 0, '1'),
+  );
+});
+
+test.each(['fault discard', 'commit'] as const)(
+  '%s expires older waits without fencing the current Session',
+  (invalidate) => {
+    const { port, tx, identity } = fixture();
+    const a = seed(tx);
+    tx.manual(a, (view) => view.run(put('A')));
+    const step = { stepId: 'A reply' };
+    const { retained } = kind(tx.wait(a, step), 'waiting');
+    const b = kind(tx.borrow('B'), 'owned');
+    expect(b.epoch).toBe(retained.epoch);
+    expect(manual(tx, b.owner)).toEqual(pa);
+    if (invalidate === 'fault discard') {
+      tx.manual(b.owner, (view) => view.run(put('B')));
+      const fault = { kind: 'failed', cause: new Error('B failed') } as const;
+      expect(tx.failOwner(b.owner, fault)).toEqual({ kind: 'terminal', fault });
+      expect(port.pending(identity)).toBeUndefined();
+      expect(port.committed()).toEqual(p);
+    } else {
+      kind(tx.checkpoint(b.owner, 'commit', explicit), 'committed');
+      kind(tx.retire(b.owner), 'returned');
+      expect(port.committed()).toEqual(pa);
+    }
+
+    const calls = [...port.calls];
+    expect(tx.retire(a)).toEqual({ kind: 'refused', reason: 'stale' });
+    expect(tx.resume(a, { ...step, epoch: retained.epoch })).toEqual({
+      kind: 'refused',
+      reason: 'stale',
+    });
+    expect(port.calls).toEqual(calls); // coordinator must not call the port for expired waits
+    const next = kind(tx.borrow('next'), 'owned');
+    expect(next.epoch).not.toBe(retained.epoch);
+    const current = invalidate === 'fault discard' ? p : pa;
+    expect(manual(tx, next.owner)).toEqual(current);
+    // Even a late cleanup at the port is harmless after invalidation. It must not
+    // implicitly return the successor's active use or report ownership loss.
+    expect(port.returnBorrow(retained)).toEqual({ kind: 'returned' });
+    expect(manual(tx, next.owner)).toEqual(current);
+    expect(
+      kind(tx.checkpoint(next.owner, 'next-empty', explicit), 'committed').receipt.changedRows,
+    ).toBe(0);
+    expect(port.committed()).toEqual(current);
+  },
+);
 
 test.each(['resume child', 'retire parked stack'] as const)(
   'nested wait can %s without using stale physical handles or settling pending work',
@@ -640,7 +745,7 @@ test.each(['resume child', 'retire parked stack'] as const)(
   },
 );
 
-test('independent operators read committed data, publish their own receipt once and participate in later conflict validation', () => {
+test('independent operators read committed data, return one DML receipt and participate in write-target conflict checks', () => {
   const { tx, port, identity } = fixture();
   const owner = seed(tx);
   tx.manual(owner, (view) => view.run(put('P', 'manual')));
@@ -685,6 +790,32 @@ test('independent operators read committed data, publish their own receipt once 
   expect(manual(tx, next)).toEqual(durable);
   expect(port.committed()).toEqual(durable);
   expect(port.receipts).toHaveLength(2);
+});
+
+test('independent zero-row DML gets a receipt; reads and refusals do not', () => {
+  const { port, tx, identity } = fixture();
+  const owner = seed(tx);
+  expect(tx.independent('startup', 'busy', del('P'))).toEqual({ kind: 'refused', reason: 'busy' });
+  expect(tx.independent(owner, 'read', read)).toEqual({ kind: 'executed', result: p });
+  expect(port.receipts).toHaveLength(1);
+  const noChange = tx.independent(owner, 'zero', del('missing'));
+  expect(noChange).toEqual({
+    kind: 'executed',
+    result: { count: 0 },
+    receipt: {
+      id: 'receipt-2',
+      session: identity,
+      statementId: 'zero',
+      changedRows: 0,
+      auditRows: 0,
+      revision: '1',
+      outputIds: [],
+    },
+  });
+  expect(tx.independent(owner, 'zero', del('missing'))).toBe(noChange);
+  expect(port.receipts).toHaveLength(2);
+  expect(manual(tx, owner)).toEqual(p);
+  expect(port.committed()).toEqual(p);
 });
 
 test('explicit end stops at conflict, then receipts precede closing work; forced discard runs no settlement', () => {

@@ -23,6 +23,7 @@ export type WorkspaceUse = Readonly<{ right: WorkspaceUseRight; epoch: Workspace
 export type WorkspaceBorrow<View> = WorkspaceUse & Readonly<{ view: View }>;
 export type WorkspaceOwner = Readonly<{ session: WorkspaceSession; ownerId: string }>;
 export type WorkspaceStep = Readonly<{ stepId: string; approvalId?: string; revision?: string }>;
+/** Retained admission, not a use-right. Invalidating its epoch expires this registration. */
 export type WorkspaceWait = Readonly<{ wait: WorkspaceWaitRight; epoch: WorkspaceEpoch }>;
 export type WorkspaceResume = WorkspaceOwner & WorkspaceStep & WorkspaceWait;
 
@@ -84,6 +85,9 @@ export type WorkspaceIndependentRequest<Command> = Readonly<{
 }>;
 export type WorkspaceIndependentReceipt = WorkspaceCommitEffects &
   Readonly<{ id: string; session: WorkspaceSession; statementId: string }>;
+/** An executed read has no receipt. Successful DML must include its durable receipt,
+ * even for a zero-row statement (zero row/audit counts and no change to the data revision).
+ * Refusals, ownership loss and failures before durability never carry a receipt. */
 export type WorkspaceIndependentOutcome<Result> =
   | Readonly<{ kind: 'executed'; result: Result; receipt?: WorkspaceIndependentReceipt }>
   | WorkspaceRefusal
@@ -107,36 +111,52 @@ export interface SessionWorkspacePort<View, Command = never, Result = never, Tri
     step: WorkspaceStep,
   ): Readonly<{ kind: 'waiting'; retained: WorkspaceWait }> | WorkspaceFault;
 
-  /** §4 Borrow / wait / resume / return. Match Session, owner, step/approval, epoch and
-   * applicable revision before consuming the retained right. The caller supplies current,
-   * host-validated action/offer authority. Rejection does not consume it or change pending work.
-   * External commits alone do not advance the local epoch. Success issues a fresh use-right. */
+  /** §4 Borrow / wait / resume / return. For a reply/approval, the host caller revalidates
+   * the offered revision against the current authoritative row/offer in the same admission,
+   * before calling resume. The port matches Session, owner, step/approval, epoch and the
+   * retained revision before consuming the right. An invalid, stale or foreign input is
+   * a refusal: it neither consumes a live registration nor changes pending work. External
+   * commits alone do not advance the local epoch; success issues a fresh use-right.
+   *
+   * A returned `failed` is only for a validated, admitted resume. It guarantees that the
+   * port discarded that pending epoch and expired its waits before returning, even if it
+   * never issued a use-right. The caller discards its host-owned effects for that epoch.
+   * Preserve durable receipts and unrelated/newer work. Ordinary Sessions may borrow again
+   * at a fresh epoch. If discard cannot be confirmed, fence
+   * admission to the affected workspace and throw; do not claim this `failed` guarantee.
+   * `ownership-lost` grants no discard authority. */
   resume(request: WorkspaceResume): WorkspaceAdmission<View>;
 
   /** §4 Borrow / wait / resume / return. No settlement on owner retirement. An active child
    * returns control (with a current-epoch borrow) to its parent; retiring an off-turn wait
-   * disposes that parked turn, never another active turn. Neither operation ends the Session;
+   * disposes that parked turn, never another active turn. Returning a consumed or expired
+   * wait is an idempotent `returned` with no parent and no effect on the current Session.
+   * A stale active use still reports ownership loss. Neither operation ends the Session;
    * an explicit ending turn instead uses finishEnd or authorized discard. */
   returnBorrow(
     use: WorkspaceUse | WorkspaceWait,
   ): Readonly<{ kind: 'returned'; parent?: WorkspaceBorrow<View> }> | WorkspaceFault;
 
   /** §4 Epoch, rewind and rebase. Discard the entire expected pending epoch, not a scope,
-   * and supply a replacement view/epoch. Caller quiesces and rebinds live logical scopes;
-   * Session attributes and durable receipts are outside rewind. A stale right cannot settle. */
+   * and supply a replacement view/epoch. Expire waits of the discarded epoch. The caller
+   * quiesces and rebinds live logical scopes; Session attributes and durable receipts are
+   * outside rewind. A stale right cannot settle. */
   rewind(
     use: WorkspaceUse,
   ): Readonly<{ kind: 'borrowed'; borrow: WorkspaceBorrow<View> }> | WorkspaceFault;
 
-  /** §4 Commit / validated merge. Only changes actually committed can have a receipt.
-   * A conflict leaves the expected epoch and all pending effects intact. An authorized caller
-   * may retry this checkpoint separately; action/attempt replay is receipt/conflict delivery,
-   * not another call to this method. Success fences the old view and returns the receipt
-   * even if acquiring the next view or delivering publication subsequently fails. */
+  /** §4 Commit / validated merge. A receipt records only the effects of an acknowledged commit.
+   * Validate dependencies of reads as well as write targets, including when a read informed
+   * a write to a different key. Merge row, audit and version effects together: DELETE advances
+   * the key's version even though the row no longer exists. A conflict preserves the pending
+   * epoch. An authorized caller may retry this checkpoint separately; action/attempt replay is
+   * receipt/conflict delivery, not another call to this method. Success fences the old view,
+   * expires waits in its epoch and returns the receipt even if rebase or delivery fails. */
   commit(request: WorkspaceCommitRequest): WorkspaceCommitOutcome;
 
   /** §4 Epoch, rewind and rebase and Commit / validated merge. After acknowledging the
-   * receipt, exchange its fenced use for the replacement view. Never redo the merge. */
+   * receipt, exchange its fenced use for the replacement view, including committed versions
+   * of deleted keys. Never redo the merge. */
   rebase(
     request: Readonly<{ use: WorkspaceUse; receipt: WorkspaceCommitReceipt }>,
   ): Readonly<{ kind: 'borrowed'; borrow: WorkspaceBorrow<View> }> | WorkspaceFault;
@@ -151,9 +171,11 @@ export interface SessionWorkspacePort<View, Command = never, Result = never, Tri
 
   /** §4 Independent Session operator. Execute an already classified/authorized command
    * against committed data (including from ownerless startup and the authorized closing turn).
-   * DML yields its own durable receipt for actual effects, without settling or dirtying the
-   * manual lane. Re-delivery for the same statement ID does not execute again. Return actual
-   * statement results; existing authorization and read-only sub-DB rules still apply. */
+   * Return actual statement results. Reads and refused/uncommitted statements have no
+   * receipt; every successful DML has its own durable receipt without settling or dirtying
+   * the manual lane. Never report an acknowledged DML as uncommitted on delivery failure.
+   * Re-delivery by statement ID does not execute again. Existing authorization and read-only
+   * sub-DB rules still apply. */
   executeIndependent(
     request: WorkspaceIndependentRequest<Command>,
   ): WorkspaceIndependentOutcome<Result>;
@@ -173,7 +195,9 @@ export interface SessionWorkspacePort<View, Command = never, Result = never, Tri
    * script. A host-authorized lifecycle discard fences all rights for only the selected
    * lifetime. Fault cleanup retires the affected turn and its pending work, conditional on
    * the current use (including a committed use still awaiting rebase); a stale fault must
-   * not discard a newer or foreign turn. Durable receipts always survive. */
+   * not discard a newer or foreign turn. Successful discard expires waits in the discarded
+   * epoch; ordinary fault discard permits a new borrow at a fresh epoch. Durable receipts
+   * always survive. A validated resume failure before a new use-right is covered by resume. */
   forceDiscard(
     session: WorkspaceSession,
     discard: WorkspaceDiscard,

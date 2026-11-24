@@ -202,7 +202,14 @@ export class ApplicationTransactionCoordinator<
       wait: retained.wait,
     });
     if (result.kind === 'refused') return result;
-    if (result.kind !== 'borrowed') return this.#fail(turn, result);
+    if (result.kind !== 'borrowed')
+      // Only a returned `failed` from resume confirms that its epoch was discarded.
+      return this.#fail(
+        turn,
+        result,
+        undefined,
+        result.kind === 'failed' ? retained.epoch : undefined,
+      );
     turn.retained = undefined;
     this.#parked.delete(frame.token);
     turn.use = result.borrow;
@@ -243,6 +250,12 @@ export class ApplicationTransactionCoordinator<
           turn.scopes.pop()!.binding.finish(current.use.view);
       }
       const result = this.port.returnBorrow(turn.use ?? turn.retained!);
+      if (!turn.use && result.kind === 'ownership-lost') {
+        // A parked registration has no settlement authority. Its disappearance
+        // must not fence another turn, even if the adapter discovers expiry first.
+        this.#forget(turn);
+        return { kind: 'returned' } as const;
+      }
       if (result.kind !== 'returned') return this.#fail(turn, result);
       if (current && result.parent) {
         turn.frames.pop();
@@ -365,8 +378,10 @@ export class ApplicationTransactionCoordinator<
 
   #rewind(turn: Turn<View>) {
     this.#quiesce(turn);
-    const result = this.port.rewind(turn.use!);
+    const use = turn.use!;
+    const result = this.port.rewind(use);
     if (result.kind !== 'borrowed') return this.#fail(turn, result);
+    this.#invalidateEpoch(use.epoch);
     turn.use = result.borrow;
     this.#epoch = result.borrow.epoch;
     this.#discardEffects();
@@ -454,6 +469,7 @@ export class ApplicationTransactionCoordinator<
     // An acknowledged merge is already durable. Nothing below (including cleanup) may
     // restore its effects or conflate this outcome with a pre-commit failure.
     const { receipt } = result;
+    this.#invalidateEpoch(use.epoch);
     this.#effects = [];
     if (checkpoint.reason === 'explicit-end') turn.endReceipt = receipt;
     try {
@@ -514,9 +530,20 @@ export class ApplicationTransactionCoordinator<
   }
 
   #enterEpoch(epoch: WorkspaceEpoch) {
-    if (this.#epoch !== epoch && this.#effects.length)
-      throw new Error('Unobserved workspace epoch change.');
+    const previous = this.#epoch;
+    if (previous === epoch) return;
+    if (previous) this.#invalidateEpoch(previous);
     this.#epoch = epoch;
+    if (this.#effects.length) throw new Error('Unobserved workspace epoch change.');
+  }
+
+  #invalidateEpoch(epoch: WorkspaceEpoch) {
+    // Forget only host registrations. The port already invalidated their rights;
+    // there is no physical scope or SQL cleanup to run under a stale registration.
+    for (const parked of this.#parked.values()) {
+      if (parked.retained?.epoch === epoch) this.#forget(parked);
+    }
+    if (this.#epoch === epoch) this.#epoch = undefined;
   }
 
   #quiesce(turn: Turn<View>) {
@@ -568,30 +595,30 @@ export class ApplicationTransactionCoordinator<
     turn: Turn<View> | undefined,
     fault: WorkspaceFault,
     receipt?: WorkspaceCommitReceipt,
+    discardedOnResume?: WorkspaceEpoch,
   ): TransactionFault {
     const use = turn?.use;
     const retained = turn?.retained;
     if (turn) this.#forget(turn);
     let reusable = false;
     let cleanup: unknown;
-    // On lost ownership never use stale handles for settlement, even for cleanup.
-    if (fault.kind === 'failed' && turn) {
-      try {
-        if (use) {
-          const result = this.port.forceDiscard(this.session, { kind: 'fault', use });
-          if (result.kind !== 'discarded') cleanup = result;
-          else {
-            this.#discardEffects();
-            reusable = !turn.ending;
-          }
-        } else if (retained) {
-          // Off-turn cleanup can only retire the wait registration; never settle another turn.
-          const result = this.port.returnBorrow(retained);
-          if (result.kind !== 'returned') cleanup = result;
-        }
-      } catch (cause) {
-        cleanup = cause;
+    let discardedEpoch = discardedOnResume;
+    try {
+      // A failed resume already discarded its epoch. Only an active use can
+      // request fault discard, and never on lost ownership.
+      if (fault.kind === 'failed' && use) {
+        const result = this.port.forceDiscard(this.session, { kind: 'fault', use });
+        if (result.kind !== 'discarded') cleanup = result;
+        else discardedEpoch = use.epoch;
       }
+      if (discardedEpoch) {
+        const ownsEffects = this.#epoch === discardedEpoch;
+        this.#invalidateEpoch(discardedEpoch);
+        if (ownsEffects) this.#discardEffects();
+        reusable = !turn?.ending;
+      }
+    } catch (cause) {
+      cleanup = cause;
     }
     // An off-turn retirement fault must not fence a separate currently admitted turn.
     if (!reusable && (!retained || !this.#active)) this.#fenced = true;

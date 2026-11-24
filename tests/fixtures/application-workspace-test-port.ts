@@ -197,19 +197,12 @@ function snapshot(db: DatabaseSync): TestWorkspaceSnapshot {
     versions: db.prepare('SELECT id, token FROM xtea_app_versions ORDER BY id').all() as Version[],
   };
 }
-function setRow(
-  db: DatabaseSync,
-  id: string,
-  value: string | undefined,
-  token: number | undefined,
-) {
-  if (value === undefined) {
-    db.prepare('DELETE FROM item WHERE id = ?').run(id);
-    db.prepare('DELETE FROM xtea_app_versions WHERE id = ?').run(id);
-  } else {
-    db.prepare('INSERT OR REPLACE INTO item VALUES (?, ?)').run(id, value);
-    db.prepare('INSERT OR REPLACE INTO xtea_app_versions VALUES (?, ?)').run(id, token!);
-  }
+function setRow(db: DatabaseSync, id: string, value: string | undefined) {
+  if (value === undefined) db.prepare('DELETE FROM item WHERE id = ?').run(id);
+  else db.prepare('INSERT OR REPLACE INTO item VALUES (?, ?)').run(id, value);
+}
+function setVersion(db: DatabaseSync, id: string, token: number) {
+  db.prepare('INSERT OR REPLACE INTO xtea_app_versions VALUES (?, ?)').run(id, token);
 }
 function addAudit(db: DatabaseSync, audit: Audit) {
   db.prepare('INSERT INTO xtea_app_audit VALUES (?, ?, ?, ?)').run(
@@ -222,8 +215,8 @@ function addAudit(db: DatabaseSync, audit: Audit) {
 function image(source: TestWorkspaceSnapshot) {
   const db = new DatabaseSync(':memory:');
   db.exec(schema);
-  for (const row of source.rows)
-    setRow(db, row.id, row.value, source.versions.find((version) => version.id === row.id)!.token);
+  for (const row of source.rows) setRow(db, row.id, row.value);
+  for (const version of source.versions) setVersion(db, version.id, version.token);
   for (const audit of source.audit) addAudit(db, audit);
   db.exec('BEGIN');
   return db;
@@ -240,14 +233,18 @@ function execute(
   const after = command.op === 'put' ? command.value : undefined;
   if (before === undefined && after === undefined) return { count: 0 };
   const version = token();
-  setRow(db, command.id, after, version);
+  setRow(db, command.id, after);
+  // DELETE advances the key's version even though no business row survives.
+  setVersion(db, command.id, version);
   addAudit(db, { token: version, id: command.id, before: before ?? null, after: after ?? null });
   return { count: 1 };
 }
 
-/** Test-only adapter for a single fixture table, not a workspace engine. Only its
- * fixed commands contribute to validation/merge. Rows, audits, and versions are
- * real SQLite writes, observed from a separate committed connection. */
+/** Test-only adapter for a single fixture table, not a workspace engine. It
+ * matches presented wait identities/revisions and validates touched write keys;
+ * it does not revalidate current offers or track read dependencies. A read of P
+ * followed by a write to B can merge even if a different Session changed P.
+ * Rows, audits and versions are observed from a separate committed connection. */
 export class TestSessionWorkspacePort implements SessionWorkspacePort<
   TestWorkspaceView,
   TestWorkspaceCommand,
@@ -268,6 +265,7 @@ export class TestSessionWorkspacePort implements SessionWorkspacePort<
   failCommit = false;
   failRebase = false;
   failRewind = false;
+  failResume = false;
 
   constructor() {
     this.#main.exec(schema);
@@ -345,6 +343,13 @@ export class TestSessionWorkspacePort implements SessionWorkspacePort<
     )
       return { kind: 'refused', reason: 'stale' };
     if (state.active) return { kind: 'refused', reason: 'busy' };
+    if (this.failResume) {
+      this.failResume = false;
+      // Fault after validation, before issuing a use-right. A returned failure
+      // confirms that this epoch and all of its waits have already been discarded.
+      this.#discard(state, state.ending);
+      return { kind: 'failed', cause: new Error('injected resume failure') };
+    }
     this.#waiting.delete(request.wait);
     return this.#admit(state, owners);
   }
@@ -353,7 +358,8 @@ export class TestSessionWorkspacePort implements SessionWorkspacePort<
     this.calls.push('return');
     if ('wait' in use) {
       const parked = this.#waiting.get(use.wait);
-      if (!parked || parked.epoch !== use.epoch || parked.state.ending) return lost;
+      if (!parked) return { kind: 'returned' } as const; // consumed or expired
+      if (parked.epoch !== use.epoch || parked.state.ending) return lost;
       this.#waiting.delete(use.wait);
       return { kind: 'returned' } as const;
     }
@@ -406,13 +412,10 @@ export class TestSessionWorkspacePort implements SessionWorkspacePort<
           if (this.forcedConflicts) this.forcedConflicts--;
           throw dependencyConflict;
         }
-        for (const id of touched)
-          setRow(
-            this.#main,
-            id,
-            local.rows.find((row) => row.id === id)?.value,
-            version(local, id),
-          );
+        for (const id of touched) {
+          setRow(this.#main, id, local.rows.find((row) => row.id === id)?.value);
+          setVersion(this.#main, id, version(local, id)!);
+        }
         for (const row of delta) addAudit(this.#main, row);
         if (this.failCommit) {
           this.failCommit = false;
@@ -428,6 +431,7 @@ export class TestSessionWorkspacePort implements SessionWorkspacePort<
       });
       this.receipts.push(receipt);
       state.active!.receipt = receipt;
+      this.#expireWaits(state);
       if (checkpoint.reason === 'explicit-end') state.settledEnd = true;
       return { kind: 'committed', receipt };
     } catch (cause) {
@@ -593,16 +597,28 @@ export class TestSessionWorkspacePort implements SessionWorkspacePort<
     closeDatabase(state.db!);
     state.db = undefined;
     state.epoch = fresh<WorkspaceEpoch>();
+    this.#expireWaits(state);
     return this.#admit(state, owners);
   }
 
   #discard(state: Session, remove: boolean) {
-    if (state.db) closeDatabase(state.db);
+    const db = state.db;
     state.db = state.active = state.base = undefined;
     state.epoch = fresh<WorkspaceEpoch>();
+    this.#expireWaits(state);
+    try {
+      if (db) closeDatabase(db);
+    } catch (cause) {
+      // An unconfirmed discard cannot make this workspace borrowable again.
+      this.#sessions.delete(state.identity.sessionId);
+      throw cause;
+    }
+    if (remove) this.#sessions.delete(state.identity.sessionId);
+  }
+
+  #expireWaits(state: Session) {
     for (const [right, pending] of this.#waiting)
       if (pending.state === state) this.#waiting.delete(right);
-    if (remove) this.#sessions.delete(state.identity.sessionId);
   }
 
   #id() {
