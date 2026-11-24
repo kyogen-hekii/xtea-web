@@ -569,7 +569,13 @@ export function verifyBoundOperatorRead(view: BoundOperatorRead): BoundDiagnosti
               : 'LANG_INVALID_GROUPED_SELECT_LIST',
         );
     }
-    if (block.having) checkLookup('HAVING', block.having);
+    if (block.having) {
+      checkLookup('HAVING', block.having);
+      // Derby SelectNode.checkNoWindowFunctions stops at subqueries. Their
+      // own clauses are visited separately, so a SELECT window there is legal.
+      const window = find(block.having, (node) => node.kind === 'window');
+      if (window) append('HAVING', window, 'LANG_WINDOW_FUNCTION_CONTEXT_ERROR');
+    }
     for (const order of block.order) {
       if (order.target.kind === 'invalid') diagnostics.push(order.target.diagnostic);
       else if (order.target.kind === 'hidden') checkLookup('ORDER BY', order.expression);

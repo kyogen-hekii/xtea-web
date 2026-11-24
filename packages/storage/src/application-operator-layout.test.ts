@@ -19,6 +19,7 @@ import { installSqlReplay } from './application-sql-replay';
 import { TableEvaluators } from './application-table-evaluator';
 import { guestIntrinsics, scriptHostEnvironment } from './application-script-environment';
 import { registerQueryFunctions } from './application-sql';
+import { operatorRefusalKind, operatorStatementRefusal } from './application-operator-input';
 import {
   BoundOperatorRead,
   extremaCandidates,
@@ -314,6 +315,71 @@ test('D-06 one ordered layout feeds public keys, shifted ordinals, consumers and
   }
 });
 
+test('RV-U6I-02: computed-byte policy follows the expanded CTE slots', () => {
+  const f = setup();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    const prefix = 'WITH c(AMOUNT,BITS,ITEM_ID) AS (SELECT q.*,i.ID FROM Q q JOIN I i USING(ID)) ';
+    const integer = prefix + 'SELECT ITEM_ID+1 AS V FROM c';
+    expect(() => f.run(integer)).toThrow(/computed binary/); // The public lane still uses its legacy scan.
+    expect(f.run(integer, f.policy)).toEqual([{ V: '2' }, { V: '3' }]);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    dispatch.mockClear();
+    prepare.mockClear();
+    const binary = prefix + 'SELECT BITS+1 AS V FROM c';
+    let refusal: unknown;
+    try {
+      f.run(binary, f.policy);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(operatorRefusalKind(refusal)).toBe('d16');
+    expect(operatorStatementRefusal(refusal)).toEqual({
+      source: 'raw-sql',
+      kind: 'd16',
+      reason: 'computed-binary',
+      offset: binary.indexOf('BITS+1'),
+    });
+    f.document.tables
+      .find((table) => table.id === 'Q')!
+      .fields.push({ ...newField('MEMO', 'MEMO'), type: 'CLOB' });
+    f.db.exec('ALTER TABLE p_Q ADD COLUMN MEMO TEXT');
+    const mixed = 'SELECT CASE WHEN ID=1 THEN BYTES ELSE MEMO END FROM Q';
+    for (const mode of [undefined, f.policy])
+      expect(() => f.run(mixed, mode)).toThrow(/区分3.*computed binary/);
+    expect(f.outcome).not.toHaveBeenCalled();
+    expect(prepare.mock.calls.filter(([sql]) => /JOIN/.test(sql))).toEqual([]);
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    f.db.close();
+  }
+});
+
+test('RV-U6I-03: compound width and DECIMAL order come from both arms’ slots', () => {
+  const f = setup();
+  try {
+    const set =
+      'SELECT q.* FROM Q q JOIN I i USING(ID) UNION ALL SELECT d.* FROM (SELECT N,BYTES FROM Q) d ORDER BY 1';
+    expect(f.metadata(set, f.policy)).toEqual(['N', 'BYTES']);
+    expect(keys(f.run(set, f.policy), 'N')).toEqual(['2.00', '2.00', '10.00', '10.00']);
+    // A deduplicating set needs a per-slot DECIMAL conversion; the right
+    // wildcard can be emitted explicitly from that same width/slot vector.
+    const union =
+      'SELECT q.N FROM Q q JOIN I i USING(ID) UNION SELECT d.* FROM (SELECT N FROM Q) d ORDER BY 1';
+    expect(f.metadata(union, f.policy)).toEqual(['N']);
+    expect(keys(f.run(union, f.policy), 'N').map(Number)).toEqual([2, 10]);
+    expect(f.run(set.replace('SELECT N,BYTES FROM Q', 'SELECT N FROM Q'), f.policy)).toBe(-1);
+    expect(f.outcome).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'LANG_UNION_UNMATCHED_COLUMNS' }),
+    );
+  } finally {
+    f.db.close();
+  }
+});
+
 test('D-13 USING and NATURAL measured oracles, join chains, comma operands and outer representatives', () => {
   const f = setup();
   try {
@@ -488,6 +554,33 @@ test('D-09/D-14/D-18 authorized empty projection, direct EXISTS and its sibling 
     for (const policy of [undefined, f.policy]) expect(f.run(quiet, policy)).toEqual([]);
     expect(f.run(notExists, f.policy)).toEqual([{ ID: '2' }, { ID: '4' }, { ID: '5' }]);
     expect(f.run(`${outer}(SELECT a.*,b.V ${join} ORDER BY 2)`, f.policy)).toEqual([]);
+  } finally {
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    f.db.close();
+  }
+});
+
+test('RV-U6I-01: an ORDER expression cannot hide a physical read behind an output alias', () => {
+  const f = setup();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    expect(f.run('SELECT ID AS PRIVATE FROM X ORDER BY PRIVATE', f.policy)).toEqual([
+      { PRIVATE: '1' },
+    ]);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('ORDER BY'))).toBe(true);
+    dispatch.mockClear();
+    prepare.mockClear();
+    for (const operand of ['PRIVATE', '"PRIVATE"']) {
+      expect(() => f.run(`SELECT ID AS PRIVATE FROM X ORDER BY ${operand}+1, 2`, f.policy)).toThrow(
+        /\.PRIVATE|authoriz/i,
+      );
+    }
+    expect(f.outcome).not.toHaveBeenCalled();
+    expect(prepare.mock.calls.filter(([sql]) => sql.includes('ORDER BY'))).toEqual([]);
+    expect(dispatch).not.toHaveBeenCalled();
   } finally {
     prepare.mockRestore();
     dispatch.mockRestore();
@@ -1065,6 +1158,29 @@ test('bound ORDER candidates, hidden aggregates and correlation are distinct fro
         reason: 'LANG_INVALID_COL_REF_NON_GROUPED_SELECT_LIST',
       },
     ]);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('RV-U6I-04: the pure verifier rejects a window in this block’s HAVING only', () => {
+  const f = setup();
+  try {
+    const sql = 'SELECT MAX(NOTE) FROM T HAVING ROW_NUMBER() OVER ()=1';
+    const { view } = f.inspect(sql);
+    expect(verifyBoundOperatorRead(view)).toMatchObject([
+      {
+        kind: 'derby-invalid',
+        clause: 'HAVING',
+        reason: 'LANG_WINDOW_FUNCTION_CONTEXT_ERROR',
+        span: { source: 'raw-sql', offset: sql.indexOf('ROW_NUMBER') },
+      },
+    ]);
+    expect(f.inspect('SELECT ID,ROW_NUMBER() OVER () AS N FROM T').diagnostics).toEqual([]);
+    expect(
+      f.inspect('SELECT MAX(NOTE) FROM T HAVING EXISTS (SELECT ROW_NUMBER() OVER () FROM I)')
+        .diagnostics,
+    ).toEqual([]);
   } finally {
     f.db.close();
   }

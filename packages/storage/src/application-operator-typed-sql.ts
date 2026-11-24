@@ -2103,6 +2103,9 @@ function resolveExpr(
           if (kind === 'unknown') unknown = true;
         }
       }
+      // The public scan refuses a proven byte-producing CASE even when a
+      // different arm is non-comparable. Keep that proof on the bound lane.
+      if (visitQuery.derbyLayout && binary) return 'computedBinary';
       if (nonComparable) return 'nonComparable';
       if (unknown) return 'unknown';
       if (binary) return 'computedBinary';
@@ -2389,10 +2392,10 @@ export function compileTypedOperatorLayout(
       validate();
       return parseTypedOperatorTree(text, undefined, undefined, [], undefined, true);
     },
-    (tree, tokens) => {
-      authorize(tree, tokens);
-      scanOperatorBinary(tree.ast, tables, tokens, (offset) => tree.source.original(offset));
-    },
+    // Authored syntax and authority are checked before binding. Computed-byte
+    // provenance then comes from visitExpr on the resolved Derby slots, not
+    // the public byte scan's pre-expansion projection order.
+    authorize,
     (tree) => {
       const names = new Map<string, string>();
       const draft = completeTypedParse(tree);
@@ -2586,6 +2589,10 @@ function typeParsedSql(
   const originalTokens = sqlTokens(text);
   const offsets = tokenOffsets(originalTokens);
   const usingOffsets = new WeakMap<Node, number>();
+  const readLocations = new WeakMap<Node, { start: number; end: number }>();
+  const locate =
+    layout &&
+    locateReadExpressions(text, (node, start, end) => readLocations.set(node, { start, end }));
   // The SQLite parser omits locations on USING identifiers. Bind each parsed
   // list to its own lexical list before resolving scopes (which visits FROM
   // before SELECT expressions, unlike source order).
@@ -2627,6 +2634,8 @@ function typeParsedSql(
     if (Number.isInteger(operand.loc?.start.offset))
       return source.original(operand.loc.start.offset);
     if (operand.sourceOffset !== undefined) return operand.sourceOffset;
+    const located = readLocations.get(operand);
+    if (located) return located.start;
     let start = operand;
     while (true) {
       const first = start.left ?? (start.type === 'expr_list' ? start.value[0] : undefined);
@@ -2806,6 +2815,7 @@ function typeParsedSql(
   });
   const relationScales = new WeakMap<Relation, Map<string, number>>();
   const queryKinds = new WeakMap<Node, ValueType[]>();
+  const materializeCompoundSlots = new WeakMap<Node, () => Node[]>();
   function scaleOf(node: Node, scope: Scope): number | undefined {
     if (node.type !== 'column_ref') return undefined;
     const name = key(node.column);
@@ -2827,15 +2837,11 @@ function typeParsedSql(
   }
   const inspection = layout?.inspection;
   const boundSchemas = new WeakMap<Relation, BoundSlot[]>();
-  const boundSpans = new WeakMap<Node, BoundSpan>();
   const boundValues = new WeakMap<Node, BoundExpression>();
   const span = (offset: number, end: number): BoundSpan => ({
     ...layoutSpan({ source: source.statementSource, offset }, layout!.input),
     end: layoutSpan({ source: source.statementSource, offset: end }, layout!.input).offset,
   });
-  const locate =
-    inspection &&
-    locateReadExpressions(text, (node, start, end) => boundSpans.set(node, span(start, end)));
   const adjustBoundName = (slot: VisibleColumn): VisibleColumn => {
     const published = boundSchemas.get(slot.occurrence.relation)?.[slot.slot];
     return published
@@ -2859,8 +2865,11 @@ function typeParsedSql(
     share = true,
   ): BoundExpression {
     locate?.(node, start);
-    const position = (value: Node) =>
-      boundSpans.get(value) ?? span(value.sourceOffset ?? start, value.sourceOffset ?? start);
+    const position = (value: Node) => {
+      const located = readLocations.get(value);
+      const fallback = value.sourceOffset ?? start;
+      return located ? span(located.start, located.end) : span(fallback, fallback);
+    };
     return bindSourceExpression(node, {
       span: position,
       text: (value) => {
@@ -3451,33 +3460,45 @@ function typeParsedSql(
             (query.distinct && kind === 'decimal') ||
             (kind === 'character' && (query.distinct || deduplicatingUnion)),
         );
+      const expandStar = (entry: Node, star: VisibleColumn[]) => {
+        const sourceOffset = source.slotSites.get(entry)?.offset ?? blockStart;
+        return star.map((slot) => {
+          if (
+            slot.name === undefined ||
+            positionsOf(slot.occurrence.relation).filter((column) => column.name === slot.name)
+              .length !== 1
+          )
+            return typeRefusal(
+              'JOIN: * の取得列を一意に解決できません。',
+              undecided('layout-star-position'),
+              at(entry.expr, 'SELECT'),
+            );
+          const result: Node = {
+            expr: visibleRef(slot, sourceOffset),
+            as: slot.merged ? (slot.publicName ?? slot.name) : null,
+            xteaProjectionLabel: slot.merged,
+          };
+          projectionSites.set(result, slot);
+          return result;
+        });
+      };
       if (changedShape || [...stars.values()].some(deduplicationStar)) {
         query.columns = entries.flatMap((entry, index) => {
           const star = stars.get(entry);
           if (!star || (!changedShape && !deduplicationStar(star))) return [entry];
           if (changedShape) layout.shapes++;
-          const sourceOffset = source.slotSites.get(entry)?.offset ?? blockStart;
           if (directExistsStar && index === 0)
-            return [{ expr: { type: 'bool', value: true, sourceOffset }, as: null }];
-          return star.map((slot) => {
-            if (
-              slot.name === undefined ||
-              positionsOf(slot.occurrence.relation).filter((column) => column.name === slot.name)
-                .length !== 1
-            )
-              return typeRefusal(
-                'JOIN: * の取得列を一意に解決できません。',
-                undecided('layout-star-position'),
-                at(entry.expr, 'SELECT'),
-              );
-            const result: Node = {
-              expr: visibleRef(slot, sourceOffset),
-              as: slot.merged ? (slot.publicName ?? slot.name) : null,
-              xteaProjectionLabel: slot.merged,
-            };
-            projectionSites.set(result, slot);
-            return result;
-          });
+            return [
+              {
+                expr: {
+                  type: 'bool',
+                  value: true,
+                  sourceOffset: source.slotSites.get(entry)?.offset ?? blockStart,
+                },
+                as: null,
+              },
+            ];
+          return expandStar(entry, star);
         });
         if (!query.columns.length)
           diagnostic(
@@ -3487,6 +3508,18 @@ function typeParsedSql(
           );
         layoutChanged = changedShape;
       }
+      // A set can leave an unaffected star intact unless it must emit a
+      // conversion for an individual slot. Keep the same bound expansion for
+      // that case; do not reconstruct it from projection item indexes.
+      if ((compoundChild || query._next) && stars.size)
+        materializeCompoundSlots.set(query, () =>
+          (query.columns as Node[]).flatMap((entry) => {
+            const star = stars.get(entry);
+            if (!star) return [entry];
+            layout.shapes++;
+            return expandStar(entry, star);
+          }),
+        );
     }
     const decimalUsing = [...scope.using!.values()].some((binding) =>
       ['decimal', 'character', 'binary'].includes(binding.type),
@@ -3581,6 +3614,8 @@ function typeParsedSql(
       const projectedFrom = projectionSites.get(entry);
       const explicit = authoredSite && typeof entry.as === 'string' ? entry.as : undefined;
       const start = authoredSite?.offset ?? expr.sourceOffset ?? blockStart;
+      // Type-proven D16 must report the use, not a same-spelled CTE name.
+      if (!bound) locate?.(expr, start);
       const original = bound && captureExpression(expr, scope, start);
       if (bound && original && expr.type === 'column_ref' && expr.column === '*') {
         const slots = expr.table
@@ -3737,7 +3772,8 @@ function typeParsedSql(
       for (const [index, { kind, derbyType }] of positions.entries())
         check(kind, 'SELECT DISTINCT', positionExpressions[index] ?? query, { derbyType });
     relationScales.set(output, outputScales);
-    queryKinds.set(query, projectedKinds);
+    const selectKinds = layout ? positions.map(({ kind }) => kind) : projectedKinds;
+    queryKinds.set(query, selectKinds);
     if (bound) {
       boundSchemas.set(output, bound.visible);
       if (query.where)
@@ -3792,13 +3828,19 @@ function typeParsedSql(
       }
     if (query.having && visitExpr(query.having, scope, visitQuery) === 'decimal')
       query.having = decimalTruthy(query.having);
-    scope.preferAlias = true; // ORDER BY resolves output aliases before source fields.
     if (query.orderby && !compoundChild && !query._next)
       for (let i = query.orderby.length - 1; i >= 0; i--) {
         const order = query.orderby[i]!;
         if (nullOrder.markers.some(({ marker }) => functionName(order.expr) === key(marker)))
           continue;
         const expr = order.expr as Node;
+        // Only a standalone ORDER name can denote a result alias in Derby.
+        // Bind the leaves of compound expressions to FROM before collecting
+        // physical reads, even when a different term has an invalid ordinal.
+        scope.preferAlias =
+          !layout ||
+          expr.type === 'double_quote_string' ||
+          (expr.type === 'column_ref' && !expr.table && !expr.collate);
         const ordinalExpr = layout ? authoredOrderOrdinal(expr, '') : undefined;
         const position = layout
           ? (ordinalExpr ?? 0) - 1
@@ -4003,8 +4045,9 @@ function typeParsedSql(
         }
       }
       const nextKinds = queryKinds.get(following) ?? [];
-      const first = query.columns as Node[];
-      const second = following.columns as Node[];
+      let first = query.columns as Node[];
+      let second = following.columns as Node[];
+      const hasStar = (columns: Node[]) => columns.some((entry) => entry.expr?.column === '*');
       const last = (() => {
         let part = following;
         while (part._next) part = part._next;
@@ -4016,29 +4059,44 @@ function typeParsedSql(
         if (!compoundChild) captureOrder(bound, last, scope, true);
       }
       let keyedOrder = false;
-      if (
-        first.length !== second.length ||
-        wildcard ||
-        second.some((entry) => entry.expr?.column === '*')
-      ) {
-        if ([...projectedKinds, ...nextKinds].includes('decimal'))
+      const needsDecimal = (index: number) =>
+        positions[index]?.kind !== 'unknown' &&
+        positions[index]?.kind !== 'computedBinary' &&
+        (selectKinds[index] === 'decimal' || nextKinds[index] === 'decimal') &&
+        (!layout || setOperator !== 'UNION ALL' || selectKinds[index] !== nextKinds[index]);
+      const sameWidth = layout
+        ? positions.length === followingPositions.length
+        : first.length === second.length && !wildcard && !hasStar(second);
+      if (!sameWidth) {
+        if (!layout && [...selectKinds, ...nextKinds].includes('decimal'))
           return fail('DECIMALの集合演算は同じ数の明示的な列を指定してください。');
-      } else
-        for (let index = 0; index < first.length; index++) {
+      } else {
+        const width = layout ? positions.length : first.length;
+        if (layout && positions.some((_, index) => needsDecimal(index))) {
+          if (hasStar(first))
+            first = query.columns = materializeCompoundSlots.get(query)?.() ?? first;
+          if (hasStar(second))
+            second = following.columns = materializeCompoundSlots.get(following)?.() ?? second;
           if (
-            positions[index]?.kind === 'unknown' ||
-            positions[index]?.kind === 'computedBinary' ||
-            (projectedKinds[index] !== 'decimal' && nextKinds[index] !== 'decimal')
+            first.length !== width ||
+            second.length !== width ||
+            hasStar(first) ||
+            hasStar(second)
           )
-            continue;
-          if (!first[index]!.as && first[index]!.expr?.type === 'column_ref')
+            return fail('DECIMALの集合演算の取得位置を解決できません。');
+        }
+        for (let index = 0; index < width; index++) {
+          if (!needsDecimal(index)) continue;
+          if (!first[index]!.as && first[index]!.expr?.type === 'column_ref') {
             first[index]!.as = first[index]!.expr.column;
-          if (projectedKinds[index] !== 'decimal')
+            if (first[index]!.expr.xteaLayoutColumn) first[index]!.xteaProjectionLabel = true;
+          }
+          if (selectKinds[index] !== 'decimal')
             first[index]!.expr = exactOperand(first[index]!.expr);
           if (nextKinds[index] !== 'decimal')
             second[index]!.expr = exactOperand(second[index]!.expr);
-          projectedKinds[index] = 'decimal';
-          if (key(query.set_op) !== 'UNION ALL') {
+          selectKinds[index] = 'decimal';
+          if (setOperator !== 'UNION ALL') {
             first[index]!.expr = expression('xtea_decimal_canonical', [
               first[index]!.expr,
               integer(-1),
@@ -4071,7 +4129,9 @@ function typeParsedSql(
             }
           }
         }
+      }
       if (!compoundChild && last.orderby) {
+        const explicit = !hasStar(first);
         for (let i = last.orderby.length - 1; i >= 0; i--) {
           const order = last.orderby[i]!;
           const expr = order.expr as Node;
@@ -4107,7 +4167,7 @@ function typeParsedSql(
               });
               if (column.kind === 'character' || (layout && column.kind === 'decimal')) {
                 const name = layout
-                  ? (first[index]?.as ?? column.publicName ?? column.name)
+                  ? ((explicit ? first[index]?.as : undefined) ?? column.publicName ?? column.name)
                   : column.name;
                 if (!name || positions.filter((item) => item.name === column.name).length !== 1)
                   return typeRefusal(
