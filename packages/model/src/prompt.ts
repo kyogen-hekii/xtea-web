@@ -272,7 +272,9 @@ function sourceType(document: ModelDocument | undefined, table: ModelTable, sour
 }
 
 function javaDoubleStringIfFloat(type: string, value: number) {
-  return ['DOUBLE', 'DECIMAL', 'FLOAT', 'DOUBLE PRECISION', 'NUMERIC', 'REAL'].includes(type)
+  // A script wrapper need not have a source table. It still carries Double -0.
+  return Object.is(value, -0) ||
+    ['DOUBLE', 'DECIMAL', 'FLOAT', 'DOUBLE PRECISION', 'NUMERIC', 'REAL'].includes(type)
     ? javaDoubleString(value)
     : String(value);
 }
@@ -364,7 +366,7 @@ export function promptReturnValues(
     return {};
   return Object.fromEntries(
     call.get
-      .filter(({ from }) => returned[from] != null)
+      .filter(({ from }) => Object.hasOwn(returned, from) && returned[from] != null)
       .map(({ from, to }) => {
         const value = returned[from];
         if (!promptTransferValue(value, structuredDestinations?.has(to) ?? false))

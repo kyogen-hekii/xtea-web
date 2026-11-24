@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { promptFixture } from '../fixtures/prompt';
-import { newFunction } from '@xtea/model';
+import { newDocument, newField, newFunction, newTable } from '@xtea/model';
 import { settled } from './support/settle';
 
 test('legacy field prompt runs detail and NULL through the retained selection reply', async ({
@@ -356,4 +356,156 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   expect(result.total).toBe(1);
   expect(result.records[0].key).toEqual({ YEAR: '2026', OWNER: 'A', SEQ: '1' });
   expect(errors).toEqual([]);
+});
+
+test('U4 INSERT HTTP result is JSON; direct XF100 filter exchange sees typed 10 before projection', async ({
+  request,
+}) => {
+  const doc = newDocument('runtime', 'U4HTTP', 'U4 HTTP');
+  const numbers = newTable('SEQ', 'Sequence');
+  numbers.fields = [
+    { ...newField('IDNUMBER', 'Number ID'), type: 'CHAR', size: 12, nullable: false },
+    { ...newField('NRCURRENT', 'Current'), type: 'INTEGER' },
+    { ...newField('NRNUMDIGIT', 'Digits'), type: 'INTEGER' },
+    newField('TXPREFIX', 'Prefix'),
+    { ...newField('FGWITHCD', 'Check digit'), type: 'CHAR', size: 1 },
+  ];
+  numbers.keys = [{ id: 'PK', type: 'PK', fields: ['IDNUMBER'] }];
+  doc.attributes.NumberingTable = numbers.id;
+  const seed = newFunction('SEED', numbers, 'XF200');
+  const rows = newTable('ITEM', 'Item');
+  rows.fields = [
+    {
+      ...newField('ID', 'ID'),
+      type: 'INTEGER',
+      nullable: false,
+      attributes: { TypeOptions: 'AUTO_NUMBER(ITEM_SEQ)' },
+    },
+    {
+      ...newField('__proto__', 'Signed zero'),
+      type: 'DOUBLE',
+      scale: 2,
+      attributes: { TypeOptions: 'ACCEPT_MINUS' },
+    },
+    { ...newField('BIG', 'Big'), type: 'BIGINT', size: 19 },
+    {
+      ...newField('FLAG', 'Flag'),
+      type: 'DOUBLE',
+      virtual: true,
+      attributes: { TypeOptions: 'VIRTUAL,BOOLEAN(Infinity;NaN)' },
+    },
+    newField('TARGET', 'Filter value'),
+    newField('SIGN', 'Filter sign'),
+    newField('SPECIAL', 'Filter special'),
+  ];
+  rows.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+  rows.scripts = [
+    {
+      id: 'check',
+      name: 'Check AC',
+      event: 'AC',
+      phase: '',
+      attributes: {},
+      text: `var r=instance.returnMap;
+      if (typeof r.get('ID') !== 'number' || !r.containsKey('__proto__') ||
+          !Object.is(r.get('__proto__'), -0) ||
+          !(r.get('FLAG') === Infinity || Number.isNaN(r.get('FLAG'))))
+        throw Error('typed INSERT keys were lost before AC');`,
+    },
+  ];
+  const form = newFunction('ADD_ITEM', rows, 'XF200');
+  form.attributes.KeyFields = 'ID;__proto__;BIG;FLAG';
+  const list = newFunction('FILTER_ITEM', rows, 'XF100');
+  list.filters = ['TARGET', 'SIGN', 'SPECIAL'].map((id) => ({
+    source: 'ITEM.' + id,
+    caption: id,
+    visible: true,
+    options:
+      id === 'TARGET'
+        ? 'PROMPT_CALL(ADD_ITEM),PROMPT_CALL_TO_GET(ID;__proto__;FLAG),PROMPT_CALL_TO_GET_TO(ITEM.TARGET;ITEM.SIGN;ITEM.SPECIAL)'
+        : '',
+  }));
+  doc.tables = [numbers, rows];
+  doc.functions = [seed, form, list];
+  doc.menus = [{ id: 'MAIN', name: 'Main', functions: [seed.id, form.id, list.id] }];
+  const { project } = await (
+    await request.post('/api/projects', { data: { name: doc.name } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const saved = await request.put(base + '/application', {
+    data: { revision: 0, definition: { formatVersion: 2, documents: [doc], mappings: [] } },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  const applied = await request.post(base + '/application/apply', {
+    data: { revision: 1, documentId: doc.id },
+  });
+  expect(applied.ok(), await applied.text()).toBe(true);
+  const seeded = await request.post(`${base}/execute/${seed.id}/records`, {
+    data: {
+      definitionRevision: 1,
+      values: {
+        IDNUMBER: 'ITEM_SEQ',
+        NRCURRENT: '9',
+        NRNUMDIGIT: '0',
+        TXPREFIX: '',
+        FGWITHCD: 'F',
+      },
+    },
+  });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+  const start = async (id: string) => {
+    const response = await request.post(`${base}/execute/${id}/start`, {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  };
+  const values = {
+    'ITEM.__proto__': '-0.0',
+    'ITEM.BIG': '9007199254740993',
+    'ITEM.FLAG': 'Infinity',
+  };
+  const direct = await start(form.id);
+  const run = `${base}/execute/runs/${direct.id}`;
+  const reply = async (path: string, stepId: string, input: object) => {
+    const response = await request.post(path + '/reply', {
+      data: { stepId, cancel: false, values: {}, ...input },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  };
+  const done = await reply(run, direct.pending.stepId, { action: 'save', values });
+  expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+  const expected = {
+    RETURN_CODE: '10',
+    ID: 9,
+    ['__proto__']: 0,
+    BIG: { $xteaLong: '9007199254740993' },
+    FLAG: null,
+  };
+  expect(done.result).toEqual(expected);
+  expect(Object.hasOwn(done.result, '__proto__')).toBe(true);
+  expect(Object.is(done.result['__proto__'], 0)).toBe(true);
+  expect((await (await request.get(run)).json()).result).toEqual(expected);
+
+  const parent = await start(list.id);
+  const parentRun = `${base}/execute/runs/${parent.id}`;
+  const child = await reply(parentRun, parent.pending.stepId, {
+    action: 'selectionPrompt',
+    source: 'ITEM.TARGET',
+  });
+  expect(child.pending?.dialog).toMatchObject({ kind: 'record', functionId: form.id });
+  const resumed = await reply(parentRun, child.pending.stepId, {
+    action: 'save',
+    values: { ...values, 'ITEM.FLAG': 'NaN' },
+  });
+  expect(resumed.pending?.dialog).toMatchObject({ kind: 'selection', functionId: list.id });
+  expect(JSON.parse(resumed.pending.dialog.lastQuery.filters)).toEqual({
+    '0': '10',
+    '1': '-0.0',
+    '2': 'NaN',
+  });
+  expect((await reply(parentRun, resumed.pending.stepId, { cancel: true })).status).toBe(
+    'completed',
+  );
 });

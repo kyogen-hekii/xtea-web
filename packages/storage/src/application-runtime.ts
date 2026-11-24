@@ -156,7 +156,11 @@ import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
 import { beginTransactionPreview } from './application-transaction-preview';
-import type { MapTransfer } from './application-map-transfer';
+import {
+  numberTransferRoot,
+  type MapTransfer,
+  type MapTransferRoots,
+} from './application-map-transfer';
 import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
@@ -338,6 +342,7 @@ function screenChoices(
         optionTokens(filter.options).some((token) => /^PROMPT_LIST[012]$/.test(token)),
       )
       .map((filter) => filter.source),
+    fn.type === 'XF200',
   );
 }
 function revision(
@@ -1852,7 +1857,9 @@ export class RecordInvocation {
     if (fn.type !== 'XF200') fail('単票の機能を指定してください。');
     this.rules = new RuleExecution(db, document, fn.id, parameters, transfer);
     const completeKey = functionKeyFields(fn, table).every(
-      (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
+      (id) =>
+        parameters[table.id + '.' + id] != null ||
+        (Object.hasOwn(parameters, id) && parameters[id] != null),
     );
     const requested = parameters.INSTANCE_MODE;
     try {
@@ -1939,10 +1946,12 @@ export class RecordInvocation {
 
   private parameterInput(parameters: ScriptParameters) {
     const { table } = this.ctx;
-    const input: RecordValues = {};
+    const input: RecordValues = Object.create(null);
     for (const field of table.fields) {
       const source = table.id + '.' + field.id;
-      const value = parameters[source] ?? parameters[field.id];
+      const value =
+        parameters[source] ??
+        (Object.hasOwn(parameters, field.id) ? parameters[field.id] : undefined);
       if (value != null) {
         if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
           fail('項目への引数を確認してください: ' + source);
@@ -2537,10 +2546,10 @@ export class RecordInvocation {
         undefined,
         undefined,
         operation === 'create'
-          ? (values) => {
+          ? () => {
               // XF200.java:1597–1611: AC sees the already-published INSERT keys and
               // can replace or remove them independently of the field values.
-              const published = this.functionKeys(values);
+              const published = this.functionKeys();
               this.rules.mergeReturnMap(published.values, published.roots);
             }
           : undefined,
@@ -2552,72 +2561,37 @@ export class RecordInvocation {
     return { RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30' };
   }
 
-  private functionKeys(values: RecordValues): {
-    values: ScriptParameters;
-    roots?: MapTransfer['returned'];
-  } {
-    const { fn, table } = this.ctx;
-    const published: ScriptParameters = {};
-    const rootEntries: Record<string, unknown> = {};
-    for (const id of functionKeyFields(fn, table)) {
-      const field = table.fields.find((item) => item.id === id);
-      const type = field?.type ?? '';
-      const raw = values[id] ?? null;
-      if (type === 'CHAR') {
-        published[id] = raw != null ? unpadChar(raw) : null;
-        continue;
-      }
-      const integer = ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type);
-      const float = ['DECIMAL', 'NUMERIC', 'REAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION'].includes(
-        type,
-      );
-      if (integer || float) {
-        // XF200.java:1597–1611 publishes XF200_Field.getValue() (XF200.java:2991–3014):
-        // Long for INTEGER basic types (safe JS number without signed zero, or exact
-        // $xteaLong per ADR 0007) and Double for FLOAT basic types (preserving -0 via
-        // MapTransfer roots). NULL, blank, invalid, out-of-range, and non-finite inputs
-        // fall back to 0 to match XF200_Field.getValue().
-        const trimmed = raw == null ? '' : raw.trim();
-        if (trimmed === '') {
-          published[id] = 0;
-          continue;
+  private functionKeys(): { values: ScriptParameters; roots?: MapTransfer['returned'] } {
+    const values: ScriptParameters = Object.create(null);
+    const roots: MapTransferRoots = Object.create(null);
+    for (const { field, internal, numeric } of this.keyComponents('INSERT')) {
+      const id = field.id;
+      // XF200_Field.getValue() parses the component's internal text, not the
+      // SQL parameter. Only NumberFormatException substitutes zero.
+      const text = internal ?? '';
+      if (numeric === 'INTEGER') {
+        const exact = /^[-+]?\d+$/.test(text) ? BigInt(text) : 0n;
+        const valid = exact >= -9223372036854775808n && exact <= 9223372036854775807n;
+        const number = Number(exact); // Java Long has no signed zero.
+        values[id] = !valid
+          ? 0
+          : Number.isSafeInteger(number)
+            ? number
+            : { $xteaLong: String(exact) };
+      } else if (numeric === 'FLOAT') {
+        let number: number;
+        try {
+          number = javaNumericInput.parseDouble(text);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          number = 0;
         }
-        if (integer) {
-          if (!/^[-+]?\d+$/.test(trimmed)) {
-            published[id] = 0;
-            continue;
-          }
-          const exact = BigInt(trimmed);
-          if (exact < -9223372036854775808n || exact > 9223372036854775807n) {
-            published[id] = 0;
-            continue;
-          }
-          const number = Number(trimmed);
-          published[id] = Number.isSafeInteger(number)
-            ? number === 0
-              ? 0
-              : number
-            : { $xteaLong: exact.toString() };
-          continue;
-        }
-        if (!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)) {
-          published[id] = 0;
-          continue;
-        }
-        const number = Number(trimmed);
-        if (!Number.isFinite(number)) {
-          published[id] = 0;
-          continue;
-        }
-        published[id] = number;
-        if (Object.is(number, -0)) rootEntries[id] = { t: 'number', v: '-0' };
-        continue;
-      }
-      published[id] = raw;
+        values[id] = number;
+        const root = numberTransferRoot(number);
+        if (root) roots[id] = root;
+      } else values[id] = text;
     }
-    return Object.keys(rootEntries).length
-      ? { values: published, roots: { t: 'props', v: rootEntries } }
-      : { values: published };
+    return Object.keys(roots).length ? { values, roots: { t: 'props', v: roots } } : { values };
   }
 
   afterInsert() {
@@ -2632,128 +2606,142 @@ export class RecordInvocation {
   afterInsertParameters(): RecordValues {
     // XF200.java:1638–1653 reads the active fields after AC, not the inserted
     // row or the return Map. Preflight before the Web's automatic checkpoint.
+    return Object.fromEntries(
+      this.keyComponents('FunctionAfterInsert').map(({ field, internal }) => [field.id, internal]),
+    );
+  }
+
+  private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert') {
     const {
       db,
       ctx: { document, fn, table },
     } = this;
+    const insert = purpose === 'INSERT';
     const states = this.rules.states(this.scope);
-    return Object.fromEntries(
-      functionKeyFields(fn, table).map((id) => {
-        const field = table.fields.find((f) => f.id === id)!;
-        const source = table.id + '.' + id;
-        const item = fn.fields.find((f) => f.source === source);
-        const kind = item ? recordInput(field, item).kind : 'text';
-        const typeOptions = field.attributes.TypeOptions ?? '';
-        const options = optionTokens(typeOptions);
-        const raw = this.scope[source] ?? null;
-        const text = raw ?? '';
-        const trimmed = driverPromptTrim(text);
-        const integer = ['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type);
-        const float = [
-          'DECIMAL',
-          'NUMERIC',
-          'REAL',
-          'FLOAT',
-          'DOUBLE',
-          'DOUBLE PRECISION',
-        ].includes(field.type);
-        const numeric = integer || float;
-        const refuse = (reason: string): never => {
-          throw terminalHostError(
-            new StorageError(
-              `XF200 FunctionAfterInsert: ${source}: ${reason} (D16(a))`,
-              422,
-              source,
-            ),
-          );
-        };
-        let internal: string | null;
-        if (['BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(field.type)) internal = null;
-        else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
-          refuse('unsupported binary key component');
-        else if (states[source.replace('.', '_')]?.valueList || kind === 'list')
-          refuse('native list selection is not retained');
-        else if (kind === 'choice') {
-          const choices = fieldChoices(db, document, field);
-          const value =
-            numeric && raw !== null && raw !== ''
-              ? javaNumericInput.numberText(integer ? BigInt(raw) : Number(raw))
-              : trimmed;
-          internal =
-            choices?.items.find((choice) => choice.value === value)?.value ??
-            refuse('native choice selection is not retained');
-        } else if (kind === 'date') {
-          const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
-          internal = !text
-            ? null
-            : civil
-              ? `${civil[1]}-${civil[3]}-${civil[4]}`
-              : refuse('unsupported calendar date');
-          if (internal && !isSqlDate(internal)) refuse('unsupported calendar date');
-        } else if (kind === 'ymonth') {
-          if (numeric) refuse('year-month component requires text input');
-          internal = /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed) ? trimmed : '';
-        } else if (kind === 'mseq') {
-          if (raw === null && !numeric) refuse('unsupported null month sequence');
-          const parsed = /^[-+]?\d+$/.test(text) ? Number(text) : 0;
-          const index = parsed < -2147483648 || parsed > 2147483647 ? 0 : parsed;
-          if (index < 0 || index > 12) refuse('month sequence outside 0–12');
-          internal = String(index);
-        } else if (kind === 'fyear') refuse('native fiscal-year selection is not retained');
-        else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
-          internal = float && text ? javaNumericInput.numberText(Number(text)) : text;
-        else if (kind === 'textarea' && field.type !== 'LONGVARCHAR') internal = text;
-        else if (kind === 'prompt') {
-          if (!text && optionArgument(typeOptions, 'KUBUN'))
-            refuse('native prompt code is not retained');
-          if (options.includes('DIAL') || options.includes('ZIPNO'))
-            internal = javaNumericInput.getStringNumber(text);
-          else if (numeric && text)
-            internal = javaNumericInput.getStringNumber(integer ? text : Number(text));
-          else internal = text;
-        } else if (kind === 'image' || kind === 'url') internal = trimmed;
-        else {
-          const autoDetail = !!item && recordAutoDetailField(table) === id;
-          const type = autoDetail
-            ? 'STRING'
-            : integer
-              ? 'INTEGER'
-              : float
-                ? 'FLOAT'
-                : field.type.startsWith('TIMESTAMP') || field.type === 'DATETIME'
-                  ? 'DATETIME'
-                  : field.type.startsWith('TIME')
-                    ? 'TIME'
-                    : field.type === 'DATE'
-                      ? 'DATE'
-                      : [
-                            'CHAR',
-                            'VARCHAR',
-                            'LONGVARCHAR',
-                            'LONG VARCHAR',
-                            'TEXT',
-                            'BOOLEAN',
-                          ].includes(field.type)
-                        ? 'STRING'
-                        : refuse('unsupported key component');
-          try {
-            // Numeric edits have already passed through the editable assignment.
+    return functionKeyFields(fn, table).map((id) => {
+      const field = table.fields.find((f) => f.id === id)!;
+      const source = table.id + '.' + id;
+      const item = fn.fields.find((f) => f.source === source);
+      const kind = item ? recordInput(field, item).kind : 'text';
+      const typeOptions = field.attributes.TypeOptions ?? '';
+      const options = optionTokens(typeOptions);
+      const raw = this.scope[source] ?? null;
+      const text = raw ?? '';
+      const trimmed = driverPromptTrim(text);
+      const integer = ['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type);
+      const float = ['DECIMAL', 'NUMERIC', 'REAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION'].includes(
+        field.type,
+      );
+      const numeric = integer ? 'INTEGER' : float ? 'FLOAT' : undefined;
+      const refuse = (reason: string): never => {
+        throw terminalHostError(
+          new StorageError(`XF200 ${purpose}: ${source}: ${reason} (D16(a))`, 422, source),
+        );
+      };
+      let internal: string | null;
+      if (['BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(field.type)) {
+        if (insert) refuse('unsupported binary or LOB key component');
+        internal = null;
+      } else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
+        refuse('unsupported binary key component');
+      else if (states[source.replace('.', '_')]?.valueList || kind === 'list')
+        refuse('native list selection is not retained');
+      else if (kind === 'choice') {
+        const choices = fieldChoices(db, document, field);
+        const value =
+          numeric && raw !== null && raw !== ''
+            ? javaNumericInput.numberText(integer ? BigInt(raw) : Number(raw))
+            : trimmed;
+        internal =
+          (insert && field.nullable && text === '' ? '' : undefined) ??
+          (insert ? choices?.items.find((choice) => choice.value === trimmed)?.value : undefined) ??
+          choices?.items.find((choice) => choice.value === value)?.value ??
+          refuse('native choice selection is not retained');
+      } else if (kind === 'date') {
+        const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
+        internal = !text
+          ? null
+          : civil
+            ? `${civil[1]}-${civil[3]}-${civil[4]}`
+            : refuse('unsupported calendar date');
+        if (internal && !isSqlDate(internal)) refuse('unsupported calendar date');
+      } else if (kind === 'ymonth') {
+        if (numeric) refuse('year-month component requires text input');
+        internal = /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed) ? trimmed : '';
+      } else if (kind === 'mseq') {
+        if (raw === null && !numeric) refuse('unsupported null month sequence');
+        const parsed = /^[-+]?\d+$/.test(text) ? Number(text) : 0;
+        const index = parsed < -2147483648 || parsed > 2147483647 ? 0 : parsed;
+        if (index < 0 || index > 12) refuse('month sequence outside 0–12');
+        internal = String(index);
+      } else if (kind === 'fyear') refuse('native fiscal-year selection is not retained');
+      else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
+        // XFCheckBox's action keeps the selected code verbatim, even if it
+        // parses as NaN/Infinity or fails Long/Double parsing altogether.
+        internal = insert || !float || !text ? text : javaNumericInput.numberText(Number(text));
+      else if (kind === 'textarea' && field.type !== 'LONGVARCHAR') internal = text;
+      else if (kind === 'prompt') {
+        if (!text && optionArgument(typeOptions, 'KUBUN'))
+          refuse('native prompt code is not retained');
+        if (options.includes('DIAL') || options.includes('ZIPNO'))
+          internal = javaNumericInput.getStringNumber(text);
+        else if (numeric && text)
+          internal = javaNumericInput.getStringNumber(integer ? text : Number(text));
+        else internal = text;
+      } else if (kind === 'image' || kind === 'url') internal = trimmed;
+      else {
+        const autoDetail = !!item && recordAutoDetailField(table) === id;
+        const type = autoDetail
+          ? 'STRING'
+          : integer
+            ? 'INTEGER'
+            : float
+              ? 'FLOAT'
+              : field.type.startsWith('TIMESTAMP') || field.type === 'DATETIME'
+                ? 'DATETIME'
+                : field.type.startsWith('TIME')
+                  ? 'TIME'
+                  : field.type === 'DATE'
+                    ? 'DATE'
+                    : [
+                          'CHAR',
+                          'VARCHAR',
+                          'LONGVARCHAR',
+                          'LONG VARCHAR',
+                          'TEXT',
+                          'BOOLEAN',
+                        ].includes(field.type)
+                      ? 'STRING'
+                      : refuse('unsupported key component');
+        try {
+          if (
+            insert &&
+            type === 'INTEGER' &&
+            !options.some((option) => ['HH_MM', 'NO_EDIT', 'ZIPNO'].includes(option))
+          ) {
+            // Ordinary retained integer text needs only the internal getter's
+            // filter: grouping, padding and percent decoration do not change it.
+            // Reapplying the setter would try to parse |Long.MIN_VALUE| as a Long.
+            internal = text === '*AUTO' ? text : javaNumericInput.getStringNumber(text) || '0';
+          } else {
+            // BC numeric edits have already passed through the editable assignment.
             // FLOAT hands a Java Double to XFTextField.setValue, not raw SQL text.
-            internal = nativeTextFieldInternalValue(
-              type === 'FLOAT' && text
-                ? javaNumericInput.parseDouble(text)
-                : type === 'DATE'
-                  ? raw
-                  : text,
-              { type, size: field.size, scale: field.scale, options: autoDetail ? [] : options },
-            );
-          } catch (error) {
-            refuse(error instanceof Error ? error.message : String(error));
+            const input = type === 'FLOAT' && text ? javaNumericInput.parseDouble(text) : text;
+            if (insert && typeof input === 'number' && !Number.isFinite(input))
+              throw new Error('non-finite numeric text is not supported by the Web text component');
+            internal = nativeTextFieldInternalValue(type === 'DATE' && !insert ? raw : input, {
+              type,
+              size: field.size,
+              scale: field.scale,
+              options: autoDetail ? [] : options,
+            });
           }
+        } catch (error) {
+          refuse(error instanceof Error ? error.message : String(error));
         }
-        return [id, internal!];
-      }),
-    );
+      }
+      return { field, internal: internal!, numeric };
+    });
   }
 
   continueAdding() {
@@ -4565,7 +4553,7 @@ function* persistWriteSteps(
   afterRule: 'checked' | 'unchecked' | 'deferred' = 'checked',
   onConstraint?: (error: Error) => void,
   rewound?: { current: AppRecord | undefined },
-  beforeInsert?: (values: RecordValues) => void,
+  beforeInsert?: () => void,
 ): RuleSteps<AppRecord | null> {
   const { table, fn, operation, before, event, scope } = prepared;
   assertMainWrite(db, document.id, table, fn.type);
@@ -4636,7 +4624,7 @@ function* persistWriteSteps(
       .prepare('PRAGMA table_info(' + physical + ')')
       .all()
       .some((column) => column.name === counter);
-  if (operation === 'create') beforeInsert?.(values);
+  if (operation === 'create') beforeInsert?.();
   try {
     if (operation === 'create') {
       const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];

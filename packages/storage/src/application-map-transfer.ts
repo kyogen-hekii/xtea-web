@@ -76,6 +76,49 @@ export type MapTransfer = {
   callWire?: true;
 };
 
+/** The JSON transport needs a root only for Numbers it cannot represent exactly. */
+export function numberTransferRoot(value: number) {
+  return Object.is(value, -0)
+    ? { t: 'number', v: '-0' }
+    : Number.isFinite(value)
+      ? undefined
+      : { t: 'number', v: String(value) };
+}
+
+/** Host scalar callers (e.g. filter PROMPT_CALL) consume the same types as guest
+ * callers. Reconcile with the actual returned slots, not graph-only/routed-away keys.
+ * Structured values keep their existing public projection; the VM uses the full graph. */
+export function hostReturnMap(values: ScriptParameters, roots?: MapTransfer['returned']) {
+  let typed: ScriptParameters | undefined;
+  if (roots)
+    for (const [key, root] of Object.entries(roots.v)) {
+      if (!Object.hasOwn(values, key) || !root || typeof root !== 'object') continue;
+      if (!('t' in root) || root.t !== 'number' || !('v' in root)) continue;
+      const text = root.v;
+      if (
+        text === '-0'
+          ? values[key] === 0
+          : (text === 'NaN' || text === 'Infinity' || text === '-Infinity') && values[key] === null
+      ) {
+        // The spread has already created an own data property, including for __proto__.
+        (typed ??= { ...values })[key] = Number(text);
+      }
+    }
+  return typed ?? values;
+}
+
+/** ExecutionState is the public JSON projection (also used by runtime presentation).
+ * Only host consumers inside the execution get the materialized scalar roots. */
+export function publicReturnMap(values: ScriptParameters): ScriptParameters {
+  let projected: ScriptParameters | undefined;
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value !== 'number') continue;
+    if (!Number.isFinite(value) || Object.is(value, -0))
+      (projected ??= { ...values })[key] = Number.isFinite(value) ? 0 : null;
+  }
+  return projected ?? values;
+}
+
 export const mapTransferEnvironment = `
     const __objectIds=new WeakMap(), __objects=new Map(), __transferObjects=new Map();
     // Index only arrays created by the adapter or captured Object intrinsics.

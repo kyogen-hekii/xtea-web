@@ -68,7 +68,7 @@ export function normalizedNativeFields(
   values: RecordValues,
   skip: string[] = [],
 ): RecordValues {
-  const result: RecordValues = {};
+  const result: RecordValues = Object.create(null);
   for (const key of Object.keys(values))
     if (!table.fields.some((field) => field.id === key)) fail('定義にない項目です: ' + key);
   for (const field of table.fields.filter((field) => !field.virtual && !skip.includes(field.id)))

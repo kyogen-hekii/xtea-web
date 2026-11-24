@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import {
+  newDetail,
   newDocument,
   newField,
   newFunction,
   newTable,
+  type ExecutionReply,
   type ModelDocument,
   type ModelField,
   type ModelFunction,
@@ -69,29 +71,15 @@ function createHarness(name: string, imported: boolean, build: (document: ModelD
       { requestId: randomUUID(), definitionRevision: 1, parameters },
       'owner',
     );
-  const reply = (
-    state: Awaited<ReturnType<typeof start>>,
-    input: {
-      cancel?: boolean;
-      action?: 'save' | 'check' | 'edit' | 'copy' | 'delete' | 'prompt';
-      source?: string;
-      choice?: number;
-      values?: Record<string, string | null>;
-    },
-  ) =>
-    store.replyExecution(
+  const reply = (state: Awaited<ReturnType<typeof start>>, input: Partial<ExecutionReply>) => {
+    expect(state.pending, state.error).toBeDefined();
+    return store.replyExecution(
       projectId,
       state.id,
-      {
-        stepId: state.pending!.stepId,
-        cancel: input.cancel ?? false,
-        action: input.action,
-        source: input.source,
-        choice: input.choice,
-        values: input.values ?? {},
-      },
+      { cancel: false, values: {}, ...input, stepId: state.pending!.stepId },
       'owner',
     );
+  };
   const rows = (tableId: string) => {
     const db = openDatabase(join(rootPath, projectId, 'data.sqlite3'));
     try {
@@ -108,7 +96,18 @@ function createHarness(name: string, imported: boolean, build: (document: ModelD
     await store.closeExecutions();
     rmSync(rootPath, { recursive: true, force: true });
   };
-  return { store, projectId, document, start, reply, rows, close };
+  const seedNumber = () =>
+    store.writeApplicationRecord(projectId, 'NUMS_SEED', 'create', {
+      definitionRevision: 1,
+      values: {
+        IDNUMBER: 'SEQ_INT',
+        NRCURRENT: '9',
+        NRNUMDIGIT: '0',
+        TXPREFIX: '',
+        FGWITHCD: 'F',
+      },
+    });
+  return { store, projectId, document, start, reply, rows, close, seedNumber };
 }
 
 function addScreenField(fn: ModelFunction, table: ModelTable, fieldId: string, options = '') {
@@ -136,6 +135,25 @@ function addNumberTable(document: ModelDocument, tableId: string) {
   document.tables.push(numbers);
   document.functions.push(seed);
   return { numbers, seed };
+}
+
+const virtual = (field: ModelField, options = ''): ModelField => ({
+  ...field,
+  virtual: true,
+  attributes: { TypeOptions: options ? `VIRTUAL,${options}` : 'VIRTUAL' },
+});
+
+function numberedForm(doc: ModelDocument, table: ModelTable) {
+  addNumberTable(doc, 'NUMS');
+  const id = makeField('ID', 'ID', 'INTEGER', 9, false);
+  id.attributes.TypeOptions = 'AUTO_NUMBER(SEQ_INT)';
+  table.fields.unshift(id);
+  table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+  const form = newFunction('ADD_ROW', table, 'XF200');
+  form.attributes.KeyFields = table.fields.map((field) => field.id).join(';');
+  doc.tables.push(table);
+  doc.functions.push(form);
+  return form;
 }
 
 test.each([
@@ -357,7 +375,10 @@ test.each([
         CALLER_DEC_NEG_ZERO: true,
         CALLER_DEC_INV_NEG_INF: true,
       });
-      expect(Object.is(state.result!.ID, 0)).toBe(true);
+      // ExecutionState is public JSON, after the caller consumed the live values.
+      expect(state.result!.ID).toBe(0);
+      expect(state.result!.DBL).toBe(0);
+      expect(state.result!.DEC).toBe(0);
     } finally {
       await h.close();
     }
@@ -393,16 +414,7 @@ test.each([false, true])(
       doc.functions.push(form);
     });
     try {
-      h.store.writeApplicationRecord(h.projectId, 'NUMS_SEED', 'create', {
-        definitionRevision: 1,
-        values: {
-          IDNUMBER: 'SEQ_INT',
-          NRCURRENT: '9',
-          NRNUMDIGIT: '0',
-          TXPREFIX: '',
-          FGWITHCD: 'F',
-        },
-      });
+      h.seedNumber();
       let state = await h.start('AUTO_FORM', {});
       state = await h.reply(state, {
         action: 'save',
@@ -564,96 +576,49 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'XF200 INSERT nullable numeric KeyFields publish 0 matching XF200_Field.getValue() while SQLite stores SQL NULL and text NULL stays null (imported=%s)',
+  'XF200 INSERT publishes empty numeric/text components and genuine invalid internal values (imported=%s)',
   async (imported) => {
-    const h = createHarness('U4NullableKey', imported, (doc) => {
-      const table = newTable('NKEYS', 'NullableKeys');
+    const h = createHarness('U4EmptyKeys', imported, (doc) => {
+      const table = newTable('ITEM', 'Item');
       table.fields = [
-        makeField('ID', 'ID', 'INTEGER', 9, false),
-        makeField('OPT_INT', 'OptInt', 'INTEGER', 9, true),
-        makeField('OPT_DEC', 'OptDec', 'DECIMAL', 8, true, 2),
-        makeField('OPT_TXT', 'OptTxt', 'VARCHAR', 20, true),
-        makeField('MODE', 'Mode', 'VARCHAR', 16, false),
-      ];
-      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
-      table.scripts = [
-        script(
-          'bc',
-          'BC',
-          `
-          if (NKEYS_MODE.value === 'empty') {
-            NKEYS_OPT_INT.value = '';
-            NKEYS_OPT_DEC.value = '';
-          }
-          `,
-        ),
-        script(
-          'ac',
-          'AC',
-          `
-          var r = instance.returnMap;
-          r.put('AC_HAS_INT', r.containsKey('OPT_INT'));
-          r.put('AC_INT_MATCHES_GETTER', r.get('OPT_INT') === NKEYS_OPT_INT.getValue());
-          r.put('AC_DEC_MATCHES_GETTER', r.get('OPT_DEC') === NKEYS_OPT_DEC.getValue());
-          r.put('AC_INT_TYPE', typeof r.get('OPT_INT'));
-          r.put('AC_DEC_TYPE', typeof r.get('OPT_DEC'));
-          r.put('AC_TXT_IS_NULL', r.get('OPT_TXT') === null);
-          `,
+        makeField('OPT_INT', 'Integer', 'INTEGER', 9, true),
+        makeField('OPT_DEC', 'Decimal', 'DECIMAL', 8, true, 2),
+        makeField('OPT_TXT', 'Text', 'VARCHAR', 20, true),
+        virtual(makeField('MARK', 'Marker', 'INTEGER', 9, true)),
+        virtual(makeField('BAD', 'Invalid Double', 'DOUBLE', 15, true, 2), 'BOOLEAN(bad;1)'),
+        virtual(
+          makeField('OVER', 'Overflow Long', 'BIGINT', 19, true),
+          'BOOLEAN(9223372036854775808;1)',
         ),
       ];
-      const form = newFunction('NKEYS_FORM', table, 'XF200');
-      form.attributes.KeyFields = 'OPT_INT;OPT_DEC;OPT_TXT';
-      form.fields = [];
-      for (const field of table.fields) addScreenField(form, table, field.id);
-      doc.tables.push(table);
-      doc.functions.push(form);
+      numberedForm(doc, table);
+      // The numbered physical PK bypasses the native PK duplicate query. None
+      // of these virtual KeyFields are sent to Derby's INSERT or required checks.
+      table.scripts = [script('marker', 'BC', `ITEM_MARK.setValue('*AUTO');`)];
     });
     try {
-      // Nullable numeric KeyFields left NULL: SQLite stores NULL, returnMap publishes 0 matching field.getValue()
-      let state = await h.start('NKEYS_FORM', {});
-      state = await h.reply(state, {
+      h.seedNumber();
+      const done = await h.reply(await h.start('ADD_ROW'), {
         action: 'save',
-        values: { 'NKEYS.ID': '1', 'NKEYS.MODE': 'null' },
+        values: { 'ITEM.BAD': 'bad', 'ITEM.OVER': '9223372036854775808' },
       });
-      expect(state.status, state.error).toBe('completed');
-      expect(state.result).toMatchObject({
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      // Ordinary blanks are already zero internally. The actual invalid marker,
+      // checkbox code and out-of-range Long instead exercise getValue's catch.
+      expect(done.result).toEqual({
         RETURN_CODE: '10',
+        ID: 9,
         OPT_INT: 0,
         OPT_DEC: 0,
-        OPT_TXT: null,
-        AC_HAS_INT: true,
-        AC_INT_MATCHES_GETTER: true,
-        AC_DEC_MATCHES_GETTER: true,
-        AC_INT_TYPE: 'number',
-        AC_DEC_TYPE: 'number',
-        AC_TXT_IS_NULL: true,
+        OPT_TXT: '',
+        MARK: 0,
+        BAD: 0,
+        OVER: 0,
       });
-      expect(state.result).not.toHaveProperty('ID');
-      expect(h.rows('NKEYS')[0]).toMatchObject({
-        ID: 1n,
-        OPT_INT: null,
-        OPT_DEC: null,
-        OPT_TXT: null,
-      });
-
-      // Native empty string on numeric fields persists 0 and publishes 0
-      state = await h.start('NKEYS_FORM', {});
-      state = await h.reply(state, {
-        action: 'save',
-        values: { 'NKEYS.ID': '2', 'NKEYS.MODE': 'empty' },
-      });
-      expect(state.status, state.error).toBe('completed');
-      expect(state.result).toMatchObject({
-        RETURN_CODE: '10',
-        OPT_INT: 0,
-        OPT_DEC: 0,
-        OPT_TXT: null,
-        AC_INT_MATCHES_GETTER: true,
-        AC_DEC_MATCHES_GETTER: true,
-        AC_INT_TYPE: 'number',
-        AC_DEC_TYPE: 'number',
-      });
-      expect(h.rows('NKEYS')[1]).toMatchObject({ ID: 2n, OPT_INT: 0n });
+      // Persistence is a separate, pre-existing Web behavior, not a native match.
+      expect(h.rows('ITEM')).toMatchObject([
+        { ID: 9n, OPT_INT: null, OPT_DEC: null, OPT_TXT: null },
+      ]);
     } finally {
       await h.close();
     }
@@ -661,78 +626,49 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'XF200 INSERT VIRTUAL numeric KeyFields normalize whitespace, invalid, overflow and non-finite inputs to 0 (imported=%s)',
+  'XF200 BC numbers go through scale-0 and scale-2 DECIMAL components before AC (imported=%s)',
   async (imported) => {
-    const h = createHarness('U4VirtKeys', imported, (doc) => {
-      const table = newTable('VKEYS', 'VirtualKeys');
-      const vField = (id: string, type: string, size: number, scale = 0): ModelField => ({
-        ...makeField(id, id, type, size, true, scale),
-        virtual: true,
-        attributes: { TypeOptions: 'VIRTUAL' },
-      });
+    const h = createHarness('U4DecimalScale', imported, (doc) => {
+      const table = newTable('RATES', 'Rates');
       table.fields = [
-        makeField('ID', 'ID', 'INTEGER', 9, false),
-        vField('V_WS', 'INTEGER', 9),
-        vField('V_ALPHA', 'INTEGER', 9),
-        vField('V_AUTO', 'INTEGER', 9),
-        vField('V_OVER', 'BIGINT', 25),
-        vField('V_DEC_WS', 'DECIMAL', 8, 2),
-        vField('V_INF', 'DOUBLE', 15, 2),
+        virtual(makeField('WHOLE', 'Whole', 'DECIMAL', 8, true, 0)),
+        virtual(makeField('CENTS', 'Cents', 'DECIMAL', 8, true, 2)),
+        makeField('RATE', 'Rate', 'DOUBLE', 15, true, 2),
       ];
-      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      numberedForm(doc, table);
       table.scripts = [
         script(
-          'ac',
+          'values',
+          'BC',
+          `RATES_WHOLE.setValue(2.5); RATES_CENTS.setValue(1.125); RATES_RATE.setValue(1.2345);`,
+        ),
+        script(
+          'check',
           'AC',
           `
-          var r = instance.returnMap;
-          r.put('AC_WS_OK', r.get('V_WS') === 0 && r.get('V_WS') === VKEYS_V_WS.getValue());
-          r.put('AC_ALPHA_OK', r.get('V_ALPHA') === 0 && r.get('V_ALPHA') === VKEYS_V_ALPHA.getValue());
-          r.put('AC_AUTO_OK', r.get('V_AUTO') === 0 && r.get('V_AUTO') === VKEYS_V_AUTO.getValue());
-          r.put('AC_OVER_OK', r.get('V_OVER') === 0 && r.get('V_OVER') === VKEYS_V_OVER.getValue());
-          r.put('AC_DEC_WS_OK', r.get('V_DEC_WS') === 0 && r.get('V_DEC_WS') === VKEYS_V_DEC_WS.getValue());
-          r.put('AC_INF_OK', r.get('V_INF') === 0 && typeof r.get('V_INF') === 'number');
-          `,
+          var map=instance.returnMap;
+          if (map.get('WHOLE') !== 2 || map.get('CENTS') !== 1.12 || map.get('RATE') !== 1.23)
+            throw Error('wrong numbers before AC');
+          map.put('AC_OK', true);
+        `,
         ),
       ];
-      const form = newFunction('VKEYS_FORM', table, 'XF200');
-      form.attributes.KeyFields = 'ID;V_WS;V_ALPHA;V_AUTO;V_OVER;V_DEC_WS;V_INF';
-      form.fields = [];
-      for (const field of table.fields) addScreenField(form, table, field.id);
-      doc.tables.push(table);
-      doc.functions.push(form);
     });
     try {
-      let state = await h.start('VKEYS_FORM', {});
-      state = await h.reply(state, {
-        action: 'save',
-        values: {
-          'VKEYS.ID': '5',
-          'VKEYS.V_WS': '   ',
-          'VKEYS.V_ALPHA': 'abc',
-          'VKEYS.V_AUTO': '*AUTO',
-          'VKEYS.V_OVER': '99999999999999999999',
-          'VKEYS.V_DEC_WS': '   ',
-          'VKEYS.V_INF': '1e400',
-        },
-      });
-      expect(state.status, state.error).toBe('completed');
-      expect(state.result).toMatchObject({
+      h.seedNumber();
+      const done = await h.reply(await h.start('ADD_ROW'), { action: 'save' });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      // Both decimal ties are exact binary fractions: DecimalFormat HALF_EVEN
+      // gives 2 and 1.12, independently of the Web's editable-field getter.
+      expect(done.result).toEqual({
         RETURN_CODE: '10',
-        ID: 5,
-        V_WS: 0,
-        V_ALPHA: 0,
-        V_AUTO: 0,
-        V_OVER: 0,
-        V_DEC_WS: 0,
-        V_INF: 0,
-        AC_WS_OK: true,
-        AC_ALPHA_OK: true,
-        AC_AUTO_OK: true,
-        AC_OVER_OK: true,
-        AC_DEC_WS_OK: true,
-        AC_INF_OK: true,
+        ID: 9,
+        WHOLE: 2,
+        CENTS: 1.12,
+        RATE: 1.23,
+        AC_OK: true,
       });
+      expect(h.rows('RATES')).toMatchObject([{ ID: 9n, RATE: 1.2345 }]);
     } finally {
       await h.close();
     }
@@ -840,6 +776,236 @@ test.each([false, true])(
     }
   },
 );
+
+test.each([false, true])(
+  'XF200 INSERT publishes an own __proto__ key and its signed-zero root to AC and the caller (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4OwnKey', imported, (doc) => {
+      const table = newTable('KEYS', 'Keys');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('__proto__', 'Rate', 'DOUBLE', 15, true, 2),
+      ];
+      table.fields[1]!.attributes.TypeOptions = 'ACCEPT_MINUS';
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const verify = `
+        var r=instance.returnMap;
+        if (!r.containsKey('__proto__') || !Object.is(r.get('__proto__'), -0))
+          throw Error('missing own key or sign');
+      `;
+      table.scripts = [script('check', 'AC', verify + `r.put('AC_OK', true);`)];
+      const form = newFunction('KEY_FORM', table, 'XF200');
+      form.attributes.KeyFields = '__proto__';
+      const caller = newFunction('KEY_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.scripts = [
+        script(
+          'call',
+          'execute',
+          `instance.callFunction('KEY_FORM');` + verify + `r.put('CALLER_OK', true);`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      const done = await h.reply(await h.start('KEY_CALLER'), {
+        action: 'save',
+        values: { 'KEYS.ID': '1', 'KEYS.__proto__': '-0.0' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ['__proto__']: 0,
+        AC_OK: true,
+        CALLER_OK: true,
+      });
+      expect(Object.hasOwn(done.result!, '__proto__')).toBe(true);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(['Infinity', 'NaN', '-Infinity'] as const)(
+  'XF200 publishes selected Double code %s as a number in AC and the script caller, not JSON',
+  async (code) => {
+    const h = createHarness('U4Nonfinite', false, (doc) => {
+      const table = newTable('FLAGS', 'Flags');
+      table.fields = [
+        virtual(makeField('FLAG', 'Flag', 'DOUBLE', 15, true, 2), `BOOLEAN(${code};1)`),
+      ];
+      const form = numberedForm(doc, table);
+      const verify = `
+        var r=instance.returnMap, value=r.get('FLAG');
+        if (typeof value !== 'number' || !Object.is(value, ${code})) throw Error('not ${code}');
+      `;
+      table.scripts = [script('check', 'AC', verify + `r.put('AC_OK', true);`)];
+      const caller = newFunction('FLAG_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.scripts = [
+        script(
+          'call',
+          'execute',
+          `
+        instance.returnMap = session.executeFunction('${form.id}', instance.parmMap);
+        ${verify} r.put('CALLER_OK', true);
+      `,
+        ),
+      ];
+      doc.functions.push(caller);
+    });
+    try {
+      h.seedNumber();
+      const done = await h.reply(await h.start('FLAG_CALLER'), {
+        action: 'save',
+        values: { 'FLAGS.FLAG': code },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 9,
+        FLAG: null,
+        AC_OK: true,
+        CALLER_OK: true,
+      });
+      expect(h.rows('FLAGS')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(['XF100', 'XF110', 'XF300'] as const)(
+  '%s filter PROMPT_CALL exchanges the real XF200 10 with Long/Double text and sign intact',
+  async (type) => {
+    const h = createHarness('U4Filter' + type, false, (doc) => {
+      const table = newTable('CHILD', 'Child');
+      table.fields = [
+        makeField('NEGZERO', 'Signed zero', 'DOUBLE', 15, true, 2),
+        virtual(makeField('NAN', 'Not a number', 'DOUBLE', 15, true, 2), 'BOOLEAN(1;NaN)'),
+        virtual(makeField('INF', 'Infinity', 'DOUBLE', 15, true, 2), 'BOOLEAN(Infinity;1)'),
+      ];
+      table.fields[0]!.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const form = numberedForm(doc, table);
+      const lookup = newTable('LOOKUP', 'Lookup');
+      lookup.fields = ['KEY', 'SIGNED', 'INVALID', 'LIMITED'].map((id) =>
+        makeField(id, id, 'VARCHAR', 20, id !== 'KEY'),
+      );
+      lookup.keys = [{ id: 'PK', type: 'PK', fields: ['KEY'] }];
+      const parent = newFunction('PARENT', lookup, type);
+      const filters = lookup.fields.map(({ id }) => ({
+        caption: id,
+        source: 'LOOKUP.' + id,
+        visible: true,
+        options:
+          id !== 'KEY'
+            ? ''
+            : [
+                `PROMPT_CALL(${form.id})`,
+                'PROMPT_CALL_TO_GET(ID;NEGZERO;NAN;INF)',
+                'PROMPT_CALL_TO_GET_TO(LOOKUP.KEY;LOOKUP.SIGNED;LOOKUP.INVALID;LOOKUP.LIMITED)',
+              ].join(','),
+      }));
+      if (type === 'XF300') parent.details = [{ ...newDetail('FIRST', lookup, lookup), filters }];
+      else parent.filters = filters;
+      doc.tables.push(lookup);
+      doc.functions.push(parent, newFunction('LOOKUP_SEED', lookup, 'XF200'));
+    });
+    try {
+      h.seedNumber();
+      h.store.writeApplicationRecord(h.projectId, 'LOOKUP_SEED', 'create', {
+        definitionRevision: 1,
+        values: { KEY: 'A' },
+      });
+      let state = await h.start('PARENT', type === 'XF300' ? { KEY: 'A' } : {});
+      state = await h.reply(state, {
+        action:
+          type === 'XF100' ? 'selectionPrompt' : type === 'XF110' ? 'batchPrompt' : 'headerPrompt',
+        source: 'LOOKUP.KEY',
+        values: { '0': 'draft' },
+      });
+      expect(state.pending?.dialog, state.pending?.dialog.message ?? state.error).toMatchObject({
+        kind: 'record',
+        functionId: 'ADD_ROW',
+      });
+      state = await h.reply(state, {
+        action: 'save',
+        values: { 'CHILD.NEGZERO': '-0.0', 'CHILD.INF': 'Infinity' },
+      });
+      expect(state.status, state.error).toBe('waiting');
+      expect(state.commits).toBe(1);
+      const resumed = state.pending!.dialog;
+      const filters =
+        resumed.kind === 'batch'
+          ? resumed.filters
+          : JSON.parse(
+              (resumed.kind === 'header'
+                ? resumed.query.filters
+                : resumed.kind === 'selection'
+                  ? resumed.lastQuery?.filters
+                  : undefined) ?? '{}',
+            );
+      // Original text setters use Long.toString / Double.toString, not a
+      // numeric predicate or JS String(-0). In particular NaN isn't a missing key.
+      expect(filters).toEqual({ '0': '9', '1': '-0.0', '2': 'NaN', '3': 'Infinity' });
+      state = await h.reply(state, { cancel: true });
+      expect(state.status, state.error).toBe('completed');
+      expect(h.rows('CHILD')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('an unretained fiscal-year key is refused before INSERT; the saved definition remains editable', async () => {
+  const h = createHarness('U4RefusedKey', false, (doc) => {
+    const table = newTable('YEAR_ROW', 'Year');
+    const fiscal = makeField('YEAR_KEY', 'Fiscal year', 'CHAR', 4, false);
+    fiscal.attributes.TypeOptions = 'FYEAR';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [script('ac', 'AC', `instance.setProcessLog('unexpected AC');`)];
+    const form = newFunction('YEAR_FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;YEAR_KEY';
+    const caller = newFunction('YEAR_CALLER', table, 'XF000');
+    caller.table = '';
+    caller.scripts = [
+      script(
+        'call',
+        'execute',
+        `
+      var op=instance.createTableOperator('Insert','YEAR_ROW');
+      op.addValue('ID', 50);op.addValue('YEAR_KEY','2026');op.execute();
+      try {instance.callFunction('YEAR_FORM');} catch(e) {instance.commit();}
+    `,
+      ),
+    ];
+    doc.tables.push(table);
+    doc.functions.push(form, caller);
+  });
+  try {
+    const done = await h.reply(await h.start('YEAR_CALLER'), {
+      action: 'save',
+      values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': '2026' },
+    });
+    expect(done.status, done.error).toBe('failed');
+    expect(done.error).toContain(
+      'YEAR_ROW.YEAR_KEY: native fiscal-year selection is not retained (D16(a))',
+    );
+    expect(done.commits).toBe(0);
+    expect(done.result).toBeUndefined();
+    expect(done.logs).not.toContain('unexpected AC');
+    expect(h.rows('YEAR_ROW')).toEqual([]);
+    const design = h.store.application(h.projectId);
+    design.definition.documents[0]!.tables[0]!.fields[1]!.attributes.TypeOptions = '';
+    expect(h.store.saveApplication(h.projectId, design.revision, design.definition).revision).toBe(
+      design.revision + 1,
+    );
+  } finally {
+    await h.close();
+  }
+});
 
 test.each(['replace-number', 'replace-string', 'remove'] as const)(
   'AC script %s edit on published numeric INSERT key survives to caller and result',
@@ -1067,24 +1233,25 @@ test.each([false, true])(
   },
 );
 
-test('PROMPT_CALL receiving XF200 INSERT numeric INTEGER key populates parent field cleanly', async () => {
+test('XF200 PROMPT_CALL exchanges wrapped 00 with numeric Long text and Double sign intact', async () => {
   const h = createHarness('U4Prompt', false, (doc) => {
     const parent = newTable('PARENT', 'Parent');
     parent.fields = [
       makeField('PID', 'PID', 'INTEGER', 9, false),
       makeField('REF_ID', 'RefID', 'INTEGER', 9, true),
+      makeField('REF_RATE', 'RefRate', 'DOUBLE', 15, true, 2),
     ];
     parent.keys = [{ id: 'PK', type: 'PK', fields: ['PID'] }];
     const child = newTable('CHILD', 'Child');
     child.fields = [
       makeField('ID', 'ID', 'INTEGER', 9, false),
       makeField('LABEL', 'Label', 'VARCHAR', 30, false),
+      makeField('RATE', 'Rate', 'DOUBLE', 15, true, 2),
     ];
+    child.fields[2]!.attributes.TypeOptions = 'ACCEPT_MINUS';
     child.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
     const childForm = newFunction('CHILD_ADD', child, 'XF200');
-    childForm.fields = [];
-    addScreenField(childForm, child, 'ID');
-    addScreenField(childForm, child, 'LABEL');
+    childForm.attributes.KeyFields = 'ID;RATE';
 
     const parentForm = newFunction('PARENT_FORM', parent, 'XF200');
     parentForm.fields = [];
@@ -1101,8 +1268,8 @@ test('PROMPT_CALL receiving XF200 INSERT numeric INTEGER key populates parent fi
         `
         instance.callFunction('CHILD_ADD');
         if (instance.returnMap.get('RETURN_CODE') === '10') {
-          if (typeof instance.returnMap.get('ID') !== 'number')
-            throw Error('expected numeric ID from CHILD_ADD');
+          if (instance.returnMap.get('ID') !== 55 || !Object.is(instance.returnMap.get('RATE'), -0))
+            throw Error('expected numeric ID and signed Double zero from CHILD_ADD');
           instance.returnMap.put('RETURN_CODE', '00');
         }
         `,
@@ -1112,8 +1279,9 @@ test('PROMPT_CALL receiving XF200 INSERT numeric INTEGER key populates parent fi
       parentForm,
       parent,
       'REF_ID',
-      'PROMPT_CALL(CHILD_PROMPT),PROMPT_CALL_TO_GET(ID),PROMPT_CALL_TO_GET_TO(PARENT.REF_ID)',
+      'PROMPT_CALL(CHILD_PROMPT),PROMPT_CALL_TO_GET(ID;RATE),PROMPT_CALL_TO_GET_TO(PARENT.REF_ID;PARENT.REF_RATE)',
     );
+    addScreenField(parentForm, parent, 'REF_RATE');
 
     doc.tables.push(parent, child);
     doc.functions.push(childForm, wrapper, parentForm);
@@ -1128,10 +1296,13 @@ test('PROMPT_CALL receiving XF200 INSERT numeric INTEGER key populates parent fi
     expect((state.pending!.dialog as RecordDialog).functionId).toBe('CHILD_ADD');
     state = await h.reply(state, {
       action: 'save',
-      values: { 'CHILD.ID': '55', 'CHILD.LABEL': 'prompted' },
+      values: { 'CHILD.ID': '55', 'CHILD.LABEL': 'prompted', 'CHILD.RATE': '-0.0' },
     });
     expect((state.pending!.dialog as RecordDialog).functionId).toBe('PARENT_FORM');
-    expect((state.pending!.dialog as RecordDialog).values['PARENT.REF_ID']).toBe('55');
+    expect((state.pending!.dialog as RecordDialog).values).toMatchObject({
+      'PARENT.REF_ID': '55',
+      'PARENT.REF_RATE': '-0.0',
+    });
     state = await h.reply(state, { action: 'save' });
     expect(state.status, state.error).toBe('completed');
     expect(state.result).toMatchObject({ RETURN_CODE: '10', PID: 1 });

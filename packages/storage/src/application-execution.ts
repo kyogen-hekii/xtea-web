@@ -137,6 +137,8 @@ import {
 } from './application-argument-contracts';
 import { installSqlReplay } from './application-sql-replay';
 import {
+  hostReturnMap,
+  publicReturnMap,
   readCallWireParameters,
   type MapTransfer,
   type MapTransferRoots,
@@ -4364,7 +4366,7 @@ export class ScriptExecution {
         } catch (error) {
           if (released) throw error;
           this.endBoundary(attempt, true);
-          if (this.stopped) throw error;
+          if (this.stopped || isTerminalHostError(error)) throw error;
           if (
             action !== 'prompt' &&
             (!(error instanceof StorageError) ||
@@ -4702,7 +4704,7 @@ export class ScriptExecution {
         ...this.state,
         status: reportDiagnostic ? 'failed' : 'completed',
         ...(reportDiagnostic ? { error: reportDiagnostic } : {}),
-        result: result.returnMap,
+        result: publicReturnMap(result.returnMap),
         outputs: reportDiagnostic
           ? undefined
           : // XF290.execute renders an ordinary99 before returning normally. Other
@@ -5098,7 +5100,7 @@ export class ScriptExecution {
       // Invalid Maps and genuine host refusals still throw through the guards below.
       owner?.applyGraph(graph);
       validateReturnMap(result.returnMap, functionId);
-      return { ...result, graph };
+      return { ...result, returnMap: hostReturnMap(result.returnMap, graph?.returned), graph };
     } catch (error) {
       // Retain trusted origin BEFORE a native caller can catch/reset/wrap it.
       // This includes callee throws and terminal graph/Map failures, not just

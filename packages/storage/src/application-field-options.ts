@@ -107,6 +107,7 @@ export function fieldChoices(
   document: ModelDocument,
   field: ModelField,
   filterList = false,
+  recordCheckbox = false,
 ): FieldChoices | undefined {
   const option = fieldOptionDefinition(field);
   if (!option) return undefined;
@@ -124,6 +125,17 @@ export function fieldChoices(
   return {
     kind: option.kind,
     items: items.map((item) => {
+      // XF200's virtual XFCheckBox has no SQL column. Its selected code is
+      // component text even when the field's basic type is Long or Double.
+      if (
+        recordCheckbox &&
+        field.virtual &&
+        option.kind === 'boolean' &&
+        /^(?:SMALLINT|INTEGER|BIGINT|DECIMAL|NUMERIC|REAL|FLOAT|DOUBLE(?: PRECISION)?)$/.test(
+          field.type,
+        )
+      )
+        return item;
       const value = normalizeFieldValue(
         filterList ? { ...field, nullable: true } : field,
         item.value,
@@ -142,6 +154,7 @@ export function tableFieldChoices(
   table: ModelTable,
   sources?: string[],
   filterListSources: string[] = [],
+  recordCheckbox = false,
 ): FieldChoiceMap {
   const result: FieldChoiceMap = {};
   const collect = (target: ModelTable, alias: string) => {
@@ -152,6 +165,7 @@ export function tableFieldChoices(
         document,
         field,
         filterListSources.includes(alias + '.' + field.id),
+        recordCheckbox,
       );
       if (choices) result[alias + '.' + field.id] = choices;
     }
