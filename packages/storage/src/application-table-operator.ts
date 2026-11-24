@@ -47,6 +47,7 @@ import {
   type OperatorRefusalKind,
   type SqlInput,
 } from './application-operator-input';
+import type { OperatorTypeDeferral } from './application-operator-typed-sql';
 
 function scriptOperatorValue(value: string, type?: string) {
   if (type === 'DECIMAL' || type === 'NUMERIC') return { $xteaDecimal: driverPromptTrim(value) };
@@ -975,12 +976,13 @@ export function classifyTableOperatorConstruction(
   db: DatabaseSync,
   document: ModelDocument,
   request: TableOperatorConstructionRequest,
+  onDeferred?: (deferral: OperatorTypeDeferral) => void,
 ): TableOperatorConstruction {
   const { receiver, form } = request;
   try {
     if (request.orderByLength !== undefined)
       operatorInputLimit('setOrderBy', request.orderByLength);
-    if (form.kind === 'sql') inspectGuestOperatorConstruction(db, document, form.text);
+    if (form.kind === 'sql') inspectGuestOperatorConstruction(db, document, form.text, onDeferred);
     else if (form.kind === 'named')
       assertOperatorDefinitionRoot(
         form.tableId,

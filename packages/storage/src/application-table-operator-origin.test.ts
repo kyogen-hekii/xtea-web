@@ -22,6 +22,8 @@ import {
 } from './application-operator-input';
 import { compileOperatorRead } from './application-operator-sql';
 import { compileOperatorWrite } from './application-operator-write-sql';
+import type { OperatorTypeDeferral } from './application-operator-typed-sql';
+import { registerQueryFunctions } from './application-sql';
 import { isTerminalHostError } from './errors';
 
 /** FIX-1124b stage 1a matrix. The classifier is private: these tests are its
@@ -113,8 +115,11 @@ function authoredFixture() {
     });
     return JSON.parse(state.attributes.Result ?? 'null') as unknown;
   };
-  const classify = (request: Omit<TableOperatorConstructionRequest, 'receiver'>, doc = document) =>
-    classifyTableOperatorConstruction(db, doc, { receiver: 'owner', ...request });
+  const classify = (
+    request: Omit<TableOperatorConstructionRequest, 'receiver'>,
+    doc = document,
+    onDeferred?: (deferral: OperatorTypeDeferral) => void,
+  ) => classifyTableOperatorConstruction(db, doc, { receiver: 'owner', ...request }, onDeferred);
   const reload = () => store.application(project).definition.documents[0]!;
   return { store, project, document, db, run, classify, reload, upper, stored: document.scripts };
 }
@@ -729,19 +734,44 @@ const nativeFailure = (reason: string) => ({ outcome: 'constructor-failure', rea
 const constructed = { outcome: 'constructed' };
 const sqlForm = (text: string) => ({ form: { kind: 'sql' as const, text } });
 type RefusalKind = NonNullable<ReturnType<typeof operatorRefusalKind>>;
+type DeferredCheck = readonly [OperatorTypeDeferral['origin'], RegExp];
+function deferrals() {
+  const events: OperatorTypeDeferral[] = [];
+  return {
+    events,
+    record: (event: OperatorTypeDeferral) => events.push(event),
+    expect: ([origin, detail]: DeferredCheck, label: string) => {
+      const matched = events.filter((event) => detail.test(event.detail));
+      expect(matched, label + ' did not defer ' + detail).not.toHaveLength(0);
+      expect(new Set(matched.map((event) => event.origin)), label).toEqual(new Set([origin]));
+    },
+  };
+}
 function assertRefusal(
   f: ReturnType<typeof authoredFixture>,
   text: string,
   kind: RefusalKind,
   label: string,
   message?: RegExp,
+  deferred?: DeferredCheck,
 ) {
-  const result = f.classify(sqlForm(text));
+  const trace = deferrals();
+  const result = f.classify(sqlForm(text), undefined, deferred && trace.record);
+  if (deferred) trace.expect(deferred, label);
   expect(result, label).toMatchObject({ outcome: 'refusal', kind });
   if (result.outcome !== 'refusal') throw new Error(label);
   expect(isTerminalHostError(result.error), label).toBe(true);
   expect(operatorRefusalKind(result.error), label).toBe(kind);
   if (message) expect(result.error.message, label).toMatch(message);
+}
+function thrownError(go: () => unknown): Error {
+  try {
+    go();
+  } catch (error) {
+    if (error instanceof Error) return error;
+    throw error;
+  }
+  throw new Error('expected a refusal');
 }
 const deep = '('.repeat(257) + '1=1' + ')'.repeat(257);
 const wide = '1 IN (' + '1,'.repeat(259) + '2)';
@@ -924,14 +954,8 @@ test('FIX-1124b 1a r3: first refusals retain order; each competing guard holds b
     const write = (p: string) => `UPDATE UPPER_T SET NOTE='x' WHERE ${p}`;
     // The existing public path still throws its original *first* refusal.
     const publicError = (go: () => unknown, terminal: boolean, message: RegExp) => {
-      let error: unknown;
-      try {
-        go();
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeInstanceOf(Error);
-      expect(String(error)).toMatch(message);
+      const error = thrownError(go);
+      expect(error.message).toMatch(message);
       expect(isTerminalHostError(error)).toBe(terminal);
     };
     publicError(
@@ -979,19 +1003,26 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
   const f = authoredFixture();
   try {
     const d = 'WITH D(V) AS (SELECT NOTE FROM NOPE_T) ';
-    const cases: [string, string, RefusalKind, RegExp][] = [
+    const cases: [string, string, RefusalKind, RegExp, DeferredCheck?][] = [
       ['binary-unary', "SELECT - X'01' FROM NOPE_T", 'd16', /computed binary/],
       ['binary-concat', "SELECT X'01'||X'20' AS B FROM NOPE_T", 'd16', /computed binary.*位置 8/],
       ['binary-cast', 'SELECT CAST(NOTE AS BLOB) FROM NOPE_T', 'd16', /computed binary/],
       ['binary-case', "SELECT CASE WHEN 1=1 THEN X'01' END FROM NOPE_T", 'd16', /computed binary/],
       ['binary-function', "SELECT UPPER(X'01') FROM NOPE_T", 'd16', /computed binary/],
       ['binary-order', "SELECT ID FROM GONE_T ORDER BY X'01'", 'd16', /binary.*D16/],
-      ['typed-compare', 'SELECT ID FROM GONE_T WHERE LABEL IN (MISSING, NOTE)', 'd16', /重複比較/],
+      [
+        'typed-compare',
+        'SELECT ID FROM GONE_T WHERE LABEL IN (MISSING, NOTE)',
+        'd16',
+        /重複比較/,
+        ['unresolved', /^IN$/],
+      ],
       [
         'unknown-scalar',
         d + 'SELECT (SELECT DISTINCT V FROM D) AS V, COUNT(DISTINCT NOTE) AS N FROM UPPER_T',
         'd16',
         /COUNT DISTINCT/,
+        ['unresolved', /^DISTINCTスカラー副問合せ$/],
       ],
       [
         'mixed-unresolved',
@@ -999,6 +1030,7 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
           "SELECT X'01'=MISSING AS R, LABEL=(SELECT V FROM D) AS S, COUNT(DISTINCT NOTE) AS N FROM UPPER_T",
         'd16',
         /COUNT DISTINCT/,
+        ['unresolved', /文字列比較の列型を解決できません/],
       ],
       [
         'scalar-concat',
@@ -1018,24 +1050,28 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
         'SELECT CAST(AMOUNT AS REAL), COUNT(DISTINCT NOTE) FROM GONE_T',
         'd16',
         /COUNT DISTINCT/,
+        ['undecided', /DECIMALを浮動小数点\/整数へCAST/],
       ],
       [
         'expression-next',
         'SELECT AMOUNT & 1, COUNT(DISTINCT NOTE) FROM GONE_T',
         'd16',
         /COUNT DISTINCT/,
+        ['undecided', /DECIMAL演算子の精度を保証できません/],
       ],
       [
         'window-next',
         'SELECT DENSE_RANK() OVER (ORDER BY ID), COUNT(DISTINCT NOTE) FROM GONE_T',
         'd16',
         /COUNT DISTINCT/,
+        ['undecided', /この窓関数は対応していません/],
       ],
       [
         'window-next within OVER',
         'SELECT COUNT(DISTINCT LABEL) OVER (PARTITION BY NOTE) FROM GONE_T',
         'd16',
         /PARTITION BY/,
+        ['undecided', /窓関数のDISTINCT/],
       ],
       [
         'using-known-right',
@@ -1060,6 +1096,7 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
         'SELECT COUNT(DISTINCT B.NOTE) FROM NOPE_T A JOIN UPPER_T B USING (LABEL)',
         'd16',
         /COUNT DISTINCT/,
+        ['unresolved', /^JOIN USING$/],
       ],
       [
         'using-merged-gap',
@@ -1078,6 +1115,7 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
         'SELECT DISTINCT *, COUNT(DISTINCT T.NOTE) FROM NOPE_T, UPPER_T T',
         'd16',
         /COUNT DISTINCT/,
+        ['unresolved', /型付きの重複比較に必要な/],
       ],
       [
         'group-gap',
@@ -1102,12 +1140,14 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
         'WITH Q(V) AS (SELECT LABEL FROM UPPER_T UNION ALL SELECT ID FROM UPPER_T) SELECT COUNT(DISTINCT NOTE) FROM GONE_T',
         'd16',
         /COUNT DISTINCT/,
+        ['undecided', /互換性のない文字列型/],
       ],
       [
         'decimal-next',
         'WITH Q AS (SELECT AMOUNT + 1 FROM UPPER_T) SELECT COUNT(DISTINCT NOTE) FROM GONE_T',
         'd16',
         /COUNT DISTINCT/,
+        ['undecided', /DECIMAL計算列にはAS別名/],
       ],
       [
         'union-gap',
@@ -1155,9 +1195,15 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
         /入れ子/,
       ],
     ];
-    for (const [id, text, kind, diagnostic] of cases) assertRefusal(f, text, kind, id, diagnostic);
-    const controls: [string, string, string][] = [
-      ['unknown-only', d + 'SELECT COUNT(DISTINCT V) FROM D', 'unrecognized-statement'],
+    for (const [id, text, kind, diagnostic, deferred] of cases)
+      assertRefusal(f, text, kind, id, diagnostic, deferred);
+    const controls: [string, string, string, DeferredCheck?][] = [
+      [
+        'unknown-only',
+        d + 'SELECT COUNT(DISTINCT V) FROM D',
+        'unrecognized-statement',
+        ['unresolved', /^COUNT DISTINCT$/],
+      ],
       [
         'unknown-scalar-only',
         d + 'SELECT AMOUNT + (SELECT * FROM D) AS A FROM UPPER_T',
@@ -1199,45 +1245,60 @@ test('FIX-1124b 1a r3: positive, unresolved and deferred sites keep their own or
         'compound-mismatch-only',
         'SELECT LABEL FROM GONE_T UNION ALL SELECT ID FROM UPPER_T',
         'missing-db',
+        ['undecided', /互換性のない文字列型/],
       ],
       [
         'compound-width',
         'SELECT LABEL FROM GONE_T UNION SELECT NOTE, ID FROM UPPER_T ORDER BY 1',
         'missing-db',
+        ['undecided', /^UNION: projection width$/],
       ],
       [
         'compound-unknown',
         'SELECT LABEL FROM GONE_T UNION SELECT * FROM NOPE_T ORDER BY 1',
         'missing-db',
+        ['unresolved', /^UNION: projection width$/],
       ],
       [
         'compound-unknown-type',
         'WITH Q AS (SELECT mystery() AS V) SELECT LABEL FROM GONE_T UNION SELECT * FROM Q ORDER BY 1',
         'unrecognized-statement',
+        ['unresolved', /^UNION: projection type$/],
       ],
       [
         'compound-bad-order',
         'SELECT LABEL FROM GONE_T UNION ALL SELECT LABEL FROM UPPER_T ORDER BY 9',
         'missing-db',
+        ['undecided', /^ORDER BY: compound position$/],
       ],
       ['normalization-syntax', 'SELECT ID FROM NOPE_T WHERE MIN(DISTINCT ID', 'unknown-table'],
       ['syntax', 'SELECT ID FROM NOPE_T WHERE', 'unknown-table'],
       ['lexical', 'SELECT ID FROM NOPE_T WHERE ID=?', 'unknown-table'],
     ];
-    for (const [id, text, reason] of controls)
-      expect(f.classify(sqlForm(text)), id).toMatchObject(nativeFailure(reason));
+    for (const [id, text, reason, deferred] of controls) {
+      const trace = deferrals();
+      expect(f.classify(sqlForm(text), undefined, trace.record), id).toMatchObject(
+        nativeFailure(reason),
+      );
+      if (deferred) trace.expect(deferred, id);
+      else if (['syntax', 'lexical', 'normalization-syntax', 'unparsed-set'].includes(id))
+        expect(trace.events, id).toEqual([]); // No admitted tree, hence no typed deferral.
+    }
     const ambiguous = structuredClone(f.document);
     ambiguous.tables.push({ ...f.upper, id: 'upper_t' });
     // An ambiguous relation remains unresolved; independent definitions still type.
     expect(
       f.classify(sqlForm('SELECT COUNT(DISTINCT NOTE) FROM UPPER_T'), ambiguous),
     ).toMatchObject(constructed);
+    const trace = deferrals();
     expect(
       f.classify(
         sqlForm('SELECT 1 FROM UPPER_T WHERE 1 IN (SELECT COUNT(DISTINCT NOTE) FROM GONE_T)'),
         ambiguous,
+        trace.record,
       ),
     ).toMatchObject({ outcome: 'refusal', kind: 'd16' });
+    trace.expect(['unresolved', /^UPPER_T$/], 'ambiguous-source');
   } finally {
     f.db.close();
   }
@@ -1343,6 +1404,7 @@ test('FIX-1124b 1a r3: one bounded parse, no generated parse or lowering; mappin
       'd16',
       'projection-map',
       /COUNT DISTINCT/,
+      ['unresolved', /取得式の範囲を特定できません/],
     );
     parse.mockImplementationOnce((text, options) => {
       const ast = real(text, options);
@@ -1356,10 +1418,296 @@ test('FIX-1124b 1a r3: one bounded parse, no generated parse or lowering; mappin
       'd16',
       'using-position',
       /COUNT DISTINCT/,
+      ['unresolved', /JOIN USING: 列の位置を解決できません/],
     );
   } finally {
     parse.mockRestore();
     emit.mockRestore();
+    f.db.close();
+  }
+});
+
+test('FIX-1124b 1a r4: deferred expression and shape sites do not hide the next typed check', () => {
+  const f = authoredFixture();
+  try {
+    const next = (expr: string) => `SELECT ${expr}, COUNT(DISTINCT NOTE) FROM GONE_T`;
+    const cases: [string, string, DeferredCheck][] = [
+      ['bare-column', next('NO_SUCH_FIELD'), ['unresolved', /^SQL式$/]],
+      ['binary-pair', next("X'01'=ID"), ['undecided', /^=$/]],
+      [
+        'in-width',
+        next('AMOUNT IN (SELECT ID, AMOUNT FROM UPPER_T)'),
+        ['undecided', /^集合副問合せ: projection width$/],
+      ],
+      [
+        'in-unknown-width',
+        next('AMOUNT IN (SELECT * FROM NOPE_T)'),
+        ['unresolved', /^集合副問合せ: projection width$/],
+      ],
+      ['decimal-unary', next('~AMOUNT'), ['undecided', /DECIMAL単項演算/]],
+      [
+        'exact-function',
+        next('AMOUNT + LENGTH(LABEL)'),
+        ['undecided', /DECIMALの式に含まれる関数/],
+      ],
+      ['decimal-function', next('mystery(AMOUNT)'), ['undecided', /DECIMAL関数の精度/]],
+      [
+        'decimal-range',
+        next('SUM(AMOUNT) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)'),
+        ['undecided', /^DECIMAL RANGE bounds$/],
+      ],
+      [
+        'cte-width',
+        'WITH Q(V,W) AS (SELECT ID FROM UPPER_T) SELECT COUNT(DISTINCT NOTE) FROM GONE_T',
+        ['undecided', /^CTE: projection width$/],
+      ],
+      [
+        'using-mismatch',
+        'WITH Q(LABEL) AS (SELECT ID FROM UPPER_T) SELECT COUNT(DISTINCT A.NOTE) FROM GONE_T A JOIN Q USING (LABEL)',
+        ['undecided', /^JOIN USING: LABEL$/],
+      ],
+      [
+        'ordinal-wildcard',
+        'SELECT * FROM GONE_T GROUP BY 1 HAVING COUNT(DISTINCT NOTE)>0',
+        ['undecided', /DECIMALを含む\*/],
+      ],
+    ];
+    for (const [id, text, deferred] of cases)
+      assertRefusal(f, text, 'd16', id, /COUNT DISTINCT/, deferred);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('FIX-1124b 1a r4: CASE visits all results and keeps exact comparisons local', () => {
+  const f = authoredFixture();
+  try {
+    const query = (result: string) =>
+      `SELECT CASE AMOUNT WHEN CAST(AMOUNT AS REAL) THEN ${result} ELSE 0 END FROM GONE_T`;
+    const cast: DeferredCheck = ['undecided', /DECIMALを浮動小数点\/整数へCAST/];
+    const trace = deferrals();
+    expect(f.classify(sqlForm(query('1')), undefined, trace.record)).toMatchObject(
+      nativeFailure('missing-db'),
+    );
+    trace.expect(cast, 'case-cast-only');
+    const withProof = query('(SELECT COUNT(DISTINCT NOTE) FROM UPPER_T)');
+    assertRefusal(f, withProof, 'd16', 'case-result-next', /COUNT DISTINCT/, cast);
+    assertRefusal(
+      f,
+      'SELECT CASE AMOUNT WHEN CAST(ID AS REAL) THEN 1 WHEN (SELECT * FROM (SELECT ID FROM UPPER_T) AS Q) THEN 2 ELSE 0 END FROM GONE_T',
+      'rewrite-gap',
+      'case-comparison-next',
+      /DECIMALスカラー/,
+      ['undecided', /DECIMALの式に含まれるCAST/],
+    );
+    assertRefusal(
+      f,
+      'SELECT CASE WHEN ID=1 THEN AMOUNT ELSE CAST(ID AS REAL) END AS K FROM GONE_T ORDER BY COUNT(DISTINCT NOTE), K',
+      'd16',
+      'order-key-next',
+      /COUNT DISTINCT/,
+      ['undecided', /DECIMALの式に含まれるCAST/],
+    );
+    const error = thrownError(() => compileOperatorRead(f.db, f.document, withProof));
+    expect(error.message).toBe(
+      'TableOperator SQL: DECIMALを浮動小数点/整数へCASTすると精度を失います。',
+    );
+    expect(isTerminalHostError(error)).toBe(false);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('FIX-1124b 1a r4: compound comparisons fold left with per-position proof', () => {
+  const f = authoredFixture();
+  try {
+    const early = 'SELECT LABEL FROM GONE_T UNION DISTINCT SELECT LABEL FROM UPPER_T';
+    for (const tail of ['SELECT MISSING FROM UPPER_T', 'SELECT ID, LABEL FROM UPPER_T'])
+      assertRefusal(
+        f,
+        `${early} UNION ALL ${tail}`,
+        'd16',
+        'first-set-comparison',
+        /集合演算.*空白補完/,
+      );
+    const unknown =
+      'SELECT MISSING FROM GONE_T UNION ALL SELECT LABEL FROM UPPER_T UNION DISTINCT SELECT LABEL FROM UPPER_T';
+    const trace = deferrals();
+    expect(f.classify(sqlForm(unknown), undefined, trace.record)).toMatchObject(
+      nativeFailure('missing-db'),
+    );
+    trace.expect(
+      ['unresolved', /^UNION DISTINCT: projection type$/],
+      'unresolved-accumulated-left',
+    );
+    assertRefusal(
+      f,
+      unknown + ` WHERE ${longType}`,
+      'd16',
+      'unresolved-set-later-arm',
+      /COUNT DISTINCT/,
+      ['unresolved', /^UNION ALL: projection type$/],
+    );
+    assertRefusal(
+      f,
+      `WITH D(V) AS (SELECT NOTE FROM NOPE_T), Q AS (SELECT AMOUNT FROM UPPER_T UNION ALL SELECT AMOUNT, ID FROM UPPER_T) SELECT COUNT(DISTINCT V), COUNT(DISTINCT NOTE) FROM D, GONE_T`,
+      'd16',
+      'compound-width-next',
+      /COUNT DISTINCT.*比較/,
+      ['undecided', /^UNION ALL: projection width$/],
+    );
+    assertRefusal(
+      f,
+      'WITH D(V) AS (SELECT NOTE FROM NOPE_T) SELECT COUNT(DISTINCT V), COUNT(DISTINCT U.NOTE) FROM D, UPPER_T U',
+      'd16',
+      'unknown-only-next',
+      /COUNT DISTINCT.*比較/,
+      ['unresolved', /^COUNT DISTINCT$/],
+    );
+    const known =
+      'SELECT AMOUNT FROM GONE_T UNION ALL SELECT * FROM (SELECT AMOUNT FROM UPPER_T) Q';
+    for (const text of [
+      known,
+      known + ' UNION ALL SELECT MISSING FROM UPPER_T',
+      'SELECT AMOUNT, ID FROM GONE_T UNION ALL SELECT * FROM (SELECT AMOUNT, MISSING FROM UPPER_T) Q',
+    ])
+      assertRefusal(f, text, 'rewrite-gap', 'decimal-set-gap', /DECIMALの集合演算/);
+    for (const [right, deferred] of [
+      ['SELECT * FROM NOPE_T', ['unresolved', /^UNION ALL: projection width$/]],
+      [
+        'SELECT * FROM (SELECT MISSING FROM UPPER_T) Q',
+        ['unresolved', /^UNION ALL: projection type$/],
+      ],
+      ['SELECT AMOUNT, ID FROM UPPER_T', ['undecided', /^UNION ALL: projection width$/]],
+    ] as const) {
+      const trace = deferrals();
+      expect(
+        f.classify(
+          sqlForm('SELECT AMOUNT FROM GONE_T UNION ALL ' + right),
+          undefined,
+          trace.record,
+        ),
+      ).toMatchObject(nativeFailure('missing-db'));
+      trace.expect(deferred, 'decimal-set-deferral');
+    }
+    const publicGap = thrownError(() => compileOperatorRead(f.db, f.document, known));
+    expect(publicGap.message).toBe(
+      'TableOperator SQL: DECIMALの集合演算は同じ数の明示的な列を指定してください。',
+    );
+    expect(isTerminalHostError(publicGap)).toBe(false);
+    const publicTail = early + ' UNION ALL SELECT MISSING FROM UPPER_T';
+    const error = thrownError(() => compileOperatorRead(f.db, f.document, publicTail));
+    expect(error.message).toBe(
+      `TableOperator SQL: D16(3) UNION DISTINCT: 列型を解決できません（位置 ${publicTail.indexOf('MISSING') + 1}）。`,
+    );
+    expect(isTerminalHostError(error)).toBe(true);
+  } finally {
+    f.db.close();
+  }
+});
+
+test.each(['cold', 'warm'] as const)(
+  'FIX-1124b 1a r4: masked authored helpers refuse on a %s connection without registration',
+  (temperature) => {
+    const db = new DatabaseSync(':memory:');
+    const document = newDocument('runtime', 'AUTH', 'Helper authorization');
+    const table = newTable('GONE_T', 'GONE_T');
+    table.attributes.DB = 'UNDECLARED';
+    table.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER' }];
+    document.tables = [table];
+    db.exec('CREATE TABLE xtea_table_bindings(document TEXT, table_id TEXT, physical TEXT)');
+    if (temperature === 'warm') registerQueryFunctions(db);
+    const registry = db.prepare('PRAGMA function_list');
+    const before = registry.all();
+    expect(before.some((row) => row.name === 'xtea_number_key' && row.builtin === 0)).toBe(
+      temperature === 'warm',
+    );
+    const scalar = vi.spyOn(db, 'function');
+    const aggregate = vi.spyOn(db, 'aggregate');
+    const parse = vi.spyOn(operatorParser, 'astify');
+    const request = (text: string) => ({ receiver: 'owner' as const, ...sqlForm(text) });
+    try {
+      const bound = 'SELECT ID FROM GONE_T LIMIT xtea_query_bound(0,1,0,1,1)';
+      for (const [sql, helper] of [
+        [bound, 'xtea_query_bound'],
+        [
+          '  SELECT MIN(DISTINCT ID) FROM GONE_T LIMIT 2 OFFSET Xtea_Query_Bound(0,1,0,1,1)',
+          'Xtea_Query_Bound',
+        ],
+        [
+          'SELECT SUM(ID) OVER (ORDER BY ID RANGE BETWEEN xtea_upper(1) PRECEDING AND CURRENT ROW) FROM GONE_T',
+          'xtea_upper',
+        ],
+        ['SELECT COUNT(DISTINCT xtea_marker_sum(ID)) FROM GONE_T', 'xtea_marker_sum'],
+        ['SELECT MIN(DISTINCT xtea_marker_min(ID)) FROM GONE_T', 'xtea_marker_min'],
+        ['SELECT COUNT(DISTINCT "xtea_marker_sum"(ID)) FROM GONE_T', 'xtea_marker_sum'],
+      ] as const) {
+        parse.mockClear();
+        const position = sql.indexOf(helper) + (sql.includes(`"${helper}"`) ? 0 : 1);
+        const result = classifyTableOperatorConstruction(db, document, request(sql));
+        expect(result, sql).toMatchObject({ outcome: 'refusal', kind: 'authorization' });
+        if (result.outcome !== 'refusal') throw new Error(sql);
+        expect(result.error.message).toBe(
+          `TableOperator SQL: 内部関数 ${helper} は指定できません（位置 ${position}）。`,
+        );
+        expect(isTerminalHostError(result.error)).toBe(true);
+        expect(parse, sql).toHaveBeenCalledTimes(1);
+        if (helper.toUpperCase() === 'XTEA_QUERY_BOUND')
+          expect(parse.mock.calls[0]![0]).not.toContain(helper);
+      }
+      for (const text of [
+        'SELECT MIN(DISTINCT ID) FROM GONE_T LIMIT 1',
+        "SELECT 'LIMIT xtea_query_bound(0,1,0,1,1)' AS L FROM GONE_T",
+      ])
+        expect(classifyTableOperatorConstruction(db, document, request(text))).toMatchObject(
+          nativeFailure('missing-db'),
+        );
+      expect(registry.all()).toEqual(before);
+      expect(scalar).not.toHaveBeenCalled();
+      expect(aggregate).not.toHaveBeenCalled();
+      // The old public authorizer still refuses at the original position and
+      // retains its pre-refusal lazy registration on a cold connection.
+      const error = thrownError(() => compileOperatorRead(db, document, bound));
+      expect(error.message).toBe(
+        `TableOperator SQL: 内部関数 xtea_query_bound は指定できません（位置 ${bound.indexOf('xtea_query_bound') + 1}）。`,
+      );
+      expect(isTerminalHostError(error)).toBe(true);
+      expect(
+        registry.all().some((row) => row.name === 'xtea_number_key' && row.builtin === 0),
+      ).toBe(true);
+      if (temperature === 'warm') {
+        expect(scalar).not.toHaveBeenCalled();
+        expect(aggregate).not.toHaveBeenCalled();
+        expect(registry.all()).toEqual(before);
+      } else {
+        expect(scalar).toHaveBeenCalled();
+        expect(aggregate).toHaveBeenCalled();
+      }
+    } finally {
+      parse.mockRestore();
+      scalar.mockRestore();
+      aggregate.mockRestore();
+      db.close();
+    }
+  },
+);
+
+test('FIX-1124b 1a r4: duplicate CTE declarations keep the public unresolved diagnostic', () => {
+  const f = authoredFixture();
+  try {
+    const sql =
+      'WITH Q(V) AS (SELECT NOTE FROM UPPER_T), Q(N) AS (SELECT COUNT(DISTINCT V) FROM Q) SELECT N FROM Q';
+    const error = thrownError(() => compileOperatorRead(f.db, f.document, sql));
+    expect(error.message).toBe(
+      'TableOperator SQL: D16(3) COUNT DISTINCT: 列型を解決できません（位置 8）。',
+    );
+    expect(isTerminalHostError(error)).toBe(true);
+    const trace = deferrals();
+    expect(f.classify(sqlForm(sql), undefined, trace.record)).toMatchObject(
+      nativeFailure('unrecognized-statement'),
+    );
+    trace.expect(['unresolved', /^COUNT DISTINCT$/], 'duplicate-cte');
+  } finally {
     f.db.close();
   }
 });

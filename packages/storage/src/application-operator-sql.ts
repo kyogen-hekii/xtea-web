@@ -8,6 +8,8 @@ import {
   parseTypedSql,
   transformGeneratedOperatorRead,
   transformTypedOperatorSql,
+  type MaskedOperatorCall,
+  type OperatorTypeDeferral,
   type OperatorTypeInspection,
 } from './application-operator-typed-sql';
 import {
@@ -236,15 +238,16 @@ export function assertOperatorDefinitionRoot(name: string, resolved: boolean) {
     );
 }
 
-/** Relations and function calls are proved by AST nodes and scopes. Authored
- * tokens only supply spelling and offsets for function diagnostics (including
- * calls the normalizer inserted, which have no matching authored function). */
+/** Relations and calls are proved by AST nodes/scopes or by the normalizer
+ * that masked an authored call. Tokens just supply spelling and offsets for
+ * the remaining AST calls; compiler-inserted markers are not authored calls. */
 function authorizeOperatorConstruction(
   db: DatabaseSync,
   ast: SqlNode,
   tables: ReadonlyMap<string, ModelTable>,
   tokens: readonly SqlToken[],
   original: (offset: number) => number,
+  maskedCalls: readonly MaskedOperatorCall[],
 ) {
   const locations = new Map<string, { name: string; offset: number }[]>();
   const atOffset = new Map<number, { name: string; offset: number }>();
@@ -258,7 +261,7 @@ function authorizeOperatorConstruction(
     else locations.set(key, [call]);
     atOffset.set(token.offset, call);
   }
-  const calls = new Map<number, { name: string; offset: number }>();
+  const calls = new Map(maskedCalls.map((call) => [call.offset, call]));
   visitOperatorStatement(
     ast,
     (source, cte) => {
@@ -295,10 +298,11 @@ export function inspectGuestOperatorConstruction(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
+  onDeferred?: (deferral: OperatorTypeDeferral) => void,
 ) {
   // SQL whitespace, not the Java constructor's exact space-delimited prefix.
   const write = /^\s*(INSERT|UPDATE|DELETE)\b/i.exec(text)?.[1];
-  const inspection: OperatorTypeInspection = {};
+  const inspection: OperatorTypeInspection = { onDeferred };
   let tables: ReadonlyMap<string, ModelTable>;
   return withGuestOperatorSql(
     { kind: write ? 'write' : 'read', text },
@@ -320,7 +324,7 @@ export function inspectGuestOperatorConstruction(
       if (write) preflightWriteExpressions(ast);
       tables = operatorDefinitionTables(document, 'unresolved');
       const original = (offset: number) => source.original(offset);
-      authorizeOperatorConstruction(db, ast, tables, tokens, original);
+      authorizeOperatorConstruction(db, ast, tables, tokens, original, source.maskedCalls);
       scanOperatorBinary(ast, tables, tokens, original, true);
     },
     (parsed) => inspectParsedOperatorTypes(text, tables, parsed, inspection),
