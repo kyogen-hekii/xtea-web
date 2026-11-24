@@ -323,7 +323,6 @@ function authorizeOperatorConstruction(
     tree,
   };
   rememberCalls(root);
-  let frameSyntax: OperatorSqlSyntax | undefined;
   visitOperatorStatement(
     ast,
     root,
@@ -360,9 +359,9 @@ function authorizeOperatorConstruction(
             rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
         } catch (error) {
           if (!(error instanceof OperatorSqlSyntax)) throw error;
-          // Unparsed is not an authorization refusal. Still inspect any
-          // other spans and the outer AST for positive reference evidence.
-          frameSyntax ??= error;
+          // This span supplies no additional authorization evidence. Keep
+          // checking other references; the admitted outer tree still follows
+          // the public compiler after native construction succeeds.
           continue;
         }
         const child: AuthorizationSource = {
@@ -397,7 +396,6 @@ function authorizeOperatorConstruction(
     registeredFunctions,
   );
   if (refusal) operatorRefusal('authorization', refusal);
-  if (frameSyntax) throw frameSyntax; // Native decision only, no typing proof.
 }
 
 /** Resource admission and scoped authorization before the native decision.

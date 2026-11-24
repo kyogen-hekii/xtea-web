@@ -1463,6 +1463,35 @@ test('FIX-1124b 1a r7: malformed frame spans do not invent authorization or hide
   }
 });
 
+test('FIX-1124b 1a r8: a failed frame helper does not mask the first public D16', () => {
+  const f = authoredFixture();
+  try {
+    const text =
+      "SELECT X'01'||X'20' AS B, SUM(ID) OVER (ORDER BY ID ROWS (WITH) PRECEDING) FROM UPPER_T";
+    const offset = text.indexOf("X'01'");
+    const publicError = thrownError(() => compileOperatorRead(f.db, f.document, text));
+    expect(operatorRefusalKind(publicError)).toBe('d16');
+    expect(isTerminalHostError(publicError)).toBe(true);
+    expect(publicError.message).toContain(
+      `computed binary の生成は許可されません（位置 ${offset + 1}）。`,
+    );
+    expect(operatorStatementRefusal(publicError)).toEqual({
+      kind: 'd16',
+      reason: 'computed-binary',
+      source: 'raw-sql',
+      offset,
+    });
+    const privateError = assertRefusal(f, text, 'd16', 'computed binary before frame typing');
+    expect(privateError.message).toBe(publicError.message);
+    expect(operatorStatementRefusal(privateError)).toEqual(operatorStatementRefusal(publicError));
+    expect(f.classify(sqlForm(text.replace('UPPER_T', 'GONE_T')))).toMatchObject(
+      nativeFailure('missing-db'),
+    );
+  } finally {
+    f.db.close();
+  }
+});
+
 test('FIX-1124b 1a r4: duplicate CTE declarations keep the public unresolved diagnostic', () => {
   const f = authoredFixture();
   try {

@@ -107,6 +107,8 @@ export function testApplicationWorkspacePort(
       if (fenced) return lost;
       if (!sameSession(owner.session)) return { kind: 'refused', reason: 'foreign' };
       if (discarded) return { kind: 'refused', reason: 'stale' };
+      // This fixture resumes the parked turn; it does not cover handing off
+      // to another same-Session root during the wait. Later stages own that evidence.
       if (parked || (parent ? !owned(parent) || active?.receipt : active))
         return { kind: 'refused', reason: 'busy' };
       const owners = [...(parent ? active!.owners : []), owner.ownerId];
