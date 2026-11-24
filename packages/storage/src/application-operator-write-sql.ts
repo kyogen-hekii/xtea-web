@@ -1,6 +1,8 @@
 import {
+  operatorDefinitionTables,
   operatorParser as parser,
   operatorLimit,
+  operatorRelationKey,
   parseOperatorSql,
   withGuestOperatorSql,
   type SqlInput,
@@ -15,10 +17,10 @@ import { assertGuestOperatorFunctions, bindQueryValue } from './application-sql'
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
 import { terminalHostError } from './errors';
 
-const name = (value: unknown) => String(value).toUpperCase();
+const name = operatorRelationKey;
 const expressionLimit = 256;
 const literalTypes = new Set(['number', 'bigint', 'single_quote_string', 'null']);
-function preflightWriteExpressions(ast: Node) {
+export function preflightWriteExpressions(ast: Node) {
   let nodes = 0;
   function count(root: Node) {
     const stack = [root];
@@ -71,6 +73,26 @@ function preflightWriteExpressions(ast: Node) {
             count(value);
 }
 
+/** Shared parse/locations and quota input, with no connection or target access.
+ * The public compiler still checks helpers before this and quotas after it. */
+export function parseOperatorWrite(
+  text: string,
+  operation: string,
+  refuse: (message: string) => never = (message) => {
+    throw new Error(message);
+  },
+): Node {
+  if (/--|\/\*|\*\/|;|[?@:][$\w]*|\$[\w]+/.test(text.replace(/'(?:[^']|'')*'/g, "''")))
+    return refuse('TableOperator SQL: コメント・複数文・外部パラメータは禁止です。');
+  const ast = parseOperatorSql(text.trimStart(), () =>
+    refuse('TableOperator SQL: 更新文を解析できません。'),
+  );
+  if (Array.isArray(ast) || name(ast.type) !== name(operation))
+    return refuse('TableOperator SQL: 操作種別と更新文が一致しません。');
+  locateWriteExpressions(ast, text);
+  return ast;
+}
+
 // Unlike SELECT, a write SQL string is a single-table statement. Parse the entire
 // statement before touching the connection: no stacked statements, subqueries,
 // attached databases, schema operations, or unbound identifiers can reach SQLite.
@@ -86,21 +108,13 @@ export function compileOperatorWrite(
     input,
     () => {
       assertGuestOperatorFunctions(db, text);
-      if (/--|\/\*|\*\/|;|[?@:][$\w]*|\$[\w]+/.test(text.replace(/'(?:[^']|'')*'/g, "''")))
-        throw new Error('TableOperator SQL: コメント・複数文・外部パラメータは禁止です。');
-      const ast = parseOperatorSql(text.trimStart(), () => {
-        throw new Error('TableOperator SQL: 更新文を解析できません。');
-      });
-      if (Array.isArray(ast) || name(ast.type) !== name(operation))
-        throw new Error('TableOperator SQL: 操作種別と更新文が一致しません。');
-      locateWriteExpressions(ast, text);
-      return ast;
+      return parseOperatorWrite(text, operation);
     },
     (ast, tokens) => {
       preflightWriteExpressions(ast);
       scanOperatorBinary(
         ast,
-        new Map(document.tables.map((table) => [name(table.id), table])),
+        operatorDefinitionTables(document, 'last'),
         tokens,
         (offset) => leading + offset,
       );

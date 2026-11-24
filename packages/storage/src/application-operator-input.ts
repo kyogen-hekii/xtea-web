@@ -1,4 +1,5 @@
 import sqlParser from 'node-sql-parser';
+import type { ModelDocument, ModelTable } from '@xtea/model';
 import { isTerminalHostError, terminalHostError } from './errors';
 
 // The SQLite PEG AST omits locations on most leaves. Retain the authored
@@ -14,19 +15,30 @@ export type SqlInput = {
 };
 const depthLimit = 256;
 const nestingMessage = '式の入れ子がリソース制限を超えました';
-/** FIX-1124b 1a (review r1): resource-limit refusals carry a structural marker so
- * the private construction classifier can keep their quota origin distinct from
- * D16/authorization refusals. The thrown error is otherwise unchanged. */
-const operatorResourceLimits = new WeakSet<Error>();
+/** The private constructor inspects only positively marked refusals, not every
+ * use of terminalHostError. Public errors keep the same object shape/message. */
+export type OperatorRefusalKind = 'quota' | 'authorization' | 'd16' | 'rewrite-gap';
+const operatorRefusals = new WeakMap<Error, OperatorRefusalKind>();
+export function operatorRefusalKind(error: unknown): OperatorRefusalKind | undefined {
+  return error instanceof Error ? operatorRefusals.get(error) : undefined;
+}
+export function operatorRefusal(kind: OperatorRefusalKind, message: string): never {
+  const error = terminalHostError(new Error(message));
+  operatorRefusals.set(error, kind);
+  throw error;
+}
 export function isOperatorResourceLimit(error: unknown): boolean {
-  return error instanceof Error && operatorResourceLimits.has(error);
+  return operatorRefusalKind(error) === 'quota';
 }
 export function operatorLimit(message: string, offset: number): never {
-  const error = terminalHostError(
-    new Error(`TableOperator SQL: ${message}（位置 ${offset + 1}）。`),
-  );
-  operatorResourceLimits.add(error);
-  throw error;
+  return operatorRefusal('quota', `TableOperator SQL: ${message}（位置 ${offset + 1}）。`);
+}
+
+/** Classification distinguishes lexical/grammar admission failures from
+ * positive policy evidence. Public callers keep their own syntax callbacks. */
+export class OperatorSqlSyntax extends Error {}
+export function rejectOperatorSyntax(message: string): never {
+  throw new OperatorSqlSyntax(message);
 }
 
 function* lexOperatorSql(text: string) {
@@ -53,10 +65,9 @@ const operatorInputLimits = {
 export function operatorInputLimit(label: OperatorInputLabel, length: number) {
   const limit = operatorInputLimits[label];
   if (length > limit)
-    throw terminalHostError(
-      new Error(
-        `TableOperatorの更新定義がリソース制限を超えました。${label}（位置 ${limit + 1}）。`,
-      ),
+    operatorRefusal(
+      'quota',
+      `TableOperatorの更新定義がリソース制限を超えました。${label}（位置 ${limit + 1}）。`,
     );
 }
 
@@ -116,7 +127,7 @@ export function withGuestOperatorSql<S, T>(
   } catch (error) {
     rethrowOperatorStack(error, deepest);
     if (delta && isTerminalHostError(error) && /（位置 \d+）/.test(error.message)) {
-      throw terminalHostError(
+      const positioned = terminalHostError(
         new Error(
           error.message.replace(
             /（位置 (\d+)）/,
@@ -126,6 +137,9 @@ export function withGuestOperatorSql<S, T>(
           { cause: error },
         ),
       );
+      const kind = operatorRefusalKind(error);
+      if (kind) operatorRefusals.set(positioned, kind);
+      throw positioned;
     }
     throw error;
   }
@@ -142,4 +156,86 @@ export function parseOperatorSql(text: string, syntax: (error: Error) => never):
     if (error instanceof Error && error.name === 'SyntaxError') return syntax(error);
     throw error;
   }
+}
+
+export const operatorRelationKey = (name: unknown) => String(name).toUpperCase();
+
+/** Public reads reject ambiguous IDs, while the legacy write pre-scan takes
+ * the last definition. Inspection leaves a collision unresolved without
+ * losing independent type proofs. */
+export function operatorDefinitionTables(
+  document: ModelDocument,
+  duplicates: 'reject' | 'last' | 'unresolved',
+): Map<string, ModelTable> {
+  const tables = new Map<string, ModelTable>();
+  const ambiguous = new Set<string>();
+  for (const table of document.tables) {
+    const name = operatorRelationKey(table.id);
+    if (ambiguous.has(name)) continue;
+    if (tables.has(name)) {
+      if (duplicates === 'reject')
+        throw new Error('TableOperator SQL: テーブルIDが重複しています: ' + table.id);
+      if (duplicates === 'unresolved') {
+        ambiguous.add(name);
+        tables.delete(name);
+        continue;
+      }
+    }
+    tables.set(name, table);
+  }
+  return tables;
+}
+
+type OperatorCteScope<T> = {
+  ctes?: ReadonlyMap<string, T>;
+  parent?: OperatorCteScope<T>;
+};
+
+export function operatorCte<T>(
+  scope: OperatorCteScope<T> | undefined,
+  name: string,
+): T | undefined {
+  for (let current = scope; current; current = current.parent) {
+    const cte = current.ctes?.get(name);
+    if (cte !== undefined) return cte;
+  }
+  return undefined;
+}
+
+export function operatorCteName(item: SqlNode): string {
+  return operatorRelationKey(item.name?.value);
+}
+
+/** Visit the admitted statement's relation nodes, not spellings resembling
+ * FROM/JOIN. A query's entire WITH namespace is visible in that scope (as in
+ * read relation resolution), never in its sibling or parent query. Output
+ * aliases and expression qualifiers do not introduce relation references. */
+export function visitOperatorStatement(
+  statement: SqlNode,
+  relation: (source: SqlNode, cte: boolean) => void,
+  expression: (node: SqlNode) => void,
+) {
+  function walk(value: unknown, scope?: OperatorCteScope<true>) {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const child of value) walk(child, scope);
+      return;
+    }
+    const node = value as SqlNode;
+    let inner = scope;
+    if (node.type === 'select' || ['insert', 'update', 'delete'].includes(node.type)) {
+      const ctes = new Map<string, true>();
+      for (const item of node.with ?? []) ctes.set(operatorCteName(item), true);
+      inner = { ctes, parent: scope };
+      for (const item of node.with ?? []) walk(item.stmt, inner);
+      for (const source of node.table ?? []) if (source.table != null) relation(source, false); // A write target is not a CTE.
+      for (const source of node.from ?? [])
+        if (source.table != null)
+          relation(source, operatorCte(inner, operatorRelationKey(source.table)) === true);
+    }
+    expression(node);
+    for (const [name, child] of Object.entries(node))
+      if (name !== 'with' || inner === scope) walk(child, inner);
+  }
+  walk(statement);
 }

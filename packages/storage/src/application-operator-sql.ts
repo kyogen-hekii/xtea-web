@@ -4,17 +4,35 @@ import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
+  inspectParsedOperatorTypes,
+  parseTypedSql,
   transformGeneratedOperatorRead,
   transformTypedOperatorSql,
+  type OperatorTypeInspection,
 } from './application-operator-typed-sql';
-import type { SqlInput } from './application-operator-input';
-import { assertGuestOperatorFunctions } from './application-sql';
+import {
+  operatorDefinitionTables,
+  operatorRefusal,
+  operatorRelationKey,
+  rejectOperatorSyntax,
+  visitOperatorStatement,
+  withGuestOperatorSql,
+  type SqlInput,
+  type SqlNode,
+  type SqlToken,
+} from './application-operator-input';
+import { assertGuestOperatorFunctions, guestOperatorFunctionRefusal } from './application-sql';
+import { scanOperatorBinary } from './application-operator-binary-scan';
+import { parseOperatorWrite, preflightWriteExpressions } from './application-operator-write-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
-import { terminalHostError } from './errors';
+
+function rejectReadText(message: string): never {
+  throw new Error(message);
+}
 
 /** Lex and transform a SELECT relation graph; SQLite validates expressions and resolves columns. */
-function tokenize(text: string): string[] {
+function tokenize(text: string, refuse = rejectReadText): string[] {
   const tokens: string[] = [];
   const token =
     /\s+|[xX]'[0-9a-fA-F]*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|<=|>=|<>|!=|\|\||[-+*/%<>=(),.]|./gu;
@@ -27,7 +45,7 @@ function tokenize(text: string): string[] {
       value === '/*' ||
       value === '*/'
     )
-      throw new Error('TableOperator SQL: 複数文・コメント・外部パラメータは使用できません。');
+      return refuse('TableOperator SQL: 複数文・コメント・外部パラメータは使用できません。');
     tokens.push(value);
   }
   if (
@@ -43,7 +61,7 @@ function tokenize(text: string): string[] {
           ((value === '-' && tokens[i + 1] === '-') || (value === '/' && tokens[i + 1] === '*')),
       )
     )
-      throw new Error('TableOperator SQL: コメントは使用できません。');
+      return refuse('TableOperator SQL: コメントは使用できません。');
   }
   return tokens;
 }
@@ -56,6 +74,12 @@ const identifier = (token: string | undefined) =>
     /^\[.*\]$/.test(token));
 const idText = (token: string) =>
   /^["`[]/.test(token) ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!) : token;
+
+function validateOperatorRead(text: string, refuse = rejectReadText) {
+  const tokens = tokenize(text.trim(), refuse);
+  if (!['SELECT', 'WITH'].includes(word(tokens[0])))
+    refuse('TableOperator SQL: SELECT読取のみ対応します。');
+}
 
 /** The named APIs deliberately accept a column list, not SQL expressions.
  * Parse the guest fragment for limits and byte provenance before applying
@@ -131,9 +155,7 @@ class TranslatedReadSql {
         projection,
         validate: () => {
           assertGuestOperatorFunctions(db, text);
-          const tokens = tokenize(text.trim());
-          if (!['SELECT', 'WITH'].includes(word(tokens[0])))
-            throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
+          validateOperatorRead(text);
         },
       }),
     );
@@ -151,23 +173,15 @@ class TranslatedReadSql {
 export type OperatorRemoteRead = { schema: string; physical: string; fields: string[] };
 type ResolvedRemoteRead = OperatorRemoteRead & { table: ModelTable };
 
-/** Definition + binding metadata for guest SQL typing (FIX-1124b 1a: also the
- * classifier's read of already-verified policy information; no physical
- * resolution and no attach). */
-export function operatorTables(
+/** Definition + installed binding aliases for public read typing. */
+function operatorTables(
   db: DatabaseSync,
   document: ModelDocument,
 ): ReadonlyMap<string, ModelTable> {
   // Bind installed physical names to the same definition as logical table IDs.
   // Evaluator diagnostic SQL uses the physical name; both routes must receive
   // identical DECIMAL typing before either SQLite preparation or execution.
-  const tables = new Map<string, ModelTable>();
-  for (const table of document.tables) {
-    const key = table.id.toUpperCase();
-    if (tables.has(key))
-      throw new Error('TableOperator SQL: テーブルIDが重複しています: ' + table.id);
-    tables.set(key, table);
-  }
+  const tables = operatorDefinitionTables(document, 'reject');
   for (const row of db
     .prepare('SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?')
     .all(document.id) as { table_id: string; physical: string }[]) {
@@ -214,120 +228,103 @@ export function compileGeneratedOperatorRead(
   };
 }
 
-/** FIX-1124b 1a (review r2): definition-level relation references of a guest
- * statement, for the construction classifier's authorization layer. Collects
- * every FROM/JOIN/INTO relation and a leading UPDATE target, honoring CTE
- * names (including nested/shadowed WITH), quoted identifiers and subquery
- * scopes; string literals are single lexer tokens and never contribute a
- * reference. Read-only and best-effort: a statement the shared lexer refuses
- * (comments, stacked statements, parameters) yields no relations. No physical
- * resolution, no attach. */
-export function guestOperatorRelations(text: string): string[] {
-  let tokens: string[];
-  try {
-    tokens = tokenize(text);
-  } catch {
-    return [];
+export function assertOperatorDefinitionRoot(name: string, resolved: boolean) {
+  if (!resolved && /^(?:sqlite|xtea)_/i.test(name))
+    operatorRefusal(
+      'authorization',
+      'TableOperator SQL: 保護された内部表 ' + name + ' は指定できません。',
+    );
+}
+
+/** Relations and function calls are proved by AST nodes and scopes. Authored
+ * tokens only supply spelling and offsets for function diagnostics (including
+ * calls the normalizer inserted, which have no matching authored function). */
+function authorizeOperatorConstruction(
+  db: DatabaseSync,
+  ast: SqlNode,
+  tables: ReadonlyMap<string, ModelTable>,
+  tokens: readonly SqlToken[],
+  original: (offset: number) => number,
+) {
+  const locations = new Map<string, { name: string; offset: number }[]>();
+  const atOffset = new Map<number, { name: string; offset: number }>();
+  for (const [i, token] of tokens.entries()) {
+    if (tokens[i + 1]?.text !== '(') continue;
+    const name = idText(token.text);
+    const call = { name, offset: token.offset };
+    const key = operatorRelationKey(name);
+    const offsets = locations.get(key);
+    if (offsets) offsets.push(call);
+    else locations.set(key, [call]);
+    atOffset.set(token.offset, call);
   }
-  const relations: string[] = [];
-  const cteScopes: Set<string>[] = [new Set()];
-  const clauseEnds = new Set([
-    'WHERE',
-    'GROUP',
-    'HAVING',
-    'ORDER',
-    'LIMIT',
-    'OFFSET',
-    'UNION',
-    'INTERSECT',
-    'EXCEPT',
-    'WINDOW',
-    'RETURNING',
-    'ON',
-    'USING',
-    'SET',
-    'VALUES',
-    'SELECT',
-    'WITH',
-    'AS',
-    'JOIN',
-    'LEFT',
-    'RIGHT',
-    'FULL',
-    'INNER',
-    'CROSS',
-    'NATURAL',
-  ]);
-  // WITH [RECURSIVE] name [(columns)] AS [(NOT MATERIALIZED)] (query), ...
-  const collectCteNames = (at: number) => {
-    let i = word(tokens[at]) === 'RECURSIVE' ? at + 1 : at;
-    while (i < tokens.length) {
-      if (!identifier(tokens[i])) break;
-      const name = idText(tokens[i]!).toUpperCase();
-      i++;
-      if (tokens[i] === '(') {
-        for (let depth = 1; depth && ++i < tokens.length;) {
-          if (tokens[i] === '(') depth++;
-          if (tokens[i] === ')') depth--;
-        }
-        if (i >= tokens.length) break;
-      }
-      if (word(tokens[i]) !== 'AS') break;
-      i++;
-      if (word(tokens[i]) === 'NOT') i++;
-      if (word(tokens[i]) === 'MATERIALIZED') i++;
-      if (tokens[i] !== '(') break;
-      cteScopes.at(-1)!.add(name);
-      i++;
-    }
-  };
-  let expect = false;
-  let fromMode = false;
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i]!;
-    const w = word(t);
-    if (t === '(') {
-      cteScopes.push(new Set());
-      expect = false;
-      fromMode = false;
-      continue;
-    }
-    if (t === ')') {
-      if (cteScopes.length > 1) cteScopes.pop();
-      expect = false;
-      fromMode = false;
-      continue;
-    }
-    if (w === 'WITH') {
-      collectCteNames(i + 1);
-      continue;
-    }
-    if (w === 'FROM' || w === 'JOIN' || w === 'INTO') {
-      expect = true;
-      fromMode = w === 'FROM';
-      continue;
-    }
-    if (i === 0 && w === 'UPDATE') {
-      expect = true;
-      continue;
-    }
-    if (fromMode && t === ',') {
-      expect = true;
-      continue;
-    }
-    if (expect) {
-      if (identifier(t) && tokens[i + 1] !== '.') {
-        const name = idText(t).toUpperCase();
-        if (!cteScopes.some((scope) => scope.has(name))) relations.push(name);
-        expect = false;
-      } else if (t !== '(' || clauseEnds.has(w)) {
-        expect = false;
-        fromMode = false;
-      }
-      continue;
-    }
-  }
-  return relations;
+  const calls = new Map<number, { name: string; offset: number }>();
+  visitOperatorStatement(
+    ast,
+    (source, cte) => {
+      if (source.db != null)
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 定義された単一DBのテーブルIDのみ指定できます。',
+        );
+      const name = operatorRelationKey(source.table);
+      assertOperatorDefinitionRoot(name, cte || tables.has(name));
+    },
+    (node) => {
+      if (node.type !== 'function' && node.type !== 'aggr_func') return;
+      const name = operatorRelationKey(node.name?.name?.at(-1)?.value ?? node.name);
+      const candidates = locations.get(name);
+      if (!candidates) return;
+      const start = node.loc?.start.offset;
+      const at = Number.isInteger(start) ? atOffset.get(original(start)) : undefined;
+      const call = at && operatorRelationKey(at.name) === name ? at : candidates[0]!;
+      calls.set(call.offset, call);
+    },
+  );
+  const refusal = guestOperatorFunctionRefusal(
+    db,
+    [...calls.values()].sort((a, b) => a.offset - b.offset),
+  );
+  if (refusal) operatorRefusal('authorization', refusal);
+}
+
+/** Private constructor path: resource admission → one shared parse → write
+ * node budget → authorization → binary and typed policy. Only definition IDs
+ * are probed; no physical binding lookup, attach or data read. */
+export function inspectGuestOperatorConstruction(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+) {
+  // SQL whitespace, not the Java constructor's exact space-delimited prefix.
+  const write = /^\s*(INSERT|UPDATE|DELETE)\b/i.exec(text)?.[1];
+  const inspection: OperatorTypeInspection = {};
+  let tables: ReadonlyMap<string, ModelTable>;
+  return withGuestOperatorSql(
+    { kind: write ? 'write' : 'read', text },
+    () => {
+      if (write) return parseTypedSql(text, parseOperatorWrite(text, write, rejectOperatorSyntax));
+      validateOperatorRead(text, rejectOperatorSyntax);
+      const parsed = parseTypedSql(
+        text,
+        undefined,
+        () => rejectOperatorSyntax('TableOperator SQL: SQL式を解析できません。'),
+        inspection,
+      );
+      if (Array.isArray(parsed.ast) || parsed.ast.type !== 'select')
+        rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
+      return parsed;
+    },
+    (parsed, tokens) => {
+      const { ast, source } = parsed;
+      if (write) preflightWriteExpressions(ast);
+      tables = operatorDefinitionTables(document, 'unresolved');
+      const original = (offset: number) => source.original(offset);
+      authorizeOperatorConstruction(db, ast, tables, tokens, original);
+      scanOperatorBinary(ast, tables, tokens, original, true);
+    },
+    (parsed) => inspectParsedOperatorTypes(text, tables, parsed, inspection),
+  );
 }
 
 function resolveTranslatedOperatorRead(

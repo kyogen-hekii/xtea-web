@@ -90,9 +90,27 @@ export function assertGuestOperatorFunctions(db: DatabaseSync, text: string) {
       /--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*|\(|[^\s]/gu,
     ),
   ].filter(([token]) => !token.startsWith('--') && !token.startsWith('/*'));
-  const calls = parts.filter((_, index) => parts[index + 1]?.[0] === '(');
+  const calls = parts.flatMap(([token], index) => {
+    if (parts[index + 1]?.[0] !== '(') return [];
+    const name = /^['"`[]/.test(token)
+      ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!)
+      : token;
+    return [{ name, offset: parts[index]!.index }];
+  });
   if (!calls.length) return;
   registerQueryFunctions(db);
+  const refusal = guestOperatorFunctionRefusal(db, calls);
+  if (refusal) throw terminalHostError(new Error(refusal));
+}
+
+/** Share the namespace and existing-registration proof with construction,
+ * without registering functions on that path. PRAGMA reads catalog metadata
+ * only; the caller must not prepare or run the supplied SQL. */
+export function guestOperatorFunctionRefusal(
+  db: DatabaseSync,
+  calls: readonly { name: string; offset: number }[],
+): string | undefined {
+  if (!calls.length) return undefined;
   const registered = new Set(
     db
       .prepare('PRAGMA function_list')
@@ -100,21 +118,14 @@ export function assertGuestOperatorFunctions(db: DatabaseSync, text: string) {
       .filter((row) => Number(row.builtin) === 0)
       .map((row) => String(row.name).toUpperCase()),
   );
-  for (const call of calls) {
-    const token = call[0];
-    const unquoted = /^['"`[]/.test(token)
-      ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!)
-      : token;
-    const name = unquoted.toUpperCase();
+  for (const { name, offset } of calls) {
+    const key = name.toUpperCase();
     // The namespace is also reserved for compiler markers and functions that
     // may be registered only inside a bounded read worker.
-    if (registered.has(name) || name.startsWith('XTEA_'))
-      throw terminalHostError(
-        new Error(
-          `TableOperator SQL: 内部関数 ${unquoted} は指定できません（位置 ${call.index + 1}）。`,
-        ),
-      );
+    if (registered.has(key) || key.startsWith('XTEA_'))
+      return `TableOperator SQL: 内部関数 ${name} は指定できません（位置 ${offset + 1}）。`;
   }
+  return undefined;
 }
 export function bindQueryValue(field: ModelField, input: string): SQLInputValue {
   if (virtualFloatingField(field)) return virtualFloatingValue(field, input);
