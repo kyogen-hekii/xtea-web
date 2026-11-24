@@ -41,6 +41,7 @@ import { evaluateLoginScript } from './application-rules';
 import * as sqlReplayHost from './application-sql-replay';
 import {
   bindOperatorStatementTurn,
+  executeOperatorStatement,
   executeTableOperator,
   privateOperatorStatementPolicy,
   type OperatorStatementEffect,
@@ -399,6 +400,60 @@ function privateStatementFixture(
     script,
   };
 }
+
+test('FIX-1124c 1b r1: only source-illegal operator refusals append rejection diagnostics', () => {
+  const f = privateStatementFixture('OriginR1', (table) => {
+    table.fields.push(
+      { ...newField('K', 'Bytes'), type: 'VARCHAR FOR BIT DATA', size: 12 },
+      { ...newField('C', 'Text'), type: 'CLOB', size: 100 },
+    );
+  });
+  const run = (operation: 'select' | 'update', sqlText: string) =>
+    executeOperatorStatement(
+      f.db,
+      f.document,
+      {
+        operation,
+        table: f.table.id,
+        keys: [],
+        fields: '',
+        order: '',
+        distinct: false,
+        sqlText,
+      },
+      'OriginR1',
+      f.turn,
+    );
+  try {
+    const before = f.snapshot();
+    const id = f.table.id;
+    const cast = `UPDATE ${id} SET ID=CAST(K AS INTEGER)`;
+    expect(run('update', cast)).toMatchObject({
+      kind: 'rejected',
+      diagnostic: { reason: 'binary-cast-type', position: cast.indexOf('CAST') + 1 },
+    });
+    expect(run('select', `SELECT ID FROM ${id} WHERE K < 1`)).toMatchObject({
+      kind: 'rejected',
+      diagnostic: { reason: 'mixed-byte-comparison' },
+    });
+    expect(run('select', `SELECT ID FROM ${id} WHERE C='a'`)).toMatchObject({
+      kind: 'rejected',
+      diagnostic: { reason: 'noncomparable-type' },
+    });
+    expect(run('select', `SELECT ID FROM ${id} WHERE C LIKE 'a%'`)).toMatchObject({
+      kind: 'failure',
+    });
+    expect(f.diagnostics.read(f.record.id).map(({ reason }) => reason)).toEqual([
+      'binary-cast-type',
+      'mixed-byte-comparison',
+      'noncomparable-type',
+    ]);
+    expect(f.effects).toEqual([]);
+    expect(f.snapshot()).toEqual(before);
+  } finally {
+    f.close();
+  }
+});
 
 test('FIX-1124c 1c later tuple rejection and replay survive A/B commit and repeated reply', async () => {
   const f = privateStatementFixture('StatementReply');

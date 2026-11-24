@@ -35,8 +35,15 @@ import { sqlQueryAggregateNames } from './sql-query-aggregates';
 import { exactDecimalOperation } from './application-decimal';
 import {
   derbyByteComparisonRefusal,
-  derbyCharacterCompoundRefusal,
+  derbyCompoundPair,
+  derbyComputedByteRefusal,
   derbyDecimalCastRefusal,
+  derbyDeduplicatingSetOp,
+  derbyHexType,
+  derbyLikeRefusal,
+  derbyNonComparableRefusal,
+  derbySetComparisonRefusal,
+  derbyStringType,
 } from './application-derby-compare';
 const nativeFunctions = new Set(
   [...sqlNativeFunctionNames(), ...sqlQueryAggregateNames].map((name) => name.toUpperCase()),
@@ -57,6 +64,14 @@ type ValueType =
   | 'other'
   | 'unknown';
 const isBinaryValue = (kind: ValueType) => kind === 'binary' || kind === 'computedBinary';
+// Derby OrderByColumn recognizes a NumericConstantNode backed by Integer,
+// not the PEG's integral-valued DECIMALs or out-of-range BIGINT literals.
+const derbyOrderOrdinal = (node: Node) =>
+  node.type === 'number' &&
+  typeof node.value === 'number' &&
+  Number.isInteger(node.value) &&
+  node.value > 0 &&
+  node.value <= 0x7fffffff;
 function declaredValueType(type: string): ValueType {
   if (sqlTypeBinary(type) && !operatorComparisonRefusal(type, '=')) return 'binary';
   if (operatorComparisonRefusal(type, 'SELECT DISTINCT')) return 'nonComparable';
@@ -91,13 +106,17 @@ type PreparedTypedWrite = {
 // The legacy value kinds are not Derby descriptors (e.g. binary includes LOBs).
 // Retain positive evidence separately, without changing the lowering decisions.
 const resolvedDerbyTypes = new WeakMap<Node, string>();
-function derbyTypeOf(node: Node): string | undefined {
+function derbyTypeOf(node: Node | undefined): string | undefined {
+  if (!node) return undefined;
   switch (node.type) {
     case 'number':
     case 'bigint':
       return 'DECIMAL'; // Sufficient here to prove numeric, not its exact width.
     case 'hex_string':
-      return 'BINARY';
+      return derbyHexType(node.value, node.prefix);
+    case 'string':
+    case 'single_quote_string':
+      return 'CHAR';
     case 'bool':
       return 'BOOLEAN';
     default:
@@ -429,6 +448,11 @@ function encodeDerbyWindows(source: SqlSource) {
   let marker = 'xtea_derby_rn';
   while (source.sql.toUpperCase().includes(key(marker))) marker += '_';
   const edits: [number, number][] = [];
+  let authoredTokens: Set<number> | undefined;
+  const authored = (i: number) =>
+    (authoredTokens ??= new Set(operatorSqlTokens(source.sql).map(({ offset }) => offset))).has(
+      offsets[i]!,
+    );
   for (let i = 0; i < tokens.length; i++) {
     if (key(tokens[i]) !== 'OVER' || tokens[previous(i)] !== ')') continue;
     const close = previous(i),
@@ -451,7 +475,8 @@ function encodeDerbyWindows(source: SqlSource) {
         if (tokens[argumentOpen] === ')') depth++;
         if (tokens[argumentOpen] === '(' && --depth === 0) break;
       }
-      const aggregate = key(tokens[previous(argumentOpen)]);
+      const callName = previous(argumentOpen);
+      const aggregate = key(tokens[callName]);
       let nesting = 0;
       let hasFrame = false;
       for (let j = open; tokens[j] !== undefined; j++) {
@@ -467,10 +492,23 @@ function encodeDerbyWindows(source: SqlSource) {
       ) {
         const offset = source.original(offsets[i]!);
         const message = `D16(3) この窓関数は対応していません（ROW_NUMBER() OVER () は使用可能、位置 ${offset + 1}）。`;
-        // Derby 10.12 only implements ROW_NUMBER() OVER (). Bare OVER can
-        // also be a legal projection alias (e.g. SELECT ABS(N) OVER FROM T).
-        const proof =
-          tokens[open] === '(' ? sourceIllegal('derby-window-form') : undecided('window-or-alias');
+        // A derived table can legally end in `) OVER (column)`. Only claim a
+        // recognized window production, not a bare token pattern or comment.
+        // Derby WindowDefinitionNode and AggregateWindowFunctionNode reject
+        // ORDER BY and aggregate windows; overClause has no PARTITION BY.
+        const aggregateWindow = ['SUM', 'AVG', 'COUNT', 'MIN', 'MAX'].includes(aggregate);
+        const windowBody =
+          (['ORDER', 'PARTITION'].includes(key(tokens[end])) && key(tokens[next(end)]) === 'BY') ||
+          (aggregateWindow && tokens[end] === ')');
+        const provenWindow =
+          (aggregateWindow || (aggregate === 'ROW_NUMBER' && callOpen === argumentOpen)) &&
+          tokens[previous(callName)] !== '.' &&
+          tokens[open] === '(' &&
+          windowBody &&
+          [callName, argumentOpen, close, i, open, end].every(authored);
+        const proof = provenWindow
+          ? sourceIllegal('derby-window-form')
+          : undecided('window-or-alias');
         const location = { source: source.statementSource, offset };
         if (!source.maskedCalls) return typeRefusal(message, proof, location);
         // Get relation/function evidence even if public normalization would
@@ -810,6 +848,12 @@ function scalarShapeRefusal(query?: Node): StatementRefusalProof | undefined {
   return undefined;
 }
 
+type TypeCheckEvidence = {
+  proof?: StatementRefusalProof;
+  derbyType?: string;
+  peer?: string;
+  legacy?: 'terminal';
+};
 type QueryVisitor = ((query: Node, scope: Scope) => Relation) & {
   at: (operand: Node, operation: string) => StatementLocation;
   lowerDecimalReal: (cast: Node) => ValueType | undefined;
@@ -817,7 +861,7 @@ type QueryVisitor = ((query: Node, scope: Scope) => Relation) & {
     kind: ValueType | undefined,
     operation: string,
     operand: Node,
-    extra?: { proof?: StatementRefusalProof; derbyType?: string },
+    extra?: TypeCheckEvidence,
   ) => void;
   rowNumberMarker?: string;
   frames?: ReturnType<typeof encodeWindowFrames>;
@@ -829,7 +873,7 @@ function checkComparison(
   kind: ValueType | undefined,
   operation: string,
   operand: Node,
-  extra?: { proof?: StatementRefusalProof; derbyType?: string },
+  extra?: TypeCheckEvidence,
 ) {
   visitQuery.check?.(kind, operation, operand, extra);
 }
@@ -912,13 +956,22 @@ function fieldType(
   qualifier?: string | null,
   operand?: Node,
 ): ValueType {
+  const nameKey = key(name);
   const type = (relation: Relation) => {
-    const kind = relation.get(key(name)) ?? 'unknown';
-    const projected = relation.positions?.find((column) => column.name === key(name));
+    const kind = relation.get(nameKey) ?? 'unknown';
+    const projected = relation.positions?.find((column) => column.name === nameKey);
     if (kind === 'unknown' && operand && projected?.unresolved)
       unresolvedOrigin.set(operand, projected.unresolved);
-    const derbyType = projected?.derbyType ?? relation.derbyTypes?.get(key(name));
-    if (operand && derbyType) resolvedDerbyTypes.set(operand, derbyType);
+    // Keep the public first alias binding but do not use ambiguous aliases
+    // as native type evidence.
+    if (
+      operand &&
+      kind !== 'unknown' &&
+      !relation.positions?.some((column) => column !== projected && column.name === nameKey)
+    ) {
+      const derbyType = projected?.derbyType ?? relation.derbyTypes?.get(nameKey);
+      if (derbyType) resolvedDerbyTypes.set(operand, derbyType);
+    }
     return kind;
   };
   for (let current: Scope | undefined = scope; current; current = current.parent) {
@@ -947,7 +1000,14 @@ function visitExpr(
   subqueryMode: 'scalar' | 'set' = 'scalar',
 ): ValueType {
   const kind = resolveExpr(node, scope, visitQuery, subqueryMode);
-  if (kind === 'computedBinary') checkComparison(visitQuery, kind, 'SQL式', node);
+  if (kind === 'computedBinary')
+    checkComparison(visitQuery, kind, 'SQL式', node, {
+      proof: derbyComputedByteRefusal(
+        node.operator ?? node.type,
+        derbyTypeOf(node.left ?? node.expr),
+        node.type === 'cast' ? key(node.target?.[0]?.dataType) : derbyTypeOf(node.right),
+      ),
+    });
   if (node && kind === 'unknown' && !unresolvedIn(node)) {
     const children = [
       node.left,
@@ -1097,13 +1157,26 @@ function resolveExpr(
               ? 'nonComparable'
               : 'character';
       if (predicateComparisons.has(op) && !((op === 'IS' || op === 'IS NOT') && right === 'null')) {
-        checkComparison(visitQuery, left, op, node.left);
+        // Use both Derby descriptors for the first refusal without changing
+        // which operand the legacy check visits or the diagnostic it emits.
+        const leftType = derbyTypeOf(node.left);
+        const rightType = derbyTypeOf(node.right);
+        const like = op === 'LIKE' || op === 'NOT LIKE';
+        const likeProof = like ? derbyLikeRefusal(leftType, rightType) : undefined;
+        checkComparison(visitQuery, left, op, node.left, {
+          proof: like && (left === 'binary' || left === 'nonComparable') ? likeProof : undefined,
+          peer: rightType,
+        });
         const subquery =
           right === 'unknown' && (op === 'IN' || op === 'NOT IN') && node.right.type === 'expr_list'
             ? node.right.value.find((value: Node) => value.ast)
             : undefined;
         checkComparison(visitQuery, right, op, node.right, {
-          proof: scalarShapeRefusal(subquery?.ast),
+          proof:
+            like && (right === 'binary' || right === 'nonComparable')
+              ? likeProof
+              : scalarShapeRefusal(subquery?.ast),
+          peer: leftType,
         });
       }
       if (
@@ -1113,12 +1186,11 @@ function resolveExpr(
       ) {
         if (![left, right].every((kind) => kind === 'binary' || kind === 'null')) {
           const operand = left === 'binary' ? node.right : node.left;
-          const other = left === 'binary' ? right : left;
+          const bytes = left === 'binary' ? node.left : node.right;
+          const evidence = derbyByteComparisonRefusal(op, derbyTypeOf(bytes), derbyTypeOf(operand));
           const proof =
-            other === 'character' || other === 'decimal' || derbyTypeOf(operand)
-              ? sourceIllegal('mixed-byte-comparison')
-              : undecided('mixed-byte-binding');
-          checkComparison(visitQuery, 'nonComparable', op, operand, { proof });
+            evidence.kind === 'source-illegal' ? evidence : undecided('mixed-byte-binding');
+          checkComparison(visitQuery, 'nonComparable', op, operand, { proof, legacy: 'terminal' });
         }
         if (comparison.has(op)) {
           node.left = binaryComparison(node.left, node.right);
@@ -1264,7 +1336,10 @@ function resolveExpr(
       if (name === key(visitQuery.rowNumberMarker)) return 'other';
       if (name === 'ROW_NUMBER' && !node.over)
         checkComparison(visitQuery, 'unknown', 'ROW_NUMBER() OVER ()', node, {
-          proof: sourceIllegal('derby-window-form'),
+          proof:
+            node.name?.name?.[0]?.type === 'default'
+              ? sourceIllegal('derby-window-form')
+              : undecided('window-or-function'),
         });
       if (
         node.type === 'aggr_func' &&
@@ -1318,7 +1393,9 @@ function resolveExpr(
           if (['SUM', 'AVG', 'TOTAL'].includes(name))
             return typeRefusal(
               name + ' DISTINCT: 数値集約には型付き数値式を指定してください。',
-              sourceIllegal(name === 'TOTAL' ? 'derby-total-aggregate' : 'numeric-aggregate-type'),
+              name !== 'TOTAL' && derbyStringType(derbyTypeOf(args[0]!))
+                ? sourceIllegal('numeric-aggregate-type')
+                : undecided('aggregate-binding'),
               visitQuery.at(args[0]!, name + ' DISTINCT'),
               'd16',
             );
@@ -1672,12 +1749,12 @@ function resolveExpr(
         }
         return typeRefusal(
           'DECIMALを浮動小数点/整数へCASTすると精度を失います。',
-          derbyDecimalCastRefusal(target),
+          derbyDecimalCastRefusal(target, derbyTypeOf(node.expr)),
           visitQuery.at(node, 'CAST'),
           'ordinary',
         );
       }
-      resolvedDerbyTypes.set(node, sqlTypeFamily(target));
+      if (kind !== 'unknown') resolvedDerbyTypes.set(node, sqlTypeFamily(target));
       return declaredValueType(target);
     }
     case 'case': {
@@ -2242,24 +2319,22 @@ function typeParsedSql(
     kind: ValueType | undefined,
     operation: string,
     operand: Node,
-    extra?: { proof?: StatementRefusalProof; derbyType?: string },
+    extra?: TypeCheckEvidence,
   ) {
+    const family = extra?.derbyType ?? derbyTypeOf(operand);
     if (kind === 'computedBinary')
       return typeRefusal(
         `D16(a)区分3 ${operation}: computed binary の生成は許可されません（位置 ${operandOffset(operand, operation) + 1}）。`,
-        positiveD16('computed-binary'),
+        extra?.proof ?? undecided('computed-binary-binding'),
         at(operand, operation),
         'd16',
       );
     if (kind === 'nonComparable')
       return typeRefusal(
         `${operation}: この型は原本で比較・重複比較できません（位置 ${operandOffset(operand, operation) + 1}）。`,
-        extra?.proof ??
-          (operation === 'LIKE' || operation === 'NOT LIKE'
-            ? legalUnsupported('long-character-like')
-            : sourceIllegal('noncomparable-type')),
+        extra?.proof ?? derbyNonComparableRefusal(operation, family),
         at(operand, operation),
-        extra?.proof ? 'terminal' : 'd16',
+        extra?.legacy ?? 'd16',
       );
     if (kind === 'binary') {
       const refusal = operatorComparisonRefusal(
@@ -2269,7 +2344,7 @@ function typeParsedSql(
       if (refusal)
         return typeRefusal(
           `${refusal}（位置 ${operandOffset(operand, operation) + 1}）`,
-          derbyByteComparisonRefusal(operation, extra?.derbyType ?? derbyTypeOf(operand)),
+          extra?.proof ?? derbyByteComparisonRefusal(operation, family, extra?.peer),
           at(operand, operation),
           'd16',
         );
@@ -2701,7 +2776,9 @@ function typeParsedSql(
             : -1;
         const kind =
           position >= 0 ? positions[position]?.kind : visitExpr(group, scope, visitQuery);
-        check(kind, 'GROUP BY', group, { derbyType: positions[position]?.derbyType });
+        check(kind, 'GROUP BY', group, {
+          proof: position >= 0 ? undecided('group-column-position') : undefined,
+        });
         const ordinal = ordinalDecimal(group);
         if (ordinal) Object.assign(group, decimalKey(structuredClone(ordinal)));
         else if (kind === 'decimal') Object.assign(group, decimalKey(structuredClone(group)));
@@ -2727,12 +2804,15 @@ function typeParsedSql(
         const position = order.expr?.type === 'number' ? Number(order.expr.value) - 1 : -1;
         const kind =
           position >= 0 ? positions[position]?.kind : visitExpr(order.expr, scope, visitQuery);
+        const derbyOrdinal = derbyOrderOrdinal(order.expr);
         check(kind, 'ORDER BY', order.expr, {
           derbyType: positions[position]?.derbyType,
           proof:
-            Number.isInteger(position) && position >= positions.length && !wildcard
-              ? sourceIllegal('order-column-position')
-              : undefined,
+            position >= 0 && !derbyOrdinal
+              ? undecided('order-column-position')
+              : derbyOrdinal && position >= positions.length && !wildcard
+                ? sourceIllegal('order-column-position')
+                : undefined,
         });
         const ordinal = ordinalDecimal(order.expr);
         const alias =
@@ -2753,7 +2833,9 @@ function typeParsedSql(
           if (!value)
             return typeRefusal(
               'ORDER BY: 文字列の取得位置を解決できません。',
-              legalUnsupported('order-wildcard-position'),
+              derbyOrdinal
+                ? legalUnsupported('order-wildcard-position')
+                : undecided('order-wildcard-binding'),
               at(order.expr, 'ORDER BY'),
             );
           if (alias) {
@@ -2772,14 +2854,54 @@ function typeParsedSql(
         visitQuery(following, inherited, undefined, true, undefined, deduplicatingUnion),
       );
       const setOperator = key(query.set_op);
+      const setColumns = [...positions, ...followingPositions];
+      // Analyze every corresponding output before assigning provenance to an
+      // existing refusal. A supported first pair says nothing about the rest.
+      // Do not guess Derby's precedence for a chain or width for an opaque *.
+      const twoExplicitArms =
+        !compoundChild &&
+        !following._next &&
+        !wildcard &&
+        Array.isArray(following.columns) &&
+        !following.columns.some((entry: Node) => entry.expr?.column === '*');
+      const pairCompatibility =
+        twoExplicitArms && positions.length === followingPositions.length
+          ? positions.map((column, i) =>
+              derbyCompoundPair(column.derbyType, followingPositions[i]!.derbyType),
+            )
+          : [];
+      const allCompatible =
+        pairCompatibility.length > 0 && pairCompatibility.every((pair) => pair === true);
+      const mismatch = pairCompatibility.includes(false)
+        ? sourceIllegal('compound-column-types')
+        : undefined;
+      // A storable pair can still be nonorderable (e.g. BLOB with BLOB).
+      // An earlier byte-policy check must not hide that within the same set.
+      const setFailure =
+        mismatch ??
+        (allCompatible &&
+        setColumns.some(
+          ({ derbyType }) =>
+            derbySetComparisonRefusal(setOperator, derbyType).kind === 'source-illegal',
+        )
+          ? sourceIllegal('noncomparable-type')
+          : undefined);
       if (setOperator !== 'UNION ALL')
-        for (const column of [...positions, ...followingPositions])
+        for (const column of setColumns) {
+          const blocked = column.kind === 'binary' || column.kind === 'nonComparable';
+          const proof = !blocked
+            ? undefined
+            : allCompatible
+              ? derbySetComparisonRefusal(setOperator, column.derbyType)
+              : undecided('compound-column-binding');
           check(column.kind, setOperator, column.unresolved ?? query, {
             derbyType: column.derbyType,
+            proof: setFailure ?? proof,
           });
+        }
       if (
         !['UNION', 'UNION ALL'].includes(setOperator) &&
-        [...positions, ...followingPositions].some((column) => column.kind === 'character')
+        setColumns.some((column) => column.kind === 'character')
       ) {
         const policy =
           positions.length === followingPositions.length &&
@@ -2790,21 +2912,12 @@ function typeParsedSql(
               (kind === 'null' && next === 'character')
             );
           });
-        const illegal = positions.findIndex(({ kind, derbyType }, i) => {
-          const next = followingPositions[i];
-          if (!next) return false;
-          return kind === 'character'
-            ? derbyCharacterCompoundRefusal(next.derbyType).kind === 'source-illegal'
-            : next.kind === 'character' &&
-                derbyCharacterCompoundRefusal(derbyType).kind === 'source-illegal';
-        });
         return typeRefusal(
           '文字列の集合演算は重複比較の空白補完を保証できません。UNION ALLまたは固定検索条件を使用してください。',
-          policy
-            ? positiveD16('character-set-policy')
-            : illegal >= 0
-              ? sourceIllegal('compound-column-types')
-              : undecided('character-set-binding'),
+          setFailure ??
+            (policy && allCompatible && derbyDeduplicatingSetOp(setOperator)
+              ? positiveD16('character-set-policy')
+              : undecided('character-set-binding')),
           compoundAt(query, following),
           policy ? 'd16' : 'terminal',
         );
@@ -2828,9 +2941,7 @@ function typeParsedSql(
           )
             return typeRefusal(
               '集合演算の同じ位置に互換性のない文字列型があります。明示的なCASTを指定してください。',
-              derbyCharacterCompoundRefusal(
-                kind === 'character' ? next.derbyType : first.derbyType,
-              ),
+              mismatch ?? undecided('compound-column-types'),
               compoundAt(query, following),
             );
           else if (kind !== 'nonComparable' && next.kind === 'decimal') kind = 'decimal';
@@ -2946,6 +3057,10 @@ function typeParsedSql(
               const column = positions[index]!;
               check(column.kind, 'ORDER BY', column.unresolved ?? expr, {
                 derbyType: column.derbyType,
+                proof:
+                  expr.type === 'number' && !derbyOrderOrdinal(expr)
+                    ? undecided('order-column-position')
+                    : undefined,
               });
               if (column.kind === 'character') {
                 if (
@@ -2954,7 +3069,7 @@ function typeParsedSql(
                 )
                   return typeRefusal(
                     'ORDER BY: 集合演算の文字列には一意のAS別名を指定してください。',
-                    expr.type === 'number'
+                    derbyOrderOrdinal(expr)
                       ? legalUnsupported('compound-order-projection')
                       : undecided('compound-order-binding'),
                     at(expr, 'ORDER BY'),

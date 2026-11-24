@@ -27,7 +27,9 @@ table.fields = (
     N: 'DECIMAL',
     S: 'VARCHAR',
     L: 'LONGVARCHAR',
+    CLOBVAL: 'CLOB',
     K: 'VARBINARY',
+    H: 'BOOLEAN',
     B: 'BLOB',
   }) as [string, ModelField['type']][]
 ).map(([id, type]) => ({ ...newField(id, id), type }));
@@ -64,7 +66,10 @@ const readCases: [
     'derby-window-form',
   ],
   ['SELECT ABS(N) OVER FROM T', 'OVER', 'undecided', 'window-or-alias'],
+  ['SELECT Z FROM (SELECT ID FROM T ) OVER (Z)', 'OVER', 'undecided', 'window-or-alias'],
+  ['SELECT ID FROM T -- ROW_NUMBER() OVER (ORDER BY ID)', 'OVER', 'undecided', 'window-or-alias'],
   ['SELECT ROW_NUMBER() FROM T', 'ROW_NUMBER', 'source-illegal', 'derby-window-form'],
+  ['SELECT "ROW_NUMBER"() FROM T', '"ROW_NUMBER"', 'undecided', 'window-or-function'],
   [
     'SELECT COUNT(DISTINCT S) OVER (PARTITION BY ID) FROM T',
     'COUNT',
@@ -73,7 +78,7 @@ const readCases: [
   ],
   ['SELECT SUM(DISTINCT S) FROM T', 'S) FROM', 'source-illegal', 'numeric-aggregate-type', 'd16'],
   ['SELECT AVG(DISTINCT S) FROM T', 'S) FROM', 'source-illegal', 'numeric-aggregate-type', 'd16'],
-  ['SELECT TOTAL(DISTINCT S) FROM T', 'S) FROM', 'source-illegal', 'derby-total-aggregate', 'd16'],
+  ['SELECT TOTAL(DISTINCT S) FROM T', 'S) FROM', 'undecided', 'aggregate-binding', 'd16'],
   [
     "SELECT (SELECT ('a' || ' ') FROM T) AS V FROM T",
     '||',
@@ -107,14 +112,55 @@ const readCases: [
     'long-character-like',
     'd16',
   ],
+  [
+    "SELECT ID FROM T WHERE CLOBVAL LIKE 'a%'",
+    'CLOBVAL',
+    'legal-unsupported',
+    'long-character-like',
+    'd16',
+  ],
+  [
+    "SELECT ID FROM T WHERE CLOBVAL NOT LIKE 'a%'",
+    'CLOBVAL',
+    'legal-unsupported',
+    'long-character-like',
+    'd16',
+  ],
+  [
+    'SELECT ID FROM T WHERE S LIKE CLOBVAL',
+    'CLOBVAL',
+    'legal-unsupported',
+    'long-character-like',
+    'd16',
+  ],
+  [
+    "SELECT ID FROM T WHERE CLOBVAL='abc'",
+    'CLOBVAL',
+    'source-illegal',
+    'noncomparable-type',
+    'd16',
+  ],
+  [
+    'SELECT ID FROM T WHERE CLOBVAL LIKE MISSING',
+    'CLOBVAL',
+    'undecided',
+    'like-operand-binding',
+    'd16',
+  ],
   ['SELECT DISTINCT B FROM T', 'B', 'source-illegal', 'noncomparable-type', 'd16'],
   ['SELECT ID FROM T ORDER BY K', 'K', 'd16', 'plain-byte-policy', 'd16'],
   ["SELECT ID FROM T WHERE K LIKE X'01'", 'K LIKE', 'source-illegal', 'byte-predicate-type', 'd16'],
   ['SELECT ID FROM T WHERE K=1', '1', 'source-illegal', 'mixed-byte-comparison'],
+  ['SELECT ID FROM T WHERE K < 1', 'K <', 'source-illegal', 'mixed-byte-comparison', 'd16'],
+  ['SELECT ID FROM T WHERE 1 < K', 'K', 'source-illegal', 'mixed-byte-comparison', 'd16'],
+  ['SELECT ID FROM T WHERE K < MISSING', 'K <', 'undecided', 'mixed-byte-binding', 'd16'],
+  ["SELECT ID FROM T WHERE K < X'02'", 'K <', 'd16', 'plain-byte-policy', 'd16'],
   ['SELECT ID FROM T WHERE K IN (1,1)', 'IN', 'undecided', 'mixed-byte-binding'],
   ["SELECT K || X'20' FROM T", 'K ||', 'd16', 'computed-binary', 'd16'],
   ['SELECT ID FROM T ORDER BY MISSING', 'MISSING', 'undecided', 'unresolved-binding'],
   ['SELECT ID FROM T ORDER BY 2', '2', 'source-illegal', 'order-column-position'],
+  ['SELECT ID FROM T ORDER BY 2.0', 'ORDER BY', 'undecided', 'order-column-position'],
+  ['SELECT ID FROM T ORDER BY 2147483648', 'ORDER BY', 'undecided', 'order-column-position'],
   ['SELECT * FROM T FETCH FIRST 1 ROW ONLY', 'FIRST', 'undecided', 'sqlite-parser-grammar'],
   [
     'SELECT CAST(N AS REAL) FROM T',
@@ -158,6 +204,41 @@ const readCases: [
   ],
   ['SELECT S FROM T UNION SELECT ID FROM T', 'UNION', 'source-illegal', 'compound-column-types'],
   [
+    'SELECT S,ID FROM T UNION DISTINCT SELECT S,ID FROM T',
+    'UNION',
+    'd16',
+    'character-set-policy',
+    'd16',
+  ],
+  [
+    'SELECT S,ID FROM T UNION DISTINCT SELECT S,N FROM T',
+    'UNION',
+    'd16',
+    'character-set-policy',
+    'd16',
+  ],
+  [
+    'SELECT S,ID FROM T UNION DISTINCT SELECT S,S FROM T',
+    'UNION',
+    'source-illegal',
+    'compound-column-types',
+    'd16',
+  ],
+  [
+    'SELECT S,ID FROM T UNION DISTINCT SELECT S,H FROM T',
+    'UNION',
+    'source-illegal',
+    'compound-column-types',
+    'd16',
+  ],
+  [
+    'SELECT S,ID FROM T UNION DISTINCT SELECT S,ABS(ID) FROM T',
+    'UNION',
+    'undecided',
+    'character-set-binding',
+    'd16',
+  ],
+  [
     'SELECT * FROM (SELECT NULL AS V FROM T) Q UNION SELECT S FROM T',
     'UNION',
     'undecided',
@@ -199,19 +280,77 @@ test('saved normalization refusal retains its first reason/position after privat
   });
 });
 
-test('the type-only prepared write pass also marks computed-byte origins', () => {
-  const sql = "SELECT K || X'20' FROM T";
+test.each([
+  ["K || X'20'", 'd16', 'computed-binary'],
+  ['CAST(K AS INTEGER)', 'source-illegal', 'binary-cast-type'],
+  ["CAST(X'01' AS INTEGER)", 'source-illegal', 'binary-cast-type'],
+  ['CAST(B AS INT)', 'source-illegal', 'binary-cast-type'],
+  ['CAST(MISSING AS BLOB)', 'undecided', 'computed-binary-binding'],
+  ['CAST(K AS BLOB)', 'undecided', 'computed-binary-binding'],
+  ['K || S', 'undecided', 'computed-binary-binding'],
+  ['K + 1', 'undecided', 'computed-binary-binding'],
+])('computed-byte origin at both scan and typed sites: %s', (expr, kind, reason) => {
+  const sql = `SELECT ${expr} FROM T`;
   const { ast } = parseTypedOperatorTree(sql);
+  for (const error of [
+    thrown(() => transformTypedOperatorSql(document, sql)),
+    thrown(() =>
+      transformTypedOperatorSql(document, sql, tables, false, { query: ast, clause: 'SET' }),
+    ),
+  ]) {
+    expect(operatorStatementRefusal(error)).toEqual({
+      kind,
+      reason,
+      source: 'raw-sql',
+      offset: sql.indexOf(expr),
+    });
+    expect(isTerminalHostError(error)).toBe(true);
+    expect(operatorRefusalKind(error)).toBe('d16');
+    expect(error.message).toContain('computed binary の生成は許可されません（位置 8）。');
+  }
+});
+
+test('a mixed ordering keeps the first byte refusal and its public text', () => {
+  const run = (right: string) =>
+    thrown(() => transformTypedOperatorSql(document, `SELECT ID FROM T WHERE K < ${right}`));
+  const illegal = run('1');
+  const legal = run("X'02'");
+  expect(illegal.message).toBe(legal.message);
+  expect(operatorRefusalKind(illegal)).toBe(operatorRefusalKind(legal));
+});
+
+test('a compatible but nonorderable set column also outranks byte policy', () => {
   const error = thrown(() =>
-    transformTypedOperatorSql(document, sql, tables, false, { query: ast, clause: 'SET' }),
+    transformTypedOperatorSql(document, 'SELECT K,B FROM T UNION DISTINCT SELECT K,B FROM T'),
   );
-  expect(operatorStatementRefusal(error)).toEqual({
-    kind: 'd16',
-    reason: 'computed-binary',
-    source: 'raw-sql',
-    offset: sql.indexOf('K'),
-  });
   expect(operatorRefusalKind(error)).toBe('d16');
+  expect(operatorStatementRefusal(error)).toMatchObject({
+    kind: 'source-illegal',
+    reason: 'noncomparable-type',
+  });
+});
+
+test('a compound type mismatch outranks byte policy without moving the legacy refusal', () => {
+  const run = (left: string) =>
+    thrown(() =>
+      transformTypedOperatorSql(
+        document,
+        `SELECT S,${left} FROM T UNION DISTINCT SELECT S,K FROM T`,
+      ),
+    );
+  const illegal = run('ID');
+  const legal = run('K ');
+  expect(illegal.message).toBe(legal.message);
+  expect(operatorRefusalKind(illegal)).toBe('d16');
+  expect(operatorRefusalKind(legal)).toBe('d16');
+  expect(operatorStatementRefusal(illegal)).toMatchObject({
+    kind: 'source-illegal',
+    reason: 'compound-column-types',
+  });
+  expect(operatorStatementRefusal(legal)).toMatchObject({
+    kind: 'd16',
+    reason: 'plain-byte-policy',
+  });
 });
 
 // These shape checks are defensive contracts for the prepared AST. Break
