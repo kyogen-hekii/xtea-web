@@ -129,6 +129,7 @@ import {
   AggregateStorageWriteError,
   isAggregateCheckDiagnostic,
   loadAggregateAsync,
+  loadBorrowedAggregateAsync,
   applicationFieldOptions,
   validateAggregateAdditionDraft,
   aggregateSqlChanges,
@@ -1456,6 +1457,118 @@ export class BorrowedXf000Execution {
       boot?.close?.dispose();
       boot?.command.dispose();
       vm.dispose();
+    }
+  }
+}
+
+/** Private XF310 invocation load on a host-admitted borrow. No public entry selects
+ * this path. Key input and retained edit actions still belong to their own stages. */
+export async function loadBorrowedAggregateInvocation(
+  tx: ApplicationTransactionCoordinator<DatabaseSync>,
+  owner: TransactionOwner,
+  functionId: string,
+  key: RecordValues,
+  parameters: ScriptParameters,
+  options: Readonly<{
+    transfer?: MapTransfer;
+    onStatus?: (text: string) => void;
+  }> = {},
+) {
+  const diagnostics: string[] = [];
+  let closing = false;
+  let rules: RuleExecution | undefined;
+  let projection: RegisteredOfferProjection | undefined;
+  const close = new OwnerClose(
+    'XF310',
+    () => {
+      closing = true;
+    },
+    { coordinator: tx, owner },
+  );
+  try {
+    const { sessionId, definitionRevision, definitionId } = tx.session;
+    const { db, document } = tx.manual(owner, (view) => {
+      const bound = runtimeApplication(view);
+      if (
+        !view.isTransaction ||
+        runtimeSession(view).id !== sessionId ||
+        bound.revision !== definitionRevision ||
+        bound.document.id !== definitionId ||
+        !bound.document.functions.some((fn) => fn.id === functionId && fn.type === 'XF310')
+      )
+        throw new Error('Invalid borrowed XF310 load binding.');
+      authorizeConnection(view);
+      return { db: view, document: bound.document };
+    });
+    const assertView = () =>
+      tx.manual(owner, (view) => {
+        // The unported connection-switch path cannot run a phase on a stale view.
+        if (view !== db || !view.isOpen || !view.isTransaction)
+          throw new Error('XF310 load lost its bound view.');
+        authorizeConnection(view);
+      });
+    projection = new RegisteredOfferProjection(tx, owner, document);
+    rules = new RuleExecution(
+      db,
+      document,
+      functionId,
+      parameters,
+      options.transfer,
+      { put: { RETURN_CODE: '21' }, remove: [] },
+      { main: close },
+      projection,
+    );
+    rules.onGeneratedReadFailure = (message) => diagnostics.push(message);
+    await rules.enableAsync(async (input) => {
+      if (input.action !== 'status')
+        throw terminalHostError(new Error('Unported XF310 load control: ' + input.action));
+      try {
+        assertView();
+        options.onStatus?.(String(input.args[0] ?? ''));
+        assertView();
+      } catch (error) {
+        throw terminalHostError(error);
+      }
+      return null;
+    });
+    assertView();
+    const snapshot = await loadBorrowedAggregateAsync(db, rules, functionId, key, {
+      isClosing: () => closing,
+      onFault: (error) => {
+        diagnostics.push(error.message);
+        assertView();
+        const rewound = tx.rewind(owner);
+        if (rewound.kind !== 'rewound')
+          throw terminalHostError(
+            rewound.kind === 'terminal' && rewound.fault.kind === 'failed'
+              ? rewound.fault.cause
+              : new Error('XF310 load could not rewind the Session.'),
+          );
+        assertView();
+        rules!.signalOwnerClose(close, { origin: 'native-catch', error });
+      },
+    });
+    assertView();
+    if (!snapshot) {
+      const maps = rules.snapshotMaps(true);
+      validateReturnMap(maps.returnMap, functionId);
+      return {
+        kind: 'closed',
+        ...maps,
+        normalErrorReturn: maps.returnMap.RETURN_CODE === '99',
+        diagnostics,
+      } as const;
+    }
+    return { kind: 'loaded', snapshot, diagnostics } as const;
+  } catch (cause) {
+    const error = terminalHostError(cause);
+    if (tx.activeEpoch(owner)) tx.failOwner(owner, { kind: 'failed', cause: error });
+    throw error;
+  } finally {
+    try {
+      projection?.close();
+    } finally {
+      rules?.close();
     }
   }
 }

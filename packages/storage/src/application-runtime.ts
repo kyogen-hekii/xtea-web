@@ -1350,9 +1350,10 @@ function* listRecordSteps(
   limit = 50,
   fullList = false,
   readEvents = 'AR',
-  readCompleted?: (lastRow?: AppRecord) => void,
+  readCompleted?: (lastRow?: AppRecord, liveScope?: RecordValues) => void,
   aggregateCandidate = false,
   nativeHeaderRead?: { primaryAccepted: () => void; scope: RecordValues },
+  onAggregateReferenceFault?: (error: RuleScriptError) => void,
 ): RuleSteps<AppPage> {
   if (
     !preview &&
@@ -1535,6 +1536,7 @@ function* listRecordSteps(
       );
   let readCount = 0;
   let lastReadRecord: AppRecord | undefined;
+  let lastLiveScope: RecordValues | undefined;
   // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
   for (const row of sourceRows) {
     readCount++;
@@ -1610,6 +1612,7 @@ function* listRecordSteps(
       return selected;
     };
     let values: RecordValues;
+    let seededOnFault: RecordValues | undefined;
     if (nativeHeaderRead && !evaluated?.where && !Object.keys(reflections).length)
       nativeHeaderRead.primaryAccepted();
     try {
@@ -1660,7 +1663,15 @@ function* listRecordSteps(
         if (transientReadScope) rules.releaseListReadScope(readScope, false);
         continue;
       }
-      throw error;
+      if (!onAggregateReferenceFault || !isOrdinaryScriptFault(error)) throw error;
+      // XF310.java:1399–1405,1519–1534: the failed phase doesn't copy its
+      // columns to the row Map. Keep the last seeded values there, and retain
+      // the actual live cells separately for summary (including partial edits).
+      onAggregateReferenceFault(error);
+      seededOnFault = { ...readScope };
+      rules.collectAfterScriptError(table, {}, readScope);
+      rules.setupByteaTypes(readScope);
+      values = readScope;
     }
 
     // Final selection follows terminal AR(), and synchronizes guest setters too.
@@ -1671,7 +1682,7 @@ function* listRecordSteps(
       ...item,
       // Native XF300 reuses its column cells for the next source row. Offered
       // records are immutable row snapshots, not aliases of that live binding.
-      values: nativeHeaderRead ? { ...values } : values,
+      values: seededOnFault ?? (nativeHeaderRead ? { ...values } : values),
       ...(Object.keys(displayValues).length ? { displayValues } : {}),
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
       ...(!preview && ['XF100', 'XF110'].includes(fn.type)
@@ -1689,6 +1700,7 @@ function* listRecordSteps(
         : {}),
     };
     lastReadRecord = readRecord;
+    lastLiveScope = readScope;
     if (selected) records.push(readRecord);
     if (transientReadScope) rules.releaseListReadScope(readScope, selected, displayValues);
     if (pageComplete()) break;
@@ -1706,7 +1718,7 @@ function* listRecordSteps(
     rules.releaseListReadScope(lastReadRecord.values);
   }
   // XF310 header AS keeps the cursor's final row, not the filtered/display tail.
-  readCompleted?.(lastReadRecord);
+  readCompleted?.(lastReadRecord, lastLiveScope);
   const choices = screenChoices(db, document, table, fn);
   const continuation = pagedRead
     ? {
@@ -3123,6 +3135,7 @@ function* loadHeaderSteps(
   key: RecordValues,
   readEvents = 'AR',
   scope: RecordValues = {},
+  closedBeforeOffer?: () => boolean,
 ): RuleSteps<AppRecord> {
   const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
@@ -3199,6 +3212,7 @@ function* loadHeaderSteps(
     scope,
     readEvents,
   );
+  if (closedBeforeOffer?.()) return { ...item, values };
   const displayValues = rules.binaryDisplayValues(scope);
   return {
     ...item,
@@ -5067,11 +5081,32 @@ function assertRuleChoices(
       fail('候補から選択してください。', source);
   }
 }
-function loadAggregate(...args: Parameters<typeof loadAggregateSteps>): AppAggregate {
+type AggregateLoadArgs = [
+  db: DatabaseSync,
+  rules: RuleExecution,
+  functionId: string,
+  key: RecordValues,
+  retainedHeader?: RecordValues,
+  isClosing?: () => boolean,
+];
+function loadAggregate(...args: AggregateLoadArgs): AppAggregate {
   return runRuleSteps(args[1], loadAggregateSteps(...args));
 }
-export function loadAggregateAsync(...args: Parameters<typeof loadAggregateSteps>) {
+export function loadAggregateAsync(...args: AggregateLoadArgs) {
   return runRuleStepsAsync(args[1], loadAggregateSteps(...args));
+}
+/** Private load-only boundary. No snapshot is built for a closed owner. */
+export function loadBorrowedAggregateAsync(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  functionId: string,
+  key: RecordValues,
+  native: { isClosing: () => boolean; onFault: (error: RuleScriptError) => void },
+) {
+  return runRuleStepsAsync(
+    rules,
+    loadAggregateSteps(db, rules, functionId, key, undefined, native.isClosing, native.onFault),
+  );
 }
 const emptyAggregateDetailScopes = new WeakMap<RuleExecution, RecordValues>();
 /** Header summary/after scripts keep the final detail scope active (XF310:1579/1644/1744).
@@ -5102,6 +5137,10 @@ function aggregateHeaderScope(
 }
 const incompleteAggregateReads = new WeakSet<AppAggregate>();
 
+function loadAggregateSteps(...args: AggregateLoadArgs): RuleSteps<AppAggregate>;
+function loadAggregateSteps(
+  ...args: [...AggregateLoadArgs, onNativeFault: (error: RuleScriptError) => void]
+): RuleSteps<AppAggregate | undefined>;
 function* loadAggregateSteps(
   db: DatabaseSync,
   rules: RuleExecution,
@@ -5109,8 +5148,10 @@ function* loadAggregateSteps(
   key: RecordValues,
   retainedHeader?: RecordValues,
   isClosing?: () => boolean,
-): RuleSteps<AppAggregate> {
-  const { document, revision, fn, table, headerTable, detail } = aggregateContext(db, functionId);
+  onNativeFault?: (error: RuleScriptError) => void,
+): RuleSteps<AppAggregate | undefined> {
+  const ctx = aggregateContext(db, functionId);
+  const { document, revision, fn, headerTable, detail } = ctx;
   const failuresBeforeRead = rules.generatedReadFailures;
   rules.beginAggregateRead(); // Reload with no rows must not reuse a previous collection's tail.
   // The function owns its header fields regardless of whether HeaderKeyFields is
@@ -5122,26 +5163,64 @@ function* loadAggregateSteps(
   // retained reference objects keep their identity/state and typed NULL sentinels.
   initializeReferenceFields(db, document, headerTable, headerScope);
   rules.initialize(headerTable, key, headerScope);
-  const header = yield* loadHeaderSteps(
-    db,
-    rules,
-    document,
-    headerTable,
-    fn,
-    key,
-    'AR,BU',
-    headerScope,
-  );
+  let header: AppRecord;
+  try {
+    header = yield* loadHeaderSteps(
+      db,
+      rules,
+      document,
+      headerTable,
+      fn,
+      key,
+      'AR,BU',
+      headerScope,
+      onNativeFault ? isClosing : undefined,
+    );
+  } catch (error) {
+    if (!onNativeFault || !isOrdinaryScriptFault(error)) throw error;
+    onNativeFault(error);
+    return;
+  }
 
   // XF310.execute:468–476 checks isClosing after the header fetch and
   // before reading detail rows or running header AS.
   if (isClosing?.())
-    return { header, rows: [], detailId: detail.id, definitionRevision: revision, revision: '' };
+    return onNativeFault
+      ? undefined
+      : { header, rows: [], detailId: detail.id, definitionRevision: revision, revision: '' };
+  try {
+    return yield* loadAggregateDetails(
+      db,
+      rules,
+      ctx,
+      header,
+      failuresBeforeRead,
+      isClosing,
+      onNativeFault,
+    );
+  } catch (error) {
+    // XF310.java:1591–1594: the outer BR/summary catch exits the detail
+    // list. Unlike a caught per-row reference failure, it cannot resume it.
+    if (!onNativeFault || !isOrdinaryScriptFault(error)) throw error;
+    onNativeFault(error);
+  }
+}
+
+function* loadAggregateDetails(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  { document, revision, fn, table, headerTable, detail }: ReturnType<typeof aggregateContext>,
+  header: AppRecord,
+  failuresBeforeRead: number,
+  isClosing?: () => boolean,
+  onNativeFault?: (error: RuleScriptError) => void,
+): RuleSteps<AppAggregate | undefined> {
   const scoped = detailFunction(fn, detail);
   const prequeryBr = detailPrequeryBr(table, scoped, detail);
   if (prequeryBr)
     yield [table, scoped, {}, 'BR', '', undefined, { ...header.values }, undefined, true, 'QUERY'];
   let finalRead: AppRecord | undefined;
+  let finalLiveScope: RecordValues | undefined;
   const rows = (yield* listRecordSteps(
     db,
     rules,
@@ -5155,9 +5234,13 @@ function* loadAggregateSteps(
     1000,
     false,
     'AR,BU',
-    (lastRow) => {
+    (lastRow, liveScope) => {
       finalRead = lastRow;
+      finalLiveScope = liveScope;
     },
+    false,
+    undefined,
+    onNativeFault,
   )).records;
   const summaryScope = aggregateHeaderScope(
     db,
@@ -5165,7 +5248,7 @@ function* loadAggregateSteps(
     document,
     table,
     header.values,
-    finalRead?.values,
+    (onNativeFault ? finalLiveScope : undefined) ?? finalRead?.values,
     [...headerTable.scripts, ...fn.scripts].some((script) =>
       matchesRuleEvent(script, 'AR,BU', 'AS()'),
     ),
@@ -5181,6 +5264,9 @@ function* loadAggregateSteps(
     undefined,
     false,
   ];
+  // A close inside the detail traversal doesn't skip the summary, but it
+  // does suppress offers and add-on-open (XF310.java:529–545).
+  if (onNativeFault && isClosing?.()) return;
   if (finalRead) finalRead.fieldStates = offeredStates(rules, summaryScope);
   for (const [id, value] of Object.entries(summarized))
     header.values[headerTable.id + '.' + id] = value;
