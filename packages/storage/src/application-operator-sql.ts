@@ -25,7 +25,11 @@ import {
   type SqlNode,
   type SqlToken,
 } from './application-operator-input';
-import { assertGuestOperatorFunctions, guestOperatorFunctionRefusal } from './application-sql';
+import {
+  assertGuestOperatorFunctions,
+  guestOperatorFunctionNames,
+  guestOperatorFunctionRefusal,
+} from './application-sql';
 import {
   compileDefinitionOperatorWrite,
   parseOperatorWrite,
@@ -127,6 +131,11 @@ export function preflightOperatorOrder(
   });
 }
 
+type AdmittedReadCompilation = AdmittedOperatorRead & {
+  tables: ReadonlyMap<string, ModelTable>;
+  functionNames: ReadonlySet<string>;
+};
+
 /** Only the shared type translator can produce this plan input. */
 class TranslatedReadSql {
   private constructor(
@@ -154,7 +163,7 @@ class TranslatedReadSql {
     document: ModelDocument,
     tables: ReadonlyMap<string, ModelTable>,
     text: string,
-    input: SqlInput | AdmittedOperatorRead,
+    input: SqlInput | AdmittedReadCompilation,
     lowerDecimalReal: boolean,
   ) {
     return TranslatedReadSql.compile((projection) =>
@@ -163,7 +172,9 @@ class TranslatedReadSql {
         projection,
         lowerDecimalReal,
         validate: () => {
-          assertGuestOperatorFunctions(db, text);
+          // Newly registered query helpers all use the reserved XTEA_
+          // namespace. A snapshot plus that namespace gives the same check.
+          assertGuestOperatorFunctions(db, text, 'tree' in input ? input.functionNames : undefined);
           validateOperatorRead(text);
         },
       }),
@@ -206,12 +217,12 @@ function operatorTables(
   return tables;
 }
 
-/** The admitted-tree caller stops at typing, before physical resolution. */
+/** The admitted-tree caller supplies catalog snapshots and stops before physical resolution. */
 export function compileOperatorRead(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-  admitted: AdmittedOperatorRead,
+  admitted: AdmittedReadCompilation,
 ): void;
 export function compileOperatorRead(
   db: DatabaseSync,
@@ -224,12 +235,10 @@ export function compileOperatorRead(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-  input: SqlInput | AdmittedOperatorRead = { kind: 'read', text },
+  input: SqlInput | AdmittedReadCompilation = { kind: 'read', text },
   lowerDecimalReal = false,
 ) {
-  // In particular, do not substitute a logical-ID-only map at construction:
-  // installed aliases can resolve or make an operand ambiguous before typing.
-  const tables = operatorTables(db, document);
+  const tables = 'tree' in input ? input.tables : operatorTables(db, document);
   const translated = TranslatedReadSql.guest(db, document, tables, text, input, lowerDecimalReal);
   if ('tree' in input) return;
   return resolveTranslatedOperatorRead(db, document, translated, tables);
@@ -275,7 +284,7 @@ type AuthorizationSource = {
  * that masked an authored call. Tokens just supply spelling and offsets for
  * the remaining AST calls; compiler-inserted markers are not authored calls. */
 function authorizeOperatorConstruction(
-  db: DatabaseSync,
+  registeredFunctions: () => ReadonlySet<string>,
   ast: SqlNode,
   tables: ReadonlyMap<string, ModelTable>,
   tokens: readonly SqlToken[],
@@ -314,6 +323,7 @@ function authorizeOperatorConstruction(
     tree,
   };
   rememberCalls(root);
+  let frameSyntax: OperatorSqlSyntax | undefined;
   visitOperatorStatement(
     ast,
     root,
@@ -350,12 +360,10 @@ function authorizeOperatorConstruction(
             rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
         } catch (error) {
           if (!(error instanceof OperatorSqlSyntax)) throw error;
-          // The parent parser accepted a masked frame, not this hidden query.
-          // A failed fragment parse cannot certify authorization of its sources.
-          operatorRefusal(
-            'authorization',
-            `TableOperator SQL: 窓枠の副問合せの参照を確認できません（位置 ${offset + 1}）。`,
-          );
+          // Unparsed is not an authorization refusal. Still inspect any
+          // other spans and the outer AST for positive reference evidence.
+          frameSyntax ??= error;
+          continue;
         }
         const child: AuthorizationSource = {
           tree: fragment,
@@ -385,10 +393,11 @@ function authorizeOperatorConstruction(
     },
   );
   const refusal = guestOperatorFunctionRefusal(
-    db,
     [...calls.values()].sort((a, b) => a.offset - b.offset),
+    registeredFunctions,
   );
   if (refusal) operatorRefusal('authorization', refusal);
+  if (frameSyntax) throw frameSyntax; // Native decision only, no typing proof.
 }
 
 /** Resource admission and scoped authorization before the native decision.
@@ -402,6 +411,8 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
   // SQL whitespace, not the Java constructor's exact space-delimited prefix.
   const write = /^\s*(INSERT|UPDATE|DELETE)\b/i.exec(text)?.[1]?.toLowerCase();
   const leading = text.length - text.trimStart().length;
+  let functionNames: ReadonlySet<string> | undefined;
+  const registeredFunctions = () => (functionNames ??= guestOperatorFunctionNames(db));
   let constructed: T | undefined;
   try {
     return withGuestOperatorSql(
@@ -422,7 +433,7 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
       ({ ast, parsed }, tokens) => {
         if (write) preflightWriteExpressions(ast);
         authorizeOperatorConstruction(
-          db,
+          registeredFunctions,
           ast,
           operatorDefinitionTables(document, 'last'),
           tokens,
@@ -434,8 +445,19 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
         const native = construct();
         if (native.outcome !== 'constructed') return native;
         constructed = native;
-        if (parsed) compileOperatorRead(db, document, text, { tree: parsed, tokens });
-        else compileDefinitionOperatorWrite(document, text, write!, ast, tokens);
+        if (parsed) {
+          // Use the public alias binding, then supply metadata only. The
+          // admitted public compiler does not use the connection at all.
+          const tables = operatorTables(db, document);
+          compileOperatorRead(db, document, text, {
+            tree: parsed,
+            tokens,
+            tables,
+            functionNames: tokens.some((token) => token.text === '(')
+              ? registeredFunctions()
+              : new Set(),
+          });
+        } else compileDefinitionOperatorWrite(document, text, write!, ast, tokens);
         return native;
       },
     );

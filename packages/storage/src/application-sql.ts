@@ -81,10 +81,13 @@ export function registerQueryFunctions(db: DatabaseSync) {
   registerDerbyQueryAggregates(db);
   registered.add(db);
 }
-/** Check original guest text, not the lowered SQL that legitimately calls these
- * functions. Use SQLite's registration metadata rather than duplicating the
- * predicate, aggregate and native function names here. */
-export function assertGuestOperatorFunctions(db: DatabaseSync, text: string) {
+/** Run the public lexical check on authored SQL. The admitted-tree compiler
+ * supplies an existing metadata snapshot instead of registering on the DB. */
+export function assertGuestOperatorFunctions(
+  db: DatabaseSync,
+  text: string,
+  functionNames?: ReadonlySet<string>,
+) {
   const parts = [
     ...text.matchAll(
       /--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*|\(|[^\s]/gu,
@@ -97,27 +100,31 @@ export function assertGuestOperatorFunctions(db: DatabaseSync, text: string) {
       : token;
     return [{ name, offset: parts[index]!.index }];
   });
-  if (!calls.length) return;
-  registerQueryFunctions(db);
-  const refusal = guestOperatorFunctionRefusal(db, calls);
+  const refusal = guestOperatorFunctionRefusal(calls, () => {
+    if (functionNames) return functionNames;
+    registerQueryFunctions(db);
+    return guestOperatorFunctionNames(db);
+  });
   if (refusal) throw terminalHostError(new Error(refusal));
 }
 
-/** Share the namespace and existing-registration proof with construction,
- * without registering functions on that path. PRAGMA reads catalog metadata
- * only; the caller must not prepare or run the supplied SQL. */
-export function guestOperatorFunctionRefusal(
-  db: DatabaseSync,
-  calls: readonly { name: string; offset: number }[],
-): string | undefined {
-  if (!calls.length) return undefined;
-  const registered = new Set(
+/** Read only existing connection metadata; never prepare the guest SQL. */
+export function guestOperatorFunctionNames(db: DatabaseSync): ReadonlySet<string> {
+  return new Set(
     db
       .prepare('PRAGMA function_list')
       .all()
       .filter((row) => Number(row.builtin) === 0)
       .map((row) => String(row.name).toUpperCase()),
   );
+}
+
+export function guestOperatorFunctionRefusal(
+  calls: readonly { name: string; offset: number }[],
+  registeredNames: () => ReadonlySet<string>,
+): string | undefined {
+  if (!calls.length) return undefined;
+  const registered = registeredNames();
   for (const { name, offset } of calls) {
     const key = name.toUpperCase();
     // The namespace is also reserved for compiler markers and functions that

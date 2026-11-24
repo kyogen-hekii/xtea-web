@@ -1813,21 +1813,22 @@ export function transformTypedOperatorSql(
           guest?.projection,
           guest?.lowerDecimalReal,
         );
+  const parse = (tokens: SqlToken[]) => {
+    const sql = guest?.normalize?.(tokens) ?? text;
+    guest?.validate?.(sql);
+    return guest?.admitted
+      ? completeTypedParse(guest.admitted.tree)
+      : parseTypedSql(sql, undefined, guest?.syntax);
+  };
   if (guest?.admitted) {
-    const parsed = completeTypedParse(guest.admitted.tree);
-    scan(parsed, guest.admitted.tokens);
+    // Reuse the parsed tree and the resource admission, not a different
+    // validation order. The public lexical refusal can precede typed D16.
+    const { tokens } = guest.admitted;
+    const parsed = parse(tokens);
+    scan(parsed, tokens);
     return compile(parsed);
   }
-  return withGuestOperatorSql(
-    guest?.input ?? { kind: 'read', text },
-    (tokens) => {
-      const sql = guest?.normalize?.(tokens) ?? text;
-      guest?.validate?.(sql);
-      return parseTypedSql(sql, undefined, guest?.syntax);
-    },
-    scan,
-    compile,
-  );
+  return withGuestOperatorSql(guest?.input ?? { kind: 'read', text }, parse, scan, compile);
 }
 
 /** Generated source has already validated its operands/fragments, not yet

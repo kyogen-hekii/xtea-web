@@ -1068,6 +1068,81 @@ test('FIX-1124b 1a r6: construction uses the public first refusal with installed
   }
 });
 
+test.each(['cold', 'warm'] as const)(
+  'FIX-1124b 1a r7: the public lexical refusal precedes typing without registering on a %s connection',
+  (temperature) => {
+    const f = authoredFixture();
+    if (temperature === 'warm') registerQueryFunctions(f.db);
+    f.db.function('registered_scope', () => {
+      throw new Error('must not evaluate the registered function');
+    });
+    const registry = f.db.prepare('PRAGMA function_list');
+    const before = registry.all();
+    expect(before.some((row) => row.name === 'xtea_number_key')).toBe(temperature === 'warm');
+    const scalar = vi.spyOn(f.db, 'function');
+    const aggregate = vi.spyOn(f.db, 'aggregate');
+    const prepare = vi.spyOn(f.db, 'prepare');
+    const exec = vi.spyOn(f.db, 'exec');
+    try {
+      const text =
+        'SELECT COUNT(DISTINCT NOTE) FROM UPPER_T WHERE EXISTS (WITH xtea_scope(ID) AS (SELECT ID FROM UPPER_T) SELECT ID FROM xtea_scope)';
+      const registered = text.replaceAll('xtea_scope', 'registered_scope');
+      expect(f.classify(sqlForm(text))).toMatchObject(constructed);
+      expect(f.classify(sqlForm(registered))).toMatchObject(constructed);
+      expect(
+        f.classify(sqlForm(text.replace('FROM UPPER_T WHERE', 'FROM GONE_T WHERE'))),
+      ).toMatchObject(nativeFailure('missing-db'));
+      const ordinary = text.replaceAll('xtea_scope', 'scope_t');
+      const d16 = assertRefusal(f, ordinary, 'd16', 'no earlier lexical refusal');
+      expect(registry.all()).toEqual(before);
+      expect(scalar).not.toHaveBeenCalled();
+      expect(aggregate).not.toHaveBeenCalled();
+      expect(exec).not.toHaveBeenCalled();
+      expect(prepare.mock.calls.map(([sql]) => sql)).toEqual([
+        'PRAGMA function_list',
+        'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
+        'PRAGMA function_list',
+        'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
+        'PRAGMA function_list',
+        'PRAGMA function_list',
+        'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
+      ]);
+      for (const [sql, name] of [
+        [text, 'xtea_scope'],
+        [registered, 'registered_scope'],
+      ] as const) {
+        const publicError = thrownError(() => compileOperatorRead(f.db, f.document, sql));
+        expect(publicError.message).toBe(
+          `TableOperator SQL: 内部関数 ${name} は指定できません（位置 ${sql.indexOf(name) + 1}）。`,
+        );
+        expect(isTerminalHostError(publicError)).toBe(true);
+        expect(operatorRefusalKind(publicError)).toBeUndefined();
+        expect(operatorStatementRefusal(publicError)).toBeUndefined();
+      }
+      expect(thrownError(() => compileOperatorRead(f.db, f.document, ordinary)).message).toBe(
+        d16.message,
+      );
+      // Snapshot parity relies on any newly installed helper already being
+      // covered by the reserved namespace. Keep this explicit on a cold DB.
+      const oldNames = new Set(before.filter((row) => row.builtin === 0).map((row) => row.name));
+      expect(
+        registry
+          .all()
+          .filter(
+            (row) =>
+              row.builtin === 0 && !oldNames.has(row.name) && !/^xtea_/i.test(String(row.name)),
+          ),
+      ).toEqual([]);
+    } finally {
+      exec.mockRestore();
+      prepare.mockRestore();
+      aggregate.mockRestore();
+      scalar.mockRestore();
+      f.db.close();
+    }
+  },
+);
+
 test('FIX-1124b 1a r5: one bounded guest parse and no public typing before native success', () => {
   const f = authoredFixture();
   const parse = vi.spyOn(operatorParser, 'astify');
@@ -1358,6 +1433,30 @@ test('FIX-1124b 1a r6: erased frame queries retain authored references and their
       'SELECT MIN(DISTINCT ID, (SELECT 1 FROM main.sqlite_schema)) FROM GONE_T',
       'authorization',
       'discarded DISTINCT argument',
+    );
+  } finally {
+    f.db.close();
+  }
+});
+
+test('FIX-1124b 1a r7: malformed frame spans do not invent authorization or hide other evidence', () => {
+  const f = authoredFixture();
+  try {
+    const malformed = 'SELECT SUM(ID) OVER (ORDER BY ID ROWS (SELECT) PRECEDING) FROM GONE_T';
+    expect(f.classify(sqlForm(malformed))).toMatchObject(nativeFailure('missing-db'));
+    expect(f.classify(sqlForm(malformed.replace('GONE_T', 'UPPER_T')))).toMatchObject(constructed);
+    const sibling =
+      'SELECT SUM(ID) OVER (ORDER BY ID ROWS BETWEEN (SELECT) PRECEDING AND (SELECT 1 FROM main.sqlite_schema) FOLLOWING) FROM GONE_T';
+    expect(
+      assertRefusal(f, sibling, 'authorization', 'parseable protected sibling').message,
+    ).toContain(`位置 ${sibling.indexOf('main.sqlite_schema') + 1}）`);
+    const outer = malformed + ' WHERE xtea_upper(ID) = 1';
+    assertRefusal(
+      f,
+      outer,
+      'authorization',
+      'positive outer call after frame syntax',
+      /xtea_upper/,
     );
   } finally {
     f.db.close();
