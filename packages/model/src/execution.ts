@@ -319,6 +319,18 @@ export const executionQuerySchema = z
     query: executeQuerySchema,
   })
   .strict();
+/** Retained row identities are checked against the server's offered row and
+ * revision. Validate entries before building a record: z.record drops __proto__. */
+export const executionSelectionKeySchema = z
+  .custom<Record<string, unknown>>((value) => {
+    if (!value || typeof value !== 'object') return false;
+    const prototype: unknown = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  })
+  .transform((value) => Object.entries(value))
+  .pipe(z.array(z.tuple([recordValuesSchema.keyType, recordValuesSchema.valueType])))
+  .transform((entries) => Object.fromEntries(entries));
+
 export const executionReplySchema = z
   .object({
     stepId: z.uuid(),
@@ -396,11 +408,11 @@ export const executionReplySchema = z
     checked: z.array(z.string().max(128)).optional(),
     inputItems: z.record(z.string().max(128), z.number().int().min(-1).max(199)).optional(),
     selection: z
-      .object({ key: recordValuesSchema, revision: z.string().max(256) })
+      .object({ key: executionSelectionKeySchema, revision: z.string().max(256) })
       .strict()
       .optional(),
     selections: z
-      .array(z.object({ key: recordValuesSchema, revision: z.string().max(256) }).strict())
+      .array(z.object({ key: executionSelectionKeySchema, revision: z.string().max(256) }).strict())
       .optional(),
     selectionDelta: z
       .object({

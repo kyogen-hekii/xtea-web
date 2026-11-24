@@ -930,6 +930,7 @@ export class RuntimePresentationService {
       before.document,
       table,
       definitionSecrets(before.document),
+      !dialog.referenceId,
     );
   }
 
