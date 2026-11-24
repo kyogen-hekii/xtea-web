@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import { newDocument, newField, newTable, type ModelTable } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -14,6 +15,7 @@ import {
   type TableOperatorConstructionRequest,
 } from './application-table-operator';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
+import { isOperatorResourceLimit } from './application-operator-input';
 import { isTerminalHostError } from './errors';
 
 /** FIX-1124b stage 1a matrix. The classifier is private: these tests are its
@@ -66,6 +68,12 @@ function authoredFixture() {
     },
   ];
   store.saveApplication(project, 0, { formatVersion: 2, documents: [document], mappings: [] });
+  // A real, bound sub-DB snapshot: classification must still never attach it.
+  const source = join(mkdtempSync(join(tmpdir(), 'xtea-origin-src-')), 'source.sqlite');
+  const writer = new DatabaseSync(source);
+  writer.exec('CREATE TABLE ledger(ID INTEGER PRIMARY KEY, NOTE TEXT, AMOUNT TEXT)');
+  writer.close();
+  store.bindSubDb(project, 'SUB', source);
   // No apply here: the DB-attributed tables stay in the stored definition, so
   // install the local physical bindings the same way the sub-DB SQL fixture does.
   const db = openDatabase(join(store.root, project, 'data.sqlite3'));
@@ -96,9 +104,10 @@ function authoredFixture() {
     });
     return JSON.parse(state.attributes.Result ?? 'null') as unknown;
   };
-  const classify = (request: Omit<TableOperatorConstructionRequest, 'receiver'>) =>
-    classifyTableOperatorConstruction(db, document, { receiver: 'owner', ...request });
-  return { store, project, document, db, run, classify, upper, stored: document.scripts };
+  const classify = (request: Omit<TableOperatorConstructionRequest, 'receiver'>, doc = document) =>
+    classifyTableOperatorConstruction(db, doc, { receiver: 'owner', ...request });
+  const reload = () => store.application(project).definition.documents[0]!;
+  return { store, project, document, db, run, classify, reload, upper, stored: document.scripts };
 }
 
 function importedFixture() {
@@ -128,7 +137,8 @@ function importedFixture() {
   bind.run(document.id, lowerTable.id, 'imp_lower', JSON.stringify(lowerTable));
   const classify = (request: Omit<TableOperatorConstructionRequest, 'receiver'>, doc = document) =>
     classifyTableOperatorConstruction(db, doc, { receiver: 'owner', ...request });
-  return { store, id, document, db, classify, impTable, lowerTable };
+  const reload = () => store.application(id).definition.documents[0]!;
+  return { store, id, document, db, classify, reload, impTable, lowerTable };
 }
 
 test('FIX-1124b 1a: owner and Session receivers classify both overloads identically', () => {
@@ -352,33 +362,65 @@ test('FIX-1124b 1a: inverted extraction ranges reproduce the native bounds failu
   }
 });
 
-test('FIX-1124b 1a: actual stored malformed definition text classifies by the same matrix', () => {
+test('FIX-1124b 1a: actual stored malformed text classifies the same after a reload', () => {
   const authored = authoredFixture();
   try {
+    // Reload the stored draft: the classifier must see the persisted text, not
+    // the in-memory fixture object.
+    const reloaded = authored.reload();
+    expect(reloaded.scripts.map((script) => script.id)).toEqual(['stored-insert', 'stored-select']);
     expect(
-      authored.classify({
-        form: { kind: 'sql', text: authored.stored.find((s) => s.id === 'stored-insert')!.text },
-      }),
+      authored.classify(
+        {
+          form: { kind: 'sql', text: reloaded.scripts.find((s) => s.id === 'stored-insert')!.text },
+        },
+        reloaded,
+      ),
     ).toMatchObject({ outcome: 'constructor-failure', reason: 'extraction-bounds' });
     expect(
-      authored.classify({
-        form: { kind: 'sql', text: authored.stored.find((s) => s.id === 'stored-select')!.text },
-      }),
+      authored.classify(
+        {
+          form: { kind: 'sql', text: reloaded.scripts.find((s) => s.id === 'stored-select')!.text },
+        },
+        reloaded,
+      ),
     ).toMatchObject({ outcome: 'constructor-failure', reason: 'unrecognized-statement' });
+    // Malformed SQL whose known table can still be extracted stays (b): the
+    // original constructor stores the table and never parses the tail.
+    expect(authored.classify({ form: { kind: 'sql', text: 'UPDATE UPPER_T SET' } })).toMatchObject({
+      outcome: 'constructed',
+      operation: 'UPDATE',
+      tableId: 'UPPER_T',
+    });
   } finally {
     authored.db.close();
   }
   const imported = importedFixture();
   try {
+    const reloaded = imported.reload();
+    const stored = reloaded.tables.find((table) => table.attributes.ModuleID === 'PHYS_IMP')!
+      .scripts[0]!.text;
+    expect(imported.classify({ form: { kind: 'sql', text: stored } }, reloaded)).toMatchObject({
+      outcome: 'constructor-failure',
+      reason: 'extraction-bounds',
+    });
     expect(
-      imported.classify({ form: { kind: 'sql', text: imported.impTable.scripts[0]!.text } }),
-    ).toMatchObject({ outcome: 'constructor-failure', reason: 'extraction-bounds' });
+      imported.classify(
+        {
+          form: {
+            kind: 'sql',
+            text: `DELETE FROM ${reloaded.tables.find((t) => t.attributes.ModuleID === 'PHYS_IMP')!.id} WHERE`,
+          },
+        },
+        reloaded,
+      ),
+    ).toMatchObject({ outcome: 'constructed', operation: 'DELETE' });
   } finally {
     imported.db.close();
   }
 });
 
-test('FIX-1124b 1a: a positive D16 CTE refuses before a plain public WITH resolves no table', () => {
+test('FIX-1124b 1a: a certain D16 of a resolved type refuses; unresolved types stay native', () => {
   const f = authoredFixture();
   try {
     const d16 = `WITH D(V) AS (SELECT NOTE FROM UPPER_T) SELECT COUNT(DISTINCT V) AS N FROM D`;
@@ -386,13 +428,28 @@ test('FIX-1124b 1a: a positive D16 CTE refuses before a plain public WITH resolv
     expect(refusal).toMatchObject({ outcome: 'refusal', kind: 'd16' });
     expect(isTerminalHostError((refusal as { error: Error }).error)).toBe(true);
     expect((refusal as { error: Error }).error.message).toMatch(/重複比較/);
+    // The shared normalization runs before the parse, so an aggregate DISTINCT
+    // that raw PEG cannot parse is still a certain D16 of a resolved type.
+    expect(
+      f.classify({
+        form: {
+          kind: 'sql',
+          text: `WITH D(V) AS (SELECT NOTE FROM UPPER_T) SELECT MIN(DISTINCT V) AS M FROM D`,
+        },
+      }),
+    ).toMatchObject({ outcome: 'refusal', kind: 'd16' });
+    // A D16 decidable from the definition wins over the undeclared sub-DB (a).
+    expect(
+      f.classify({ form: { kind: 'sql', text: 'SELECT COUNT(DISTINCT NOTE) AS N FROM GONE_T' } }),
+    ).toMatchObject({ outcome: 'refusal', kind: 'd16' });
     // A plain WITH resolves no table in the original constructor.
     expect(
       f.classify({
         form: { kind: 'sql', text: 'WITH q(V) AS (SELECT NOTE FROM UPPER_T) SELECT V FROM q' },
       }),
     ).toMatchObject({ outcome: 'constructor-failure', reason: 'unrecognized-statement' });
-    // The positively decided policy form also wins over an unknown table.
+    // RV-OC1A-01: an unresolved type or reference alone is (a), never (c): the
+    // unknown table leaves V unprovable, so the terminal marker is not certain.
     expect(
       f.classify({
         form: {
@@ -400,7 +457,7 @@ test('FIX-1124b 1a: a positive D16 CTE refuses before a plain public WITH resolv
           text: `WITH D(V) AS (SELECT NOTE FROM NOPE_T) SELECT COUNT(DISTINCT V) AS N FROM D`,
         },
       }),
-    ).toMatchObject({ outcome: 'refusal', kind: 'd16' });
+    ).toMatchObject({ outcome: 'constructor-failure', reason: 'unrecognized-statement' });
   } finally {
     f.db.close();
   }
@@ -419,6 +476,14 @@ test('FIX-1124b 1a: a positive D16 CTE refuses before a plain public WITH resolv
         form: {
           kind: 'sql',
           text: `WITH q(V) AS (SELECT KEY_I FROM ${imported.impTable.id}) SELECT V FROM q`,
+        },
+      }),
+    ).toMatchObject({ outcome: 'constructor-failure', reason: 'unrecognized-statement' });
+    expect(
+      imported.classify({
+        form: {
+          kind: 'sql',
+          text: `WITH D(V) AS (SELECT NOTE_I FROM NOPE) SELECT COUNT(DISTINCT V) AS N FROM D`,
         },
       }),
     ).toMatchObject({ outcome: 'constructor-failure', reason: 'unrecognized-statement' });
@@ -449,9 +514,9 @@ test('FIX-1124b 1a: verified replay keeps provenance while a string copy re-ente
       database: { kind: 'local' },
     });
     // A string copy of the same text is a plain public string: its physical FROM
-    // token does not resolve and the protected-helper policy inspection refuses.
+    // token does not resolve and the protected-helper authorization refuses.
     const copy = f.classify({ form: { kind: 'sql', text: diagnostic.text } });
-    expect(copy).toMatchObject({ outcome: 'refusal', kind: 'd16' });
+    expect(copy).toMatchObject({ outcome: 'refusal', kind: 'authorization' });
     expect((copy as { error: Error }).error.message).toMatch(/xtea_number_key|内部関数/);
   } finally {
     f.db.close();
@@ -477,12 +542,33 @@ test('FIX-1124b 1a: quotas and the neutral setOrderBy length cap precede definit
         orderByLength: 100_001,
       }),
     ).toMatchObject({ outcome: 'refusal', kind: 'quota' });
+    // The accepted 100,000 side stays non-quota for writes and unresolved
+    // direct requests alike: classification continues on to (b)/(a).
+    expect(
+      f.classify({
+        form: { kind: 'named', operation: 'Update', tableId: 'UPPER_T' },
+        orderByLength: 100_000,
+      }),
+    ).toMatchObject({ outcome: 'constructed' });
+    expect(
+      f.classify({
+        form: { kind: 'sql', text: 'SELECT * FROM NOPE_T' },
+        orderByLength: 100_000,
+      }),
+    ).toMatchObject({ outcome: 'constructor-failure', reason: 'unknown-table' });
     expect(
       f.classify({
         form: { kind: 'sql', text: 'SELECT * FROM NOPE_T' },
         orderByLength: 100_001,
       }),
     ).toMatchObject({ outcome: 'refusal', kind: 'quota' });
+    // The shared pre-guards' nesting limit is a resource refusal that fires
+    // before any parse error (RV-OC1A-02), with its quota origin kept.
+    const nested = 'SELECT ' + '('.repeat(300) + 'ID' + ')'.repeat(300) + ' FROM NOPE_T';
+    const resource = f.classify({ form: { kind: 'sql', text: nested } });
+    expect(resource).toMatchObject({ outcome: 'refusal', kind: 'quota' });
+    expect((resource as { error: Error }).error.message).toMatch(/リソース制限/);
+    expect(isOperatorResourceLimit((resource as { error: Error }).error)).toBe(true);
     // The SQL-text admission limit keeps its existing provenance and position.
     const oversized = 'SELECT ID FROM UPPER_T WHERE NOTE=' + "'" + 'x'.repeat(1_000_000 - 36) + "'";
     expect(oversized.length).toBe(1_000_000);
@@ -508,6 +594,107 @@ test('FIX-1124b 1a: quotas and the neutral setOrderBy length cap precede definit
   }
 });
 
+test('FIX-1124b 1a: the SQL overload carries declared and missing DBs like the named overload', () => {
+  const f = authoredFixture();
+  try {
+    expect(f.classify({ form: { kind: 'sql', text: 'SELECT ID FROM SUB_T' } })).toMatchObject({
+      outcome: 'constructed',
+      operation: 'SELECT',
+      tableId: 'SUB_T',
+      database: { kind: 'sub', id: 'SUB' },
+    });
+    // An undeclared DB is a native (a) with no certain refusal in this text.
+    expect(f.classify({ form: { kind: 'sql', text: 'SELECT ID FROM GONE_T' } })).toMatchObject({
+      outcome: 'constructor-failure',
+      reason: 'missing-db',
+    });
+    // Malformed SQL with an extractable known table is (b) even for sub-DBs.
+    expect(f.classify({ form: { kind: 'sql', text: 'SELECT ID FROM SUB_T WHERE' } })).toMatchObject(
+      { outcome: 'constructed', operation: 'SELECT', tableId: 'SUB_T' },
+    );
+  } finally {
+    f.db.close();
+  }
+  const imported = importedFixture();
+  try {
+    const subTable = imported.document.tables.find((table) => table.attributes.DB === 'Sdb1')!;
+    expect(
+      imported.classify({ form: { kind: 'sql', text: `SELECT KEY_I FROM ${subTable.id}` } }),
+    ).toMatchObject({
+      outcome: 'constructed',
+      operation: 'SELECT',
+      tableId: subTable.id,
+      database: { kind: 'sub', id: 'Sdb1' },
+    });
+  } finally {
+    imported.db.close();
+  }
+});
+
+test('FIX-1124b 1a: protected host roots are an authorization refusal, distinct from D16', () => {
+  const f = authoredFixture();
+  try {
+    for (const [text, relation] of [
+      ['SELECT * FROM sqlite_schema', 'SQLITE_SCHEMA'],
+      ['SELECT ID FROM xtea_app_versions', 'XTEA_APP_VERSIONS'],
+    ] as const) {
+      const refusal = f.classify({ form: { kind: 'sql', text } });
+      expect(refusal, text).toMatchObject({ outcome: 'refusal', kind: 'authorization' });
+      const error = (refusal as { error: Error }).error;
+      expect(isTerminalHostError(error)).toBe(true);
+      expect(isOperatorResourceLimit(error)).toBe(false);
+      expect(error.message).toContain(relation);
+    }
+    // The named overload names the root directly, with no SQL text to inspect.
+    const named = f.classify({
+      form: { kind: 'named', operation: 'Select', tableId: 'sqlite_master' },
+    });
+    expect(named).toMatchObject({ outcome: 'refusal', kind: 'authorization' });
+    // An ordinary unknown table stays (a): authorization is not a catch-all.
+    expect(f.classify({ form: { kind: 'sql', text: 'SELECT * FROM NOPE_T' } })).toMatchObject({
+      outcome: 'constructor-failure',
+      reason: 'unknown-table',
+    });
+  } finally {
+    f.db.close();
+  }
+});
+
+test('FIX-1124b 1a: classification never resolves or attaches a sub-DB (connection state unchanged)', () => {
+  const f = authoredFixture();
+  try {
+    // SUB is declared and really bound; every classification below must decide
+    // from the definition alone, leaving the connection untouched.
+    const connection = () => f.db.prepare('PRAGMA database_list').all();
+    const before = connection();
+    expect(before.some((row: { name?: string }) => /^xtea_sub_/i.test(String(row.name)))).toBe(
+      false,
+    );
+    expect(
+      f.classify({
+        form: { kind: 'sql', text: 'WITH q(V) AS (SELECT ID FROM SUB_T) SELECT V FROM q' },
+      }),
+    ).toMatchObject({ outcome: 'constructor-failure', reason: 'unrecognized-statement' });
+    expect(f.classify({ form: { kind: 'sql', text: 'SELECT ID FROM SUB_T' } })).toMatchObject({
+      outcome: 'constructed',
+      database: { kind: 'sub', id: 'SUB' },
+    });
+    expect(
+      f.classify({ form: { kind: 'sql', text: 'SELECT COUNT(DISTINCT NOTE) AS N FROM GONE_T' } }),
+    ).toMatchObject({ outcome: 'refusal', kind: 'd16' });
+    expect(f.classify({ form: { kind: 'sql', text: 'SELECT ID FROM GONE_T' } })).toMatchObject({
+      outcome: 'constructor-failure',
+      reason: 'missing-db',
+    });
+    expect(connection()).toEqual(before);
+    expect(
+      connection().some((row: { name?: string }) => /^xtea_sub_/i.test(String(row.name))),
+    ).toBe(false);
+  } finally {
+    f.db.close();
+  }
+});
+
 test('FIX-1124b 1a: the classifier is private and the old public host entries are unchanged', () => {
   const f = authoredFixture();
   try {
@@ -525,21 +712,27 @@ test('FIX-1124b 1a: the classifier is private and the old public host entries ar
   } finally {
     f.db.close();
   }
-  // No production module references the new classifier.
+  // No production module references the new classifier. The roots are named by
+  // explicit checkout-relative literals (not URL-derived './' roots, which the
+  // gate's lexical reader detection cannot match), so any changed production
+  // source selects this scan; extensions follow the gate's source-module set.
   const sourceFiles = (directory: string): string[] =>
     readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) return sourceFiles(path);
-      return /\.(ts|tsx|mts|mjs)$/.test(entry.name) ? [path] : [];
+      return /\.[cm]?[jt]sx?$/.test(entry.name) ? [path] : [];
     });
   const definition = fileURLToPath(new URL('./application-table-operator.ts', import.meta.url));
-  const roots = [
-    fileURLToPath(new URL('./', import.meta.url)),
-    fileURLToPath(new URL('../../../apps/server/src/', import.meta.url)),
-    fileURLToPath(new URL('../../../apps/web/src/', import.meta.url)),
+  const repo = fileURLToPath(new URL('../../../', import.meta.url));
+  const productionRoots = [
+    'packages/storage/src',
+    'packages/model/src',
+    'packages/legacy-import/src',
+    'apps/server/src',
+    'apps/web/src',
   ];
-  const offenders = roots
-    .flatMap(sourceFiles)
+  const offenders = productionRoots
+    .flatMap((root) => sourceFiles(join(repo, root)))
     .filter(
       (path) =>
         !/\.(test|spec)\.[cm]?[jt]sx?$/.test(path) &&

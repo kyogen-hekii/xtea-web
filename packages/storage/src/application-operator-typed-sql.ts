@@ -607,6 +607,20 @@ function fail(message: string): never {
 function typeRefusal(message: string): never {
   throw terminalHostError(new Error('TableOperator SQL: ' + message));
 }
+/** FIX-1124b 1a (review r1): refusals whose trigger is an unresolved type or
+ * reference, not a proven incompatibility of a resolved type. The thrown error
+ * keeps its public message and terminal provenance; the marker only lets the
+ * private construction classifier treat these as a native null (a) instead of a
+ * certain D16 refusal (design §3: only a proven policy hit wins). */
+const unresolvedOperatorTypeRefusals = new WeakSet<Error>();
+function unresolvedTypeRefusal(message: string): never {
+  const error = terminalHostError(new Error('TableOperator SQL: ' + message));
+  unresolvedOperatorTypeRefusals.add(error);
+  throw error;
+}
+export function isUnresolvedOperatorTypeRefusal(error: unknown): boolean {
+  return error instanceof Error && unresolvedOperatorTypeRefusals.has(error);
+}
 type QueryVisitor = ((query: Node, scope: Scope) => Relation) & {
   check?: (kind: ValueType | undefined, operation: string, operand: Node) => void;
   rowNumberMarker?: string;
@@ -634,7 +648,7 @@ function wrapOperatorSubquery(node: Node, mode: 'scalar' | 'in', kind: ValueType
   const inner = node.ast as Node;
   const distinct = mode === 'scalar' && inner.distinct === 'DISTINCT' && !inner._next;
   if (distinct && kind === 'unknown')
-    return typeRefusal('DISTINCTスカラー副問合せの列型を解決できません。');
+    return unresolvedTypeRefusal('DISTINCTスカラー副問合せの列型を解決できません。');
   const equalityKey =
     kind === 'character'
       ? 'xtea_fixed_char_key(v)'
@@ -902,7 +916,7 @@ function resolveExpr(
           (left === 'unknown' && right === 'character')
         )
           if (comparison.has(op) || ['IN', 'NOT IN', 'BETWEEN', 'NOT BETWEEN'].includes(op))
-            return typeRefusal(
+            return unresolvedTypeRefusal(
               '文字列比較の列型を解決できません。副問合せの列と別名を確認してください。',
             );
         // Do not force text comparison against a known nontext value (for
@@ -1791,7 +1805,7 @@ function typeParsedSql(
     }
     if (kind && kind !== 'unknown') return;
     const offset = operandOffset(unresolvedIn(operand) ?? operand, operation);
-    return typeRefusal(
+    return unresolvedTypeRefusal(
       `D16(3) ${operation}: 列型を解決できません（位置 ${Math.min(text.length, offset) + 1}）。`,
     );
   }
@@ -1966,7 +1980,7 @@ function typeParsedSql(
           for (const [index, name] of names.entries()) {
             const left = leftOf(name);
             if (left.length !== 1 || !fields.has(name))
-              return typeRefusal('型付き JOIN USING の列を一意に解決できません: ' + name);
+              return unresolvedTypeRefusal('型付き JOIN USING の列を一意に解決できません: ' + name);
             const lhs = scope.using?.get(name)?.left ?? left[0]![0];
             const sourceOffset = usingOffsets.get(columns[index]!);
             const lhsRef = { type: 'column_ref', table: lhs, column: name, sourceOffset };
@@ -2050,7 +2064,7 @@ function typeParsedSql(
         if (
           sources.some(([, fields]) => !fields?.size || positionsOf(fields).length !== fields.size)
         )
-          return typeRefusal('型付きの重複比較に必要な*取得列を解決できません。');
+          return unresolvedTypeRefusal('型付きの重複比較に必要な*取得列を解決できません。');
         return sources.flatMap(([alias, fields]) =>
           [...fields!.keys()].flatMap((name) => {
             const merged = unqualified ? scope.using?.get(name) : undefined;
@@ -2205,7 +2219,8 @@ function typeParsedSql(
         else if (kind === 'decimal') Object.assign(group, decimalKey(structuredClone(group)));
         else if (kind === 'character') {
           const source = position >= 0 ? positionExpressions[position] : group;
-          if (!source) return typeRefusal('文字列GROUP BYの位置指定に必要な列を解決できません。');
+          if (!source)
+            return unresolvedTypeRefusal('文字列GROUP BYの位置指定に必要な列を解決できません。');
           Object.assign(group, expression('xtea_fixed_char_key', [structuredClone(source)]));
         }
       }
@@ -2237,7 +2252,7 @@ function typeParsedSql(
         else if (kind === 'decimal') order.expr = decimalKey(order.expr);
         else if (kind === 'character') {
           const value = position >= 0 ? positionExpressions[position] : order.expr;
-          if (!value) return typeRefusal('ORDER BY: 文字列の取得位置を解決できません。');
+          if (!value) return unresolvedTypeRefusal('ORDER BY: 文字列の取得位置を解決できません。');
           if (alias) {
             const entryIndex = positions.findIndex(({ name }) => name === alias);
             order.expr = characterOrderKey(
@@ -2302,7 +2317,7 @@ function typeParsedSql(
               arm.columns.length !== positions.length ||
               arm.columns.some((entry: Node) => entry.expr?.column === '*')
             )
-              return typeRefusal('文字列UNIONの取得位置を解決できません。');
+              return unresolvedTypeRefusal('文字列UNIONの取得位置を解決できません。');
             padDeduplicationInput(arm.columns[index]!);
           }
         }

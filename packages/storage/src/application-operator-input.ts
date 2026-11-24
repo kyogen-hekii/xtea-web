@@ -14,8 +14,19 @@ export type SqlInput = {
 };
 const depthLimit = 256;
 const nestingMessage = '式の入れ子がリソース制限を超えました';
+/** FIX-1124b 1a (review r1): resource-limit refusals carry a structural marker so
+ * the private construction classifier can keep their quota origin distinct from
+ * D16/authorization refusals. The thrown error is otherwise unchanged. */
+const operatorResourceLimits = new WeakSet<Error>();
+export function isOperatorResourceLimit(error: unknown): boolean {
+  return error instanceof Error && operatorResourceLimits.has(error);
+}
 export function operatorLimit(message: string, offset: number): never {
-  throw terminalHostError(new Error(`TableOperator SQL: ${message}（位置 ${offset + 1}）。`));
+  const error = terminalHostError(
+    new Error(`TableOperator SQL: ${message}（位置 ${offset + 1}）。`),
+  );
+  operatorResourceLimits.add(error);
+  throw error;
 }
 
 function* lexOperatorSql(text: string) {

@@ -151,7 +151,13 @@ class TranslatedReadSql {
 export type OperatorRemoteRead = { schema: string; physical: string; fields: string[] };
 type ResolvedRemoteRead = OperatorRemoteRead & { table: ModelTable };
 
-function operatorTables(db: DatabaseSync, document: ModelDocument) {
+/** Definition + binding metadata for guest SQL typing (FIX-1124b 1a: also the
+ * classifier's read of already-verified policy information; no physical
+ * resolution and no attach). */
+export function operatorTables(
+  db: DatabaseSync,
+  document: ModelDocument,
+): ReadonlyMap<string, ModelTable> {
   // Bind installed physical names to the same definition as logical table IDs.
   // Evaluator diagnostic SQL uses the physical name; both routes must receive
   // identical DECIMAL typing before either SQLite preparation or execution.

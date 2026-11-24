@@ -107,6 +107,21 @@ test('this checkout: known file readers are selected for their inputs', () => {
       'packages/storage/src/dormant-attributes-boundary.test.ts',
     ),
   );
+  // FIX-1124b 1a (review r1): the origin classifier's no-production-caller scan
+  // names every production root by an explicit literal, so a new caller in any
+  // storage/apps source file selects the scan, not only a changed bridge file.
+  for (const changed of [
+    'packages/storage/src/new-file.ts',
+    'packages/storage/src/deep/nested/new-file.tsx',
+    'packages/model/src/new-file.ts',
+    'packages/legacy-import/src/new-file.ts',
+    'apps/server/src/new-file.ts',
+    'apps/web/src/new-file.tsx',
+  ])
+    assert.ok(
+      real([changed]).includes('packages/storage/src/application-table-operator-origin.test.ts'),
+      changed,
+    );
   assert.ok(
     real(['docs/inventory/capabilities.json']).includes('packages/model/src/o01-evidence.test.ts'),
   );
