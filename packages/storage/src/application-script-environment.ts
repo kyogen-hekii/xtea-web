@@ -111,12 +111,13 @@ export function xf000Environment(
   methods: string[],
   parameters: Record<string, unknown>,
   transfer: MapTransfer | undefined,
+  privateOwnerClose = false,
 ) {
   return `
-    (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC) {
+    (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose' : ''}) {
       const host=this, __cells={}, globalThis=host;
       ${guestIntrinsics}
-      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer)}
+      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       const intrinsicEval=host.eval;
@@ -147,6 +148,7 @@ export function xf000Environment(
       const protectedRead=(error,message)=>message===undefined ? __weakMapGet(deniedReads,error) : __weakMapSet(deniedReads,error,message) && undefined;
       const owner = {
         protectedRead:()=>protectedRead,
+        ${privateOwnerClose ? 'ownerCloseMapWriter:()=>__writeOwnerCloseCode,' : ''}
         timer(text,names) {
           for(let i=0;i<names.length;i++) {
             const name=names[i]; if(!hasOwn(bindings,name)) bindings[name]=host[name];
@@ -179,6 +181,7 @@ export function scriptHostEnvironment(
   functionType = 'XF000',
   transfer?: MapTransfer,
   initialReturn?: InitialReturnEdits,
+  privateOwnerClose = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -699,6 +702,28 @@ export function scriptHostEnvironment(
         ? __parse(__processLog(__stringify(String(text)))) : __xteaControl('log',String(text)),
       setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
     };
+    ${
+      privateOwnerClose
+        ? `
+    // Private bootstrap only. Capture both the real receiver and the registered
+    // slot updater; neither reads an authored accessor or calls Map.put.
+    const __writeOwnerCloseCode=(()=>{
+      const own=Object.getOwnPropertyDescriptor, has=Object.hasOwn, extensible=Object.isExtensible;
+      return ()=>{
+        const slot=own(instance,'returnMap');
+        if(!slot || !has(slot,'value') || !__isScriptMap(slot.value)) throw Error('Unregistered owner return Map');
+        const map=slot.value, storage=__mapBacking(map), code=own(storage,'RETURN_CODE');
+        if(code ? !has(code,'value') || !code.configurable : !extensible(storage))
+          throw Error('Invalid owner RETURN_CODE slot');
+        __putHostMapKey(map,'RETURN_CODE','99');
+      };
+    })();
+    instance.setErrorAndCloseFunction=function setErrorAndCloseFunction() {
+      'use strict';
+      __ownerClose(this===instance);
+    };`
+        : ''
+    }
     const session = new Proxy({ createTableOperator: instance.createTableOperator }, {
       get(target, name) {
         if (!Object.hasOwn(target, name)) throw new Error('未対応のSession APIです: ' + String(name));

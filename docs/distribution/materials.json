@@ -7832,6 +7832,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Project-authored bounded host-key retention for the original materialized list read semantics; no verbatim Java. Conservative original-compatibility mapping."
     },
+    "packages/storage/src/application-owner-close.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFScriptable.java"],
+      "change": "Private host/VM signal wiring for owner error-close with no guest rollout or copied Java bodies."
+    },
     "packages/storage/src/application-workspace-port.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],

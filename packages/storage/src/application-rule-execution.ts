@@ -38,6 +38,12 @@ import {
   terminalHostError,
 } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
+import {
+  OwnerCloseBridge,
+  type OwnerClose,
+  type OwnerCloseReceivers,
+  type OwnerCloseSignal,
+} from './application-owner-close';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import {
@@ -150,6 +156,9 @@ export class RuleExecution {
   }
   private pendingHostControls = 0;
   private synchronousTurns = 0;
+  private serializationTurns = 0;
+  private readonly ownerClose?: OwnerCloseReceivers;
+  private ownerCloseBridge?: OwnerCloseBridge;
   projectOffer<T>(work: () => T): T {
     return this.aggregateOwner ? projectOffer(this.db, work) : work();
   }
@@ -310,7 +319,33 @@ export class RuleExecution {
     private parameters: ScriptParameters = {},
     private transfer?: MapTransfer,
     private initialReturn?: InitialReturnEdits,
-  ) {}
+    ownerClose?: OwnerCloseReceivers,
+  ) {
+    if (ownerClose) {
+      const kind = document.functions.find((fn) => fn.id === functionId)?.type;
+      if (
+        (ownerClose.main && ownerClose.main.kind !== kind) ||
+        (ownerClose.sublist && (kind !== 'XF110' || ownerClose.sublist.kind !== 'XF110_SubList'))
+      )
+        throw terminalHostError(new Error('Owner close: invalid VM receiver binding.'));
+      this.ownerClose = Object.freeze({ ...ownerClose });
+    }
+  }
+
+  /** A native boundary signals the live receiver, without running fresh guest source. */
+  signalOwnerClose(owner: OwnerClose, signal: Exclude<OwnerCloseSignal, { origin: 'setter' }>) {
+    if (!this.ownerCloseBridge)
+      throw terminalHostError(new Error('Owner close: no active VM binding.'));
+    const previous = this.deadline;
+    // Only trusted, between-turn work earns its own budget. A guest bridge always
+    // uses the current rule deadline, including calls made after Asyncify resumes.
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    try {
+      this.ownerCloseBridge.signal(owner, signal);
+    } finally {
+      this.deadline = previous;
+    }
+  }
 
   async enableAsync(control: RuleControl, onWrite?: () => void, offerLog?: (text: string) => void) {
     if (this.vm || this.closed) throw new Error('ルール開始前に対話実行を設定してください。');
@@ -376,6 +411,36 @@ export class RuleExecution {
         !!this.recoverBatchEvaluatorInsert?.(message),
     );
     this.evaluators = evaluators;
+    if (this.ownerClose) {
+      this.ownerCloseBridge = new OwnerCloseBridge(vm, {
+        db: this.db,
+        receiver: () => (this.batchEditing ? this.ownerClose!.sublist : this.ownerClose!.main),
+        serialization: () => this.serializationTurns > 0,
+        failure: () => this.terminalHostFailure,
+        guard: () => {
+          if (this.closed || this.pendingHostControls)
+            throw new Error('Owner close: the rule VM is not on its guest turn.');
+          if (this.vmFailure || Date.now() > this.deadline)
+            throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
+          evaluators.assertActive();
+          this.countApi();
+        },
+        rememberFailure: (error) => this.rememberHostFailure(error),
+      });
+      bridgeHandles.set('__ownerClose', this.ownerCloseBridge.createFunction());
+    }
+    // The stage 2b probe is not a borrowed execution graph. An accidental
+    // private-to-legacy dispatch must stop before child input or SQL (2c/3a).
+    const legacyOnly = (operation: string) => {
+      if (this.ownerClose) {
+        const error = terminalHostError(new Error('Owner close: unported bridge: ' + operation));
+        this.rememberHostFailure(error);
+        throw error;
+      }
+    };
+    const guardControl = (action: string) => {
+      if (action !== 'status' && action !== 'log') legacyOnly(action);
+    };
     const bridge = <T>(name: string, run: (input: T) => unknown) => {
       const handle = vm.newFunction(name, (request) => {
         const input = this.bridgeInput<T>(vm, request);
@@ -412,8 +477,14 @@ export class RuleExecution {
       }
     });
     bridgeHandles.set('__refuseGuestTransport', refuseTransport);
-    bridge('__evaluator', (input: EvaluatorRequest) => evaluators.request(input));
-    bridge('__evaluatorCompile', (input: EvaluatorProgramRequest) => evaluators.program(input));
+    bridge('__evaluator', (input: EvaluatorRequest) => {
+      legacyOnly('Evaluator');
+      return evaluators.request(input);
+    });
+    bridge('__evaluatorCompile', (input: EvaluatorProgramRequest) => {
+      legacyOnly('Evaluator');
+      return evaluators.program(input);
+    });
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     const shared = scriptFunctionsText(this.document.scripts);
     const pending = new Map<number, { cache: string; source: string }>();
@@ -448,6 +519,7 @@ export class RuleExecution {
       return { ...program, token: nextProgram };
     });
     bridge('__session', (input: { name: string; args: unknown[] }) => {
+      legacyOnly('Session');
       evaluators.assertActive();
       if (!Object.hasOwn(methods, input.name))
         throw terminalHostError(new Error('未対応のSession APIです: ' + input.name));
@@ -470,6 +542,7 @@ export class RuleExecution {
     });
     installSqlReplay(vm, this.db, this.document, this.functionId, evaluators, (run) => {
       if (this.terminalHostFailure) throw this.terminalHostFailure;
+      legacyOnly('SQL replay');
       this.countApi();
       try {
         return run();
@@ -479,6 +552,7 @@ export class RuleExecution {
       }
     });
     bridge('__table', (input: OperatorRequest) => {
+      legacyOnly('TableOperator');
       evaluators.assertActive();
       const result = executeTableOperator(this.db, this.document, input, this.functionId);
       if (
@@ -495,6 +569,7 @@ export class RuleExecution {
         if (this.terminalHostFailure) throw this.terminalHostFailure;
         this.countApi();
         const input = this.bridgeInput<{ action: string; args: unknown[] }>(vm, request);
+        guardControl(input.action);
         evaluators.assertActive();
         // Keep rejection synchronous: recovery getters may not create a Promise
         // or checkpoint. A rejected validation must not replenish its deadline.
@@ -544,6 +619,7 @@ export class RuleExecution {
       bridgeHandles.set('__control', handle);
     } else
       bridge('__control', (input: { action: string; args: unknown[] }) => {
+        guardControl(input.action);
         evaluators.assertActive();
         if (isOfferProjection(this.db))
           throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
@@ -630,7 +706,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type, this.transfer, this.initialReturn)}
+      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       __reportEvaluator=__evalReportScript;
@@ -728,6 +804,8 @@ export class RuleExecution {
       for (const handle of bridgeHandles.values()) handle.dispose();
     }
     this.trustedErrorReader = this.serialize('__readGuestError');
+    if (this.ownerCloseBridge)
+      this.ownerCloseBridge.bindMapWriter(this.serialize('__writeOwnerCloseCode'));
     return vm;
   }
 
@@ -768,9 +846,14 @@ export class RuleExecution {
   }
 
   private serializeHost<T>(evaluate: (turn: HostSerializationTurn) => T): T {
-    return this.withSynchronousBudget(() =>
-      this.projectOffer(() => evaluate(hostSerializationTurn)),
-    );
+    this.serializationTurns++;
+    try {
+      return this.withSynchronousBudget(() =>
+        this.projectOffer(() => evaluate(hostSerializationTurn)),
+      );
+    } finally {
+      this.serializationTurns--;
+    }
   }
 
   /** Reject checkpoints before Asyncify can suspend a synchronous VM turn. */
@@ -2407,6 +2490,7 @@ export class RuleExecution {
       this.listBindingTemplates.clear();
       this.listBindingMetadata.clear();
       this.trustedParser?.dispose();
+      this.ownerCloseBridge?.dispose();
       this.ownerCommand?.dispose();
       this.ownerCommand = undefined;
       this.trustedErrorReader?.dispose();

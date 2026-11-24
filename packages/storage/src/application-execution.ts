@@ -61,6 +61,7 @@ import {
   xf000Environment,
   type InitialReturnEdits,
 } from './application-script-environment';
+import { OwnerCloseBridge, type OwnerCloseRoute } from './application-owner-close';
 import { xf000TimerProgram } from './application-script-syntax';
 import {
   functionStartIssues,
@@ -212,6 +213,52 @@ export type ExecutionFrameObserver = {
   enter: (frame: ExecutionFrame) => void;
   leave: (frame: ExecutionFrame) => void;
 };
+
+/** The XF000 VM bootstrap is also a private host construction seam. No ScriptExecution
+ * entry configures owner-close yet; the harness can exercise it without a legacy root run. */
+export function createXf000VmOwner(
+  vm: QuickJSContext,
+  functionId: string,
+  methods: string[],
+  parameters: ScriptParameters,
+  transfer: MapTransfer | undefined,
+  bridges: readonly QuickJSHandle[],
+  unwrap: (result: ReturnType<QuickJSContext['evalCode']>, label: string) => QuickJSHandle,
+  route?: OwnerCloseRoute,
+) {
+  const close =
+    route &&
+    new OwnerCloseBridge(vm, {
+      ...route,
+      receiver: () => {
+        const owner = route.receiver();
+        if (owner && owner.kind !== 'XF000')
+          throw new Error('Owner close: incorrect XF000 receiver.');
+        return owner;
+      },
+    });
+  let command: QuickJSHandle | undefined;
+  try {
+    using factory = unwrap(
+      vm.evalCode(xf000Environment(functionId, methods, parameters, transfer, !!close)),
+      'environment',
+    );
+    using setter = close?.createFunction();
+    command = unwrap(
+      vm.callFunction(factory, vm.global, setter ? [...bridges, setter] : [...bridges]),
+      'environment',
+    );
+    if (close) {
+      using action = vm.newString('ownerCloseMapWriter');
+      close.bindMapWriter(unwrap(vm.callFunction(command, vm.undefined, action), 'environment'));
+    }
+    return { command, close };
+  } catch (error) {
+    command?.dispose();
+    close?.dispose();
+    throw error;
+  }
+}
 
 type Boundary = {
   name: string;
@@ -6266,11 +6313,15 @@ export class ScriptExecution {
         return result.value;
       };
       try {
-        using factory = unwrap(
-          vm.evalCode(xf000Environment(functionId, Object.keys(methods), parameters, transfer)),
-          'environment',
-        );
-        owner = unwrap(vm.callFunction(factory, vm.global, bridges), 'environment');
+        owner = createXf000VmOwner(
+          vm,
+          functionId,
+          Object.keys(methods),
+          parameters,
+          transfer,
+          bridges,
+          unwrap,
+        ).command;
         using errorCommand = vm.newString('errorReader');
         errorReader = unwrap(vm.callFunction(owner, vm.undefined, errorCommand), 'environment');
         using protectedCommand = vm.newString('protectedRead');
