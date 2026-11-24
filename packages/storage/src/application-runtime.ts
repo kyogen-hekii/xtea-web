@@ -155,7 +155,11 @@ import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where'
 import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
-import { beginTransactionPreview } from './application-transaction-preview';
+import { beginTransactionPreview, bindTransactionTrial } from './application-transaction-preview';
+import type {
+  ApplicationTransactionCoordinator,
+  TransactionOwner,
+} from './application-transaction-coordinator';
 import type { MapTransfer } from './application-map-transfer';
 import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
 import { recordListCandidates } from './application-record-controls';
@@ -4500,6 +4504,100 @@ export class AggregateStorageWriteError extends StorageError {
   }
 }
 
+function generatedInsertValues(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  type: ModelFunction['type'],
+  values: RecordValues,
+): RecordValues {
+  const detailNumber = recordAutoDetailField(table);
+  return {
+    ...automaticNumbers(
+      db,
+      document,
+      type === 'XF310' && detailNumber
+        ? { ...table, fields: table.fields.filter((field) => field.id !== detailNumber) }
+        : table,
+    ),
+    // XF310 assigned its native number before BC; never replace a rule-visible key at INSERT.
+    ...(type === 'XF310' && detailNumber
+      ? { [detailNumber]: values[detailNumber] ?? null }
+      : automaticDetailNumber(db, document, table, values)),
+  };
+}
+
+function generatedWriteTarget(db: DatabaseSync, document: ModelDocument, table: ModelTable) {
+  const physical = quote(physicalTable(db, document.id, table.id));
+  const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+  const counterExists =
+    counter !== '*NONE' &&
+    db
+      .prepare('PRAGMA table_info(' + physical + ')')
+      .all()
+      .some((column) => column.name === counter);
+  return { physical, counter, counterExists };
+}
+
+/** Only the generated statement. Metadata and after-rules belong to real persistence,
+ * not the disposable constraint probe. Both lanes use the same SQL bindings. */
+function dispatchGeneratedWrite(
+  db: DatabaseSync,
+  document: ModelDocument,
+  { table, operation, before }: Pick<PreparedWrite, 'table' | 'operation' | 'before'>,
+  values: RecordValues,
+  fields: readonly ModelField[],
+  { physical, counter, counterExists }: ReturnType<typeof generatedWriteTarget>,
+) {
+  if (operation === 'create') {
+    const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
+    db.prepare(
+      'INSERT INTO ' +
+        physical +
+        ' (' +
+        [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
+        ') VALUES (' +
+        [...fields, ...extra].map(() => '?').join(', ') +
+        ')',
+    ).run(
+      ...fields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
+      ...extra.map(() => 0),
+    );
+    return;
+  }
+  const condition = keyCondition(table, before!.key);
+  if (operation === 'delete') {
+    db.prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql).run(...condition.params);
+    return;
+  }
+  if (counterExists) {
+    const raw = rawRecord(db, document, table, before!.key);
+    if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
+      fail('更新カウンターがNULLまたは上限に達しているため更新できません。');
+  }
+  const updateFields = fields.filter(
+    (field) => !primaryKey(table).includes(field.id) && field.id !== counter,
+  );
+  const assignments = updateFields.map((field) => quote(field.id) + ' = ?');
+  if (counterExists) assignments.push(quote(counter) + ' = ' + quote(counter) + ' + 1');
+  if (assignments.length)
+    db.prepare(
+      'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
+    ).run(
+      ...updateFields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
+      ...condition.params,
+    );
+}
+
+function isGeneratedConstraint(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    'errcode' in error &&
+    typeof error.errcode === 'number' &&
+    (error.errcode & 0xff) === 19
+  );
+}
+
 function* persistWriteSteps(
   db: DatabaseSync,
   rules: RuleExecution,
@@ -4549,20 +4647,7 @@ function* persistWriteSteps(
     prepared.values = values;
   }
   if (operation === 'create') {
-    const detailNumber = recordAutoDetailField(table);
-    const generated = {
-      ...automaticNumbers(
-        db,
-        document,
-        fn.type === 'XF310' && detailNumber
-          ? { ...table, fields: table.fields.filter((field) => field.id !== detailNumber) }
-          : table,
-      ),
-      // XF310 assigned its native number before BC; never replace a rule-visible key at INSERT.
-      ...(fn.type === 'XF310' && detailNumber
-        ? { [detailNumber]: values[detailNumber] ?? null }
-        : automaticDetailNumber(db, document, table, values)),
-    };
+    const generated = generatedInsertValues(db, document, table, fn.type, values);
     values = { ...values, ...generated };
     values = { ...values, ...normalized(table, values) };
     validateFieldChoices(db, document, table, values);
@@ -4572,62 +4657,13 @@ function* persistWriteSteps(
     for (const [id, value] of Object.entries(generated)) scope[table.id + '.' + id] = value;
   }
   const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
-  const physical = quote(physicalTable(db, document.id, table.id));
-  const counterExists =
-    counter !== '*NONE' &&
-    db
-      .prepare('PRAGMA table_info(' + physical + ')')
-      .all()
-      .some((column) => column.name === counter);
+  const target = generatedWriteTarget(db, document, table);
   if (operation === 'create') beforeInsert?.(values);
   try {
-    if (operation === 'create') {
-      const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
-      db.prepare(
-        'INSERT INTO ' +
-          physical +
-          ' (' +
-          [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
-          ') VALUES (' +
-          [...fields, ...extra].map(() => '?').join(', ') +
-          ')',
-      ).run(
-        ...fields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
-        ...extra.map(() => 0),
-      );
-    } else {
-      const condition = keyCondition(table, before!.key);
-      if (operation === 'delete')
-        db.prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql).run(...condition.params);
-      else {
-        if (counterExists) {
-          const raw = rawRecord(db, document, table, before!.key);
-          if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
-            fail('更新カウンターがNULLまたは上限に達しているため更新できません。');
-        }
-        const updateFields = fields.filter(
-          (field) => !primaryKey(table).includes(field.id) && field.id !== counter,
-        );
-        const assignments = updateFields.map((field) => quote(field.id) + ' = ?');
-        if (counterExists) assignments.push(quote(counter) + ' = ' + quote(counter) + ' + 1');
-        if (assignments.length)
-          db.prepare(
-            'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
-          ).run(
-            ...updateFields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
-            ...condition.params,
-          );
-      }
-    }
+    dispatchGeneratedWrite(db, document, { table, operation, before }, values, fields, target);
   } catch (error) {
     // Match SQLite's constraint result class, not guest/trigger message text.
-    if (
-      onConstraint &&
-      error instanceof Error &&
-      'errcode' in error &&
-      typeof error.errcode === 'number' &&
-      (error.errcode & 0xff) === 19
-    ) {
+    if (onConstraint && isGeneratedConstraint(error)) {
       onConstraint(error);
       return null;
     }
@@ -6896,16 +6932,7 @@ function* aggregateWritePass(
     try {
       rules.assertValid(entry.scope, entry.table);
       if (entry.operation === 'delete') return;
-      const auto =
-        entry.operation === 'create'
-          ? entry.table.fields
-              .filter(
-                (field) =>
-                  !field.virtual &&
-                  (autoNumberId(field) || recordAutoDetailField(entry.table) === field.id),
-              )
-              .map((field) => field.id)
-          : [];
+      const auto = pendingGeneratedFields(entry);
       entry.values = { ...entry.values, ...normalized(entry.table, entry.values, auto) };
       validateFieldChoices(db, document, entry.table, entry.values, auto);
       assertRuleChoices(entry.table, rules, entry.scope, entry.values);
@@ -7593,18 +7620,116 @@ function* aggregateDeleteSteps(
   // (XF310:1070–1091,1919–1935). AD still runs and can throw before commit.
   yield* persistWriteSteps(db, rules, document, header, 'unchecked');
 }
+function pendingGeneratedFields({ table, operation }: PreparedWrite) {
+  if (operation !== 'create') return [];
+  const detailNumber = recordAutoDetailField(table);
+  return table.fields
+    .filter((field) => !field.virtual && (autoNumberId(field) || detailNumber === field.id))
+    .map((field) => field.id);
+}
+
+/** Private 4a seam after rules have produced a draft, before generated DML. The
+ * caller supplies the already prepared header and detail values, not an evaluation
+ * callback. A later SAVE still prepares and executes its own current input. */
+export function planApplicationAggregateTrial<Command, Result>(
+  tx: ApplicationTransactionCoordinator<DatabaseSync, Command, Result>,
+  owner: TransactionOwner,
+  document: ModelDocument,
+  header: PreparedWrite,
+  rows: readonly PreparedWrite[],
+) {
+  if (
+    document.id !== tx.session.definitionId ||
+    header.fn.type !== 'XF310' ||
+    header.operation !== 'update' ||
+    !header.before ||
+    header.fn.table !== header.table.id ||
+    header.fn.details.length !== 1 ||
+    rows.some(
+      (row) =>
+        row.fn.id !== header.fn.id ||
+        row.fn.type !== 'XF310' ||
+        row.table.id !== header.fn.details[0]!.table ||
+        (row.operation === 'create') === !!row.before,
+    )
+  )
+    throw new Error('Invalid aggregate trial context.');
+  // Clone once, keeping the plan private to this handle. Fresh checks never
+  // change the plan or feed disposable values back into live rule scopes.
+  const plan = structuredClone({ document, entries: [header, ...rows] });
+  return bindTransactionTrial(
+    tx,
+    owner,
+    (db) => {
+      const current = plan.entries.map((entry) => {
+        const { before, table, operation } = entry;
+        assertMainWrite(db, plan.document.id, table, entry.fn.type);
+        if (
+          before &&
+          persistedAggregateRow(db, plan.document, table, before.key)?.revision !== before.revision
+        )
+          throw new StorageError('明細または見出しの版が変更されています。', 409);
+        assertWriteKeys(entry);
+        const auto = pendingGeneratedFields(entry);
+        const values =
+          operation === 'delete'
+            ? entry.values
+            : { ...entry.values, ...normalized(table, entry.values, auto) };
+        if (operation !== 'delete') validateFieldChoices(db, plan.document, table, values, auto);
+        validateReferences(db, plan.document, table, { ...entry.scope, ...values });
+        if (operation === 'delete') guardDelete(db, plan.document, table, values);
+        return { ...entry, values };
+      });
+      validateAggregateKeys(db, plan.document, current[0]!, current.slice(1));
+      return current;
+    },
+    (scratch, [header, ...rows]) => {
+      for (const entry of [
+        header!,
+        ...rows.filter((row) => row.operation === 'delete'),
+        ...rows.filter((row) => row.operation !== 'delete'),
+      ]) {
+        const { table } = entry;
+        let { values } = entry;
+        if (entry.operation === 'create') {
+          values = {
+            ...values,
+            ...generatedInsertValues(scratch, plan.document, table, entry.fn.type, values),
+          };
+          values = { ...values, ...normalized(table, values) };
+        }
+        const target = generatedWriteTarget(scratch, plan.document, table);
+        try {
+          dispatchGeneratedWrite(
+            scratch,
+            plan.document,
+            entry,
+            values,
+            table.fields.filter((field) => !field.virtual),
+            target,
+          );
+        } catch (error) {
+          if (isGeneratedConstraint(error) && !isTerminalHostError(error))
+            throw new AggregateStorageWriteError(error);
+          throw error;
+        }
+      }
+    },
+  );
+}
+
 function validateAggregateKeys(
   db: DatabaseSync,
   document: ModelDocument,
   header: PreparedWrite,
-  rows: PreparedWrite[],
-  rules: RuleExecution,
+  rows: readonly PreparedWrite[],
+  rules?: RuleExecution,
 ) {
   try {
     validateUniqueKeys(db, document, header.table, header.values, header.before?.values);
   } catch (error) {
     if (error instanceof StorageError && error.field)
-      rules.setFieldError(header.scope, header.table.id + '.' + error.field, error.message);
+      rules?.setFieldError(header.scope, header.table.id + '.' + error.field, error.message);
     throw error;
   }
   if (!rows.length) return;
@@ -7631,7 +7756,7 @@ function validateAggregateKeys(
       );
       const duplicateKey = () => {
         for (const id of key.fields)
-          rules.setFieldError(entry.scope, table.id + '.' + id, 'キーが重複しています。');
+          rules?.setFieldError(entry.scope, table.id + '.' + id, 'キーが重複しています。');
         fail('キーが重複しています。', key.fields[0]);
       };
       if (seen.has(identity)) duplicateKey();

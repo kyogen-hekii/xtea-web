@@ -28,6 +28,11 @@ const keyMigrationTable = 'xtea_numbering_key_migrations';
 const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 const checkpointTable = 'xtea_numbering_checkpoint';
 const identityTable = 'xtea_numbering_identity';
+const trialNumbering = new WeakSet<DatabaseSync>();
+function assertNumberingPublicationAllowed(db: DatabaseSync) {
+  if (trialNumbering.has(db))
+    throw terminalHostError(new Error('検査用のDBでは独立確定・回復を実行できません。'));
+}
 const failure = (message: string): never => {
   throw new StorageError('独立確定: ' + message, 409);
 };
@@ -39,6 +44,7 @@ const location = (db: DatabaseSync) => {
 export const numberingJournalPath = (db: DatabaseSync) => sqlitePath(location(db) + '.numbers');
 /** Provision the journal before publishing a numbered application definition. */
 export function ensureNumberingJournal(db: DatabaseSync): string {
+  assertNumberingPublicationAllowed(db);
   // Serialize provisioners in the same main-before-journal lock order as reservations.
   const own = !db.isTransaction;
   if (own) db.exec('BEGIN IMMEDIATE');
@@ -504,6 +510,7 @@ function activeNumbering(db: DatabaseSync, attribute = 'NumberingTable'): boolea
 }
 
 export function recoverNumbering(db: DatabaseSync, readOnly = false) {
+  assertNumberingPublicationAllowed(db);
   if (!db.location()) return;
   // Identity, checkpoint and active definition must describe one main-DB snapshot.
   // Separate autocommit reads can straddle a concurrent first apply and falsely
@@ -805,6 +812,7 @@ export function reserveIndependentRecord(
   change: () => void,
 ): null {
   assertOfferAllowsIndependentWrite(db);
+  assertNumberingPublicationAllowed(db);
   authorizeConnection(db);
   if (!db.isTransaction) failure('システム変数更新にはトランザクションが必要です。');
   trackNumberingChanges(db, () => {
@@ -986,6 +994,25 @@ export function beginNumberingPreview(db: DatabaseSync, mode: 'mirror' | 'revers
   };
 }
 
+/** The coordinator's disposable image may see provisional counters, including
+ * multiple allocations in statement order. Its entire image is thrown away;
+ * no restoration, journal recovery or independent publication is permitted. */
+export function withTrialNumbering(db: DatabaseSync, probe: () => void) {
+  if (previews.has(db)) throw new Error('採番検査のモードが混在しています。');
+  const end = beginNumberingPreview(db);
+  trialNumbering.add(db);
+  try {
+    const result: unknown = probe();
+    if (result instanceof Promise) throw new Error('Asynchronous numbering trial.');
+  } finally {
+    try {
+      end(false);
+    } finally {
+      trialNumbering.delete(db);
+    }
+  }
+}
+
 /** Main DB's writer lock serializes callers; a separate FULL-synchronous DB commits the number. */
 export function reserveNumber<T>(
   db: DatabaseSync,
@@ -1025,6 +1052,7 @@ export function reserveNumber<T>(
     preview.states.set(key, next.state);
     return next.result;
   }
+  assertNumberingPublicationAllowed(db);
   const own = !db.isTransaction;
   if (own) db.exec('BEGIN IMMEDIATE');
   let log: DatabaseSync | undefined;

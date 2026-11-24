@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { closeDatabase, transaction } from '../../packages/storage/src/sqlite';
+import { bindSqlNativeFunctions } from '../../packages/storage/src/sql-native-functions';
 import type {
   SessionWorkspacePort,
   WorkspaceAdmission,
@@ -58,6 +59,127 @@ type Waiting = { state: Session; epoch: WorkspaceEpoch; owners: string[]; step: 
 const lost = { kind: 'ownership-lost' } as const;
 const dependencyConflict = new Error('fixture dependency conflict');
 const fresh = <T>() => Object.freeze({}) as T;
+
+/** SQL integration variant for 4a: one test Session/project and no competing writer.
+ * Pending application data stays under a SQLite transaction; a separate connection
+ * can observe commits. This does not model production workspace merge or admission. */
+export function testApplicationWorkspacePort(
+  db: DatabaseSync,
+  identity: WorkspaceSession,
+  observeScratch?: (scratch: DatabaseSync) => void,
+) {
+  const calls: string[] = [];
+  const receipts: WorkspaceCommitReceipt[] = [];
+  let epoch = fresh<WorkspaceEpoch>();
+  let active:
+    | { owner: string; right: WorkspaceUseRight; receipt?: WorkspaceCommitReceipt }
+    | undefined;
+  const auditCount = () =>
+    Number(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n);
+  let baseAudit = auditCount();
+  db.exec('BEGIN IMMEDIATE');
+  const sameSession = (session: WorkspaceSession) =>
+    session.sessionId === identity.sessionId &&
+    session.projectId === identity.projectId &&
+    session.definitionId === identity.definitionId &&
+    session.definitionRevision === identity.definitionRevision;
+  const owned = (use: WorkspaceUse) => active?.right === use.right && epoch === use.epoch;
+  const admit = (owner: string) => {
+    const right = fresh<WorkspaceUseRight>();
+    active = { right, owner };
+    return { kind: 'borrowed', borrow: { right, epoch, view: db } } as const;
+  };
+  const replace = (owner: string) => {
+    db.exec('BEGIN IMMEDIATE');
+    baseAudit = auditCount();
+    epoch = fresh<WorkspaceEpoch>();
+    return admit(owner);
+  };
+  const port: SessionWorkspacePort<DatabaseSync> = {
+    borrow(owner, parent) {
+      if (!sameSession(owner.session)) return { kind: 'refused', reason: 'foreign' };
+      if (active || parent) return { kind: 'refused', reason: 'busy' };
+      return admit(owner.ownerId);
+    },
+    returnBorrow(use) {
+      if (!('right' in use) || !owned(use) || active?.receipt) return lost;
+      active = undefined;
+      return { kind: 'returned' };
+    },
+    rewind(use) {
+      calls.push('rewind');
+      if (!owned(use) || active?.receipt) return lost;
+      db.exec('ROLLBACK');
+      return replace(active!.owner);
+    },
+    commit({ use, outputIds, ...checkpoint }) {
+      calls.push('commit');
+      if (
+        !owned(use) ||
+        active?.receipt ||
+        active?.owner !== checkpoint.ownerId ||
+        !sameSession(checkpoint.session)
+      )
+        return lost;
+      const auditRows = auditCount() - baseAudit;
+      db.exec('COMMIT');
+      const receipt = Object.freeze({
+        ...checkpoint,
+        epoch,
+        id: `sql-receipt-${receipts.length + 1}`,
+        auditRows,
+        changedRows: auditRows,
+        revision: String(baseAudit + auditRows),
+        outputIds,
+      });
+      receipts.push(receipt);
+      active.receipt = receipt;
+      return { kind: 'committed', receipt };
+    },
+    rebase({ use, receipt }) {
+      calls.push('rebase');
+      if (!owned(use) || active?.receipt !== receipt) return lost;
+      return replace(active.owner);
+    },
+    trial(use, probe) {
+      calls.push('trial');
+      if (!owned(use) || active?.receipt) return lost;
+      // serialize() sees this use-right's pending pages (including DDL). A
+      // WAL-mode file header needs a rollback-mode copy to be self-contained.
+      const image = Buffer.from((db as DatabaseSync & { serialize(): Uint8Array }).serialize());
+      if (image[18] === 2 && image[19] === 2) image[18] = image[19] = 1;
+      const scratch = new DatabaseSync(':memory:') as DatabaseSync & {
+        deserialize(image: Uint8Array): void;
+      };
+      try {
+        scratch.deserialize(image);
+        bindSqlNativeFunctions(scratch);
+        scratch.exec('BEGIN');
+        const result = probe(scratch);
+        if (result instanceof Promise) throw new Error('Asynchronous application trial probe.');
+        observeScratch?.(scratch);
+        return { kind: 'probed', result };
+      } finally {
+        closeDatabase(scratch);
+      }
+    },
+    forceDiscard(session, discard) {
+      if (!sameSession(session) || (discard.kind === 'fault' && !owned(discard.use))) return lost;
+      calls.push('discard');
+      if (db.isTransaction) db.exec('ROLLBACK');
+      active = undefined;
+      epoch = fresh<WorkspaceEpoch>();
+      return { kind: 'discarded' };
+    },
+    wait: () => lost,
+    resume: () => lost,
+    executeIndependent: () => lost,
+    beginEnd: () => lost,
+    finishEnd: () => lost,
+  };
+  return { port, calls, receipts };
+}
+
 const schema = `
   CREATE TABLE item(id TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
   CREATE TABLE xtea_app_audit(token INTEGER PRIMARY KEY, id TEXT NOT NULL, before TEXT, after TEXT) STRICT;

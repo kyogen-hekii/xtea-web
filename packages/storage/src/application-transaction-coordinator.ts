@@ -260,6 +260,11 @@ export class ApplicationTransactionCoordinator<
     return this.#run(current.turn, () => this.#fail(current.turn, fault));
   }
 
+  /** Stamp a host draft with the active owner's epoch without exposing its use-right or view. */
+  activeEpoch(owner: TransactionOwner): WorkspaceEpoch | undefined {
+    return this.#current(owner)?.use.epoch;
+  }
+
   /** For a single synchronous host SQL operation, not guest rule dispatch; the view may
    * not escape. A terminal failure classified by that adapter must call failOwner. */
   manual<T>(owner: TransactionOwner, execute: (view: View) => T): T {

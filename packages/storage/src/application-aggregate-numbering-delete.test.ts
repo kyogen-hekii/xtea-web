@@ -18,11 +18,20 @@ import {
 import { aggregateNumberingDeleteFixture } from '../../../tests/fixtures/aggregate-numbering-delete';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { RuleExecution } from './application-rule-execution';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { AggregateFrame, stageAggregateAddition } from './application-runtime';
+import {
+  AggregateFrame,
+  currentApplicationRevision,
+  planApplicationAggregateTrial,
+  stageAggregateAddition,
+  type PreparedWrite,
+} from './application-runtime';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { executeTableOperator } from './application-table-operator';
 import { bindSession, newRuntimeSession } from './application-session';
 import { isTerminalHostError } from './errors';
 import { numberingJournalPath } from './numbering-journal';
@@ -308,6 +317,212 @@ test('aggregate write and delete preflight unbound incoming graphs before header
   } finally {
     if (db.isTransaction) db.exec('ROLLBACK');
     frame.close();
+  }
+});
+
+test('4a validates an immutable XF310 draft on real pending rows and never commits overlapping trial writes', () => {
+  const f = setup();
+  f.line.keys.push({ type: 'SK', fields: ['AREA', 'TEXT'] });
+  f.aggregate.scripts.push(
+    script(
+      'once',
+      'BU',
+      'AS()',
+      `
+      session.setAttribute('BU',String(Number(session.getAttribute('BU') || 0)+1));
+      Documents_TITLE.value='trial from BU';`,
+    ),
+    script('no-after', 'AU', '', `session.setAttribute('AU','unexpected');`),
+  );
+  const definitionRevision = f.apply();
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  const session = newRuntimeSession(db, f.document, definitionRevision);
+  bindSession(db, session, f.document);
+  const rules = new RuleExecution(db, f.document, f.aggregate.id);
+  const headerTable = quote(physicalTable(db, f.document.id, f.header.id));
+  const lines = quote(physicalTable(db, f.document.id, f.line.id));
+  const snapshot = (view: DatabaseSync) => ({
+    header: view.prepare(`SELECT * FROM ${headerTable}`).all(),
+    rows: view.prepare(`SELECT * FROM ${lines}`).all(),
+    history: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+  });
+  const prefix = f.raw();
+  const identity = {
+    sessionId: session.id,
+    projectId: f.id,
+    definitionId: f.document.id,
+    definitionRevision,
+  };
+  const scratchImages: ReturnType<typeof snapshot>[] = [];
+  const { port, calls, receipts } = testApplicationWorkspacePort(db, identity, (scratch) => {
+    scratchImages.push(snapshot(scratch));
+  });
+  const publish = vi.fn();
+  const tx = new ApplicationTransactionCoordinator(port, identity, { publish });
+  const borrow = tx.borrow(f.aggregate.id);
+  if (borrow.kind !== 'owned') throw new Error('Expected test owner.');
+  const { owner, epoch } = borrow;
+  const real = () => tx.manual(owner, snapshot);
+  const write = (operation: string, table: string, sqlText: string) =>
+    tx.manual(owner, (view) =>
+      expect(
+        executeTableOperator(view, f.document, {
+          operation,
+          table,
+          sqlText,
+          sqlConstructor: true,
+          keys: [],
+          order: '',
+          fields: '',
+          distinct: false,
+        }),
+      ).toBe(1),
+    );
+  const entry = (
+    operation: PreparedWrite['operation'],
+    values: PreparedWrite['values'],
+    edit: 'HeaderEdit' | 'LineEdit',
+    beforeKey?: PreparedWrite['values'],
+    beforeValues = values,
+  ): PreparedWrite => ({
+    table: edit === 'HeaderEdit' ? f.header : f.line,
+    fn: f.aggregate,
+    operation,
+    values,
+    event: '',
+    scope: {},
+    scopeWrites: {},
+    before: beforeKey
+      ? {
+          key: beforeKey,
+          values: beforeValues,
+          revision: tx.manual(owner, (view) => currentApplicationRevision(view, edit, beforeKey)!),
+        }
+      : null,
+  });
+  try {
+    // Even if physical DML performs audit/version side effects, they can only
+    // land in its own image. Use the very same keys as the caller's real tail.
+    tx.manual(owner, (view) =>
+      view.exec(`CREATE TRIGGER trial_audit AFTER UPDATE ON ${headerTable}
+      WHEN NEW.TITLE='trial from BU' BEGIN
+        INSERT INTO xtea_app_history VALUES ('trial-audit','Invoices','Aggregate','trial-update','now',
+          json_object('TITLE',OLD.TITLE),json_object('TITLE',NEW.TITLE));
+        UPDATE xtea_app_versions SET token='trial-token'
+          WHERE document='Invoices' AND table_id='Documents' AND record_key='["north","A"]';
+      END;`),
+    );
+    write(
+      'update',
+      f.header.id,
+      "UPDATE Documents SET TITLE='pending A' WHERE REGION='north' AND DOC='A'",
+    );
+    const before = { ...f.key, TITLE: 'pending A' };
+    const header = entry(
+      'update',
+      tx.manual(owner, () => rules.evaluate(f.header, f.aggregate, before, 'BU', 'AS()', before)),
+      'HeaderEdit',
+      f.key,
+      before,
+    );
+    const links = f.rowLinks(f.key);
+    const update = entry('update', { ...links, POS: '1', TEXT: 'trial row' }, 'LineEdit', {
+      ...links,
+      POS: '1',
+    });
+    const remove = entry('delete', { ...links, POS: '2', TEXT: 'row 2' }, 'LineEdit', {
+      ...links,
+      POS: '2',
+    });
+    const insert = entry('create', { ...links, POS: '3', TEXT: 'reserved by draft' }, 'LineEdit');
+    const draft = planApplicationAggregateTrial(tx, owner, f.document, header, [
+      update,
+      remove,
+      insert,
+    ]);
+    header.values.TITLE = 'mutated after capture';
+    insert.values.TEXT = 'mutated after capture';
+    expect(draft.validate()).toEqual({ kind: 'validated' });
+    expect(calls).toEqual([]);
+
+    write(
+      'insert',
+      f.line.id,
+      "INSERT INTO Entries(AREA,BOOK,POS,TEXT) VALUES ('north','A',4,'reserved by draft')",
+    );
+    const withCollision = real();
+    expect(draft.probeConstraints()).toMatchObject({
+      kind: 'rejected',
+      error: { message: 'キーが重複しています。' },
+    });
+    expect(calls).toEqual([]);
+    expect(real()).toEqual(withCollision);
+    expect(f.raw()).toEqual(prefix);
+    write('delete', f.line.id, "DELETE FROM Entries WHERE AREA='north' AND BOOK='A' AND POS=4");
+    const pending = real();
+    expect(draft.probeConstraints()).toEqual({ kind: 'validated' });
+    expect(calls).toEqual(['trial']);
+    expect(scratchImages[0]!.header.find((row) => row.REGION === 'north')!.TITLE).toBe(
+      'trial from BU',
+    );
+    expect(
+      scratchImages[0]!.rows
+        .filter((row) => row.AREA === 'north')
+        .map(({ POS, TEXT }) => [POS, TEXT]),
+    ).toEqual([
+      [1, 'trial row'],
+      [3, 'reserved by draft'],
+    ]);
+    expect(scratchImages[0]!.history.at(-1)).toMatchObject({
+      id: 'trial-audit',
+      before_json: '{"TITLE":"pending A"}',
+      after_json: '{"TITLE":"trial from BU"}',
+    });
+    expect(scratchImages[0]!.versions).toContainEqual({
+      document: f.document.id,
+      table_id: f.header.id,
+      record_key: '["north","A"]',
+      token: 'trial-token',
+    });
+    expect(real()).toEqual(pending);
+    expect(f.raw()).toEqual(prefix);
+    expect(publish).not.toHaveBeenCalled();
+    expect(receipts).toEqual([]);
+    expect(session.attributes).toEqual({ BU: '1' });
+
+    write(
+      'update',
+      f.header.id,
+      "UPDATE Documents SET TITLE='real B' WHERE REGION='north' AND DOC='A'",
+    );
+    const expected = real();
+    expect(draft.probeConstraints()).toMatchObject({ kind: 'rejected', error: { status: 409 } });
+    expect(calls).toEqual(['trial']);
+    expect(expected.history.slice(prefix.history.length).map((row) => row.operation)).toEqual([
+      'operator-update',
+      'operator-insert',
+      'operator-delete',
+      'operator-update',
+    ]);
+    expect(tx.checkpoint(owner, 'explicit-B', { kind: 'explicit', permitted: true })).toEqual({
+      kind: 'committed',
+      receipt: expect.objectContaining({
+        epoch,
+        reason: 'explicit',
+        changedRows: 4,
+        auditRows: 4,
+        outputIds: [],
+      }),
+    });
+    expect(f.raw()).toEqual(expected);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(receipts[0]);
+    expect(draft.probeConstraints()).toEqual({ kind: 'refused', reason: 'stale' });
+    expect(calls).toEqual(['trial', 'commit', 'rebase']);
+    expect(session.attributes).toEqual({ BU: '1' });
+  } finally {
+    rules.close();
+    db.close();
   }
 });
 

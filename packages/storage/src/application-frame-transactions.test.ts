@@ -16,10 +16,19 @@ import {
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import {
+  currentApplicationRevision,
+  planApplicationAggregateTrial,
+  type PreparedWrite,
+} from './application-runtime';
+import { bindSession, newRuntimeSession } from './application-session';
+import { RuleExecution } from './application-rule-execution';
 
 const script = (text: string, event = 'execute', phase = ''): ModelScript => ({
   id: randomUUID(),
@@ -591,6 +600,192 @@ test('XF310 CHECK does not reserve numbers; real child checkpoint and later pare
   expect(f.raw().tables[0]![0]!.TITLE).toBe('after');
   const control = f.store.applicationRecord(f.id, 'ControlEdit', { IDNUMBER: 'PLAIN' });
   expect(control.values[numbers.numbers.id + '.NRCURRENT']).toBe('10');
+});
+
+test('4a XML-imported constraint probe uses scratch numbers and cannot publish on the next explicit checkpoint', () => {
+  const xml = `<System Name="TrialFrames" NumberingTable="N">
+    <Table ID="H" Name="H"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="TITLE" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="ID"/>
+      <Script Name="Prepare" EventP="BU" EventR="AS()" Text="session.setAttribute('BU',String(Number(session.getAttribute('BU') || 0)+1));H_TITLE.value='trial title';"/>
+      <Script Name="After" EventP="AU" Text="session.setAttribute('AU','unexpected');"/>
+    </Table>
+    <Table ID="D" Name="D" DetailRowNumberAuto="T"><Field ID="PARENT" Type="INTEGER" Size="4" Nullable="F"/><Field ID="POS" Type="INTEGER" Size="4" Nullable="F"/><Field ID="SERIAL" Type="CHAR" Size="8" Nullable="F" TypeOptions="AUTO_NUMBER(PLAIN)"/><Key Type="PK" Fields="PARENT;POS"/></Table>
+    <Table ID="N" Name="N"><Field ID="IDNUMBER" Type="CHAR" Size="16" Nullable="F"/><Field ID="NRCURRENT" Type="INTEGER" Size="10" Nullable="F"/><Field ID="NRNUMDIGIT" Type="INTEGER" Size="10" Nullable="F"/><Field ID="TXPREFIX" Type="VARCHAR" Size="8" Nullable="F"/><Field ID="FGWITHCD" Type="CHAR" Size="1" Nullable="F"/><Key Type="PK" Fields="IDNUMBER"/></Table>
+    <Function ID="Editor" Type="XF310" HeaderTable="H" HeaderKeyFields="ID" DetailTable="D" DetailKeyFields="PARENT;POS"><Field DataSource="H.ID"/><Field DataSource="H.TITLE"/><Column DataSource="D.PARENT"/><Column DataSource="D.POS"/><Column DataSource="D.SERIAL"/></Function>
+    <Function ID="SeedHeader" Type="XF200" PrimaryTable="H"><Field DataSource="H.ID"/><Field DataSource="H.TITLE"/></Function>
+    <Function ID="SeedControl" Type="XF200" PrimaryTable="N"><Field DataSource="N.IDNUMBER"/><Field DataSource="N.NRCURRENT"/><Field DataSource="N.NRNUMDIGIT"/><Field DataSource="N.TXPREFIX"/><Field DataSource="N.FGWITHCD"/></Function>
+  </System>`;
+  const { bundle, sources } = importLegacyFiles({
+    name: 'trials',
+    files: [{ name: 'trials.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  });
+  const definition = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  );
+  const document = definition.documents[0]!;
+  const [h, d, n] = document.tables;
+  const fn = document.functions.find((item) => item.id === 'Editor')!;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-trial-frame-')));
+  const id = store.create({ name: document.id }).id;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  const key = { ID: '1' };
+  store.writeApplicationRecord(id, 'SeedHeader', 'create', {
+    definitionRevision: 1,
+    values: { ...key, TITLE: 'P' },
+  });
+  store.writeApplicationRecord(id, 'SeedControl', 'create', {
+    definitionRevision: 1,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '8', NRNUMDIGIT: '4', TXPREFIX: 'P', FGWITHCD: 'F' },
+  });
+  const path = join(store.root, id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const observer = new DatabaseSync(path, { readOnly: true });
+  const log = new DatabaseSync(path + '.numbers', { readOnly: true });
+  const journal = () => log.prepare('SELECT * FROM events ORDER BY sequence').all();
+  const session = newRuntimeSession(db, document, 1);
+  bindSession(db, session, document);
+  const rules = new RuleExecution(db, document, fn.id);
+  const [header, detail, control] = [h!, d!, n!].map((t) =>
+    quote(physicalTable(db, document.id, t.id)),
+  );
+  const snapshot = (view: DatabaseSync) => ({
+    header: view.prepare(`SELECT * FROM ${header}`).all(),
+    detail: view.prepare(`SELECT * FROM ${detail} ORDER BY POS`).all(),
+    control: view.prepare(`SELECT * FROM ${control}`).all(),
+    audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+  });
+  try {
+    db.exec(`CREATE TRIGGER number_probe BEFORE INSERT ON ${detail}
+      WHEN NEW.POS=3 AND rtrim(NEW.SERIAL)='P0009' BEGIN
+        SELECT RAISE(ABORT,'trial constraint after two provisional allocations');
+      END;`);
+    const prefix = snapshot(observer);
+    const events = journal();
+    const identity = {
+      sessionId: session.id,
+      projectId: id,
+      definitionId: document.id,
+      definitionRevision: 1,
+    };
+    const scratchImages: ReturnType<typeof snapshot>[] = [];
+    const { port, calls, receipts } = testApplicationWorkspacePort(db, identity, (scratch) => {
+      scratchImages.push(snapshot(scratch));
+    });
+    const tx = new ApplicationTransactionCoordinator(port, identity);
+    const borrowed = tx.borrow(fn.id);
+    if (borrowed.kind !== 'owned') throw new Error('Expected test owner.');
+    const { owner } = borrowed;
+    const real = () => tx.manual(owner, snapshot);
+    const manual = (text: string) => tx.manual(owner, () => rules.run([script(text)], 'real'));
+    const update = (title: string) =>
+      `if(instance.createTableOperator("UPDATE H SET TITLE='${title}' WHERE ID=1").execute()!==1) throw Error('real update');`;
+    const insert = (pos: number, serial: string) =>
+      `if(instance.createTableOperator("INSERT INTO D(PARENT,POS,SERIAL) VALUES (1,${pos},'${serial}')").execute()!==1) throw Error('real insert');`;
+    manual(update('A') + insert(1, 'real A'));
+    const headerWrite = (values: PreparedWrite['values'], title: string): PreparedWrite => ({
+      table: h!,
+      fn,
+      values,
+      operation: 'update',
+      event: 'U',
+      scope: {},
+      scopeWrites: {},
+      before: {
+        key,
+        values: { ...key, TITLE: title },
+        revision: tx.manual(owner, (view) => currentApplicationRevision(view, 'SeedHeader', key)!),
+      },
+    });
+    const create = (position: string): PreparedWrite => ({
+      table: d!,
+      fn,
+      values: { PARENT: '1', POS: position, SERIAL: null },
+      operation: 'create',
+      event: 'C',
+      scope: {},
+      scopeWrites: {},
+      before: null,
+    });
+    const before = { ...key, TITLE: 'A' };
+    const entry = headerWrite(
+      tx.manual(owner, () => rules.evaluate(h!, fn, before, 'BU', 'AS()', before)),
+      'A',
+    );
+    const draft = planApplicationAggregateTrial(tx, owner, document, entry, [
+      create('2'),
+      create('3'),
+    ]);
+    const pending = real();
+    expect(draft.validate()).toEqual({ kind: 'validated' });
+    expect(calls).toEqual([]);
+    expect(draft.probeConstraints()).toMatchObject({
+      kind: 'rejected',
+      error: {
+        message: expect.stringContaining('trial constraint after two provisional allocations'),
+      },
+    });
+    expect(scratchImages[0]!.header).toMatchObject([{ TITLE: 'trial title' }]);
+    expect(scratchImages[0]!.detail.map((row) => [row.POS, String(row.SERIAL).trimEnd()])).toEqual([
+      [1, 'real A'],
+      [2, 'P0008'],
+    ]);
+    expect(scratchImages[0]!.control).toMatchObject([{ NRCURRENT: 10 }]);
+    expect(real()).toEqual(pending);
+    expect(snapshot(observer)).toEqual(prefix);
+    expect(journal()).toEqual(events);
+    expect(receipts).toEqual([]);
+    expect(session.attributes).toEqual({ BU: '1' });
+
+    manual(insert(2, 'real B') + update('B'));
+    const expected = real();
+    expect(expected.audit.slice(prefix.audit.length).map((row) => row.operation)).toEqual([
+      'operator-update',
+      'operator-insert',
+      'operator-insert',
+      'operator-update',
+    ]);
+    expect(expected.control).toEqual(prefix.control);
+    expect(expected.versions.filter((v) => v.table_id === 'D').map((v) => v.record_key)).toEqual([
+      '["1","1"]',
+      '["1","2"]',
+    ]);
+    expect(tx.checkpoint(owner, 'explicit', { kind: 'explicit', permitted: true })).toEqual({
+      kind: 'committed',
+      receipt: expect.objectContaining({
+        epoch: borrowed.epoch,
+        reason: 'explicit',
+        changedRows: 4,
+        auditRows: 4,
+        outputIds: [],
+      }),
+    });
+    expect(snapshot(observer)).toEqual(expected);
+    expect(journal()).toEqual(events);
+    const beforeRewind = planApplicationAggregateTrial(
+      tx,
+      owner,
+      document,
+      headerWrite({ ...key, TITLE: 'not saved' }, 'B'),
+      [],
+    );
+    expect(beforeRewind.validate()).toEqual({ kind: 'validated' });
+    manual(update('rewound tail'));
+    expect(real().header).toMatchObject([{ TITLE: 'rewound tail' }]);
+    expect(snapshot(observer)).toEqual(expected);
+    expect(tx.rewind(owner).kind).toBe('rewound');
+    expect(beforeRewind.probeConstraints()).toEqual({ kind: 'refused', reason: 'stale' });
+    expect(calls).toEqual(['trial', 'commit', 'rebase', 'rewind']);
+    expect(real()).toEqual(expected);
+    expect(snapshot(observer)).toEqual(expected);
+    expect(session.attributes).toEqual({ BU: '1' });
+  } finally {
+    rules.close();
+    log.close();
+    observer.close();
+    db.close();
+  }
 });
 
 for (const type of ['XF110', 'XF310'] as const)
