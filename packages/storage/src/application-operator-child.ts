@@ -24,6 +24,10 @@ const bindQueryAggregates = db => registerDerbyQueryAggregates(db, { binary:sqlT
 export const operatorReadSource =
   definitions +
   `
+// Only a reached cardinality callback can produce this protocol reply.
+class OperatorReadCardinalityRefusal extends Error {
+  constructor(reason, message) { super(message); this.reason = reason; }
+}
 function operatorRead(input, ready = () => {}) {
   const db = new DatabaseSync(':memory:');
   try {
@@ -39,7 +43,8 @@ function operatorRead(input, ready = () => {}) {
       value === null ? null : String(value).toUpperCase());
     bindSqlNativeFunctions(db, true);
     bindQueryAggregates(db);
-    registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey);
+    registerDerbyPredicateFunctions(db, undefined, sqlTimestampComparisonKey,
+      (reason, message) => new OperatorReadCardinalityRefusal(reason, message));
     registerDerbyNumericFunctions(db, undefined, javaDoubleString);
     registerExactDecimalFunctions(db);
     registerExactRangeFunctions(db);
@@ -77,6 +82,8 @@ function operatorRead(input, ready = () => {}) {
     return { rows };
   } catch (error) {
     if (error instanceof SqliteResourceRefusal) return { resourceRefusal: { message: error.message } };
+    if (error instanceof OperatorReadCardinalityRefusal)
+      return { statementRefusal: { reason: error.reason, message: String(error) } };
     throw error;
   } finally {
     db.close();

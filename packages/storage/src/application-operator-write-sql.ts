@@ -214,6 +214,27 @@ export function compileDefinitionOperatorWrite(
   );
 }
 
+function parseGuestOperatorWrite(db: DatabaseSync, text: string, operation?: string) {
+  assertGuestOperatorFunctions(db, text);
+  return parseOperatorWrite(text, operation);
+}
+
+/** Private SQL constructor binding only. Quota and helper admission still
+ * apply, but target layout, value typing and SQL preparation belong to execute. */
+export function resolveOperatorWriteConstruction(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  operation: OperatorDml,
+) {
+  return withGuestOperatorSql(
+    { kind: 'write', text },
+    () => parseGuestOperatorWrite(db, text, operation),
+    preflightWriteExpressions,
+    (ast) => writeTarget(document, ast).id,
+  );
+}
+
 // Unlike SELECT, a write SQL string is a single-table statement. Parse the entire
 // statement before touching the connection: no stacked statements, subqueries,
 // attached databases, schema operations, or unbound identifiers can reach SQLite.
@@ -228,10 +249,7 @@ export function compileOperatorWrite(
 ) {
   return withGuestOperatorSql(
     input,
-    () => {
-      assertGuestOperatorFunctions(db, text);
-      return parseOperatorWrite(text, operation);
-    },
+    () => parseGuestOperatorWrite(db, text, operation),
     (ast, tokens) => {
       preflightWriteExpressions(ast);
       if (statementAdmission)

@@ -153,6 +153,8 @@ export function derbyCompoundPair(left: string | undefined, right: string | unde
   return undefined;
 }
 
+export type PredicateCardinalityReason = 'scalar-cardinality' | 'distinct-scalar-cardinality';
+
 /** Closed serialization boundary: runtime dependencies are explicit parameters. */
 function createPredicateFunctions(dependencies: {
   sqlTimestampComparisonKey: typeof sqlTimestampComparisonKey;
@@ -166,6 +168,10 @@ function createPredicateFunctions(dependencies: {
     db: DatabaseSync,
     failure: (message: string) => Error = (message) => new Error(message),
     timestampKey: (value: string) => string = sqlTimestampComparisonKey,
+    cardinalityFailure: (reason: PredicateCardinalityReason, message: string) => Error = (
+      _reason,
+      message,
+    ) => failure(message),
   ) {
     db.function('xtea_timestamp_key', { deterministic: true }, (value) => {
       if (value === null) return null;
@@ -183,7 +189,10 @@ function createPredicateFunctions(dependencies: {
       throw failure('固定検索条件: スカラー副問合せが複数行を返しました。');
     });
     db.function('xtea_operator_scalar_error', () => {
-      throw failure('TableOperator SQL: スカラー副問合せが複数行を返しました。');
+      throw cardinalityFailure(
+        'scalar-cardinality',
+        'TableOperator SQL: スカラー副問合せが複数行を返しました。',
+      );
     });
     // OnceResultSet.UNIQUE_CARDINALITY_CHECK: keep the first typed value, accept
     // repeated equal values (including NULL), fail on any different second key.
@@ -212,7 +221,10 @@ function createPredicateFunctions(dependencies: {
       if (state === null) return null;
       const current = JSON.parse(String(state));
       if (current.conflict)
-        throw failure('固定検索条件: DISTINCTスカラー副問合せが複数の異なる値を返しました。');
+        throw cardinalityFailure(
+          'distinct-scalar-cardinality',
+          '固定検索条件: DISTINCTスカラー副問合せが複数の異なる値を返しました。',
+        );
       const [kind, value] = current.value as [string, string | number | number[] | null];
       return kind === 'null'
         ? null

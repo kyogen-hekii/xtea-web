@@ -455,6 +455,119 @@ test('FIX-1124c 1b r1: only source-illegal operator refusals append rejection di
   }
 });
 
+test.each(['XF000', 'rule'] as const)(
+  'FIX-1124c 1c r1: %s resolves the SQL constructor before executing the typed refusal',
+  async (bridge) => {
+    const f = privateStatementFixture('ResolveOnly', (table) => {
+      table.fields.push({ ...newField('K', 'Bytes'), type: 'VARCHAR FOR BIT DATA', size: 12 });
+    });
+    const id = f.table.id;
+    const bad = `UPDATE ${id} SET ID=CAST(K AS INTEGER)`;
+    const text = `
+      const p=instance.returnMap;
+      p.put('A', instance.createTableOperator("INSERT INTO ${id} (ID,NOTE) VALUES (1,'prior')").execute());
+      const op=session.createTableOperator(${JSON.stringify(bad)});
+      p.put('CONSTRUCTED', String(op.getSqlText()) === ${JSON.stringify(bad)});
+      p.put('COUNT',op.execute());
+      instance.commit();
+    `;
+    try {
+      const result = { A: 1, CONSTRUCTED: true, COUNT: -1 };
+      if (bridge === 'XF000') {
+        const done = await f.run(text).start();
+        expect(done, done.error).toMatchObject({ status: 'completed', commits: 1, result });
+      } else {
+        const rules = new RuleExecution(f.db, f.document);
+        const commit = vi.fn(({ action }: { action: string }) => {
+          expect(action).toBe('commit');
+          expect(f.snapshot().rows).toEqual([]);
+          f.db.exec('COMMIT');
+          return null;
+        });
+        try {
+          rules.enableSyncControl(commit, () => {});
+          f.db.exec('BEGIN');
+          rules.run([f.script(text)], 'private SQL construction');
+          expect(rules.returnMap()).toMatchObject(result);
+          expect(commit).toHaveBeenCalledTimes(1);
+        } finally {
+          rules.close();
+        }
+      }
+      const entries = f.diagnostics.read(f.record.id);
+      expect(entries).toMatchObject([
+        {
+          attempt: 2,
+          reason: 'binary-cast-type',
+          position: bad.indexOf('CAST') + 1,
+          source: 'raw-sql',
+        },
+      ]);
+      expect(f.snapshot().rows).toEqual([{ ID: 1, NOTE: 'prior' }]);
+      expect(f.snapshot().audit.map(({ operation }) => operation)).toEqual(['operator-insert']);
+      expect(f.snapshot().versions.map(({ record_key }) => record_key)).toEqual(['["1"]']);
+      expect(f.effects).toEqual([{ operation: 'insert', count: 1, tables: [id], lane: f.db }]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each(['persistent', 'one-shot'] as const)(
+  'FIX-1124c 1c r1: %s scalar cardinality rejects the statement, not the owner',
+  async (reader) => {
+    const f = privateStatementFixture('ScalarCardinality');
+    const id = f.table.id;
+    const query = `SELECT ID FROM ${id} WHERE NOTE=(SELECT NOTE FROM ${id})`;
+    const before = f.snapshot();
+    try {
+      const text = `
+        const p=instance.returnMap;
+        instance.createTableOperator("INSERT INTO ${id} (ID,NOTE) VALUES (1,'A'),(2,'A')").execute();
+        const op=instance.createTableOperator(${JSON.stringify(query)});
+        p.put('COUNT',op.execute());
+        instance.createTableOperator("INSERT INTO ${id} (ID,NOTE) VALUES (3,'B')").execute();
+        instance.commit();
+      `;
+      const run = f.run(text);
+      const { fallbacks } = __sqliteHelperTest.counts();
+      if (reader === 'one-shot') __sqliteHelperTest.fallbackOnce();
+      const done = await run.start();
+      expect(done, done.error).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { COUNT: -1 },
+      });
+      expect(__sqliteHelperTest.counts().fallbacks).toBe(
+        fallbacks + (reader === 'one-shot' ? 1 : 0),
+      );
+      const entries = f.diagnostics.read(f.record.id);
+      expect(entries).toMatchObject([
+        { attempt: 2, reason: 'scalar-cardinality', source: 'raw-sql' },
+      ]);
+      expect(done.logs.filter((line) => line.includes(entries[0]!.id))).toHaveLength(1);
+      const committed = f.snapshot();
+      expect(committed.rows).toEqual([
+        { ID: 1, NOTE: 'A' },
+        { ID: 2, NOTE: 'A' },
+        { ID: 3, NOTE: 'B' },
+      ]);
+      expect(committed.audit).toHaveLength(before.audit.length + 2);
+      expect(committed.versions.map(({ record_key }) => record_key)).toEqual([
+        '["1"]',
+        '["2"]',
+        '["3"]',
+      ]);
+      expect(f.effects.map(({ operation, count }) => [operation, count])).toEqual([
+        ['insert', 2],
+        ['insert', 1],
+      ]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
 test('FIX-1124c 1c later tuple rejection and replay survive A/B commit and repeated reply', async () => {
   const f = privateStatementFixture('StatementReply');
   const name = f.table.id;
@@ -703,6 +816,8 @@ test.each([
     const other = quote(physicalTable(f.db, f.document.id, 'Other'));
     const text = `
     const a=instance.createTableOperator('Update','Other');
+    a.addKeyValue('MISSING',0); a.addWhere('MISSING=0'); a.setValueOf('NOTE','unused');
+    a.setDistinctFields('MISSING'); a.setOrderBy('ID');
     ${
       source === 'raw'
         ? `a.setSqlText('${sql}');`
@@ -761,6 +876,71 @@ test.each([
       expect(f.effects).toEqual([
         { operation: 'delete', count: 1, tables: [f.table.id], lane: f.db },
       ]);
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each(['all skipped', 'partly skipped', 'side effect'] as const)(
+  'FIX-1124c 1c r1: DELETE %s accounts for only returned rows or rolls back',
+  async (mode) => {
+    const f = privateStatementFixture('ReturnedDelete');
+    const id = f.table.id;
+    try {
+      f.db.exec(`INSERT INTO ${f.physical}(ID,NOTE) VALUES(1,'keep'),(2,'candidate');`);
+      const version = f.db.prepare('INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?)');
+      version.run(f.document.id, id, '["1"]', 'first-token');
+      version.run(f.document.id, id, '["2"]', 'second-token');
+      f.db.exec(`CREATE TEMP TRIGGER skip_delete BEFORE DELETE ON ${f.physical}
+        WHEN ${mode === 'all skipped' ? '1=1' : 'OLD.ID=1'}
+        BEGIN
+          ${mode === 'side effect' ? `UPDATE ${f.physical} SET NOTE='untracked' WHERE ID=2;` : ''}
+          SELECT RAISE(IGNORE);
+        END;`);
+      const before = f.snapshot();
+      const run = f.run(`
+        try {
+          const op=instance.createTableOperator('Delete','${id}');
+          instance.returnMap.put('COUNT',op.execute());
+        } catch(e) {}
+        try { instance.commit(); } catch(e) {}
+      `);
+      const done = await run.start();
+      if (mode === 'side effect') {
+        expect(done).toMatchObject({
+          status: 'failed',
+          commits: 0,
+          error: expect.stringContaining('更新対象外'),
+        });
+      } else {
+        expect(done, done.error).toMatchObject({
+          status: 'completed',
+          commits: 1,
+          result: { COUNT: mode === 'all skipped' ? 0 : 1 },
+        });
+      }
+      const after = f.snapshot();
+      if (mode === 'partly skipped') {
+        expect(after.rows).toEqual([before.rows[0]]);
+        expect(after.audit).toHaveLength(1);
+        expect(after.audit[0]).toMatchObject({ operation: 'operator-delete' });
+        expect(JSON.parse(String(after.audit[0]!.before_json))).toMatchObject({
+          table: id,
+          rows: [{ ID: '2', NOTE: 'candidate' }],
+        });
+        expect(JSON.parse(String(after.audit[0]!.after_json))).toEqual({ table: id, rows: [] });
+        expect(after.versions).toEqual([
+          before.versions[0],
+          { ...before.versions[1], token: expect.any(String) },
+        ]);
+        expect(after.versions[1]!.token).not.toBe(before.versions[1]!.token);
+        expect(f.effects).toEqual([{ operation: 'delete', count: 1, tables: [id], lane: f.db }]);
+      } else {
+        expect(after).toEqual(before);
+        expect(f.effects).toEqual([]);
+      }
       expect(f.diagnostics.read(f.record.id)).toEqual([]);
     } finally {
       f.close();

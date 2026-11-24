@@ -138,6 +138,48 @@ test('FIX-1124c 1c read rejection retains relation and retries only the selected
   }
 });
 
+test('FIX-1124c 1c r1: a private Count distinguishes no result row from a zero aggregate', () => {
+  const { db, run, table } = fixture('CountReplacement');
+  const store = new StatementDiagnosticStore(':memory:');
+  const record = store.createRecord();
+  const id = table.id;
+  const probe = (replay: boolean) =>
+    run(`
+    const count=session.createTableOperator('Count','${id}');
+    count.setSqlText('SELECT ID FROM ${id} WHERE 1=0');
+    const missing=count.execute();
+    count.setSqlText('SELECT COUNT(*) FROM ${id} WHERE 1=0');
+    const zero=count.execute();
+    const values=[missing,zero,count.next()];
+    ${
+      replay
+        ? `
+      const source=instance.createTableOperator('Select','${id}');
+      source.setSelectFields('ID'); source.addWhere('1=0');
+      count.setSqlText(source.getSqlText()); values.push(count.execute());
+    `
+        : ''
+    }
+    session.setAttribute('Result',JSON.stringify(values));
+  `);
+  try {
+    expect(probe(false)).toEqual([0, 0, false]); // Legacy oracle.
+    const unbind = bindOperatorStatementTurn(
+      db,
+      Object.freeze({ policy: privateOperatorStatementPolicy(db), record }),
+    );
+    try {
+      expect(probe(true)).toEqual([-1, 0, false, -1]);
+      expect(store.read(record.id)).toEqual([]);
+    } finally {
+      unbind();
+    }
+  } finally {
+    db.close();
+    store.close();
+  }
+});
+
 test('main-only operator reads remain authorized in a mixed document without reading an imported sub-DB copy', () => {
   const { db, run, document, table, companion, physical, reference } = fixture('Mixed');
   try {

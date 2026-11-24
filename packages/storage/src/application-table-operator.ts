@@ -14,6 +14,7 @@ import {
   compileOperatorWrite,
   isOperatorDml,
   iterateOperatorWrite,
+  resolveOperatorWriteConstruction,
 } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
@@ -250,7 +251,11 @@ export function executeOperatorStatement(
       return { kind: 'success', value, effect: attempt.effect };
     } catch (error) {
       const refusal = operatorStatementRefusal(error);
-      if (refusal?.kind === 'source-illegal' || refusal?.kind === 'business-constraint') {
+      if (
+        refusal?.kind === 'source-illegal' ||
+        refusal?.kind === 'source-runtime' ||
+        refusal?.kind === 'business-constraint'
+      ) {
         const diagnostic = turn.record.append(ordinal, refusal);
         return { kind: 'rejected', diagnostic };
       }
@@ -303,9 +308,10 @@ export function dispatchTableOperator(
   if (turn) {
     if (input.resolveTable) {
       assertOperatorStatementTurn(db, turn);
-      return executeTableOperator(db, document, input, functionId, {
-        statementPolicy: turn.policy,
-      });
+      const operation = input.operation.toLowerCase();
+      if (!input.sqlConstructor || !input.sqlText || !isOperatorDml(operation))
+        throw terminalHostError(new Error('TableOperator SQL: invalid statement bridge request.'));
+      return resolveOperatorWriteConstruction(db, document, input.sqlText, operation);
     }
     if (input.renderSql)
       throw terminalHostError(new Error('TableOperator SQL: invalid statement bridge request.'));
@@ -352,6 +358,27 @@ export function executeTableOperator(
   const writeOperation = isOperatorDml(declared);
   const text = input.sqlText || undefined;
   const hasReplacement = !!attempt && (text !== undefined || replay !== undefined);
+  // setSqlText overrides generation, not the state used when generation resumes.
+  // Discard stale controls only for this private execution, not on the operator.
+  if (hasReplacement)
+    input = {
+      ...input,
+      keys: [],
+      order: '',
+      fields: '',
+      distinct: false,
+      additionalWhere: undefined,
+      values: undefined,
+    };
+  // Only call this after admission. A string copy never carries replay origin.
+  const statementLocation = (): StatementLocation =>
+    replay
+      ? { source: 'verified-replay', offset: 0 }
+      : text
+        ? { source: 'raw-sql', offset: text.length - text.trimStart().length }
+        : { source: 'generated-sql', offset: 0 };
+  const readRows = (sql: string, params: SQLInputValue[], schemas: readonly string[]) =>
+    runBoundedOperatorRead(db, sql, params, schemas, attempt ? statementLocation() : undefined);
   const constructorTable = attempt
     ? document.tables.find((table) =>
         input.sqlConstructor
@@ -491,16 +518,13 @@ export function executeTableOperator(
       else if (query.decimalByName.has(column.name.toUpperCase()))
         nativeColumns.set(column.name, 'DECIMAL');
     }
-    const rows = runBoundedOperatorRead(
-      db,
-      query.sql,
-      replay && 'query' in replay ? replay.params : [],
-      [...new Set(query.remote.map((item) => item.schema))],
-    );
-    // The constructor/operation name, not the SELECT projection, determines
-    // whether the original operator returns a scalar Count or a result set.
-    if (input.operation.toLowerCase() === 'count')
-      return Number(Object.values(rows[0] ?? {})[0] ?? 0);
+    const rows = readRows(query.sql, replay && 'query' in replay ? replay.params : [], [
+      ...new Set(query.remote.map((item) => item.schema)),
+    ]);
+    // Count performs one JDBC next(): no row leaves the initial value at −1,
+    // unlike a row with zero (or NULL from getInt). Neither is a diagnostic.
+    if (declared === 'count')
+      return attempt && rows.length === 0 ? -1 : Number(Object.values(rows[0] ?? {})[0] ?? 0);
     return rows.map((row) =>
       Object.fromEntries(
         Object.entries(row).map(([key, value]) => [
@@ -529,8 +553,8 @@ export function executeTableOperator(
     throw terminalHostError(
       new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation),
     );
-  // Resolve SQL constructors from the validated AST, never a guest regex:
-  // quoted identifiers and SQLite's case-insensitive names are legal here.
+  // The legacy constructor obtains its target from the typed plan. The
+  // private constructor already resolved its binding without making a plan.
   const explicit =
     explicitDml ??
     (input.sqlText && writeOperation
@@ -893,13 +917,14 @@ export function executeTableOperator(
       const returning = ' RETURNING ' + runtimeReadProjection(db, document, table);
       const statement = explicit?.insertRows ? null : db.prepare(single + returning);
       statement?.setReadBigInts(true);
-      // This comes from the already-selected execution lane, not from SQL
-      // spelling. A copied string can only enter the raw compiler above.
-      const location: StatementLocation = replay
-        ? { source: 'verified-replay', offset: 0 }
-        : input.sqlText
-          ? { source: 'raw-sql', offset: input.sqlText.length - input.sqlText.trimStart().length }
-          : { source: 'generated-sql', offset: 0 };
+      // Pair each before-image with its per-row RETURNING result. Refuse any
+      // extra counted DML (e.g. a trigger write) inside the savepoint rather
+      // than publish incomplete audit/effects; total_changes is only a guard.
+      const location = statementLocation();
+      const changedBefore: typeof before = [];
+      const changeCount = attempt ? db.prepare('SELECT total_changes() AS n') : undefined;
+      changeCount?.setReadBigInts(true);
+      const initialChanges = changeCount?.get()!.n as bigint | undefined;
       const rows = collect(
         (function* () {
           if (operation === 'insert') {
@@ -915,20 +940,34 @@ export function executeTableOperator(
               yield* iterateOperatorWrite(statement!, explicit?.params ?? bound, location);
             }
           } else {
-            for (const rowid of rowids) {
+            for (const [index, rowid] of rowids.entries()) {
               checkDeadline();
-              yield* iterateOperatorWrite(
+              let matched = false;
+              for (const row of iterateOperatorWrite(
                 statement!,
                 [...(explicit?.params ?? bound), rowid],
                 location,
-              );
+              )) {
+                if (attempt) {
+                  if (matched)
+                    throw terminalHostError(
+                      new Error('TableOperator SQL: 更新行を一意に対応できません。'),
+                    );
+                  changedBefore.push(before[index]!);
+                  matched = true;
+                }
+                yield row;
+              }
             }
           }
         })(),
         '更新結果',
       );
+      if (changeCount && changeCount.get()!.n !== initialChanges! + BigInt(rows.length))
+        throw terminalHostError(new Error('TableOperator SQL: 更新対象外の変更を記録できません。'));
+      const auditBefore = attempt ? changedBefore : before;
       const after = operation === 'delete' ? [] : rows;
-      for (const row of [...before, ...after]) {
+      for (const row of [...auditBefore, ...after]) {
         checkDeadline();
         const key = JSON.stringify(
           primaryKey(table).map((id) =>
@@ -946,7 +985,7 @@ export function executeTableOperator(
           functionId,
           'operator-' + operation,
           new Date().toISOString(),
-          JSON.stringify({ table: table.id, rows: before }),
+          JSON.stringify({ table: table.id, rows: auditBefore }),
           JSON.stringify({ table: table.id, rows: after }),
         );
       checkDeadline();
@@ -1011,9 +1050,8 @@ export function executeTableOperator(
       });
       return null;
     }
-    return Number(
-      runBoundedOperatorRead(db, sql, params, remote ? [remote.schema] : [])[0]?.n ?? 0,
-    );
+    const [row] = readRows(sql, params, remote ? [remote.schema] : []);
+    return attempt && !row ? -1 : Number(row?.n ?? 0);
   }
   const readable = new Set(
     runtimeTableFields(db, document, { ...table, fields: physicalFields }).map((field) => field.id),
@@ -1155,7 +1193,7 @@ export function executeTableOperator(
     });
     return null;
   }
-  const rows = runBoundedOperatorRead(db, sql, selectParams, remote ? [remote.schema] : []);
+  const rows = readRows(sql, selectParams, remote ? [remote.schema] : []);
   return rows.map((row) =>
     Object.fromEntries(
       Object.entries(row).map(([key, value]) => [

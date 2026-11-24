@@ -23,7 +23,13 @@ const operatorRefusals = new WeakMap<Error, OperatorRefusalKind>();
 /** Execute-time evidence only (FIX-1124c), independent of the existing
  * terminal/constructor markers. No guest-visible error properties. */
 export type StatementRefusalProof = Readonly<{
-  kind: 'source-illegal' | 'legal-unsupported' | 'd16' | 'business-constraint' | 'undecided';
+  kind:
+    | 'source-illegal'
+    | 'source-runtime'
+    | 'legal-unsupported'
+    | 'd16'
+    | 'business-constraint'
+    | 'undecided';
   reason: string;
 }>;
 export type StatementSource = 'raw-sql' | 'generated-sql' | 'verified-replay';
