@@ -60,7 +60,7 @@ const lost = { kind: 'ownership-lost' } as const;
 const dependencyConflict = new Error('fixture dependency conflict');
 const fresh = <T>() => Object.freeze({}) as T;
 
-/** SQL integration variant for 4a/4b: one test Session/project and no competing writer.
+/** SQL integration variant for 2c/4a/4b: one test Session/project and no competing writer.
  * Pending application data stays under a SQLite transaction; a separate connection
  * can observe commits. This does not model production workspace merge or admission. */
 export function testApplicationWorkspacePort(
@@ -69,12 +69,16 @@ export function testApplicationWorkspacePort(
   observeScratch?: (scratch: DatabaseSync) => void,
 ) {
   const calls: string[] = [];
+  const turns: string[] = [];
+  const commits: WorkspaceCommitRequest[] = [];
   const receipts: WorkspaceCommitReceipt[] = [];
+  const conflicts = { remaining: 0 };
   let epoch = fresh<WorkspaceEpoch>();
   let active:
-    | { owner: string; right: WorkspaceUseRight; receipt?: WorkspaceCommitReceipt }
+    | { owners: string[]; right: WorkspaceUseRight; receipt?: WorkspaceCommitReceipt }
     | undefined;
-  let parked: (WorkspaceWait & WorkspaceStep & { owner: string }) | undefined;
+  let parked: { owners: string[]; step: WorkspaceStep; retained: WorkspaceWait } | undefined;
+  let discarded = false;
   const auditCount = () =>
     Number(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n);
   let baseAudit = auditCount();
@@ -85,72 +89,92 @@ export function testApplicationWorkspacePort(
     session.definitionId === identity.definitionId &&
     session.definitionRevision === identity.definitionRevision;
   const owned = (use: WorkspaceUse) => active?.right === use.right && epoch === use.epoch;
-  const admit = (owner: string) => {
+  const admit = (owners: string[]) => {
     const right = fresh<WorkspaceUseRight>();
-    active = { right, owner };
+    active = { right, owners };
     return { kind: 'borrowed', borrow: { right, epoch, view: db } } as const;
   };
-  const replace = (owner: string) => {
+  const replace = (owners: string[]) => {
     db.exec('BEGIN IMMEDIATE');
     baseAudit = auditCount();
     epoch = fresh<WorkspaceEpoch>();
-    return admit(owner);
+    return admit(owners);
   };
   const port: SessionWorkspacePort<DatabaseSync> = {
     borrow(owner, parent) {
       if (!sameSession(owner.session)) return { kind: 'refused', reason: 'foreign' };
-      if (active || parked || parent) return { kind: 'refused', reason: 'busy' };
-      return admit(owner.ownerId);
+      if (discarded) return { kind: 'refused', reason: 'stale' };
+      if (parked || (parent ? !owned(parent) || active?.receipt : active))
+        return { kind: 'refused', reason: 'busy' };
+      if (!parent && !db.isTransaction) {
+        db.exec('BEGIN IMMEDIATE');
+        baseAudit = auditCount();
+      }
+      turns.push('borrow');
+      return admit([...(parent ? active!.owners : []), owner.ownerId]);
     },
     wait(use, step) {
-      if (!owned(use) || !active || active.receipt) return lost;
-      const retained = { wait: fresh<WorkspaceWaitRight>(), epoch };
-      parked = { ...step, ...retained, owner: active.owner };
-      active = undefined;
+      if (!owned(use) || active?.receipt || parked) return lost;
+      turns.push('wait');
       calls.push('wait');
+      const retained = { wait: fresh<WorkspaceWaitRight>(), epoch };
+      parked = { owners: active!.owners, step: { ...step }, retained };
+      active = undefined;
       return { kind: 'waiting', retained };
     },
     resume(request) {
+      if (!sameSession(request.session)) return { kind: 'refused', reason: 'foreign' };
+      if (active) return { kind: 'refused', reason: 'busy' };
       if (
         !parked ||
-        request.wait !== parked.wait ||
         request.epoch !== epoch ||
-        request.stepId !== parked.stepId ||
-        request.approvalId !== parked.approvalId ||
-        request.revision !== parked.revision
+        request.wait !== parked.retained.wait ||
+        request.stepId !== parked.step.stepId ||
+        request.approvalId !== parked.step.approvalId ||
+        request.revision !== parked.step.revision
       )
         return { kind: 'refused', reason: 'stale' };
-      if (!sameSession(request.session) || request.ownerId !== parked.owner)
-        return { kind: 'refused', reason: 'foreign' };
-      parked = undefined;
+      if (request.ownerId !== parked.owners.at(-1)) return { kind: 'refused', reason: 'foreign' };
+      turns.push('resume');
       calls.push('resume');
-      return admit(request.ownerId);
+      const owners = parked.owners;
+      parked = undefined;
+      return admit(owners);
     },
     returnBorrow(use) {
       if ('wait' in use) {
-        if (parked?.wait !== use.wait || parked.epoch !== use.epoch) return lost;
+        if (!parked || use.wait !== parked.retained.wait) return { kind: 'returned' };
+        if (use.epoch !== parked.retained.epoch) return lost;
+        turns.push('return');
         parked = undefined;
-      } else {
-        if (!owned(use) || active?.receipt) return lost;
-        active = undefined;
+        return { kind: 'returned' };
       }
-      return { kind: 'returned' };
+      if (!owned(use) || active?.receipt) return lost;
+      turns.push('return');
+      const owners = active!.owners.slice(0, -1);
+      active = undefined;
+      return { kind: 'returned', parent: owners.length ? admit(owners).borrow : undefined };
     },
     rewind(use) {
       calls.push('rewind');
       if (!owned(use) || active?.receipt) return lost;
       db.exec('ROLLBACK');
-      return replace(active!.owner);
+      return replace(active!.owners);
     },
     commit({ use, outputIds, ...checkpoint }) {
       calls.push('commit');
+      commits.push({ ...checkpoint, use, outputIds });
       if (
         !owned(use) ||
         active?.receipt ||
-        active?.owner !== checkpoint.ownerId ||
+        active?.owners.at(-1) !== checkpoint.ownerId ||
         !sameSession(checkpoint.session)
       )
         return lost;
+      if (conflicts.remaining > 0) {
+        conflicts.remaining--;
+        return { kind: 'merge-conflict', checkpoint, epoch, reason: 'fixture dependency conflict' };
+      }
       const auditRows = auditCount() - baseAudit;
       db.exec('COMMIT');
       const receipt = Object.freeze({
@@ -169,7 +193,7 @@ export function testApplicationWorkspacePort(
     rebase({ use, receipt }) {
       calls.push('rebase');
       if (!owned(use) || active?.receipt !== receipt) return lost;
-      return replace(active.owner);
+      return replace(active.owners);
     },
     trial(use, probe) {
       calls.push('trial');
@@ -198,6 +222,7 @@ export function testApplicationWorkspacePort(
       calls.push('discard');
       if (db.isTransaction) db.exec('ROLLBACK');
       active = parked = undefined;
+      if (discard.kind === 'lifecycle') discarded = true;
       epoch = fresh<WorkspaceEpoch>();
       return { kind: 'discarded' };
     },
@@ -205,7 +230,7 @@ export function testApplicationWorkspacePort(
     beginEnd: () => lost,
     finishEnd: () => lost,
   };
-  return { port, calls, receipts };
+  return { port, calls, turns, commits, receipts, conflicts };
 }
 
 const schema = `

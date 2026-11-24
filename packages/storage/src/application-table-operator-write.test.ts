@@ -6,6 +6,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newDocument, newField, newFunction, newTable, type ModelTable } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import {
+  borrowedIds,
+  borrowedRead,
+  borrowedXf000Fixture,
+  borrowedXf000Routes,
+  deleteBorrowed,
+  insertBorrowed,
+  updateBorrowed,
+} from '../../../tests/fixtures/owner-close-xf000';
+import { bindTransactionGuard } from './connection-authorization';
+import { StorageError } from './errors';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -1874,3 +1885,185 @@ test.each(['CHAR', 'VARCHAR'] as const)(
     }
   },
 );
+
+for (const definition of borrowedXf000Routes) {
+  for (const mode of [
+    'setter',
+    'null',
+    'caught dereference',
+    'uncaught dereference',
+    'session null',
+  ] as const)
+    test(`2c ${definition}: ${mode} and transaction effects at the actual boundary`, async () => {
+      const f = borrowedXf000Fixture(
+        definition,
+        `
+        ${updateBorrowed(1, 'P')} instance.commit();
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        const held=instance.returnMap; held.put('NULL_VALUE',null);
+        session.setAttribute('BEFORE',note(1)+':'+note(2));
+        ${
+          mode === 'setter'
+            ? 'instance.setErrorAndCloseFunction();'
+            : `
+          const op=${mode === 'session null' ? 'session' : 'instance'}.createTableOperator('Select','MISSING');
+          if(op!==null) throw Error('factory did not return null');
+          held.put('FACTORY_NULL',true);
+        `
+        }
+        session.setAttribute('AT_SIGNAL',note(1)+':'+note(2)+':'+held.get('RETURN_CODE'));
+        ${mode === 'uncaught dereference' ? 'op.execute();' : ''}
+        ${mode === 'caught dereference' ? `try{op.execute();}catch(e){held.put('DEREF',e.name);}` : ''}
+        instance.executeScript("instance.returnMap.put('DYNAMIC',note(1));");
+        ${insertBorrowed(3, 'B')} instance.commit(); ${insertBorrowed(4, 'C')}
+        held.put('SAME',held===instance.returnMap);
+        held.put('RETURN_CODE','00');
+        ${borrowedRead}
+      `,
+      );
+      try {
+        const outcome = await f.run().start();
+        expect(outcome).toMatchObject({
+          kind: 'returned',
+          result: {
+            returnMap: { RETURN_CODE: mode === 'session null' ? '00' : '99', NULL_VALUE: null },
+          },
+        });
+        if (outcome.kind !== 'returned') throw Error('Expected native Map');
+        expect(f.session.attributes.BEFORE).toBe('A:missing');
+        const session = mode === 'session null';
+        expect(f.session.attributes.AT_SIGNAL).toBe(session ? 'A:missing:00' : 'P:seed 2:99');
+        const rewinds = f.images.filter(({ kind }) => kind === 'rewind');
+        const [prefix, b] = f.images.filter(({ kind }) => kind === 'commit');
+        expect(prefix!.durable.rows).toEqual([{ ID: 1, NOTE: 'P' }, f.seed.rows[1]]);
+        expect(outcome.result.returnMap.FACTORY_NULL).toBe(mode === 'setter' ? undefined : true);
+        if (mode === 'uncaught dereference') {
+          expect(outcome.diagnostics).toEqual([
+            expect.stringContaining('MISSING'),
+            expect.stringContaining('execute'),
+          ]);
+          expect(outcome.result.returnMap).not.toHaveProperty('DYNAMIC');
+          expect(rewinds).toHaveLength(3);
+          expect(f.workspace.receipts).toHaveLength(1);
+          expect(f.committed()).toEqual(prefix!.durable);
+          expect(f.pending()).toEqual(prefix!.durable);
+        } else {
+          expect(outcome.result.returnMap).toMatchObject({
+            DYNAMIC: session ? 'A' : 'P',
+            SAME: true,
+          });
+          expect(outcome.result.returnMap.DEREF).toBe(
+            mode === 'caught dereference' ? 'TypeError' : undefined,
+          );
+          expect(outcome.diagnostics).toEqual(
+            mode === 'setter' || session ? [] : [expect.stringContaining('MISSING')],
+          );
+          expect(rewinds).toHaveLength(session ? 0 : 2);
+          expect(f.workspace.receipts).toHaveLength(2);
+          expect(f.committed()).toEqual(b!.durable);
+          expect(f.committed().rows).toEqual([
+            ...(session ? [{ ID: 1, NOTE: 'A' }] : prefix!.durable.rows),
+            { ID: 3, NOTE: 'B' },
+          ]);
+          if (session) {
+            expect(f.pending().rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+            expect(f.pending().audit.length).toBe(b!.durable.audit.length + 1);
+            expect(f.pending().versions.length).toBe(b!.durable.versions.length + 1);
+          } else {
+            expect(rewinds[1]!.before.rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+            expect(rewinds[1]!.after).toEqual(b!.durable);
+            expect(f.pending()).toEqual(b!.durable);
+          }
+        }
+        if (!session) {
+          expect(rewinds[0]!.before.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+          expect(
+            rewinds[0]!.before.audit
+              .slice(prefix!.durable.audit.length)
+              .map(({ operation }) => operation),
+          ).toEqual(['operator-update', 'operator-delete']);
+          expect(rewinds[0]!.before.versions).not.toEqual(prefix!.durable.versions);
+          expect(rewinds[0]!.after).toEqual(prefix!.durable);
+          expect(rewinds[0]!.durable).toEqual(prefix!.durable);
+        }
+      } finally {
+        await f.close();
+      }
+    });
+
+  for (const mode of [
+    'protected SQL',
+    'live grant',
+    'child authorization',
+    'Map getter',
+    'read-only code',
+    'malformed code',
+    'malformed child',
+    'mixed child',
+    'legacy replay',
+  ] as const)
+    test(`2c ${definition}: ${mode} is terminal; guest catch cannot use the retained borrow to commit`, async () => {
+      const denied = new StorageError('live permission revoked', 401);
+      const body = {
+        'protected SQL': `instance.createTableOperator('SELECT * FROM main.${borrowedIds.table}')`,
+        'live grant': `instance.setErrorAndCloseFunction()`,
+        'child authorization': `instance.callFunction('${borrowedIds.child}')`,
+        'Map getter': `Object.defineProperty(instance,'returnMap',{get(){session.setAttribute('GETTER','ran');return instance.parmMap}});instance.callFunction('${borrowedIds.child}')`,
+        'read-only code': `Object.defineProperty(instance.returnMap.data,'RETURN_CODE',{writable:false});instance.setErrorAndCloseFunction()`,
+        'malformed code': `instance.cancelWithMessage('sticky');instance.returnMap.remove('RETURN_CODE')`,
+        'malformed child': `instance.callFunction('${borrowedIds.child}')`,
+        'mixed child': `instance.callFunction('BORROWED_Edit')`,
+        'legacy replay': `instance.createTableOperator('Select','${borrowedIds.table}').getSqlText()`,
+      }[mode];
+      const f = borrowedXf000Fixture(
+        definition,
+        `
+        ${updateBorrowed(1, 'A')}
+        session.setAttribute('PENDING','1');
+        try { ${body}; } catch (e) {}
+        try { instance.commit(); } catch (e) {}
+      `,
+        `session.setAttribute('CHILD_RAN','1');${mode === 'malformed child' ? "instance.returnMap.put('RETURN_CODE',null);" : ''}`,
+      );
+      try {
+        if (mode === 'live grant')
+          bindTransactionGuard(f.db, () => {
+            if (f.session.attributes.PENDING) throw denied;
+          });
+        const outcome = await f
+          .run((phase, id) => {
+            if (mode === 'child authorization' && phase === 'dispatch' && id === borrowedIds.child)
+              throw denied;
+          })
+          .start();
+        expect(outcome).toMatchObject({ kind: 'failed', diagnostics: [], receipts: [] });
+        if (outcome.kind !== 'failed') throw Error('Expected terminal refusal');
+        const diagnostic = {
+          'protected SQL': '単一DB',
+          'live grant': denied.message,
+          'child authorization': denied.message,
+          'Map getter': 'registered parameter and return Map slots',
+          'read-only code': 'registered return Map update refused',
+          'malformed code': 'RETURN_CODE must be',
+          'malformed child': 'RETURN_CODE must be',
+          'mixed child': 'unported',
+          'legacy replay': 'SQL replay',
+        }[mode];
+        expect(outcome.error.message).toContain(diagnostic);
+        if (mode === 'live grant' || mode === 'child authorization')
+          expect(outcome.error).toBe(denied);
+        expect(f.session.attributes).toEqual({
+          PENDING: '1',
+          ...(mode === 'malformed child' ? { CHILD_RAN: '1' } : {}),
+        });
+        expect(f.workspace.calls).toEqual(['discard']);
+        expect(f.workspace.turns).toEqual(
+          mode === 'malformed child' ? ['borrow', 'borrow'] : ['borrow'],
+        );
+        expect(f.committed()).toEqual(f.seed);
+        expect(f.pending()).toEqual(f.seed);
+      } finally {
+        await f.close();
+      }
+    });
+}

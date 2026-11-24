@@ -54,13 +54,16 @@ export class OwnerClose {
 export type OwnerCloseReceivers = Readonly<{ main?: OwnerClose; sublist?: OwnerClose }>;
 
 export type OwnerCloseRoute = Readonly<{
-  db: DatabaseSync;
   receiver: () => OwnerClose | undefined;
   serialization?: () => boolean;
   guard: (signal: OwnerCloseSignal) => void;
   failure?: () => Error | undefined;
   rememberFailure: (error: Error) => void;
-}>;
+}> &
+  (
+    | Readonly<{ db: DatabaseSync; withConnection?: never }>
+    | Readonly<{ db?: never; withConnection: (check: (db: DatabaseSync) => void) => void }>
+  );
 
 /** Synchronous even inside an Asyncify rule. The only guest input is a primitive
  * receiver check produced by the captured adapter, never a handle, origin or Map. */
@@ -101,10 +104,16 @@ export class OwnerCloseBridge {
       if (!live || !expected) throw new Error('Owner close: no active owner.');
       if (!correctReceiver || live !== expected)
         throw new Error('Owner close: incorrect receiver.');
-      if (this.options.serialization?.() || isOfferProjection(this.options.db))
-        throw new Error('Owner close is not allowed during serialization.');
-      this.options.guard(signal);
-      authorizeConnection(this.options.db);
+      const check = (db: DatabaseSync) => {
+        if (this.options.serialization?.() || isOfferProjection(db))
+          throw new Error('Owner close is not allowed during serialization.');
+        this.options.guard(signal);
+        authorizeConnection(db);
+      };
+      // Borrowed owners check the current view, not the connection from bootstrap.
+      // Release the synchronous check before the transition asks for a rewind.
+      if (this.options.withConnection) this.options.withConnection(check);
+      else check(this.options.db);
       // The SubList uses its own flow/reply instead of writing main RETURN_CODE.
       if (live.kind !== 'XF110_SubList') {
         const writer = this.#writeReturnCode;

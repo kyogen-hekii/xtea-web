@@ -18,6 +18,15 @@ import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import {
+  borrowedIds,
+  borrowedRead,
+  borrowedXf000Fixture,
+  borrowedXf000Routes,
+  deleteBorrowed,
+  insertBorrowed,
+  updateBorrowed,
+} from '../../../tests/fixtures/owner-close-xf000';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -1255,3 +1264,457 @@ test('XF110 ordinary close never commits, but UPDATE checkpoints the parent and 
     } else expect(after).toEqual(before);
   }
 });
+
+for (const definition of borrowedXf000Routes) {
+  for (const target of [borrowedIds.root, 'MENU', 'OTHER'] as const)
+    for (const prior of [false, true])
+      test(`2c ${definition}: child99 routes ${target} with prior latch=${prior} before final close`, async () => {
+        const f = borrowedXf000Fixture(
+          definition,
+          `
+          ${updateBorrowed(1, 'P')} instance.commit();
+          ${prior ? "instance.cancelWithMessage('prior latch');" : ''}
+          ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+          const old=instance.returnMap, childMap=session.executeFunction('${borrowedIds.child}',null);
+          instance.parmMap.put('CHILD_MAP',childMap); instance.parmMap.put('NULL_VALUE',null);
+          instance.callFunction('${borrowedIds.child}');
+          if (old===instance.returnMap || childMap!==instance.returnMap) throw Error('did not adopt the actual child Map');
+          session.setAttribute('atRoute',note(1)+':'+note(2));
+          session.setAttribute('childCode',instance.returnMap.get('RETURN_CODE'));
+          instance.executeScript("instance.returnMap.put('DYNAMIC',dynamicTail());");
+          ${insertBorrowed(3, 'B')} session.commit();
+          ${insertBorrowed(4, 'C')}
+          childMap.put('RETURN_CODE','00');
+          childMap.put('TAIL',childMap.get('NULL_VALUE')===null && !old.containsKey('DYNAMIC'));
+          ${borrowedRead}
+        `,
+          `
+          if(instance.parmMap.containsKey('CHILD_MAP')) {
+            instance.returnMap=instance.parmMap.get('CHILD_MAP');
+            instance.returnMap.put('NULL_VALUE',instance.parmMap.get('NULL_VALUE'));
+            instance.returnMap.put('RETURN_CODE','99');
+            instance.returnMap.put('RETURN_TO','${target}');
+          }
+        `,
+          '\nfunction dynamicTail(){ return true; }',
+          'XF110',
+        );
+        try {
+          const run = f.run();
+          const outcome = await run.start();
+          expect(outcome).toMatchObject({
+            kind: 'returned',
+            diagnostics: [],
+            result: {
+              normalErrorReturn: true,
+              returnMap: { RETURN_CODE: '99', NULL_VALUE: null, DYNAMIC: true, TAIL: true },
+            },
+          });
+          if (outcome.kind !== 'returned') throw Error('Expected returned Map');
+          expect(outcome.result.graph.parametersMapId).toBeDefined();
+          expect(outcome.result.returnMap.RETURN_TO).toBe(
+            target === borrowedIds.root ? undefined : target,
+          );
+          expect(outcome.result.parameters.CHILD_MAP).toEqual(outcome.result.returnMap);
+          if (target === borrowedIds.root)
+            expect(outcome.result.returnMap).not.toHaveProperty('RETURN_TO');
+          const routedRewind = prior && target !== borrowedIds.root;
+          expect(f.session.attributes).toMatchObject({
+            atRoute: routedRewind ? 'P:seed 2' : 'A:missing',
+            childCode: '99',
+          });
+          expect(f.workspace.calls).toEqual([
+            'commit',
+            'rebase',
+            ...(routedRewind ? ['rewind'] : []),
+            'commit',
+            'rebase',
+            'rewind',
+          ]);
+          const [prefix, checkpoint] = f.images.filter(({ kind }) => kind === 'commit');
+          const [childReturn] = f.images.filter(({ kind }) => kind === 'returnBorrow');
+          expect(childReturn!.before.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+          expect(
+            childReturn!.before.audit
+              .slice(prefix!.durable.audit.length)
+              .map(({ operation }) => operation),
+          ).toEqual(['operator-update', 'operator-delete']);
+          expect(JSON.parse(String(childReturn!.before.audit.at(-1)!.before_json))).toMatchObject({
+            rows: [{ ID: '2', NOTE: 'seed 2' }],
+          });
+          expect(JSON.parse(String(childReturn!.before.audit.at(-1)!.after_json))).toEqual({
+            table: borrowedIds.table,
+            rows: [],
+          });
+          expect(childReturn!.before.versions).toHaveLength(2);
+          expect(childReturn!.before.versions[1]).not.toEqual(prefix!.durable.versions[1]);
+          expect(childReturn!.durable).toEqual(prefix!.durable);
+          if (routedRewind) {
+            const rewind = f.images.find(({ kind }) => kind === 'rewind')!;
+            expect(rewind.before).toEqual(childReturn!.before);
+            expect(rewind.after).toEqual(prefix!.durable);
+          }
+          expect(checkpoint!.durable.rows).toEqual(
+            routedRewind
+              ? [
+                  { ID: 1, NOTE: 'P' },
+                  { ID: 2, NOTE: 'seed 2' },
+                  { ID: 3, NOTE: 'B' },
+                ]
+              : [
+                  { ID: 1, NOTE: 'A' },
+                  { ID: 3, NOTE: 'B' },
+                ],
+          );
+          expect(checkpoint!.durable.audit.at(-1)).toMatchObject({ operation: 'operator-insert' });
+          expect(checkpoint!.durable.versions.slice(0, 2)).toEqual(
+            routedRewind ? prefix!.durable.versions : childReturn!.before.versions,
+          );
+          const final = f.images.filter(({ kind }) => kind === 'rewind').at(-1)!;
+          expect(final.before.rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+          expect(final.before.audit.length).toBe(checkpoint!.durable.audit.length + 1);
+          expect(final.before.versions.length).toBe(checkpoint!.durable.versions.length + 1);
+          expect(final.after).toEqual(checkpoint!.durable);
+          expect(f.committed()).toEqual(checkpoint!.durable);
+          expect(f.pending()).toEqual(f.committed());
+          expect(await run.start()).toBe(outcome);
+          expect(f.workspace.receipts).toHaveLength(2);
+        } finally {
+          await f.close();
+        }
+      });
+
+  test(`2c ${definition}: after a setter, healthy child00 is live until sticky final close`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')} instance.setErrorAndCloseFunction();
+      if(instance.returnMap.get('RETURN_CODE')!=='99') throw Error('setter not immediate');
+      ${insertBorrowed(3, 'before routed child00')}
+      instance.callFunction('${borrowedIds.child}');
+      instance.returnMap.put('ROUTED_CODE', instance.returnMap.get('RETURN_CODE'));
+      instance.returnMap.put('AT_ROUTE',note(3));
+      ${insertBorrowed(3, 'B')} instance.commit(); ${insertBorrowed(4, 'C')}
+      instance.callFunction('${borrowedIds.child}');
+      instance.returnMap.put('LIVE_CODE',instance.returnMap.get('RETURN_CODE'));
+      ${borrowedRead}
+    `,
+      `instance.returnMap.put('HEALTHY',true); if(!instance.parmMap.get('ONCE')) { instance.returnMap.put('RETURN_TO','MENU');instance.parmMap.put('ONCE',true); }`,
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: {
+          returnMap: { RETURN_CODE: '99', HEALTHY: true, LIVE_CODE: '00' },
+        },
+      });
+      const [initial, routing, final] = f.images.filter(({ kind }) => kind === 'rewind');
+      expect(initial!.before.rows[0]!.NOTE).toBe('A');
+      expect(initial!.after).toEqual(f.seed);
+      expect(routing!.before.rows.at(-1)).toEqual({ ID: 3, NOTE: 'before routed child00' });
+      expect(routing!.after).toEqual(f.seed);
+      expect(final!.before.rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+      expect(final!.after).toEqual(f.committed());
+      expect(f.committed().rows).toEqual([...f.seed.rows, { ID: 3, NOTE: 'B' }]);
+      expect(f.workspace.calls).toEqual(['rewind', 'rewind', 'commit', 'rebase', 'rewind']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: Session child99 is not adopted; the next owner can commit the returned borrow's pending epoch`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      if(instance.parmMap.get('PROBE')) {
+        instance.returnMap.put('VISIBLE',note(1)+':'+note(2));instance.commit();
+      } else {
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        const old=instance.returnMap; old.put('RETURN_TO','owner stays');
+        const reply=session.executeFunction('${borrowedIds.child}',instance.parmMap);
+        instance.returnMap.put('SAME',old===instance.returnMap && old!==reply);
+        instance.returnMap.put('CHILD_CODE',reply.get('RETURN_CODE'));
+        instance.returnMap.put('CHILD_ROUTE',reply.get('RETURN_TO'));
+        instance.returnMap.put('PENDING',note(1)+':'+note(2));
+      }
+      ${borrowedRead}
+    `,
+      `instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_TO','${borrowedIds.root}');instance.parmMap.put('SHARED',null);`,
+      '',
+      'XF110',
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: {
+          parameters: { SHARED: null },
+          normalErrorReturn: false,
+          returnMap: {
+            RETURN_CODE: '00',
+            RETURN_TO: 'owner stays',
+            SAME: true,
+            CHILD_CODE: '99',
+            CHILD_ROUTE: borrowedIds.root,
+            PENDING: 'A:missing',
+          },
+        },
+      });
+      const pending = f.pending();
+      expect(f.committed()).toEqual(f.seed);
+      expect(f.workspace.turns).toEqual(['borrow', 'borrow', 'return', 'return']);
+      expect(f.workspace.calls).toEqual([]);
+      expect(pending.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+      expect(pending.audit.slice(f.seed.audit.length).map(({ operation }) => operation)).toEqual([
+        'operator-update',
+        'operator-delete',
+      ]);
+      expect(pending.versions[0]).not.toEqual(f.seed.versions[0]);
+      expect(pending.versions[1]).not.toEqual(f.seed.versions[1]);
+      expect(await f.run(undefined, borrowedIds.root, { PROBE: true }).start()).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { VISIBLE: 'A:missing' } },
+        receipts: [{ reason: 'explicit' }],
+      });
+      expect(f.committed()).toEqual(pending);
+      expect(f.pending()).toEqual(pending);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: XF000 latches script-assigned 99 at runScript return, not at assignment`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')}
+      instance.returnMap.put('RETURN_CODE','99');
+      instance.returnMap.put('VISIBLE',note(1));
+      ${borrowedRead}
+    `,
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { RETURN_CODE: '99', VISIBLE: 'A' } },
+      });
+      expect(f.workspace.calls).toEqual(['rewind']);
+      expect(f.images[0]!.before.rows[0]!.NOTE).toBe('A');
+      expect(f.pending()).toEqual(f.seed);
+      expect(f.committed()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: a native XF000 child rewinds the shared epoch; Session does not latch its normal 99`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+      const first=session.executeFunction('${borrowedIds.child}',instance.parmMap);
+      const after=note(1)+':'+note(2);
+      ${insertBorrowed(3, 'B')}
+      const second=session.executeFunction('${borrowedIds.child}',instance.parmMap);
+      instance.returnMap.put('TRACE',first.get('RETURN_CODE')+':'+after+':'+second.get('RETURN_CODE'));
+      instance.commit();
+      ${insertBorrowed(4, 'C')}
+      ${borrowedRead}
+    `,
+      `
+      if(!instance.parmMap.get('ENTERED')) {
+        instance.parmMap.put('ENTERED',true);
+        if(instance.createTableOperator('Select','MISSING')!==null) throw Error('not null');
+        instance.returnMap.put('AFTER_SIGNAL',true);
+      }
+    `,
+    );
+    try {
+      const done = await f.run().start();
+      expect(done).toMatchObject({
+        kind: 'returned',
+        diagnostics: [expect.stringContaining('MISSING')],
+        result: {
+          returnMap: { RETURN_CODE: '00', TRACE: '99:seed 1:seed 2:00' },
+          parameters: { ENTERED: true },
+        },
+      });
+      const [immediate, close, explicit] = f.images.filter(({ kind }) => kind !== 'returnBorrow');
+      expect(immediate!.before.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+      expect(immediate!.after).toEqual(f.seed);
+      expect(close!.after).toEqual(f.seed);
+      expect(explicit!.durable.rows).toEqual([...f.seed.rows, { ID: 3, NOTE: 'B' }]);
+      expect(f.committed()).toEqual(explicit!.durable);
+      expect(f.pending().rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+      expect(f.workspace.calls).toEqual(['rewind', 'rewind', 'commit', 'rebase']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: native instance dispatch catch routes its old Map; Session exposes the dispatch exception`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')}
+      try { session.executeFunction('MISSING',null); } catch (e) { instance.returnMap.put('SESSION_CATCH',true); }
+      const held=instance.returnMap; held.put('RETURN_TO','${borrowedIds.root}');
+      instance.callFunction('MISSING');
+      instance.returnMap.put('INSTANCE_AFTER',held===instance.returnMap && !held.containsKey('RETURN_TO'));
+      instance.returnMap.put('VISIBLE',note(1));
+      ${borrowedRead}
+    `,
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        diagnostics: [expect.stringContaining('MISSING')],
+        result: {
+          returnMap: {
+            RETURN_CODE: '99',
+            SESSION_CATCH: true,
+            INSTANCE_AFTER: true,
+            VISIBLE: 'seed 1',
+          },
+        },
+      });
+      expect(f.workspace.calls).toEqual(['rewind', 'rewind']);
+      expect(f.committed()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  for (const receiver of ['instance', 'session'] as const)
+    test(`2c ${definition}: ${receiver} child parks explicit commit with no catches and retries only the checkpoint`, async () => {
+      const call =
+        receiver === 'instance'
+          ? `instance.callFunction('${borrowedIds.child}')`
+          : `session.executeFunction('${borrowedIds.child}',instance.parmMap)`;
+      const f = borrowedXf000Fixture(
+        definition,
+        `
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        try { ${call}; session.setAttribute('PARENT_AFTER','1'); }
+        catch(e) { session.setAttribute('PARENT_CATCH','1'); }
+        finally { session.setAttribute('PARENT_FINALLY','1'); }
+        ${insertBorrowed(4, 'C')}
+      `,
+        `
+        ${insertBorrowed(3, 'B')}
+        session.setAttribute('ENTER',String(Number(session.getAttribute('ENTER')||0)+1));
+        try { ${receiver}.commit(); session.setAttribute('CHILD_AFTER','1'); }
+        catch (e) { session.setAttribute('CHILD_CATCH','1'); }
+        finally { session.setAttribute('CHILD_FINALLY','1'); }
+      `,
+      );
+      let permitRetry = false;
+      const authority: string[] = [];
+      const run = f.run((phase, id, conflict) => {
+        if (phase === 'retry') {
+          if (
+            !permitRetry ||
+            id !== borrowedIds.child ||
+            conflict?.checkpoint.session !== f.tx.session
+          )
+            throw Error('retry not authorized');
+          authority.push(conflict.checkpoint.checkpointId);
+        }
+      });
+      try {
+        f.workspace.conflicts.remaining = 2;
+        const blocked = await run.start();
+        expect(blocked).toMatchObject({
+          kind: 'merge-conflict',
+          message: expect.stringContaining('Not committed; pending work retained'),
+          diagnostics: [],
+          receipts: [],
+        });
+        if (blocked.kind !== 'merge-conflict') throw Error('Expected conflict');
+        const pending = f.pending();
+        expect(blocked).not.toHaveProperty('result');
+        expect(f.session.attributes).toEqual({ ENTER: '1' });
+        expect(pending.rows).toEqual([
+          { ID: 1, NOTE: 'A' },
+          { ID: 3, NOTE: 'B' },
+        ]);
+        expect(pending.audit.slice(f.seed.audit.length).map(({ operation }) => operation)).toEqual([
+          'operator-update',
+          'operator-delete',
+          'operator-insert',
+        ]);
+        expect(pending.versions.slice(0, 2)).not.toEqual(f.seed.versions);
+        expect(pending.versions.at(-1)).toMatchObject({ record_key: '["3"]' });
+        expect(f.committed()).toEqual(f.seed);
+        expect(f.workspace.calls).toEqual(['commit', 'wait']);
+        expect(f.workspace.turns).toEqual(['borrow', 'borrow', 'wait']);
+        expect(await run.start()).toBe(blocked);
+        expect(() => run.retryCheckpoint('denied', blocked.conflict)).toThrow(
+          'retry not authorized',
+        );
+        expect(() => run.retryCheckpoint('forged', { ...blocked.conflict })).toThrow('Stale');
+        expect(f.workspace.calls).toEqual(['commit', 'wait']);
+        permitRetry = true;
+        const again = await run.retryCheckpoint('retry-1', blocked.conflict);
+        expect(again).toMatchObject({ kind: 'merge-conflict', diagnostics: [], receipts: [] });
+        if (again.kind !== 'merge-conflict') throw Error('Expected repeated conflict');
+        expect(await run.retryCheckpoint('retry-1', blocked.conflict)).toBe(again);
+        expect(f.pending()).toEqual(pending);
+        expect(f.committed()).toEqual(f.seed);
+        expect(f.session.attributes).toEqual({ ENTER: '1' });
+        const done = await run.retryCheckpoint('retry-2', again.conflict);
+        expect(done).toMatchObject({
+          kind: 'returned',
+          diagnostics: [],
+          receipts: [
+            {
+              checkpointId: blocked.conflict.checkpoint.checkpointId,
+              reason: 'explicit',
+              auditRows: 3,
+              epoch: blocked.conflict.epoch,
+            },
+          ],
+          result: { returnMap: { RETURN_CODE: '00' } },
+        });
+        expect(await run.start()).toBe(blocked);
+        expect(await run.retryCheckpoint('retry-2', again.conflict)).toBe(done);
+        expect(() => run.retryCheckpoint('stale', again.conflict)).toThrow('Stale');
+        expect(authority).toEqual([
+          blocked.conflict.checkpoint.checkpointId,
+          blocked.conflict.checkpoint.checkpointId,
+        ]);
+        expect(f.session.attributes).toEqual({
+          ENTER: '1',
+          CHILD_AFTER: '1',
+          CHILD_FINALLY: '1',
+          PARENT_AFTER: '1',
+          PARENT_FINALLY: '1',
+        });
+        expect(f.committed()).toEqual(pending);
+        expect(f.pending().rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+        expect(f.pending().audit.slice(0, pending.audit.length)).toEqual(pending.audit);
+        expect(f.pending().versions.slice(0, pending.versions.length)).toEqual(pending.versions);
+        expect(f.workspace.calls).toEqual([
+          'commit',
+          'wait',
+          'resume',
+          'commit',
+          'wait',
+          'resume',
+          'commit',
+          'rebase',
+        ]);
+        expect(f.workspace.turns).toEqual([
+          'borrow',
+          'borrow',
+          'wait',
+          'resume',
+          'wait',
+          'resume',
+          'return',
+          'return',
+        ]);
+      } finally {
+        await f.close();
+      }
+    });
+}

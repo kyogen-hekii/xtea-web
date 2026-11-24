@@ -2,13 +2,28 @@ import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { settled, startAndSettle } from './support/settle';
-import { newField, newTable, type ApplicationDefinition } from '@xtea/model';
+import { newField, newTable, type ApplicationDefinition, type ExecutionState } from '@xtea/model';
+import { borrowedIds, borrowedXf000Fixture, updateBorrowed } from '../fixtures/owner-close-xf000';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+
+const refusedQueryCases = [
+  "ATTACH DATABASE ':memory:' AS other",
+  'PRAGMA writable_schema=ON',
+] as const;
+const refusedOperatorProbe = `
+  var rejectedOp, factoryCaught=false, factoryNull=false, derefCaught=false;
+  try { rejectedOp=instance.createTableOperator(refusedQuery); factoryNull=rejectedOp===null; }
+  catch(e) { factoryCaught=true; }
+  if(!factoryCaught) try { rejectedOp.execute(); } catch(e) { derefCaught=true; }
+  instance.parmMap.put('FACTORY_CAUGHT',factoryCaught);
+  instance.parmMap.put('FACTORY_NULL',factoryNull);
+  instance.parmMap.put('DEREF_CAUGHT',derefCaught);
+`;
 
 test('generated and raw script operators read a bound WAL snapshot and enforce isolation in a retained browser workflow', async ({
   page,
@@ -111,8 +126,8 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         "instance.parmMap.put('CONTEXT','keep');",
         `var refusedQuery=instance.parmMap.get('REFUSED_QUERY');
          if(refusedQuery){
-           var refusedQueryCaught=false;try {instance.createTableOperator(refusedQuery).execute();} catch(e) {refusedQueryCaught=true;}
-           if(!refusedQueryCaught) throw Error('unsafe SQL allowed');
+           ${refusedOperatorProbe}
+           if(!factoryCaught && !derefCaught) throw Error('unsafe SQL allowed');
            instance.commit();
          }
          var remote=instance.createTableOperator('Select','RemoteRecords');
@@ -147,11 +162,9 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       .click();
     await expect(page.getByRole('status')).toContainText('行を返信せずに戻りました。');
     await settled(page);
-    // Native parity (ADR 0008 D16(a) category 2): an invalid TableOperator
-    // statement is an ordinary catchable script exception, as Derby rejects
-    // ATTACH/PRAGMA with an SQLException the rule can branch on. The catch
-    // keeps the run alive and the function still reaches its selection.
-    for (const sql of ["ATTACH DATABASE ':memory:' AS other", 'PRAGMA writable_schema=ON']) {
+    // Until stage 12 the shipped constructor still throws *before* dereference.
+    // Both that branch and the native-null branch reach a later selection.
+    const startRefused = async (sql: string) => {
       const response = await page.request.post(base + '/execute/' + f.root.id + '/start', {
         data: {
           requestId: randomUUID(),
@@ -160,17 +173,53 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         },
       });
       expect(response.ok()).toBe(true);
-      const waiting = await response.json();
+      const waiting = (await response.json()) as ExecutionState;
       expect(waiting).toMatchObject({
         status: 'waiting',
         pending: { dialog: { kind: 'selection' } },
       });
+      return waiting;
+    };
+    for (const sql of refusedQueryCases) {
+      const waiting = await startRefused(sql);
       const reply = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
-        data: { stepId: waiting.pending.stepId, cancel: true, values: {} },
+        data: { stepId: waiting.pending!.stepId, cancel: true, values: {} },
       });
       expect(reply.ok(), await reply.text()).toBe(true);
-      expect(await reply.json()).toMatchObject({ status: 'completed' });
+      expect(await reply.json()).toMatchObject({
+        status: 'completed',
+        result: { FACTORY_CAUGHT: true, FACTORY_NULL: false, DEREF_CAUGHT: false },
+      });
     }
+    const selected = await startRefused(refusedQueryCases[0]);
+    const url = base + '/execute/runs/' + selected.id;
+    const searched = await page.request.post(url + '/reply', {
+      data: { stepId: selected.pending!.stepId, action: 'selectionQuery', query: {}, values: {} },
+    });
+    expect(searched.ok(), await searched.text()).toBe(true);
+    const offered = (await searched.json()) as ExecutionState;
+    const dialog = offered.pending!.dialog;
+    if (dialog.kind !== 'selection') throw Error('Expected a live selection');
+    const { key, revision } = dialog.page!.records[0]!;
+    const reply = await page.request.post(url + '/reply', {
+      data: {
+        stepId: offered.pending!.stepId,
+        action: 'returnRows',
+        selections: [{ key, revision }],
+        values: {},
+      },
+    });
+    expect(reply.ok(), await reply.text()).toBe(true);
+    expect(await reply.json()).toMatchObject({
+      status: 'completed',
+      result: {
+        RETURN_CODE: '10',
+        FACTORY_CAUGHT: true,
+        FACTORY_NULL: false,
+        DEREF_CAUGHT: false,
+        RETURN_MESSAGE: '選択した行: 1',
+      },
+    });
     for (const suffix of ['Projection', 'Predicate']) {
       const response = await page.request.post(base + '/execute/' + f.root.id + suffix + '/start', {
         data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
@@ -193,6 +242,48 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
   } finally {
     writer.close();
     rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('private owner-close oracle: native null, caught dereference, and sticky XF000 99 after selection return', async () => {
+  const f = borrowedXf000Fixture(
+    'authored',
+    `
+    const refusedQuery=instance.parmMap.get('REFUSED_QUERY');
+    ${updateBorrowed(1, 'pending before null')}
+    ${refusedOperatorProbe}
+    instance.callFunction('${borrowedIds.child}');
+    instance.returnMap.put('SELECTION_CODE',instance.returnMap.get('RETURN_CODE'));
+    ${updateBorrowed(2, 'pending after selection')}
+  `,
+    `instance.returnMap.put('RETURN_CODE','10');instance.returnMap.put('RETURN_TO','${borrowedIds.root}');instance.returnMap.put('SELECTED','1');`,
+    '',
+    'XF100',
+  );
+  try {
+    for (const sql of refusedQueryCases) {
+      // The injected XF100 fixture is the successful child return boundary only.
+      // The public case above still exercises the actual selection and reply UI route.
+      const done = await f.run(undefined, borrowedIds.root, { REFUSED_QUERY: sql }).start();
+      expect(done).toMatchObject({
+        kind: 'returned',
+        result: {
+          returnMap: {
+            RETURN_CODE: '99',
+            FACTORY_CAUGHT: false,
+            FACTORY_NULL: true,
+            DEREF_CAUGHT: true,
+            SELECTION_CODE: '10',
+            SELECTED: '1',
+          },
+        },
+      });
+      expect(f.pending()).toEqual(f.seed);
+      expect(f.committed()).toEqual(f.seed);
+    }
+    expect(f.workspace.calls).toEqual(['rewind', 'rewind', 'rewind', 'rewind']);
+  } finally {
+    await f.close();
   }
 });
 

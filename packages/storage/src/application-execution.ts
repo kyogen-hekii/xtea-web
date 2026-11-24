@@ -51,6 +51,7 @@ import {
   type ExecutionState,
   type ExecutionReply,
   type ModelDocument,
+  type ModelFunction,
   type ScriptParameters,
   type ScriptDialog,
   type ModelField,
@@ -61,18 +62,35 @@ import {
   xf000Environment,
   type InitialReturnEdits,
 } from './application-script-environment';
-import { OwnerCloseBridge, type OwnerCloseRoute } from './application-owner-close';
+import { OwnerClose, OwnerCloseBridge, type OwnerCloseRoute } from './application-owner-close';
+import type {
+  ApplicationTransactionCoordinator,
+  TransactionCheckpointOutcome,
+  TransactionFault,
+  TransactionOwner,
+} from './application-transaction-coordinator';
+import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
+import { authorizeConnection } from './connection-authorization';
+import { operatorInputLimit } from './application-operator-input';
 import { xf000TimerProgram } from './application-script-syntax';
 import {
   functionStartIssues,
   scriptFunctionsText,
   startScriptSource,
 } from './application-script-source';
-import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import {
+  executeTableOperator,
+  type OperatorRequest,
+  type TableOperatorConstruction,
+  type TableOperatorConstructionRequest,
+  type TableOperatorConstructionReceiver,
+} from './application-table-operator';
 import { missingReferenceValue } from './application-record-values';
 import { validateHeaderKeyDialogValue } from './application-header-key-input';
 import {
   bindSession,
+  runtimeApplication,
+  runtimeSession,
   sessionApi,
   restoreRuntimeSession,
   type RuntimeSession,
@@ -216,7 +234,7 @@ export type ExecutionFrameObserver = {
 };
 
 function readXf000Snapshot(
-  db: DatabaseSync,
+  db: DatabaseSync | undefined,
   vm: QuickJSContext,
   command: (action: string) => QuickJSHandle,
   updates: readonly string[],
@@ -227,8 +245,17 @@ function readXf000Snapshot(
     using result = command('result');
     return JSON.parse(primitiveGuestString(vm, result));
   };
-  return projection ? projection.run(read) : projectOffer(db, read);
+  if (projection) return projection.run(read);
+  if (!db) throw terminalHostError(new Error('Missing XF000 snapshot registration.'));
+  return projectOffer(db, read);
 }
+
+type BorrowedXf000Bridges = Readonly<{
+  session: QuickJSHandle;
+  dynamic: QuickJSHandle;
+  control: QuickJSHandle;
+  dispatch: QuickJSHandle;
+}>;
 
 /** The XF000 VM bootstrap is also a private host construction seam. No ScriptExecution
  * entry configures owner-close yet; the harness can exercise it without a legacy root run. */
@@ -247,10 +274,16 @@ export function createXf000VmOwner(
     evaluators: TableEvaluators;
     turn: Parameters<typeof installSqlReplay>[5];
   }>,
+  borrowed?: BorrowedXf000Bridges,
 ) {
   const boundOwner = route?.receiver();
   const projection = route?.projection;
-  if (projection && route) projection.assertReceiver(boundOwner, route.db);
+  if (
+    borrowed &&
+    (boundOwner?.kind !== 'XF000' || !boundOwner.transaction || !route?.withConnection || replay)
+  )
+    throw terminalHostError(new Error('Invalid borrowed XF000 bridge registration.'));
+  if (projection) projection.assertReceiver(boundOwner, route?.db);
   const close =
     route &&
     new OwnerCloseBridge(vm, {
@@ -259,7 +292,9 @@ export function createXf000VmOwner(
       failure: () => projection?.failure ?? route.failure?.(),
       guard: (signal) => {
         route.guard(signal);
-        projection?.authorize();
+        // The borrowed connection check is itself within coordinator.manual.
+        // Do not try to open a second use of the same lease from inside it.
+        if (!route.withConnection) projection?.authorize();
       },
       receiver: () => {
         const owner = route.receiver();
@@ -318,6 +353,13 @@ export function createXf000VmOwner(
         [8, 'Evaluator recovery'],
       ] as const)
         setters[index] = own(vm.newFunction(name, () => refuse(name)));
+      // Always replace the private probe's legacy adapters. Only the explicit
+      // borrowed policy can bind these three ported bridges to this owner.
+      if (borrowed) {
+        setters[0] = borrowed.session;
+        setters[4] = borrowed.dynamic;
+        setters[5] = borrowed.control;
+      }
       setters[1] = own(
         vm.newFunction('__table', (request) => {
           // 4b registers only this synchronous dispatch, on the scratch image.
@@ -329,12 +371,16 @@ export function createXf000VmOwner(
       );
     }
     using factory = unwrap(
-      vm.evalCode(xf000Environment(functionId, methods, parameters, transfer, !!close)),
+      vm.evalCode(xf000Environment(functionId, methods, parameters, transfer, !!close, !!borrowed)),
       'environment',
     );
     using setter = close?.createFunction(boundOwner);
     command = unwrap(
-      vm.callFunction(factory, vm.global, setter ? [...setters, setter] : setters),
+      vm.callFunction(factory, vm.global, [
+        ...setters,
+        ...(setter ? [setter] : []),
+        ...(borrowed ? [borrowed.dispatch] : []),
+      ]),
       'environment',
     );
     if (close) {
@@ -366,6 +412,639 @@ export function createXf000VmOwner(
     throw error;
   } finally {
     for (const handle of privateBridges) handle.dispose();
+  }
+}
+
+type BorrowedReturn = {
+  parameters: ScriptParameters;
+  returnMap: ScriptParameters;
+  graph: MapTransfer;
+  normalErrorReturn: boolean;
+};
+
+type BorrowedFrame = Readonly<{ owner: TransactionOwner; functionId: string; depth: number }>;
+type BorrowedChildAdapter = (
+  fn: ModelFunction,
+  frame: BorrowedFrame,
+  parameters: ScriptParameters,
+  transfer: MapTransfer | undefined,
+) => BorrowedReturn | Promise<BorrowedReturn>;
+type BorrowedControl = { action: string; args: unknown[] };
+type BorrowedRequest =
+  | { action: 'construct'; request: TableOperatorConstructionRequest }
+  | { action: 'execute'; receiver: TableOperatorConstructionReceiver; request: OperatorRequest }
+  | { action: 'order'; length: number }
+  | { action: 'routeClose' | 'latch' | 'dispatchCatch' };
+
+type BorrowedXf000Options = Readonly<{
+  document: ModelDocument;
+  coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  classifyOperator: (
+    view: DatabaseSync,
+    document: ModelDocument,
+    request: TableOperatorConstructionRequest,
+  ) => TableOperatorConstruction;
+  /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
+  childAdapters?: Readonly<
+    Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
+  >;
+  /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
+  authorize: (
+    phase: 'dispatch' | 'commit' | 'retry' | 'replay',
+    functionId: string,
+    conflict?: WorkspaceMergeConflict,
+  ) => void;
+}>;
+
+type BorrowedTurnOutcome =
+  | { kind: 'returned'; result: BorrowedReturn }
+  | { kind: 'merge-conflict'; conflict: WorkspaceMergeConflict; message: string }
+  | { kind: 'failed'; error: Error };
+
+export type BorrowedXf000Outcome = Readonly<BorrowedTurnOutcome> & {
+  readonly diagnostics: readonly string[];
+  readonly logs: readonly string[];
+  readonly receipts: readonly WorkspaceCommitReceipt[];
+};
+
+type ParkedXf000Checkpoint = {
+  frame: BorrowedFrame;
+  conflict: WorkspaceMergeConflict;
+  continuation: ReturnType<typeof deferred<void>>;
+};
+
+/** Only a source-level Session dispatch exception may take XF000.callFunction's local catch. */
+class NativeFunctionDispatchError extends Error {}
+
+const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+const unportedBorrow = (api: string) =>
+  terminalHostError(new Error('Owner close: unported borrowed XF000 bridge: ' + api));
+
+/** Private non-timer owner turn. Neither ScriptExecution nor any store/HTTP entry
+ * constructs this graph. The coordinator owns rights/epochs; the live VM stack
+ * owns the continuation. An owner return never ends the Session. */
+export class BorrowedXf000Execution {
+  readonly #options: BorrowedXf000Options;
+  readonly #initial = deferred<BorrowedXf000Outcome>();
+  #next = this.#initial;
+  #started = false;
+  #parked?: ParkedXf000Checkpoint;
+  #retries = new Map<
+    string,
+    {
+      frame: BorrowedFrame;
+      conflict: WorkspaceMergeConflict;
+      result: Promise<BorrowedXf000Outcome>;
+    }
+  >();
+  #failure?: Error;
+  #cleanupFailure?: Error;
+  #operations = 0;
+  #diagnostics: string[] = [];
+  #logs: string[] = [];
+  #receipts: WorkspaceCommitReceipt[] = [];
+  readonly #parameters: ScriptParameters;
+
+  constructor(
+    options: BorrowedXf000Options,
+    private readonly functionId: string,
+    parameters: ScriptParameters = {},
+  ) {
+    this.#options = Object.freeze({
+      ...options,
+      childAdapters: Object.freeze({ ...options.childAdapters }),
+    });
+    this.#parameters = readCallWireParameters(parameters);
+  }
+
+  start() {
+    if (this.#started) this.#options.authorize('replay', this.functionId);
+    else {
+      this.#started = true;
+      void this.#run();
+    }
+    return this.#initial.promise;
+  }
+
+  retryCheckpoint(retryId: string, conflict: WorkspaceMergeConflict) {
+    // Unauthorized readers/retries must not consume the continuation or poison
+    // the legitimate owner's VM. An opaque stored conflict alone grants nothing.
+    const prior = this.#retries.get(retryId);
+    const parked = this.#parked;
+    if (prior) {
+      if (prior.conflict !== conflict) throw new StorageError('Reused XF000 retry ID.', 409);
+      this.#options.authorize('replay', prior.frame.functionId, conflict);
+      return prior.result;
+    }
+    if (!parked || parked.conflict !== conflict)
+      throw new StorageError('Stale XF000 checkpoint retry.', 409);
+    this.#options.authorize('retry', parked.frame.functionId, conflict);
+    const outcome = this.#options.coordinator.retryCheckpoint(
+      parked.frame.owner,
+      retryId,
+      conflict,
+    );
+    if (outcome.kind === 'refused')
+      throw new StorageError('XF000 checkpoint retry refused: ' + outcome.reason, 409);
+    const result = (this.#next = deferred<BorrowedXf000Outcome>()).promise;
+    this.#retries.set(retryId, { frame: parked.frame, conflict, result });
+    if (outcome.kind === 'merge-conflict') this.#park({ ...parked, conflict: outcome });
+    else {
+      this.#parked = undefined;
+      try {
+        this.#committed(outcome);
+        parked.continuation.resolve();
+      } catch (error) {
+        parked.continuation.reject(this.#terminal(error));
+      }
+    }
+    return result;
+  }
+
+  #emit(outcome: BorrowedTurnOutcome) {
+    this.#next.resolve(
+      Object.freeze({
+        ...outcome,
+        diagnostics: Object.freeze([...this.#diagnostics]),
+        logs: Object.freeze([...this.#logs]),
+        receipts: Object.freeze([...this.#receipts]),
+      }),
+    );
+  }
+
+  #park(parked: ParkedXf000Checkpoint) {
+    this.#parked = parked;
+    this.#emit({
+      kind: 'merge-conflict',
+      conflict: parked.conflict,
+      message: 'Not committed; pending work retained. ' + parked.conflict.reason,
+    });
+  }
+
+  async #run() {
+    try {
+      const result = await this.#invoke(this.functionId, () => this.#parameters);
+      this.#emit({ kind: 'returned', result });
+    } catch (error) {
+      this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? this.#terminal(error) });
+    }
+  }
+
+  #terminal(error: unknown) {
+    return (this.#failure ??= terminalHostError(error));
+  }
+
+  #outcomeError(action: string, outcome: TransactionFault | { kind: string; reason?: string }) {
+    if ('fault' in outcome) {
+      const { fault, cleanup, receipt } = outcome;
+      if (receipt) this.#receipts.push(receipt);
+      const error = this.#terminal(
+        fault.kind === 'failed'
+          ? fault.cause
+          : new Error('Borrowed XF000 ' + action + ': ownership lost.'),
+      );
+      if (cleanup !== undefined) this.#recordCleanupFailure(error, cleanup);
+      return error;
+    }
+    return this.#terminal(
+      new Error('Borrowed XF000 ' + action + ' refused: ' + (outcome.reason ?? outcome.kind)),
+    );
+  }
+
+  #recordCleanupFailure(error: Error, cleanup: unknown) {
+    this.#cleanupFailure ??= terminalHostError(
+      new AggregateError([error, cleanup], 'Borrowed XF000 fault cleanup failed.'),
+    );
+  }
+
+  #committed(outcome: TransactionCheckpointOutcome) {
+    if (outcome.kind !== 'committed') throw this.#outcomeError('checkpoint', outcome);
+    this.#receipts.push(outcome.receipt);
+  }
+
+  #authorize(phase: 'dispatch' | 'commit', functionId: string) {
+    if (this.#failure) throw this.#failure;
+    try {
+      this.#options.authorize(phase, functionId);
+    } catch (error) {
+      throw this.#terminal(error);
+    }
+  }
+
+  #manual<T>(frame: BorrowedFrame, operation: (view: DatabaseSync) => T) {
+    return this.#options.coordinator.manual(frame.owner, (view) => {
+      const { session } = this.#options.coordinator;
+      const state = runtimeSession(view);
+      if (
+        state.id !== session.sessionId ||
+        runtimeApplication(view).document !== this.#options.document ||
+        state.revision !== session.definitionRevision
+      )
+        throw new Error('Borrowed XF000 workspace binding mismatch.');
+      return operation(view);
+    });
+  }
+
+  async #invoke(
+    functionId: string,
+    parameters: () => ScriptParameters,
+    parent?: BorrowedFrame,
+    transfer?: MapTransfer,
+  ): Promise<BorrowedReturn> {
+    this.#authorize('dispatch', functionId);
+    const { coordinator, document } = this.#options;
+    if (coordinator.session.definitionId !== document.id)
+      throw this.#terminal(new Error('Borrowed XF000 definition mismatch.'));
+    const depth = parent ? parent.depth + 1 : 0;
+    if (depth >= 16) throw this.#terminal(webLimitRefusal('機能呼出の深さが上限を超えました。'));
+    const fn = document.functions.find((item) => item.id === functionId);
+    if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
+    const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
+    if (fn.type === 'XF000' ? !!fn.attributes.TimerOption : !parent || !adapter)
+      throw unportedBorrow(fn.type + ' child/console');
+    const issues = functionStartIssues(fn, document);
+    if (issues.length)
+      throw this.#terminal(
+        new Error(issues.map(({ target, message }) => `${target}: ${message}`).join('\n')),
+      );
+    const id = randomUUID();
+    const admission = coordinator.borrow(id, parent?.owner);
+    if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
+    const frame = Object.freeze({ owner: admission.owner, functionId, depth });
+    try {
+      this.#manual(frame, (view) => {
+        if (TableEvaluators.inOperation(view) || isTransactionCheckpointProhibited(view))
+          throw unportedBorrow('legacy transaction scope');
+        authorizeConnection(view);
+      });
+      const input = parameters();
+      const result = await (adapter
+        ? adapter(fn, frame, input, transfer)
+        : this.#frame(frame, fn, input, transfer));
+      validateReturnMap(result.returnMap, fn.id);
+      const returned = coordinator.retire(frame.owner);
+      if (returned.kind !== 'returned') throw this.#outcomeError('return', returned);
+      return result;
+    } catch (cause) {
+      const error = this.#terminal(cause);
+      // A coordinator fault may have retired this entire stack already.
+      if (coordinator.activeEpoch(frame.owner)) {
+        const failed = coordinator.failOwner(frame.owner, { kind: 'failed', cause: error });
+        if (failed.kind === 'terminal' && failed.cleanup !== undefined)
+          this.#recordCleanupFailure(error, failed.cleanup);
+      }
+      throw error;
+    }
+  }
+
+  #rewind(frame: BorrowedFrame) {
+    const outcome = this.#options.coordinator.rewind(frame.owner);
+    if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
+  }
+
+  async #commit(frame: BorrowedFrame) {
+    this.#authorize('commit', frame.functionId);
+    this.#manual(frame, (view) => {
+      assertTransactionCheckpointAllowed(view);
+      authorizeConnection(view);
+    });
+    const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), {
+      kind: 'explicit',
+      permitted: true,
+    });
+    if (outcome.kind !== 'merge-conflict') {
+      this.#committed(outcome);
+      return;
+    }
+    const continuation = deferred<void>();
+    this.#park({ frame, conflict: outcome, continuation });
+    // This promise is the original Asyncify control. Do not return, reject or
+    // enter an owner helper at conflict; even an ancestor remains suspended.
+    await continuation.promise;
+  }
+
+  async #frame(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer?: MapTransfer,
+  ): Promise<BorrowedReturn> {
+    const { document, coordinator } = this.#options;
+    const shared = scriptFunctionsText(document.scripts);
+    const source = startScriptSource(
+      fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T'),
+      shared,
+    );
+    const vm = await newAsyncContext();
+    vm.runtime.setMemoryLimit(16 * 1024 * 1024);
+    vm.runtime.setMaxStackSize(256 * 1024);
+    let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    let hostPending = false;
+    let serializing = false;
+    vm.runtime.setInterruptHandler(() => !hostPending && Date.now() > deadline);
+    const onGuestTurn = () => {
+      if (hostPending || serializing) throw new Error('Borrowed XF000 is not on its guest turn.');
+      if (Date.now() > deadline) throw new RuleVMError('スクリプトエンジンを中断しました。');
+      if (++this.#operations > 10000)
+        throw webLimitRefusal('処理のAPI呼出回数が上限を超えました。');
+      this.#authorize('dispatch', frame.functionId);
+    };
+    const checkConnection = (view: DatabaseSync) => {
+      if (isOfferProjection(view))
+        throw new Error('Borrowed XF000 bridge is not allowed during serialization.');
+      authorizeConnection(view);
+    };
+    const guard = () => {
+      onGuestTurn();
+      this.#manual(frame, checkConnection);
+    };
+    const host = <T>(work: () => T) => {
+      try {
+        guard();
+        return work();
+      } catch (error) {
+        throw this.#terminal(error);
+      }
+    };
+    let latch = false;
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    let boot: ReturnType<typeof createXf000VmOwner> | undefined;
+    let errorReader: QuickJSHandle | undefined;
+    const unwrap = (result: ReturnType<QuickJSContext['evalCode']>, label: string) => {
+      if (this.#failure) {
+        (result.error ?? result.value).dispose();
+        throw this.#failure;
+      }
+      if (!result.error) return result.value;
+      using error = result.error;
+      const detail = errorReader && readGuestError(vm, errorReader, error);
+      if (detail?.name === 'InternalError' || Date.now() > deadline)
+        throw new RuleVMError(detail?.message ?? 'スクリプトエンジンを中断しました。');
+      throw new Error(fn.id + ' / ' + label + ': ' + (detail?.message ?? 'スクリプトエラー'));
+    };
+    const command = (name: string) => {
+      using action = vm.newString(name);
+      return unwrap(vm.callFunction(boot!.command, vm.undefined, action), name);
+    };
+    const snapshot = (): BorrowedReturn => {
+      serializing = true;
+      try {
+        using result = command('result');
+        const raw = JSON.parse(primitiveGuestString(vm, result));
+        const returnMap = validateReturnMap(readCallWireParameters(raw.returnMap), fn.id);
+        return {
+          parameters: readCallWireParameters(raw.parameters),
+          returnMap,
+          graph: raw.graph,
+          normalErrorReturn: returnMap.RETURN_CODE === '99',
+        };
+      } catch (error) {
+        throw this.#terminal(error);
+      } finally {
+        serializing = false;
+      }
+    };
+    const closeMessage = (map: ScriptParameters) => {
+      if (map.RETURN_MESSAGE != null && map.RETURN_MESSAGE !== '') appendLog(listChildMessage(map));
+    };
+    const nativeClose = (maps: BorrowedReturn) => {
+      if (latch) {
+        // Validate before writing sticky 99 to the live Map, never to a wire copy.
+        using updated = command('returnCode');
+        if (!vm.eq(updated, vm.true))
+          throw terminalHostError(new Error('Owner close: registered return Map update refused.'));
+        this.#rewind(frame);
+      }
+      closeMessage(maps.returnMap);
+    };
+    const receiver = new OwnerClose(
+      'XF000',
+      (signal) => {
+        latch = true;
+        this.#rewind(frame);
+        const diagnostic =
+          signal.origin === 'operator-constructor'
+            ? signal.diagnostic
+            : 'error' in signal
+              ? signal.error.message
+              : undefined;
+        if (diagnostic) {
+          this.#diagnostics.push(boundedConsoleText(diagnostic).text);
+          if (this.#diagnostics.length > 200) this.#diagnostics.shift();
+        }
+        closeMessage(snapshot().returnMap);
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const wire = (value: unknown) => vm.newString(JSON.stringify(value ?? null));
+    const unavailable = (name: string) =>
+      vm.newFunction(name, () =>
+        host(() => {
+          throw unportedBorrow(name);
+        }),
+      );
+    const appendLog = (text: string) => {
+      if (text) this.#logs.push(boundedConsoleText(text).text);
+      if (this.#logs.length > 200) this.#logs.shift();
+    };
+    try {
+      using sessionBridge = vm.newFunction('__session', (request) =>
+        host(() => {
+          const { name, args } = JSON.parse(primitiveGuestString(vm, request)) as {
+            name: string;
+            args: unknown[];
+          };
+          if (!borrowedSessionMethods.includes(name)) throw unportedBorrow(name);
+          return wire(this.#manual(frame, (view) => sessionApi(view, document)[name]!(...args)));
+        }),
+      );
+      using evaluator = unavailable('TableEvaluator');
+      using table = unavailable('legacy TableOperator');
+      using dynamic = vm.newFunction('__dynamicProgram', (request) =>
+        host(() =>
+          wire({ text: (JSON.parse(primitiveGuestString(vm, request)) as string) + shared }),
+        ),
+      );
+      using refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) => {
+        throw this.#terminal(
+          new Error(
+            'Webのスクリプト転送ではこの値を読み取れません: ' + primitiveGuestString(vm, detail),
+          ),
+        );
+      });
+      using adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
+        this.#terminal(adapterTransferError(vm, error));
+      });
+      using borrowed = vm.newFunction('__borrowedXf000', (request) =>
+        host(() => {
+          const input = JSON.parse(primitiveGuestString(vm, request)) as BorrowedRequest;
+          switch (input.action) {
+            case 'construct': {
+              const result = this.#manual(frame, (view) =>
+                this.#options.classifyOperator(view, document, input.request),
+              );
+              if (result.outcome === 'refusal') throw result.error;
+              if (result.outcome === 'constructor-failure') {
+                if (result.receiver === 'owner')
+                  boot!.close!.signal(receiver, {
+                    origin: 'operator-constructor',
+                    diagnostic: result.diagnostic,
+                  });
+                return wire(null);
+              }
+              return wire(result);
+            }
+            case 'order':
+              // Neutral admission only, before the operator's mutable order is set.
+              operatorInputLimit('setOrderBy', input.length);
+              return wire(null);
+            case 'execute':
+              if (input.receiver !== 'owner')
+                throw unportedBorrow('independent Session TableOperator');
+              return wire(
+                this.#manual(frame, (view) =>
+                  // Stage 1c owns statement rejection provenance. Until then,
+                  // do not let the legacy constraint catch mask metadata faults.
+                  executeTableOperator(view, document, input.request, fn.id, {
+                    throwWriteFailure: true,
+                  }),
+                ),
+              );
+            case 'routeClose':
+              nativeClose(snapshot());
+              return wire(null);
+            case 'latch':
+              latch = true;
+              return wire(null);
+            case 'dispatchCatch': {
+              const error = dispatchError;
+              dispatchError = undefined;
+              if (!error) throw new Error('No native XF000 dispatch exception.');
+              boot!.close!.signal(receiver, { origin: 'native-catch', error });
+              return wire(null);
+            }
+            default:
+              throw unportedBorrow('owner routing');
+          }
+        }),
+      );
+      using control = vm.newAsyncifiedFunction('__control', (request) => {
+        const input = host(() => {
+          const input = JSON.parse(primitiveGuestString(vm, request)) as BorrowedControl;
+          if (input.action === 'commit') snapshot(); // fallible Map preflight before requesting a receipt
+          return input;
+        });
+        const began = Date.now();
+        hostPending = true;
+        return (async () => {
+          try {
+            let result: unknown;
+            switch (input.action) {
+              case 'call':
+              case 'sessionCall':
+                result = await this.#invoke(
+                  String(input.args[0]),
+                  () => readCallWireParameters(input.args[1]),
+                  frame,
+                  input.args[2] as MapTransfer,
+                );
+                break;
+              case 'commit':
+                await this.#commit(frame);
+                break;
+              case 'rollback':
+                this.#rewind(frame);
+                break;
+              case 'cancel':
+                latch = true; // cancelWithMessage is only a latch (XF000:571–577)
+                appendLog(String(input.args[0] ?? ''));
+                break;
+              case 'log':
+              case 'status':
+                appendLog(String(input.args[0] ?? ''));
+                break;
+              default:
+                throw unportedBorrow(input.action);
+            }
+            this.#authorize('dispatch', frame.functionId);
+            // Rebase/child return can supply a different view and right.
+            this.#manual(frame, checkConnection);
+            deadline += Date.now() - began;
+            return wire(result);
+          } catch (error) {
+            if (error instanceof NativeFunctionDispatchError) {
+              if (input.action !== 'call') throw error;
+              // Use the VM only after Asyncify returns to its own guest stack.
+              dispatchError = error;
+              return wire(null);
+            }
+            throw this.#terminal(error);
+          } finally {
+            hostPending = false;
+          }
+        })();
+      });
+      boot = createXf000VmOwner(
+        vm,
+        fn.id,
+        borrowedSessionMethods,
+        parameters,
+        transfer,
+        [
+          sessionBridge,
+          table,
+          evaluator,
+          evaluator,
+          dynamic,
+          control,
+          refuseTransport,
+          adapterRefusal,
+          evaluator,
+        ],
+        unwrap,
+        {
+          receiver: () => receiver,
+          withConnection: (check) => this.#manual(frame, check),
+          guard: onGuestTurn,
+          serialization: () => serializing,
+          failure: () => this.#failure,
+          rememberFailure: (error) => {
+            this.#terminal(error);
+          },
+        },
+        undefined,
+        { session: sessionBridge, dynamic, control, dispatch: borrowed },
+      );
+      errorReader = command('errorReader');
+      try {
+        if (source !== undefined)
+          unwrap(await vm.evalCodeAsync(source, 'execute script'), 'execute script').dispose();
+      } catch (error) {
+        if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
+        guard();
+        snapshot();
+        // XF000:579–601: the outer native helper rolls back, then invokes the
+        // setter (which closes/rewinds again). No normal execute close follows.
+        this.#rewind(frame);
+        boot.close!.signal(receiver, {
+          origin: 'native-catch',
+          error: error instanceof Error ? error : new Error(String(error)),
+        });
+        return snapshot();
+      }
+      guard();
+      const maps = snapshot();
+      // XF000.runScript:752–769 latches a 99 left by the successful body,
+      // independently of any earlier setter or instance-child return.
+      if (source !== undefined && maps.returnMap.RETURN_CODE === '99') latch = true;
+      nativeClose(maps);
+      return latch ? snapshot() : maps;
+    } finally {
+      errorReader?.dispose();
+      boot?.close?.dispose();
+      boot?.command.dispose();
+      vm.dispose();
+    }
   }
 }
 

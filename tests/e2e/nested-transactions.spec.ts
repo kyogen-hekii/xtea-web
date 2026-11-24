@@ -1,6 +1,13 @@
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
+import {
+  borrowedIds,
+  borrowedXf000Fixture,
+  deleteBorrowed,
+  insertBorrowed,
+  updateBorrowed,
+} from '../fixtures/owner-close-xf000';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { batchFixture } from '../fixtures/batch-list';
 import { newFunction } from '@xtea/model';
@@ -8,6 +15,78 @@ import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { join } from 'node:path';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+
+test('private nested checkpoint renders a conflict, replays it, and resumes only after authorized receipt', async ({
+  page,
+}) => {
+  const f = borrowedXf000Fixture(
+    'imported',
+    `
+    ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+    instance.callFunction('${borrowedIds.child}');
+    session.setAttribute('PARENT_AFTER','yes');
+    ${insertBorrowed(4, 'C')}
+  `,
+    `
+    session.setAttribute('RUNS',String(Number(session.getAttribute('RUNS')||0)+1));
+    ${insertBorrowed(3, 'B')}
+    try { instance.commit(); session.setAttribute('AFTER','yes'); }
+    catch(e) { session.setAttribute('CAUGHT','yes'); }
+    finally { session.setAttribute('FINALLY','yes'); }
+  `,
+  );
+  let resolved = false;
+  const run = f.run((phase, id) => {
+    if (phase === 'retry' && (!resolved || id !== borrowedIds.child))
+      throw Error('checkpoint retry denied');
+  });
+  try {
+    f.workspace.conflicts.remaining = 1;
+    const blocked = await run.start();
+    if (blocked.kind !== 'merge-conflict') throw Error('Expected a retained checkpoint conflict');
+    // Render the host's distinct outcome in a test-only presentation. No server
+    // route or shipped browser option can construct this private graph (W1).
+    await page.setContent('<output role="alert"></output>');
+    const alert = page.getByRole('alert');
+    await alert.evaluate((node, text) => {
+      node.textContent = text;
+    }, blocked.message);
+    await expect(alert).toContainText('Not committed; pending work retained.');
+    const pending = f.pending();
+    expect(pending.rows).toEqual([
+      { ID: 1, NOTE: 'A' },
+      { ID: 3, NOTE: 'B' },
+    ]);
+    expect(pending.versions).not.toEqual(f.seed.versions);
+    expect(pending.audit.slice(f.seed.audit.length)).toHaveLength(3);
+    expect(f.committed()).toEqual(f.seed);
+    expect(blocked.diagnostics).toEqual([]);
+    expect(f.session.attributes).toEqual({ RUNS: '1' });
+    expect(await run.start()).toBe(blocked);
+    expect(() => run.retryCheckpoint('private-retry', blocked.conflict)).toThrow('retry denied');
+    expect(f.workspace.calls).toEqual(['commit', 'wait']);
+    resolved = true;
+    const done = await run.retryCheckpoint('private-retry', blocked.conflict);
+    expect(done).toMatchObject({
+      kind: 'returned',
+      diagnostics: [],
+      receipts: [{ auditRows: 3 }],
+      result: { returnMap: { RETURN_CODE: '00' } },
+    });
+    expect(await run.retryCheckpoint('private-retry', blocked.conflict)).toBe(done);
+    expect(f.workspace.calls).toEqual(['commit', 'wait', 'resume', 'commit', 'rebase']);
+    expect(f.session.attributes).toEqual({
+      RUNS: '1',
+      AFTER: 'yes',
+      FINALLY: 'yes',
+      PARENT_AFTER: 'yes',
+    });
+    expect(f.committed()).toEqual(pending);
+    expect(f.pending().rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+  } finally {
+    await f.close();
+  }
+});
 
 test('nested child commit survives parent browser cancel and reload; uncommitted work does not', async ({
   page,
