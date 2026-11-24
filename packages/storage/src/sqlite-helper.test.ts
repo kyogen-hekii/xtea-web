@@ -623,6 +623,9 @@ test.each([
         try {
           helper.killOnAckOnce();
           helper.delayReapGateOnce(gate);
+          // Only the first late notice needs the full production grace. Every
+          // gate still stays closed until the synchronous call has returned.
+          if (end !== 'notice' || i !== 0) helper.shortenReapGraceOnce();
           let observedGrace = false;
           helper.observeZombieGrace(() => {
             observedGrace = true;
@@ -1746,17 +1749,17 @@ test.skipIf(process.platform !== 'linux')(
         await vi.waitFor(() => expect(recorded.gone()).toBe(true), { timeout: 5_000 });
         expect(alive(recordedPid!)).toBe(true);
         expect(recorded.gone()).toBe(true); // the first Z probe did not consume it
-        // Verify the unrecorded child is also Z before testing the negative.
-        // Signal 0 alone would succeed even if the kill hadn't taken effect yet.
+        // Verify the unrecorded child is fully dead, not just a zombie leader
+        // with other threads still running, before testing the missing record.
         await vi.waitFor(
           () => {
             const stat = readFileSync(`/proc/${unrecordedPid}/stat`, 'utf8');
-            expect(
-              stat
-                .slice(stat.lastIndexOf(')') + 1)
-                .trimStart()
-                .split(/\s+/)[0],
-            ).toBe('Z');
+            const fields = stat
+              .slice(stat.lastIndexOf(')') + 1)
+              .trimStart()
+              .split(/\s+/);
+            expect(fields[0]).toBe('Z'); // state (field 3)
+            expect(fields[17]).toBe('1'); // num_threads (field 20)
           },
           { timeout: 5_000 },
         );
@@ -1804,12 +1807,12 @@ function procStatLine(
 
 function injectLinuxProc(
   readStat = (pid: number) => procStatLine(pid),
-  readSelf = () => String(process.pid),
+  readSelfStatus = () => `NStgid:\t${process.pid}\n`,
 ) {
-  helper.setPosixStateSource({ kind: 'linux', proc: { readStat, readSelf } });
+  helper.setPosixStateSource({ kind: 'linux', proc: { readStat, readSelfStatus } });
 }
 
-test('Linux requires its PID namespace and matching spawn identity, one thread and Z', async () => {
+test('Linux requires a single-level NStgid and matching spawn identity, one thread and Z', async () => {
   // A genuinely live child answers signal 0. Only the injected classifier can
   // say it's gone, even when the stat fields alone would match perfectly.
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -1823,9 +1826,16 @@ test('Linux requires its PID namespace and matching spawn identity, one thread a
     records.push(generation);
     return generation;
   };
-  const ownPid = String(process.pid);
-  const otherPid = process.pid + 1;
-  let self: string | undefined = ownPid;
+  const ownPid = process.pid;
+  const otherPid = ownPid + 1;
+  const ownStatus = `NStgid:\t${ownPid}\nNSpid:\t${ownPid}\n`;
+  const invalidStatuses = [
+    ['matching PID in two levels', `NStgid:\t${ownPid}\t${ownPid}\n`],
+    ['missing NStgid', `NSpid:\t${ownPid}\n`],
+    ['different PID', `NStgid:\t${otherPid}\n`],
+    ['unreadable status', undefined],
+  ] as const;
+  let status: string | undefined = ownStatus;
   let stat: string | undefined;
   const writeStat = (...fields: Parameters<typeof procStatLine>) =>
     (stat = procStatLine(...fields));
@@ -1838,17 +1848,17 @@ test('Linux requires its PID namespace and matching spawn identity, one thread a
         return stat;
       },
       () => {
-        if (self === undefined) throw new Error('No /proc/self');
-        return self;
+        if (status === undefined) throw new Error('No /proc/self/status');
+        return status;
       },
     );
     writeStat(pid, 'Z');
     expect(helper.childGone(pid)).toBe(false); // unrecorded, despite matching PPID
-    for (const badSelf of [String(otherPid), undefined]) {
-      self = badSelf;
+    for (const [label, badStatus] of invalidStatuses) {
+      status = badStatus;
       const unrecorded = record();
-      self = ownPid;
-      expect(unrecorded.gone()).toBe(false); // failed at record time, not just at probe time
+      status = ownStatus;
+      expect(unrecorded.gone(), `spawn snapshot: ${label}`).toBe(false);
     }
     writeStat(pid, 'S', otherPid);
     const foreign = record();
@@ -1871,11 +1881,11 @@ test('Linux requires its PID namespace and matching spawn identity, one thread a
     stat = undefined;
     expect(recorded.gone()).toBe(false);
     writeStat(pid, 'Z');
-    for (const badSelf of [String(otherPid), undefined]) {
-      self = badSelf;
-      expect(recorded.gone()).toBe(false); // matching fields, bad namespace at probe time
+    for (const [label, badStatus] of invalidStatuses) {
+      status = badStatus;
+      expect(recorded.gone(), `probe: ${label}`).toBe(false);
     }
-    self = ownPid;
+    status = ownStatus;
     expect(recorded.gone()).toBe(true);
   } finally {
     for (const generation of records) generation.release();

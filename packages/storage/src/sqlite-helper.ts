@@ -12,7 +12,6 @@ import {
   openSync,
   readFileSync,
   readdirSync,
-  readlinkSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -111,6 +110,25 @@ guard.on('message', async message => {
 `;
 }
 
+type ProcReader = { readSelfStatus: () => string; readStat: (pid: number) => string };
+
+// Self-contained so the proxy's spawn snapshot and the owner's probes use
+// the same namespace check. The first NStgid is relative to this procfs mount;
+// a second value means an ancestor mount, even if both numbers are equal.
+function readProcSnapshot(proc: ProcReader, pid: number, ownPid: number): string | undefined {
+  try {
+    const fields = proc
+      .readSelfStatus()
+      .split('\n')
+      .filter((line) => line.startsWith('NStgid:'));
+    if (fields.length === 1 && fields[0]!.slice('NStgid:'.length).trim() === String(ownPid))
+      return proc.readStat(pid);
+  } catch {
+    // An unreadable status or stat is not proof of exit.
+  }
+  return undefined;
+}
+
 // The proxy owns asynchronous pipes while the caller is in Atomics.wait. It
 // never does SQLite work itself. The 24 MB bound is enforced before buffering a
 // complete reply. The caller distinguishes pre-ack failure from an acknowledged
@@ -118,7 +136,8 @@ guard.on('message', async message => {
 const proxySource = `
 const { parentPort, workerData } = require('node:worker_threads');
 const { spawn } = require('node:child_process');
-const { existsSync, readFileSync, readlinkSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
+const readProcSnapshot = (${readProcSnapshot.toString()});
 const port = workerData.port;
 const signal = new Int32Array(workerData.signal);
 function emit(message) {
@@ -186,10 +205,10 @@ if (child.pid) {
   // The owner may not read the report until the numeric PID has been reused.
   let stat;
   if (process.platform === 'linux') {
-    try {
-      if (readlinkSync('/proc/self') === String(process.pid))
-        stat = readFileSync('/proc/' + child.pid + '/stat', 'utf8');
-    } catch {}
+    stat = readProcSnapshot({
+      readSelfStatus: () => readFileSync('/proc/self/status', 'utf8'),
+      readStat: (pid) => readFileSync('/proc/' + pid + '/stat', 'utf8'),
+    }, child.pid, process.pid);
   }
   emit({ type: 'spawn', pid: child.pid, stat });
 }
@@ -358,6 +377,7 @@ let faultOnce:
   | 'stop-notice'
   | undefined;
 let reapGateOnce: string | undefined;
+let reapGraceOnceMs: number | undefined;
 let onZombieGrace: (() => void) | undefined;
 let forceUnconfirmedOnce = false;
 let lastDisposeConfirmed = false;
@@ -677,6 +697,8 @@ function dispose(value: Client, observed?: ChildExit, mayRetain = false): boolea
   if (client === value) client = undefined;
   const forceUnconfirmed = forceUnconfirmedOnce;
   forceUnconfirmedOnce = false;
+  const graceMs = reapGraceOnceMs ?? CHILD_EXIT_WAIT_MS;
+  reapGraceOnceMs = undefined;
   if (!observed) {
     try {
       value.port.postMessage({ type: 'stop' });
@@ -698,7 +720,7 @@ function dispose(value: Client, observed?: ChildExit, mayRetain = false): boolea
   // the proxy's report or the first ESRCH, even after confirming a zombie.
   if (observed !== 'reaped' && child) {
     let signalledZombieGrace = false;
-    const until = process.hrtime.bigint() + BigInt(CHILD_EXIT_WAIT_MS) * 1_000_000n;
+    const until = process.hrtime.bigint() + BigInt(graceMs) * 1_000_000n;
     while (process.hrtime.bigint() < until) {
       const sequence = Atomics.load(value.signal, 0);
       if (drainForReap(value)) {
@@ -745,11 +767,10 @@ if (!isMainThread)
   });
 
 type PsProbe = { command: string; prefix: string[] };
-type ProcReader = { readSelf: () => string; readStat: (pid: number) => string };
 type PosixStateSource = { kind: 'linux'; proc: ProcReader } | { kind: 'darwin'; ps: PsProbe };
 let posixStateSource: PosixStateSource | undefined;
 const linuxProc: ProcReader = {
-  readSelf: () => readlinkSync('/proc/self'),
+  readSelfStatus: () => readFileSync('/proc/self/status', 'utf8'),
   readStat: (pid) => readFileSync(`/proc/${pid}/stat`, 'utf8'),
 };
 
@@ -759,18 +780,8 @@ const procIdentities = new Map<ChildGeneration, ProcIdentity>();
 type ProcStat = ProcIdentity & { state: string; numThreads: number };
 
 function procStat(proc: ProcReader, pid: number): ProcStat | undefined {
-  let stat: string;
-  try {
-    // Check at both spawn and probe: PPID and tick-based starttime can match
-    // by coincidence when /proc describes a different PID namespace.
-    if (proc.readSelf() !== String(process.pid)) return undefined;
-    stat = proc.readStat(pid);
-  } catch {
-    // A missing entry is not proof of exit (for example a chroot without a
-    // mounted /proc); the next signal-0 probe observes ESRCH once it is gone.
-    return undefined;
-  }
-  return parseProcStat(stat, pid);
+  const stat = readProcSnapshot(proc, pid, process.pid);
+  return stat === undefined ? undefined : parseProcStat(stat, pid);
 }
 
 function parseProcStat(stat: string, pid: number): ProcStat | undefined {
@@ -1035,6 +1046,9 @@ export const __sqliteHelperTest = {
   observeZombieGrace: (observer: (() => void) | undefined) => {
     onZombieGrace = observer;
   },
+  shortenReapGraceOnce: () => {
+    reapGraceOnceMs = 250;
+  },
   setPosixStateSource: (source: PosixStateSource | undefined) => {
     posixStateSource = source;
   },
@@ -1060,6 +1074,7 @@ export const __sqliteHelperTest = {
     forcedFallbacks = 0;
     killOnAckOnce = false;
     reapGateOnce = undefined;
+    reapGraceOnceMs = undefined;
     onZombieGrace = undefined;
     faultOnce = undefined;
     forceUnconfirmedOnce = false;
