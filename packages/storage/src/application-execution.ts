@@ -138,7 +138,7 @@ import {
 import { installSqlReplay } from './application-sql-replay';
 import {
   hostReturnMap,
-  publicReturnMap,
+  publicExecutionResult,
   readCallWireParameters,
   type MapTransfer,
   type MapTransferRoots,
@@ -1333,7 +1333,7 @@ export class ScriptExecution {
         'OUTPUTは /output/excel のファイル配送を使用してください。画面は保持されています。',
         422,
       );
-    const values: ScriptParameters = {};
+    const values: ScriptParameters = Object.create(null);
     if (dialog.kind === 'timerConsole') Object.assign(values, input.values);
     if (dialog.kind === 'workspaceFile') {
       if (
@@ -4704,7 +4704,7 @@ export class ScriptExecution {
         ...this.state,
         status: reportDiagnostic ? 'failed' : 'completed',
         ...(reportDiagnostic ? { error: reportDiagnostic } : {}),
-        result: publicReturnMap(result.returnMap),
+        ...publicExecutionResult(result.returnMap),
         outputs: reportDiagnostic
           ? undefined
           : // XF290.execute renders an ordinary99 before returning normally. Other
@@ -5750,7 +5750,7 @@ export class ScriptExecution {
             // row map into a child; row keys and mappings remain server-owned.
             const ownerRules = this.selectionRules;
             const rowRefs = row ? (this.offeredNativeColumns.get(row) ?? {}) : {};
-            const childRefs: MapTransferRoots = {};
+            const childRefs: MapTransferRoots = Object.create(null);
             if (linked) {
               for (const pair of listLinkedCall(column!.options)!.put) {
                 const ref = rowRefs[pair.from];
@@ -5914,7 +5914,7 @@ export class ScriptExecution {
             );
             if (Object.keys(objects).length) {
               this.selectionRules.mergeReturnMap(objects, { t: 'props', v: selected });
-              Object.assign(returned, objects);
+              returned = { ...returned, ...objects };
             }
           }
           if (!multiple || reply.action === 'returnNull') {

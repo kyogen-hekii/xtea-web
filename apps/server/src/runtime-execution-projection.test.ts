@@ -5,6 +5,7 @@ import {
   newFunction,
   newTable,
   newDetail,
+  restoreExecutionResult,
   type ExecutionState,
 } from '@xtea/model';
 import {
@@ -652,6 +653,27 @@ test('results preserve literal JSON keys without weakening protocol map or malfo
   cyclic.self = cyclic;
   input.result = cyclic;
   expect(() => runtimeExecutionPresentation(input, document)).toThrow(
+    '実行状態を安全に表示できません',
+  );
+});
+
+test('runtime presentation keeps the validated exceptional-number sidecar for own result keys', () => {
+  const input: ExecutionState = {
+    id: 'execution',
+    functionId: 'record',
+    status: 'completed',
+    commits: 1,
+    logs: [],
+    result: { ['__proto__']: 0, SPECIAL: null, LITERAL: null },
+    resultNumbers: [
+      ['__proto__', '-0'],
+      ['SPECIAL', 'NaN'],
+    ],
+  };
+  const wire = JSON.parse(JSON.stringify(runtimeExecutionPresentation(input, document)));
+  expect(restoreExecutionResult(wire)).toEqual({ ['__proto__']: -0, SPECIAL: NaN, LITERAL: null });
+  const invalid = { ...input, resultNumbers: [['SPECIAL', 'bogus']] } as unknown as ExecutionState;
+  expect(() => runtimeExecutionPresentation(invalid, document)).toThrow(
     '実行状態を安全に表示できません',
   );
 });

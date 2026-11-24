@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { promptFixture } from '../fixtures/prompt';
-import { newDocument, newField, newFunction, newTable } from '@xtea/model';
+import { newDocument, newField, newFunction, newTable, restoreExecutionResult } from '@xtea/model';
 import { settled } from './support/settle';
 
 test('legacy field prompt runs detail and NULL through the retained selection reply', async ({
@@ -358,7 +358,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   expect(errors).toEqual([]);
 });
 
-test('U4 INSERT HTTP result is JSON; direct XF100 filter exchange sees typed 10 before projection', async ({
+test('U4 INSERT HTTP POST and GET restore typed keys; direct XF100 filters consume the live 10', async ({
   request,
 }) => {
   const doc = newDocument('runtime', 'U4HTTP', 'U4 HTTP');
@@ -394,6 +394,15 @@ test('U4 INSERT HTTP result is JSON; direct XF100 filter exchange sees typed 10 
       virtual: true,
       attributes: { TypeOptions: 'VIRTUAL,BOOLEAN(Infinity;NaN)' },
     },
+    ...[
+      ['NOT_NUMBER', 'NaN'],
+      ['NEG_INF', '-Infinity'],
+    ].map(([id, code]) => ({
+      ...newField(id!, id!),
+      type: 'DOUBLE',
+      virtual: true,
+      attributes: { TypeOptions: `VIRTUAL,BOOLEAN(1;${code})` },
+    })),
     newField('TARGET', 'Filter value'),
     newField('SIGN', 'Filter sign'),
     newField('SPECIAL', 'Filter special'),
@@ -414,7 +423,7 @@ test('U4 INSERT HTTP result is JSON; direct XF100 filter exchange sees typed 10 
     },
   ];
   const form = newFunction('ADD_ITEM', rows, 'XF200');
-  form.attributes.KeyFields = 'ID;__proto__;BIG;FLAG';
+  form.attributes.KeyFields = 'ID;__proto__;BIG;FLAG;NOT_NUMBER;NEG_INF';
   const list = newFunction('FILTER_ITEM', rows, 'XF100');
   // The checkbox is a component of the called XF200, not an XF100 column.
   list.columns = list.columns.filter(({ source }) => source === 'ITEM.ID');
@@ -480,17 +489,32 @@ test('U4 INSERT HTTP result is JSON; direct XF100 filter exchange sees typed 10 
   };
   const done = await reply(run, direct.pending.stepId, { action: 'save', values });
   expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-  const expected = {
-    RETURN_CODE: '10',
-    ID: 9,
-    ['__proto__']: 0,
-    BIG: { $xteaLong: '9007199254740993' },
-    FLAG: null,
-  };
-  expect(done.result).toEqual(expected);
-  expect(Object.hasOwn(done.result, '__proto__')).toBe(true);
-  expect(Object.is(done.result['__proto__'], 0)).toBe(true);
-  expect((await (await request.get(run)).json()).result).toEqual(expected);
+  const fetched = await request.get(run);
+  expect(fetched.ok(), await fetched.text()).toBe(true);
+  for (const state of [done, await fetched.json()]) {
+    expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 9 });
+    expect(state.resultNumbers).toHaveLength(4);
+    expect(state.resultNumbers).toEqual(
+      expect.arrayContaining([
+        ['__proto__', '-0'],
+        ['FLAG', 'Infinity'],
+        ['NOT_NUMBER', 'NaN'],
+        ['NEG_INF', '-Infinity'],
+      ]),
+    );
+    const restored = restoreExecutionResult(state)!;
+    expect(Object.hasOwn(restored, '__proto__')).toBe(true);
+    expect(restored).toEqual({
+      RETURN_CODE: '10',
+      ID: 9,
+      ['__proto__']: -0,
+      BIG: { $xteaLong: '9007199254740993' },
+      FLAG: Infinity,
+      NOT_NUMBER: NaN,
+      NEG_INF: -Infinity,
+    });
+    expect(1 / Number(restored['__proto__'])).toBe(-Infinity);
+  }
 
   const parent = await start(list.id);
   const parentRun = `${base}/execute/runs/${parent.id}`;

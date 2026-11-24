@@ -105,7 +105,7 @@ export function listLinkedParameters(
 ): ScriptParameters {
   const call = listLinkedCall(options);
   if (!call) throw new Error('リンク呼出が定義されていません。');
-  const result: ScriptParameters = {};
+  const result: ScriptParameters = Object.create(null);
   const columns = row.replyValues ?? row.values;
   for (const pair of call.put) {
     const field = sourceField(document, table, pair.from)?.field;

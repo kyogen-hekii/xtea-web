@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   type ScriptParameters,
+  executionResultNumbersSchema,
   listChildMessage,
   isLongTransfer,
   type AppPage,
@@ -734,6 +735,7 @@ function runtimeProjection(
             return result;
           })
           .optional(),
+        resultNumbers: executionResultNumbersSchema.optional(),
         outputs: z
           .array(
             z.object({

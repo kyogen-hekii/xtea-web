@@ -449,6 +449,27 @@ export const executionReplySchema = z
 export type ExecutionReply = Omit<z.infer<typeof executionReplySchema>, 'values'> & {
   values: ScriptParameters;
 };
+const resultNumberTokenSchema = z.enum(['-0', 'NaN', 'Infinity', '-Infinity']);
+export const executionResultNumbersSchema = z.array(z.tuple([z.string(), resultNumberTokenSchema]));
+export type ExecutionResultNumbers = z.infer<typeof executionResultNumbersSchema>;
+
+/** Restore exceptional top-level Numbers from a POST reply/GET run JSON result.
+ * Finite values and exact $xteaLong envelopes already travel in result itself. */
+export function restoreExecutionResult(state: Pick<ExecutionState, 'result' | 'resultNumbers'>) {
+  if (!state.result || !state.resultNumbers) return state.result;
+  const result = { ...state.result };
+  for (const [key, token] of state.resultNumbers) {
+    if (!Object.hasOwn(result, key)) continue;
+    if (token === '-0' && result[key] === 0) result[key] = -0;
+    else if (
+      (token === 'NaN' || token === 'Infinity' || token === '-Infinity') &&
+      result[key] === null
+    )
+      result[key] = Number(token);
+  }
+  return result;
+}
+
 export type ExecutionState = {
   /** Borrowed XF310 child: restore the retained parent rather than presenting a standalone run. */
   aggregateOwner?: { functionId: string; key: RecordValues };
@@ -473,6 +494,8 @@ export type ExecutionState = {
   suspendedTimers?: { title: string; generation: number }[];
   error?: string;
   result?: ScriptParameters;
+  /** Additive [own result key, Number token] pairs for scalars not preserved by JSON. */
+  resultNumbers?: ExecutionResultNumbers;
   /** Opaque IDs only; bytes are served by the authenticated project/run output route. */
   hostLinks?: string[];
   outputs?: {

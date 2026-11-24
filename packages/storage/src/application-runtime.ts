@@ -58,6 +58,7 @@ import {
   driverPromptTrim,
   nativeTextFieldInternalValue,
   javaNumericInput,
+  sqlTemporalDigits,
   isSqlDate,
   recordInputError,
   recordScalarError,
@@ -2570,7 +2571,10 @@ export class RecordInvocation {
       // SQL parameter. Only NumberFormatException substitutes zero.
       const text = internal ?? '';
       if (numeric === 'INTEGER') {
-        const exact = /^[-+]?\d+$/.test(text) ? BigInt(text) : 0n;
+        // Long.parseLong calls Character.digit(char, 10). Reuse the Java 8
+        // BMP digit table also used by Integer.parseInt; do not trim the text.
+        const digits = sqlTemporalDigits(text);
+        const exact = /^[-+]?\d+$/.test(digits) ? BigInt(digits) : 0n;
         const valid = exact >= -9223372036854775808n && exact <= 9223372036854775807n;
         const number = Number(exact); // Java Long has no signed zero.
         values[id] = !valid
@@ -2644,8 +2648,31 @@ export class RecordInvocation {
         internal = null;
       } else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
         refuse('unsupported binary key component');
-      else if (states[source.replace('.', '_')]?.valueList || kind === 'list')
+      else if (states[source.replace('.', '_')]?.valueList)
         refuse('native list selection is not retained');
+      else if (
+        insert &&
+        (kind === 'choice' ||
+          (kind === 'list' &&
+            (optionArgument(typeOptions, 'VALUES') || optionArgument(typeOptions, 'KUBUN'))))
+      ) {
+        // XF200_ComboBox uses VALUES/KUBUN ahead of the record list. Its getter
+        // reads the selected item, not its programmatic setter's trimmed argument.
+        const choices = fieldChoices(db, document, field)!;
+        const code = (choice: (typeof choices.items)[number]) =>
+          choices.kind === 'values' ? choice.label : choice.value;
+        const exact = choices.items.filter((choice) => choice.value === text);
+        const matches = exact.length
+          ? exact
+          : choices.items.filter((choice) => code(choice) === trimmed);
+        const codes = new Set(matches.map(code));
+        internal =
+          field.nullable && text === ''
+            ? ''
+            : codes.size === 1
+              ? [...codes][0]!
+              : refuse('native choice selection is not retained');
+      } else if (kind === 'list') refuse('native list selection is not retained');
       else if (kind === 'choice') {
         const choices = fieldChoices(db, document, field);
         const value =
@@ -2653,8 +2680,6 @@ export class RecordInvocation {
             ? javaNumericInput.numberText(integer ? BigInt(raw) : Number(raw))
             : trimmed;
         internal =
-          (insert && field.nullable && text === '' ? '' : undefined) ??
-          (insert ? choices?.items.find((choice) => choice.value === trimmed)?.value : undefined) ??
           choices?.items.find((choice) => choice.value === value)?.value ??
           refuse('native choice selection is not retained');
       } else if (kind === 'date') {
@@ -2674,8 +2699,17 @@ export class RecordInvocation {
         const index = parsed < -2147483648 || parsed > 2147483647 ? 0 : parsed;
         if (index < 0 || index > 12) refuse('month sequence outside 0–12');
         internal = String(index);
-      } else if (kind === 'fyear') refuse('native fiscal-year selection is not retained');
-      else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
+      } else if (kind === 'fyear') {
+        const year = new Date().getFullYear();
+        if (
+          !insert ||
+          (text &&
+            text !== '9999' &&
+            (!/^\d{4}$/.test(text) || Number(text) < year - 30 || Number(text) > year + 10))
+        )
+          refuse('native fiscal-year selection is not retained');
+        internal = text;
+      } else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
         // XFCheckBox's action keeps the selected code verbatim, even if it
         // parses as NaN/Infinity or fails Long/Double parsing altogether.
         internal = insert || !float || !text ? text : javaNumericInput.numberText(Number(text));

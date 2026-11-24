@@ -993,12 +993,12 @@ test('XF100 processRow passes selected BYTEA wrapper aliases and child mutation 
   expect(state.status, state.error).toBe('completed');
 });
 
-test('XF100 LINKED passes native BYTEA wrapper and dotted aliases to a child without cloning', async () => {
+test('XF100 LINKED passes native BYTEA wrapper as an own __proto__ slot and dotted aliases without cloning', async () => {
   const document = definition(false),
     table = document.tables[0]!;
   const list = newFunction('PICK_LINK', table, 'XF100');
   list.columns.find((item) => item.source === 'RECORDS.ID')!.options =
-    'LINKED_CALL(LINK_CHILD),LINKED_CALL_TO_PUT(RECORDS.RAW),LINKED_CALL_TO_PUT_TO(NEST.BIN)';
+    'LINKED_CALL(LINK_CHILD),LINKED_CALL_TO_PUT(RECORDS.RAW;RECORDS.RAW),LINKED_CALL_TO_PUT_TO(NEST.BIN;__proto__)';
   const child = newFunction('LINK_CHILD', table, 'XF000');
   child.table = '';
   child.scripts = [
@@ -1010,7 +1010,7 @@ test('XF100 LINKED passes native BYTEA wrapper and dotted aliases to a child wit
       attributes: {},
       text: `
     const value=instance.parmMap.get('NEST.BIN'),alias=instance.parmMap.get('.BIN'),count=Number(session.getAttribute('ByteLinkCount')||0)+1;
-    if(!value || value!==alias || value.getInternalValue()!==null || value.getType()!==(count===1?'png':'jpg'))throw Error('LINKED BYTEA alias or mutation');
+    if(!value || value!==alias || !instance.parmMap.containsKey('__proto__') || instance.parmMap.get('__proto__')!==value || value.getInternalValue()!==null || value.getType()!==(count===1?'png':'jpg'))throw Error('LINKED BYTEA alias or mutation');
     value.setType('jpg');session.setAttribute('ByteLinkCount',String(count));
   `,
     },

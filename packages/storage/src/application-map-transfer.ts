@@ -1,4 +1,4 @@
-import type { ScriptParameters } from '@xtea/model';
+import type { ExecutionResultNumbers, ScriptParameters } from '@xtea/model';
 import { terminalHostError } from './errors';
 
 /** Internal VM packets are JSON, but their record keys are not HTTP input. */
@@ -76,13 +76,17 @@ export type MapTransfer = {
   callWire?: true;
 };
 
-/** The JSON transport needs a root only for Numbers it cannot represent exactly. */
+function numberToken(value: number): ExecutionResultNumbers[number][1] | undefined {
+  if (Object.is(value, -0)) return '-0';
+  if (Number.isNaN(value)) return 'NaN';
+  if (value === Infinity) return 'Infinity';
+  if (value === -Infinity) return '-Infinity';
+}
+
+/** The VM JSON transport needs a root only for Numbers it cannot represent exactly. */
 export function numberTransferRoot(value: number) {
-  return Object.is(value, -0)
-    ? { t: 'number', v: '-0' }
-    : Number.isFinite(value)
-      ? undefined
-      : { t: 'number', v: String(value) };
+  const token = numberToken(value);
+  if (token) return { t: 'number', v: token };
 }
 
 /** Host scalar callers (e.g. filter PROMPT_CALL) consume the same types as guest
@@ -107,16 +111,18 @@ export function hostReturnMap(values: ScriptParameters, roots?: MapTransfer['ret
   return typed ?? values;
 }
 
-/** ExecutionState is the public JSON projection (also used by runtime presentation).
- * Only host consumers inside the execution get the materialized scalar roots. */
-export function publicReturnMap(values: ScriptParameters): ScriptParameters {
+/** Keep legacy result JSON and send only the exceptional scalar type information,
+ * not VM nodes or parameter roots. Tuples allow any own Map key. */
+export function publicExecutionResult(values: ScriptParameters) {
   let projected: ScriptParameters | undefined;
+  const resultNumbers: ExecutionResultNumbers = [];
   for (const [key, value] of Object.entries(values)) {
-    if (typeof value !== 'number') continue;
-    if (!Number.isFinite(value) || Object.is(value, -0))
-      (projected ??= { ...values })[key] = Number.isFinite(value) ? 0 : null;
+    const token = typeof value === 'number' ? numberToken(value) : undefined;
+    if (!token) continue;
+    (projected ??= { ...values })[key] = token === '-0' ? 0 : null;
+    resultNumbers.push([key, token]);
   }
-  return projected ?? values;
+  return projected ? { result: projected, resultNumbers } : { result: values };
 }
 
 export const mapTransferEnvironment = `

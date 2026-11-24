@@ -590,6 +590,7 @@ test.each([false, true])(
           makeField('OVER', 'Overflow Long', 'BIGINT', 19, true),
           'BOOLEAN(9223372036854775808;1)',
         ),
+        virtual(makeField('WIDE', 'Wide digit', 'BIGINT', 19, true), 'BOOLEAN(１;０)'),
       ];
       numberedForm(doc, table);
       // The numbered physical PK bypasses the native PK duplicate query. None
@@ -600,7 +601,7 @@ test.each([false, true])(
       h.seedNumber();
       const done = await h.reply(await h.start('ADD_ROW'), {
         action: 'save',
-        values: { 'ITEM.BAD': 'bad', 'ITEM.OVER': '9223372036854775808' },
+        values: { 'ITEM.BAD': 'bad', 'ITEM.OVER': '9223372036854775808', 'ITEM.WIDE': '１' },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
       // Ordinary blanks are already zero internally. The actual invalid marker,
@@ -614,6 +615,7 @@ test.each([false, true])(
         MARK: 0,
         BAD: 0,
         OVER: 0,
+        WIDE: 1,
       });
       // Persistence is a separate, pre-existing Web behavior, not a native match.
       expect(h.rows('ITEM')).toMatchObject([
@@ -676,7 +678,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'XF200 INSERT numeric boundaries: REAL, NUMERIC, BIGINT Long.MIN/MAX exact $xteaLong, and DECIMAL(31,2) exact storage vs JS number returnMap (imported=%s)',
+  'XF200 Web transfer: REAL, NUMERIC, text Long.MIN/MAX exact $xteaLong and DECIMAL(31,2) exact storage (imported=%s)',
   async (imported) => {
     const h = createHarness('U4NumBounds', imported, (doc) => {
       const table = newTable('NBOUNDS', 'NumericBounds');
@@ -958,7 +960,53 @@ test.each(['XF100', 'XF110', 'XF300'] as const)(
   },
 );
 
-test('an unretained fiscal-year key is refused before INSERT; the saved definition remains editable', async () => {
+test.each([false, true])(
+  'XF200 publishes retained FYEAR and static combo selections verbatim (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4Codes', imported, (doc) => {
+      const table = newTable('CODES', 'Codes');
+      const fiscal = makeField('YR', 'Fiscal year', 'CHAR', 4, false);
+      fiscal.attributes.TypeOptions = 'FYEAR';
+      const promptList = makeField('PICK', 'Static prompt list', 'VARCHAR', 8, false);
+      promptList.attributes.TypeOptions = 'VALUES(A;B)';
+      const spaced = makeField('SPACE', 'Significant space', 'VARCHAR', 8, false);
+      spaced.attributes.TypeOptions = 'VALUES(A;A )';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal, promptList, spaced];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'check',
+          'AC',
+          `
+        var r=instance.returnMap;
+        if(r.get('YR')!=='9999' || r.get('PICK')!=='B' || r.get('SPACE')!=='A ')
+          throw Error('changed selected code');
+      `,
+        ),
+      ];
+      const form = newFunction('CODE_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;YR;PICK;SPACE';
+      form.fields.find((item) => item.source === 'CODES.PICK')!.options = 'PROMPT_LIST';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const state = await h.start('CODE_FORM');
+      const offered = state.pending?.dialog as RecordDialog;
+      expect(offered.choices['CODES.SPACE']?.items.map(({ value }) => value)).toEqual(['A', 'A ']);
+      const done = await h.reply(state, {
+        action: 'save',
+        values: { 'CODES.ID': '1', 'CODES.YR': '9999', 'CODES.PICK': 'B', 'CODES.SPACE': 'A ' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({ RETURN_CODE: '10', ID: 1, YR: '9999', PICK: 'B', SPACE: 'A ' });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('an out-of-window fiscal-year code is refused before INSERT; the saved definition remains editable', async () => {
   const h = createHarness('U4RefusedKey', false, (doc) => {
     const table = newTable('YEAR_ROW', 'Year');
     const fiscal = makeField('YEAR_KEY', 'Fiscal year', 'CHAR', 4, false);
@@ -987,7 +1035,7 @@ test('an unretained fiscal-year key is refused before INSERT; the saved definiti
   try {
     const done = await h.reply(await h.start('YEAR_CALLER'), {
       action: 'save',
-      values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': '2026' },
+      values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': '1000' },
     });
     expect(done.status, done.error).toBe('failed');
     expect(done.error).toContain(
