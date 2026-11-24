@@ -810,7 +810,55 @@ for (const nested of [false, true])
         db.close();
       }
     };
-    let before = raw();
+    const initial = raw();
+    let afterCheck = initial;
+    const isKeyHeader = (row: Record<string, unknown>) =>
+      Object.entries(f.key).every(([key, value]) => row[key] === value);
+    const isOtherHeader = (row: Record<string, unknown>) =>
+      Object.entries(f.otherKey).every(([key, value]) => row[key] === value);
+    const links = f.rowLinks(f.key);
+    const belongs = (row: Record<string, unknown>) =>
+      Object.entries(links).every(([key, value]) => row[key] === value);
+    const headerPkFields = f.header.keys[0]!.fields;
+    const linePkFields = f.line.keys[0]!.fields;
+    const recordKey = (fields: string[], values: Record<string, string>) =>
+      JSON.stringify(fields.map((id) => values[id]));
+    const keyHeaderKey = recordKey(headerPkFields, f.key);
+    const otherHeaderKey = recordKey(headerPkFields, f.otherKey);
+    const keyRow1Key = recordKey(linePkFields, { ...links, [f.number]: '1' });
+    const keyRow2Key = recordKey(linePkFields, { ...links, [f.number]: '2' });
+    const expectVersionDelta = (
+      previous: ReturnType<typeof raw>['versions'],
+      current: ReturnType<typeof raw>['versions'],
+      expectedChanged: { tableId: string; key: string }[],
+    ) => {
+      const matchesTarget = (row: Record<string, unknown>) =>
+        expectedChanged.some(
+          (target) =>
+            row.document === f.document.id &&
+            row.table_id === target.tableId &&
+            row.record_key === target.key,
+        );
+      expect(current).toHaveLength(previous.length);
+      expect(previous.filter(matchesTarget)).toHaveLength(expectedChanged.length);
+      expect(current.filter(matchesTarget)).toHaveLength(expectedChanged.length);
+      for (const target of expectedChanged) {
+        const match = (row: Record<string, unknown>) =>
+          row.document === f.document.id &&
+          row.table_id === target.tableId &&
+          row.record_key === target.key;
+        const oldRow = previous.find(match)!;
+        const newRow = current.find(match)!;
+        expect(typeof newRow.token).toBe('string');
+        expect(String(newRow.token).length).toBeGreaterThan(0);
+        expect(newRow.token).not.toBe(oldRow.token);
+      }
+      expect(
+        current.map((row, index) =>
+          matchesTarget(row) ? { ...row, token: previous[index]!.token } : row,
+        ),
+      ).toEqual(previous);
+    };
     const state = await (
       await page.request.post(base + '/execute/' + (nested ? root.id : f.aggregate.id) + '/start', {
         data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: f.key },
@@ -896,7 +944,7 @@ for (const nested of [false, true])
         commits: 0,
         pending: { stepId: state.pending.stepId },
       });
-      expect(raw()).toEqual(before);
+      expect(raw()).toEqual(initial);
       expect(mutations).toEqual([]);
       page.off('request', recordMutation);
     }
@@ -915,28 +963,53 @@ for (const nested of [false, true])
         pending: { stepId: state.pending.stepId },
       });
     }
-    expect(raw()).toEqual(before);
+    expect(raw()).toEqual(initial);
     await remove.click(); // Top control retains the last row, not whichever button has focus.
     await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
     await expect(remove).toBeFocused();
-    expect(raw()).toEqual(before);
+    expect(raw()).toEqual(initial);
     await title.fill('blocked');
     await pressKey(title, 'Enter');
     await expect(remove).toBeDisabled();
+    await expect(title).toBeEnabled(); // Busy clears only after the CHECK reply completes.
+    await settled(page);
     if (nested) {
-      await expect(title).toBeEnabled(); // Busy clears only after the CHECK reply completes.
       // XF310.java:1764-1769 (FIX-1118d New57): a normally ended CHECK-only also commits the shared
-      // transaction, so the caller's pending Days write publishes with its history row right here.
+      // transaction, so the caller's pending Days write publishes with its history and version right here.
       const firstCheck = raw();
-      expect(
-        firstCheck.headers.find((row) =>
-          Object.entries(f.otherKey).every(([key, value]) => row[key] === value),
-        )!.TITLE,
-      ).toBe('retained transaction');
-      expect(firstCheck.history.filter((row) => row.operation === 'operator-update')).toHaveLength(
-        1,
+      expect(initial.headers.filter(isOtherHeader)).toHaveLength(1);
+      expect(firstCheck.headers).toEqual(
+        initial.headers.map((row) =>
+          isOtherHeader(row) ? { ...row, TITLE: 'retained transaction' } : row,
+        ),
       );
-      before = firstCheck;
+      expect(firstCheck.rows).toEqual(initial.rows);
+      expect(firstCheck.history.slice(0, initial.history.length)).toEqual(initial.history);
+      expect(firstCheck.history).toHaveLength(initial.history.length + 1);
+      const published = firstCheck.history.at(-1)!;
+      expect(published).toMatchObject({
+        document: f.document.id,
+        function_id: root.id,
+        operation: 'operator-update',
+      });
+      expect(typeof published.id).toBe('string');
+      expect(String(published.id).length).toBeGreaterThan(0);
+      expect(typeof published.at).toBe('string');
+      expect(String(published.at).length).toBeGreaterThan(0);
+      expect(JSON.parse(String(published.before_json))).toEqual({
+        table: f.header.id,
+        rows: [{ ...f.otherKey, TITLE: 'before', UPDCOUNTER: '0' }],
+      });
+      expect(JSON.parse(String(published.after_json))).toEqual({
+        table: f.header.id,
+        rows: [{ ...f.otherKey, TITLE: 'retained transaction', UPDCOUNTER: '0' }],
+      });
+      expectVersionDelta(initial.versions, firstCheck.versions, [
+        { tableId: f.header.id, key: otherHeaderKey },
+      ]);
+      afterCheck = firstCheck;
+    } else {
+      expect(raw()).toEqual(initial);
     }
     await focusOn(value);
     await pressKey(value, 'F6');
@@ -959,7 +1032,7 @@ for (const nested of [false, true])
     expect(
       (await (await page.request.get(base + '/execute/runs/' + state.id)).json()).pending.stepId,
     ).toBe(guarded.pending.stepId);
-    expect(raw()).toEqual(before);
+    expect(raw()).toEqual(afterCheck);
     await title.fill('allowed');
     await pressKey(title, 'Enter');
     await expect(first.getByRole('button', { name: '行を削除', exact: true })).toBeEnabled();
@@ -980,11 +1053,11 @@ for (const nested of [false, true])
     const undo = second.getByRole('button', { name: '削除を取り消す', exact: true });
     await expect(undo).toBeFocused();
     await expect(first.getByLabel('明細名', { exact: true })).toHaveValue('first');
-    expect(raw()).toEqual(before); // Staging is not a write engine.
+    expect(raw()).toEqual(afterCheck); // Staging is not a write engine.
     await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
     await expect(editor.locator('.notice[role="alert"]')).toContainText('削除禁止の明細');
     await expect(undo).toBeFocused();
-    expect(raw()).toEqual(before); // Existing detail BD veto protects rows, audit and versions.
+    expect(raw()).toEqual(afterCheck); // Existing detail BD veto protects rows, audit and versions.
     await undo.click();
     await expect(value).toHaveValue('protected');
     await value.fill('allowed detail');
@@ -999,7 +1072,7 @@ for (const nested of [false, true])
     await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
     await expect(editor.getByRole('region')).toHaveCount(2);
     await expect(second.getByRole('button', { name: '行を削除', exact: true })).toBeFocused();
-    expect(raw()).toEqual(before);
+    expect(raw()).toEqual(afterCheck);
     await focusOn(value);
     await remove.click();
     await expect(confirmation).toContainText('明細行 2');
@@ -1008,23 +1081,99 @@ for (const nested of [false, true])
     await pressFocused(page, 'F7');
     if (nested) await expect(editor).toHaveCount(0); // Native child SAVE returns 20 to the caller.
     else await expect(editor.getByRole('region')).toHaveCount(1);
+    await settled(page);
     const saved = raw();
+    expect(afterCheck.headers.filter(isKeyHeader)).toHaveLength(1);
+    // SAVE persists only f.key's header and detail set. In the nested variant, f.otherKey's
+    // pre-navigation write was already published by the first CHECK above and must stay untouched.
+    expect(saved.headers).toEqual(
+      afterCheck.headers.map((row) =>
+        isKeyHeader(row)
+          ? { ...row, TITLE: 'allowed', UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }
+          : row,
+      ),
+    );
     expect(saved.rows).toHaveLength(3);
-    const links = f.rowLinks(f.key);
-    const belongs = (row: Record<string, unknown>) =>
-      Object.entries(links).every(([key, value]) => row[key] === value);
     expect(saved.rows.filter(belongs)).toHaveLength(1);
     expect(saved.rows.filter(belongs)[0]![f.number]).toBe(1);
     expect(saved.rows.filter((row) => !belongs(row))).toEqual(
-      before.rows.filter((row) => !belongs(row)),
+      initial.rows.filter((row) => !belongs(row)),
     );
+    expect(saved.rows).toEqual(
+      afterCheck.rows
+        .filter((row) => !(belongs(row) && row[f.number] === 2))
+        .map((row) => (belongs(row) ? { ...row, UPDCOUNTER: Number(row.UPDCOUNTER) + 1 } : row)),
+    );
+    expect(saved.history.slice(0, afterCheck.history.length)).toEqual(afterCheck.history);
+    const saveHistory = saved.history.slice(afterCheck.history.length);
+    expect(saveHistory).toHaveLength(3);
+    for (const entry of saveHistory) {
+      expect(typeof entry.id).toBe('string');
+      expect(String(entry.id).length).toBeGreaterThan(0);
+      expect(typeof entry.at).toBe('string');
+      expect(String(entry.at).length).toBeGreaterThan(0);
+    }
+    const parsedSaveHistory = saveHistory.map((entry) => ({
+      document: entry.document,
+      function_id: entry.function_id,
+      operation: entry.operation,
+      before: entry.before_json ? JSON.parse(String(entry.before_json)) : null,
+      after: entry.after_json ? JSON.parse(String(entry.after_json)) : null,
+    }));
+    expect(parsedSaveHistory).toEqual([
+      {
+        document: f.document.id,
+        function_id: f.aggregate.id,
+        operation: 'update',
+        before: {
+          key: f.key,
+          revision: expect.any(String),
+          values: { ...f.key, TITLE: 'before' },
+        },
+        after: {
+          key: f.key,
+          revision: expect.any(String),
+          values: { ...f.key, TITLE: 'allowed' },
+        },
+      },
+      {
+        document: f.document.id,
+        function_id: f.aggregate.id,
+        operation: 'delete',
+        before: {
+          key: { ...links, [f.number]: '2' },
+          revision: expect.any(String),
+          values: { ...links, [f.number]: '2', TEXT: 'protected' },
+        },
+        after: null,
+      },
+      {
+        document: f.document.id,
+        function_id: f.aggregate.id,
+        operation: 'update',
+        before: {
+          key: { ...links, [f.number]: '1' },
+          revision: expect.any(String),
+          values: { ...links, [f.number]: '1', TEXT: 'first' },
+        },
+        after: {
+          key: { ...links, [f.number]: '1' },
+          revision: expect.any(String),
+          values: { ...links, [f.number]: '1', TEXT: 'first' },
+        },
+      },
+    ]);
+    expect(parsedSaveHistory[0]!.after.revision).not.toBe(parsedSaveHistory[0]!.before.revision);
+    expect(parsedSaveHistory[2]!.after.revision).not.toBe(parsedSaveHistory[2]!.before.revision);
     expect(saved.history.filter((row) => row.operation === 'delete')).toHaveLength(1);
-    if (nested)
-      expect(
-        saved.headers.find((row) =>
-          Object.entries(f.otherKey).every(([key, value]) => row[key] === value),
-        )!.TITLE,
-      ).toBe('retained transaction'); // The pre-navigation write commits only with explicit SAVE.
+    expect(saved.history.filter((row) => row.operation === 'operator-update')).toHaveLength(
+      nested ? 1 : 0,
+    );
+    expectVersionDelta(afterCheck.versions, saved.versions, [
+      { tableId: f.header.id, key: keyHeaderKey },
+      { tableId: f.line.id, key: keyRow1Key },
+      { tableId: f.line.id, key: keyRow2Key },
+    ]);
     const completed = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
     expect(completed.status, completed.error).toBe('completed');
     expect(nested ? completed.result.CHILD_CODE : completed.result.RETURN_CODE).toBe('20');
