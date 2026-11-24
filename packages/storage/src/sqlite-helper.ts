@@ -15,6 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, toNamespacedPath } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { operatorReadSource } from './application-operator-child';
@@ -146,10 +147,17 @@ const child = spawn(workerData.execPath, ['--no-warnings', '-e', bootstrap, Stri
   stdio: ['pipe', 'pipe', 'pipe', 'pipe'], windowsHide: true
 });
 child.unref();
-child.on('error', () => fail());
+// POSIX reaps a child only through the ChildProcess handle in this thread. If
+// this worker's loop ends or is terminated before exit is observed, the killed
+// child stays a zombie while kill(pid, 0) keeps succeeding, so the owner's
+// no-deadline backup waits would never clear. Stay alive until it is reaped.
+const reapGuard = setInterval(() => {}, 1 << 30);
+const stopReapGuard = () => clearInterval(reapGuard);
+child.on('error', () => { stopReapGuard(); fail(); });
 child.stdio[3].on('error', () => fail());
 child.stdio[3].end(workerData.source);
 child.on('exit', () => {
+  stopReapGuard();
   if (raceReap) {
     // Test-only ordering: failure is already queued, and exit precedes owner handling.
     Atomics.store(signal, 2, 1);
@@ -524,9 +532,10 @@ function startClient(): Client {
 }
 
 /** Stop through the proxy's ChildProcess handle; the owner never signals a PID.
- * If the proxy cannot respond, terminate it so its closed pipe trips the child's
- * watchdog. The numeric PID is used only for a bounded best-effort existence
- * probe. A backup caller must retain its private files if exit is unconfirmed. */
+ * The proxy's closed pipe trips the child's watchdog if it cannot respond. The
+ * numeric PID is used only for a bounded best-effort existence probe that also
+ * recognizes an unreaped child. A backup caller must retain its private files if
+ * exit is unconfirmed. */
 function dispose(value: Client, alreadyExited = false): boolean {
   if (client === value) client = undefined;
   const forceUnconfirmed = forceUnconfirmedOnce;
@@ -552,37 +561,95 @@ function dispose(value: Client, alreadyExited = false): boolean {
     }
   }
   value.port.close();
-  void value.worker.terminate();
   if (!exited && value.pid) {
     const until = process.hrtime.bigint() + BigInt(CHILD_EXIT_WAIT_MS) * 1_000_000n;
     while (process.hrtime.bigint() < until) {
-      try {
-        // Signal 0 only probes existence; it never sends a signal to this PID.
-        process.kill(value.pid, 0);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
-          exited = true;
-          break;
-        }
+      // childGone probes with signal 0 only, and also resolves an unreaped
+      // zombie, which no amount of further waiting could otherwise clear.
+      if (childGone(value.pid)) {
+        exited = true;
+        break;
       }
       Atomics.wait(value.signal, 0, Atomics.load(value.signal, 0), 25);
     }
   }
+  // Only the proxy's ChildProcess handle can reap the child. Terminating its
+  // worker first would orphan an unreaped child forever, so stop it only once
+  // the PID has left the process table entirely; otherwise the unref'd proxy
+  // stays as the reaper and ends by itself once the child has exited.
+  if (exited && !pidEntryRemains(value.pid)) void value.worker.terminate();
   reclaimRetainedPending();
   lastDisposeConfirmed = exited;
   return !forceUnconfirmed && (exited || value.pid === undefined);
 }
 
-/** Only ESRCH confirms a child is gone. Permission errors and PID reuse must
- * conservatively keep a potentially live writer's backup pending. */
+/** Whether any process-table entry for the PID remains, which for one of our
+ * killed children means it has not been reaped yet. An error other than a
+ * successful probe means the entry cannot still be this child's zombie: PID
+ * reuse requires the original child to have been fully reaped first. */
+function pidEntryRemains(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    // Signal 0 only probes existence; it never sends a signal to this PID.
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** An unreaped POSIX child remains in the table as a zombie while kill(pid, 0)
+ * still succeeds. Such an entry has already exited, cannot run or write again,
+ * and its PID cannot be recycled while it exists, so it is confirmed gone.
+ * Windows has no zombie state and is left unchanged. */
+function zombieConfirmed(pid: number): boolean {
+  if (process.platform === 'linux') {
+    // /proc/<pid>/stat is "pid (comm) state ..."; comm may contain spaces and
+    // parentheses, so the state is read after the final closing parenthesis.
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    } catch (error) {
+      // The entry vanished after the probe above: it is fully reaped.
+      return (error as NodeJS.ErrnoException).code === 'ENOENT';
+    }
+    return stat
+      .slice(stat.lastIndexOf(')') + 1)
+      .trimStart()
+      .startsWith('Z');
+  }
+  if (process.platform === 'darwin') {
+    // macOS has no /proc. `ps -o stat= -p` is the smallest authoritative state
+    // probe; it is bounded so a stuck ps cannot stall the caller's wait loop.
+    // A raced disappearance is re-detected by the next signal-0 probe instead.
+    let state = '';
+    try {
+      const probe = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+        timeout: 1_000,
+        windowsHide: true,
+      });
+      if (!probe.error && probe.status === 0) state = probe.stdout.toString();
+    } catch {
+      /* a failed probe keeps the child conservatively alive */
+    }
+    return state.trim().startsWith('Z');
+  }
+  return false;
+}
+
+/** Only a confirmed exit counts: ESRCH, or an unreaped zombie which is equally
+ * dead. Permission errors and PID reuse must conservatively keep a potentially
+ * live writer's backup pending. */
 function childGone(pid: number | undefined): boolean {
   if (!pid) return false;
   try {
+    // Signal 0 only probes existence; it never sends a signal to this PID.
     process.kill(pid, 0);
-    return false;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ESRCH';
   }
+  // Signal 0 also succeeds for an unreaped zombie on POSIX.
+  return zombieConfirmed(pid);
 }
 
 // Test injection applies only to retained-copy reclamation, never to the
@@ -737,6 +804,7 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
 /** Explicit internal test hook, not a product configuration surface. */
 export const __sqliteHelperTest = {
   pid: () => client?.pid,
+  childGone: (pid: number | undefined) => childGone(pid),
   lastDisposeConfirmed: () => lastDisposeConfirmed,
   setReclaimProbe: (probe: ((pid: number) => boolean) | undefined) => {
     reclaimProbe = probe;

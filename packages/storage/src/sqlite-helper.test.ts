@@ -104,6 +104,22 @@ test('a runaway read is killed at the SQL deadline and the next request starts a
   }
 });
 
+test('disposing a live helper kills its child and reaps it instead of leaving a zombie', async () => {
+  const db = database();
+  try {
+    expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    const pid = helper.pid()!;
+    expect(pid).toBeGreaterThan(0);
+    helper.reset();
+    expect(helper.lastDisposeConfirmed()).toBe(true);
+    // A reaped child's PID is gone entirely; an unreaped POSIX zombie would
+    // keep answering signal 0 forever and time out here.
+    await expectExit(pid);
+  } finally {
+    db.close();
+  }
+});
+
 test('failure queued before reaping cannot make the owner signal the reaped PID', () => {
   const db = database();
   try {
@@ -288,6 +304,10 @@ test('independent worker threads read different snapshots concurrently and their
       const rows = runBoundedOperatorRead(db, 'WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<2000000) SELECT (SELECT value FROM marker) AS value, sum(x) AS total FROM n');
       const finished = Date.now();
       db.close();
+      // Reap before the thread ends: only this thread's proxy can waitpid its
+      // helper child, and an unreaped POSIX zombie would keep answering
+      // signal 0 and outlive the thread that spawned it.
+      __sqliteHelperTest.reset();
       parentPort.postMessage({ pid, started, finished, rows });
     })().catch(error => { parentPort.postMessage({ error: String(error) }); process.exitCode = 1; });
   `;
@@ -1412,3 +1432,33 @@ test('the child watchdog exits on owner death even during synchronous SQLite', a
     if (owner.exitCode === null && owner.signalCode === null) owner.kill('SIGKILL');
   }
 });
+
+// POSIX keeps a killed, unreaped child in the process table while kill(pid, 0)
+// still succeeds; that state is exactly what FIX-1124a must classify as gone.
+test.skipIf(!['linux', 'darwin'].includes(process.platform))(
+  'an unreaped zombie is confirmed gone while live and unknown PIDs are not',
+  async () => {
+    // The shell execs into sleep, so the killed background sleep is never
+    // waited for and stays a genuine zombie until its parent exits.
+    const shell = spawn('sh', ['-c', 'sleep 5 & echo $!; exec sleep 5'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    try {
+      const [chunk] = (await once(shell.stdout!, 'data')) as [Buffer];
+      const zombiePid = Number(chunk.toString().trim());
+      expect(zombiePid).toBeGreaterThan(0);
+      process.kill(zombiePid, 'SIGKILL');
+      const until = Date.now() + 2_000;
+      while (!helper.childGone(zombiePid) && Date.now() < until)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(alive(zombiePid)).toBe(true); // the zombie entry itself remains
+      expect(helper.childGone(zombiePid)).toBe(true);
+      expect(helper.childGone(shell.pid!)).toBe(false);
+      expect(helper.childGone(undefined)).toBe(false);
+    } finally {
+      if (shell.exitCode === null && shell.signalCode === null) shell.kill('SIGKILL');
+      await once(shell, 'exit'); // re-parenting lets init reap the zombie
+    }
+  },
+);
