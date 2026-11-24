@@ -553,35 +553,93 @@ test('an external kill during an acknowledged, locked backup never retries', asy
 });
 
 test.skipIf(!['linux', 'darwin'].includes(process.platform))(
-  'dispose waits within its grace for a delayed proxy to reap the killed child',
-  () => {
+  'dispose waits within its grace for a gated proxy to reap the killed child',
+  async () => {
     const root = mkdtempSync(join(tmpdir(), 'xtea-delay-reap-'));
+    const gate = join(root, 'reap-gate');
     const source = join(root, 'source.sqlite');
+    // The main thread blocks inside the synchronous call, so the gate file is
+    // released from a separate thread on a timer.
+    const releaser = new Worker(
+      `const { writeFileSync } = require('node:fs');
+       setTimeout(() => writeFileSync(workerData.gate, 'release'), workerData.delay);`,
+      { eval: true, workerData: { gate, delay: 1_200 } },
+    );
     const db = new DatabaseSync(source);
     try {
       db.exec('CREATE TABLE items(n INTEGER); INSERT INTO items VALUES (42)');
       expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
       const pid = helper.pid()!;
       const before = helper.counts();
-      // The proxy kills the child on the acknowledgement but delays observing
-      // (and reaping) its exit: the child is a zombie while dispose decides.
+      // The proxy kills the child on the acknowledgement but holds its exit
+      // handling behind the gate: the child is an unreaped zombie while
+      // dispose() decides, and the reap happens only when the gate opens.
       helper.killOnAckOnce();
-      helper.delayReapOnce();
+      helper.delayReapGateOnce(gate);
       const target = join(root, 'backup.sqlite');
+      const start = performance.now();
       expect(() => copySQLiteSnapshotSync(source, target)).toThrow(
         'SQLite backup helper exited after acknowledgment.',
       );
+      const elapsed = performance.now() - start;
+      // dispose() entered while the child was an unreaped zombie, kept waiting,
+      // and returned only after the gated reap: never before the release.
+      expect(elapsed).toBeGreaterThanOrEqual(1_000);
+      expect(elapsed).toBeLessThan(6_000);
       expect(helper.counts().fallbacks).toBe(before.fallbacks);
       expect(existsSync(target)).toBe(false);
-      // Not merely dead: the delayed proxy reaped it inside dispose's grace,
-      // so the PID left the table instead of lingering as a zombie.
+      // Not merely dead: the reaped PID left the table entirely.
       expect(alive(pid)).toBe(false);
     } finally {
       db.close();
+      await releaser.terminate();
       rmSync(root, { recursive: true, force: true });
     }
   },
 );
+
+test('an ESRCH reap without a notice confirms the exit immediately', () => {
+  const db = database();
+  try {
+    // The proxy reaps the killed child but sends no exit report, so only the
+    // empty PID entry can confirm the exit: it must, and without delay.
+    helper.reapSilentOnce();
+    expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    const pid = helper.pid()!;
+    process.kill(pid, 'SIGKILL');
+    const start = performance.now();
+    helper.reset();
+    expect(helper.lastDisposeConfirmed()).toBe(true);
+    expect(performance.now() - start).toBeLessThan(6_000);
+    expect(alive(pid)).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+test('a reap notice confirms the exit while the PID entry remains', async () => {
+  const db = database();
+  try {
+    // The proxy reports the child's exit on the stop request without killing
+    // it: the state a reap notice presents when the PID was reused by another
+    // process, so the notice alone must confirm and the grace must not wait.
+    helper.stopNoticeOnce();
+    expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    const pid = helper.pid()!;
+    const start = performance.now();
+    helper.reset();
+    const elapsed = performance.now() - start;
+    expect(helper.lastDisposeConfirmed()).toBe(true);
+    expect(elapsed).toBeLessThan(2_000);
+    // The PID entry is still present (the child was never killed): the notice,
+    // not the table, ended the grace.
+    expect(alive(pid)).toBe(true);
+    process.kill(pid, 'SIGKILL');
+    await expectExit(pid);
+  } finally {
+    db.close();
+  }
+});
 
 test('silent proxy loss before a read acknowledgement uses the read fallback', () => {
   const db = database();
@@ -1465,89 +1523,140 @@ test('the child watchdog exits on owner death even during synchronous SQLite', a
 test.skipIf(!['linux', 'darwin'].includes(process.platform))(
   'an unreaped zombie is confirmed gone while live and unknown PIDs are not',
   async () => {
-    // The holder blocks in a synchronous read after spawning its child, so its
-    // event loop cannot reap: the killed child stays a genuine zombie until
-    // the fixture releases the gate and the holder exits.
-    const holder = spawn(
-      process.execPath,
-      [
-        '-e',
-        `const { spawn } = require('node:child_process');
-const { readSync } = require('node:fs');
+    const gate = new Int32Array(new SharedArrayBuffer(4));
+    // A worker thread of this process owns the child, so the child's parent is
+    // this process (the identity the classifier requires) while the gated
+    // thread is the only possible reaper.
+    const holder = new Worker(
+      `
+const { spawn } = require('node:child_process');
+const { parentPort, workerData } = require('node:worker_threads');
 const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
 child.unref();
-process.stdout.write(String(child.pid) + '\\n');
-const gate = Buffer.alloc(1);
-readSync(0, gate, 0, 1);
-process.exit(0);`,
-      ],
-      { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true },
+parentPort.postMessage(child.pid);
+const gate = new Int32Array(workerData.gate);
+// A synchronous gate: this thread's event loop cannot reap while blocked, so
+// the killed child stays a genuine zombie of this process.
+while (Atomics.load(gate, 0) === 0) Atomics.wait(gate, 0, 0, 100);
+// The holder waits for its child's exit itself and reaps it; PID 1 is never
+// involved, which also holds in containers.
+const keep = setInterval(() => {}, 1000);
+child.on('exit', () => clearInterval(keep));
+try { child.kill('SIGKILL'); } catch {}
+`,
+      { eval: true, workerData: { gate: gate.buffer } },
     );
-    // Registered immediately: if the holder exits early, the release below
-    // must not wait for an event that has already fired.
+    // Registered immediately: an early holder exit must not strand the await.
     const holderExited = once(holder, 'exit');
     let zombiePid = 0;
     try {
-      const [chunk] = (await once(holder.stdout!, 'data')) as [Buffer];
-      zombiePid = Number(chunk.toString().trim());
-      expect(zombiePid).toBeGreaterThan(0);
+      const reported = new Promise<number>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error('Holder never reported its child')),
+          10_000,
+        );
+        holder.once('message', (pid) => {
+          clearTimeout(timer);
+          if (typeof pid === 'number' && pid > 0) resolve(pid);
+          else reject(new Error('Holder reported an invalid child PID'));
+        });
+      });
+      zombiePid = await Promise.race([
+        reported,
+        holderExited.then(() => {
+          throw new Error('Holder exited before reporting its child');
+        }),
+      ]);
+      // The spawn-time record, as the product takes it for helper children.
+      helper.observeProcIdentity(zombiePid);
       process.kill(zombiePid, 'SIGKILL');
       const until = Date.now() + 2_000;
       while (!helper.childGone(zombiePid) && Date.now() < until)
         await new Promise((resolve) => setTimeout(resolve, 25));
       expect(alive(zombiePid)).toBe(true); // the zombie entry itself remains
       expect(helper.childGone(zombiePid)).toBe(true);
-      expect(helper.childGone(holder.pid!)).toBe(false);
+      expect(helper.childGone(process.pid)).toBe(false);
       expect(helper.childGone(undefined)).toBe(false);
     } finally {
-      // Release the gate so the holder exits and the re-parented zombie is
-      // reaped by init: the fixture held a real zombie and cleans it itself.
-      try {
-        holder.stdin.end();
-      } catch {
-        /* the holder may already be gone */
-      }
-      if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL');
+      // Release the gate: the holder reaps its own child and then exits, so the
+      // test settles without depending on anyone else.
+      Atomics.store(gate, 0, 1);
+      Atomics.notify(gate, 0);
       await holderExited;
       if (zombiePid > 0) await expectExit(zombiePid);
     }
   },
 );
 
-test('the /proc zombie check requires our namespace and a fully exited thread group', () => {
-  const root = mkdtempSync(join(tmpdir(), 'xtea-proc-zombie-'));
+test('a Linux zombie is confirmed only by spawn identity, one thread and state', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-proc-identity-'));
   // A genuinely live child answers signal 0, so childGone can only return
   // through the classifier: exactly the misreport that must stay impossible.
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
     stdio: 'ignore',
     windowsHide: true,
   });
-  const writeStat = (entry: string, pid: number, state: string) => {
-    mkdirSync(join(root, entry), { recursive: true });
-    writeFileSync(join(root, entry, 'stat'), `${pid} (node) ${state} 1 1 1 0 0\n`);
+  const writeStat = (state: string, ppid: number, threads: number, starttime: string) => {
+    // Fields after the comm: state(3) ppid(4) pgrp(5) session(6) tty(7)
+    // tpgid(8) flags(9) minflt(10) cminflt(11) majflt(12) cmajflt(13) utime(14)
+    // stime(15) cutime(16) cstime(17) priority(18) nice(19) num_threads(20)
+    // itrealvalue(21) starttime(22); comm may contain spaces and parentheses.
+    const fields = [
+      state,
+      String(ppid),
+      '1',
+      '1',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      String(threads),
+      '0',
+      starttime,
+    ];
+    mkdirSync(join(root, String(child.pid)), { recursive: true });
+    writeFileSync(
+      join(root, String(child.pid), 'stat'),
+      `${child.pid} (node) ${fields.join(' ')}\n`,
+    );
   };
   try {
     expect(child.pid).toBeGreaterThan(0);
-    // A chroot without /proc must not confirm an exit from ENOENT alone.
-    writeStat(String(child.pid), child.pid!, 'Z');
-    helper.setPosixStateSource({ kind: 'linux', procRoot: join(root, 'absent') });
-    expect(helper.childGone(child.pid!)).toBe(false);
-    // /proc describing another (or no) PID namespace classifies nothing.
     helper.setPosixStateSource({ kind: 'linux', procRoot: root });
+    // Without a recorded spawn identity nothing is confirmable, including a
+    // foreign PID (such as a marker child of another process).
+    writeStat('Z', process.pid, 1, '999');
     expect(helper.childGone(child.pid!)).toBe(false);
-    writeStat('self', 999_999_999, 'S');
+    // A foreign parent or a failed read disables confirmation for the child.
+    writeStat('S', 4242, 1, '77');
+    helper.observeProcIdentity(child.pid!);
+    writeStat('Z', 4242, 1, '77');
     expect(helper.childGone(child.pid!)).toBe(false);
-    writeStat('self', process.pid, 'S');
-    // The leader is a zombie, but another thread still runs SQLite I/O.
-    writeStat(`${child.pid}/task/${child.pid}`, child.pid!, 'Z');
-    writeStat(`${child.pid}/task/4242`, 4242, 'R');
-    expect(helper.childGone(child.pid!)).toBe(false);
-    // A missing task directory is not proof of a fully exited group either.
+    helper.observeProcIdentity(child.pid!);
     rmSync(join(root, String(child.pid)), { recursive: true, force: true });
-    writeStat(String(child.pid), child.pid!, 'Z');
     expect(helper.childGone(child.pid!)).toBe(false);
-    // The whole thread group exited: only a zombie task entry remains.
-    writeStat(`${child.pid}/task/${child.pid}`, child.pid!, 'Z');
+    // With our identity recorded, any mismatch stays alive.
+    writeStat('S', process.pid, 1, '999');
+    helper.observeProcIdentity(child.pid!);
+    writeStat('Z', 4242, 1, '999');
+    expect(helper.childGone(child.pid!)).toBe(false);
+    writeStat('Z', process.pid, 1, '4242');
+    expect(helper.childGone(child.pid!)).toBe(false);
+    writeStat('Z', process.pid, 3, '999');
+    expect(helper.childGone(child.pid!)).toBe(false);
+    writeStat('S', process.pid, 1, '999');
+    expect(helper.childGone(child.pid!)).toBe(false);
+    // The recorded identity, a zombie and a single remaining thread: gone.
+    writeStat('Z', process.pid, 1, '999');
     expect(helper.childGone(child.pid!)).toBe(true);
   } finally {
     helper.setPosixStateSource(undefined);
