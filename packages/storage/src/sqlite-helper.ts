@@ -1,4 +1,5 @@
 import {
+  isMainThread,
   MessageChannel,
   receiveMessageOnPort,
   Worker,
@@ -582,6 +583,18 @@ function dispose(value: Client, alreadyExited = false): boolean {
   lastDisposeConfirmed = exited;
   return !forceUnconfirmed && (exited || value.pid === undefined);
 }
+
+// Each importing JS thread owns its helper. When a worker thread's event loop
+// ends normally, Node emits this thread's 'exit' while nested workers are still
+// running: the proxy answers the stop request and observes the child's exit
+// from inside the handler (verified with the exact dispose() mechanics). This
+// is the only point where the thread's helper can still be reaped; abrupt
+// terminate() runs no 'exit' handler and cannot (see docs/tasks/FIX-1124a.md).
+// The main thread registers nothing, so its behavior does not change.
+if (!isMainThread)
+  process.on('exit', () => {
+    if (client) dispose(client);
+  });
 
 /** Whether any process-table entry for the PID remains, which for one of our
  * killed children means it has not been reaped yet. An error other than a
