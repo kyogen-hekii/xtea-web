@@ -339,6 +339,8 @@ export const evaluatorEnvironment = `
       return true;
     }
     #write(kind,checkOnly) {
+      // Keep the host's opaque operation token in this activation across
+      // reference rules/child calls; no physical SQL handle is needed here.
       const token=this.#request('beginWrite',[!!checkOnly,kind]);
       try {
         const fields=Object.values(this.#runtimeCells);
@@ -350,10 +352,12 @@ export const evaluatorEnvironment = `
         }
         const invalid=__arraySome(fields,field=>!!__ownCellData(field,'invalid'));
         const result=this.#request('persistWrite',[token,invalid ? null : this.#values(),invalid]);
-        if (result.abort===true) { this.#request('abort',[token]); return result.count; }
+        // Only an own field in the host reply can select private settlement.
+        const validationEnd=__evaluatorHasOwn(result,'keepRuleWrites') && result.keepRuleWrites===true ? 'finish' : 'abort';
+        if (result.abort===true) { this.#request(validationEnd,[token]); return result.count; }
         if (result.error) {
           this.getFieldOf(this.table.id+'_'+result.field).setError(result.error);
-          this.#request('abort',[token]); return 0;
+          this.#request(validationEnd,[token]); return 0;
         }
         const generated=Object.entries(result.generated ?? {});
         for(let i=0;i<generated.length;i++) this.getFieldOf(this.table.id+'_'+generated[i][0]).value=generated[i][1];

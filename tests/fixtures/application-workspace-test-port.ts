@@ -60,7 +60,7 @@ const lost = { kind: 'ownership-lost' } as const;
 const dependencyConflict = new Error('fixture dependency conflict');
 const fresh = <T>() => Object.freeze({}) as T;
 
-/** SQL integration variant for 2c/4a/4b: one test Session/project and no competing writer.
+/** SQL integration variant for 2c/3a/4a/4b: one test Session/project and no competing writer.
  * Pending application data stays under a SQLite transaction; a separate connection
  * can observe commits. This does not model production workspace merge or admission. */
 export function testApplicationWorkspacePort(
@@ -109,12 +109,10 @@ export function testApplicationWorkspacePort(
       if (discarded) return { kind: 'refused', reason: 'stale' };
       if (parked || (parent ? !owned(parent) || active?.receipt : active))
         return { kind: 'refused', reason: 'busy' };
-      if (!parent && !db.isTransaction) {
-        db.exec('BEGIN IMMEDIATE');
-        baseAudit = auditCount();
-      }
+      const owners = [...(parent ? active!.owners : []), owner.ownerId];
+      const result = !parent && !db.isTransaction ? replace(owners) : admit(owners);
       turns.push('borrow');
-      return admit([...(parent ? active!.owners : []), owner.ownerId]);
+      return result;
     },
     wait(use, step) {
       if (!owned(use) || active?.receipt || parked) return lost;

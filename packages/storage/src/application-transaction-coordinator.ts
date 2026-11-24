@@ -113,7 +113,7 @@ export class ApplicationTransactionCoordinator<
   readonly session: WorkspaceSession;
   #active?: Turn<View>;
   #parked = new Map<TransactionOwner, Turn<View>>();
-  #scopeOwners = new WeakMap<TransactionScope, TransactionOwner>();
+  #scopeOwners = new WeakMap<TransactionScope, { owner: TransactionOwner; turn: Turn<View> }>();
   #attempts = new WeakMap<TransactionOwner, Map<string, RecordedAttempt>>();
   #epoch?: WorkspaceEpoch;
   #effects: TransactionEffect[] = [];
@@ -343,9 +343,23 @@ export class ApplicationTransactionCoordinator<
       const binding = bind(current.use.view, current.use.epoch);
       binding.activate?.(current.use.view);
       current.turn.scopes.push({ owner, token, bind, binding, effects: this.#effects.length });
-      this.#scopeOwners.set(token, owner);
+      this.#scopeOwners.set(token, { owner, turn: current.turn });
       return { kind: 'opened', scope: token } as const;
     });
+  }
+
+  activeScopeDepth(owner: TransactionOwner) {
+    return this.#current(owner)?.turn.scopes.length;
+  }
+
+  /** Host adapters must distinguish an expired token from a live scope covered
+   * by a child/parked turn. Off-turn cleanup must not lose the live registration. */
+  scopeState(owner: TransactionOwner, token: TransactionScope) {
+    const registered = this.#scopeOwners.get(token);
+    if (!registered) return 'ended';
+    if (registered.owner !== owner) return 'foreign';
+    if (!registered.turn.scopes.some((scope) => scope.token === token)) return 'ended';
+    return this.#current(owner)?.turn.scopes.at(-1)?.token === token ? 'active' : 'busy';
   }
 
   finishScope(owner: TransactionOwner, scope: TransactionScope) {
@@ -358,7 +372,7 @@ export class ApplicationTransactionCoordinator<
 
   #closeScope(owner: TransactionOwner, token: TransactionScope, abort: boolean) {
     const registered = this.#scopeOwners.get(token);
-    if (registered !== owner) return refuse(registered ? 'foreign' : 'stale');
+    if (registered?.owner !== owner) return refuse(registered ? 'foreign' : 'stale');
     const current = this.#current(owner);
     const scope = current?.turn.scopes.find((record) => record.token === token);
     if (!current || !scope) return abort ? ({ kind: 'ignored' } as const) : refuse('stale');

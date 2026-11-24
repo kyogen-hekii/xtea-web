@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,9 @@ import { bindSession, newRuntimeSession, runtimeSession } from './application-se
 import { evaluateLoginScript } from './application-rules';
 import { TableEvaluators } from './application-table-evaluator';
 import { poisonGuestIntrinsics } from '../../../tests/fixtures/retained-script-boundaries';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { isTerminalHostError } from './errors';
 
 function setup(
   prefix = 'PROBE_ROWS',
@@ -160,6 +164,147 @@ test('Evaluator rechecks DB ownership before a write savepoint and again before 
     f.db.close();
   }
 });
+
+test.each(['release after rewind', 'activation after commit'] as const)(
+  'private Evaluator cleanup is fenced on failed %s and never leaks a savepoint',
+  (failure) => {
+    const f = setup('ScopeFailure');
+    const observer = new DatabaseSync(f.db.location()!, { readOnly: true });
+    const identity = {
+      sessionId: f.state.id,
+      projectId: 'scope-failure',
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const { port, calls, receipts } = testApplicationWorkspacePort(f.db, identity);
+    const tx = new ApplicationTransactionCoordinator(port, identity);
+    const explicit = { kind: 'explicit', permitted: true } as const;
+    const snapshot = (db: DatabaseSync) => ({
+      rows: db.prepare(`SELECT * FROM ${f.physical} ORDER BY ID`).all(),
+      audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+    });
+    const borrowed = tx.borrow('owner');
+    if (borrowed.kind !== 'owned') throw new Error('Missing test owner');
+    const { owner } = borrowed;
+    const registry = new TableEvaluators({ coordinator: tx, owner }, f.document, 'owner');
+    const { id } = registry.request({ action: 'create', args: [f.table.id] }) as { id: number };
+    const request = (action: string, ...args: unknown[]) => registry.request({ id, action, args });
+    const begin = () => request('beginWrite', false, 'insert');
+    const persist = (token: unknown, ID: string) =>
+      request('persistWrite', token, { ID, QUANTITY: '1', LABEL: ID }, false);
+    const actualExec = f.db.exec.bind(f.db);
+    const exec = vi.spyOn(f.db, 'exec');
+    try {
+      const prefixToken = begin();
+      expect(persist(prefixToken, 'P')).toMatchObject({ count: 1 });
+      request('finish', prefixToken);
+      expect(tx.checkpoint(owner, 'P', explicit)).toMatchObject({ kind: 'committed' });
+      const prefix = snapshot(observer);
+      expect(prefix.versions).toHaveLength(1);
+      const token = begin();
+      expect(persist(token, 'A')).toMatchObject({ count: 1 });
+      const pending = tx.manual(owner, snapshot);
+      expect(pending.versions).toHaveLength(2);
+      expect(snapshot(observer)).toEqual(prefix);
+      if (failure === 'release after rewind') {
+        expect(tx.rewind(owner)).toMatchObject({ kind: 'rewound' });
+        expect(tx.manual(owner, snapshot)).toEqual(prefix);
+        const savepoint = exec.mock.calls
+          .map(([sql]) => sql)
+          .filter((sql) => sql.startsWith('SAVEPOINT evaluator_'))
+          .at(-1)!
+          .slice('SAVEPOINT '.length);
+        // Invalidate the rebased physical handle; the host must fence the owner
+        // and expose a non-handle-bearing terminal error, never return success.
+        f.db.exec('RELEASE ' + savepoint);
+        try {
+          request('finish', token);
+          expect.unreachable('vanished savepoint was released');
+        } catch (error) {
+          expect(isTerminalHostError(error)).toBe(true);
+          expect(String(error)).toContain('保存点の復旧に失敗しました');
+          expect(String(error)).not.toContain(savepoint);
+        }
+        expect(receipts).toHaveLength(1);
+        expect(snapshot(observer)).toEqual(prefix);
+      } else {
+        exec.mockImplementation((sql) => {
+          if (sql.startsWith('SAVEPOINT evaluator_'))
+            throw new Error('injected scope activation failure');
+          return actualExec(sql);
+        });
+        const terminal = tx.checkpoint(owner, 'A', explicit);
+        expect(terminal).toMatchObject({
+          kind: 'terminal',
+          receipt: { changedRows: 1, auditRows: 1 },
+        });
+        expect(receipts).toHaveLength(2);
+        expect(snapshot(observer)).toEqual(pending);
+        exec.mockRestore();
+      }
+      expect(calls.at(-1)).toBe('discard');
+      expect(tx.checkpoint(owner, 'catch-commit', explicit)).toEqual({
+        kind: 'refused',
+        reason: 'stale',
+      });
+      const successor = tx.borrow('next');
+      if (successor.kind !== 'owned') throw new Error('Missing successor');
+      const next = new TableEvaluators(
+        { coordinator: tx, owner: successor.owner },
+        f.document,
+        'next',
+      );
+      try {
+        const committed = snapshot(observer);
+        const { id: nextId } = next.request({ action: 'create', args: [f.table.id] }) as {
+          id: number;
+        };
+        const c = next.request({ id: nextId, action: 'beginWrite', args: [false, 'insert'] });
+        const view = tx.manual(successor.owner, snapshot);
+        request('abort', token);
+        registry.abortPending();
+        expect(registry.hasPendingOperations).toBe(false);
+        expect(tx.activeScopeDepth(successor.owner)).toBe(1);
+        expect(tx.manual(successor.owner, snapshot)).toEqual(view);
+        expect(() => next.request({ id: nextId, action: 'finish', args: [token] })).toThrow(
+          '処理順序',
+        );
+        expect(
+          next.request({
+            id: nextId,
+            action: 'persistWrite',
+            args: [c, { ID: 'C', QUANTITY: '2', LABEL: 'new' }, false],
+          }),
+        ).toMatchObject({ count: 1 });
+        next.abortPending();
+        expect(tx.manual(successor.owner, snapshot)).toEqual(committed);
+        expect(tx.retire(successor.owner)).toEqual({ kind: 'returned' });
+        const retained = tx.borrow('same pending epoch');
+        if (retained.kind !== 'owned') throw new Error('Missing retained transaction');
+        expect(retained.epoch).toBe(successor.epoch);
+        expect(tx.retire(retained.owner)).toEqual({ kind: 'returned' });
+        f.db.exec('ROLLBACK'); // End the test port's empty transaction between borrows.
+        const fresh = tx.borrow('fresh root transaction');
+        if (fresh.kind !== 'owned') throw new Error('Missing fresh transaction');
+        expect(fresh.epoch).not.toBe(retained.epoch);
+        expect(tx.manual(fresh.owner, snapshot)).toEqual(committed);
+        expect(tx.retire(fresh.owner)).toEqual({ kind: 'returned' });
+      } finally {
+        next.close();
+      }
+    } finally {
+      exec.mockRestore();
+      try {
+        registry.close();
+      } finally {
+        tx.forceDiscard('expiry');
+        observer.close();
+        f.db.close();
+      }
+    }
+  },
+);
 
 test('Evaluator uses the BINARY basic type and no NULL predicate branch for virtual BINARY aliases', () => {
   const { db, run } = setup('BinaryEvaluator', '', (_document, table) => {
@@ -992,6 +1137,39 @@ test('checkOnly, field rejection and caught after-event errors undo rule writes 
     expect(db.isTransaction).toBe(true);
   } finally {
     db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('an inherited reply field cannot opt a public Evaluator into private scope settlement', () => {
+  const { db, run, rows } = setup('PublicSettlement', '*NONE', (_document, table) => {
+    table.scripts.push({
+      id: 'validation',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `
+        const op=instance.createTableOperator('Insert','PublicSettlement');
+        op.addValue('ID','side'); op.addValue('QUANTITY',1); op.addValue('LABEL','before');
+        if(op.execute()!==1) throw Error('before write');
+        PublicSettlement_LABEL.setError('reject');`,
+    });
+  });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`
+      Object.defineProperty(Object.prototype,'keepRuleWrites',{value:true,configurable:true});
+      ev.setValueOf('$TABLE_ID','A'); ev.setValueOf('$TABLE_QUANTITY',1); ev.setValueOf('$TABLE_LABEL','draft');
+      session.setAttribute('Result',JSON.stringify(ev.insert()));
+    `),
+    ).toBe(0);
+    expect(rows()).toEqual([]);
+    expect(db.prepare('SELECT * FROM xtea_app_history').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM xtea_app_versions').all()).toEqual([]);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
     db.close();
   }
 });
