@@ -416,6 +416,8 @@ test('U4 INSERT HTTP result is JSON; direct XF100 filter exchange sees typed 10 
   const form = newFunction('ADD_ITEM', rows, 'XF200');
   form.attributes.KeyFields = 'ID;__proto__;BIG;FLAG';
   const list = newFunction('FILTER_ITEM', rows, 'XF100');
+  // The checkbox is a component of the called XF200, not an XF100 column.
+  list.columns = list.columns.filter(({ source }) => source === 'ITEM.ID');
   list.filters = ['TARGET', 'SIGN', 'SPECIAL'].map((id) => ({
     source: 'ITEM.' + id,
     caption: id,
@@ -458,7 +460,9 @@ test('U4 INSERT HTTP result is JSON; direct XF100 filter exchange sees typed 10 
       data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
     });
     expect(response.ok(), await response.text()).toBe(true);
-    return response.json();
+    const state = await response.json();
+    expect(state.status, state.error).toBe('waiting');
+    return state;
   };
   const values = {
     'ITEM.__proto__': '-0.0',
