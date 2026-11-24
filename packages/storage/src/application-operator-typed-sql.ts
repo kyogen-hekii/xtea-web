@@ -71,6 +71,23 @@ type ProjectedColumn = {
   derbyType?: string;
 };
 const unresolvedOrigin = new WeakMap<Node, Node>();
+
+// Only a successfully lowered AST node can satisfy the write grammar's
+// CAST exception. User helper names and other nested functions cannot.
+const loweredDecimalRealCasts = new WeakSet<Node>();
+export const isLoweredDecimalRealCast = (node: Node) => loweredDecimalRealCasts.has(node);
+export type DecimalRealAssignment =
+  | { family: 'real' }
+  | {
+      family: 'decimal';
+      precision: number;
+      scale: number;
+    };
+type PreparedTypedWrite = {
+  query: Node;
+  clause: 'WHERE' | 'SET' | 'VALUES';
+  decimalRealAssignment?: DecimalRealAssignment;
+};
 // The legacy value kinds are not Derby descriptors (e.g. binary includes LOBs).
 // Retain positive evidence separately, without changing the lowering decisions.
 const resolvedDerbyTypes = new WeakMap<Node, string>();
@@ -732,6 +749,7 @@ function scalarShapeRefusal(query?: Node): StatementRefusalProof | undefined {
 
 type QueryVisitor = ((query: Node, scope: Scope) => Relation) & {
   at: (operand: Node, operation: string) => StatementLocation;
+  lowerDecimalReal: (cast: Node) => ValueType | undefined;
   check?: (
     kind: ValueType | undefined,
     operation: string,
@@ -1580,13 +1598,22 @@ function resolveExpr(
         );
         return 'decimal';
       }
-      if (kind === 'decimal' && !characterDeduplicationType(target))
+      if (kind === 'decimal' && !characterDeduplicationType(target)) {
+        if (
+          target === 'REAL' &&
+          node.expr.type === 'column_ref' &&
+          node.target[0]?.length == null
+        ) {
+          const lowered = visitQuery.lowerDecimalReal(node);
+          if (lowered) return lowered;
+        }
         return typeRefusal(
           'DECIMALを浮動小数点/整数へCASTすると精度を失います。',
           derbyDecimalCastRefusal(target),
           visitQuery.at(node, 'CAST'),
           'ordinary',
         );
+      }
       resolvedDerbyTypes.set(node, sqlTypeFamily(target));
       return declaredValueType(target);
     }
@@ -1681,7 +1708,7 @@ export function transformTypedOperatorSql(
   /** The assignment target is DECIMAL even when the RHS mentions no DECIMAL column. */
   decimalAssignment = false,
   /** Write expressions have already been parsed and checked in their original statement. */
-  prepared?: { query: Node; clause: 'WHERE' | 'SET' | 'VALUES' },
+  prepared?: PreparedTypedWrite,
   guest?: {
     input?: SqlInput;
     validate?: (sql: string) => void;
@@ -1689,6 +1716,7 @@ export function transformTypedOperatorSql(
     scanOnly?: boolean;
     syntax?: (error: Error) => never;
     projection?: ReadProjection;
+    lowerDecimalReal?: boolean;
   },
 ): string {
   if (prepared)
@@ -1698,6 +1726,8 @@ export function transformTypedOperatorSql(
       decimalAssignment,
       parseTypedSql(text, prepared.query),
       prepared,
+      undefined,
+      prepared.decimalRealAssignment !== undefined,
     );
   return withGuestOperatorSql(
     guest?.input ?? { kind: 'read', text },
@@ -1718,6 +1748,7 @@ export function transformTypedOperatorSql(
             parsed,
             undefined,
             guest?.projection,
+            guest?.lowerDecimalReal,
           ),
   );
 }
@@ -1915,10 +1946,41 @@ function typeParsedSql(
     projections,
     quotedColumns,
   }: ReturnType<typeof parseTypedSql>,
-  prepared?: { clause: 'WHERE' | 'SET' | 'VALUES' },
+  prepared?: Pick<PreparedTypedWrite, 'clause' | 'decimalRealAssignment'>,
   projection?: ReadProjection,
+  lowerDecimalReal = false,
 ): string {
   if (Array.isArray(ast) || ast.type !== 'select') return fail('SELECT読取のみ対応します。');
+  // This slice lowers direct projected casts / SET RHS over a resolved
+  // DECIMAL column, not compound, nested expression, or constant-folding rules.
+  const realCasts =
+    lowerDecimalReal && !ast._next && Array.isArray(ast.columns)
+      ? new Set(ast.columns.map((entry: Node) => entry.expr))
+      : undefined;
+  function lowerIsolatedDecimalReal(cast: Node): ValueType | undefined {
+    if (!realCasts?.has(cast)) return undefined;
+    // This ABI uses sqlNativeNumberCast's exact DVD -> binary32 route (not
+    // Math.fround(Number(text))). It is registered on main and both children.
+    const real = expression('xtea_sql_real_key', [cast.expr]);
+    const target = prepared?.decimalRealAssignment;
+    if (target?.family === 'decimal') {
+      // Derby converts the REAL back through SQLReal's native Float text
+      // before applying the receiving DECIMAL's precision and scale.
+      Object.assign(
+        cast,
+        expression('xtea_sql_number_cast', [
+          {
+            type: 'single_quote_string',
+            value: JSON.stringify({ ...target, sourceFamily: 'real' }),
+          },
+          integer(0),
+          real,
+        ]),
+      );
+    } else Object.assign(cast, real);
+    loweredDecimalRealCasts.add(cast);
+    return target?.family === 'decimal' ? 'decimal' : 'other';
+  }
   const retainProjectionLabel = (entry: Node) => {
     const source = projections.get(entry);
     if (entry.as || !source?.label || source.original === sqlShape(entry.expr)) return;
@@ -2818,6 +2880,7 @@ function typeParsedSql(
   }
   let unresolved: Node | undefined;
   visitQuery.at = at;
+  visitQuery.lowerDecimalReal = lowerIsolatedDecimalReal;
   Object.assign(visitQuery, {
     rowNumberMarker: window.marker,
     frames,

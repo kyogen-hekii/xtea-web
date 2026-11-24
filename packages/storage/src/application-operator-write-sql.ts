@@ -21,7 +21,11 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { assertGuestOperatorFunctions, bindQueryValue } from './application-sql';
-import { transformTypedOperatorSql } from './application-operator-typed-sql';
+import {
+  isLoweredDecimalRealCast,
+  transformTypedOperatorSql,
+  type DecimalRealAssignment,
+} from './application-operator-typed-sql';
 import { isTerminalHostError, terminalHostError } from './errors';
 
 // SQLite extended result codes for ordinary business constraints. In
@@ -44,9 +48,9 @@ export function* iterateOperatorWrite(
   try {
     yield* statement.iterate(...params);
   } catch (error) {
+    if (isTerminalHostError(error)) throw error;
     if (
       error instanceof Error &&
-      !isTerminalHostError(error) &&
       'code' in error &&
       error.code === 'ERR_SQLITE_ERROR' &&
       'errcode' in error &&
@@ -210,6 +214,7 @@ export function compileOperatorWrite(
   text: string,
   operation: string,
   input: SqlInput = { kind: 'write', text },
+  lowerDecimalReal = false,
 ) {
   return withGuestOperatorSql(
     input,
@@ -221,7 +226,7 @@ export function compileOperatorWrite(
       preflightWriteExpressions(ast);
       scanParsedWrite(document, text, ast, tokens);
     },
-    (ast) => compileParsedWrite(db, document, text, operation, ast),
+    (ast) => compileParsedWrite(db, document, text, operation, ast, lowerDecimalReal),
   );
 }
 
@@ -254,6 +259,7 @@ function compileParsedWrite(
   text: string,
   operation: string,
   ast: Node,
+  lowerDecimalReal: boolean,
 ) {
   const table = writeTarget(document, ast);
   assertMainWrite(db, document.id, table, 'TableOperator SQL');
@@ -278,11 +284,20 @@ function compileParsedWrite(
       } as ModelTable['fields'][number]);
   }
   const physical = quote(physicalTable(db, document.id, table.id));
-  return compileWriteBody(document, text, operation, ast, table, fields, physical, () =>
-    db
-      .prepare('PRAGMA table_info(' + physical + ')')
-      .all()
-      .map((field) => String(field.name)),
+  return compileWriteBody(
+    document,
+    text,
+    operation,
+    ast,
+    table,
+    fields,
+    physical,
+    () =>
+      db
+        .prepare('PRAGMA table_info(' + physical + ')')
+        .all()
+        .map((field) => String(field.name)),
+    lowerDecimalReal,
   );
 }
 
@@ -295,6 +310,7 @@ function compileWriteBody(
   fields: ReadonlyMap<string, ModelTable['fields'][number]>,
   physical: string,
   installedColumns: () => string[],
+  lowerDecimalReal = false,
 ): {
   table: ModelTable;
   sql: string;
@@ -313,7 +329,7 @@ function compileWriteBody(
   const statementOffset = text.length - text.trimStart().length;
   const offsetOf = (expr: Node | undefined) =>
     expr?.sourceOffset ?? statementOffset + (expr?.loc?.start.offset ?? 0);
-  let diagnosticOnly: Node | undefined;
+  const diagnosticOnly: Node[] = [];
   function validate(expr: Node): void {
     if (!expr || typeof expr !== 'object') throw new Error('TableOperator SQL: 不正な式です。');
     if (expr.ast)
@@ -396,7 +412,7 @@ function compileWriteBody(
         }
         return;
       case 'cast':
-        diagnosticOnly ??= expr;
+        diagnosticOnly.push(expr);
         validate(expr.expr);
         return;
       case 'function':
@@ -408,7 +424,7 @@ function compileWriteBody(
         if (name(expr.name?.name?.[0]?.value) === 'CURRENT_TIMESTAMP' && !expr.args) return;
         // Resolve operand types for terminal refusals without admitting any
         // new function into the write grammar.
-        diagnosticOnly ??= expr;
+        diagnosticOnly.push(expr);
         for (const arg of expr.args?.value ?? []) validate(arg);
         return;
       default:
@@ -420,12 +436,21 @@ function compileWriteBody(
   const whereParams: SQLInputValue[] = [];
   function expression(
     expr: Node,
-    decimalAssignment = false,
+    assignment?: ModelTable['fields'][number],
     clause: 'WHERE' | 'SET' | 'VALUES' = 'SET',
   ): string {
-    diagnosticOnly = undefined;
+    diagnosticOnly.length = 0;
     validate(expr);
-    const diagnostic = diagnosticOnly as Node | undefined; // Set by the recursive validator.
+    const decimalAssignment =
+      assignment !== undefined && ['DECIMAL', 'NUMERIC'].includes(assignment.type);
+    const decimalRealAssignment: DecimalRealAssignment | undefined =
+      lowerDecimalReal && assignment
+        ? decimalAssignment
+          ? { family: 'decimal', precision: assignment.size, scale: assignment.scale }
+          : assignment.type === 'REAL'
+            ? { family: 'real' }
+            : undefined
+        : undefined;
     // SELECT's existing type transformer handles decimal comparisons and
     // arithmetic exactly, including large SQL numeric literals.
     const wrapper = parser.astify(`SELECT 1 AS xtea_result FROM ${quote(table.id)}`, {
@@ -437,8 +462,9 @@ function compileWriteBody(
       text,
       new Map([[name(table.id), table]]),
       decimalAssignment,
-      { query: wrapper, clause },
+      { query: wrapper, clause, decimalRealAssignment },
     );
+    const diagnostic = diagnosticOnly.find((node) => !isLoweredDecimalRealCast(node));
     if (diagnostic)
       return writeRefusal(
         '副問合せ・関数・未対応の式は禁止です。',
@@ -454,7 +480,7 @@ function compileWriteBody(
       );
     return match[1]!;
   }
-  const where = ast.where ? ' WHERE ' + expression(ast.where, false, 'WHERE') : '';
+  const where = ast.where ? ' WHERE ' + expression(ast.where, undefined, 'WHERE') : '';
   if (operation === 'insert') {
     if (ast.values?.type !== 'values' || !ast.values.values?.length)
       return writeRefusal(
@@ -500,7 +526,7 @@ function compileWriteBody(
               return 'CURRENT_TIMESTAMP';
             if (!literalTypes.has(value.type)) {
               if (['binary_expr', 'unary_expr', 'function', 'case', 'cast'].includes(value.type))
-                expression(value, false, 'VALUES'); // Diagnose computed binary, but never admit expressions here.
+                expression(value, undefined, 'VALUES'); // Diagnose computed binary, but never admit expressions here.
               return writeRefusal(
                 'VALUESには定数のみ指定してください。',
                 undecided('write-values-expression'),
@@ -557,9 +583,7 @@ function compileWriteBody(
         );
         return quote(field.id) + ' = ?';
       }
-      return (
-        quote(field.id) + ' = ' + expression(value, ['DECIMAL', 'NUMERIC'].includes(field.type))
-      );
+      return quote(field.id) + ' = ' + expression(value, field);
     });
     if (new Set(ast.set.map((item: Node) => name(item.column))).size !== ast.set.length)
       return writeRefusal(

@@ -101,6 +101,18 @@ export type OperatorReplay =
       concatenates: boolean;
     };
 
+/** Host-only statement policy for the 1b2 harness. Shipped bridges do not
+ * opt in. The injected policy is tied to a connection and travels with any
+ * plans it captures; it is never looked up as a connection-wide default. */
+export type PrivateOperatorStatementPolicy = Readonly<{ lowerDecimalReal: true }>;
+const policyConnections = new WeakMap<PrivateOperatorStatementPolicy, DatabaseSync>();
+const replayPolicies = new WeakMap<OperatorReplay, PrivateOperatorStatementPolicy>();
+export function privateOperatorStatementPolicy(db: DatabaseSync): PrivateOperatorStatementPolicy {
+  const policy = Object.freeze({ lowerDecimalReal: true } as const);
+  policyConnections.set(policy, db);
+  return policy;
+}
+
 export function evaluatorReadReplay(sql: {
   query: ReturnType<typeof compileOperatorRead> | null;
 }): OperatorReplay {
@@ -121,11 +133,24 @@ export function executeTableOperator(
     rawRows?: boolean;
     capture?: (plan: OperatorReplay) => void;
     replay?: OperatorReplay;
+    statementPolicy?: PrivateOperatorStatementPolicy;
     /** Already validated and bound by compileFixedWhere; used only by Evaluator selects. */
     selectPredicate?: { sql: string; params: SQLInputValue[] };
   } = {},
 ) {
-  const replay = options.replay;
+  const { replay, statementPolicy } = options;
+  if (
+    (statementPolicy !== undefined && policyConnections.get(statementPolicy) !== db) ||
+    (replay && replayPolicies.get(replay) !== statementPolicy)
+  )
+    throw terminalHostError(
+      new Error('TableOperator SQL: statement policy does not match its execution scope.'),
+    );
+  const lowerDecimalReal = statementPolicy?.lowerDecimalReal ?? false;
+  const capture = (plan: OperatorReplay) => {
+    if (statementPolicy) replayPolicies.set(plan, statementPolicy);
+    options.capture?.(plan);
+  };
   const writeOperation = ['insert', 'update', 'delete'].includes(input.operation.toLowerCase());
   if (
     replay &&
@@ -140,7 +165,7 @@ export function executeTableOperator(
     const query =
       replay && 'query' in replay
         ? replay.query
-        : compileOperatorRead(db, document, input.sqlText!);
+        : compileOperatorRead(db, document, input.sqlText!, undefined, lowerDecimalReal);
     // Explicit SQL overrides the operation-name constructor's filters and projections.
     // Authorize the exact prepared statement before it leaves this connection.
     // Execution is isolated: a synchronous SQLite loop cannot be interrupted
@@ -240,7 +265,7 @@ export function executeTableOperator(
     replay && 'write' in replay
       ? replay.write
       : input.sqlText && writeOperation
-        ? compileOperatorWrite(db, document, input.sqlText, operation)
+        ? compileOperatorWrite(db, document, input.sqlText, operation, undefined, lowerDecimalReal)
         : null;
   if (input.resolveTable && explicit) return explicit.table.id;
   if (
@@ -452,12 +477,13 @@ export function executeTableOperator(
           ? `UPDATE ${from} SET ${entries.map(([id]) => quote(id) + ' = ?').join(',')}${writeWhere}`
           : 'DELETE FROM ' + from + writeWhere);
     if (input.renderSql) {
-      options.capture?.({
-        operation,
-        table: table.id,
-        write: { table, sql, params: bound, where: writeWhere, whereParams: params },
-        concatenates: !!input.additionalWhere?.includes('||'),
-      });
+      if (options.capture)
+        capture({
+          operation,
+          table: table.id,
+          write: { table, sql, params: bound, where: writeWhere, whereParams: params },
+          concatenates: !!input.additionalWhere?.includes('||'),
+        });
       const renderedWhere = [
         renderedConditions.join(' '),
         extraWrite ? input.additionalWhere!.replace(/^\s*AND\s+/i, '') : '',
@@ -671,7 +697,7 @@ export function executeTableOperator(
       authorized,
     );
     if (options.capture) {
-      options.capture({
+      capture({
         operation,
         table: table.id,
         query: {
@@ -791,7 +817,7 @@ export function executeTableOperator(
     authorized,
   );
   if (options.capture) {
-    options.capture({
+    capture({
       operation: 'select',
       table: table.id,
       query: {

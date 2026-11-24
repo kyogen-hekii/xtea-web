@@ -153,11 +153,13 @@ class TranslatedReadSql {
     tables: ReadonlyMap<string, ModelTable>,
     text: string,
     input: SqlInput,
+    lowerDecimalReal: boolean,
   ) {
     return TranslatedReadSql.compile((projection) =>
       transformTypedOperatorSql(document, text, tables, false, undefined, {
         input,
         projection,
+        lowerDecimalReal,
         validate: () => {
           assertGuestOperatorFunctions(db, text);
           validateOperatorRead(text);
@@ -207,6 +209,7 @@ export function compileOperatorRead(
   document: ModelDocument,
   text: string,
   input: SqlInput = { kind: 'read', text },
+  lowerDecimalReal = false,
 ) {
   const tables = operatorTables(db, document);
   // User SQL must pass the typed transformation. Unparsed SQL never reaches
@@ -214,7 +217,7 @@ export function compileOperatorRead(
   return resolveTranslatedOperatorRead(
     db,
     document,
-    TranslatedReadSql.guest(db, document, tables, text, input),
+    TranslatedReadSql.guest(db, document, tables, text, input, lowerDecimalReal),
     tables,
   );
 }

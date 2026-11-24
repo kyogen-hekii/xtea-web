@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,10 +13,16 @@ import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import {
   executeTableOperator,
+  privateOperatorStatementPolicy,
   type OperatorReplay,
   type OperatorRequest,
 } from './application-table-operator';
-import { operatorParser, operatorStatementRefusal } from './application-operator-input';
+import {
+  operatorParser,
+  operatorRefusalKind,
+  operatorStatementRefusal,
+} from './application-operator-input';
+import { isTerminalHostError } from './errors';
 import { __sqliteHelperTest } from './sqlite-helper';
 
 test('RV-10 rejected replay INSERT leaves the DB unchanged and a child timer can run', async () => {
@@ -919,6 +926,262 @@ test('XF000 cannot commit after computed binary or translator budget refusals', 
     expect(db.prepare(`SELECT ID FROM ${physical} WHERE ID=99`).get()).toEqual({ ID: 99 });
   } finally {
     await store.closeExecutions();
+    db.close();
+  }
+});
+
+function decimalRealFixture(imported: boolean) {
+  if (!imported)
+    return setup('DecimalReal', (table) => {
+      table.attributes.UpdateCounter = '*NONE';
+      table.fields.push(
+        { ...newField('EXACT_VALUE', 'Exact'), type: 'DECIMAL', size: 31, scale: 24 },
+        { ...newField('NARROWED', 'Narrowed'), type: 'REAL', size: 8 },
+        { ...newField('BYTES', 'Bytes'), type: 'BLOB', size: 8 },
+      );
+    });
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-real-import-')));
+  const file = {
+    name: 'decimal-real.xeaf',
+    base64: Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><System Name="Imported">
+      <Table ID="MEASURE_T" Name="Measure" UpdateCounter="*NONE">
+        <Field ID="ID" Name="Key" Type="INTEGER" Size="9" Nullable="F"/>
+        <Field ID="AMOUNT" Name="Amount" Type="DECIMAL" Size="22" Decimal="2"/>
+        <Field ID="EXACT_VALUE" Name="Exact" Type="DECIMAL" Size="31" Decimal="24"/>
+        <Field ID="NARROWED" Name="Narrowed" Type="REAL" Size="8"/>
+        <Field ID="BYTES" Name="Bytes" Type="BLOB" Size="8"/>
+        <Key Type="PK" Fields="ID"/>
+      </Table>
+      <Function ID="MEASURE_F" Name="Measure" Type="XF200" PrimaryTable="MEASURE_T"><Field DataSource="MEASURE_T.ID"/></Function>
+    </System>`).toString('base64'),
+  };
+  const id = store.importLegacy({ name: 'Imported', files: [file] }).id;
+  const initial = store.application(id);
+  const document = initial.definition.documents[0]!;
+  const table = document.tables[0]!;
+  store.saveApplication(id, initial.revision, initial.definition);
+  store.applyApplication(id, initial.revision + 1, document.id);
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  return { db, document, table, physical: quote(physicalTable(db, document.id, table.id)) };
+}
+
+test.each([false, true])(
+  'FIX-1124c 1b2 private isolated CAST, native values and commit effects (imported=%s)',
+  (imported) => {
+    const { db, document, table, physical } = decimalRealFixture(imported);
+    const observer = openDatabase(String(db.prepare('PRAGMA database_list').get()!.file), true);
+    const policy = privateOperatorStatementPolicy(db);
+    const input = (operation: string, sqlText?: string): OperatorRequest => ({
+      operation,
+      sqlText,
+      table: table.id,
+      keys: [],
+      fields: '',
+      order: '',
+      distinct: false,
+    });
+    const run = (operation: string, text: string) =>
+      executeTableOperator(db, document, input(operation, text), 'cast-probe', {
+        statementPolicy: policy,
+      });
+    const read = `SELECT ID, CAST(EXACT_VALUE AS REAL) AS R FROM ${table.id} ORDER BY ID`;
+    const roundTrip = `UPDATE ${table.id} SET AMOUNT=CAST(AMOUNT AS REAL) WHERE ID<=3`;
+    const midpoint = '1.000000059604644775390626'; // Direct getFloat yields 1+2^-23; double-first yields 1.
+    const binary32 = 1 + 2 ** -23;
+    function snapshot(conn: DatabaseSync) {
+      return {
+        rows: conn.prepare(`SELECT * FROM ${physical} ORDER BY ID`).all(),
+        history: conn
+          .prepare(
+            'SELECT function_id, operation, before_json, after_json FROM xtea_app_history ORDER BY rowid',
+          )
+          .all(),
+        versions: Object.fromEntries(
+          conn
+            .prepare('SELECT record_key, token FROM xtea_app_versions ORDER BY record_key')
+            .all()
+            .map(({ record_key, token }) => [String(record_key), token]),
+        ),
+      };
+    }
+    const row = (id: number, state: ReturnType<typeof snapshot>) =>
+      state.rows.find((entry) => entry.ID === id)!;
+    const key = (id: number) => JSON.stringify([String(id)]);
+    const auditRows = (state: ReturnType<typeof snapshot>, ids: number[]) =>
+      JSON.stringify({
+        table: table.id,
+        rows: ids.map((id) =>
+          Object.fromEntries(
+            Object.entries(row(id, state)).map(([field, value]) => [
+              field,
+              value === null ? null : String(value),
+            ]),
+          ),
+        ),
+      });
+    try {
+      transaction(db, () => {
+        for (const [id, amount, value] of [
+          [1, '16777217.00', midpoint],
+          [2, '0.10', '-' + midpoint],
+          [3, null, null],
+          [4, '99.00', '2'],
+        ] as const) {
+          // Bind the exact text through the existing write adapter; do not ask
+          // the PEG's numeric literal path to preserve a float midpoint.
+          const params = (value: string | null) => (value === null ? 'NULL' : `'${value}'`);
+          expect(
+            run(
+              'insert',
+              `INSERT INTO ${table.id} (ID,AMOUNT,EXACT_VALUE) VALUES (${id},${params(amount)},${params(value)})`,
+            ),
+          ).toBe(1);
+        }
+      });
+      const prefix = snapshot(observer);
+      expect(prefix.history).toHaveLength(4);
+      expect(row(1, prefix).EXACT_VALUE).toBe(midpoint);
+      expect(row(2, prefix).EXACT_VALUE).toBe('-' + midpoint);
+      expect(Object.keys(prefix.versions)).toEqual([1, 2, 3, 4].map(key));
+      db.exec('BEGIN');
+      expect(run('insert', `INSERT INTO ${table.id} (ID) VALUES (99)`)).toBe(1);
+      const before = snapshot(db);
+      expect(snapshot(observer)).toEqual(prefix);
+      expect(before.versions[key(99)]).toEqual(expect.any(String));
+      expect(before.history.at(-1)).toMatchObject({
+        operation: 'operator-insert',
+        after_json: auditRows(before, [99]),
+      });
+      expect(() => executeTableOperator(db, document, input('update', roundTrip))).toThrow(
+        /DECIMALを浮動小数点/,
+      );
+      expect(snapshot(db)).toEqual(before);
+      expect(run('select', read)).toEqual([
+        { ID: '1', R: String(binary32) },
+        { ID: '2', R: String(-binary32) },
+        { ID: '3', R: '' },
+        { ID: '4', R: '2' },
+        { ID: '99', R: '' },
+      ]);
+      expect(run('update', roundTrip)).toBe(3);
+      const afterRoundTrip = snapshot(db);
+      expect(afterRoundTrip.rows.map(({ ID, AMOUNT }) => [ID, AMOUNT])).toEqual([
+        [1, '16777216.00'],
+        [2, '0.10'],
+        [3, null],
+        [4, '99.00'],
+        [99, null],
+      ]);
+      expect(afterRoundTrip.history).toEqual([
+        ...before.history,
+        {
+          function_id: 'cast-probe',
+          operation: 'operator-update',
+          before_json: auditRows(before, [1, 2, 3]),
+          after_json: auditRows(afterRoundTrip, [1, 2, 3]),
+        },
+      ]);
+      expect(
+        run('update', `UPDATE ${table.id} SET NARROWED=CAST(EXACT_VALUE AS REAL) WHERE ID=1`),
+      ).toBe(1);
+      const pending = snapshot(db);
+      expect(row(1, pending).NARROWED).toBe(binary32);
+      expect(pending.history).toEqual([
+        ...afterRoundTrip.history,
+        {
+          function_id: 'cast-probe',
+          operation: 'operator-update',
+          before_json: auditRows(afterRoundTrip, [1]),
+          after_json: auditRows(pending, [1]),
+        },
+      ]);
+      for (const id of [1, 2, 3]) {
+        expect(afterRoundTrip.versions[key(id)]).toEqual(expect.any(String));
+        expect(afterRoundTrip.versions[key(id)]).not.toBe(prefix.versions[key(id)]);
+      }
+      expect(pending.versions).toEqual({
+        ...afterRoundTrip.versions,
+        [key(1)]: expect.any(String),
+      });
+      expect(pending.versions[key(1)]).not.toBe(afterRoundTrip.versions[key(1)]);
+      expect(pending.versions[key(4)]).toBe(prefix.versions[key(4)]);
+      expect(pending.versions[key(99)]).toBe(before.versions[key(99)]);
+      expect(snapshot(observer)).toEqual(prefix);
+      db.exec('COMMIT');
+      expect(snapshot(observer)).toEqual(pending);
+      expect(snapshot(db)).toEqual(pending);
+      expect(() => executeTableOperator(db, document, input('select', read))).toThrow(
+        /DECIMALを浮動小数点/,
+      );
+
+      db.exec('BEGIN');
+      const combined = `UPDATE ${table.id} SET AMOUNT=CAST(AMOUNT AS REAL), BYTES=BYTES || X'20' WHERE ID=1`;
+      try {
+        run('update', combined);
+        throw new Error('Expected the combined refusal');
+      } catch (error) {
+        expect(isTerminalHostError(error)).toBe(true);
+        expect(operatorRefusalKind(error)).toBe('d16');
+        expect(operatorStatementRefusal(error)).toEqual({
+          kind: 'd16',
+          reason: 'computed-binary',
+          source: 'raw-sql',
+          offset: combined.indexOf('BYTES ||'),
+        });
+      }
+      const guarded = `SELECT xtea_sql_real_key(EXACT_VALUE) FROM ${table.id}`;
+      expect(() => run('select', guarded)).toThrow(/内部関数 xtea_sql_real_key/);
+      expect(snapshot(db)).toEqual(pending);
+      db.exec('ROLLBACK');
+      expect(snapshot(observer)).toEqual(pending);
+    } finally {
+      observer.close();
+      db.close();
+    }
+  },
+);
+
+test('FIX-1124c 1b2 only a matching host policy can replay a private plan', () => {
+  const { db, table, document } = setup('PrivateStatementPolicy');
+  const request: OperatorRequest = {
+    operation: 'select',
+    table: table.id,
+    keys: [],
+    fields: '',
+    order: '',
+    distinct: false,
+  };
+  const policy = privateOperatorStatementPolicy(db);
+  const other = openDatabase(':memory:');
+  try {
+    let replay: OperatorReplay | undefined;
+    executeTableOperator(db, document, request, '', {
+      statementPolicy: policy,
+      capture: (plan) => {
+        replay = plan;
+      },
+    });
+    expect(replay).toBeDefined();
+    expect(
+      executeTableOperator(db, document, request, '', { statementPolicy: policy, replay }),
+    ).toEqual([]);
+    expect(() => executeTableOperator(db, document, request, '', { replay })).toThrow(
+      /statement policy/,
+    );
+    expect(() =>
+      executeTableOperator(db, document, request, '', { statementPolicy: { ...policy }, replay }),
+    ).toThrow(/statement policy/);
+    expect(() =>
+      executeTableOperator(other, document, request, '', { statementPolicy: policy, replay }),
+    ).toThrow(/statement policy/);
+    expect(() =>
+      executeTableOperator(db, document, request, '', {
+        statementPolicy: privateOperatorStatementPolicy(db),
+        replay,
+      }),
+    ).toThrow(/statement policy/);
+  } finally {
+    other.close();
     db.close();
   }
 });
