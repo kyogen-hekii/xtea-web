@@ -649,6 +649,9 @@ for (const form of ['web', 'modern', 'legacy'] as const)
   test(`E08 XF390 ${form}: edit composite header/detail references, hidden dependency, save/reload/apply/PDF and condition isolation`, async ({
     page,
   }) => {
+    // Edit, save, reload, apply with backup, PDF and filtered runs in one
+    // journey: it took 28.7–31.8 s under the 4-worker gate, at the 30 s default.
+    test.setTimeout(90_000);
     const f = headerDetailReferenceEditorFixture(form, true);
     const definition = f.definition;
     const document = definition.documents[0]!;
