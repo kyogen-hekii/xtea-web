@@ -217,7 +217,18 @@ function line(buffer) {
   else if (type === 'A') {
     emit({ type: 'ack', at: body });
     if (fault === 'read-after-ack') { silentExit = true; process.exit(1); }
-    if (killOnAck) { killOnAck = false; try { child.kill('SIGKILL'); } catch {} }
+    if (killOnAck) {
+      killOnAck = false;
+      try { child.kill('SIGKILL'); } catch {}
+      if (fault === 'delay-reap') {
+        // Test-only ordering: report the pipe failure a still-running proxy
+        // produces, then delay this thread past the kill, so the child is an
+        // unreaped zombie before this loop observes and reaps its exit.
+        fail();
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        Atomics.wait(pause, 0, 0, 3000);
+      }
+    }
   }
   else if (type === 'B' && fault === 'during-backup') { silentExit = true; process.exit(1); }
   else if (type === 'D') emit({ type: 'done', at: body });
@@ -288,6 +299,7 @@ let faultOnce:
   | 'during-backup'
   | 'pause-proxy'
   | 'failure-reap'
+  | 'delay-reap'
   | undefined;
 let forceUnconfirmedOnce = false;
 let lastDisposeConfirmed = false;
@@ -561,19 +573,30 @@ function dispose(value: Client, alreadyExited = false): boolean {
       if (!exited) Atomics.wait(value.signal, 0, sequence, 20);
     }
   }
-  value.port.close();
-  if (!exited && value.pid) {
+  // A zombie proves death but not reaping. When the proxy's exit report is
+  // only delayed, keep waiting within the bounded grace below for that report
+  // or for the PID to leave the table, so a child the proxy could still reap
+  // is not left behind as a zombie once this thread (and then the proxy) is
+  // torn down. Message-confirmed exits skip the grace: the proxy's ChildProcess
+  // handle already observed and reaped that exit, so the PID is gone.
+  if (value.pid && !pidLeftTable(value.pid)) {
     const until = process.hrtime.bigint() + BigInt(CHILD_EXIT_WAIT_MS) * 1_000_000n;
     while (process.hrtime.bigint() < until) {
-      // childGone probes with signal 0 only, and also resolves an unreaped
-      // zombie, which no amount of further waiting could otherwise clear.
-      if (childGone(value.pid)) {
-        exited = true;
-        break;
+      let received;
+      while ((received = receiveMessageOnPort(value.port))) {
+        const message = received.message as HelperMessage;
+        if (message.type === 'spawn') value.pid = message.pid;
+        else if (message.type === 'exit' || (message.type === 'failure' && message.exited))
+          exited = true;
       }
+      if (pidLeftTable(value.pid)) break;
+      // Signal 0 only probes existence; it never signals the PID. childGone
+      // also resolves an unreaped zombie, which waiting alone cannot clear.
+      if (!exited && childGone(value.pid)) exited = true;
       Atomics.wait(value.signal, 0, Atomics.load(value.signal, 0), 25);
     }
   }
+  value.port.close();
   // Only the proxy's ChildProcess handle can reap the child. Terminating its
   // worker first would orphan an unreaped child forever, so stop it only once
   // the PID has left the process table entirely; otherwise the unref'd proxy
@@ -611,42 +634,90 @@ function pidEntryRemains(pid: number | undefined): boolean {
   }
 }
 
+/** ESRCH only: the PID has left the process table, so nothing can still be
+ * reaped. A permission error keeps a possibly recycled entry conservatively
+ * present, exactly like childGone. */
+function pidLeftTable(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
 /** An unreaped POSIX child remains in the table as a zombie while kill(pid, 0)
  * still succeeds. Such an entry has already exited, cannot run or write again,
  * and its PID cannot be recycled while it exists, so it is confirmed gone.
  * Windows has no zombie state and is left unchanged. */
+type PsProbe = { command: string; prefix: string[] };
+type PosixStateSource = { kind: 'linux' | 'darwin'; procRoot?: string; ps?: PsProbe };
+let posixStateSource: PosixStateSource | undefined;
+
+function procStat(root: string, entry: string): { pid: number; state: string } | undefined {
+  let stat: string;
+  try {
+    // "pid (comm) state ..."; comm may contain spaces and parentheses, so the
+    // state is read after the final closing parenthesis.
+    stat = readFileSync(`${root}/${entry}/stat`, 'utf8');
+  } catch {
+    // A missing entry is not proof of exit (for example a chroot without a
+    // mounted /proc); the next signal-0 probe observes ESRCH once it is gone.
+    return undefined;
+  }
+  const rest = stat.slice(stat.lastIndexOf(')') + 1).trimStart();
+  const pid = Number(stat.slice(0, stat.indexOf(' ')));
+  const state = rest.slice(0, rest.indexOf(' ') < 0 ? rest.length : rest.indexOf(' '));
+  if (!Number.isSafeInteger(pid) || !state) return undefined;
+  return { pid, state };
+}
+
+function zombieFromProc(root: string, pid: number): boolean {
+  // /proc must exist and describe this process's own PID namespace; any other
+  // mount classifies unrelated processes and confirms nothing here.
+  const self = procStat(root, 'self');
+  if (!self || self.pid !== process.pid) return false;
+  const leader = procStat(root, String(pid));
+  if (!leader || leader.state !== 'Z') return false;
+  // The leader's Z state alone does not mean the process is gone: other
+  // threads may still be running. The whole thread group must have exited,
+  // which on Linux leaves only zombie task entries behind.
+  let tasks: string[];
+  try {
+    tasks = readdirSync(`${root}/${pid}/task`);
+  } catch {
+    return false;
+  }
+  return tasks.every((tid) => procStat(root, `${pid}/task/${tid}`)?.state === 'Z');
+}
+
+function zombieFromPs(probe: PsProbe, pid: number): boolean {
+  let stdout = '';
+  try {
+    // The absolute path avoids a different ps earlier on PATH, and SIGKILL on
+    // timeout bounds a probe that would ignore the default signal.
+    const result = spawnSync(probe.command, [...probe.prefix, '-o', 'stat=', '-p', String(pid)], {
+      timeout: 1_000,
+      killSignal: 'SIGKILL',
+      windowsHide: true,
+    });
+    if (result.error || result.status !== 0) return false;
+    stdout = result.stdout.toString();
+  } catch {
+    /* a failed probe keeps the child conservatively alive */
+  }
+  // Judge exactly one state field: a leading capital Z, modifiers allowed.
+  const fields = stdout.trim().split(/\s+/);
+  return fields.length === 1 && /^Z[+<>slLW]*$/.test(fields[0]!);
+}
+
 function zombieConfirmed(pid: number): boolean {
-  if (process.platform === 'linux') {
-    // /proc/<pid>/stat is "pid (comm) state ..."; comm may contain spaces and
-    // parentheses, so the state is read after the final closing parenthesis.
-    let stat: string;
-    try {
-      stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    } catch (error) {
-      // The entry vanished after the probe above: it is fully reaped.
-      return (error as NodeJS.ErrnoException).code === 'ENOENT';
-    }
-    return stat
-      .slice(stat.lastIndexOf(')') + 1)
-      .trimStart()
-      .startsWith('Z');
-  }
-  if (process.platform === 'darwin') {
-    // macOS has no /proc. `ps -o stat= -p` is the smallest authoritative state
-    // probe; it is bounded so a stuck ps cannot stall the caller's wait loop.
-    // A raced disappearance is re-detected by the next signal-0 probe instead.
-    let state = '';
-    try {
-      const probe = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {
-        timeout: 1_000,
-        windowsHide: true,
-      });
-      if (!probe.error && probe.status === 0) state = probe.stdout.toString();
-    } catch {
-      /* a failed probe keeps the child conservatively alive */
-    }
-    return state.trim().startsWith('Z');
-  }
+  const source = posixStateSource;
+  const linux = source ? source.kind === 'linux' : process.platform === 'linux';
+  const darwin = source ? source.kind === 'darwin' : process.platform === 'darwin';
+  if (linux) return zombieFromProc(source?.procRoot ?? '/proc', pid);
+  if (darwin) return zombieFromPs(source?.ps ?? { command: '/bin/ps', prefix: [] }, pid);
   return false;
 }
 
@@ -818,6 +889,9 @@ export function callSQLiteHelper(kind: 'read' | 'backup', data: unknown): Helper
 export const __sqliteHelperTest = {
   pid: () => client?.pid,
   childGone: (pid: number | undefined) => childGone(pid),
+  setPosixStateSource: (source: PosixStateSource | undefined) => {
+    posixStateSource = source;
+  },
   lastDisposeConfirmed: () => lastDisposeConfirmed,
   setReclaimProbe: (probe: ((pid: number) => boolean) | undefined) => {
     reclaimProbe = probe;
@@ -834,6 +908,7 @@ export const __sqliteHelperTest = {
     reclaimProbe = undefined;
     beforeReclaimClaim = undefined;
     afterReclaimVerification = undefined;
+    posixStateSource = undefined;
     readinessDelay = 0;
     sourcePadding = 0;
     forcedFallbacks = 0;
@@ -878,6 +953,9 @@ export const __sqliteHelperTest = {
   },
   pauseProxyDuringBackupOnce: () => {
     faultOnce = 'pause-proxy';
+  },
+  delayReapOnce: () => {
+    faultOnce = 'delay-reap';
   },
   failureThenReapOnce: () => {
     raceOrderObserved = false;

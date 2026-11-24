@@ -552,6 +552,37 @@ test('an external kill during an acknowledged, locked backup never retries', asy
   }
 });
 
+test.skipIf(!['linux', 'darwin'].includes(process.platform))(
+  'dispose waits within its grace for a delayed proxy to reap the killed child',
+  () => {
+    const root = mkdtempSync(join(tmpdir(), 'xtea-delay-reap-'));
+    const source = join(root, 'source.sqlite');
+    const db = new DatabaseSync(source);
+    try {
+      db.exec('CREATE TABLE items(n INTEGER); INSERT INTO items VALUES (42)');
+      expect(runBoundedOperatorRead(db, 'SELECT 1 AS n')).toEqual([{ n: '1' }]);
+      const pid = helper.pid()!;
+      const before = helper.counts();
+      // The proxy kills the child on the acknowledgement but delays observing
+      // (and reaping) its exit: the child is a zombie while dispose decides.
+      helper.killOnAckOnce();
+      helper.delayReapOnce();
+      const target = join(root, 'backup.sqlite');
+      expect(() => copySQLiteSnapshotSync(source, target)).toThrow(
+        'SQLite backup helper exited after acknowledgment.',
+      );
+      expect(helper.counts().fallbacks).toBe(before.fallbacks);
+      expect(existsSync(target)).toBe(false);
+      // Not merely dead: the delayed proxy reaped it inside dispose's grace,
+      // so the PID left the table instead of lingering as a zombie.
+      expect(alive(pid)).toBe(false);
+    } finally {
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test('silent proxy loss before a read acknowledgement uses the read fallback', () => {
   const db = database();
   try {
@@ -1434,15 +1465,31 @@ test('the child watchdog exits on owner death even during synchronous SQLite', a
 test.skipIf(!['linux', 'darwin'].includes(process.platform))(
   'an unreaped zombie is confirmed gone while live and unknown PIDs are not',
   async () => {
-    // The shell execs into sleep, so the killed background sleep is never
-    // waited for and stays a genuine zombie until its parent exits.
-    const shell = spawn('sh', ['-c', 'sleep 5 & echo $!; exec sleep 5'], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
+    // The holder blocks in a synchronous read after spawning its child, so its
+    // event loop cannot reap: the killed child stays a genuine zombie until
+    // the fixture releases the gate and the holder exits.
+    const holder = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { spawn } = require('node:child_process');
+const { readSync } = require('node:fs');
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+child.unref();
+process.stdout.write(String(child.pid) + '\\n');
+const gate = Buffer.alloc(1);
+readSync(0, gate, 0, 1);
+process.exit(0);`,
+      ],
+      { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true },
+    );
+    // Registered immediately: if the holder exits early, the release below
+    // must not wait for an event that has already fired.
+    const holderExited = once(holder, 'exit');
+    let zombiePid = 0;
     try {
-      const [chunk] = (await once(shell.stdout!, 'data')) as [Buffer];
-      const zombiePid = Number(chunk.toString().trim());
+      const [chunk] = (await once(holder.stdout!, 'data')) as [Buffer];
+      zombiePid = Number(chunk.toString().trim());
       expect(zombiePid).toBeGreaterThan(0);
       process.kill(zombiePid, 'SIGKILL');
       const until = Date.now() + 2_000;
@@ -1450,11 +1497,106 @@ test.skipIf(!['linux', 'darwin'].includes(process.platform))(
         await new Promise((resolve) => setTimeout(resolve, 25));
       expect(alive(zombiePid)).toBe(true); // the zombie entry itself remains
       expect(helper.childGone(zombiePid)).toBe(true);
-      expect(helper.childGone(shell.pid!)).toBe(false);
+      expect(helper.childGone(holder.pid!)).toBe(false);
       expect(helper.childGone(undefined)).toBe(false);
     } finally {
-      if (shell.exitCode === null && shell.signalCode === null) shell.kill('SIGKILL');
-      await once(shell, 'exit'); // re-parenting lets init reap the zombie
+      // Release the gate so the holder exits and the re-parented zombie is
+      // reaped by init: the fixture held a real zombie and cleans it itself.
+      try {
+        holder.stdin.end();
+      } catch {
+        /* the holder may already be gone */
+      }
+      if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL');
+      await holderExited;
+      if (zombiePid > 0) await expectExit(zombiePid);
     }
   },
 );
+
+test('the /proc zombie check requires our namespace and a fully exited thread group', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-proc-zombie-'));
+  // A genuinely live child answers signal 0, so childGone can only return
+  // through the classifier: exactly the misreport that must stay impossible.
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  const writeStat = (entry: string, pid: number, state: string) => {
+    mkdirSync(join(root, entry), { recursive: true });
+    writeFileSync(join(root, entry, 'stat'), `${pid} (node) ${state} 1 1 1 0 0\n`);
+  };
+  try {
+    expect(child.pid).toBeGreaterThan(0);
+    // A chroot without /proc must not confirm an exit from ENOENT alone.
+    writeStat(String(child.pid), child.pid!, 'Z');
+    helper.setPosixStateSource({ kind: 'linux', procRoot: join(root, 'absent') });
+    expect(helper.childGone(child.pid!)).toBe(false);
+    // /proc describing another (or no) PID namespace classifies nothing.
+    helper.setPosixStateSource({ kind: 'linux', procRoot: root });
+    expect(helper.childGone(child.pid!)).toBe(false);
+    writeStat('self', 999_999_999, 'S');
+    expect(helper.childGone(child.pid!)).toBe(false);
+    writeStat('self', process.pid, 'S');
+    // The leader is a zombie, but another thread still runs SQLite I/O.
+    writeStat(`${child.pid}/task/${child.pid}`, child.pid!, 'Z');
+    writeStat(`${child.pid}/task/4242`, 4242, 'R');
+    expect(helper.childGone(child.pid!)).toBe(false);
+    // A missing task directory is not proof of a fully exited group either.
+    rmSync(join(root, String(child.pid)), { recursive: true, force: true });
+    writeStat(String(child.pid), child.pid!, 'Z');
+    expect(helper.childGone(child.pid!)).toBe(false);
+    // The whole thread group exited: only a zombie task entry remains.
+    writeStat(`${child.pid}/task/${child.pid}`, child.pid!, 'Z');
+    expect(helper.childGone(child.pid!)).toBe(true);
+  } finally {
+    helper.setPosixStateSource(undefined);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the ps zombie probe judges one state field and stays alive on failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-ps-zombie-'));
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  // The vitest setup redirects tmpdir to a \\?\-namespaced path, which Node
+  // cannot load as a module path; strip the prefix for the spawned fake ps.
+  const fake = (name: string, body: string) => {
+    const script = join(root, name);
+    writeFileSync(script, body);
+    return script.replace(/^\\\\\?\\/, '');
+  };
+  const viaPs = (script: string) =>
+    helper.setPosixStateSource({
+      kind: 'darwin',
+      ps: { command: process.execPath, prefix: [script] },
+    });
+  try {
+    expect(child.pid).toBeGreaterThan(0);
+    viaPs(fake('zombie.cjs', "process.stdout.write('Z+\\n');\n"));
+    expect(helper.childGone(child.pid!)).toBe(true);
+    viaPs(fake('alive.cjs', "process.stdout.write('S\\n');\n"));
+    expect(helper.childGone(child.pid!)).toBe(false);
+    viaPs(fake('lowercase.cjs', "process.stdout.write('z\\n');\n"));
+    expect(helper.childGone(child.pid!)).toBe(false);
+    viaPs(fake('words.cjs', "process.stdout.write('Z sleeping 1\\n');\n"));
+    expect(helper.childGone(child.pid!)).toBe(false);
+    // A missing ps, and a ps that ignores the timeout, both stay "alive".
+    helper.setPosixStateSource({
+      kind: 'darwin',
+      ps: { command: join(root, 'missing'), prefix: [] },
+    });
+    expect(helper.childGone(child.pid!)).toBe(false);
+    const start = performance.now();
+    viaPs(fake('slow.cjs', "setTimeout(() => process.stdout.write('Z\\n'), 30_000);\n"));
+    expect(helper.childGone(child.pid!)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(10_000);
+  } finally {
+    helper.setPosixStateSource(undefined);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    rmSync(root, { recursive: true, force: true });
+  }
+});
