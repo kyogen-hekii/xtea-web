@@ -294,13 +294,13 @@ test('retained TableOperator rejection is atomic across a reply and the legacy l
   const f = executionFixture('StatementReplyLegacy');
   f.root.scripts[0]!.text = `
     const t='${f.table.id}';
-    instance.createTableOperator('INSERT INTO '+t+' (ID,COUNT) VALUES (1,10)').execute();
-    const partial=session.createTableOperator('INSERT INTO '+t+' (ID,COUNT) VALUES (2,20),(1,21)');
+    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (1,10)').execute();
+    const partial=session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (2,20),(1,21)');
     const replay=instance.createTableOperator('Insert',t);
     replay.setValueOf('ID',1); replay.setValueOf('COUNT',99); replay.setSqlText(replay.getSqlText());
     instance.returnMap.put('RESULTS',[partial.execute(), replay.execute()]);
     const dialog=session.getOptionDialog(); dialog.addOption('Commit'); dialog.request('Continue after rejection');
-    instance.createTableOperator('INSERT INTO '+t+' (ID,COUNT) VALUES (3,30)').execute(); instance.commit();
+    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute(); instance.commit();
   `;
   const created = await page.request.post('/api/projects', { data: { name: f.document.id } });
   expect(created.ok()).toBe(true);

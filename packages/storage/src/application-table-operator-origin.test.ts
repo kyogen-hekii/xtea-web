@@ -1554,21 +1554,26 @@ test('FIX-1124b 1a: the classifier is private and the old public host entries ar
         readFileSync(path, 'utf8').includes('classifyTableOperatorConstruction'),
     );
   expect(offenders).toEqual([]);
-  // The definition module itself only declares the classifier (no call), and
-  // the old host entry is still exported and used by every bridge consumer.
+  // Neither 1a construction nor 1c statement dispatch is activated. The
+  // shared raw/replay adapter falls through to the old executor with no turn;
+  // generated Evaluator code selects its own unchanged legacy call.
   const self = readFileSync(definition, 'utf8');
   expect(self.match(/classifyTableOperatorConstruction/g)).toEqual([
     'classifyTableOperatorConstruction',
   ]);
+  expect(self.match(/bindOperatorStatementTurn/g)).toEqual(['bindOperatorStatementTurn']);
+  expect(self).toContain(
+    'const result = executeTableOperator(db, document, input, functionId, { replay });',
+  );
   expect(self).toContain('export function executeTableOperator');
-  for (const bridge of [
-    'application-execution.ts',
-    'application-rule-execution.ts',
-    'application-sql-replay.ts',
-    'application-table-evaluator.ts',
-  ])
-    expect(
-      readFileSync(fileURLToPath(new URL('./' + bridge, import.meta.url)), 'utf8'),
-      bridge,
-    ).toContain('executeTableOperator');
+  for (const [bridge, entry] of [
+    ['application-execution.ts', 'dispatchTableOperator('],
+    ['application-rule-execution.ts', 'dispatchTableOperator('],
+    ['application-sql-replay.ts', 'dispatchTableOperator('],
+    ['application-table-evaluator.ts', 'executeTableOperator('],
+  ] as const) {
+    const source = readFileSync(fileURLToPath(new URL('./' + bridge, import.meta.url)), 'utf8');
+    expect(source, bridge).toContain(entry);
+    expect(source, bridge).not.toContain('bindOperatorStatementTurn');
+  }
 });

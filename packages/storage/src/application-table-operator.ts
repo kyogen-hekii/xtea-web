@@ -10,7 +10,11 @@ import {
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { nativeFieldWriteValue } from './application-physical-values';
-import { compileOperatorWrite, iterateOperatorWrite } from './application-operator-write-sql';
+import {
+  compileOperatorWrite,
+  isOperatorDml,
+  iterateOperatorWrite,
+} from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
   driverPromptTrim,
@@ -198,9 +202,23 @@ type OperatorValue = number | Record<string, ReturnType<typeof scriptOperatorVal
 export type OperatorStatementResult =
   | { kind: 'success'; value: OperatorValue; effect?: OperatorStatementEffect }
   | { kind: 'rejected'; diagnostic: StatementDiagnostic }
-  | { kind: 'failure'; error: Error };
+  | { kind: 'native-exception' | 'failure'; error: Error };
 
 type StatementAttempt = { effect?: OperatorStatementEffect };
+class NativeReadOnlyOperatorWrite extends Error {}
+
+function jdbcMethodRejection(
+  reason: 'jdbc-query-requires-read' | 'jdbc-update-requires-write',
+  text?: string,
+): never {
+  throw markOperatorStatementRefusal(
+    new Error('TableOperator SQL: JDBC method and statement are incompatible.'),
+    sourceIllegal(reason),
+    text === undefined
+      ? { source: 'verified-replay', offset: 0 }
+      : { source: 'raw-sql', offset: text.length - text.trimStart().length },
+  );
+}
 
 export function executeOperatorStatement(
   db: DatabaseSync,
@@ -239,6 +257,7 @@ export function executeOperatorStatement(
       throw error;
     }
   } catch (error) {
+    if (error instanceof NativeReadOnlyOperatorWrite) return { kind: 'native-exception', error };
     const failure = terminalHostError(error);
     if (operatorStatementTurn(db) === turn) statementFailures.set(turn, failure);
     return { kind: 'failure', error: failure };
@@ -251,7 +270,7 @@ export function consumeOperatorStatement(
   turn: OperatorStatementTurn,
   noteWrite: () => void,
 ): OperatorValue {
-  if (result.kind === 'failure') throw result.error;
+  if ('error' in result) throw result.error;
   try {
     if (result.kind === 'rejected') {
       processLogs.get(turn)?.(result.diagnostic);
@@ -329,21 +348,92 @@ export function executeTableOperator(
     if (statementPolicy) replayPolicies.set(plan, statementPolicy);
     options.capture?.(plan);
   };
-  const writeOperation = ['insert', 'update', 'delete'].includes(input.operation.toLowerCase());
+  const declared = input.operation.toLowerCase();
+  const writeOperation = isOperatorDml(declared);
+  const text = input.sqlText || undefined;
+  const hasReplacement = !!attempt && (text !== undefined || replay !== undefined);
+  const constructorTable = attempt
+    ? document.tables.find((table) =>
+        input.sqlConstructor
+          ? table.id.toUpperCase() === input.table.toUpperCase()
+          : table.id === input.table,
+      )
+    : undefined;
+  if (attempt && writeOperation) {
+    operatorInputLimit('SQL', text?.length ?? 0);
+    operatorInputLimit('addWhere', input.additionalWhere?.length ?? 0);
+    operatorInputLimit('keys', input.keys.length);
+    operatorInputLimit('values', Object.keys(input.values ?? {}).length);
+    if (constructorTable?.attributes.DB)
+      throw new NativeReadOnlyOperatorWrite(
+        'TableOperator SQL: 読み取り専用DBには更新できません。',
+      );
+  }
+  if (hasReplacement) {
+    operatorInputLimit('SQL', text?.length ?? 0);
+    if (!writeOperation && declared !== 'select' && declared !== 'count')
+      throw terminalHostError(
+        new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation),
+      );
+    if (!constructorTable && (!input.sqlConstructor || writeOperation))
+      throw new Error('TableOperator SQL: 構築時のテーブルを確認できません。');
+  }
   if (
+    !attempt &&
     replay &&
-    (input.operation.toLowerCase() !== replay.operation ||
+    (declared !== replay.operation ||
       (!input.sqlConstructor &&
         writeOperation &&
         input.table.toUpperCase() !== replay.table.toUpperCase()))
   )
     throw new Error('TableOperator SQL: 操作種別またはテーブルが一致しません。');
-  if ((input.sqlText && !writeOperation) || (replay && 'query' in replay)) {
+  // Lexing only selects which validated compiler to try. The parsed plan
+  // proves kind and authorization; a token prefix cannot nominate −1.
+  const dmlCandidate =
+    hasReplacement && !replay && text !== undefined && /^\s*(INSERT|UPDATE|DELETE)\b/i.test(text);
+  const queryCandidate =
+    hasReplacement && !replay && text !== undefined && /^\s*(SELECT|WITH)\b/i.test(text);
+  const explicitDml =
+    replay && 'write' in replay
+      ? replay.write
+      : dmlCandidate
+        ? compileOperatorWrite(db, document, text!, undefined, undefined, lowerDecimalReal, true)
+        : undefined;
+  if (attempt && explicitDml && !writeOperation) {
+    if (constructorTable?.attributes.DB)
+      throw new Error('TableOperator SQL: 構築時のDBと更新対象DBが一致しません。');
+    assertMainWrite(db, document.id, explicitDml.table, 'TableOperator SQL');
+    // Authorize the compiled target and its actual columns before giving a
+    // method-mismatch result. Preparation alone has no statement effects.
+    db.prepare(explicitDml.insertRows?.[0]?.sql ?? explicitDml.sql);
+    jdbcMethodRejection('jdbc-query-requires-read', replay ? undefined : text);
+  }
+  if (
+    (!explicitDml && text && (!writeOperation || queryCandidate)) ||
+    (replay && 'query' in replay)
+  ) {
     registerQueryFunctions(db);
     const query =
       replay && 'query' in replay
         ? replay.query
-        : compileOperatorRead(db, document, input.sqlText!, undefined, lowerDecimalReal, !!attempt);
+        : compileOperatorRead(
+            db,
+            document,
+            text!,
+            undefined,
+            lowerDecimalReal,
+            !!attempt,
+            constructorTable ? (constructorTable.attributes.DB ?? '') : undefined,
+          );
+    if (
+      constructorTable &&
+      query.sources.some(
+        (id) =>
+          (document.tables.find((table) => table.id === id)?.attributes.DB ?? '') !==
+          (constructorTable.attributes.DB ?? ''),
+      )
+    )
+      throw new Error('TableOperator SQL: 構築時のDBと参照先DBが一致しません。');
     // Explicit SQL overrides the operation-name constructor's filters and projections.
     // Authorize the exact prepared statement before it leaves this connection.
     // Execution is isolated: a synchronous SQLite loop cannot be interrupted
@@ -368,6 +458,8 @@ export function executeTableOperator(
       undefined,
       query.remote.length ? query.remote : undefined,
     );
+    if (attempt && writeOperation)
+      jdbcMethodRejection('jdbc-update-requires-write', replay ? undefined : text);
     // Resolve physical owners only after the read authorizer is removed; schema
     // inspection inside the authorized callback is intentionally prohibited.
     for (const [index, column] of outputColumns.entries()) {
@@ -424,8 +516,8 @@ export function executeTableOperator(
       ),
     );
   }
-  const operation = input.operation.toLowerCase();
-  if (writeOperation) {
+  const operation = (attempt ? explicitDml?.operation : undefined) ?? declared;
+  if (writeOperation && !attempt) {
     // Input limits precede table resolution: an oversized write operand must
     // refuse terminally before an ordinary missing-table error can be caught.
     operatorInputLimit('SQL', input.sqlText?.length ?? 0);
@@ -440,21 +532,21 @@ export function executeTableOperator(
   // Resolve SQL constructors from the validated AST, never a guest regex:
   // quoted identifiers and SQLite's case-insensitive names are legal here.
   const explicit =
-    replay && 'write' in replay
-      ? replay.write
-      : input.sqlText && writeOperation
-        ? compileOperatorWrite(
-            db,
-            document,
-            input.sqlText,
-            operation,
-            undefined,
-            lowerDecimalReal,
-            !!attempt,
-          )
-        : null;
+    explicitDml ??
+    (input.sqlText && writeOperation
+      ? compileOperatorWrite(
+          db,
+          document,
+          input.sqlText,
+          operation,
+          undefined,
+          lowerDecimalReal,
+          !!attempt,
+        )
+      : null);
   if (input.resolveTable && explicit) return explicit.table.id;
   if (
+    !attempt &&
     explicit &&
     !input.sqlConstructor &&
     explicit.table.id.toUpperCase() !== input.table.toUpperCase()
@@ -469,7 +561,16 @@ export function executeTableOperator(
           input.additionalWhere,
           `SELECT 1 FROM ${quote(table.id)} WHERE (`,
           false,
-          (sql, origin) => compileOperatorRead(db, document, sql, origin, false, !!attempt),
+          (sql, origin) =>
+            compileOperatorRead(
+              db,
+              document,
+              sql,
+              origin,
+              false,
+              !!attempt,
+              attempt ? (table.attributes.DB ?? '') : undefined,
+            ),
         )
       : null;
   const extraWrite =
@@ -668,7 +769,7 @@ export function executeTableOperator(
         capture({
           operation,
           table: table.id,
-          write: { table, sql, params: bound, where: writeWhere, whereParams: params },
+          write: { table, operation, sql, params: bound, where: writeWhere, whereParams: params },
           concatenates: !!input.additionalWhere?.includes('||'),
         });
       const renderedWhere = [

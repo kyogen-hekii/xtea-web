@@ -121,6 +121,15 @@ test('FIX-1124c 1c read rejection retains relation and retries only the selected
         session.setAttribute('Result',JSON.stringify([before,found,label,exhausted]));
       `),
       ).toEqual([1, true, 'fresh', false]);
+      expect(
+        run(`
+        const e=instance.createTableEvaluator('${table.id}'); e.addKeyValue('ID',6);
+        const before=e.select(), empty=e.next();
+        instance.createTableOperator("INSERT INTO ${table.id} (ID,CATEGORY,AMOUNT,NOTE) VALUES (6,'A',0,'inserted')").execute();
+        const found=e.next(), label=e.getFieldOf('${table.id}_NOTE').getValue(), exhausted=e.next();
+        session.setAttribute('Result',JSON.stringify([before,empty,found,label,exhausted]));
+      `),
+      ).toEqual([0, false, true, 'inserted', false]);
     });
   } finally {
     unbind();

@@ -2254,7 +2254,10 @@ function typeParsedSql(
     if (kind === 'nonComparable')
       return typeRefusal(
         `${operation}: この型は原本で比較・重複比較できません（位置 ${operandOffset(operand, operation) + 1}）。`,
-        extra?.proof ?? sourceIllegal('noncomparable-type'),
+        extra?.proof ??
+          (operation === 'LIKE' || operation === 'NOT LIKE'
+            ? legalUnsupported('long-character-like')
+            : sourceIllegal('noncomparable-type')),
         at(operand, operation),
         extra?.proof ? 'terminal' : 'd16',
       );

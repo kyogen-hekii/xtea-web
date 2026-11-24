@@ -167,6 +167,7 @@ class TranslatedReadSql {
     input: SqlInput | AdmittedReadCompilation,
     lowerDecimalReal: boolean,
     statementAdmission: boolean,
+    selectedDatabase?: string,
   ) {
     return TranslatedReadSql.compile((projection) =>
       transformTypedOperatorSql(document, text, tables, false, undefined, {
@@ -182,7 +183,7 @@ class TranslatedReadSql {
                 tokens,
                 0,
                 tree,
-                { db, documentId: document.id },
+                { db, documentId: document.id, selectedDatabase },
               );
             }
           : undefined,
@@ -246,6 +247,7 @@ export function compileOperatorRead(
   input?: SqlInput,
   lowerDecimalReal?: boolean,
   statementAdmission?: boolean,
+  selectedDatabase?: string,
 ): ReturnType<typeof resolveTranslatedOperatorRead>;
 export function compileOperatorRead(
   db: DatabaseSync,
@@ -254,6 +256,7 @@ export function compileOperatorRead(
   input: SqlInput | AdmittedReadCompilation = { kind: 'read', text },
   lowerDecimalReal = false,
   statementAdmission = false,
+  selectedDatabase?: string,
 ) {
   const tables = 'tree' in input ? input.tables : operatorTables(db, document);
   const translated = TranslatedReadSql.guest(
@@ -264,6 +267,7 @@ export function compileOperatorRead(
     input,
     lowerDecimalReal,
     statementAdmission,
+    selectedDatabase,
   );
   if ('tree' in input) return;
   return resolveTranslatedOperatorRead(db, document, translated, tables);
@@ -315,12 +319,13 @@ function authorizeOperatorConstruction(
   tokens: readonly SqlToken[],
   leading: number,
   tree?: AdmittedOperatorRead['tree'],
-  statement?: { db: DatabaseSync; documentId: string },
+  statement?: { db: DatabaseSync; documentId: string; selectedDatabase?: string },
 ) {
   // Only execute admission checks installed column rights here. Walk masked
   // and ordinary query nodes together before an early type refusal can be −1.
   const restricted = new Set<string>();
   const fields = new Set<string>();
+  let implicitJoin = false;
   const locations = new Map<string, { name: string; offset: number }[]>();
   const atOffset = new Map<number, { name: string; offset: number }>();
   for (const [i, token] of tokens.entries()) {
@@ -368,10 +373,21 @@ function authorizeOperatorConstruction(
       const name = operatorRelationKey(relation.table);
       if (!cte && !tables.has(name) && protectedOperatorRoot(name))
         assertOperatorDefinitionRoot(name, false, relationOffset(relation, source));
-      if (!statement || cte) return;
+      if (!statement) return;
+      if (typeof relation.join === 'string' && relation.join.includes('NATURAL'))
+        implicitJoin = true;
+      if (cte) return;
       const table = tables.get(name);
       if (!table)
         return operatorRefusal('authorization', 'TableOperator SQL: 未許可の参照テーブルです。');
+      if (
+        statement.selectedDatabase !== undefined &&
+        (table.attributes.DB ?? '') !== statement.selectedDatabase
+      )
+        return operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 構築時のDBと参照先DBが一致しません。',
+        );
       for (const field of credentialSqlColumns(statement.db, statement.documentId, table.id))
         restricted.add(field);
     },
@@ -446,7 +462,10 @@ function authorizeOperatorConstruction(
     registeredFunctions,
   );
   if (refusal) operatorRefusal('authorization', refusal);
-  if (restricted.size && (fields.has('*') || [...restricted].some((field) => fields.has(field))))
+  if (
+    restricted.size &&
+    (implicitJoin || fields.has('*') || [...restricted].some((field) => fields.has(field)))
+  )
     operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
 }
 

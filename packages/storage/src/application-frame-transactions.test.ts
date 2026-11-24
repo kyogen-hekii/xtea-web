@@ -45,12 +45,18 @@ import {
 } from './application-runtime';
 import { bindSession, newRuntimeSession } from './application-session';
 import { RuleExecution } from './application-rule-execution';
-import { createXf000VmOwner } from './application-execution';
+import { createXf000VmOwner, ScriptExecution } from './application-execution';
 import { RegisteredOfferProjection } from './application-offer-projection';
 import { OwnerClose } from './application-owner-close';
 import { bindTransactionGuard } from './connection-authorization';
-import { executeTableOperator } from './application-table-operator';
 import { isTerminalHostError, StorageError } from './errors';
+import {
+  bindOperatorStatementTurn,
+  executeTableOperator,
+  privateOperatorStatementPolicy,
+  type OperatorStatementEffect,
+} from './application-table-operator';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
 
 const script = (text: string, event = 'execute', phase = ''): ModelScript => ({
   id: randomUUID(),
@@ -622,6 +628,163 @@ test('R13 RV-01: XF310 caller to XF200 commits registration before its successor
   expect(f.session()).toMatchObject({ registered: 'yes', successor: 'kept', parent: 'kept' });
   expect(f.session().pending).toBe('discard');
 });
+
+test.each(['resume', 'commit', 'rollback'] as const)(
+  'FIX-1124c 1c2 XF310 AR effective DELETE survives the dirty wait (%s)',
+  async (mode) => {
+    const prefix = 'ParkReplacement';
+    const noteTable = prefix + '_NOTE';
+    const day = '2026-10-01';
+    const f = aggregateSetup(prefix, (definition) => {
+      const doc = definition.documents[0]!;
+      const fn = doc.functions.find((item) => item.type === 'XF310')!;
+      fn.scripts.push(
+        script(
+          `
+      const op=session.createTableOperator('Update','${doc.tables[0]!.id}');
+      op.setSqlText("DELETE FROM ${noteTable} WHERE DAY='${day}'");
+      if(op.execute()!==1) throw Error('Expected effective DELETE');
+    `,
+          'AR',
+          'AR()',
+        ),
+      );
+      if (mode === 'commit')
+        fn.scripts.push(
+          script(
+            `
+      if (${prefix}_PROJECT_TITLE.value==='resumed') { instance.commit(); throw Error('Close after the explicit checkpoint'); }
+    `,
+            'BU',
+            'AR()',
+          ),
+        );
+    });
+    f.store.writeApplicationRecord(f.id, prefix + '_NOTE_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { DAY: day, REF: 'A', TEXT: 'delete me' },
+    });
+    const path = join(f.store.root, f.id, 'data.sqlite3');
+    const view = openDatabase(path);
+    const reader = openDatabase(path, true);
+    const diagnosticStore = new StatementDiagnosticStore(path + '.statement-test');
+    const record = diagnosticStore.createRecord();
+    const session = newRuntimeSession(view, f.document, 1);
+    const committedSession = newRuntimeSession(reader, f.document, 1);
+    committedSession.principalRole = 'runtime';
+    bindSession(reader, committedSession, f.document);
+    const identity = {
+      projectId: f.id,
+      sessionId: session.id,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const { port } = testApplicationWorkspacePort(view, identity);
+    const coordinator = new ApplicationTransactionCoordinator(port, identity);
+    const borrow = coordinator.borrow(f.fn.id);
+    if (borrow.kind !== 'owned') throw new Error('No borrowed Session view.');
+    // The real legacy run opens the (currently empty) transaction on this view
+    // and owns the legacy checkpoints; the private test port owns view admission.
+    // No Workspace/legacy publication reroute and no production checkpoint hook.
+    view.exec('ROLLBACK');
+    const effects: OperatorStatementEffect[] = [];
+    const turn = Object.freeze({
+      policy: privateOperatorStatementPolicy(view),
+      record,
+      onEffect: (effect: OperatorStatementEffect) => effects.push(effect),
+      assertActive: () => {
+        if (!coordinator.activeEpoch(borrow.owner) || !view.isTransaction)
+          throw new Error('No statement right.');
+      },
+    });
+    const detach = bindOperatorStatementTurn(view, turn);
+    const sqlNote = quote(physicalTable(view, f.document.id, noteTable));
+    const capture = (conn: DatabaseSync) => ({
+      rows: conn.prepare(`SELECT DAY,TEXT FROM ${sqlNote} ORDER BY DAY`).all(),
+      history: conn
+        .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY rowid')
+        .all(),
+      version: conn
+        .prepare('SELECT token FROM xtea_app_versions WHERE table_id=? AND record_key=?')
+        .get(noteTable, JSON.stringify([day]))?.token,
+    });
+    try {
+      const before = capture(reader);
+      expect(before.rows).toEqual([{ DAY: day, TEXT: 'delete me' }]);
+      expect(before.version).toEqual(expect.any(String));
+      const run = new ScriptExecution(
+        view,
+        f.document,
+        session,
+        f.fn.id,
+        { TENANT: '2026', CODE: 'A' },
+        () => {},
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      const waiting = await run.start();
+      expect(waiting, waiting.error).toMatchObject({
+        status: 'waiting',
+        commits: 0,
+        pending: { dialog: { kind: 'aggregate' } },
+      });
+      expect(run.runtimeIdleAggregate).toBe(false); // parkAggregate cannot drop a real pending write.
+      const pending = coordinator.manual(borrow.owner, capture);
+      expect(pending.rows).toEqual([]);
+      expect(pending.version).toEqual(expect.any(String));
+      expect(pending.version).not.toBe(before.version);
+      expect(pending.history).toEqual([
+        ...before.history,
+        expect.objectContaining({ operation: 'operator-delete' }),
+      ]);
+      expect(JSON.parse(String(pending.history.at(-1)!.before_json))).toMatchObject({
+        table: noteTable,
+        rows: [{ DAY: day, TEXT: 'delete me' }],
+      });
+      expect(capture(reader)).toEqual(before);
+      const reply: ExecutionReply =
+        mode === 'rollback'
+          ? { stepId: waiting.pending!.stepId, cancel: true, values: {} }
+          : {
+              stepId: waiting.pending!.stepId,
+              cancel: false,
+              values: {},
+              action: 'save',
+              aggregate: f.input(waiting, 'resumed'),
+            };
+      const completed = await run.reply(reply);
+      expect(completed, completed.error).toMatchObject({
+        status: 'completed',
+        commits: mode === 'rollback' ? 0 : 1,
+      });
+      if (mode === 'commit') {
+        expect(completed.errorDiagnostics).toEqual([
+          expect.stringContaining('Close after the explicit checkpoint'),
+        ]);
+        expect(capture(reader)).toEqual(pending);
+      } else if (mode === 'rollback') expect(capture(reader)).toEqual(before);
+      else {
+        const after = capture(reader);
+        expect(after.rows).toEqual([]);
+        expect(after.version).toBe(pending.version);
+        expect(after.history.slice(0, pending.history.length)).toEqual(pending.history);
+        expect(after.history.filter((row) => row.operation === 'operator-delete')).toHaveLength(1);
+      }
+      expect(await run.reply(reply)).toEqual(completed);
+      expect(effects).toEqual([{ operation: 'delete', count: 1, tables: [noteTable], lane: view }]);
+      expect(diagnosticStore.read(record.id)).toEqual([]);
+    } finally {
+      detach();
+      coordinator.retire(borrow.owner);
+      diagnosticStore.close();
+      reader.close();
+      view.close();
+    }
+  },
+);
 
 test('parking XF310 is not a DB checkpoint: ordinary cancel retains read-rule Session memory without SQL writes', async () => {
   const f = aggregateSetup('ParkSession', (definition) =>

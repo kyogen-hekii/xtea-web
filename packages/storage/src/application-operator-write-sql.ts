@@ -22,6 +22,7 @@ import type { ModelDocument, ModelTable } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { assertGuestOperatorFunctions, bindQueryValue } from './application-sql';
 import { assertRuntimeReadFields } from './application-reference-table';
+import { credentialSqlColumns } from './connection-sql-policy';
 import {
   isLoweredDecimalRealCast,
   transformTypedOperatorSql,
@@ -79,6 +80,10 @@ function writeRefusal(
 }
 
 const name = operatorRelationKey;
+export type OperatorDml = 'insert' | 'update' | 'delete';
+export function isOperatorDml(operation: string): operation is OperatorDml {
+  return operation === 'insert' || operation === 'update' || operation === 'delete';
+}
 const expressionLimit = 256;
 const literalTypes = new Set(['number', 'bigint', 'single_quote_string', 'null']);
 export function preflightWriteExpressions(ast: Node) {
@@ -138,7 +143,7 @@ export function preflightWriteExpressions(ast: Node) {
  * The public compiler still checks helpers before this and quotas after it. */
 export function parseOperatorWrite(
   text: string,
-  operation: string,
+  operation: string | undefined,
   refuse?: (message: string) => never,
 ): Node {
   const leading = text.length - text.trimStart().length;
@@ -157,7 +162,10 @@ export function parseOperatorWrite(
       leading + (offset ?? 0),
     );
   });
-  if (Array.isArray(ast) || name(ast.type) !== name(operation)) {
+  if (
+    Array.isArray(ast) ||
+    (operation === undefined ? !isOperatorDml(ast.type) : name(ast.type) !== name(operation))
+  ) {
     if (refuse) return refuse('TableOperator SQL: 操作種別と更新文が一致しません。');
     return writeRefusal(
       '操作種別と更新文が一致しません。',
@@ -213,7 +221,7 @@ export function compileOperatorWrite(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-  operation: string,
+  operation: string | undefined,
   input: SqlInput = { kind: 'write', text },
   lowerDecimalReal = false,
   statementAdmission = false,
@@ -230,7 +238,7 @@ export function compileOperatorWrite(
         assertStatementWriteColumns(db, document, writeTarget(document, ast), ast);
       scanParsedWrite(document, text, ast, tokens);
     },
-    (ast) => compileParsedWrite(db, document, text, operation, ast, lowerDecimalReal),
+    (ast) => compileParsedWrite(db, document, text, operation ?? ast.type, ast, lowerDecimalReal),
   );
 }
 
@@ -261,6 +269,13 @@ function assertStatementWriteColumns(
   table: ModelTable,
   ast: Node,
 ) {
+  // Do not silently drop SQL that the single-root lowering cannot represent.
+  if (
+    ast.with?.length ||
+    (ast.type === 'delete' &&
+      (ast.from?.length !== 1 || ast.from[0].db || name(ast.from[0].table) !== name(table.id)))
+  )
+    throw terminalHostError(new Error('TableOperator SQL: 更新対象の関係を確認できません。'));
   const columns: string[] = Array.isArray(ast.columns) ? [...ast.columns] : [];
   for (const set of ast.set ?? []) columns.push(set.column);
   const stack = [ast.where, ...(ast.set ?? []).map((set: Node) => set.value), ast.values];
@@ -272,6 +287,8 @@ function assertStatementWriteColumns(
     if (node.type === 'double_quote_string') columns.push(String(node.value));
     stack.push(...Object.values(node));
   }
+  if (ast.type !== 'update' && credentialSqlColumns(db, document.id, table.id).length)
+    throw terminalHostError(new Error('TableOperator SQL: 保護されたテーブルは更新できません。'));
   assertRuntimeReadFields(db, document, table, columns);
   assertMainWrite(db, document.id, table, 'TableOperator SQL');
 }
@@ -340,6 +357,7 @@ function compileWriteBody(
   lowerDecimalReal = false,
 ): {
   table: ModelTable;
+  operation: OperatorDml;
   sql: string;
   params: SQLInputValue[];
   where: string;
@@ -583,6 +601,7 @@ function compileWriteBody(
     });
     return {
       table,
+      operation: 'insert',
       sql: `INSERT INTO ${physical} (${cols.map((f: ModelTable['fields'][number]) => quote(f.id)).join(',')}) VALUES ${tuples.join(',')}`,
       params,
       insertRows,
@@ -620,6 +639,7 @@ function compileWriteBody(
       );
     return {
       table,
+      operation: 'update',
       sql: `UPDATE ${physical} SET ${assignments.join(', ')}${where}`,
       params,
       where,
@@ -628,5 +648,12 @@ function compileWriteBody(
   }
   if (ast.from?.length !== 1 || name(ast.from[0].table) !== name(table.id))
     throw new Error('TableOperator SQL: 外部テーブル参照は禁止です。');
-  return { table, sql: `DELETE FROM ${physical}${where}`, params, where, whereParams };
+  return {
+    table,
+    operation: 'delete',
+    sql: `DELETE FROM ${physical}${where}`,
+    params,
+    where,
+    whereParams,
+  };
 }

@@ -4,7 +4,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newDocument, newField, newFunction, newTable, type ModelTable } from '@xtea/model';
+import {
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  type ModelDocument,
+  type ModelTable,
+} from '@xtea/model';
+import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import {
   borrowedAuditDelta,
@@ -126,7 +134,11 @@ test('RV-10 rejected replay INSERT leaves the DB unchanged and a child timer can
   }
 });
 
-function setup(id: string, configure?: (table: ModelTable) => void, commitProbe = false) {
+function setup(
+  id: string,
+  configure?: (table: ModelTable, document: ModelDocument) => void,
+  commitProbe = false,
+) {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-write-')));
   const project = store.create({ name: id }).id;
   const document = newDocument('runtime', id, id);
@@ -138,8 +150,8 @@ function setup(id: string, configure?: (table: ModelTable) => void, commitProbe 
     { ...newField('DAY', 'Day'), type: 'DATE', size: 10 },
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
-  configure?.(table);
   document.tables = [table];
+  configure?.(table, document);
   if (commitProbe) {
     const fn = newFunction('CommitProbe', table, 'XF000');
     fn.scripts = [
@@ -312,7 +324,10 @@ test('FIX-1124c 1b keeps actual business constraints separate from replay text a
   }
 });
 
-function privateStatementFixture(id: string, configure?: (table: ModelTable) => void) {
+function privateStatementFixture(
+  id: string,
+  configure?: (table: ModelTable, document: ModelDocument) => void,
+) {
   const f = setup(id, configure);
   const path = String(f.db.prepare('PRAGMA database_list').get()!.file);
   const sidecar = path + '.statement-test';
@@ -423,6 +438,7 @@ test('FIX-1124c 1c later tuple rejection and replay survive A/B commit and repea
       result: { COUNTS: [-1, -1] },
     });
     expect(done.result).not.toHaveProperty('CAUGHT');
+    expect(done.errorDiagnostics).toBeUndefined(); // No owner exception helper.
     for (const entry of entries)
       expect(done.logs.filter((line) => line.includes(entry.id))).toHaveLength(1);
     expect(done.logs.join('\n')).not.toContain('duplicate secret');
@@ -451,6 +467,36 @@ test('FIX-1124c 1c later tuple rejection and replay survive A/B commit and repea
     }
   } finally {
     f.close();
+  }
+});
+
+test('FIX-1124c 1c the diagnostic record is not limited by an inline log or notice cap', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'xtea-diagnostics-')), 'records.sqlite');
+  const store = new StatementDiagnosticStore(path);
+  const record = store.createRecord();
+  const refusal = {
+    kind: 'business-constraint',
+    reason: 'unique',
+    source: 'raw-sql',
+    offset: 12,
+  } as const;
+  const entries = [];
+  try {
+    for (let i = 0; i < 225; i++) entries.push(record.append(record.nextAttempt(), refusal));
+    expect(record.append(225, refusal)).toEqual(entries[224]);
+  } finally {
+    store.close();
+  }
+  const reopened = new StatementDiagnosticStore(path);
+  try {
+    const first = reopened.read(record.id);
+    const second = reopened.read(record.id, first.at(-1)!.attempt);
+    const last = reopened.read(record.id, second.at(-1)!.attempt);
+    expect([...first, ...second, ...last]).toEqual(entries);
+    expect(new Set(entries.map(({ id }) => id)).size).toBe(225);
+    expect(reopened.read(record.id, 225)).toEqual([]);
+  } finally {
+    reopened.close();
   }
 });
 
@@ -578,6 +624,185 @@ test('FIX-1124c 1c the generated Evaluator rejection releases only its statement
     expect(f.diagnostics.read(f.record.id)).toHaveLength(1);
   } finally {
     rules.close();
+    f.close();
+  }
+});
+
+function withOther(table: ModelTable, document: ModelDocument) {
+  const other = newTable('Other', 'Other');
+  other.fields = structuredClone(table.fields);
+  other.keys = structuredClone(table.keys);
+  document.tables.push(other);
+}
+
+test.each([
+  ['XF000', 'raw'],
+  ['XF000', 'replay'],
+  ['rule', 'raw'],
+  ['rule', 'replay'],
+] as const)(
+  'FIX-1124c 1c2 %s %s dispatch registers the authorized effective DELETE exactly once',
+  async (bridge, source) => {
+    const f = privateStatementFixture('Replacement', withOther);
+    const sql = `DELETE FROM ${f.table.id} WHERE ID=1`;
+    const other = quote(physicalTable(f.db, f.document.id, 'Other'));
+    const text = `
+    const a=instance.createTableOperator('Update','Other');
+    ${
+      source === 'raw'
+        ? `a.setSqlText('${sql}');`
+        : `
+      const mint=session.createTableOperator('Delete','${f.table.id}'); mint.addKeyValue('ID',1);
+      a.setSqlText(mint.getSqlText());`
+    }
+    const count=a.execute(), zero=a.execute();
+    const read=instance.createTableOperator('Count','Other').execute();
+    instance.returnMap.put('RESULT',[count,zero,read]);
+  `;
+    try {
+      f.db.exec(
+        `INSERT INTO ${f.physical}(ID,NOTE) VALUES (1,'delete me'),(2,'keep'); INSERT INTO ${other}(ID,NOTE) VALUES(1,'different table');`,
+      );
+      const prefix = f.snapshot();
+      if (bridge === 'XF000') {
+        const owner = f.run(text + 'instance.commit();');
+        expect(await owner.start()).toMatchObject({
+          status: 'completed',
+          commits: 1,
+          result: { RESULT: [1, 0, 1] },
+        });
+      } else {
+        const rules = new RuleExecution(f.db, f.document);
+        const noteWrite = vi.fn();
+        rules.enableSyncControl(() => {
+          throw new Error('Unexpected owner control.');
+        }, noteWrite);
+        try {
+          transaction(f.db, () => {
+            rules.run([f.script(text)], 'table rule');
+            expect(rules.returnMap()).toMatchObject({ RESULT: [1, 0, 1] });
+            expect(f.snapshot()).toEqual(prefix);
+          });
+          expect(noteWrite).toHaveBeenCalledTimes(1);
+        } finally {
+          rules.close();
+        }
+      }
+      const after = f.snapshot();
+      expect(after.rows).toEqual([{ ID: 2, NOTE: 'keep' }]);
+      expect(Number(f.db.prepare(`SELECT COUNT(*) AS n FROM ${other}`).get()!.n)).toBe(1);
+      expect(after.audit).toHaveLength(1);
+      expect(after.audit[0]).toMatchObject({
+        operation: 'operator-delete',
+        after_json: JSON.stringify({ table: f.table.id, rows: [] }),
+      });
+      expect(JSON.parse(String(after.audit[0]!.before_json))).toMatchObject({
+        table: f.table.id,
+        rows: [{ ID: '1', NOTE: 'delete me' }],
+      });
+      expect(after.versions).toEqual([
+        { table_id: f.table.id, record_key: '["1"]', token: expect.any(String) },
+      ]);
+      expect(f.effects).toEqual([
+        { operation: 'delete', count: 1, tables: [f.table.id], lane: f.db },
+      ]);
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each(['target', 'column'] as const)(
+  'FIX-1124c 1c2 unauthorized %s cannot inherit the constructor grant',
+  async (denial) => {
+    const f = privateStatementFixture('ReplacementDeny', (table, document) => {
+      withOther(table, document);
+      table.fields.push({ ...newField('TXPASSWORD', 'Password'), size: 100 });
+    });
+    const { db, document, table, physical } = f;
+    try {
+      db.exec(`INSERT INTO ${physical}(ID,NOTE,TXPASSWORD) VALUES (1,'keep','protected')`);
+      document.attributes.UserTable = table.id;
+      const before = f.snapshot();
+      const sql =
+        denial === 'target'
+          ? 'DELETE FROM xtea_app_history'
+          : `UPDATE ${table.id} SET NOTE='changed' WHERE TXPASSWORD='protected'`;
+      const run = f.run(`
+      try { const op=instance.createTableOperator('Update','Other'); op.setSqlText(${JSON.stringify(sql)}); op.execute(); } catch(e) {}
+      try { instance.commit(); } catch(e) {}
+      instance.returnMap.put('TAIL',true);
+    `);
+      bindCredentialSqlPolicy(db, document, true);
+      const result = await run.start();
+      expect(result, result.error).toMatchObject({ status: 'failed', commits: 0 });
+      expect(result.error).toMatch(
+        denial === 'target' ? /定義されていないテーブル/ : /TXPASSWORD.*prohibited/,
+      );
+      expect(f.snapshot()).toEqual(before);
+      expect(f.effects).toEqual([]);
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test('FIX-1124c 1c2 SELECT/COUNT vs DML, write vs WITH, and read-only native exception are distinct', async () => {
+  const f = privateStatementFixture('ReplacementMethod', withOther);
+  const t = f.table.id;
+  const remote = structuredClone(f.table);
+  remote.id = 'ReadOnly';
+  remote.attributes.DB = 'bound-subdb';
+  f.document.tables.push(remote);
+  try {
+    f.db.exec(`INSERT INTO ${f.physical}(ID) VALUES(1)`);
+    const before = f.snapshot();
+    const run = f.run(`
+      const p=instance.returnMap;
+      for (const op of ['Select','Count']) {
+        const a=instance.createTableOperator(op,'Other'); a.setSqlText('DELETE FROM ${t} WHERE ID=1'); p.put(op,a.execute());
+      }
+      const w=session.createTableOperator('Update','Other');
+      w.setSqlText('WITH Q AS (SELECT ID FROM ${t}) SELECT ID FROM Q'); p.put('WRITE',w.execute());
+      const remote=instance.createTableOperator('Update','ReadOnly'); remote.setSqlText('DELETE FROM ${t}');
+      try { remote.execute(); } catch(e) { p.put('READONLY',String(e).includes('読み取り専用')); }
+      instance.commit();
+    `);
+    expect(await run.start()).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      result: { Select: -1, Count: -1, WRITE: -1, READONLY: true },
+    });
+    expect(f.diagnostics.read(f.record.id).map(({ reason }) => reason)).toEqual([
+      'jdbc-query-requires-read',
+      'jdbc-query-requires-read',
+      'jdbc-update-requires-write',
+    ]);
+    expect(f.snapshot()).toEqual(before);
+    expect(f.effects).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test('FIX-1124c 1c2 a write method with a positive D16 WITH remains terminal', async () => {
+  const f = privateStatementFixture('ReplacementD16', withOther);
+  try {
+    const run = f.run(`
+      try { const a=instance.createTableOperator('Update','Other'); a.setSqlText("WITH Q AS (SELECT ID FROM ${f.table.id}) SELECT X'01' || X'02' FROM Q"); a.execute(); } catch(e) {}
+      try { instance.commit(); } catch(e) {}
+    `);
+    const result = await run.start();
+    expect(result).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringContaining('computed binary'),
+    });
+    expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    expect(f.effects).toEqual([]);
+  } finally {
     f.close();
   }
 });

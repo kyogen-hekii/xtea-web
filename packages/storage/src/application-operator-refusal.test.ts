@@ -100,6 +100,13 @@ const readCases: [
     'subquery-column-count',
   ],
   ['SELECT ID FROM T ORDER BY L', 'BY L', 'source-illegal', 'noncomparable-type', 'd16'],
+  [
+    "SELECT ID FROM T WHERE L LIKE 'x'",
+    'L LIKE',
+    'legal-unsupported',
+    'long-character-like',
+    'd16',
+  ],
   ['SELECT DISTINCT B FROM T', 'B', 'source-illegal', 'noncomparable-type', 'd16'],
   ['SELECT ID FROM T ORDER BY K', 'K', 'd16', 'plain-byte-policy', 'd16'],
   ["SELECT ID FROM T WHERE K LIKE X'01'", 'K LIKE', 'source-illegal', 'byte-predicate-type', 'd16'],
