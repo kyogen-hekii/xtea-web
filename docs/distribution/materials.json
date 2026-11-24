@@ -7677,6 +7677,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Pure SQL byte-provenance preflight for the Web runtime's typed operator adapter."
     },
+    "packages/storage/src/application-operator-layout.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Host-only typed join layout and render metadata for the Web TableOperator compiler."
+    },
     "packages/storage/src/application-operator-sql.ts": {
       "classification": "ported",
       "originals": [

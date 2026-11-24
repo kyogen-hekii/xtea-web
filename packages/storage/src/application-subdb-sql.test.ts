@@ -2,11 +2,19 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { getQuickJS } from 'quickjs-emscripten';
 import { newDocument, newField, newTable, type ModelTable } from '@xtea/model';
 import { ProjectStore } from './index';
 import { subDbPath } from './subdb';
-import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import {
+  executeTableOperator,
+  privateDerbyLayoutPolicy,
+  type OperatorRequest,
+} from './application-table-operator';
+import * as isolate from './application-operator-isolate';
+import { installSqlReplay } from './application-sql-replay';
+import { TableEvaluators } from './application-table-evaluator';
 import {
   compileOperatorRead,
   observeUnparsedDecimalReads,
@@ -198,6 +206,74 @@ test('RV-I04-R2B-01: qualified wildcards use the logical sub-DB relation, includ
   }
 });
 
+test('D-11 joined star checks installed attached columns before layout and named mint', async () => {
+  const f = fixture();
+  const vm = (await getQuickJS()).newContext();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const outcome = vi.fn(() => -1 as const);
+  const policy = privateDerbyLayoutPolicy(f.db, outcome);
+  const evals = new TableEvaluators(f.db, f.document, 'layout');
+  try {
+    const good = 'SELECT REMOTE_B.* FROM REMOTE_B JOIN REMOTE_A USING(ID) ORDER BY REMOTE_B.ID';
+    const denied = 'SELECT a.* FROM REMOTE_A a JOIN REMOTE_B b USING(ID)';
+    const request: OperatorRequest = {
+      operation: 'select',
+      table: f.b.id,
+      keys: [],
+      fields: '',
+      order: '',
+      distinct: false,
+    };
+    expect(f.run(good)).toEqual([
+      { ID: '1', LABEL: 'first' },
+      { ID: '2', LABEL: 'second' },
+    ]);
+    expect(
+      executeTableOperator(f.db, f.document, { ...request, sqlText: good }, '', {
+        statementPolicy: policy,
+      }),
+    ).toEqual([{ LABEL: 'first' }, { LABEL: 'second' }]);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    dispatch.mockClear();
+    for (const statementPolicy of [undefined, policy]) {
+      const run = (input: OperatorRequest) =>
+        executeTableOperator(f.db, f.document, input, '', { statementPolicy });
+      expect(() => run({ ...request, sqlText: denied })).toThrow(/PRIVATE|prohibit|authoriz/i);
+      const additionalWhere = `ID IN (SELECT d.ID FROM (${denied}) d)`;
+      // Use the real named mint entry point. Refusal can happen at type or
+      // authorization on main; the private lane must preserve actual denial.
+      const named = { ...request, additionalWhere };
+      expect(() => run(named)).toThrow(
+        statementPolicy ? /PRIVATE|prohibit|authoriz/i : /PRIVATE|prohibit|authoriz|列型/i,
+      );
+      installSqlReplay(vm, f.db, f.document, 'layout', evals, (work) => work(), undefined, statementPolicy);
+      expect(() =>
+        vm
+          .unwrapResult(
+            vm.evalCode(`__mintNamedSql(${JSON.stringify(JSON.stringify(named))}, 'display')`),
+          )
+          .dispose(),
+      ).toThrow(statementPolicy ? /PRIVATE|prohibit|authoriz/i : /PRIVATE|prohibit|authoriz|列型/i);
+    }
+    expect(() =>
+      executeTableOperator(
+        f.db,
+        f.document,
+        { ...request, sqlText: 'SELECT REMOTE_B.* FROM REMOTE_B JOIN MAIN_T USING(ID)' },
+        '',
+        { statementPolicy: policy },
+      ),
+    ).toThrow(/異なるDB/);
+    expect(outcome).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    evals.close();
+    vm.dispose();
+    dispatch.mockRestore();
+    f.close();
+  }
+});
+
 test('raw SQL cannot cross DB IDs, access undeclared data, reach main copies or escape its authorizer', () => {
   const f = fixture();
   try {
@@ -342,6 +418,29 @@ test('snapshot views authorize declared same-DB expansion and validate logical u
     };
     const wideView = view('WideView', 'wide_view');
     f.document.tables.push(publicView, nested, binaryView, wideView);
+    const outcome = vi.fn(() => -1 as const);
+    const statementPolicy = privateDerbyLayoutPolicy(f.db, outcome);
+    const privateRead = (sqlText: string) =>
+      executeTableOperator(
+        f.db,
+        f.document,
+        {
+          operation: 'select',
+          table: nested.id,
+          keys: [],
+          fields: '',
+          order: '',
+          distinct: false,
+          sqlText,
+        },
+        '',
+        { statementPolicy },
+      );
+    expect(privateRead('SELECT ID,LABEL FROM NestedView ORDER BY ID')).toEqual([
+      { ID: '1', LABEL: 'first' },
+      { ID: '2', LABEL: 'second' },
+    ]);
+    expect(() => privateRead('SELECT * FROM WideView')).toThrow(/AMOUNT|prohibit|authoriz/i);
     expect(f.run('SELECT ID,LABEL FROM WideView ORDER BY ID')).toEqual([
       { ID: '1', LABEL: 'alpha' },
       { ID: '2', LABEL: 'beta' },
@@ -382,6 +481,7 @@ test('snapshot views authorize declared same-DB expansion and validate logical u
       const invalid = view('InvalidView', physical);
       f.document.tables.push(invalid);
       expect(() => f.run('SELECT ID,LABEL FROM InvalidView'), physical).toThrow();
+      expect(() => privateRead('SELECT ID,LABEL FROM InvalidView'), physical).toThrow();
       f.document.tables.pop();
     }
     const internal = {
@@ -396,6 +496,8 @@ test('snapshot views authorize declared same-DB expansion and validate logical u
     // Even a declared dependency does not grant its undeclared columns.
     f.document.tables.splice(f.document.tables.indexOf(publicView), 1);
     expect(() => f.run('SELECT ID FROM NestedView')).toThrow();
+    expect(() => privateRead('SELECT ID FROM NestedView')).toThrow();
+    expect(outcome).not.toHaveBeenCalled();
   } finally {
     f.close();
   }

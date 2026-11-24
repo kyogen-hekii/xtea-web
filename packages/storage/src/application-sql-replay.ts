@@ -9,6 +9,7 @@ import {
   type OperatorReplay,
   type OperatorRequest,
   type OperatorStatementTurn,
+  type PrivateOperatorStatementPolicy,
 } from './application-table-operator';
 import type { TableEvaluators, EvaluatorRequest } from './application-table-evaluator';
 
@@ -21,39 +22,47 @@ export function installSqlReplay(
   evaluators: TableEvaluators,
   turn: (run: () => QuickJSHandle) => QuickJSHandle,
   statementTurn?: OperatorStatementTurn,
+  namedPolicy?: PrivateOperatorStatementPolicy,
 ) {
   // Attach the compiled plan to a GC-owned host function, not to a string-key
   // cache. Only the private VM WeakMap can find the function for a SQL value.
-  const publishSql = (text: string, plan: OperatorReplay) => {
+  const publishSql = (
+    text: string,
+    plan: OperatorReplay,
+    statementPolicy?: PrivateOperatorStatementPolicy,
+  ) => {
     const result = vm.newArray();
     const replay = vm.newFunction(
       'replaySql',
       (operation, table, constructor, where, order, keys, values) => {
         return turn(() => {
           evaluators.assertActive();
-          const output = dispatchTableOperator(
-            db,
-            document,
-            {
-              operation: vm.getString(operation),
-              table: vm.getString(table),
-              sqlConstructor: vm.getNumber(constructor) === 1,
-              keys: [],
-              fields: '',
-              order: '',
-              distinct: false,
-            },
-            functionId,
-            () => evaluators.noteWrite(),
-            statementTurn,
-            plan,
-            {
-              addWhere: vm.getNumber(where),
-              order: vm.getNumber(order),
-              keys: vm.getNumber(keys),
-              values: vm.getNumber(values),
-            },
-          );
+          const input: OperatorRequest = {
+            operation: vm.getString(operation),
+            table: vm.getString(table),
+            sqlConstructor: vm.getNumber(constructor) === 1,
+            keys: [],
+            fields: '',
+            order: '',
+            distinct: false,
+          };
+          const output = statementPolicy
+            ? executeTableOperator(db, document, input, functionId, { replay: plan, statementPolicy })
+            : dispatchTableOperator(
+                db,
+                document,
+                input,
+                functionId,
+                () => evaluators.noteWrite(),
+                statementTurn,
+                plan,
+                {
+                  addWhere: vm.getNumber(where),
+                  order: vm.getNumber(order),
+                  keys: vm.getNumber(keys),
+                  values: vm.getNumber(values),
+                },
+              );
           return vm.newString(JSON.stringify(output ?? null));
         });
       },
@@ -101,13 +110,13 @@ export function installSqlReplay(
       { ...input, sqlText: undefined, renderSql: true },
       functionId,
       {
-        statementPolicy: statementTurn?.policy,
+        statementPolicy: statementTurn?.policy ?? namedPolicy,
         capture: (compiled) => {
           plan = compiled;
         },
       },
     );
     if (!plan) throw new Error('TableOperator SQL: 診断SQLを生成できません。');
-    return publishSql(typeof text === 'string' ? text : display, plan);
+    return publishSql(typeof text === 'string' ? text : display, plan, namedPolicy);
   });
 }

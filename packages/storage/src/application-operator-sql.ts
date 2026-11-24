@@ -5,6 +5,7 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
   operatorReadRelationOffsets,
+  compileTypedOperatorLayout,
   parseTypedOperatorTree,
   transformGeneratedOperatorRead,
   transformTypedOperatorSql,
@@ -38,6 +39,11 @@ import {
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
 import { credentialSqlColumns } from './connection-sql-policy';
+import {
+  fromSpelling,
+  type OperatorFromRoute,
+  type OperatorRenderScope,
+} from './application-operator-layout';
 
 function rejectReadText(message: string): never {
   throw new Error(message);
@@ -610,22 +616,7 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
   }
 }
 
-type OperatorFromRoute = { root: string; implicitQualifier?: string };
 type OperatorRouteResolver = (name: string) => OperatorFromRoute;
-type OperatorRenderScope = Readonly<{
-  names: ReadonlyMap<string, string | null>;
-  ctes: ReadonlySet<string>;
-}>;
-
-function fromSpelling(route: OperatorFromRoute, alias: string | null) {
-  return {
-    root:
-      !alias && route.implicitQualifier
-        ? route.root + ' AS ' + route.implicitQualifier
-        : route.root,
-    qualifier: alias ? null : (route.implicitQualifier ?? route.root),
-  };
-}
 
 // This is the same pass used for a statement and for a render-only legacy
 // expression. FROM sites and the qualifier chains never travel in SQL data.
@@ -784,7 +775,7 @@ function renderReadTokens(
     // schema.table.*. Give implicit remote relations their logical table name as
     // an alias, so both wildcards and ordinary qualifiers survive physical-name
     // collisions with other relations' aliases. Explicit aliases are unchanged.
-    const rendered = route && fromSpelling(route, alias);
+    const rendered = route && fromSpelling(route, !!alias);
     if (rendered) tokens[i] = rendered.root;
     scope.names.set(alias ?? name, rendered?.qualifier ?? null);
     scope.expect = false;
@@ -826,7 +817,7 @@ function operatorReadRoutes(
   const sources: string[] = [];
   const remote: ResolvedRemoteRead[] = [];
   let connection: string | undefined;
-  const resolve: OperatorRouteResolver = (name) => {
+  const resolve = (name: string) => {
     const table = tables.get(name.toUpperCase());
     if (!table)
       throw new Error('TableOperator SQL: 定義されていないテーブル/外部依存です: ' + name);
@@ -835,7 +826,10 @@ function operatorReadRoutes(
       throw new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
     connection = target;
     sources.push(table.id);
-    if (!target) return { root: quote(physicalTable(db, document.id, table.id)) };
+    if (!target) {
+      const physical = physicalTable(db, document.id, table.id);
+      return { root: quote(physical), schema: 'main', physical };
+    }
     let resolved = remote.find((item) => item.table.id === table.id);
     if (!resolved) {
       const ref = resolveSubDbTable(db, document, table);
@@ -859,6 +853,8 @@ function operatorReadRoutes(
     return {
       root: quote(resolved.schema) + '.' + quote(resolved.physical),
       implicitQualifier: quote(table.id),
+      schema: resolved.schema,
+      physical: resolved.physical,
     };
   };
   return { resolve, sources, remote };
@@ -875,6 +871,115 @@ function resolveTranslatedOperatorRead(
   if (!sources.length) throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
   const { decimalByName, decimalByPosition } = translated;
   return { ...rendered, sources, remote, decimalByName, decimalByPosition };
+}
+
+/** Unexposed layout compiler. Release only an authorized plan or a
+ * source-proven diagnostic, never executable SQL for a rejected layout. */
+export function compileDerbyOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  input: SqlInput = { kind: 'read', text },
+) {
+  const tables = operatorTables(db, document);
+  const routes = operatorReadRoutes(db, document, tables);
+  const physical = new Map<ModelTable, OperatorFromRoute>();
+  const reads = new Map<OperatorFromRoute, Set<string>>();
+  const route = (name: string) => {
+    const table = tables.get(name.toUpperCase());
+    const known = table && physical.get(table);
+    if (known) return known;
+    const target = routes.resolve(name);
+    const columns = db
+      .prepare(`PRAGMA ${quote(target.schema)}.table_xinfo(${quote(target.physical)})`)
+      .all()
+      .filter((column) => Number(column.hidden) !== 1)
+      .map((column) => String(column.name));
+    if (!columns.length) throw Error('TableOperator SQL: 読取りスキーマを解決できません。');
+    const installed = { ...target, columns };
+    physical.set(table!, installed);
+    return installed;
+  };
+  // The render-only legacy view can refer to a differently exposed alias;
+  // it is not part of the set of reads authorized for execution.
+  const legacy = operatorReadRoutes(db, document, tables);
+  const legacyHost = {
+    route,
+    legacyRoute: legacy.resolve,
+    renderName: (expr: string, scopes: readonly OperatorRenderScope[]) =>
+      renderOperatorReadExpression(expr, legacy.resolve, scopes),
+    read: (target: OperatorFromRoute, fields: readonly string[]) => {
+      const requested = reads.get(target) ?? new Set<string>();
+      for (const field of fields) requested.add(field);
+      reads.set(target, requested);
+    },
+  };
+  const names = new Set<string>();
+  const positions: boolean[] = [];
+  let layout;
+  try {
+    layout = compileTypedOperatorLayout(
+      text,
+      input,
+      tables,
+      legacyHost,
+      () => {
+        assertGuestOperatorFunctions(db, text);
+        validateOperatorRead(text);
+      },
+      (tree, tokens) =>
+        authorizeOperatorConstruction(
+          () => guestOperatorFunctionNames(db),
+          tree.ast,
+          tables,
+          tokens,
+          0,
+          tree,
+        ),
+      (named, ordinal) => {
+        for (const [name, kind] of named) if (kind === 'decimal') names.add(name);
+        for (const kind of ordinal) positions.push(kind === 'decimal');
+      },
+    );
+  } finally {
+    // Trusted, metadata-only probes: the identifiers come exclusively from
+    // the installed schema. No target SQL is prepared (even on bad ordinals
+    // or an empty list); SQLite still checks view dependencies and credentials.
+    if (reads.size)
+      withOperatorReadAuthorization(
+        db,
+        document,
+        () => {
+          for (const [target, fields] of reads)
+            db.prepare(
+              `SELECT ${[...fields].map((field) => 'source.' + quote(field)).join(', ') || '1'} FROM ${target.root} AS source`,
+            );
+        },
+        [],
+        undefined,
+        routes.remote,
+      );
+  }
+  if (layout.diagnostic)
+    return {
+      kind: 'source-illegal',
+      diagnostic: layout.diagnostic,
+      ordinals: layout.ordinals,
+    } as const;
+  const rendered = renderReadTokens(layout.text, route, [], true);
+  if (!routes.sources.length)
+    throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
+  return {
+    kind: 'query',
+    query: {
+      ...rendered,
+      sources: routes.sources,
+      remote: routes.remote,
+      decimalByName: names,
+      decimalByPosition: positions,
+    },
+    ordinals: layout.ordinals,
+  } as const;
 }
 
 export function observeUnparsedDecimalReads(
