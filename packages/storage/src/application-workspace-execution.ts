@@ -4,6 +4,7 @@ import type { AppPage, ExecutionReply, ExecutionState, ScriptParameters } from '
 import {
   BorrowedXf000Execution,
   retireBorrowedWait,
+  type RetainedAggregateAction,
   type BorrowedConsoleOffer,
   type BorrowedXf000Options,
   type BorrowedXf000Outcome,
@@ -28,6 +29,11 @@ function response<T>() {
 }
 
 type Pending = NonNullable<ExecutionState['pending']>;
+export type WorkspaceReply =
+  | ExecutionReply
+  | import('@xtea/model').RetainedAggregateRemovalReply
+  | import('@xtea/model').RetainedAggregateRemovalRequest
+  | import('@xtea/model').RetainedAggregateCheckRequest;
 type QueryPageInput = NonNullable<ExecutionReply['query']>;
 export type WorkspaceQueryResult =
   | AppPage
@@ -87,8 +93,8 @@ export class WorkspaceExecution {
   readonly #run: BorrowedXf000Execution;
   readonly #authorize: BorrowedXf000Options['authorize'];
   #next = response<ExecutionState>();
-  #reply?: { reject: (error: unknown) => void; send: (input: ExecutionReply) => void };
-  readonly #replies = new Map<string, { input: ExecutionReply; result: Promise<ExecutionState> }>();
+  #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
+  readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
   #queryDispatch = false;
   #queries = new Map<
     string,
@@ -114,6 +120,7 @@ export class WorkspaceExecution {
       | 'authorize'
       | 'consoleClock'
       | 'bindDetachedTimer'
+      | 'assertAggregateOffer'
     >,
 
     functionId: string,
@@ -159,6 +166,33 @@ export class WorkspaceExecution {
             this.observer?.leave(frame);
           },
         },
+        aggregate: ({ stepId, dialog }) =>
+          this.#present<RetainedAggregateAction>(
+            stepId,
+            dialog,
+            (reply) => {
+              if ('approve' in reply) return unavailable();
+              if ('rowIndex' in reply && 'aggregate' in reply && reply.action === 'aggregateRemove')
+                return {
+                  kind: 'remove',
+                  source: reply.source,
+                  input: () => ({ aggregate: reply.aggregate, rowIndex: reply.rowIndex }),
+                };
+              if (reply.action === 'check' && reply.aggregate)
+                return {
+                  kind: 'check',
+                  input: () => ({
+                    aggregate: reply.aggregate!,
+                    removeNewRows: 'removeNewRows' in reply ? reply.removeNewRows : undefined,
+                  }),
+                };
+              if ('cancel' in reply && reply.cancel) return { kind: 'exit' };
+              if (reply.action === 'save' && reply.aggregate)
+                return { kind: 'save', input: () => reply.aggregate! };
+              return unavailable();
+            },
+            true,
+          ),
         record: ({ stepId, dialog }) =>
           this.#present(stepId, dialog, (reply) => {
             if (
@@ -275,13 +309,30 @@ export class WorkspaceExecution {
     if (notify) this.#next.resolve(this.snapshot());
   }
 
-  #present<T>(stepId: string, dialog: Pending['dialog'], validate: (reply: ExecutionReply) => T) {
+  #present<T>(
+    stepId: string,
+    dialog: Pending['dialog'],
+    validate: (reply: ExecutionReply) => T,
+  ): Promise<T>;
+  #present<T>(
+    stepId: string,
+    dialog: Pending['dialog'],
+    validate: (reply: WorkspaceReply) => T,
+    aggregate: true,
+  ): Promise<T>;
+  #present<T>(
+    stepId: string,
+    dialog: Pending['dialog'],
+    validate: (reply: never) => T,
+    aggregate = false,
+  ) {
     const pending = response<T>();
     this.#reply = {
       reject: pending.reject,
       send: (input) => {
         try {
-          pending.resolve(validate(input));
+          if (!aggregate && (!('cancel' in input) || !('values' in input))) return unavailable();
+          pending.resolve(validate(input as never));
         } catch (error) {
           if (error instanceof StorageError && !isTerminalHostError(error)) throw error;
           if (!isTerminalHostError(error))
@@ -303,6 +354,16 @@ export class WorkspaceExecution {
       logs: [...outcome.logs],
       errorDiagnostics: [...outcome.diagnostics],
     };
+    if (outcome.kind === 'removal-approval' && !this.#cancelled) {
+      this.#set({
+        ...metadata,
+        status: 'waiting',
+        pending: outcome.pending,
+        error: undefined,
+        checkpointConflict: undefined,
+      });
+      return;
+    }
     if (outcome.kind === 'merge-conflict' && !this.#cancelled) {
       this.#conflict = outcome.conflict;
       // Do not serialize the port's internal dependency reason, identity or epoch.
@@ -503,7 +564,7 @@ export class WorkspaceExecution {
     }
   }
 
-  reply(input: ExecutionReply) {
+  reply(input: WorkspaceReply) {
     this.assertPresentation();
     const replay = this.#replies.get(input.stepId);
     if (replay) {
@@ -511,7 +572,24 @@ export class WorkspaceExecution {
         throw new StorageError('同じ入力IDで異なる内容は送信できません。', 409);
       return replay.result;
     }
-    if (this.#console?.stepId === input.stepId) {
+    if ('approve' in input) {
+      if (
+        this.state.pending?.stepId !== input.stepId ||
+        this.state.pending.dialog.kind !== 'aggregateRemovalApproval'
+      )
+        throw new StorageError('明細削除の確認は終了しています。', 409);
+      if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
+      const delivery = this.#run.replyRemovalApproval(input);
+      const next = (this.#next = response<ExecutionState>());
+      this.#set({ status: 'running', pending: undefined }, false);
+      this.#replies.set(input.stepId, { input: structuredClone(input), result: next.promise });
+      void delivery.then(
+        (outcome) => this.#settle(outcome),
+        (error: unknown) => this.#fail(error),
+      );
+      return next.promise;
+    }
+    if ('cancel' in input && this.#console?.stepId === input.stepId) {
       if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
       const { values, choice } = input;
       const { time, repeat, runNow, runOnOffDays } = values as {
@@ -673,6 +751,7 @@ export class WorkspaceExecution {
     if (this.state.status !== 'waiting') return this.snapshot();
     this.#cancelled = message;
     const conflict = this.#conflict;
+    const approval = this.state.pending?.dialog.kind === 'aggregateRemovalApproval';
     this.#conflict = undefined;
     this.#next = response<ExecutionState>();
     this.#set({ status: 'running', pending: undefined }, false);
@@ -681,6 +760,9 @@ export class WorkspaceExecution {
       // token and await the final outcome, not a guest close or another reply.
       void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
       await this.retireTimers();
+    } else if (approval) {
+      void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
+      this.#run.retireRemovalApproval();
     } else this.#reply?.reject(retireBorrowedWait);
     return this.#next.promise;
   }

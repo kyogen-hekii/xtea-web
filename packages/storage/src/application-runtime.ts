@@ -5721,13 +5721,6 @@ async function runSyncRecordWrite(
     return outcome.receipt;
   };
   let closing = false;
-  const receiver = new OwnerClose(
-    'XF200',
-    () => {
-      closing = true;
-    },
-    { coordinator, owner },
-  );
   const initialCode = operation === 'create' ? '11' : operation === 'update' ? '21' : '00';
   let dispatched = false;
   let validationRefusal = false;
@@ -5738,10 +5731,23 @@ async function runSyncRecordWrite(
       assertTransactionCheckpointAllowed(view);
       pinned = view;
       const ctx = context(view, functionId);
-      if (ctx.fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
+      if (
+        ctx.fn.type !== 'XF200' &&
+        !(operation === 'read' && ['XF300', 'XF310'].includes(ctx.fn.type))
+      )
+        fail('この機能は単票編集ではありません。');
       if (operation !== 'read') assertMainWrite(view, ctx.document.id, ctx.table, 'XF200');
+      if (operation === 'read' && ctx.fn.type !== 'XF200')
+        headerReadKeys(ctx.fn, ctx.table, input.key!);
       return { db: view, ctx };
     });
+    const receiver = new OwnerClose(
+      ctx.fn.type,
+      () => {
+        closing = true;
+      },
+      { coordinator, owner },
+    );
     projection = new RegisteredOfferProjection(coordinator, owner, ctx.document);
     const vm = (rules = directRecordRules(
       db,
@@ -5806,12 +5812,32 @@ async function runSyncRecordWrite(
         },
         onFault: closeWithFault,
       };
-      let item: AppRecord | undefined;
+      let item: AppRecord | typeof NO_HEADER_ROW | undefined;
       try {
         dispatched = true;
         item = await runRuleStepsAsync(
           vm,
-          readApplicationRecordSteps(db, vm, ctx.document, ctx.table, ctx.fn, input.key!, ending),
+          ctx.fn.type === 'XF200'
+            ? readApplicationRecordSteps(
+                db,
+                vm,
+                ctx.document,
+                ctx.table,
+                ctx.fn,
+                input.key!,
+                ending,
+              )
+            : loadHeaderSteps(
+                db,
+                vm,
+                ctx.document,
+                ctx.table,
+                ctx.fn,
+                input.key!,
+                'AR',
+                {},
+                ending,
+              ),
         );
       } catch (error) {
         if (error instanceof RecordReadMiss) validationRefusal = true;
@@ -5824,6 +5850,11 @@ async function runSyncRecordWrite(
       if (closing) {
         rewind();
         return close();
+      }
+      if (item === NO_HEADER_ROW) {
+        validationRefusal = true;
+        ending.missing('見出しレコードが見つかりません。');
+        throw new RecordReadMiss();
       }
       if (!item) throw terminalHostError(new Error('Direct record read did not finish.'));
       return { kind: 'read', record: item };

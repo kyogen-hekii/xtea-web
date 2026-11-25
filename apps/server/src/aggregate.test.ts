@@ -50,6 +50,15 @@ test.each([
   ['alias-off', true],
   ['row', false],
   ['row', true],
+  ['retained', false],
+  ['retained', true],
+  ['retained-stale', true],
+  ['retained-epoch', false],
+  ['retained-clean', false],
+  ['header-read', false],
+  ['header-read', true],
+  ['row-independent', false],
+  ['row-independent', true],
 ] as const)('W1c real aggregate %s (imported and runtime=%s)', async (action, runtime) => {
   const root = mkdtempSync(join(tmpdir(), 'w1c-real-aggregate-'));
   let approveRetry = false;
@@ -63,6 +72,7 @@ test.each([
     if (action.startsWith('alias')) fn.id = 'runs';
     const multi = action === 'multi' || action === 'release';
     const [headerTable, detailTable, notes] = source.tables;
+    const header = source.functions.find(({ type }) => type === 'XF300')!;
     fn.buttons.push(
       { action: 'CHECK', caption: 'Check' },
       { action: 'REMOVE_ROW', caption: 'Remove' },
@@ -97,12 +107,33 @@ test.each([
         'BD',
         'BR()',
         mark('BD') +
-          (action === 'check' || multi
+          (action === 'check' || multi || action.startsWith('retained')
             ? `var op=instance.createTableOperator('UPDATE','${notes!.id}');op.addKeyValue('DAY','2026-11-01');op.setValueOf('TEXT',${multi ? "'pending '+W1C_TASK_SEQ.value" : "'pending'"});if(op.execute()!==1)throw Error('BD update failed');`
             : ''),
       ),
     );
     detailTable!.scripts.push(script('AD', '', mark('AD')));
+    if (action === 'header-read') {
+      const text = `
+        var op=instance.createTableOperator('UPDATE','${notes!.id}');
+        op.addKeyValue('DAY','2026-11-01');op.setValueOf('TEXT','header pending');
+        if(op.execute()!==1)throw Error('header write did not execute');
+        if (instance.parmMap.get('CODE')==='B') instance.setErrorAndCloseFunction();`;
+      for (const owner of [header, fn]) owner.scripts.push(script('BR', '', text));
+    }
+    if (action === 'row-independent')
+      detailTable!.scripts.push(
+        script(
+          'BC',
+          '',
+          `
+      if (${detailTable!.id}_LABEL.value==='draft') {
+        var op=session.createTableOperator('UPDATE','${notes!.id}');
+        op.addKeyValue('DAY','2026-11-01');op.setValueOf('TEXT','should never commit');op.execute();
+      }
+    `,
+        ),
+      );
     if (action === 'row')
       detailTable!.scripts.push(
         script(
@@ -135,7 +166,19 @@ test.each([
       );
     }
     const doc = definition.documents[0]!;
-    doc.menus = [{ id: 'MAIN', name: 'Main', functions: [fn.id, note.id, 'W1C_NOTE_EDIT'] }];
+    doc.menus = [
+      {
+        id: 'MAIN',
+        name: 'Main',
+        functions: [
+          fn.id,
+          note.id,
+          ...(header ? [header.id] : []),
+          'W1C_NOTE_EDIT',
+          'W1C_TASK_EDIT',
+        ],
+      },
+    ];
     const project = store.create({ name: 'W1c real aggregate' }).id;
     store.saveApplication(project, 0, definition);
     store.applyApplication(project, 1, doc.id);
@@ -248,7 +291,185 @@ test.each([
         .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
         .all()
         .map(({ body }) => JSON.parse(String(body)));
-    if (action === 'row') {
+    if (action.startsWith('retained')) {
+      const committed = read(observer);
+      const start = await send(base + fn.id + '/start', 'POST', {
+        definitionRevision: 1,
+        requestId: randomUUID(),
+        parameters: key,
+      });
+      const state = await start.json();
+      expect(state, JSON.stringify(state)).toMatchObject({
+        status: 'waiting',
+        pending: { dialog: { kind: 'aggregate' } },
+      });
+      const path = base + 'runs/' + state.id;
+      const snap = state.pending.dialog.snapshot;
+      const check = await send(path + '/reply', 'POST', {
+        action: 'check',
+        stepId: state.pending.stepId,
+        values: {},
+        aggregate: { ...draft, revision: snap.revision, offerRevision: snap.offerRevision },
+      });
+      const pending = await check.json();
+      expect(pending, JSON.stringify(pending)).toMatchObject({
+        status: 'waiting',
+        pending: { dialog: { kind: 'aggregateRemovalApproval' } },
+      });
+      const approval = {
+        stepId: pending.pending.stepId,
+        approvalId: pending.pending.dialog.approvalId,
+        revision: pending.pending.dialog.revision,
+        approve: true,
+      };
+      expect((await send(path + '/reply', 'POST', approval, peer)).ok).toBe(false);
+      const sessions = Reflect.get(store, 'sessions') as Map<
+        string,
+        { id: string; attributes: Record<string, string> }
+      >;
+      const live = [...sessions].find(([key]) => key.includes(tab))![1];
+      const port = store.sessionWorkspaces.lookup(live.id)!.port;
+      expect(receipts()).toEqual([]);
+      const route = action === 'retained-stale' ? 'W1C_TASK_EDIT' : 'W1C_NOTE_EDIT';
+      if (action === 'retained-epoch') {
+        const registration = store.sessionWorkspaces.lookup(live.id)!;
+        const loan = port.borrow({
+          session: registration.coordinator.session,
+          ownerId: randomUUID(),
+        });
+        if (loan.kind !== 'borrowed') throw new Error('Expected parked approval');
+        const rewound = port.rewind(loan.borrow);
+        if (rewound.kind !== 'borrowed') throw new Error('Expected new epoch');
+        expect(port.returnBorrow(rewound.borrow).kind).toBe('returned');
+      } else if (runtime) {
+        const values = route === 'W1C_TASK_EDIT' ? { LABEL: 'peer detail' } : { TEXT: 'peer' };
+        const key: Record<string, string> =
+          route === 'W1C_TASK_EDIT'
+            ? { YEAR: '2026', OWNER: 'A', SEQ: '1' }
+            : { DAY: '2026-11-02' };
+        const current = store.applicationRecord(project, route, key, 'fixture-read');
+        const written = await send(
+          base + route + '/records',
+          'PUT',
+          { definitionRevision: 1, key, revision: current.revision, values },
+          { ...peer, 'x-xtea-record-attempt': randomUUID() },
+        );
+        expect(written.status, await written.clone().text()).toBe(200);
+      } else if (action !== 'retained-clean') {
+        const ran = await send(
+          base + note.id + '/start',
+          'POST',
+          { definitionRevision: 1, requestId: randomUUID(), parameters: {} },
+          peer,
+        );
+        expect(await ran.json()).toMatchObject({ status: 'completed', commits: 1 });
+      }
+      const durable = read(observer);
+      expect(durable.head).toEqual(committed.head);
+      expect(durable.notes[0]).toEqual(committed.notes[0]);
+      const before = receipts();
+      const reply = await send(path + '/reply', 'POST', approval);
+      const resumed = await reply.json();
+      if (action === 'retained-clean') {
+        expect(reply.status, JSON.stringify(resumed)).toBe(200);
+        expect(resumed).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { kind: 'aggregate' } },
+        });
+        const after = receipts();
+        expect(await (await send(path + '/reply', 'POST', approval)).json()).toEqual(resumed);
+        expect(receipts()).toEqual(after);
+        return;
+      }
+      expect(reply.status, JSON.stringify(resumed)).toBe(409);
+      expect(read(observer)).toEqual(durable);
+      expect(receipts()).toEqual(before);
+      if (action === 'retained') {
+        expect(resumed).toMatchObject({
+          status: 'waiting',
+          commits: 0,
+          checkpointConflict: { checkpointId: expect.any(String) },
+        });
+        expect(resumed.pending).toBeUndefined();
+        expect(await (await send(path + '/reply', 'POST', approval)).json()).toEqual(resumed);
+        const retry = {
+          checkpointId: resumed.checkpointConflict.checkpointId,
+          retryId: randomUUID(),
+        };
+        expect((await send(path + '/checkpoint/retry', 'POST', retry)).status).toBe(401);
+        observer.exec('BEGIN IMMEDIATE');
+        observer
+          .prepare(`UPDATE ${physical} SET TEXT=?,UPDCOUNTER=? WHERE DAY=?`)
+          .run(
+            committed.notes[1]!.TEXT!,
+            committed.notes[1]!.UPDCOUNTER!,
+            committed.notes[1]!.DAY!,
+          );
+        for (const { id } of durable.audit.filter(
+          ({ id }) => !committed.audit.some((row) => row.id === id),
+        ))
+          observer.prepare('DELETE FROM xtea_app_history WHERE id=?').run(id!);
+        for (const row of committed.versions)
+          observer
+            .prepare(
+              'UPDATE xtea_app_versions SET token=? WHERE document=? AND table_id=? AND record_key=?',
+            )
+            .run(row.token!, row.document!, row.table_id!, row.record_key!);
+        observer.exec('COMMIT');
+        expect(read(observer)).toEqual(committed);
+        approveRetry = true;
+        const recovered = await send(path + '/checkpoint/retry', 'POST', retry);
+        const result = await recovered.json();
+        expect(recovered.status, JSON.stringify(result)).toBe(200);
+        expect(result).toMatchObject({
+          status: 'waiting',
+          commits: 1,
+          pending: { dialog: { kind: 'aggregate' } },
+        });
+        expect(await (await send(path + '/checkpoint/retry', 'POST', retry)).json()).toEqual(
+          result,
+        );
+        expect(receipts()).toMatchObject([
+          ...before,
+          { checkpointId: retry.checkpointId, changedRows: 1, auditRows: 1 },
+        ]);
+        expect(read(observer).notes[0]?.TEXT).toBe('pending');
+      } else {
+        expect(resumed.checkpointConflict).toBeUndefined();
+      }
+      return;
+    }
+    if (action === 'header-read') {
+      const before = read(observer);
+      for (const owner of [header, fn]) {
+        const clientHeaders = { ...liveHeaders, 'x-xtea-tab': randomUUID() };
+        const path = base + owner.id + '/record';
+        const response = await send(path, 'POST', key, clientHeaders);
+        expect(response.status, await response.clone().text()).toBe(200);
+        expect(await response.json()).toMatchObject({
+          key,
+          values: { [headerTable!.id + '.TITLE']: 'seed' },
+        });
+        const session = [...(Reflect.get(store, 'sessions') as Map<string, { id: string }>)].find(
+          ([identity]) => identity.includes(clientHeaders['x-xtea-tab']),
+        )![1];
+        const registration = store.sessionWorkspaces.lookup(session.id)!;
+        const loan = registration.coordinator.borrow(randomUUID());
+        if (loan.kind !== 'owned')
+          throw new Error('Expected direct header read to return its borrow');
+        expect(registration.coordinator.manual(loan.owner, read).notes[0]?.TEXT).toBe(
+          'header pending',
+        );
+        expect(registration.coordinator.retire(loan.owner).kind).toBe('returned');
+        expect(read(observer)).toEqual(before);
+        const closed = await send(path, 'POST', { ...key, CODE: 'B' }, clientHeaders);
+        expect(await closed.json()).toMatchObject({ kind: 'closed', returnCode: '99' });
+      }
+      expect(receipts()).toEqual([]);
+      expect(read(observer)).toEqual(before);
+      return;
+    }
+    if (action === 'row' || action === 'row-independent') {
       const before = read(observer);
       const row = {
         key,
@@ -260,6 +481,12 @@ test.each([
       };
       const preview = () => send(endpoint + '/row', 'POST', row, headers);
       const response = await preview();
+      if (action === 'row-independent') {
+        expect(response.ok).toBe(false);
+        expect(read(observer)).toEqual(before);
+        expect(receipts()).toEqual([]);
+        return;
+      }
       expect(response.status, await response.clone().text()).toBe(200);
       const result = await response.json();
       expect(result.values[detailTable!.id + '.LABEL']).toBe('trial offered');

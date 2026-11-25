@@ -4,6 +4,11 @@ import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
+import { getNextNumber } from '../../../packages/storage/src/application-numbering';
+import { setSystemVariant } from '../../../packages/storage/src/application-system-variants';
+import { openDatabase } from '../../../packages/storage/src/sqlite';
 import { workspaceSessionEndFixture } from '../../../tests/fixtures/workspace-session-end';
 import {
   durableWorkspaceImage,
@@ -210,6 +215,137 @@ test.each(['expired', 'recovered'] as const)(
       expect(durableWorkspaceImage(h.root, h.id, f)).toEqual(committed);
     } finally {
       date.mockRestore();
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test.each([
+  ['GET', '/application'],
+  ['HEAD', '/application'],
+  ['GET', '/sql/databases'],
+  ['HEAD', '/sql/databases'],
+  ['GET', '/content?path=journal.html'],
+  ['HEAD', '/content?path=journal.html'],
+] as const)(
+  'W1e next live open %s %s replays both journals without settling the waiting Session',
+  async (method, route) => {
+    const f = executionFixture('W1Journal');
+    const number = numberingFixture('W1Number');
+    const variant = systemVariantsFixture('W1Variant');
+    f.document.tables.push(number.numbers, variant.table);
+    f.document.attributes.NumberingTable = number.numbers.id;
+    f.document.attributes.VariantsTable = variant.table.id;
+    f.root.scripts[0]!.text = `
+    const op=instance.createTableOperator('Insert','${f.table.id}');
+    op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.setValueOf('NOTE','A');
+    if(op.execute()!==1)throw Error('private A');`;
+    const edit = f.document.functions.find(({ type }) => type === 'XF200')!;
+    f.child.scripts[0]!.text = `
+      const read=instance.createTableOperator('Select','${f.table.id}');read.addKeyValue('ID',1);
+      if(read.next())instance.returnMap.put('NOTE',read.getValueOf('NOTE'));`;
+    const h = await fixture(f);
+    try {
+      const path = join(h.root, h.id, 'data.sqlite3');
+      const owner = await h.app.request(
+        origin + '/api/auth/login',
+        json({ id: 'owner', password: ownerPassword }),
+      );
+      expect(owner.status).toBe(200);
+      const cookie = owner.headers.get('set-cookie')!.split(';')[0]!;
+      const headers = {
+        ...json({}, `${cookie}; xtea-runtime=${randomUUID()}`).headers,
+        'x-xtea-tab': randomUUID(),
+      };
+      const base = `${origin}/api/projects/${h.id}`;
+      h.store.putContent(
+        h.id,
+        'journal.html',
+        'text/html',
+        Buffer.from('known asset').toString('base64'),
+      );
+      const post = (url: string, body: object) =>
+        h.app.request(base + url, { method: 'POST', headers, body: JSON.stringify(body) });
+      using observer = new DatabaseSync(path);
+      const p = (table: string) => q(physicalTable(observer, f.document.id, table));
+      observer
+        .prepare(
+          `INSERT INTO ${p(number.numbers.id)} (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,?,?,?,?)`,
+        )
+        .run('PLAIN'.padEnd(16), 1, 3, 'P', '0');
+      const start = async (id: string, parameters = {}) =>
+        await (
+          await post('/execute/' + id + '/start', {
+            definitionRevision: 1,
+            requestId: randomUUID(),
+            parameters,
+          })
+        ).json();
+      expect(await start(f.root.id)).toMatchObject({ status: 'completed', commits: 0 });
+      const waiting = await start(edit.id, { ID: '1', INSTANCE_MODE: 'EDIT' });
+      expect(waiting, JSON.stringify(waiting)).toMatchObject({
+        status: 'waiting',
+        commits: 0,
+        pending: { dialog: { kind: 'record' } },
+      });
+      const run = '/execute/runs/' + waiting.id;
+      const capture = (db: DatabaseSync) => ({
+        number: db.prepare(`SELECT * FROM ${p(number.numbers.id)}`).all(),
+        variant: db.prepare(`SELECT * FROM ${p(variant.table.id)}`).all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key').all(),
+        cursor: db
+          .prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_numbering_checkpoint'")
+          .get()
+          ? db.prepare('SELECT * FROM xtea_numbering_checkpoint').all()
+          : [],
+        pending: db.prepare(`SELECT ID,NOTE FROM ${p(f.table.id)}`).all(),
+      });
+      const before = capture(observer);
+      let replayed;
+      {
+        using seed = openDatabase(path);
+        seed.exec('BEGIN IMMEDIATE');
+        getNextNumber(seed, f.document, 'PLAIN');
+        setSystemVariant(seed, f.document, 'JOURNAL_MARKER', 'journal only');
+        replayed = capture(seed);
+        seed.exec('ROLLBACK');
+      }
+      expect(replayed.number[0]?.NRCURRENT).toBe(2);
+      expect(replayed.variant[0]?.TXVALUE).toEqual(expect.stringContaining('journal only'));
+      expect(replayed.history).toHaveLength(before.history.length + 2);
+      expect(replayed.versions).toHaveLength(before.versions.length + 2);
+      expect(replayed.cursor).not.toEqual(before.cursor);
+      expect(capture(observer)).toEqual(before);
+      const opened = await h.app.request(base + route, { method, headers });
+      const allowedLive = route.startsWith('/content');
+      expect(opened.status, await opened.clone().text()).toBe(
+        route === '/sql/databases' ? 409 : 200,
+      );
+      if (method === 'HEAD') expect(await opened.text()).toBe('');
+      expect(capture(observer)).toEqual(allowedLive ? replayed : before);
+      if (allowedLive) {
+        expect((await h.app.request(base + route, { method, headers })).status).toBe(200);
+        expect(capture(observer)).toEqual(replayed);
+      }
+      const stillWaiting = await h.app.request(base + run, { headers });
+      expect(await stillWaiting.json()).toMatchObject({ pending: waiting.pending });
+      const resumed = await h.app.request(base + run, { method: 'DELETE', headers, body: '{}' });
+      expect(await resumed.json()).toMatchObject({ status: 'cancelled', commits: 0 });
+      if (!allowedLive) {
+        expect(capture(observer)).toEqual(before);
+        expect((await h.app.request(base + route, { method, headers })).status).toBe(200);
+        expect(capture(observer)).toEqual(replayed);
+        expect((await h.app.request(base + route, { method, headers })).status).toBe(200);
+      }
+      expect(await start(f.child.id)).toMatchObject({
+        status: 'completed',
+        commits: 0,
+        result: { NOTE: 'A' },
+      });
+      expect(capture(observer)).toEqual(replayed);
+    } finally {
       await h.close();
     }
   },

@@ -34,6 +34,9 @@ import {
   executionQuerySchema,
   excelOutputSchema,
   executionReplySchema,
+  retainedAggregateRemovalReplySchema,
+  retainedAggregateRemovalRequestSchema,
+  retainedAggregateCheckRequestSchema,
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
@@ -1427,6 +1430,38 @@ export function createApp(
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/reply',
+      async (c, next) => {
+        const principal = c.get('principal');
+        if (
+          !store.sessionWorkspaceRootsEnabled ||
+          isRuntimeDirectRoute(principal, c.req.method, c.req.url)
+        )
+          return next();
+        if (c.get('logoutBlocked')?.())
+          throw new StorageError('ログアウトのため実行を停止しました。', 409);
+        c.get('checkSessionEnd')?.();
+        const schema = z.union([
+          retainedAggregateRemovalReplySchema,
+          retainedAggregateRemovalRequestSchema,
+          retainedAggregateCheckRequestSchema,
+        ]);
+        const body = await c.req.json().catch(() => undefined);
+        if (executionReplySchema.safeParse(body).success && !schema.safeParse(body).success)
+          return next();
+        const parsed = schema.safeParse(body);
+        if (c.get('logoutBlocked')?.())
+          throw new StorageError('ログアウトのため実行を停止しました。', 409);
+        c.get('checkSessionEnd')?.();
+        if (!parsed.success) return c.json({ error: '入力内容を確認してください。' }, 422);
+        const project = c.req.param('id');
+        const run = c.req.param('executionId');
+        const client = c.get('runtimeClient');
+        const state =
+          principal.role === 'runtime'
+            ? await runtimePresentation.replyWorkspace(principal, project, client, run, parsed.data)
+            : await store.replyWorkspaceAggregate(project, run, parsed.data, client);
+        return c.json(state, state.checkpointConflict ? 409 : 200);
+      },
       retainedJsonBody(executionReplySchema),
       async (c, next) => {
         const principal = c.get('principal');
@@ -1742,6 +1777,8 @@ export function createApp(
       '/api/projects/:id/execute/:functionId/aggregate/add',
       jsonBody(aggregateAdditionSchema),
       async (c) => {
+        if (store.sessionWorkspaceRootsEnabled)
+          throw new StorageError('ワークスペースの行追加は未対応です。', 422);
         guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
         let claimed: DetachedRecoveryIntent | undefined;
@@ -1995,7 +2032,9 @@ export function createApp(
           const client = c.get('runtimeClient');
           const applied = store.authorizationDefinition(project);
           if (
-            applied.document.functions.some((fn) => fn.id === functionId && fn.type === 'XF200')
+            applied.document.functions.some(
+              (fn) => fn.id === functionId && ['XF200', 'XF300', 'XF310'].includes(fn.type),
+            )
           ) {
             const authorize = () => {
               if (

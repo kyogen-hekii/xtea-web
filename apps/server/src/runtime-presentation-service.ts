@@ -35,6 +35,7 @@ import {
   runtimeAggregatePreviewPresentation,
   runtimeExecutionPagePresentation,
   runtimeExecutionPresentation,
+  borrowedRemovalPresentation,
   runtimeFieldOptionsPresentation,
 } from './runtime-execution-presentation';
 
@@ -402,7 +403,7 @@ export class RuntimePresentationService {
       client,
       functionId,
       (scope) => {
-        if (scope.fn.type !== 'XF200') throw missing();
+        if (!['XF200', 'XF300', 'XF310'].includes(scope.fn.type)) throw missing();
         return action();
       },
     );
@@ -867,7 +868,10 @@ export class RuntimePresentationService {
         if (frames?.at(-1) !== state.pending.dialog.functionId) throw missing();
       }
     }
-    return runtimeExecutionPresentation(state, before.document, definitionSecrets(before.document));
+    const present = this.store.sessionWorkspaceRootsEnabled
+      ? borrowedRemovalPresentation
+      : runtimeExecutionPresentation;
+    return present(state, before.document, definitionSecrets(before.document));
   }
 
   /** Own live/replayed reply and output IDs, separately from the owner raw run
@@ -937,6 +941,18 @@ export class RuntimePresentationService {
   ) {
     const before = this.retainedScope(principal, project, client, runId);
     const state = await this.store.replyExecution(project, runId, input, client);
+    return this.projectRetained(principal, project, client, runId, state, before, true);
+  }
+
+  async replyWorkspace(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    input: Parameters<ProjectStore['replyWorkspaceAggregate']>[2],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.replyWorkspaceAggregate(project, runId, input, client);
     return this.projectRetained(principal, project, client, runId, state, before, true);
   }
 

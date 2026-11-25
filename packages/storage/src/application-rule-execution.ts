@@ -792,7 +792,7 @@ export class RuleExecution {
         borrowedList ||
         syncRead ||
         !registeredProjection ||
-        !['XF200', 'XF290', 'XF300', 'XF390'].includes(ownerClose?.main?.kind ?? ''))
+        !['XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(ownerClose?.main?.kind ?? ''))
     )
       throw terminalHostError(new Error('Invalid fixed-view borrowed form binding.'));
     if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))

@@ -51,6 +51,7 @@ import {
   type BatchDialog,
   type AppAggregate,
   type AggregateWrite,
+  type AggregateDialog,
   type AggregateRemovalApprovalDialog,
   type RetainedAggregateRemovalReply,
   type AppRecord,
@@ -563,7 +564,7 @@ type RetainedCheckResult<T> =
   | { kind: 'checked'; offer: T }
   | { kind: 'closed'; result: BorrowedReturn }
   | { kind: 'refused'; error: StorageError };
-type RetainedAggregateAction =
+export type RetainedAggregateAction =
   | { kind: 'save'; input: () => AggregateWrite }
   | { kind: 'check'; input: () => { aggregate: AggregateWrite; removeNewRows?: number[] } }
   | { kind: 'delete'; input: () => AggregateWrite; confirm: () => Promise<boolean> }
@@ -753,6 +754,11 @@ export type BorrowedXf000Options = Readonly<{
   record?: (
     turn: Readonly<{ stepId: string; dialog: ScriptDialog; refusal?: string }>,
   ) => Promise<ExecutionReply & { menu?: boolean }>;
+  aggregate?: (turn: {
+    stepId: string;
+    dialog: AggregateDialog;
+  }) => Promise<RetainedAggregateAction>;
+  assertAggregateOffer?: (rows: readonly { table: string; key: RecordValues }[]) => void;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
@@ -995,6 +1001,18 @@ export class BorrowedXf000Execution {
     if (failure) waiting!.next.reject(failure);
     else waiting!.next.resolve(step);
     return this.#deliver(result, offer.functionId);
+  }
+
+  retireRemovalApproval() {
+    const pending = this.#removalApproval;
+    if (!pending) return false;
+    this.#removalApproval = undefined;
+    try {
+      this.#returnBorrow(pending.frame);
+    } finally {
+      pending.continuation.reject(retireBorrowedWait);
+    }
+    return true;
   }
 
   /** Private reply to the exact one-shot owner/row/epoch offer. No draft is
@@ -1268,9 +1286,16 @@ export class BorrowedXf000Execution {
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
     const header = fn.type === 'XF300' && this.#options.header;
     const record = fn.type === 'XF200' && this.#options.record;
+    const aggregate = fn.type === 'XF310' && this.#options.aggregate;
     if (
-      ((selection || header || record || report) && adapter) ||
-      (fn.type !== 'XF000' && !selection && !header && !record && !report && (!parent || !adapter))
+      ((selection || header || record || aggregate || report) && adapter) ||
+      (fn.type !== 'XF000' &&
+        !selection &&
+        !header &&
+        !record &&
+        !aggregate &&
+        !report &&
+        (!parent || !adapter))
     )
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
@@ -1317,14 +1342,16 @@ export class BorrowedXf000Execution {
           ? this.#header(frame, fn, input, transfer, header)
           : record
             ? this.#record(frame, fn, input, transfer, record)
-            : report
-              ? this.#report(frame, fn, input, transfer)
-              : adapter
-                ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
-                : this.#frame(frame, fn, input, transfer));
+            : aggregate
+              ? this.#aggregate(frame, fn, input, transfer, aggregate)
+              : report
+                ? this.#report(frame, fn, input, transfer)
+                : adapter
+                  ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
+                  : this.#frame(frame, fn, input, transfer));
       const { RETURN_CODE: returnCode } = validateReturnMap(result.returnMap, fn.id);
       // XF110/XF200 can deliver a Map without taking the native error close.
-      if (fn.type !== 'XF110' && !record && typeof returnCode === 'string')
+      if (fn.type !== 'XF110' && !record && !aggregate && typeof returnCode === 'string')
         this.#observeNativeClose(fn.id, returnCode);
       this.#returnBorrow(frame);
       return result;
@@ -1420,6 +1447,126 @@ export class BorrowedXf000Execution {
     await continuation.promise;
   }
 
+  async #aggregate(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    input: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    present: NonNullable<BorrowedXf000Options['aggregate']>,
+  ) {
+    const { coordinator, document } = this.#options;
+    const db = this.#manual(frame, (view) => view);
+    const table = document.tables.find(({ id }) => id === fn.table)!;
+    const key = Object.fromEntries(
+      (fn.headerKeys.length ? fn.headerKeys : primaryKey(table)).map((id) => {
+        const value = input[`${fn.table}.${id}`] ?? input[id];
+        if (value === undefined || value === null || !['string', 'number'].includes(typeof value))
+          throw new StorageError('見出しのキーを指定してください。', 422);
+        return [id, String(value)];
+      }),
+    );
+    let closing = false;
+    const receiver = new OwnerClose(
+      'XF310',
+      () => {
+        closing = true;
+        this.#observeNativeClose(fn.id, '99');
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const retained = this.#registerRetainedCheck(frame, fn, input, transfer, receiver);
+    const { rules } = retained;
+    const readResult = () => {
+      const maps = rules.snapshotMaps(true);
+      validateReturnMap(maps.returnMap, fn.id);
+      return { ...maps, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' };
+    };
+    try {
+      await rules.enableAsync(
+        async ({ action, args }) => {
+          this.#authorize('dispatch', fn.id);
+          this.#manual(frame, authorizeConnection);
+          switch (action) {
+            case 'call':
+            case 'sessionCall':
+              return await this.#invoke(
+                String(args[0]),
+                () => readCallWireParameters(args[1]),
+                frame,
+                args[2] as MapTransfer,
+              );
+            case 'commit':
+              readResult();
+              await this.#commit(frame);
+              return null;
+            case 'rollback':
+              this.#rewind(frame);
+              return null;
+            case 'log':
+            case 'status':
+              this.#logs.push(boundedConsoleText(String(args[0] ?? '')).text);
+              return null;
+          }
+          throw this.#terminal(unportedBorrow('XF310 ' + action));
+        },
+        undefined,
+        undefined,
+        () => {
+          closing = true;
+        },
+      );
+      const loaded = await loadBorrowedAggregateAsync(db, rules, fn.id, key, {
+        isClosing: () => closing,
+        onFault: (error) => {
+          this.#rewind(frame);
+          rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+        },
+      });
+      if (loaded.kind !== 'loaded' || closing) return readResult();
+      const { snapshot } = loaded;
+      const aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot });
+      const act = retained.retainAggregate(aggregate, () => closing);
+      let draft: AggregateWrite | undefined,
+        message = '';
+      let offer: AppAggregate = aggregate.restore();
+      for (;;) {
+        const stepId = randomUUID();
+        const wait = coordinator.wait(frame.owner, { stepId });
+        if (wait.kind !== 'waiting') throw this.#outcomeError('aggregate wait', wait);
+        const action = await present({
+          stepId,
+          dialog: {
+            kind: 'aggregate',
+            functionId: fn.id,
+            title: fn.name,
+            message,
+            snapshot: offer,
+            options: [],
+            fields: [],
+            previews: {},
+            choices: { header: {}, details: {} },
+            operations: aggregateOperations(document, fn, input),
+            removalApproval: true,
+            ...(draft && { input: draft }),
+          },
+        });
+        this.#authorize('dispatch', fn.id);
+        const resumed = coordinator.resume(frame.owner, { stepId, epoch: wait.retained.epoch });
+        if (resumed.kind !== 'resumed') throw this.#outcomeError('aggregate resume', resumed);
+        const result = await act(action);
+        if (result.kind === 'closed') return result.result;
+        message = 'error' in result ? (result.error?.message ?? '') : '';
+        if (result.kind === 'removal') {
+          offer = result.offer;
+          draft = result.input;
+        }
+        if (result.kind === 'vetoed') offer = result.offer;
+      }
+    } finally {
+      retained.close();
+    }
+  }
+
   async #invokeRetainedAdapter(
     adapter: BorrowedChildAdapter,
     fn: ModelFunction,
@@ -1486,6 +1633,19 @@ export class BorrowedXf000Execution {
       undefined,
       { main, sublist },
       projection,
+      undefined,
+      undefined,
+      this.#options.aggregate && fn.type === 'XF310'
+        ? {
+            withView: (read) =>
+              this.#manual(bound, (view) => {
+                authorizeConnection(view);
+                return read(view);
+              }),
+            classify: (view, request) => this.#options.classifyOperator(view, document, request),
+            takeDispatchError: () => undefined,
+          }
+        : undefined,
     );
     const independent = this.#independentFor(frame);
     const statementLog = (message: string) => {
@@ -1927,7 +2087,16 @@ export class BorrowedXf000Execution {
           frame: bound,
           step: { ...step, epoch: waiting.retained.epoch },
           current: () => frame.offerRevision === offerRevision,
-          assertFresh,
+          assertFresh: () => {
+            assertFresh?.();
+            if (!this.#options.assertAggregateOffer) return;
+            const detail = fn.details[0];
+            const row = draft.rows[rowIndex];
+            this.#options.assertAggregateOffer([
+              { table: fn.table, key: draft.key },
+              ...(detail && row?.key ? [{ table: detail.table, key: row.key }] : []),
+            ]);
+          },
           continuation,
         };
         this.#emit({

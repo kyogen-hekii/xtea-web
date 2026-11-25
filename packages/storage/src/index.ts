@@ -2345,7 +2345,7 @@ export class ProjectStore {
     if (this.#workspaceEnabled) {
       const fn = active.document.functions.find(({ id }) => id === functionId)!;
       const identity = this.authenticatedContext(id, client);
-      if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300'].includes(fn.type))
+      if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn.type))
         throw new StorageError('この機能はワークスペース実行に未対応です。', 422);
       const registration = this.sessionWorkspaces.lookup(session.id);
       if (!registration) throw new Error('Authenticated Session has no workspace registration.');
@@ -2384,6 +2384,10 @@ export class ProjectStore {
         {
           ...{
             independentOperators: registration.independent,
+            assertAggregateOffer: (rows: Parameters<typeof registration.assertOffer>[0]) => {
+              if (!registration.assertOffer(rows))
+                throw new StorageError('明細の版が変更されています。', 409);
+            },
             nativeFunctionCloseObserver: registration.login?.lifecycle.observeFunctionClose.bind(
               registration.login.lifecycle,
             ),
@@ -2944,6 +2948,17 @@ export class ProjectStore {
       page: (query: Parameters<WorkspaceExecution['queryPage']>[1]) =>
         execution.queryPage(stepId, query),
     };
+  }
+  replyWorkspaceAggregate(
+    id: string,
+    runId: string,
+    input: import('./application-workspace-execution').WorkspaceReply,
+    client?: string,
+  ) {
+    const execution = this.execution(id, runId, client);
+    if (!(execution instanceof WorkspaceExecution))
+      throw new StorageError('この入力要求は終了しています。', 409);
+    return execution.reply(input);
   }
   queryExecution(
     id: string,
