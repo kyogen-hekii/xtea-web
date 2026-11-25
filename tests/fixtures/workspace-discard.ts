@@ -74,7 +74,7 @@ export function executionClient(
         'content-type': 'application/json',
         ...extra,
       },
-      ...(method !== 'GET' ? { body: JSON.stringify(input) } : {}),
+      ...(!['GET', 'HEAD'].includes(method) ? { body: JSON.stringify(input) } : {}),
     });
     const cookie = r.headers.get('set-cookie')?.split(';')[0];
     if (cookie?.startsWith('xtea-runtime=')) runtimeCookie = cookie;

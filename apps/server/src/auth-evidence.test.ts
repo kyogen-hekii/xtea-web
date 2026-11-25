@@ -34,6 +34,8 @@ import { workspaceTimerFixture } from '../../../tests/fixtures/workspace-timer';
 import { WorkspaceExecution } from '../../../packages/storage/src/application-workspace-execution';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
+import { reportFixture } from '../../../tests/fixtures/report-pdf';
+import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import type { HostFeedbackJournal } from '../../../packages/storage/src/host-feedback';
 import { SessionLoginScriptLifecycle } from '../../../packages/storage/src/application-session-login-script';
 import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
@@ -662,6 +664,201 @@ test('W1g replay on the offered header refuses its old approval without settling
       owner.coordinator.retire(borrow.owner);
     }
     expect(snapshot()).toEqual(after);
+  } finally {
+    await h.close();
+  }
+}, 30000);
+
+test.each(['owner', 'runtime'] as const)(
+  'W1h %s XF000 → XF290 renders the private Session and delivers the owned report without settlement',
+  async (role) => {
+    const f = reportFixture('W1Report');
+    // Map99 is native nonsettling close, not the error setter (which rewinds).
+    // The successful header/reference reads and PDF must still see the pending rows.
+    f.table.scripts.at(-1)!.text += "instance.returnMap.put('RETURN_CODE','99');";
+    // Session.executeFunction returns the child Map without latching the
+    // parent XF000's own native error-close/rewind.
+    f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+      `instance.callFunction('${f.report.id}');`,
+      `const report=session.executeFunction('${f.report.id}',instance.parmMap);
+       for (const key of ['OUTPUT_ID','EVENTS']) instance.returnMap.put(key,report.get(key));
+       instance.returnMap.put('REPORT_CODE',report.get('RETURN_CODE'));`,
+    );
+    const peerRead = newFunction('W1Report_Probe', f.table, 'XF000');
+    peerRead.table = '';
+    peerRead.scripts = [
+      {
+        ...f.root.scripts[0]!,
+        text: `
+      const read=instance.createTableOperator('Select','${f.table.id}');read.addKeyValue('KEY','one');
+      instance.returnMap.put('TITLE',read.next()?String(read.getValueOf('TITLE')):'missing');
+    `,
+      },
+    ];
+    f.document.functions.push(peerRead);
+    f.document.menus[0]!.functions.push(peerRead.id);
+    const h = await fixture(f);
+    try {
+      const login = role === 'runtime' ? await h.login() : undefined;
+      const owner = async () => {
+        const r = await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: ownerPassword }),
+        );
+        expect(r.status).toBe(200);
+        return r.headers.get('set-cookie')!.split(';')[0]!;
+      };
+      if (login) expect(login.response.status).toBe(200);
+      const auth = login
+        ? { cookie: login.cookie, lifetime: login.body.runtimeLifetime as string }
+        : { cookie: await owner() };
+      const base = `${origin}/api/projects/${h.id}/execute`;
+      const client = executionClient(base, auth, (url, init) => h.app.request(url, init));
+      const foreign = { 'x-xtea-tab': randomUUID() };
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'), { readOnly: true });
+      const image = () => ({
+        rows: [f.table, f.lookup].map(({ id }) =>
+          db.prepare(`SELECT * FROM ${q(physicalTable(db, f.document.id, id))}`).all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key').all(),
+      });
+      const before = image();
+      const request = { requestId: randomUUID(), definitionRevision: 1, parameters: {} };
+      const start = () => client.call(`/${f.root.id}/start`, 'POST', request);
+      const response = await start();
+      expect(response.status, await response.clone().text()).toBe(200);
+      const state: ExecutionState = await response.json();
+      expect(state, JSON.stringify(state)).toMatchObject({
+        status: 'completed',
+        commits: 0,
+        result: {
+          RETURN_CODE: '00',
+          REPORT_CODE: '99',
+          OUTPUT_ID: expect.any(String),
+          EVENTS: 'BR|BR()|BR(party)|AR(party)|AR()',
+        },
+        outputs: [
+          { id: expect.any(String), mime: 'application/pdf', reportFunction: { id: f.report.id } },
+        ],
+      });
+      const output = state.outputs![0]!;
+      expect(state.result?.OUTPUT_ID).toBe(output.id);
+      expect(await (await start()).json()).toEqual(state);
+      const path = '/runs/' + state.id;
+      const aliases =
+        role === 'owner' ? ['/outputs/', '/presentation/outputs/'] : ['/presentation/outputs/'];
+      for (const alias of aliases) {
+        const url = path + alias + output.id;
+        const get = await client.call(url);
+        expect(get.status).toBe(200);
+        expect(get.headers.get('content-type')).toBe('application/pdf');
+        expect(get.headers.get('content-length')).toBe(String(output.size));
+        const head = await client.call(url, 'HEAD');
+        expect(head.status).toBe(role === 'owner' ? 200 : 404);
+        expect(await head.text()).toBe('');
+        if (role === 'owner') {
+          expect(head.headers.get('content-disposition')).toEqual(
+            get.headers.get('content-disposition'),
+          );
+          expect(head.headers.get('content-length')).toBe(String(output.size));
+          expect(head.headers.get('content-type')).toBe('application/pdf');
+        }
+        const bytes = new Uint8Array(await get.arrayBuffer());
+        expect((await inspectPdf(bytes)).text).toContain(
+          'Uncommitted record / Reference party / computed',
+        );
+        expect((await client.call(url, 'GET', {}, foreign)).status).toBe(404);
+        expect((await client.call(url, 'HEAD', {}, foreign)).status).toBe(404);
+      }
+      if (role === 'runtime')
+        expect((await client.call(path + '/outputs/' + output.id)).status).toBe(404);
+      expect((await client.start(peerRead.id)).result).toMatchObject({
+        TITLE: 'Uncommitted record',
+      });
+      const peer = executionClient(base, { cookie: await owner() }, (url, init) =>
+        h.app.request(url, init),
+      );
+      expect((await peer.start(peerRead.id)).result).toMatchObject({ TITLE: 'missing' });
+      expect(image()).toEqual(before);
+      expect(db.prepare('SELECT count(*) AS n FROM xtea_workspace_receipts').get()?.n).toBe(0);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test('W1h XF290 native close conflict keeps rendered output private until checkpoint retry', async () => {
+  const f = reportFixture('W1ReportRetry');
+  const h = await fixture(f, true, undefined, () => true);
+  try {
+    h.store.writeApplicationRecord(h.id, 'W1ReportRetry_PartyEdit', 'create', {
+      definitionRevision: 1,
+      values: { CODE: 'unrelated', LABEL: 'baseline' },
+    });
+    const login = await h.app.request(
+      origin + '/api/auth/login',
+      json({ id: 'owner', password: ownerPassword }),
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const client = executionClient(
+      `${origin}/api/projects/${h.id}/execute`,
+      { cookie },
+      (url, init) => h.app.request(url, init),
+    );
+    // Keep the real prospective checkpoint and the same staged PDF ID. Change
+    // the committed table under it just once, before the real port validates it.
+    const boot = await client.call('/presentation');
+    expect(boot.status).toBe(200);
+    const key = createHash('sha256').update(cookie.slice('xtea-auth='.length)).digest('hex');
+    const { port } = sessionFor(h.store, h.id, key);
+    using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+    const lookup = q(physicalTable(db, f.document.id, f.lookup.id));
+    const business = q(physicalTable(db, f.document.id, f.table.id));
+    const conflictRow = db.prepare(`UPDATE ${lookup} SET LABEL=? WHERE CODE='unrelated'`);
+    const commit = port.commit.bind(port);
+    const checkpoint = vi.spyOn(port, 'commit').mockImplementationOnce((request) => {
+      expect(request.outputIds).toHaveLength(1);
+      expect(conflictRow.run('peer').changes).toBe(1);
+      return commit(request);
+    });
+    const receipts = () =>
+      db
+        .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+        .all()
+        .map(({ body }) => JSON.parse(String(body)));
+    const request = { requestId: randomUUID(), definitionRevision: 1, parameters: {} };
+    const start = () => client.call(`/${f.root.id}/start`, 'POST', request);
+    const stalled = await (await start()).json();
+    expect(stalled, JSON.stringify(stalled)).toMatchObject({
+      status: 'waiting',
+      commits: 0,
+      checkpointConflict: { checkpointId: expect.any(String) },
+    });
+    expect(stalled.outputs).toBeUndefined();
+    expect(stalled.result).toBeUndefined();
+    const staged = checkpoint.mock.calls[0]![0].outputIds![0]!;
+    const output = `/runs/${stalled.id}/outputs/${staged}`;
+    expect((await client.call(output)).status).toBe(404);
+    expect(await (await start()).json()).toEqual(stalled);
+    expect(checkpoint).toHaveBeenCalledOnce();
+    expect(receipts()).toEqual([]);
+    expect(db.prepare(`SELECT TITLE FROM ${business}`).all()).toEqual([]);
+    conflictRow.run('baseline');
+    const retry = { checkpointId: stalled.checkpointConflict.checkpointId, retryId: randomUUID() };
+    const run = `/runs/${stalled.id}/checkpoint/retry`;
+    const resumed = await client.call(run, 'POST', retry);
+    expect(resumed.status, await resumed.clone().text()).toBe(200);
+    const finished = await resumed.json();
+    expect(finished).toMatchObject({ status: 'completed', commits: 1, outputs: [{ id: staged }] });
+    expect((await client.call(output)).status).toBe(200);
+    expect(await (await client.call(run, 'POST', retry)).json()).toEqual(finished);
+    expect(checkpoint).toHaveBeenCalledTimes(2);
+    expect(receipts()).toMatchObject([{ outputIds: [staged], changedRows: 2 }]);
+    expect(db.prepare(`SELECT TITLE FROM ${business}`).all()).toEqual([
+      { TITLE: 'Uncommitted record' },
+    ]);
   } finally {
     await h.close();
   }

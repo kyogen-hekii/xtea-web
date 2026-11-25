@@ -4,10 +4,42 @@ import { executionFixture } from '../../fixtures/execution';
 import { loginOwner } from './owner-auth';
 import { timerOwner, type timerServer } from './timer-server';
 
+export async function loginWorkspaceRuntime(page: Page, origin: string, project: string) {
+  const password = 'workspace fixture password';
+  const headers = { Origin: origin };
+  const user = await page.request.post(`${origin}/api/projects/${project}/users`, {
+    headers,
+    data: {
+      id: 'alice',
+      name: 'Alice',
+      employeeNumber: '',
+      email: '',
+      enabled: true,
+      validFrom: '2020-01-01T00:00:00.000Z',
+      validUntil: null,
+      menuGrant: 'MAIN',
+      password,
+      confirmation: password,
+    },
+  });
+  expect(user.status(), await user.text()).toBe(201);
+  const login = await page.request.post(`${origin}/api/auth/runtime/login`, {
+    headers,
+    data: { project, id: 'alice', password },
+  });
+  expect(login.status(), await login.text()).toBe(200);
+  return {
+    ...headers,
+    'x-xtea-tab': randomUUID(),
+    'x-xtea-runtime-lifetime': (await login.json()).runtimeLifetime as string,
+  };
+}
+
 export async function workspaceRecordBrowser(
   page: Page,
   server: Awaited<ReturnType<typeof timerServer>>,
   read: boolean,
+  runtime = false,
 ) {
   const owner = timerOwner(server.origin)!;
   await page.context().clearCookies();
@@ -31,7 +63,7 @@ export async function workspaceRecordBrowser(
         id: 'br',
         phase: '',
         event: 'BR',
-        text: write(2, 'prefix') + 'instance.commit();',
+        text: `if (${f.table.id}_ID.value == 3) instance.setErrorAndCloseFunction(); else { ${write(2, 'prefix')} instance.commit(); }`,
       },
       { ...f.root.scripts[0]!, id: 'ar', phase: '', event: 'AR', text: write(3, 'private suffix') },
     ];
@@ -62,5 +94,13 @@ export async function workspaceRecordBrowser(
     expect(response.status(), await response.text()).toBe(201);
     keys.set(ID, (await response.json()).record.revision);
   }
-  return { id, f, base, record, records, headers, revisions: keys };
+  return {
+    id,
+    f,
+    base,
+    record,
+    records,
+    headers: runtime ? await loginWorkspaceRuntime(page, server.origin, id) : headers,
+    revisions: keys,
+  };
 }

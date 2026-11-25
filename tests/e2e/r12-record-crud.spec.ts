@@ -14,72 +14,74 @@ import { workspaceRecordBrowser } from './support/workspace-record';
 import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 
-for (const method of ['POST', 'PUT', 'DELETE'] as const) {
-  test(`W1e direct XF200 ${method} on the real workspace fences conflict and retries once`, async ({
-    page,
-  }) => {
-    const server = await timerServer({ workspaceRoots: true, authorizeRetry: () => true });
-    try {
-      const { id, f, base, records, headers, revisions } = await workspaceRecordBrowser(
-        page,
-        server,
-        false,
-      );
-      const probe = await page.request.post(base + '/execute/' + f.root.id + '/start', {
-        headers,
-        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      });
-      expect(await probe.json()).toMatchObject({ status: 'completed' });
-      using db = new DatabaseSync(join(server.root, id, 'data.sqlite3'));
-      const physical = quoteIdentifier(physicalTable(db, f.document.id, f.table.id));
-      const rows = () => db.prepare(`SELECT ID,NOTE FROM ${physical} ORDER BY ID`).all();
-      const receipts = () =>
-        db.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
-      const before = receipts();
-      const input = {
-        definitionRevision: 1,
-        ...(method === 'POST' ? {} : { key: { ID: '1' }, revision: revisions.get('1') }),
-        values:
-          method === 'POST'
-            ? { ID: '4', COUNT: '1', NOTE: 'created' }
-            : method === 'PUT'
-              ? { NOTE: 'changed' }
-              : {},
-      };
-      const attempt = { ...headers, 'x-xtea-record-attempt': randomUUID() };
-      const send = (extra = {}) =>
-        page.request.fetch(records, { method, headers: { ...attempt, ...extra }, data: input });
-      db.exec(`UPDATE ${physical} SET NOTE='peer' WHERE ID=3`);
-      const committed = rows();
-      const first = await send();
-      expect(first.status(), await first.text()).toBe(409);
-      const conflict = await first.json();
-      expect(conflict).toMatchObject({
-        kind: 'checkpoint-conflict',
-        checkpointId: expect.any(String),
-      });
-      expect(await (await send()).json()).toEqual(conflict);
-      expect(rows()).toEqual(committed);
-      expect(receipts()).toEqual(before);
-      db.exec(`UPDATE ${physical} SET NOTE='seed 3' WHERE ID=3`);
-      const retry = {
-        'x-xtea-record-checkpoint': conflict.checkpointId,
-        'x-xtea-record-retry': randomUUID(),
-      };
-      const done = await send(retry);
-      expect(done.status(), await done.text()).toBe(method === 'POST' ? 201 : 200);
-      expect(await (await send(retry)).json()).toEqual(await done.json());
-      expect(receipts()).toHaveLength(before.length + 1);
-      const selected = rows().find(({ ID }) => ID === (method === 'POST' ? 4 : 1));
-      expect(selected?.NOTE).toBe(
-        method === 'POST' ? 'created' : method === 'PUT' ? 'changed' : undefined,
-      );
-    } finally {
-      await page.context().close();
-      await server.close();
-    }
-  });
-}
+for (const runtime of [false, true])
+  for (const method of ['POST', 'PUT', 'DELETE'] as const) {
+    test(`${runtime ? 'W1h runtime' : 'W1e owner'} direct XF200 ${method} on the real workspace fences conflict and retries once`, async ({
+      page,
+    }) => {
+      const server = await timerServer({ workspaceRoots: true, authorizeRetry: () => true });
+      try {
+        const { id, f, base, records, headers, revisions } = await workspaceRecordBrowser(
+          page,
+          server,
+          false,
+          runtime,
+        );
+        const probe = await page.request.post(base + '/execute/' + f.root.id + '/start', {
+          headers,
+          data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        });
+        expect(await probe.json()).toMatchObject({ status: 'completed' });
+        using db = new DatabaseSync(join(server.root, id, 'data.sqlite3'));
+        const physical = quoteIdentifier(physicalTable(db, f.document.id, f.table.id));
+        const rows = () => db.prepare(`SELECT ID,NOTE FROM ${physical} ORDER BY ID`).all();
+        const receipts = () =>
+          db.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
+        const before = receipts();
+        const input = {
+          definitionRevision: 1,
+          ...(method === 'POST' ? {} : { key: { ID: '1' }, revision: revisions.get('1') }),
+          values:
+            method === 'POST'
+              ? { ID: '4', COUNT: '1', NOTE: 'created' }
+              : method === 'PUT'
+                ? { NOTE: 'changed' }
+                : {},
+        };
+        const attempt = { ...headers, 'x-xtea-record-attempt': randomUUID() };
+        const send = (extra = {}) =>
+          page.request.fetch(records, { method, headers: { ...attempt, ...extra }, data: input });
+        db.exec(`UPDATE ${physical} SET NOTE='peer' WHERE ID=3`);
+        const committed = rows();
+        const first = await send();
+        expect(first.status(), await first.text()).toBe(409);
+        const conflict = await first.json();
+        expect(conflict).toMatchObject({
+          kind: 'checkpoint-conflict',
+          checkpointId: expect.any(String),
+        });
+        expect(await (await send()).json()).toEqual(conflict);
+        expect(rows()).toEqual(committed);
+        expect(receipts()).toEqual(before);
+        db.exec(`UPDATE ${physical} SET NOTE='seed 3' WHERE ID=3`);
+        const retry = {
+          'x-xtea-record-checkpoint': conflict.checkpointId,
+          'x-xtea-record-retry': randomUUID(),
+        };
+        const done = await send(retry);
+        expect(done.status(), await done.text()).toBe(method === 'POST' ? 201 : 200);
+        expect(await (await send(retry)).json()).toEqual(await done.json());
+        expect(receipts()).toHaveLength(before.length + 1);
+        const selected = rows().find(({ ID }) => ID === (method === 'POST' ? 4 : 1));
+        expect(selected?.NOTE).toBe(
+          method === 'POST' ? 'created' : method === 'PUT' ? 'changed' : undefined,
+        );
+      } finally {
+        await page.context().close();
+        await server.close();
+      }
+    });
+  }
 
 for (const [method, mode] of [
   ['POST', 'normal'],

@@ -741,7 +741,7 @@ export type BorrowedXf000Options = Readonly<{
   /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
   /** Host-only report owner admission; never selected by ScriptExecution. */
-  reports?: true;
+  reports?: true | 'XF290';
   /** Explicit host registration for the retained XF300 owner (direct or nested). */
   header?: (
     turn: Readonly<{
@@ -868,6 +868,13 @@ export class BorrowedXf000Execution {
   #preparedWriteReturns = new WeakMap<object, string>();
   #reportOutputs = new Map<string, ReportOutput>();
   readonly #parameters: ScriptParameters;
+
+  reportOutputMetadata(): NonNullable<ExecutionState['outputs']> {
+    return [...this.#reportOutputs.values()].map(({ bytes, ...output }) => ({
+      ...output,
+      size: bytes.length,
+    }));
+  }
 
   reportOutput(id: string) {
     this.#options.authorize('replay', this.functionId);
@@ -1287,7 +1294,9 @@ export class BorrowedXf000Execution {
     const fn = document.functions.find((item) => item.id === functionId);
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
     this.#contentFunctions.add(fn.id);
-    const report = this.#options.reports && (fn.type === 'XF290' || fn.type === 'XF390');
+    const report =
+      (fn.type === 'XF290' && !!this.#options.reports) ||
+      (fn.type === 'XF390' && this.#options.reports === true);
     if (parent?.checkView && fn.type !== 'XF000' && !report)
       throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];

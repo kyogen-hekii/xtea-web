@@ -57,7 +57,17 @@ export class WorkspaceExecution {
     return this.#deliveryFailure ?? this.#run.disposalFailure;
   }
   readonly outputExcel = unavailable;
-  readonly output = unavailable;
+  output(id: string) {
+    if (
+      this.#historyExpired ||
+      this.state.status !== 'completed' ||
+      !this.state.outputs?.some((item) => item.id === id)
+    )
+      throw new StorageError('出力ファイルが見つかりません。', 404);
+    const output = this.#run.reportOutput(id);
+    if (!output) throw new StorageError('出力ファイルが見つかりません。', 404);
+    return output;
+  }
   readonly query = unavailable; // the legacy in-process synchronous API cannot suspend on conflict
   readonly hostChooserField = unavailable;
   readonly rememberHostChoice = unavailable;
@@ -123,6 +133,7 @@ export class WorkspaceExecution {
       | 'parent'
       | 'reports'
       | 'assertAggregateOffer'
+      | 'reports'
     >,
 
     functionId: string,
@@ -413,7 +424,13 @@ export class WorkspaceExecution {
       return;
     }
     if (outcome.kind === 'returned') {
-      this.#terminal({ ...metadata, status: 'completed', result: outcome.result.returnMap });
+      const outputs = this.#run.reportOutputMetadata();
+      this.#terminal({
+        ...metadata,
+        status: 'completed',
+        result: outcome.result.returnMap,
+        ...(outputs.length ? { outputs } : {}),
+      });
       this.#modalResult = this.snapshot();
       this.#scheduleHidden();
     } else
@@ -562,7 +579,12 @@ export class WorkspaceExecution {
     } catch (error) {
       this.#deliveryFailure ??= terminalHostError(error);
       this.#set(
-        { status: 'failed', result: undefined, error: this.#deliveryFailure.message },
+        {
+          status: 'failed',
+          result: undefined,
+          outputs: undefined,
+          error: this.#deliveryFailure.message,
+        },
         false,
       );
     } finally {

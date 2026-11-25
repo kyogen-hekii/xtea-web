@@ -2403,6 +2403,7 @@ export class ProjectStore {
           },
           document: active.document,
           coordinator,
+          reports: 'XF290',
           consoleClock: {
             now: this.timerClock,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
