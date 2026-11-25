@@ -736,6 +736,7 @@ export class BorrowedXf000Execution {
     frame: BorrowedFrame;
     step: { stepId: string; approvalId: string; revision: string; epoch: WorkspaceEpoch };
     current: () => boolean;
+    assertFresh?: () => void;
     continuation: ReturnType<typeof deferred<boolean>>;
   }>;
   #consoles = new Map<string, ParkedConsole>();
@@ -877,10 +878,30 @@ export class BorrowedXf000Execution {
     const resumed = this.#options.coordinator.resume(pending.frame.owner, pending.step);
     if (resumed.kind === 'refused')
       throw new StorageError('明細削除の確認を再開できません: ' + resumed.reason, 409);
+    let fault: Error | undefined;
+    if (resumed.kind === 'resumed' && pending.assertFresh) {
+      try {
+        pending.assertFresh();
+      } catch (error) {
+        if (error instanceof StorageError && error.status === 409 && !isTerminalHostError(error)) {
+          // Reacquire before reading the pager but do not consume a stale
+          // approval. Return the borrow without invoking the continuation.
+          const parked = this.#options.coordinator.wait(pending.frame.owner, pending.step);
+          if (parked.kind === 'waiting') {
+            this.#removalApproval = {
+              ...pending,
+              step: { ...pending.step, epoch: parked.retained.epoch },
+            };
+            throw error;
+          }
+          fault = this.#outcomeError('removal wait', parked);
+        } else fault = this.#terminal(error);
+      }
+    } else if (resumed.kind !== 'resumed') fault = this.#outcomeError('removal approval', resumed);
     const result = (this.#next = deferred<BorrowedDelivery>()).promise;
     this.#removalApproval = undefined;
-    if (resumed.kind === 'resumed') pending.continuation.resolve(approve);
-    else pending.continuation.reject(this.#outcomeError('removal approval', resumed));
+    if (fault) pending.continuation.reject(fault);
+    else pending.continuation.resolve(approve);
     return this.#deliver(result, pending.frame.functionId);
   }
 
@@ -1603,9 +1624,9 @@ export class BorrowedXf000Execution {
     const one = async (
       draft: AggregateWrite,
       rowIndex: number,
-      prepare: typeof frame.prepareRetainedRemoval,
+      prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>,
+      assertFresh?: () => void,
     ): Promise<RetainedAggregateActionResult> => {
-      const prepared = await prepare(draft, rowIndex, fault);
       if (!prepared.diagnostic) {
         authorize();
         const offerRevision = frame.offerRevision;
@@ -1638,6 +1659,7 @@ export class BorrowedXf000Execution {
           frame: bound,
           step: { ...step, epoch: waiting.retained.epoch },
           current: () => frame.offerRevision === offerRevision,
+          assertFresh,
           continuation,
         };
         this.#emit({
@@ -1665,7 +1687,11 @@ export class BorrowedXf000Execution {
       if (action.kind === 'remove') {
         const { aggregate, rowIndex } = structuredClone(action.input());
         authorize();
-        return await one(aggregate, rowIndex, frame.prepareRetainedRemoval.bind(frame));
+        return await one(
+          aggregate,
+          rowIndex,
+          await frame.prepareRetainedRemoval(aggregate, rowIndex, fault),
+        );
       }
       const { aggregate, removeNewRows = [] } = structuredClone(action.input());
       authorize();
@@ -1678,15 +1704,37 @@ export class BorrowedXf000Execution {
       let input = batch.input;
       if (!batch.indices.length) return await runCheck(input, batch.check, false);
       let dropped = 0;
-      let result: RetainedAggregateActionResult | undefined;
+      let last: Extract<RetainedAggregateActionResult, { kind: 'removal' }> | undefined;
       for (const index of batch.indices) {
         const rowIndex = index - dropped;
-        result = await one(input, rowIndex, batch.prepare);
+        let prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>;
+        try {
+          prepared = await batch.prepare(input, rowIndex, fault);
+        } catch (error) {
+          // The latest projected input already reflects settled gestures. A
+          // later admission refusal must not send the original draft back.
+          if (
+            last &&
+            error instanceof StorageError &&
+            error.status === 422 &&
+            !isClosing() &&
+            !this.#failure &&
+            !projection.failure &&
+            !isTerminalHostError(error)
+          )
+            return { ...last, error };
+          throw error;
+        }
+        const result = await one(input, rowIndex, prepared, () => {
+          authorize();
+          batch.check.assertSameWriter();
+        });
         if (result.kind !== 'removal') return result;
         dropped += input.rows.length - result.input.rows.length;
         input = result.input;
+        last = result;
       }
-      return result!;
+      return last!;
     } catch (error) {
       if (this.#failure || projection.failure || isTerminalHostError(error))
         throw this.#failure ?? projection.failure ?? error;

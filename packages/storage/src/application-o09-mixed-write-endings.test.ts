@@ -1315,41 +1315,125 @@ for (const imported of [false, true]) {
   });
 }
 
-test('11b validates the last embedded intent before the first BD or wait', async () => {
-  const f = borrowedRemovalFixture('batch');
-  try {
-    const { stepId, dialog } = (await f.start()).pending!;
-    if (dialog.kind !== 'aggregate') throw Error('Missing editor');
-    const { snapshot } = dialog;
-    const pending = f.live();
-    const result = await f.remove({
-      stepId,
-      action: 'check',
-      values: {},
-      aggregate: {
-        key: snapshot.header.key,
-        definitionRevision: snapshot.definitionRevision,
-        revision: snapshot.revision,
-        offerRevision: snapshot.offerRevision,
-        header: {},
-        rows: snapshot.rows.map(({ key, revision }, index) => ({
-          key,
-          revision: index ? '0'.repeat(64) : revision,
-          operation: 'delete',
+test.each(['revision', 'field'] as const)(
+  '11b refuses a later invalid %s before the first BD or wait',
+  async (invalid) => {
+    const f = borrowedRemovalFixture('batch');
+    try {
+      const { stepId, dialog } = (await f.start()).pending!;
+      if (dialog.kind !== 'aggregate') throw Error('Missing editor');
+      const { snapshot } = dialog;
+      const pending = f.live();
+      const waits = f.workspace.calls.filter((call) => call === 'wait').length;
+      const result = await f.remove({
+        stepId,
+        action: 'check',
+        values: {},
+        aggregate: {
+          key: snapshot.header.key,
+          definitionRevision: snapshot.definitionRevision,
+          revision: snapshot.revision,
+          offerRevision: snapshot.offerRevision,
+          header: {},
+          rows: snapshot.rows.map(({ key, revision }, index): AggregateWrite['rows'][number] => ({
+            key,
+            revision: index && invalid === 'revision' ? '0'.repeat(64) : revision,
+            operation: 'delete',
+            values: index && invalid === 'field' ? { UNKNOWN: 'injected' } : {},
+          })),
+        },
+      });
+      expect(result.kind).toBe('returned');
+      expect(f.rowResult()).toMatchObject({
+        queued: 0,
+        diagnostic: expect.stringContaining(invalid === 'field' ? 'UNKNOWN' : '明細'),
+      });
+      expect(f.workspace.calls.filter((call) => call === 'wait')).toHaveLength(waits);
+      expect(f.phases).toEqual([]);
+      expect(f.live()).toEqual(pending);
+      expect(f.read()).toEqual(f.prefix());
+      expect(f.workspace.receipts).toHaveLength(1);
+    } finally {
+      await f.dispose();
+    }
+  },
+);
+
+test.each([true, false])(
+  '11b second approval refuses external row change before consuming choice %s',
+  async (approve) => {
+    const f = borrowedRemovalFixture('batch-external');
+    try {
+      const { stepId, dialog } = (await f.start()).pending!;
+      if (dialog.kind !== 'aggregate') throw Error('Missing editor');
+      const { snapshot } = dialog;
+      const first = removalChoice(
+        await f.remove({
+          stepId,
+          action: 'check',
           values: {},
-        })),
-      },
-    });
-    expect(result.kind).toBe('returned');
-    expect(f.rowResult()).toMatchObject({ queued: 0, diagnostic: expect.stringContaining('明細') });
-    expect(f.phases).toEqual([]);
-    expect(f.live()).toEqual(pending);
-    expect(f.read()).toEqual(f.prefix());
-    expect(f.workspace.receipts).toHaveLength(1);
-  } finally {
-    await f.dispose();
-  }
-});
+          aggregate: {
+            key: snapshot.header.key,
+            definitionRevision: snapshot.definitionRevision,
+            revision: snapshot.revision,
+            offerRevision: snapshot.offerRevision,
+            header: {},
+            rows: snapshot.rows.map(({ key, revision }) => ({
+              key,
+              revision,
+              operation: 'delete',
+              values: {},
+            })),
+          },
+        }),
+        'current',
+        1,
+      );
+      const A = f.live();
+      const second = removalChoice(
+        await f.run.replyRemovalApproval({ ...first, approve: true }),
+        'current',
+        1,
+      );
+      expect(f.live()).toEqual(A);
+      expect(f.read()).toEqual(A);
+      expect(A.audit.at(-1)?.after_json).toContain('summary B');
+      expect(A.versions).toContainEqual({
+        table_id: 'U3_MARK',
+        record_key: '["3"]',
+        token: expect.any(String),
+      });
+      const phases = [...f.phases];
+      const receipts = [...f.workspace.receipts];
+      f.externalChange();
+      const changed = f.read();
+      expect(changed.rows[1]!.LABEL).toBe('external SQL');
+      expect(changed.audit).toEqual(A.audit);
+      expect(changed.marks).toEqual(A.marks);
+      expect(changed.versions).toEqual(
+        A.versions.map((row) =>
+          row.table_id === 'U3_TASK' && row.record_key === '["2026","A","2"]'
+            ? { ...row, token: 'external-token' }
+            : row,
+        ),
+      );
+      expect(() => f.run.replyRemovalApproval({ ...second, approve })).toThrow(
+        '明細が別の処理で変更されました',
+      );
+      // Still the exact waiting token, not the stale-token/replay branch.
+      expect(() => f.run.replyRemovalApproval({ ...second, approve })).toThrow(
+        '明細が別の処理で変更されました',
+      );
+      expect(f.phases).toEqual(phases);
+      expect(f.access.inputReads).toBe(1);
+      expect(f.workspace.receipts).toEqual(receipts);
+      expect(f.live()).toEqual(changed);
+      expect(f.read()).toEqual(changed);
+    } finally {
+      await f.dispose();
+    }
+  },
+);
 
 const removals = new Map<string, ReturnType<typeof observe>>();
 function removed(imported: boolean, item: Removal) {

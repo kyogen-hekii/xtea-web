@@ -76,7 +76,9 @@ export type RemovalScenario =
   | 'read-only'
   | 'batch'
   | 'batch-fatal'
-  | 'batch-reuse';
+  | 'batch-reuse'
+  | 'batch-external'
+  | 'batch-correct';
 
 /** Actual rules/workspace on an isolated DB. Only status requests are injected
  * for test DML; there is no new production VM or HTTP command. */
@@ -108,6 +110,17 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
   const batch = scenario.startsWith('batch');
   const readonly = scenario === 'read-only';
   const external = scenario === 'external-detail-sql';
+  const externalSecond = scenario === 'batch-external';
+  const correctable = scenario === 'batch-correct';
+  if (correctable) {
+    detail!.fields.push({ ...newField('PAYLOAD', 'Attachment'), type: 'BLOB' });
+    fn.details[0]!.columns.push({
+      source: 'U3_TASK.PAYLOAD',
+      caption: 'Attachment',
+      options: '',
+      visible: true,
+    });
+  }
   if (readonly) detail!.attributes.NoUpdate = 'T';
   root.scripts = [
     script(
@@ -157,6 +170,15 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       `if(instance.getVariant('removing'))
       instance.setStatusMessage('CHECK detail '+U3_TASK_SEQ.value+':'+U3_TASK_LABEL.oldValue);`,
     ),
+    ...(correctable
+      ? [
+          script(
+            'BU',
+            'AS()',
+            `if(instance.getVariant('removing') && U3_TASK_SEQ.value==2) U3_TASK_PAYLOAD.setEnabled(false);`,
+          ),
+        ]
+      : []),
     script('AD', '', "throw Error('REMOVE_ROW generated DELETE');"),
   ];
   header!.scripts = [
@@ -281,7 +303,9 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
     step = { stepId: randomUUID() };
   const phases: string[] = [];
   const editor = deferred<ExecutionState>();
-  const followUp = deferred<void>();
+  const followUp = deferred<RetainedAggregateCheckRequest | undefined>();
+  const newRowId = randomUUID();
+  let retryStep: string | undefined;
   let saveError: string | undefined;
   const access = { allowApproval: true, inputReads: 0 };
   let prefix!: ReturnType<typeof read>;
@@ -325,7 +349,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
               summary++;
             }
             const statements =
-              phase === 'header BD AS' && !external
+              phase === 'header BD AS' && !external && !(externalSecond && summary > 1)
                 ? [
                     batch && summary > 1
                       ? "UPDATE U3_MARK SET TEXT='later B' WHERE ID=5"
@@ -376,6 +400,8 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
           if (load.kind !== 'loaded') throw Error('Expected loaded fixture');
           const frame = new AggregateFrame(db, fn.id, key, { rules, snapshot: load.snapshot });
           const act = retainAggregate(frame, () => closing);
+          if (correctable)
+            await frame.previewRowAsync(newRowId, 1, { SEQ: '3', LABEL: 'new draft' });
           const snapshot = frame.restore();
           if (readonly && snapshot.rows.length !== 1) throw Error('Expected one read-only detail');
           const wait = tx.wait(owner, step);
@@ -397,7 +423,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
                 options: [],
                 fields: [],
                 snapshot,
-                previews: {},
+                previews: snapshot.previews ?? {},
                 choices: { header: {}, details: {} },
                 buttons: aggregateButtons(document, fn),
                 removalApproval: true,
@@ -456,22 +482,34 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
               rowResult.diagnostic = result.error.message;
             } else if (result.kind !== 'removal')
               throw Error('Unexpected removal result: ' + result.kind);
-            if (scenario === 'healthy' && result.kind === 'removal') {
+            if ((scenario === 'healthy' || correctable) && result.kind === 'removal') {
               const dialog = initialEditor.pending!.dialog;
               if (dialog.kind !== 'aggregate') throw Error('Missing aggregate editor');
+              retryStep = randomUUID();
               editor.resolve({
                 ...initialEditor,
                 pending: {
-                  stepId: randomUUID(),
+                  stepId: retryStep,
                   dialog: {
                     ...dialog,
                     snapshot: result.offer,
+                    previews: result.offer.previews ?? {},
                     input: result.input,
                     message: result.error?.message ?? '',
                   },
                 },
               });
-              await followUp.promise;
+              const retry = await followUp.promise;
+              if (retry) {
+                const retried = await act({ kind: 'check', input: () => retry });
+                if (retried.kind === 'closed') return retried.result;
+                if (retried.kind !== 'removal' || retried.error)
+                  throw retried.kind === 'refused'
+                    ? retried.error
+                    : Error('Retry did not complete CHECK: ' + retried.kind);
+                rowResult = { queued: frame.removedRows.size, rows: retried.input.rows };
+                beforeReturn = read(db);
+              }
             }
           }
           const exit = await act({ kind: 'exit' });
@@ -524,10 +562,16 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
     launchId,
     saveError: () => saveError,
     editor: editor.promise,
+    newRowId,
+    retry(input: RetainedAggregateCheckRequest) {
+      if (retryStep !== input.stepId) throw new StorageError('stale editor', 409);
+      retryStep = undefined;
+      followUp.resolve(input);
+    },
     externalChange() {
-      if (!external || !workspace.borrowers().parked.length)
+      if ((!external && !externalSecond) || !workspace.borrowers().parked.length)
         throw Error('Expected external conflict wait');
-      // No A or B SQL was issued in this scenario. Release the fixture's
+      // This parked epoch has no pending SQL. Release the fixture's
       // single-pager writer lock so a real second connection can commit.
       db.exec('ROLLBACK');
       try {
@@ -543,7 +587,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       }
     },
     async dispose() {
-      followUp.resolve();
+      followUp.resolve(undefined);
       try {
         if (started && epoch) remove();
         if (continuation) {

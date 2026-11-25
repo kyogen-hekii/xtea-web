@@ -27,7 +27,7 @@ import {
   aggregateNumberingDeleteFixture,
   aggregateNumberingDeleteXml,
 } from '../fixtures/aggregate-numbering-delete';
-import { reloadSettled, settled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 import { readRecords } from './support/read-records';
 
 for (const alternate of [false, true])
@@ -326,6 +326,127 @@ for (const action of ['check', 'save'] as const)
       await f.dispose();
     }
   });
+
+test('11b recovers the latest draft after a later row refusal and retries CHECK', async ({
+  page,
+}) => {
+  const f = borrowedRemovalFixture('batch-correct');
+  try {
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: '11b recover draft' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const present = (state: Parameters<typeof borrowedRemovalPresentation>[0]) =>
+      borrowedRemovalPresentation(state, f.document);
+    let revision: string | undefined;
+    let recoveredRevision: string | undefined;
+    let recovered = false;
+    await page.route(`**${base}/execute/${f.root.id}/start`, async (route) => {
+      const state = await f.start();
+      const dialog = state.pending!.dialog;
+      if (dialog.kind !== 'aggregate') throw Error('Expected private editor');
+      const { snapshot } = dialog;
+      revision = snapshot.offerRevision;
+      dialog.input = {
+        key: snapshot.header.key,
+        definitionRevision: snapshot.definitionRevision,
+        revision: snapshot.revision,
+        offerRevision: revision,
+        header: {},
+        rows: [
+          { operation: 'create', rowId: f.newRowId, values: { SEQ: '3', LABEL: 'new draft' } },
+          ...snapshot.rows.map(({ key, revision }) => ({
+            key,
+            revision,
+            operation: 'update' as const,
+            values: {},
+          })),
+        ],
+      };
+      await route.fulfill({ json: present(state) });
+    });
+    await page.route(`**${base}/execute/runs/${f.launchId}/reply`, async (route) => {
+      const body: unknown = route.request().postDataJSON();
+      const check = retainedAggregateCheckRequestSchema.safeParse(body);
+      const finish = (outcome: Awaited<ReturnType<typeof f.remove>>) =>
+        present(borrowedRemovalState(f.launchId, f.root.id, outcome));
+      if (check.success && !recovered) {
+        // The relay supplies the embedded gestures; the actual editor sends
+        // the binary control input and later submits the recovered draft.
+        expect(check.data.aggregate.rows[2]!.binaryInputs).toEqual(['PAYLOAD']);
+        check.data.aggregate.rows[2]!.operation = 'delete';
+        await route.fulfill({
+          json: finish(await f.remove({ ...check.data, removeNewRows: [0] })),
+        });
+      } else if (check.success) {
+        expect(check.data.aggregate.offerRevision).toBe(recoveredRevision);
+        expect(check.data.aggregate.rows).toHaveLength(2);
+        expect(check.data.aggregate.rows[1]).toMatchObject({
+          operation: 'update',
+          values: { LABEL: 'corrected B' },
+        });
+        expect(check.data.aggregate.rows[1]).not.toHaveProperty('binaryInputs');
+        f.retry(check.data);
+        await route.fulfill({ json: finish(await answered!) });
+      } else {
+        answered = f.run.replyRemovalApproval(retainedAggregateRemovalReplySchema.parse(body));
+        const state = await Promise.race([f.editor, answered.then(finish)]);
+        const dialog = state.pending?.dialog;
+        if (dialog?.kind !== 'aggregate') throw Error('Expected a correctable editor');
+        recovered = true;
+        recoveredRevision = dialog.input?.offerRevision;
+        expect(recoveredRevision).toBe(dialog.snapshot.offerRevision);
+        expect(recoveredRevision).not.toBe(revision);
+        expect(dialog.snapshot.previews?.[f.newRowId]).toBeUndefined();
+        expect(dialog.input?.rows).toHaveLength(2);
+        await route.fulfill({ json: present(state) });
+      }
+    });
+    let answered: ReturnType<typeof f.run.replyRemovalApproval> | undefined;
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: /U3 private host.*U3_ROOT/ }).click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'プロジェクトと作業を一括編集', exact: true });
+    const row = (n: number) => editor.getByRole('region', { name: `明細行 ${n}`, exact: true });
+    await chooseFiles(row(3).getByLabel('Attachmentを選択'), {
+      name: 'payload.bin',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from([1, 2, 3]),
+    });
+    const check = editor.getByRole('button', { name: '入力を確認', exact: true });
+    await check.click();
+    const approval = page.getByRole('dialog', { name: '明細行削除の確認', exact: true });
+    await approval.getByRole('button', { name: '行を削除する', exact: true }).click();
+    await expect(approval).toHaveCount(0);
+    await expect(editor.getByText('変更できないバイナリ項目です: U3_TASK.PAYLOAD')).toBeVisible();
+    await expect(row(3)).toHaveCount(0);
+    await expect(row(2).getByLabel('Attachmentを選択')).toBeDisabled();
+    expect(f.workspace.receipts).toHaveLength(2);
+    const settled = f.read();
+    await row(2).getByLabel('作業名', { exact: true }).fill('corrected B');
+    await check.click();
+    await expect(editor).toHaveCount(0);
+    expect(f.workspace.receipts).toHaveLength(3);
+    expect(f.phases.filter((phase) => phase === 'header BD AS')).toHaveLength(1);
+    expect(f.read()).toEqual(settled);
+  } finally {
+    await f.dispose();
+  }
+});
 
 test('RV-03 DELETE veto visibly refuses DELETE retry before confirmation', async ({ page }) => {
   const f = aggregateNumberingDeleteFixture();

@@ -4582,6 +4582,79 @@ export type PreparedWrite = {
 function prepareWrite(...args: Parameters<typeof prepareWriteSteps>): PreparedWrite {
   return runRuleSteps(args[1], prepareWriteSteps(...args));
 }
+/** Script-free checks shared with private embedded-draft admission. */
+function assertWriteAdmission(
+  { table, fn }: Pick<WriteContext, 'table' | 'fn'>,
+  operation: PreparedWrite['operation'],
+  submitted: RecordValues,
+  values: RecordValues,
+  before: AppRecord | null,
+  links: RecordValues,
+  summary: boolean,
+) {
+  if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
+    fail('登録済みの主キーは変更できません。');
+  const binaryCompanions = byteaCompanionEdits(
+    table,
+    fn.fields,
+    submitted,
+    (field, item) =>
+      item.visible &&
+      !/(?:^|,)(?:HIDDEN|NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
+      !(
+        operation === 'update' &&
+        (['T', 'true'].includes(field.attributes.NoUpdate ?? '') ||
+          primaryKey(table).includes(field.id))
+      ),
+  );
+  for (const field of Object.keys(submitted)) {
+    if (
+      operation === 'create' &&
+      table.fields.some(
+        (item) =>
+          item.id === field && (autoNumberId(item) || recordAutoDetailField(table) === item.id),
+      )
+    )
+      continue;
+    if (Object.hasOwn(links, field)) {
+      if (
+        comparableSqlValue(boundValue(table, field, submitted[field]!)) !==
+        comparableSqlValue(boundValue(table, field, links[field]!))
+      )
+        fail('明細を別の見出しに移すことはできません。', field);
+      continue;
+    }
+    const spec = fn.fields.find((item) => item.source === table.id + '.' + field);
+    const definition = table.fields.find((item) => item.id === field);
+    if (binaryCompanions.has(field)) continue;
+    if (
+      !spec ||
+      !spec.visible ||
+      definition?.virtual ||
+      /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(spec.options) ||
+      (operation === 'update' && ['T', 'true'].includes(definition?.attributes.NoUpdate ?? ''))
+    ) {
+      if (!before || submitted[field] !== before.values[field])
+        fail('この画面では変更できない項目です: ' + field, field);
+    }
+  }
+  const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
+  for (const script of [...table.scripts, ...fn.scripts])
+    if (
+      hasRuleEvent(script, 'B' + event) &&
+      ![
+        '',
+        'BR()',
+        'AR()',
+        ...(summary ? ['AS()'] : []),
+        ...table.references.flatMap((ref) => [
+          'BR(' + (ref.alias || ref.target) + ')',
+          'AR(' + (ref.alias || ref.target) + ')',
+        ]),
+      ].includes(script.phase)
+    )
+      fail('このイベントの実行段階は未対応です: ' + script.phase);
+}
 function* prepareWriteSteps(
   db: DatabaseSync,
   rules: RuleExecution,
@@ -4629,68 +4702,8 @@ function* prepareWriteSteps(
           ...input.values,
           ...links,
         };
-  if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
-    fail('登録済みの主キーは変更できません。');
-  const binaryCompanions = byteaCompanionEdits(
-    table,
-    fn.fields,
-    input.values,
-    (field, item) =>
-      item.visible &&
-      !/(?:^|,)(?:HIDDEN|NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
-      !(
-        operation === 'update' &&
-        (['T', 'true'].includes(field.attributes.NoUpdate ?? '') ||
-          primaryKey(table).includes(field.id))
-      ),
-  );
-  for (const field of Object.keys(input.values)) {
-    if (
-      operation === 'create' &&
-      table.fields.some(
-        (item) =>
-          item.id === field && (autoNumberId(item) || recordAutoDetailField(table) === item.id),
-      )
-    )
-      continue;
-    if (Object.hasOwn(links, field)) {
-      if (
-        comparableSqlValue(boundValue(table, field, input.values[field]!)) !==
-        comparableSqlValue(boundValue(table, field, links[field]!))
-      )
-        fail('明細を別の見出しに移すことはできません。', field);
-      continue;
-    }
-    const spec = fn.fields.find((item) => item.source === table.id + '.' + field);
-    const definition = table.fields.find((item) => item.id === field);
-    if (binaryCompanions.has(field)) continue;
-    if (
-      !spec ||
-      !spec.visible ||
-      definition?.virtual ||
-      /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(spec.options) ||
-      (operation === 'update' && ['T', 'true'].includes(definition?.attributes.NoUpdate ?? ''))
-    ) {
-      if (!before || input.values[field] !== before.values[field])
-        fail('この画面では変更できない項目です: ' + field, field);
-    }
-  }
+  assertWriteAdmission(ctx, operation, input.values, values, before, links, summary);
   const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
-  for (const script of [...table.scripts, ...fn.scripts])
-    if (
-      hasRuleEvent(script, 'B' + event) &&
-      ![
-        '',
-        'BR()',
-        'AR()',
-        ...(summary ? ['AS()'] : []),
-        ...table.references.flatMap((ref) => [
-          'BR(' + (ref.alias || ref.target) + ')',
-          'AR(' + (ref.alias || ref.target) + ')',
-        ]),
-      ].includes(script.phase)
-    )
-      fail('このイベントの実行段階は未対応です: ' + script.phase);
   const scopeWrites: RecordValues = {};
   if (retained && fn.type === 'XF310') {
     const header = document.tables.find(
@@ -6714,6 +6727,7 @@ export class AggregateFrame {
       }),
     };
     const image = admitRetainedRemovalDraft(this, input, this.accepted);
+    assertEmbeddedCheckAdmission(this, image);
     return {
       input,
       indices,
@@ -7666,6 +7680,65 @@ function admitRetainedRemovalDraft(
     rows,
   };
   return { verified, assertSameWriter, headerEdits, positions, edits };
+}
+
+/** Validate all submitted fields before any embedded gesture can run BD.
+ * Rule-calculated values, references and normal CHECK diagnostics still belong
+ * to each live CHECK, not to this detached admission pass. */
+function assertEmbeddedCheckAdmission(
+  frame: AggregateFrame,
+  image: ReturnType<typeof admitRetainedRemovalDraft>,
+) {
+  const { fn, table, headerTable, detail } = aggregateContext(frame.db, frame.functionId);
+  const { verified, headerEdits, edits } = image;
+  const header = {
+    ...verified.header.values,
+    ...localValues(headerTable, frame.offer.header.values),
+    ...headerEdits,
+  };
+  assertRetainedTableUpdate(headerTable);
+  assertWriteAdmission(
+    { fn, table: headerTable },
+    'update',
+    headerEdits,
+    header,
+    verified.header,
+    {},
+    true,
+  );
+  const links = Object.fromEntries(
+    detailKeyMapping(headerTable, table, detail).map(({ detail, header }) => [
+      detail,
+      frame.snapshot.header.values[headerTable.id + '.' + header] ?? null,
+    ]),
+  );
+  const boundDetail = detailFunction(fn, detail);
+  for (const row of edits) {
+    if (row.operation === 'delete') continue; // already checked against its approval signature
+    assertRetainedTableUpdate(table);
+    const identity = row.key && aggregateRowIdentity(table, row.key);
+    const before = identity ? verified.rows.get(identity)! : null;
+    const offer = identity
+      ? frame.offer.rows[image.positions.get(identity)!]
+      : row.rowId
+        ? frame.rowPreviews.get(row.rowId)?.offer
+        : undefined;
+    const values = {
+      ...before?.values,
+      ...(offer && localValues(table, offer.values)),
+      ...row.values,
+      ...links,
+    };
+    assertWriteAdmission(
+      { fn: boundDetail, table },
+      row.operation,
+      row.values,
+      values,
+      before,
+      links,
+      true,
+    );
+  }
 }
 
 /** XF310:2176–2197: one selected gesture, not the UPDATE path. */
