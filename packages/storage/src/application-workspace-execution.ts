@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { AppPage, ExecutionReply, ExecutionState, ScriptParameters } from '@xtea/model';
+import {
+  batchButtons,
+  type AppPage,
+  type ExecutionReply,
+  type ExecutionState,
+  type ScriptParameters,
+} from '@xtea/model';
 import {
   BorrowedXf000Execution,
   retireBorrowedWait,
@@ -247,6 +253,29 @@ export class WorkspaceExecution {
             }
             return unavailable(); // Unloaded supports only EXIT or cancel.
           }),
+        batch: {
+          supports: (fn) =>
+            batchButtons(options.document, fn, 'main').some(
+              ({ action, enabled }) => action === 'NEXT' && enabled,
+            ),
+          present: ({ stepId, dialog }) =>
+            this.#present(stepId, dialog, (reply) => {
+              const button =
+                reply.action === 'batchButton' &&
+                dialog.buttons.find(({ id, enabled }) => id === reply.source && enabled);
+              if (
+                !reply.cancel &&
+                reply.action !== 'batchCheck' &&
+                (!button || !['UPDATE', 'EXIT'].includes(button.action))
+              )
+                return unavailable();
+              return {
+                ...reply,
+                cancel: reply.cancel || (!!button && button.action === 'EXIT'),
+                operationId: stepId,
+              };
+            }),
+        },
         selection: ({
           stepId,
           functionId: id,
@@ -257,12 +286,15 @@ export class WorkspaceExecution {
           selectable,
           autoSelection,
         }) => {
+          const fn = options.document.functions.find((fn) => fn.id === id)!;
+          const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
+          const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
           const waiting = this.#present(
             stepId,
             {
               kind: 'selection',
               functionId: id,
-              title: options.document.functions.find((fn) => fn.id === id)!.name,
+              title: fn.name,
               message: diagnostic ?? message ?? '',
               metadata,
               page,
@@ -271,8 +303,26 @@ export class WorkspaceExecution {
               parameters: {},
             },
             (reply) => {
-              if (reply.cancel) return { action: 'close' } as const;
-              if (reply.action === 'selectionQuery' && reply.query)
+              const button =
+                batch &&
+                reply.action === 'batchButton' &&
+                buttons.find(({ id, enabled }) => id === reply.source && enabled);
+              if (reply.cancel || (button && button.action === 'EXIT'))
+                return { action: 'close' } as const;
+              if (button && button.action === 'NEXT' && reply.selections?.length) {
+                if (
+                  reply.selections.length > 200 ||
+                  !reply.selections.every((selection) =>
+                    selectable.some((row) => isDeepStrictEqual(row, selection)),
+                  )
+                )
+                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                return { action: 'batch', rows: reply.selections } as const;
+              }
+              if (
+                (reply.action === 'selectionQuery' || (batch && reply.action === 'batchQuery')) &&
+                reply.query
+              )
                 return {
                   action: 'search',
                   operationId: stepId,

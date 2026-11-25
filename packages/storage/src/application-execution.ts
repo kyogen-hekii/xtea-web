@@ -103,7 +103,13 @@ import {
 } from './application-table-operator';
 import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { missingReferenceValue } from './application-record-values';
-import { NullHeaderKey, validateHeaderKeyDialogValue } from './application-header-key-input';
+import {
+  HEADER_KEY_NOT_FOUND,
+  headerKeyDialogFields,
+  headerKeyFields,
+  NullHeaderKey,
+  validateHeaderKeyDialogValue,
+} from './application-header-key-input';
 import {
   bindSession,
   runtimeApplication,
@@ -668,6 +674,7 @@ type BorrowedSelectionReply =
   | { action: 'close' };
 
 type BorrowedBatchRegistration = Readonly<{
+  supports?: (fn: ModelFunction) => boolean;
   present: (offer: {
     stepId: string;
     dialog: BatchDialog;
@@ -1474,14 +1481,17 @@ export class BorrowedXf000Execution {
     const { coordinator, document } = this.#options;
     const db = this.#manual(frame, (view) => view);
     const table = document.tables.find(({ id }) => id === fn.table)!;
-    const key = Object.fromEntries(
-      (fn.headerKeys.length ? fn.headerKeys : primaryKey(table)).map((id) => {
-        const value = input[`${fn.table}.${id}`] ?? input[id];
-        if (value === undefined || value === null || !['string', 'number'].includes(typeof value))
-          throw new StorageError('見出しのキーを指定してください。', 422);
-        return [id, String(value)];
-      }),
-    );
+    const fields = headerKeyFields(fn, table);
+    let key: RecordValues = {};
+    for (const field of fields) {
+      const value = input[`${fn.table}.${field.id}`] ?? input[field.id];
+      if (value == null) continue;
+      if (!isLongTransfer(value) && !['string', 'number'].includes(typeof value))
+        throw new StorageError('見出しキーを指定してください。', 422);
+      const text = isLongTransfer(value) ? value.$xteaLong : String(value);
+      if (!missingReferenceValue(field, text)) key[field.id] = text;
+    }
+    const required = fields.some(({ id }) => !Object.hasOwn(key, id));
     let closing = false;
     const receiver = new OwnerClose(
       'XF310',
@@ -1532,13 +1542,119 @@ export class BorrowedXf000Execution {
           closing = true;
         },
       );
-      const loaded = await loadBorrowedAggregateAsync(db, rules, fn.id, key, {
-        isClosing: () => closing,
-        onFault: (error) => {
-          this.#rewind(frame);
-          rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
-        },
-      });
+      const load = () =>
+        loadBorrowedAggregateAsync(db, rules, fn.id, key, {
+          isClosing: () => closing,
+          onFault: (error) => {
+            this.#rewind(frame);
+            rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+          },
+        });
+      let loaded;
+      let keyMessage = '編集する見出しのキーを指定してください。';
+      let entered: RecordValues = {};
+      let ownsKeyMap = false;
+      for (;;) {
+        if (required) {
+          const receive = this.#options.header;
+          if (!receive) throw unportedBorrow('XF310 header key input');
+          const stepId = randomUUID();
+          const waiting = coordinator.wait(frame.owner, { stepId });
+          if (waiting.kind !== 'waiting') throw this.#outcomeError('aggregate key wait', waiting);
+          const offered = headerKeyDialogFields(fields, entered);
+          let admitted = false;
+          const admit = (reply: ExecutionReply) => {
+            this.#options.authorize('dispatch', fn.id);
+            if (
+              reply.stepId !== stepId ||
+              Object.keys(reply.values).some((id) => !offered.some((field) => id === field.key))
+            )
+              throw new StorageError('提示されていないキー項目です。', 422);
+            const values = reply.cancel
+              ? {}
+              : Object.fromEntries(
+                  offered.map((field, index) => {
+                    const value = Object.hasOwn(reply.values, field.key)
+                      ? reply.values[field.key]
+                      : field.value;
+                    // A blank required control is not an explicit numeric zero.
+                    if (value === '' && missingReferenceValue(fields[index]!, value))
+                      throw new StorageError('見出しのキーを入力してください。', 422);
+                    return [
+                      field.key,
+                      String(validateHeaderKeyDialogValue(field, value, fields[index])),
+                    ];
+                  }),
+                );
+            if (
+              !reply.cancel &&
+              fields.some((field) => missingReferenceValue(field, values[field.id]))
+            )
+              throw new StorageError('見出しのキーを入力してください。', 422);
+            const resumed = coordinator.resume(frame.owner, {
+              stepId,
+              epoch: waiting.retained.epoch,
+            });
+            if (resumed.kind === 'refused')
+              throw new StorageError('この入力要求は終了しています。', 409);
+            if (resumed.kind !== 'resumed')
+              throw this.#outcomeError('aggregate key resume', resumed);
+            admitted = true;
+            return { ...reply, values };
+          };
+          let reply: ExecutionReply;
+          try {
+            const received = await receive({
+              stepId,
+              admit,
+              dialog: {
+                kind: 'input',
+                title: fn.name + '・見出しキー',
+                message: keyMessage,
+                options: [],
+                fields: offered,
+              },
+            });
+            reply = admitted ? received : admit(received);
+          } catch (cause) {
+            if (cause === retireBorrowedWait) throw cause;
+            const fault = this.#terminal(cause);
+            if (!admitted) {
+              const resumed = coordinator.resume(frame.owner, {
+                stepId,
+                epoch: waiting.retained.epoch,
+              });
+              if (resumed.kind === 'resumed') this.#failFrame(frame, fault);
+              else if (resumed.kind === 'terminal')
+                this.#outcomeError('aggregate key wait failure', resumed);
+            }
+            throw fault;
+          }
+          key = reply.cancel
+            ? {}
+            : Object.fromEntries(
+                Object.entries(reply.values).map(([id, value]) => [id, String(value)]),
+              );
+          // The dialog owns a separate parameter Map; never mutate the caller's input.
+          if (ownsKeyMap) {
+            rules.clearOwnedParameters();
+            rules.putEnteredKeys(key);
+          } else {
+            rules.rebindParameters(key);
+            ownsKeyMap = true;
+          }
+          if (reply.cancel) {
+            rules.mergeReturnMap({ RETURN_CODE: '01' });
+            return readResult();
+          }
+          entered = key;
+          rules.mergeReturnMap(key);
+        }
+        loaded = await load();
+        if (!required || closing || loaded.kind !== 'not-found') break;
+        keyMessage = HEADER_KEY_NOT_FOUND;
+      }
+      if (loaded.kind === 'not-found' && !closing) rules.mergeReturnMap({ RETURN_CODE: '01' });
       if (loaded.kind !== 'loaded' || closing) return readResult();
       const { snapshot } = loaded;
       const aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot });
@@ -3457,7 +3573,8 @@ export class BorrowedXf000Execution {
     const { coordinator, document, classifyOperator } = this.#options;
     const ownerKind = fn.type === 'XF100' ? 'XF100' : 'XF110';
     const xf100 = ownerKind === 'XF100';
-    const batch = xf100 ? undefined : this.#options.batch;
+    const registration = this.#options.batch;
+    const batch = !xf100 && registration?.supports?.(fn) !== false ? registration : undefined;
     let batchView: DatabaseSync | undefined;
     const withView = <T>(read: (db: DatabaseSync) => T) => {
       this.#authorize('dispatch', frame.functionId);
@@ -4012,6 +4129,7 @@ export class BorrowedXf000Execution {
           reply = await batch.present({ stepId, dialog: offered });
           this.#authorize('dispatch', fn.id);
         } catch (cause) {
+          if (cause === retireBorrowedWait) throw cause;
           const fault = this.#terminal(cause);
           const resumed = coordinator.resume(frame.owner, waiting);
           if (resumed.kind === 'resumed') this.#failFrame(frame, fault);

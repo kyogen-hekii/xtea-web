@@ -2380,6 +2380,181 @@ test.each(['owner', 'runtime'] as const)(
   30000,
 );
 
+test.each(['owner', 'runtime'] as const)(
+  'W1i real XF300/XF310 record read checkpoints and reread (%s)',
+  async (role) => {
+    const f = executionFixture('W1I');
+    const edit = f.document.functions.find(({ type }) => type === 'XF200')!;
+    const tableId = f.table.id;
+    const put = (id: number, note: string) => `{
+      const op=instance.createTableOperator('Update','${tableId}');
+      op.addKeyValue('ID',${id}); op.setValueOf('NOTE','${note}');
+      if(op.execute()!==1) throw Error('record write');
+    }`;
+    const mark = (key: string) =>
+      `session.setAttribute('${key}',String(Number(session.getAttribute('${key}')||0)+1));`;
+    const headers = (['XF300', 'XF310'] as const).map((type) => {
+      const header = newFunction(type + '_READ', f.table, type);
+      if (type === 'XF310') {
+        const detail = newTable('LINES', 'Lines');
+        detail.fields = [
+          ...structuredClone(f.table.fields),
+          { ...newField('LINE', 'Line'), nullable: false },
+        ];
+        detail.keys = [{ type: 'PK', fields: ['ID', 'LINE'] }];
+        f.document.tables.push(detail);
+        header.details = [newDetail('lines', f.table, detail)];
+      }
+      const rule = f.root.scripts[0]!;
+      header.scripts = [
+        {
+          ...rule,
+          id: 'br',
+          event: 'BR',
+          text: `${mark('BR')} if(instance.parmMap.get('ID')==='1') { ${put(2, 'prefix')} instance.commit(); }`,
+        },
+        {
+          ...rule,
+          id: 'ar',
+          event: 'AR',
+          text: `${mark('AR')} ${put(3, 'private suffix')} if(instance.parmMap.get('ID')==='3') throw Error('read close');`,
+        },
+      ];
+      f.document.functions.push(header);
+      f.document.menus[0]!.functions.push(header.id);
+      return header;
+    });
+    f.child.scripts[0]!.text = `
+      for(const k of ['BR','AR']) instance.returnMap.put(k, session.getAttribute(k));
+      const op=instance.createTableOperator('Select','${tableId}'); op.addKeyValue('ID',3);
+      if(op.next()) instance.returnMap.put('NOTE',op.getValueOf('NOTE'));`;
+    let allow = false;
+    const h = await fixture(f, true, undefined, () => allow);
+    try {
+      for (const id of ['1', '2', '3'])
+        h.store.writeApplicationRecord(h.id, edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ID: id, COUNT: '1', NOTE: 'original ' + id },
+        });
+      const runtime = role === 'runtime' ? await h.login() : undefined;
+      const login =
+        runtime?.response ??
+        (await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: ownerPassword }),
+        ));
+      expect(login.status).toBe(200);
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const table = q(physicalTable(db, f.document.id, tableId));
+      const peer = db.prepare(`UPDATE ${table} SET NOTE=? WHERE ID=?`);
+      const rows = () => db.prepare(`SELECT NOTE FROM ${table} ORDER BY ID`).all();
+      const receipts = () =>
+        db.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
+      for (const fn of headers) {
+        allow = false;
+        peer.run('original 1', 1);
+        peer.run('original 2', 2);
+        const tab = randomUUID();
+        const requestHeaders = {
+          ...json(
+            {},
+            login.headers.get('set-cookie')!.split(';')[0] + '; xtea-runtime=' + randomUUID(),
+          ).headers,
+          'x-xtea-tab': tab,
+          ...(runtime && { 'x-xtea-runtime-lifetime': runtime.body.runtimeLifetime }),
+        };
+        const send = (route: string, body?: object, extra = {}) =>
+          h.app.request(`${origin}/api/projects/${h.id}/execute/${route}`, {
+            method: body ? 'POST' : 'GET',
+            headers: { ...requestHeaders, ...extra },
+            ...(body && { body: JSON.stringify(body) }),
+          });
+        expect((await send('presentation')).status).toBe(200);
+        const session = [...(Reflect.get(h.store, 'sessions') as Map<string, { id: string }>)].find(
+          ([key]) => key.includes(tab),
+        )![1];
+        const port = h.store.sessionWorkspaces.lookup(session.id)!.port;
+        const commit = port.commit.bind(port);
+        const trigger = vi.spyOn(port, 'commit').mockImplementationOnce((input) => {
+          peer.run('conflicting row', 2);
+          return commit(input);
+        });
+        const before = receipts();
+        const path = fn.id + '/record';
+        const attempt = { 'x-xtea-record-attempt': randomUUID() };
+        const read = (extra = {}) => send(path, { ID: '1' }, { ...attempt, ...extra });
+        const original = await read();
+        expect(original.status, await original.clone().text()).toBe(409);
+        const conflict = await original.json();
+        expect(conflict).toMatchObject({
+          kind: 'checkpoint-conflict',
+          checkpointId: expect.any(String),
+        });
+        expect(conflict.values).toBeUndefined();
+        expect(await (await read()).json()).toEqual(conflict);
+        expect(receipts()).toEqual(before);
+        expect(rows()).toEqual([
+          { NOTE: 'original 1' },
+          { NOTE: 'conflicting row' },
+          { NOTE: 'original 3' },
+        ]);
+        trigger.mockRestore();
+        const retry = {
+          'x-xtea-record-checkpoint': conflict.checkpointId,
+          'x-xtea-record-retry': randomUUID(),
+        };
+        expect((await read(retry)).status).toBe(401);
+        peer.run('original 2', 2);
+        // Change the header after durable merge but before rebase. Changing it
+        // before merge would legitimately conflict with the conservative read set.
+        const betweenMergeAndRebase = vi.spyOn(port, 'commit').mockImplementationOnce((input) => {
+          const merged = commit(input);
+          if (merged.kind === 'committed') peer.run('fresh header', 1);
+          return merged;
+        });
+        allow = true;
+        const resumed = await read(retry);
+        betweenMergeAndRebase.mockRestore();
+        expect(resumed.status, await resumed.clone().text()).toBe(200);
+        const row = await resumed.json();
+        expect(row).toMatchObject({
+          key: { ID: '1' },
+          values: { [tableId + '.NOTE']: 'fresh header' },
+        });
+        expect(await (await read(retry)).json()).toEqual(row);
+        expect(receipts()).toHaveLength(before.length + 1);
+        expect(rows()).toEqual([
+          { NOTE: 'fresh header' },
+          { NOTE: 'prefix' },
+          { NOTE: 'original 3' },
+        ]);
+        const probe = await send(f.child.id + '/start', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+        expect(await probe.json()).toMatchObject({
+          result: { BR: '1', AR: '1', NOTE: 'private suffix' },
+        });
+        const missing = await send(path, { ID: '999' });
+        expect(missing.status, await missing.clone().text()).toBe(404);
+        const closed = await send(path, { ID: '3' });
+        expect(await closed.json()).toEqual({ kind: 'closed', returnCode: '99' });
+        expect(receipts()).toHaveLength(before.length + 1);
+        expect(rows()[2]).toEqual({ NOTE: 'original 3' });
+        const reread = await send(path, { ID: '1' }, { 'x-xtea-record-attempt': randomUUID() });
+        expect(reread.status, await reread.clone().text()).toBe(200);
+        expect(await reread.json()).toMatchObject({
+          values: { [tableId + '.NOTE']: 'fresh header' },
+        });
+      }
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
 for (const mode of ['revocation', 'shutdown'] as const)
   test(`W5 ${mode} drains later VMs and workspaces after a LoginScript disposal error`, async () => {
     const f = workspaceSessionEndFixture('W5Drain');

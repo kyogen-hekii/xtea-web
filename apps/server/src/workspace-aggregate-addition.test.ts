@@ -9,6 +9,7 @@ import { ProjectStore } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { reportTransactionFixture } from '../../../tests/fixtures/report-transactions';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
+import type { WorkspaceExecution } from '../../../packages/storage/src/application-workspace-execution';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
 import { setupOwner, createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
@@ -31,6 +32,14 @@ test.each([
   ['epoch', 'runtime'],
   ['timer', 'owner'],
   ['timer', 'runtime'],
+  ['repeat', 'owner'],
+  ['repeat', 'runtime'],
+  ['sublist', 'owner'],
+  ['sublist', 'runtime'],
+  ['aggregate-key', 'owner'],
+  ['aggregate-key', 'runtime'],
+  ['aggregate-key-cancel', 'owner'],
+  ['aggregate-key-cancel', 'runtime'],
   ['picker', 'owner'],
   ['picker', 'runtime'],
   ['XF110', 'owner'],
@@ -52,7 +61,8 @@ test.each([
   async (action, role) => {
     const root = mkdtempSync(join(tmpdir(), 'xtea-w1f-'));
     const f = rowAdditionFixture('W1F');
-    const store = new ProjectStore(root);
+    let now = Date.parse('2028-07-15T12:00:10Z');
+    const store = new ProjectStore(root, undefined, {}, () => now);
     const sessions = new RuntimeSessions(store);
     let permitRetry = false;
     store.enableSessionWorkspaceRoots(() => permitRetry);
@@ -81,6 +91,29 @@ test.each([
         f.edit.buttons[0]!.action = `CALL_TO_ADD(${fn.id}) PUT_FROM(${f.header.id}.YEAR;${f.header.id}.ACCOUNT) PUT_TO(YEAR;ACCOUNT)`;
       }
       if (action === 'timer') f.child.attributes.TimerOption = 'NOW';
+      if (action === 'repeat') {
+        f.child.attributes.TimerOption = 'REPEAT(00:00,23:59,2)';
+      }
+      const keyInput = action === 'aggregate-key' || action === 'aggregate-key-cancel';
+      if (action === 'sublist' || keyInput) {
+        const fn = newFunction(
+          'CHILD_FORM',
+          action === 'sublist' ? f.dictionary : f.header,
+          action === 'sublist' ? 'XF110' : 'XF310',
+        );
+        if (action === 'sublist') {
+          fn.attributes.InitialListing = 'T';
+          fn.buttons = [
+            { caption: 'Next', action: 'NEXT' },
+            { caption: 'Update', action: 'UPDATE' },
+          ];
+        } else {
+          fn.details = structuredClone(f.edit.details);
+          fn.buttons = [{ caption: 'Update', action: 'UPDATE' }];
+        }
+        f.document.functions.push(fn);
+        f.edit.buttons[0]!.action = `CALL_TO_ADD(${fn.id})`;
+      }
       if (action === 'picker') {
         f.child.type = 'XF100';
         f.child.table = f.header.id;
@@ -93,6 +126,16 @@ test.each([
       if(op.execute()!==1)throw Error('child UPDATE');
       instance.commit();
       ${action === 'prompt' ? "instance.returnMap.put('TITLE','prompt result'); instance.returnMap.put('RETURN_CODE','00');" : f.child.scripts[0]!.text}`;
+      if (action === 'repeat')
+        f.child.scripts[0]!.text = `
+        const n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+        if(n===1) instance.setErrorAndCloseFunction();
+        else {
+          const op=instance.createTableOperator('Update','${lookup}');
+          op.addKeyValue('STATE','Y'); op.setValueOf('DESCRIPTION','wake '+n);
+          if(op.execute()!==1)throw Error('tick UPDATE');
+          instance.commit();
+        }`;
       if (action === 'prompt')
         f.edit.fields.find(({ source }) => source === f.header.id + '.TITLE')!.options +=
           `,PROMPT_CALL(${f.child.id}),PROMPT_CALL_TO_GET(TITLE),PROMPT_CALL_TO_GET_TO(${f.header.id}.TITLE)`;
@@ -127,6 +170,8 @@ test.each([
           values,
         });
       seed(f.header.id, { ...f.key, TITLE: 'original' });
+      if (action === 'aggregate-key')
+        seed(f.header.id, { ...f.key, ACCOUNT: 'B', TITLE: 'second' });
       seed(lookup, { STATE: 'Y', DESCRIPTION: 'seed' });
       if (report) {
         const edit = report.document.functions.find(
@@ -349,6 +394,165 @@ test.each([
         const finished = await operation({ action: 'finish', executionId: child.id });
         expect(finished.status, await finished.clone().text()).toBe(200);
         expect(db.prepare(`SELECT COUNT(*) AS n FROM ${physical(f.detail.id)}`).get()?.n).toBe(0);
+        return;
+      }
+      if (action === 'repeat' || action === 'sublist' || keyInput) {
+        let { child } = await request.json();
+        expect(child).toMatchObject({ status: 'waiting' });
+        if (intent) {
+          const confirmed = await send('session-recovery/confirm', {
+            attemptId: intent.attemptId,
+            runId: child.id,
+          });
+          expect(confirmed.status, await confirmed.clone().text()).toBe(200);
+        }
+        const runPath = 'runs/' + child.id;
+        const rawReply = (input: object, stepId = child.pending.stepId, extra = {}) =>
+          send(runPath + '/reply', { stepId, values: {}, ...input }, extra);
+        const reply = async (input: object) => {
+          const response = await rawReply(input);
+          expect(response.status, await response.clone().text()).toBe(200);
+          child = await response.json();
+          return child;
+        };
+        const finish = () => operation({ action: 'finish', executionId: child.id });
+        if (action === 'repeat') {
+          expect(child.pending.dialog.kind).toBe('timerConsole');
+          await reply({ choice: 0, values: { repeat: true, runNow: false, runOnOffDays: true } });
+          const due = child.console.schedule;
+          now = due.target + 1;
+          expect(
+            await reply({ choice: 2, values: { target: due.target, generation: due.generation } }),
+          ).toMatchObject({ status: 'completed', commits: 0 });
+          const run = (
+            Reflect.get(store, 'executions') as Map<string, { execution: WorkspaceExecution }>
+          ).get(child.id)!.execution;
+          expect(run.hasDetachedTimer).toBe(true);
+          now += 180_000;
+          // The child has handed off, but the unconsumed parent still reserves its turn.
+          expect(
+            (
+              await send(f.edit.id + '/start', {
+                parameters: f.key,
+                requestId: randomUUID(),
+                definitionRevision: 1,
+              })
+            ).status,
+          ).toBe(409);
+          await new Promise((resolve) => setTimeout(resolve, 1100));
+          expect(rows()).toEqual([{ DESCRIPTION: 'seed' }]);
+          const finished = await finish();
+          expect(finished.status, await finished.clone().text()).toBe(200);
+          const closed = await send(
+            path + '/close',
+            {},
+            { 'x-xtea-aggregate-owner': offer.frameId },
+          );
+          expect(closed.status, await closed.clone().text()).toBe(200);
+          await expect.poll(rows, { timeout: 4000 }).toEqual([{ DESCRIPTION: 'wake 2' }]);
+          expect(receipts()).toHaveLength(before.length + 1);
+          const end = await app.request(base + 'session', {
+            method: 'DELETE',
+            headers,
+            body: '{}',
+          });
+          expect(end.status, await end.clone().text()).toBe(200);
+          expect(run.hasDetachedTimer).toBe(false);
+          const ended = receipts(); // End can issue its own settlement receipt.
+          now += 180_000;
+          await new Promise((resolve) => setTimeout(resolve, 1100));
+          expect(rows()).toEqual([{ DESCRIPTION: 'wake 2' }]);
+          expect(receipts()).toEqual(ended);
+          return;
+        }
+        if (action === 'sublist') {
+          expect(child.pending.dialog).toMatchObject({
+            page: { records: [expect.objectContaining({ key: { STATE: 'Y' } })] },
+          });
+          const { key, revision } = child.pending.dialog.page.records[0];
+          expect(
+            (
+              await rawReply({
+                action: 'batchButton',
+                source: '0',
+                selections: [{ key, revision: '0'.repeat(64) }],
+              })
+            ).ok,
+          ).toBe(false);
+          await reply({ action: 'batchButton', source: '0', selections: [{ key, revision }] });
+          expect(child.pending.dialog).toMatchObject({ kind: 'batch', stage: 'edit' });
+          const edit = {
+            key,
+            revision: child.pending.dialog.rows[0].revision,
+            values: { [lookup + '.DESCRIPTION']: 'batch update' },
+          };
+          await reply({ action: 'batchCheck', edits: [edit] });
+          expect(child.pending.dialog).toMatchObject({ kind: 'batch', stage: 'edit' });
+          expect(rows()).toEqual([{ DESCRIPTION: 'seed' }]);
+          expect(receipts()).toHaveLength(before.length + 1); // Native CHECK checkpoint, no DML.
+          const step = child.pending.stepId;
+          const update = { action: 'batchButton', source: '1' };
+          const completed = await reply(update);
+          expect(completed).toMatchObject({ status: 'completed', result: { RETURN_CODE: '20' } });
+          expect(await (await rawReply(update, step)).json()).toEqual(completed);
+          expect(rows()).toEqual([{ DESCRIPTION: 'batch update' }]);
+          expect(receipts()).toHaveLength(before.length + 2);
+        } else {
+          expect(child.pending.dialog).toMatchObject({ kind: 'input' });
+          const step = child.pending.stepId;
+          expect((await rawReply({ values: { NOT_OFFERED: 'A' } })).status).toBe(422);
+          expect((await rawReply({ values: { ACCOUNT: 'A', YEAR: '' } })).status).toBe(422);
+          expect((await rawReply({ values: f.key }, step, { 'x-xtea-tab': randomUUID() })).ok).toBe(
+            false,
+          );
+          await reply({ values: { ...f.key, ACCOUNT: 'missing' } });
+          expect(child.pending.dialog).toMatchObject({
+            kind: 'input',
+            fields: expect.arrayContaining([
+              expect.objectContaining({ key: 'ACCOUNT', value: 'missing' }),
+            ]),
+          });
+          expect((await rawReply({ values: f.key }, step)).status).toBe(409);
+          if (action === 'aggregate-key-cancel') {
+            const cancelled = await reply({ cancel: true });
+            expect(cancelled).toMatchObject({ status: 'completed', result: { RETURN_CODE: '01' } });
+            const finished = await finish();
+            expect(finished.status, await finished.clone().text()).toBe(200);
+            expect(receipts()).toEqual(before);
+            return;
+          }
+          const second = { ...f.key, ACCOUNT: 'B' };
+          await reply({ values: second });
+          expect(child.pending.dialog).toMatchObject({
+            kind: 'aggregate',
+            snapshot: { header: { key: second } },
+          });
+          const snapshot = child.pending.dialog.snapshot;
+          const save = {
+            action: 'save',
+            aggregate: {
+              key: snapshot.header.key,
+              definitionRevision: 1,
+              revision: snapshot.revision,
+              offerRevision: snapshot.offerRevision,
+              header: { TITLE: 'edited' },
+              rows: [],
+            },
+          };
+          const saveStep = child.pending.stepId;
+          const completed = await reply(save);
+          expect(completed, JSON.stringify(completed)).toMatchObject({
+            status: 'completed',
+            result: { RETURN_CODE: '20' },
+          });
+          expect(await (await rawReply(save, saveStep)).json()).toEqual(completed);
+          expect(
+            db.prepare(`SELECT TITLE FROM ${physical(f.header.id)} ORDER BY ACCOUNT`).all(),
+          ).toEqual([{ TITLE: 'original' }, { TITLE: 'edited' }]);
+          expect(receipts()).toHaveLength(before.length + 1);
+        }
+        const finished = await finish();
+        expect(finished.status, await finished.clone().text()).toBe(200);
         return;
       }
       if (action === 'timer' || action === 'picker') {
