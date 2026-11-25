@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newFunction, type ModelScript } from '@xtea/model';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { ScriptExecution, type NativeFunctionCloseEvent } from './application-execution';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -72,13 +72,13 @@ function committedReceipt(
   return { kind: 'committed' as const, receipt: { id: 'receipt-' + value } };
 }
 
-function runWithCloseObserver(
+function executionWithCloseObserver(
   f: ReturnType<typeof setup>,
   functionId: string,
   observer: (event: NativeFunctionCloseEvent) => void,
   parameters: ConstructorParameters<typeof ScriptExecution>[4] = {},
 ) {
-  const execution = new ScriptExecution(
+  return new ScriptExecution(
     f.db,
     f.document,
     f.session,
@@ -99,7 +99,15 @@ function runWithCloseObserver(
     undefined,
     observer,
   );
-  return execution.start();
+}
+
+function runWithCloseObserver(
+  f: ReturnType<typeof setup>,
+  functionId: string,
+  observer: (event: NativeFunctionCloseEvent) => void,
+  parameters: ConstructorParameters<typeof ScriptExecution>[4] = {},
+) {
+  return executionWithCloseObserver(f, functionId, observer, parameters).start();
 }
 
 test('startup ACT state and ACT bindings survive per Session through committed END evaluation', async () => {
@@ -272,6 +280,36 @@ test('recoverable XF200 execution errors notify the close observer with the fina
     committedReceipt(f.db, f.document, f.table.id, 'recovered-error'),
   );
   expect(ended).toMatchObject({ kind: 'ended', status: 'ERR' });
+});
+
+test('XF110 invalid null return code is rejected before the close observer runs', async () => {
+  const f = setup('LoginInvalidClose');
+  const batch = newFunction('LoginInvalidClose_Batch', f.table, 'XF110');
+  f.document.functions.push(batch);
+  const closes: NativeFunctionCloseEvent[] = [];
+  const execution = executionWithCloseObserver(f, batch.id, (event) => {
+    closes.push(event);
+    f.login.observeFunctionClose(event);
+  });
+  const internals = execution as unknown as {
+    batch: (...args: unknown[]) => Promise<{
+      parameters: Record<string, unknown>;
+      returnMap: Record<string, unknown>;
+      normalErrorReturn: boolean;
+    }>;
+  };
+  vi.spyOn(internals, 'batch').mockResolvedValue({
+    parameters: {},
+    returnMap: { RETURN_CODE: null },
+    normalErrorReturn: false,
+  });
+
+  const result = await execution.start();
+
+  expect(result.status).toBe('failed');
+  expect(result.error).toContain('RETURN_CODE must be a non-null scalar');
+  expect(closes).toEqual([]);
+  expect(f.login.hasErrorJudgment).toBe(false);
 });
 
 test('conflicted explicit end and forced discard do not run closing LoginScript', async () => {
