@@ -1577,14 +1577,20 @@ function* listRecordSteps(
   readEvents = 'AR',
   readCompleted?: (lastRow?: AppRecord, liveScope?: RecordValues) => void,
   aggregateCandidate = false,
-  nativeHeaderRead?: { primaryAccepted: () => void; scope: RecordValues },
+  nativeHeaderRead?: {
+    primaryAccepted: () => void;
+    scope: RecordValues;
+    image?: BorrowedListCursor;
+    freeze?: boolean;
+  },
   nativeAggregateRead?: { scope: RecordValues; onReferenceFault: (error: RuleScriptError) => void },
 ): RuleSteps<AppPage> {
   const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
   const borrowed = rules.borrowedMainList;
-  const cursor = query.borrowedCursor;
-  if (borrowed !== !!cursor || (cursor && query.readSnapshot))
+  if (borrowed !== !!query.borrowedCursor || (query.borrowedCursor && query.readSnapshot))
     throw terminalHostError(new Error('Mixed or missing list cursor binding.'));
+  const cursor = query.borrowedCursor ?? nativeHeaderRead?.image;
+  const frozen = borrowed || rules.ownedSyncRead || nativeHeaderRead?.freeze;
   if (
     !preview &&
     !((query.pagedRead || borrowed) && query.more === true) &&
@@ -1699,10 +1705,10 @@ function* listRecordSteps(
     );
   if (evaluated && preview && evaluated.columns.some((column) => column.field.virtual))
     fail('見出し選択での仮想項目の検索は未対応です。');
-  const statement = db && !rules.ownedSyncRead ? prepareBlock(db) : undefined;
+  const statement = db && !frozen ? prepareBlock(db) : undefined;
   // Only the legacy read can retain a StatementSync. Owner reads fetch the
   // current token using their active view, even after an in-row rewind.
-  const tokenStatement = (rules.ownedSyncRead ? undefined : db)?.prepare(
+  const tokenStatement = (frozen ? undefined : db)?.prepare(
     'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
   );
   const records: AppRecord[] = [];
@@ -1734,14 +1740,17 @@ function* listRecordSteps(
     if (!source) return;
     const scanStarted = listReadScanClock.now();
     // Public D13 reloads by key without reapplying mutable WHERE/order expressions.
-    const row = db?.prepare(
-      'SELECT ' +
-        runtimeReadProjection(db, document, table) +
-        ' FROM ' +
-        physical +
-        ' WHERE ' +
-        keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
-    );
+    const row =
+      !cursor && db
+        ? db.prepare(
+            'SELECT ' +
+              runtimeReadProjection(db, document, table) +
+              ' FROM ' +
+              physical +
+              ' WHERE ' +
+              keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
+          )
+        : undefined;
     row?.setReadBigInts(true);
     // Check before advancing: rejected rows and missing keys consume scan slots
     // too, and no speculative next() may steal a key from the following window.
@@ -1787,7 +1796,7 @@ function* listRecordSteps(
   }
   const sourceRows = source
     ? snapshotRows()
-    : borrowed || rules.ownedSyncRead
+    : frozen
       ? borrowedBlock()
       : listReadRows(db!, statement!, blockParams, !!readRules && fn.type === 'XF310');
   let readCount = 0;
@@ -3608,7 +3617,7 @@ export class HeaderInvocation {
   private pages = new Map<string, AppPage>();
   /** Paging is presentation of a completed native listing, never a second read. */
   private allPages = new Map<string, AppPage>();
-  private readSnapshots = new Map<string, ListReadSnapshot>();
+  private readSnapshots = new Map<string, BorrowedListCursor>();
   /** XF300 owns one column binding set per tab, not one cell set per fetched row. */
   private detailScopes = new Map<string, RecordValues>();
   /** Checkbox marks per tab, like the original per-tab row models. */
@@ -3632,6 +3641,9 @@ export class HeaderInvocation {
   private keyInputValues: RecordValues = {};
   private ownsKeyInputMap = false;
   closedAtEntry = false;
+  /** Missing/cancelled keys call closeFunction; cancelWithMessage only sets isClosing. */
+  closedByKeyInput = false;
+  skipInitialDisplay = false;
 
   get hasHeader() {
     return !!this.header;
@@ -3681,7 +3693,7 @@ export class HeaderInvocation {
   }
 
   close() {
-    for (const snapshot of this.readSnapshots.values()) snapshot.clear();
+    for (const snapshot of this.readSnapshots.values()) snapshot.image.clear();
     this.readSnapshots.clear();
     this.rules.close();
   }
@@ -3726,7 +3738,7 @@ export class HeaderInvocation {
   }
 
   private closeEntry() {
-    this.closedAtEntry = true;
+    this.closedByKeyInput = this.closedAtEntry = true;
     this.rules.mergeReturnMap({ RETURN_CODE: '01' });
   }
 
@@ -3827,7 +3839,8 @@ export class HeaderInvocation {
 
   async open() {
     await this.read();
-    if (this.closedAtEntry || (this.native && !this.header && !this.unloadedAfterCatch)) return '';
+    this.skipInitialDisplay = this.closedAtEntry;
+    if (this.skipInitialDisplay || (this.native && !this.header && !this.unloadedAfterCatch)) return '';
     // Original execute(): the first tab lists here once (when readable); every other tab
     // starts empty and lists through its first selection or the search button.
     if (this.shouldList(0)) await this.listTab(this.ctx.fn.details[0]!.id);
@@ -3932,7 +3945,7 @@ export class HeaderInvocation {
   private clearTab(id: string) {
     this.pages.delete(id);
     this.allPages.delete(id);
-    this.readSnapshots.get(id)?.clear();
+    this.readSnapshots.get(id)?.image.clear();
     this.readSnapshots.delete(id);
     this.checked.delete(id);
   }
@@ -4131,7 +4144,7 @@ export class HeaderInvocation {
     const code = String(result.RETURN_CODE ?? '00');
     if (['10', '20', '30'].includes(code)) {
       await this.read();
-      if (this.closedAtEntry) return true;
+      if (this.native ? this.closedByKeyInput : this.closedAtEntry) return true;
       await this.listTab(this.tab);
     }
     if (result.RETURN_TO != null) {
@@ -4471,12 +4484,13 @@ export class HeaderInvocation {
       this.unloadedAfterCatch,
     );
     if (!continuation) {
-      this.readSnapshots.get(this.tab)?.clear();
-      this.readSnapshots.set(this.tab, new ListReadSnapshot());
+      this.readSnapshots.get(this.tab)?.image.clear();
+      this.readSnapshots.set(this.tab, { image: new ListReadSnapshot() });
     }
+    const image = this.readSnapshots.get(this.tab);
     const readQuery = {
       ...query,
-      readSnapshot: this.readSnapshots.get(this.tab),
+      readSnapshot: this.native ? undefined : image?.image,
       more: query.more === true || query.more === 'true',
       offset: 0,
       parameters: JSON.stringify(filters),
@@ -4503,7 +4517,12 @@ export class HeaderInvocation {
           'AR',
           undefined,
           false,
-          { primaryAccepted: () => primaryAccepted++, scope },
+          {
+            primaryAccepted: () => primaryAccepted++,
+            scope,
+            freeze: !!this.native,
+            image: this.native && pagedRead ? image : undefined,
+          },
         ),
       );
       records.push(...block.records);
@@ -4602,7 +4621,10 @@ export class HeaderInvocation {
       message,
       options: [],
       fields: [],
-      header: this.header,
+      header:
+        this.native && this.header
+          ? { ...this.header, values: { ...this.header.values, ...this.headerScope } }
+          : this.header,
       tabs: this.tabs,
       tab: this.tab,
       rowMode: detail ? headerRowMode(detail) : 'none',
@@ -4641,7 +4663,7 @@ export class HeaderInvocation {
       (action.startsWith('CALL(') && ['10', '20'].includes(code))
     ) {
       await this.read();
-      if (this.closedAtEntry) return true;
+      if (this.native ? this.closedByKeyInput : this.closedAtEntry) return true;
       // Original HEADER-20/CALL-10/20 loop: every readable tab re-lists now; the rest are
       // cleared (rows dropped) and wait for the search button.
       for (const [index, tab] of this.tabs.entries()) {

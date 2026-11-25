@@ -2205,6 +2205,10 @@ export class RuleExecution {
       header300 && this.document.tables.find((item) => item.id === header300.table);
     const reportDetail = owner?.type === 'XF390' && this.reportDetailScopes.has(scope);
     const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
+    if (header300) {
+      this.scopeTables.set(scopeId, table);
+      if (header300Phase && table.id === header300.table) this.headerScope = scope;
+    }
     if (owner?.type === 'XF310') {
       this.scopeTables.set(scopeId, scopeTable);
       if (!this.aggregateCandidateScopes.has(scopeId)) {

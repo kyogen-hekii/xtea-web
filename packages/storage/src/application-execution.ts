@@ -2327,12 +2327,12 @@ export class BorrowedXf000Execution {
         }
       });
       let message = await invocation.open();
-      if (invocation.closedAtEntry) return await finish();
       // The U2 helper hides before first show, not after it. A second close
       // reached by the initial tail or any later hide must not publish an offer.
       let lastShownSignals: number | undefined;
       for (;;) {
-        if (invocation.closedAtEntry) return await finish();
+        if (invocation.closedByKeyInput) return await finish();
+        if (invocation.skipInitialDisplay) return snapshot();
         const maps = snapshot();
         if (
           lastShownSignals !== undefined
@@ -2405,7 +2405,6 @@ export class BorrowedXf000Execution {
           if (shared && returned.graph.parametersMapId === activeGraph.parametersMapId)
             rules.reconcileChildParameters(returned.parameters, returned.graph, activeGraph);
           else rules.applyGraph(returned.graph);
-          if (returned.normalErrorReturn && !prompt) continue;
           const shouldClose = row
             ? await invocation.afterRowChild(returned.returnMap, returned.graph)
             : linked
@@ -2413,8 +2412,8 @@ export class BorrowedXf000Execution {
               : prompt
                 ? invocation.applyFilterPrompt(prompt, returned.returnMap)
                 : await invocation.afterChild(button!.action, returned.returnMap);
-          if (closeSignals !== lastShownSignals) return snapshot();
           if (shouldClose) return await finish();
+          if (closeSignals !== lastShownSignals) return snapshot();
           if (!linked) message = listChildMessage(returned.returnMap);
         }
       }
