@@ -669,7 +669,6 @@ export class RuleExecution {
             const insertChoices=__insertKeyChoices[insertSource];
             if(insertChoices) __initInsertKeyCombo(cell,insertChoices);
             if(__recordKeyTextSources[insertSource]) __weakSetAdd(__recordKeyText,cell);
-            if(__recordKeyListLinks[insertSource]) __weakMapSet(__unretainedListKeySetter,cell,insertSource);
             // Native byte snapshots must be captured after owner/report flags
             // and the current object have been initialized, not from wire text.
             if (!inherited && !__arrayIncludes(['BYTEA','BINARY','VARBINARY','BLOB','CLOB'],spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
@@ -1568,17 +1567,12 @@ export class RuleExecution {
   }
 
   /** Retained XF200 only: configure before the first binding of the fields. */
-  configureInsertKeyChoices(
-    choices: Record<string, InsertKeySelector>,
-    textKeys: string[],
-    listKeyLinks: string[],
-  ) {
-    if (!Object.keys(choices).length && !textKeys.length && !listKeyLinks.length) return;
+  configureInsertKeyChoices(choices: Record<string, InsertKeySelector>, textKeys: string[]) {
+    if (!Object.keys(choices).length && !textKeys.length) return;
     const textSources = Object.fromEntries(textKeys.map((source) => [source, true]));
-    const listSources = Object.fromEntries(listKeyLinks.map((source) => [source, true]));
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this
-      .trustedExpression`(__insertKeyChoices=${choices},__recordKeyTextSources=${textSources},__recordKeyListLinks=${listSources})`.dispose();
+      .trustedExpression`(__insertKeyChoices=${choices},__recordKeyTextSources=${textSources})`.dispose();
   }
 
   /** XF200.fetchTableRecord explicitly assigns arguments before BR and
@@ -1619,11 +1613,13 @@ export class RuleExecution {
     scope: RecordValues,
     values: RecordValues,
     origin: 'selection' | 'assignment' | 'argument' | 'resultSet' | 'default' | 'internal',
+    items: Record<string, number> = {},
   ): RecordValues {
     const entries = Object.entries(values).map(([source, value]) => [
       source,
       source.replace('.', '_'),
       value,
+      items[source] ?? -1,
     ]);
     if (!entries.length) return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -1643,11 +1639,11 @@ export class RuleExecution {
           continue;
         }
         if(origin==='default')__resetInsertKeyCombo(cell,combo);
-        else if(origin==='selection')__selectInsertKeyCombo(cell,combo,entry[2]);
+        else if(origin==='selection')__selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
         else {
           const value=origin==='internal' ? combo.selected?.code ?? ''
             : origin==='argument' && entry[2]===null ? cell.getNullValue() : entry[2];
-          __assignInsertKeyCombo(cell,combo,value,origin==='resultSet');
+          if(!__assignInsertKeyCombo(cell,combo,value,origin==='resultSet')) cell.raw=entry[2];
         }
         if(origin==='resultSet')cell.ruleAssigned=false;
         values[entry[0]]=cell.raw;
@@ -1658,6 +1654,25 @@ export class RuleExecution {
     const assigned = JSON.parse(selected) as RecordValues;
     Object.assign(scope, assigned);
     return assigned;
+  }
+
+  /** Indices in the fixed list offered to the browser (blank is -1). */
+  recordChoiceItems(scope: RecordValues, sources: string[]): Record<string, number> {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    return JSON.parse(
+      this.stringResult(
+        () => this.trustedExpression`(()=> {
+      const cells=__scopes[${this.id(scope)}], sources=${sources}, result=Object.create(null);
+      for(let i=0;i<sources.length;i++) {
+        const source=sources[i], cell=cells?.[source.replace('.','_')];
+        const combo=cell && __weakMapGet(__insertKeyCombos,cell);
+        const index=combo ? __arrayFindIndex(combo.items,item=>item===combo.selected) : -1;
+        result[source]=index<0 ? -1 : index-__recordChoiceOffset(combo);
+      }
+      return __hostWireJSON(result);
+    })()`,
+      ),
+    );
   }
 
   insertKeyChoiceCodes(scope: RecordValues): RecordValues {

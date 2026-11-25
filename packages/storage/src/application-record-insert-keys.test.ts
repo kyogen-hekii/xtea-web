@@ -1836,7 +1836,7 @@ test.each([' A', 'A\u00a0', null])(
 );
 
 test.each([false, true])(
-  'XF200 reference list uses linked setters only with reconstructable selection (scripted=%s)',
+  'XF200 offered reference rows use linked setters; script-only labels keep Web links (scripted=%s)',
   async (scripted) => {
     const h = createHarness('U4SelectorListLink', false, (doc) => {
       const table = newTable('T', 'Record');
@@ -1903,12 +1903,14 @@ test.each([false, true])(
       let state = await h.start('CALLER');
       if (scripted) {
         const done = await h.reply(state, { action: 'save', values: comboDraft });
-        expect(done.status).toBe('failed');
-        expect(done.error).toContain(
-          'R.LABEL: programmatic reference-list selection cannot retain its linked key (D16(a))',
-        );
-        expect(done.commits).toBe(0);
-        expect(h.rows('T')).toEqual([]);
+        expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+        expect(done.result).toMatchObject({
+          RETURN_CODE: '10',
+          CODE: ' A',
+          LINK: 'A',
+          AC_LINK: 'A',
+        });
+        expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: ' A'.padEnd(8), LINK: 'A'.padEnd(8) }]);
         return;
       }
       const items = keyComboDialog(state).recordLists?.['R.LABEL'] ?? [];
@@ -1938,69 +1940,75 @@ test.each([false, true])(
   },
 );
 
-test('an indistinguishable combo choice is refused before INSERT and AC and rolls back caller writes', async () => {
+test('a changed legacy scalar with no distinct combo item preserves the pre-U4 return carrier', async () => {
   const h = createHarness('U4UnrestorableCombo', false, (doc) => {
     const table = newTable('CODES', 'Codes');
     const choice = makeField('SPACE', 'Choice', 'CHAR', 8, false);
     choice.attributes.TypeOptions = 'VALUES(A;A ;B)';
     table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), choice];
     table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
-    table.scripts = [script('ac', 'AC', `instance.setProcessLog('unexpected AC');`)];
+    table.scripts = [
+      script('ac', 'AC', `instance.returnMap.put('AC_SPACE', CODES_SPACE.getValue());`),
+    ];
     const form = newFunction('CODE_FORM', table, 'XF200');
     form.attributes.KeyFields = 'ID;SPACE';
-    const root = newFunction('CALLER', table, 'XF000');
-    root.table = '';
-    root.scripts = [
-      script(
-        'call',
-        'execute',
-        `
-      var op=instance.createTableOperator('Insert','CODES');
-      op.addValue('ID',50);op.addValue('SPACE','B');op.execute();
-      try {instance.callFunction('CODE_FORM');} catch (e) {instance.commit();}
-    `,
-      ),
-    ];
     doc.tables.push(table);
-    doc.functions.push(form, root);
+    doc.functions.push(form);
   });
   try {
-    const state = await h.start('CALLER');
-    expect(
-      (state.pending?.dialog as RecordDialog | undefined)?.choices['CODES.SPACE']?.items.map(
-        ({ value }) => value,
-      ),
-    ).toEqual(['A', 'A', 'B']);
-    const done = await h.reply(state, {
-      action: 'save',
-      values: { 'CODES.ID': '1', 'CODES.SPACE': 'A' },
+    const state = await h.reply(await h.start('CODE_FORM'), {
+      action: 'check',
+      values: { 'CODES.ID': '1', 'CODES.SPACE': 'B' },
     });
-    expect(done.status, done.error).toBe('failed');
-    expect(done.error).toContain(
-      'CODES.SPACE: native combo selection cannot be reconstructed (D16(a))',
-    );
-    expect(done.commits).toBe(0);
-    expect(done.result).toBeUndefined();
-    expect(done.logs).not.toContain('unexpected AC');
-    expect(h.rows('CODES')).toEqual([]);
-    const design = h.store.application(h.projectId);
-    design.definition.documents[0]!.tables[0]!.fields[1]!.attributes.TypeOptions = 'VALUES(A;B)';
-    expect(h.store.saveApplication(h.projectId, design.revision, design.definition).revision).toBe(
-      design.revision + 1,
-    );
+    expect(keyComboDialog(state).values['CODES.SPACE']).toBe('B');
+    const done = await h.reply(state, { action: 'save', values: { 'CODES.SPACE': 'A' } });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '10', ID: 1, SPACE: 'A', AC_SPACE: 'A' });
+    expect(h.rows('CODES')).toMatchObject([{ ID: 1n, SPACE: 'A'.padEnd(8) }]);
   } finally {
     await h.close();
   }
 });
 
-test('an out-of-window fiscal-year code is refused before INSERT; the saved definition remains editable', async () => {
+test('SELECT without a retained combo item uses the pre-U4 lookup value', async () => {
+  const h = createHarness('U4FallbackLookup', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+    seq.attributes.TypeOptions = 'MSEQ';
+    table.fields = [seq, newField('LABEL', 'Label')];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+    doc.tables.push(table);
+    doc.functions.push(newFunction('FORM', table, 'XF200'));
+  });
+  try {
+    for (const [SEQ, LABEL] of [
+      ['1', 'wrong'],
+      ['42', 'legacy row'],
+    ] as const)
+      h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+        definitionRevision: 1,
+        values: { SEQ, LABEL },
+      });
+    const waiting = await h.start('FORM', { SEQ: '42' });
+    expect(keyComboDialog(waiting)).toMatchObject({
+      mode: 'DISPLAY',
+      values: { 'T.SEQ': '42', 'T.LABEL': 'legacy row' },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller transaction', async () => {
   const h = createHarness('U4RefusedKey', false, (doc) => {
     const table = newTable('YEAR_ROW', 'Year');
     const fiscal = makeField('YEAR_KEY', 'Fiscal year', 'CHAR', 4, false);
     fiscal.attributes.TypeOptions = 'FYEAR';
     table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal];
     table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
-    table.scripts = [script('ac', 'AC', `instance.setProcessLog('unexpected AC');`)];
+    table.scripts = [
+      script('ac', 'AC', `instance.returnMap.put('AC_YEAR', YEAR_ROW_YEAR_KEY.getValue());`),
+    ];
     const form = newFunction('YEAR_FORM', table, 'XF200');
     form.attributes.KeyFields = 'ID;YEAR_KEY';
     const caller = newFunction('YEAR_CALLER', table, 'XF000');
@@ -2012,7 +2020,8 @@ test('an out-of-window fiscal-year code is refused before INSERT; the saved defi
         `
       var op=instance.createTableOperator('Insert','YEAR_ROW');
       op.addValue('ID', 50);op.addValue('YEAR_KEY','2026');op.execute();
-      try {instance.callFunction('YEAR_FORM');} catch(e) {instance.commit();}
+      instance.callFunction('YEAR_FORM');
+      instance.returnMap.put('CALLER_YEAR', instance.returnMap.get('YEAR_KEY'));
     `,
       ),
     ];
@@ -2024,19 +2033,110 @@ test('an out-of-window fiscal-year code is refused before INSERT; the saved defi
       action: 'save',
       values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': '1000' },
     });
-    expect(done.status, done.error).toBe('failed');
-    expect(done.error).toContain(
-      'YEAR_ROW.YEAR_KEY: native fiscal-year selection is not retained (D16(a))',
-    );
-    expect(done.commits).toBe(0);
-    expect(done.result).toBeUndefined();
-    expect(done.logs).not.toContain('unexpected AC');
-    expect(h.rows('YEAR_ROW')).toEqual([]);
-    const design = h.store.application(h.projectId);
-    design.definition.documents[0]!.tables[0]!.fields[1]!.attributes.TypeOptions = '';
-    expect(h.store.saveApplication(h.projectId, design.revision, design.definition).revision).toBe(
-      design.revision + 1,
-    );
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.commits).toBe(1);
+    expect(done.result).toMatchObject({
+      ID: 1,
+      YEAR_KEY: '1000',
+      AC_YEAR: '1000',
+      CALLER_YEAR: '1000',
+    });
+    expect(h.rows('YEAR_ROW')).toMatchObject([
+      { ID: 1n, YEAR_KEY: '1000' },
+      { ID: 50n, YEAR_KEY: '2026' },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([true, false])(
+  'RV-u4-11: clearing a BYTEA attachment uses the extension setter (visible=%s)',
+  async (visible) => {
+    const h = createHarness('U4AttachmentClear', false, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      const ext = makeField('EXT', 'Extension', 'CHAR', 8, false);
+      ext.attributes.TypeOptions = 'VALUES(pdf;png)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), file, ext];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('ac', 'AC', `instance.returnMap.put('AC_EXT', ATTACHMENTS_EXT.getValue());`),
+      ];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = 'ID;EXT';
+      form.fields.find(({ source }) => source === 'ATTACHMENTS.EXT')!.visible = visible;
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const waiting = await h.start('ATTACH');
+      const attached = await h.reply(waiting, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(waiting).values,
+          'ATTACHMENTS.ID': '1',
+          'ATTACHMENTS.FILE': 'QVE9PQ==',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(keyComboDialog(attached).values).toMatchObject({
+        'ATTACHMENTS.FILE': 'QVE9PQ==',
+        'ATTACHMENTS.EXT': 'pdf',
+      });
+      const cleared = await h.reply(attached, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(attached).values,
+          'ATTACHMENTS.FILE': null,
+          'ATTACHMENTS.EXT': '',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(keyComboDialog(cleared).values).toMatchObject({
+        'ATTACHMENTS.FILE': null,
+        'ATTACHMENTS.EXT': 'pdf',
+      });
+      // The normal browser SAVE echoes the whole draft, including a read-only EXT if present.
+      const done = await h.reply(cleared, {
+        action: 'save',
+        values: keyComboDialog(cleared).values,
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ ID: 1, EXT: 'pdf', AC_EXT: 'pdf' });
+      expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: 'pdf'.padEnd(8) }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('an unreconstructable INSERT return slot does not veto the write or erase a typed sibling', async () => {
+  const h = createHarness('U4FallbackSlots', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const bytes = makeField('BYTES', 'Bytes', 'BYTEA', 0, true);
+    const mask = makeField('MASK', 'Integer mask', 'BIGINT', 19, true);
+    mask.attributes.TypeOptions = 'NO_EDIT';
+    const scale = makeField('WIDE', 'Wide scale', 'DOUBLE', 18, true, 12);
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), bytes, mask, scale];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;BYTES;MASK;WIDE';
+    doc.tables.push(table);
+    doc.functions.push(form);
+  });
+  try {
+    const done = await h.reply(await h.start('FORM'), {
+      action: 'save',
+      values: { 'T.ID': '7', 'T.BYTES': 'QVE9PQ==', 'T.MASK': '2147483648', 'T.WIDE': '1.5' },
+      binaryInputs: ['T.BYTES'],
+    });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({ ID: 7, BYTES: 'QVE9PQ==', MASK: '2147483648', WIDE: 0 });
+    expect(h.rows('T')).toMatchObject([
+      { ID: 7n, BYTES: new Uint8Array(Buffer.from('AQ==')), MASK: 2147483648n, WIDE: 1.5 },
+    ]);
   } finally {
     await h.close();
   }

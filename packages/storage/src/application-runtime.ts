@@ -95,6 +95,7 @@ import {
   type AppAggregate,
   type ScriptParameters,
   type RecordDialog,
+  type FieldChoiceMap,
   type HeaderDialog,
   type HeaderReadDialog,
   type ScriptDialog,
@@ -1829,6 +1830,7 @@ export class RecordInvocation {
   private initialMessage: string | undefined;
   private readonly insertChoiceFields = new Set<string>();
   private readonly textChoiceKeys = new Set<string>();
+  private readonly fixedChoiceOffers: FieldChoiceMap = {};
 
   private get choiceSources() {
     return new Set([...this.insertChoiceFields, ...this.textChoiceKeys]);
@@ -1932,6 +1934,7 @@ export class RecordInvocation {
         const checkbox =
           kind === 'boolean' && !!optionArgument(field.attributes.TypeOptions ?? '', 'BOOLEAN');
         if (!choices || (choices.kind === 'boolean' && !checkbox)) continue;
+        this.fixedChoiceOffers[source] = choices;
         // Keep native item text and the Web draft separate. Normalize only
         // after taking the item from the original VALUES/KUBUN order.
         keyChoices[source] = {
@@ -1967,21 +1970,7 @@ export class RecordInvocation {
       }
       this.insertChoiceFields.add(source);
     }
-    // A Swing reference-list setter can rebuild the model and synchronously
-    // reenter linked-key setters via listeners. A script's scalar label alone
-    // is not an offered row/identity. Direct reference replies remain supported.
-    const listKeyLinks = fn.fields.flatMap((item) => {
-      const resolved = sourceField(document, table, item.source);
-      if (!resolved?.reference || recordInput(resolved.field, item).kind !== 'list') return [];
-      const alias = item.source.split('.')[0];
-      const withKeys = table.references.find((ref) => (ref.alias || ref.target) === alias)?.fields;
-      return withKeys?.some((field) =>
-        [...keys].some((id) => field === id || field === table.id + '.' + id),
-      )
-        ? [item.source]
-        : [];
-    });
-    this.rules.configureInsertKeyChoices(keyChoices, [...this.textChoiceKeys], listKeyLinks);
+    this.rules.configureInsertKeyChoices(keyChoices, [...this.textChoiceKeys]);
     const input = this.parameterInput(this.parameters);
     const fetch = this.mode !== 'ADD' || this.readOnAdd;
     if (!fetch) {
@@ -2119,16 +2108,8 @@ export class RecordInvocation {
       keys.map((id) => {
         const source = table.id + '.' + id;
         const code = codes[source];
-        if (this.insertChoiceFields.has(source) && code == null)
-          throw terminalHostError(
-            new StorageError(
-              `XF200 SELECT: ${source}: native combo selection cannot be reconstructed (D16(a))`,
-              422,
-              source,
-            ),
-          );
-        // The bound draft is the item's SQL carrier (e.g. DECIMAL at the
-        // required scale). The native blank is a code, not an absent input.
+        // The bound draft is the item's SQL carrier. Use the pre-U4 lookup
+        // value if there's no retained component code (see U7).
         return [id, code === '' ? code : (prepared[id] ?? code ?? null)];
       }),
     );
@@ -2138,7 +2119,7 @@ export class RecordInvocation {
         document,
         table,
         rawRecord(this.db, document, table, lookup, fn, keys, this.rules, (table, id, value) =>
-          Object.hasOwn(codes, table.id + '.' + id)
+          codes[table.id + '.' + id] != null
             ? boundNativeValue(table, id, value)
             : boundValue(table, id, value),
         ),
@@ -2229,7 +2210,8 @@ export class RecordInvocation {
   ): RecordDialog {
     const { document, fn, table } = this.ctx;
     const states = this.rules.states(this.scope);
-    const choices = screenChoices(this.db, document, table, fn);
+    const choices = { ...screenChoices(this.db, document, table, fn), ...this.fixedChoiceOffers };
+    const choiceSources = Object.keys(this.fixedChoiceOffers);
     const controls: RecordDialog['controls'] = {};
     for (const item of fn.fields) {
       const resolved = sourceField(document, table, item.source);
@@ -2340,6 +2322,9 @@ export class RecordInvocation {
       values: { ...this.scope },
       controls,
       choices,
+      ...(choiceSources.length
+        ? { choiceItems: this.rules.recordChoiceItems(this.scope, choiceSources) }
+        : {}),
       tabs: this.tabs,
       tab: this.tab,
       recordLists: this.lists,
@@ -2361,8 +2346,28 @@ export class RecordInvocation {
     };
   }
 
-  accept(values: ScriptParameters, binaryInputs: string[] = []) {
+  accept(
+    values: ScriptParameters,
+    binaryInputs: string[] = [],
+    choiceItems: Record<string, number> = {},
+  ) {
     const offered = this.dialog();
+    for (const [source, index] of Object.entries(choiceItems)) {
+      const control = offered.controls[source];
+      const choices = this.fixedChoiceOffers[source];
+      const expected = index === -1 ? null : choices?.items[index]?.value;
+      if (
+        !Object.hasOwn(this.fixedChoiceOffers, source) ||
+        !control?.editable ||
+        !control.enabled ||
+        !Number.isInteger(index) ||
+        index < -1 ||
+        !Object.hasOwn(values, source) ||
+        expected === undefined ||
+        values[source] !== expected
+      )
+        fail('提示したリスト候補を選択してください: ' + source, source);
+    }
     if (new Set(binaryInputs).size !== binaryInputs.length)
       fail('同じバイナリ項目は重複して指定できません。');
     for (const source of binaryInputs) {
@@ -2378,6 +2383,7 @@ export class RecordInvocation {
         fail('変更できないバイナリ項目です: ' + source, source);
     }
     const accepted: RecordValues = {};
+    const companionSetters: RecordValues = {};
     // A BYTEA chooser writes its companion even when that field is hidden or
     // read-only. Grant only the exact companion of a submitted, currently
     // editable binary field; never let a client forge unrelated hidden fields.
@@ -2405,22 +2411,33 @@ export class RecordInvocation {
       if (!Object.hasOwn(this.scope, source) || (value !== null && typeof value !== 'string'))
         fail('入力項目の形式を確認してください: ' + source, source);
       const control = offered.controls[source];
-      if (!control?.editable || !control.enabled) {
-        const binary = companions.get(source);
-        if (binary) {
-          if (
-            typeof value !== 'string' ||
-            !validByteaExtension(value) ||
-            (values[binary] === null && value !== '')
-          )
-            fail('BYTEA型項目を確認してください: ' + source, source);
-          accepted[source] = value;
+      const binary = companions.get(source);
+      const fileChanged =
+        binary !== undefined &&
+        (binaryInputs.includes(binary) || values[binary] !== this.scope[binary]);
+      const validExtension =
+        typeof value === 'string' &&
+        validByteaExtension(value) &&
+        (binary === undefined || values[binary] !== null || value === '');
+      const companionSetter =
+        this.insertChoiceFields.has(source) &&
+        fileChanged &&
+        validExtension &&
+        !Object.hasOwn(choiceItems, source);
+      if (!control?.editable || !control.enabled || companionSetter) {
+        if (binary !== undefined && (fileChanged || value !== this.scope[source])) {
+          if (!validExtension) fail('BYTEA型項目を確認してください: ' + source, source);
+          (companionSetter ? companionSetters : accepted)[source] = value;
         } else if (value !== this.scope[source]) fail('変更できない項目です: ' + source, source);
         continue;
       }
       const resolved = sourceField(this.ctx.document, this.ctx.table, source)!;
       const item = this.ctx.fn.fields.find((item) => item.source === source)!;
       const internal = recordInternalValue(resolved.field, item, value as string | null);
+      // A full browser draft echoes every field. Only a candidate index (or a
+      // changed legacy scalar) is evidence of a new selection. A BYTEA edit
+      // is instead a typeField.setValue above (XFUtility:4028–4044,4077–4082).
+      if (internal === this.scope[source] && !Object.hasOwn(choiceItems, source)) continue;
       if (internal !== this.scope[source]) {
         // A checkbox click represents one of its two positions. A literal
         // set by a script can still be echoed without becoming a new click.
@@ -2435,17 +2452,18 @@ export class RecordInvocation {
         const error = recordInputError(resolved.field, item, internal);
         if (error) fail(error, source);
       }
-      if (internal === this.scope[source] && offered.choices[source]?.kind === 'boolean') continue;
       accepted[source] = internal;
     }
     // The whole request is checked before applying any value.
-    this.applyDraftValues(accepted, 'selection');
+    this.applyDraftValues(accepted, 'selection', choiceItems);
+    this.applyDraftValues(companionSetters);
     this.rules.applyBinaryInputs(this.scope, binaryInputs);
   }
 
   private applyDraftValues(
     values: RecordValues,
     origin: 'selection' | 'assignment' = 'assignment',
+    items?: Record<string, number>,
   ) {
     Object.assign(this.scope, values);
     const sources = this.choiceSources;
@@ -2454,6 +2472,7 @@ export class RecordInvocation {
         this.scope,
         Object.fromEntries(Object.entries(values).filter(([source]) => sources.has(source))),
         origin,
+        items,
       );
   }
 
@@ -2754,9 +2773,9 @@ export class RecordInvocation {
                   ),
                 };
               },
-              publish: () => {
+              publish: (values) => {
                 // XF200.java:1597–1611: AC can replace/remove the published keys.
-                const published = this.functionKeys();
+                const published = this.functionKeys(values);
                 this.rules.mergeReturnMap(published.values, published.roots);
               },
             }
@@ -2791,11 +2810,21 @@ export class RecordInvocation {
     );
   }
 
-  private functionKeys(): { values: ScriptParameters; roots?: MapTransfer['returned'] } {
+  private functionKeys(written: RecordValues): {
+    values: ScriptParameters;
+    roots?: MapTransfer['returned'];
+  } {
     const values: ScriptParameters = Object.create(null);
     const roots: MapTransferRoots = Object.create(null);
     for (const { field, internal, numeric } of this.keyComponents('INSERT')) {
       const id = field.id;
+      if (internal === undefined) {
+        // No native component value could be derived. Preserve the pre-U4
+        // return carrier, without broadening what the write validates (U7).
+        const raw = written[id] ?? null;
+        values[id] = raw !== null && field.type === 'CHAR' ? unpadChar(raw) : raw;
+        continue;
+      }
       // XF200_Field.getValue() parses the component's internal text, not the
       // SQL parameter. Only NumberFormatException substitutes zero.
       const text = internal ?? '';
@@ -2840,12 +2869,15 @@ export class RecordInvocation {
     // XF200.java:1638–1653 reads the active fields after AC, not the inserted
     // row or the return Map. Preflight before the Web's automatic checkpoint.
     return Object.fromEntries(
-      this.keyComponents('FunctionAfterInsert').map(({ field, internal }) => [field.id, internal]),
+      this.keyComponents('FunctionAfterInsert').map(({ field, internal }) => [
+        field.id,
+        internal ?? null,
+      ]),
     );
   }
 
   private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert') {
-    const { fn, table } = this.ctx;
+    const { document, fn, table } = this.ctx;
     const insert = purpose === 'INSERT';
     const states = this.rules.states(this.scope);
     const choiceCodes = this.choiceSources.size ? this.rules.insertKeyChoiceCodes(this.scope) : {};
@@ -2864,63 +2896,70 @@ export class RecordInvocation {
         field.type,
       );
       const numeric = integer ? 'INTEGER' : float ? 'FLOAT' : undefined;
-      const refuse = (reason: string): never => {
+      const unavailable = (reason: string): undefined => {
+        // U4 must not make a previously writable record unwriteable just
+        // because publication cannot recover one of its component values.
+        if (insert) return undefined;
         throw terminalHostError(
           new StorageError(`XF200 ${purpose}: ${source}: ${reason} (D16(a))`, 422, source),
         );
       };
-      let internal: string | null;
-      if (['BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(field.type)) {
-        if (insert) refuse('unsupported binary or LOB key component');
-        internal = null;
-      } else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
-        refuse('unsupported binary key component');
-      else if (Object.hasOwn(choiceCodes, source))
-        internal =
-          choiceCodes[source] ??
-          refuse(
-            kind === 'fyear'
-              ? 'native fiscal-year selection is not retained'
-              : 'native combo selection cannot be reconstructed',
-          );
-      else if (kind === 'list' || kind === 'choice' || states[source.replace('.', '_')]?.valueList)
-        refuse('native list selection is not retained');
-      else if (kind === 'date') {
+      let internal: string | null | undefined;
+      const code = choiceCodes[source];
+      if (['BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(field.type))
+        internal = insert ? undefined : null;
+      else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
+        internal = unavailable('unsupported binary key component');
+      else if (code != null) internal = code;
+      else if (kind === 'list' || states[source.replace('.', '_')]?.valueList)
+        internal = unavailable('native list selection is not retained');
+      else if (kind === 'choice') {
+        // Keep the pre-U4 successor path when no exact selection survives.
+        // This path reads post-AC values; it is not the INSERT fallback.
+        if (!insert) {
+          const choices = fieldChoices(this.db, document, field);
+          const value =
+            numeric && text
+              ? javaNumericInput.numberText(integer ? BigInt(text) : Number(text))
+              : trimmed;
+          internal =
+            choices?.items.find((choice) => choice.value === value)?.value ??
+            unavailable('native choice selection is not retained');
+        }
+      } else if (kind === 'date') {
         const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
         internal = !text
           ? null
           : civil
             ? `${civil[1]}-${civil[3]}-${civil[4]}`
-            : refuse('unsupported calendar date');
-        if (internal && !isSqlDate(internal)) refuse('unsupported calendar date');
+            : unavailable('unsupported calendar date');
+        if (internal && !isSqlDate(internal)) internal = unavailable('unsupported calendar date');
       } else if (kind === 'ymonth') {
-        if (numeric) refuse('year-month component requires text input');
-        internal = /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed) ? trimmed : '';
+        internal = numeric
+          ? unavailable('year-month component requires text input')
+          : /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed)
+            ? trimmed
+            : '';
       } else if (kind === 'mseq') {
-        if (raw === null && !numeric) refuse('unsupported null month sequence');
         const parsed = /^[-+]?\d+$/.test(text) ? Number(text) : 0;
         const index = parsed < -2147483648 || parsed > 2147483647 ? 0 : parsed;
-        if (index < 0 || index > 12) refuse('month sequence outside 0–12');
-        internal = String(index);
-      } else if (kind === 'fyear') {
-        const year = new Date().getFullYear();
-        if (
-          !insert ||
-          (text &&
-            text !== '9999' &&
-            (!/^\d{4}$/.test(text) || Number(text) < year - 30 || Number(text) > year + 10))
-        )
-          refuse('native fiscal-year selection is not retained');
-        internal = text;
-      } else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
+        internal =
+          raw === null && !numeric
+            ? unavailable('unsupported null month sequence')
+            : index < 0 || index > 12
+              ? unavailable('month sequence outside 0–12')
+              : String(index);
+      } else if (kind === 'fyear')
+        internal = unavailable('native fiscal-year selection is not retained');
+      else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
         // XFCheckBox's action keeps the selected code verbatim, even if it
         // parses as NaN/Infinity or fails Long/Double parsing altogether.
         internal = insert || !float || !text ? text : javaNumericInput.numberText(Number(text));
       else if (kind === 'textarea' && field.type !== 'LONGVARCHAR') internal = text;
       else if (kind === 'prompt') {
         if (!text && optionArgument(typeOptions, 'KUBUN'))
-          refuse('native prompt code is not retained');
-        if (options.includes('DIAL') || options.includes('ZIPNO'))
+          internal = unavailable('native prompt code is not retained');
+        else if (options.includes('DIAL') || options.includes('ZIPNO'))
           internal = javaNumericInput.getStringNumber(text);
         else if (numeric && text)
           internal = javaNumericInput.getStringNumber(integer ? text : Number(text));
@@ -2949,9 +2988,14 @@ export class RecordInvocation {
                           'BOOLEAN',
                         ].includes(field.type)
                       ? 'STRING'
-                      : refuse('unsupported key component');
+                      : undefined;
         try {
-          if (
+          if (!type) internal = unavailable('unsupported key component');
+          else if (insert && type === 'FLOAT' && (field.scale < 0 || field.scale > 9)) {
+            // XFUtility:302–355 has no DecimalFormat at these scales; the
+            // component text has no digits and the public getter yields zero.
+            internal = '';
+          } else if (
             insert &&
             type === 'INTEGER' &&
             !options.some((option) => ['HH_MM', 'NO_EDIT', 'ZIPNO'].includes(option))
@@ -2965,19 +3009,21 @@ export class RecordInvocation {
             // FLOAT hands a Java Double to XFTextField.setValue, not raw SQL text.
             const input = type === 'FLOAT' && text ? javaNumericInput.parseDouble(text) : text;
             if (insert && typeof input === 'number' && !Number.isFinite(input))
-              throw new Error('non-finite numeric text is not supported by the Web text component');
-            internal = nativeTextFieldInternalValue(type === 'DATE' && !insert ? raw : input, {
-              type,
-              size: field.size,
-              scale: field.scale,
-              options: autoDetail ? [] : options,
-            });
+              internal = undefined;
+            else
+              internal = nativeTextFieldInternalValue(type === 'DATE' && !insert ? raw : input, {
+                type,
+                size: field.size,
+                scale: field.scale,
+                options: autoDetail ? [] : options,
+              });
           }
         } catch (error) {
-          refuse(error instanceof Error ? error.message : String(error));
+          if (isTerminalHostError(error)) throw error;
+          internal = unavailable(error instanceof Error ? error.message : String(error));
         }
       }
-      return { field, internal: internal!, numeric };
+      return { field, internal, numeric };
     });
   }
 
@@ -4801,7 +4847,7 @@ function* persistWriteSteps(
   rewound?: { current: AppRecord | undefined },
   insertEvents?: {
     assignGenerated: (generated: RecordValues) => RecordValues;
-    publish: () => void;
+    publish: (values: RecordValues) => void;
   },
 ): RuleSteps<AppRecord | null> {
   const { table, fn, operation, before, event, scope } = prepared;
@@ -4865,7 +4911,7 @@ function* persistWriteSteps(
     validateUniqueKeys(db, document, table, values);
     prepared.values = values;
     for (const [id, value] of Object.entries(generated)) scope[table.id + '.' + id] = value;
-    insertEvents?.publish();
+    insertEvents?.publish(values);
   }
   const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
   const physical = quote(physicalTable(db, document.id, table.id));

@@ -35,6 +35,8 @@ export function ExecutionRecord({
   error,
   outputNotice,
   onChange,
+  choiceItems,
+  onChoice,
   onBinaryEdit,
   binaryReads,
   onAction,
@@ -51,7 +53,9 @@ export function ExecutionRecord({
   error: string;
   outputNotice?: ReactNode;
   onChange: (update: (values: RecordValues) => RecordValues) => void;
-  onBinaryEdit: (source: string) => void;
+  choiceItems: Record<string, number>;
+  onChoice: (source: string, index: number) => void;
+  onBinaryEdit: (source: string, companion?: string) => void;
   binaryReads: BinaryReadTracker;
   onAction: (action: RecordDialog['actions'][number], source?: string) => void;
   onSelect: (action: 'prompt' | 'reference', source: string) => void;
@@ -312,6 +316,13 @@ export function ExecutionRecord({
                               item={item}
                               value={value ?? null}
                               choices={dialog.choices[item.source]}
+                              choiceIndex={
+                                choiceItems[item.source] ?? dialog.choiceItems?.[item.source]
+                              }
+                              onChoice={(index) => {
+                                if (dialog.choiceItems?.[item.source] !== undefined)
+                                  onChoice(item.source, index);
+                              }}
                               binaryTypeValue={binaryTypeValue}
                               binaryReads={binaryReads}
                               props={{
@@ -323,7 +334,7 @@ export function ExecutionRecord({
                               }}
                               onChange={change}
                               onBinaryChange={(value, extension) => {
-                                onBinaryEdit(item.source);
+                                onBinaryEdit(item.source, binaryTypeSource);
                                 onChange((current) => ({
                                   ...current,
                                   [item.source]: value,

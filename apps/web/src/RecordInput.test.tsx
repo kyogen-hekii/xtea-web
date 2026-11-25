@@ -150,6 +150,35 @@ test('an IMAGE field with runtime choices is rendered as a choice; list display 
   expect(view.container.querySelector('img')).toBeNull();
 });
 
+test('record choices send their indices even when two items have the same wire value', () => {
+  const onChange = vi.fn();
+  const onChoice = vi.fn();
+  const choice = {
+    field,
+    item: { ...item, options: '' },
+    choices: {
+      kind: 'values',
+      items: [
+        { value: 'A', label: 'A' },
+        { value: 'A', label: 'A ' },
+      ],
+    } as FieldChoices,
+    value: 'A',
+    props: { 'aria-label': '区分' },
+    onChange,
+    onChoice,
+  };
+  const view = render(<RecordInput {...choice} choiceIndex={0} />);
+  const select = view.getByRole('combobox') as HTMLSelectElement;
+  expect(select.value).toBe('v:0');
+  expect(onChoice).not.toHaveBeenCalled();
+  fireEvent.change(select, { target: { value: 'v:1' } });
+  expect(onChange).toHaveBeenCalledWith('A');
+  expect(onChoice).toHaveBeenCalledWith(1);
+  view.rerender(<RecordInput {...choice} choiceIndex={1} />);
+  expect(select.value).toBe('v:1');
+});
+
 test('ordinary KUBUN keeps its choice select, while VALUES does not override PROMPT_CALL text dispatch', () => {
   const onChange = vi.fn();
   const props = { 'aria-label': '区分' };

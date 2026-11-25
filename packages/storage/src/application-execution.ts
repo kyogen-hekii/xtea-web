@@ -1412,6 +1412,8 @@ export class ScriptExecution {
     }
     if (input.binaryInputs?.length && (dialog.kind !== 'record' || input.cancel))
       throw new StorageError('この画面ではバイナリ項目を変更できません。', 422);
+    if (input.recordChoiceItems && (dialog.kind !== 'record' || input.cancel))
+      throw new StorageError('この画面では候補インデックスを返信できません。', 422);
     if (
       input.aggregatePromptRow !== undefined &&
       (dialog.kind !== 'aggregate' || input.action !== 'prompt')
@@ -1714,7 +1716,7 @@ export class ScriptExecution {
         else if (input.action === 'call') this.recordFrame!.callTarget(input.source ?? '');
         else if (!dialog.actions.some((action) => action === (input.action ?? 'save')))
           throw new StorageError('この単票では実行できない操作です。', 422);
-        this.recordFrame!.accept(input.values, input.binaryInputs);
+        this.recordFrame!.accept(input.values, input.binaryInputs, input.recordChoiceItems);
         Object.assign(values, input.values);
       }
       if (dialog.kind === 'header') {

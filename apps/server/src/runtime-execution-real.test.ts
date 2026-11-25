@@ -185,6 +185,93 @@ test.each(['alternate', 'primary'] as const)(
   },
 );
 
+test.each([
+  { name: 'untouched default', index: undefined, code: 'A' },
+  { name: 'distinct candidate with the same wire value', index: 1, code: 'A ' },
+])(
+  'RV-u4-13: retained XF200 reply distinguishes $name',
+  async ({ index, code }) => {
+    const path = scratch();
+    const store = new ProjectStore(path);
+    const f = executionFixture('RecordChoices');
+    const editor = f.document.functions.find((fn) => fn.type === 'XF200')!;
+    const source = f.table.id + '.CODE';
+    f.table.fields.push({
+      ...newField('CODE', 'Code'),
+      type: 'CHAR',
+      size: 8,
+      nullable: false,
+      attributes: { TypeOptions: 'VALUES(A;A ;B)' },
+    });
+    editor.fields.push({ source, caption: 'Code', options: '', visible: true });
+    editor.attributes.KeyFields = 'ID;CODE';
+    // Leave only the ID to be entered by the user (the fixture has a COUNT field).
+    f.table.fields.find(({ id }) => id === 'COUNT')!.nullable = true;
+    const id = store.create({ name: 'Record choices' }).id;
+    try {
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      const state = await store.startExecution(
+        id,
+        editor.id,
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        },
+        'owner',
+      );
+      expect(state.pending?.dialog.kind, state.error).toBe('record');
+      const projected = wire(runtimeExecutionPresentation(state, f.document));
+      const { stepId, dialog } = projected.pending;
+      expect(dialog.choiceItems[source]).toBe(0);
+      expect(dialog.values[source]).toBe('A');
+      expect(dialog.choices[source].items.map(({ value }: { value: string }) => value)).toEqual([
+        'A',
+        'A',
+        'B',
+      ]);
+      const values = { ...dialog.values, [f.table.id + '.ID']: '1' };
+      const submit = (request: object) =>
+        store.replyExecution(id, state.id, executionReplySchema.parse(wire(request)), 'owner');
+      // Even with a valid index, the reply must match the retained offer's wire value.
+      expect(() => submit({ stepId, values, recordChoiceItems: { [source]: 2 } })).toThrow(
+        '提示したリスト候補',
+      );
+      if (index !== undefined) {
+        const checked = await submit({
+          stepId,
+          action: 'check',
+          values,
+          recordChoiceItems: { [source]: index },
+        });
+        const resumed = wire(
+          runtimeExecutionPresentation(store.executionState(id, state.id, 'owner'), f.document),
+        );
+        expect(resumed.pending.stepId).toBe(checked.pending?.stepId);
+        expect(resumed.pending.dialog.values[source]).toBe('A');
+        expect(resumed.pending.dialog.choiceItems[source]).toBe(index);
+        // The next full echo is again passive: the consumed index is not resent.
+        const done = await submit({
+          stepId: resumed.pending.stepId,
+          action: 'save',
+          values: resumed.pending.dialog.values,
+        });
+        expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+        expect(done.result).toMatchObject({ RETURN_CODE: '10', CODE: code });
+      } else {
+        const done = await submit({ stepId, action: 'save', values });
+        expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+        expect(done.result).toMatchObject({ RETURN_CODE: '10', CODE: code });
+      }
+    } finally {
+      await store.closeExecutions();
+      rmSync(path, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
+
 test('real XF110 batch listing and edit snapshots retain their complete wire shapes', async () => {
   const root = scratch();
   const store = new ProjectStore(root);

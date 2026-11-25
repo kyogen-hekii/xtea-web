@@ -27,6 +27,8 @@ export function RecordInput({
   item,
   value,
   choices,
+  choiceIndex,
+  onChoice,
   projectId,
   imageFolder = '',
   binaryTypeValue,
@@ -39,6 +41,8 @@ export function RecordInput({
   item: ScreenField;
   value: string | null;
   choices?: FieldChoices;
+  choiceIndex?: number;
+  onChoice?: (index: number) => void;
   projectId?: string;
   imageFolder?: string;
   binaryTypeValue?: string | null;
@@ -62,7 +66,16 @@ export function RecordInput({
     );
   // PROMPT_CALL dispatch precedes static choices in the native component factory.
   if (choices && input.kind !== 'prompt')
-    return <ChoiceSelect {...props} choices={choices} value={value} onChange={onChange} />;
+    return (
+      <ChoiceSelect
+        {...props}
+        choices={choices}
+        value={value}
+        itemIndex={choiceIndex}
+        onItemChange={onChoice}
+        onChange={onChange}
+      />
+    );
   if (input.kind === 'image')
     return (
       <RecordImageInput

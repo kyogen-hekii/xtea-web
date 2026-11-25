@@ -245,8 +245,8 @@ export const fieldEnvironment = `
   // XF200 component selection lives here, not in a SQL/draft string. This
   // applies in DISPLAY and EDIT as well as ADD/COPY (notably before BR).
   const __insertKeyCombos=new WeakMap();
-  let __insertKeyChoices=Object.create(null), __recordKeyTextSources=Object.create(null), __recordKeyListLinks=Object.create(null);
-  const __recordKeyText=new WeakSet(), __recordKeyTextInUse=new WeakSet(), __unretainedListKeySetter=new WeakMap();
+  let __insertKeyChoices=Object.create(null), __recordKeyTextSources=Object.create(null);
+  const __recordKeyText=new WeakSet(), __recordKeyTextInUse=new WeakSet();
   const __activeRecordKeyText=cell=>__weakSetHas(__recordKeyTextInUse,cell);
   const __setInsertKeyItem=(cell,combo,item)=> {
     combo.selected=item;
@@ -255,8 +255,8 @@ export const fieldEnvironment = `
   const __resetInsertKeyCombo=(cell,combo)=>__setInsertKeyItem(cell,combo,combo.items[0]);
   const __initInsertKeyCombo=(cell,spec)=> {
     const {items,kind}=spec;
-    // Use the wire value only as an identifier for an actual reply. Ambiguous
-    // values have no such identifier, even if the same text was offered before.
+    // Legacy replies may carry only a wire value. Do not infer an item from
+    // it when several native codes have that carrier.
     const byValue=new Map();
     for(let i=0;i<items.length;i++) {
       const item=items[i], prior=__mapGet(byValue,item.value);
@@ -294,7 +294,7 @@ export const fieldEnvironment = `
     // XFUtility's numeric adapter; only literal (nonnumeric) DB text is trimmed.
     const input=resultSet ? cell.detailNumeric() ? String(value ?? '') : cell.detailTrim(value ?? '')
       : __insertKeySetterText(cell,value);
-    if(input===undefined) { combo.selected=undefined; return; }
+    if(input===undefined) { combo.selected=undefined; return false; }
     let item;
     if(combo.kind==='checkbox') {
       // XFUtility:6380–6389 stores even a literal that matches neither button code.
@@ -314,9 +314,12 @@ export const fieldEnvironment = `
       } else item=__matchInsertKeyCombo(combo,text);
     }
     __setInsertKeyItem(cell,combo,item);
+    return item!==undefined;
   };
-  const __selectInsertKeyCombo=(cell,combo,value)=> {
-    const item=combo.kind==='mseq' && value===null ? combo.items[0]
+  const __recordChoiceOffset=combo=>combo.kind==='choice' && combo.items[0]?.value===null ? 1 : 0;
+  const __selectInsertKeyCombo=(cell,combo,value,index)=> {
+    const item=index>=0 ? combo.items[index+__recordChoiceOffset(combo)]
+      : combo.kind==='mseq' && value===null ? combo.items[0]
       : combo.kind==='ymonth' && typeof value==='string' && __validYearMonth(value)
         ? __comboCode(value) : __mapGet(combo.byValue,value);
     combo.selected=item ?? undefined;
@@ -396,8 +399,6 @@ export const fieldEnvironment = `
       return this.binaryValue;
     }
     set value(value) {
-      const unretainedList=__weakMapGet(__unretainedListKeySetter,this);
-      if(unretainedList) __refuseAdapter('XF200 '+unretainedList+': programmatic reference-list selection cannot retain its linked key (D16(a))');
       // XFTextField has no BINARY branch. Only XF200 constructs XFBlobField.
       if(this.binaryTextComponent())return;
       if(this.byteaTextComponent()) {
@@ -424,9 +425,10 @@ export const fieldEnvironment = `
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
       const combo=__weakMapGet(__insertKeyCombos,this);
-      if(combo) __assignInsertKeyCombo(this,combo,value);
-      else if(__activeRecordKeyText(this))this.raw=this.detailTrim(value ?? '');
-      else this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      if(!(combo && __assignInsertKeyCombo(this,combo,value))) {
+        this.raw=__activeRecordKeyText(this) ? this.detailTrim(value ?? '')
+          : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      }
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
     }
     // XF290:1228 uses editable setters, but its public numeric getters (:1287)

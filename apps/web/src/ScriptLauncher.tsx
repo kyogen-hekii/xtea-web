@@ -166,6 +166,7 @@ export function ScriptLauncher({
   const outputRequest = useRef<AbortController | undefined>(undefined);
   const [values, setValues] = useState<ScriptParameters>({});
   const [binaryInputs, setBinaryInputs] = useState<string[]>([]);
+  const [recordChoiceItems, setRecordChoiceItems] = useState<Record<string, number>>({});
   const recordBinaryReads = useBinaryReadTracker();
   const aggregateBinaryReads = useBinaryReadTracker();
   const [inputItems, setInputItems] = useState<Record<string, number>>({});
@@ -438,6 +439,7 @@ export function ScriptLauncher({
     aggregateBinaryReads.cancel();
     setState(next);
     setBinaryInputs([]);
+    setRecordChoiceItems({});
     setInputItems({
       ...Object.fromEntries(
         next.pending?.dialog.fields
@@ -945,8 +947,11 @@ export function ScriptLauncher({
         action,
         source,
         values,
-        ...(!cancel && pending.dialog.kind === 'record' && binaryInputs.length
-          ? { binaryInputs }
+        ...(!cancel && pending.dialog.kind === 'record'
+          ? {
+              ...(binaryInputs.length ? { binaryInputs } : {}),
+              ...(Object.keys(recordChoiceItems).length ? { recordChoiceItems } : {}),
+            }
           : {}),
         ...(pending.dialog.kind === 'input' ? { inputItems } : {}),
       });
@@ -1479,12 +1484,23 @@ export function ScriptLauncher({
           error={error}
           outputNotice={outputNotice}
           onChange={(update) => setValues((current) => update(current as RecordValues))}
+          choiceItems={recordChoiceItems}
+          onChoice={(source, index) =>
+            setRecordChoiceItems((current) => ({ ...current, [source]: index }))
+          }
           binaryReads={recordBinaryReads}
-          onBinaryEdit={(source) =>
+          onBinaryEdit={(source, companion) => {
             setBinaryInputs((current) =>
               current.includes(source) ? current : [...current, source],
-            )
-          }
+            );
+            if (companion)
+              setRecordChoiceItems((current) => {
+                if (!Object.hasOwn(current, companion)) return current;
+                const next = { ...current };
+                delete next[companion];
+                return next;
+              });
+          }}
           onAction={(action, source) => reply(false, undefined, action, source)}
           onSelect={(action, source) => reply(false, undefined, action, source)}
           onControl={(action, source, choice) => reply(false, choice, action, source)}

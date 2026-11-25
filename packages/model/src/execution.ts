@@ -133,6 +133,8 @@ export type RecordDialog = ExecutionMessagePresentation & {
   values: RecordValues;
   controls: Record<string, RecordControl>;
   choices: FieldChoiceMap;
+  /** Selected indices in the retained fixed choice offers, not inferred from draft text. */
+  choiceItems?: Record<string, number>;
   actions: RecordAction[];
   buttons: RecordButton[];
   /** Setup eligibility is independent of a numbered button's enabled state. */
@@ -403,6 +405,8 @@ export const executionReplySchema = z
     batchBinaryInputs: z.array(z.string().max(256)).max(200).optional(),
     /** Explicit file choices, including reselecting identical bytes. */
     binaryInputs: z.array(z.string().max(256)).max(200).optional(),
+    /** Explicit record choices only; -1 is the blank option. */
+    recordChoiceItems: z.record(z.string().max(128), z.number().int().min(-1).max(999)).optional(),
     query: executeQuerySchema.optional(),
     choice: z.number().int().min(0).max(999).optional(),
     checked: z.array(z.string().max(128)).optional(),

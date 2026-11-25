@@ -63,24 +63,33 @@ export function useFieldChoices(
 export function ChoiceSelect({
   choices,
   value,
+  itemIndex,
+  onItemChange,
   onChange,
   emptyLabel = '選択してください',
   ...props
 }: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange' | 'children'> & {
   choices: FieldChoices;
   value: string | null | undefined;
+  itemIndex?: number;
+  onItemChange?: (index: number) => void;
   onChange: (value: string | null) => void;
   emptyLabel?: string;
 }) {
-  const index = choices.items.findIndex((item) => item.value === value);
+  const index =
+    itemIndex !== undefined && (itemIndex === -1 || choices.items[itemIndex]?.value === value)
+      ? itemIndex
+      : choices.items.findIndex((item) => item.value === value);
   const unknown = value != null && value !== '' && index < 0;
   return (
     <select
       {...props}
       value={index >= 0 ? 'v:' + index : unknown ? 'unknown' : ''}
       onChange={(event) => {
-        const index = /^v:(\d+)$/.exec(event.target.value)?.[1];
-        onChange(index === undefined ? null : choices.items[Number(index)]!.value);
+        const token = /^v:(\d+)$/.exec(event.target.value)?.[1];
+        const index = token === undefined ? -1 : Number(token);
+        onChange(index === -1 ? null : choices.items[index]!.value);
+        onItemChange?.(index);
       }}
     >
       <option value="">{emptyLabel}</option>

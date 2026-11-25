@@ -534,6 +534,7 @@ function runtimeProjection(
               values: values(table),
               controls: map(control, table),
               choices: choices(table),
+              choiceItems: map(z.number().int().min(-1).max(999), table).optional(),
               actions: z.array(z.enum(['edit', 'copy', 'delete', 'check', 'save', 'call'])),
               buttons: z.array(button),
               buttonsWritable: bool.optional(),
