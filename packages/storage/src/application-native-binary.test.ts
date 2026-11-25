@@ -3,7 +3,15 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { newDocument, newField, newFunction, newTable, type ModelDocument } from '@xtea/model';
+import {
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  nativeXf200ByteaCompanionSource,
+  nativeXf200FieldSources,
+  type ModelDocument,
+} from '@xtea/model';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
@@ -45,6 +53,94 @@ function definition(imported: boolean, includeFunctionCompanion = true): ModelDo
   document.functions = [edit];
   return document;
 }
+
+function scriptOnlyByteaDocument(imported: boolean, referenceField = 'EXT'): ModelDocument {
+  if (imported) {
+    const xml =
+      '<System Name="ScriptBytea"><Table ID="TASKS" Name="Tasks"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="EXT"/><Field ID="EXT" Name="Table extension" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="REF_ID" Name="Reference ID" Type="CHAR" Size="8" Nullable="T"/><Key Type="PK" Fields="ID"/><Refer Order="1" ToTable="FILE_TYPES" TableAlias="R" WithKeyFields="TASKS.REF_ID" ToKeyFields="ID" Fields="EXT"/><Script Name="Update" EventP="BU" EventR="BU()"><![CDATA[.value = null; R_EXT.value = null;]]></Script></Table><Table ID="FILE_TYPES" Name="File types"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="EXT" Name="Reference extension" Type="VARCHAR" Size="20" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="TASKS"><Field DataSource="TASKS.ID"/><Field DataSource="TASKS.RAW"/><Field DataSource="TASKS.REF_ID"/></Function></System>';
+    const importXml =
+      referenceField === 'EXT'
+        ? xml
+        : xml.replace('Fields="EXT"/><Script', 'Fields="' + referenceField + '"/><Script');
+    const { bundle, sources } = importLegacyFiles({
+      name: 'script bytea',
+      files: [{ name: 'script-bytea.xeaf', base64: Buffer.from(importXml).toString('base64') }],
+    });
+    return applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+    ).documents[0]!;
+  }
+  const document = newDocument('runtime', 'ScriptBytea', 'Script bytea');
+  const table = newTable('TASKS', 'Tasks');
+  const raw = { ...newField('RAW', 'Raw'), type: 'BYTEA' };
+  raw.attributes.ByteaTypeField = 'EXT';
+  table.fields = [
+    { ...newField('ID', 'Id'), type: 'CHAR', nullable: false },
+    raw,
+    newField('EXT', 'Table extension'),
+    newField('REF_ID', 'Reference ID'),
+  ];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  table.references = [
+    {
+      id: 'file-types',
+      target: 'FILE_TYPES',
+      alias: 'R',
+      fields: ['TASKS.REF_ID'],
+      targetFields: ['ID'],
+      displayFields: [referenceField],
+      enforce: false,
+      attributes: {},
+    },
+  ];
+  table.scripts = [
+    {
+      id: 'update',
+      name: 'Update',
+      event: 'BU',
+      phase: '',
+      text: '.value = null; R_EXT.value = null;',
+      attributes: {},
+    },
+  ];
+  const reference = newTable('FILE_TYPES', 'File types');
+  reference.fields = [
+    { ...newField('ID', 'Id'), type: 'CHAR', nullable: false },
+    newField('EXT', 'Reference extension'),
+  ];
+  reference.keys = [{ type: 'PK', fields: ['ID'] }];
+  document.tables = [table, reference];
+  const fn = newFunction('EDIT', table, 'XF200');
+  fn.fields = fn.fields.filter((field) => field.source !== 'TASKS.EXT');
+  document.functions = [fn];
+  return document;
+}
+
+test.each([false, true])(
+  'script-only BYTEA reference companion precedes the primary fallback (authored/imported=%s; XF200.java:731–817; XFUtility.java:438–520)',
+  (imported) => {
+    const document = scriptOnlyByteaDocument(imported);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, fn, table);
+    expect(sources.indexOf('R.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('R.EXT')).toBeLessThan(sources.indexOf('TASKS.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('R.EXT');
+  },
+);
+
+test.each([false, true])(
+  'script references outside XF200 Refer Fields do not precede the primary BYTEA fallback (imported=%s; XF200.java:760–763,4404–4433)',
+  (imported) => {
+    const document = scriptOnlyByteaDocument(imported, 'ID');
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, fn, table);
+    expect(sources).not.toContain('R.EXT');
+    expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('TASKS.EXT');
+  },
+);
 
 test.each([false, true])(
   'RV-u4-11: BYTEA result reads and script setters retain visible companion links (imported=%s; XF200.java:436–439,2868–2916,2924–2930; XFUtility.java:4000–4044)',

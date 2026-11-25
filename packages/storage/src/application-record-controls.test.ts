@@ -821,6 +821,63 @@ test('RV-R14-11 chooseList independently rejects a forged offered function-key c
   }
 });
 
+test('reference reconciliation refuses to overwrite a locked linked field', async () => {
+  const f = setup(
+    'LockedReferenceReconciliation',
+    (model) => {
+      model.table.scripts = [];
+      const code = model.form.fields.find((item) => item.source === model.table.id + '.CODE')!;
+      code.visible = true;
+      code.options = 'NO_EDIT';
+    },
+    { CODE: '1' },
+  );
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  bindSession(db, newRuntimeSession(db, f.document, 1), f.document);
+  const frame = new RecordInvocation(db, f.form.id, { ID: 'A', INSTANCE_MODE: 'EDIT' });
+  try {
+    await frame.rules.enableAsync(async () => null);
+    await frame.open();
+    const source = f.table.id + '.GROUP';
+    const linked = f.table.id + '.CODE';
+    expect(frame.dialog().controls[linked]?.editable).toBe(false);
+    expect(() =>
+      frame.applySelection('reference', source, { GROUP: 'B', CODE: '3', LABEL: 'other' }),
+    ).toThrow('変更できない項目です: ' + linked);
+    expect(frame.dialog().values[linked]).toBe('1');
+  } finally {
+    frame.close();
+    db.close();
+  }
+});
+
+test('reference reconciliation allows a hidden exchange destination', async () => {
+  const f = setup(
+    'HiddenReferenceReconciliation',
+    (model) => {
+      model.table.scripts = [];
+      const code = model.form.fields.find((item) => item.source === model.table.id + '.CODE')!;
+      code.visible = false;
+    },
+    { CODE: '1' },
+  );
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  bindSession(db, newRuntimeSession(db, f.document, 1), f.document);
+  const frame = new RecordInvocation(db, f.form.id, { ID: 'A', INSTANCE_MODE: 'EDIT' });
+  try {
+    await frame.rules.enableAsync(async () => null);
+    await frame.open();
+    const source = f.table.id + '.GROUP';
+    const linked = f.table.id + '.CODE';
+    expect(frame.dialog().controls[linked]?.visible).toBe(false);
+    frame.applySelection('reference', source, { GROUP: 'B', CODE: '3', LABEL: 'other' });
+    expect(frame.dialog().values[linked]).toBe('3');
+  } finally {
+    frame.close();
+    db.close();
+  }
+});
+
 test('protected native negative values survive check and unrelated updates without relaxing forged-edit protections', async () => {
   const f = setup(
     'Negative',

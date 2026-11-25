@@ -3014,14 +3014,14 @@ test.each([false, true])(
       table.fields = [
         makeField('ID', 'ID', 'INTEGER', 9, false),
         file,
-        makeField('EXT', 'Table extension', 'VARCHAR', 8, true),
+        makeField('EXT', 'Table extension', 'VARCHAR', 20, true),
         makeField('REF_ID', 'Reference ID', 'INTEGER', 9, true),
       ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       const reference = newTable('FILE_TYPES', 'File types');
       reference.fields = [
         makeField('ID', 'ID', 'INTEGER', 9, false),
-        makeField('EXT', 'Reference extension', 'VARCHAR', 8, true),
+        makeField('EXT', 'Reference extension', 'VARCHAR', 20, true),
       ];
       reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.references = [
@@ -3049,6 +3049,7 @@ test.each([false, true])(
       doc.functions.push(form);
     });
     try {
+      h.insertDatabaseRow('FILE_TYPES', { ID: '1', EXT: 'reference-extension' });
       const state = await h.start('ATTACH');
       expect(keyComboDialog(state).controls['R.EXT']?.editable).toBe(false);
       const submitted = await h.reply(state, {
@@ -3063,7 +3064,6 @@ test.each([false, true])(
         binaryInputs: ['ATTACHMENTS.FILE'],
       });
       expect(submitted.error).toBeUndefined();
-      expect(submitted.pending?.dialog.message).toContain('まだ保存していません');
       expect(keyComboDialog(submitted).values).toMatchObject({
         'ATTACHMENTS.EXT': 'table',
       });
@@ -3236,10 +3236,14 @@ test.each([
             event,
             `const previousAlias=OWNER_ALIAS.value;
 globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
+if(globalThis.__u7VisibleRuns===1) OWNER_NAME.setEditable(false);
 if(globalThis.__u7VisibleRuns>1) {
+  OWNER_NAME.setEditable(true);
+  OWNER_NAME.value='Beta';
+  if(TASKS_OWNER_CODE.value!=='B') throw Error('Re-enabled owner list did not set its key synchronously');
   TASKS_OWNER_CODE.setEditable(false);
   OWNER_NAME.value='Alpha';
-  if(TASKS_OWNER_CODE.value!=='C' || OWNER_NAME.value!=='Beta') throw Error('Locked owner key was overwritten: '+JSON.stringify({key:TASKS_OWNER_CODE.value,name:OWNER_NAME.value}));
+  if(TASKS_OWNER_CODE.value!=='B' || OWNER_NAME.value!=='Beta') throw Error('Locked owner key was overwritten: '+JSON.stringify({key:TASKS_OWNER_CODE.value,name:OWNER_NAME.value}));
   TASKS_OWNER_CODE.setEditable(true);
 }
 OWNER_NAME.value='Beta';
@@ -3305,7 +3309,9 @@ if(globalThis.__u7VisibleRuns>1 && OWNER_ALIAS.value!==previousAlias) throw Erro
         },
       });
       expect(saved.status).toBe('completed');
-      expect(saved.result).toMatchObject({ RETURN_CODE: mode === 'EDIT' ? '20' : '10' });
+      expect(saved.result, JSON.stringify(saved)).toMatchObject({
+        RETURN_CODE: mode === 'EDIT' ? '20' : '10',
+      });
       const rows = h.rows('TASKS');
       expect(String(rows[rows.length - 1]?.OWNER_CODE).trimEnd()).toBe('B');
     } finally {
@@ -3593,27 +3599,40 @@ test.each([false, true])(
       const owners = newTable('OWNERS', 'Owners');
       tasks.fields = [
         makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('GROUP_ID', 'Group ID', 'INTEGER', 9, true),
         makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
         makeField('PICK', 'Pick', 'CHAR', 8, true),
       ];
       tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       tasks.references = [
         {
+          id: 'group',
+          target: 'GROUPS',
+          alias: 'GROUP',
+          fields: ['TASKS.GROUP_ID'],
+          targetFields: ['ID'],
+          displayFields: ['ID'],
+          enforce: true,
+          attributes: {},
+        },
+        {
           id: 'owner',
           target: owners.id,
           alias: 'OWNER',
-          fields: ['OWNER_CODE'],
-          targetFields: ['CODE'],
+          fields: ['GROUP.ID'],
+          targetFields: ['GROUP_ID'],
           displayFields: ['NAME'],
           enforce: true,
           attributes: {},
         },
       ];
       owners.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
         makeField('CODE', 'Code', 'CHAR', 8, false),
         makeField('NAME', 'Name', 'VARCHAR', 24, false),
+        makeField('GROUP_ID', 'Group ID', 'INTEGER', 9, false),
       ];
-      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       const form = newFunction('FORM', tasks, 'XF200');
       form.fields.find(({ source }) => source === 'TASKS.PICK')!.options =
         'PROMPT_CALL(OWNERS_LOOKUP),PROMPT_CALL_TO_GET(OWNERS.CODE;OWNERS.NAME),PROMPT_CALL_TO_GET_TO(TASKS.OWNER_CODE;OWNER.NAME)';
@@ -3623,18 +3642,24 @@ test.each([false, true])(
         options: 'PROMPT_LIST',
         visible: true,
       });
+      form.fields.push({ source: 'GROUP.ID', caption: 'Group ID', options: '', visible: false });
+      const groups = newTable('GROUPS', 'Groups');
+      groups.fields = [makeField('ID', 'ID', 'INTEGER', 9, false)];
+      groups.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       const lookup = newFunction('OWNERS_LOOKUP', owners, 'XF100');
       lookup.attributes.ParmType = 'COLUMNS';
       lookup.attributes.OrderBy = 'CODE';
       lookup.columns.push({ source: 'OWNERS.NAME', caption: 'Name', options: '', visible: true });
-      document.tables.push(tasks, owners);
+      document.tables.push(tasks, groups, owners);
       document.functions.push(form, lookup);
     });
     try {
-      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
-      let state = await h.start('FORM');
+      h.insertDatabaseRow('GROUPS', { ID: '1' });
+      h.insertDatabaseRow('OWNERS', { ID: '1', CODE: 'A', NAME: 'Alpha', GROUP_ID: '1' });
+      h.insertDatabaseRow('OWNERS', { ID: '2', CODE: 'B', NAME: 'Beta', GROUP_ID: '1' });
+      h.insertDatabaseRow('OWNERS', { ID: '3', CODE: 'C', NAME: 'Beta', GROUP_ID: '1' });
+      h.insertDatabaseRow('TASKS', { ID: '1', GROUP_ID: '1', OWNER_CODE: 'A', PICK: null });
+      let state = await h.start('FORM', { ID: '1', INSTANCE_MODE: 'EDIT' });
       state = await h.reply(state, { action: 'prompt', source: 'TASKS.PICK' });
       const page = h.store.queryExecution(
         h.projectId,
@@ -3647,9 +3672,14 @@ test.each([false, true])(
         selection: { key: page.records[0]!.key, revision: page.records[0]!.revision },
       });
       expect(keyComboDialog(state).values).toMatchObject({
-        'TASKS.OWNER_CODE': 'B',
+        'TASKS.ID': '1',
+        'GROUP.ID': '1',
         'OWNER.NAME': 'Beta',
       });
+      expect(() => h.reply(state, { action: 'save', values: { 'TASKS.ID': '9' } })).toThrow(
+        '変更できない項目です: TASKS.ID',
+      );
+      expect(h.rows('TASKS')).toMatchObject([{ ID: 1n }]);
     } finally {
       await h.close();
     }
@@ -4177,6 +4207,91 @@ test.each([false, true])(
       const dialog = keyComboDialog(state);
       expect(dialog.choices['T.CODE']?.items.map((item) => item.value)).toEqual(['A', 'B']);
     } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'local PROMPT_LIST without fixed choices or a reference is visibly unavailable (imported=%s)',
+  async (imported) => {
+    const h = createHarness('UnconfiguredLocalPromptList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'NAME', 'PROMPT_LIST');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const state = await h.start('FORM');
+      const dialog = keyComboDialog(state);
+      expect(dialog.controls['T.NAME']).toMatchObject({
+        editable: false,
+        selectable: false,
+        error: expect.stringContaining('PROMPT_LIST'),
+      });
+      expect(() =>
+        h.reply(state, {
+          action: 'save',
+          values: { ...dialog.values, 'T.ID': '1', 'T.NAME': 'arbitrary text' },
+        }),
+      ).toThrow('変更できない項目です: T.NAME');
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: DECIMAL VALUES exact-match preserves the prior item for result text 2.0 (imported=%s)',
+  async (imported) => {
+    const h = createHarness('DecimalResultSetExactChoice' + imported, imported, (doc) => {
+      const rates = newTable('RATES', 'Rates');
+      rates.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DECIMAL', 15, true, 1),
+      ];
+      rates.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      doc.tables.push(rates);
+      doc.functions.push(newFunction('FORM', rates, 'XF200'));
+    });
+    const db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+    const rules = new RuleExecution(db, h.document, 'FORM');
+    try {
+      bindSession(db, newRuntimeSession(db, h.document, 1), h.document);
+      const table = h.document.tables.find((item) => item.id === 'RATES')!;
+      const scope = { 'RATES.ID': '1', 'RATES.AMOUNT': '1' };
+      rules.configureInsertKeyChoices(
+        {
+          'RATES.AMOUNT': {
+            kind: 'choice',
+            items: [
+              { value: '1', code: '1' },
+              { value: '2', code: '2' },
+            ],
+          },
+        },
+        [],
+      );
+      rules.initialize(table, { ID: '1', AMOUNT: '1' }, scope);
+      const assigned = rules.loadInsertKeyChoices(
+        table,
+        { ID: '1', AMOUNT: '2.0' },
+        scope,
+        new Set(['RATES.AMOUNT']),
+        'resultSet',
+      );
+      expect(assigned.AMOUNT).toBe('1');
+    } finally {
+      db.close();
       await h.close();
     }
   },

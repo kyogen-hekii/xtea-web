@@ -51,7 +51,7 @@ import {
   recordTabs,
   recordInput,
   nativeBinaryType,
-  byteaCompanionSource,
+  nativeXf200ByteaCompanionSource,
   validByteaExtension,
   recordFieldVisible,
   recordZipPredecessor,
@@ -2196,6 +2196,7 @@ export class RecordInvocation {
   private readonly insertChoiceFields = new Set<string>();
   private readonly textChoiceKeys = new Set<string>();
   private readonly fixedChoiceOffers: FieldChoiceMap = {};
+  private scriptedReferenceListStaticEditable: Record<string, boolean> = {};
 
   private get choiceSources() {
     return new Set([...this.insertChoiceFields, ...this.textChoiceKeys]);
@@ -2626,7 +2627,11 @@ export class RecordInvocation {
     try {
       this.rules.states(this.scope, true);
       listControls = this.currentRecordListControls();
-      this.rules.setScriptedReferenceListContext(listControls, visibleAction);
+      this.rules.setScriptedReferenceListContext(
+        listControls,
+        visibleAction,
+        this.scriptedReferenceListStaticEditable,
+      );
       await this.initializeRecordInput(checkErrors, initialRecordReferences);
     } catch (error) {
       if (!this.retained) throw error;
@@ -2635,7 +2640,11 @@ export class RecordInvocation {
       this.rules.collectAfterScriptError(table, localValues(table, this.scope), this.scope);
     } finally {
       if (visibleAction && listControls)
-        this.rules.setScriptedReferenceListContext(listControls, false);
+        this.rules.setScriptedReferenceListContext(
+          listControls,
+          false,
+          this.scriptedReferenceListStaticEditable,
+        );
     }
   }
 
@@ -2679,6 +2688,7 @@ export class RecordInvocation {
     const choices = { ...screenChoices(this.db, document, table, fn), ...this.fixedChoiceOffers };
     const choiceSources = Object.keys(this.fixedChoiceOffers);
     const controls: RecordDialog['controls'] = {};
+    this.scriptedReferenceListStaticEditable = {};
     for (const item of fn.fields) {
       const resolved = sourceField(document, table, item.source);
       if (!resolved) continue;
@@ -2686,10 +2696,9 @@ export class RecordInvocation {
       const local = !resolved.reference && resolved.table.id === table.id;
       const detailNumber = local && recordAutoDetailField(table) === resolved.field.id;
       const input = recordInput(resolved.field, item);
-      const interactive =
+      const staticInteractive =
         this.mode !== 'DISPLAY' &&
         recordFieldVisible(item) &&
-        (state?.visible ?? true) &&
         !detailNumber &&
         (!item.tab || !!this.tabs.find((tab) => tab.id === item.tab)?.enabled) &&
         !(
@@ -2707,8 +2716,17 @@ export class RecordInvocation {
           local &&
           (this.mode === 'ADD' || this.mode === 'COPY') &&
           (autoNumberId(resolved.field) || this.supplied.has(item.source))
-        ) &&
-        (state?.editable ?? true);
+        );
+      const staticallyEditable =
+        staticInteractive &&
+        (local ||
+          (input.kind === 'list' &&
+            (!!choices[item.source] || optionTokens(item.options).includes('PROMPT_LIST')))) &&
+        !input.promptCodeText &&
+        (input.kind !== 'binary' || nativeBinaryType(resolved.field.type));
+      this.scriptedReferenceListStaticEditable[item.source] = staticallyEditable;
+      const interactive =
+        staticInteractive && (state?.visible ?? true) && (state?.editable ?? true);
       controls[item.source] = {
         editable:
           interactive &&
@@ -2775,6 +2793,19 @@ export class RecordInvocation {
             refreshed ??
             recordListCandidates(this.db, document, table, fn, item.source, this.scope, controls);
         }
+      }
+    }
+    for (const item of fn.fields) {
+      if (!optionTokens(item.options).includes('PROMPT_LIST')) continue;
+      const resolved = sourceField(document, table, item.source);
+      if (resolved?.reference || choices[item.source] || this.lists[item.source]) continue;
+      const control = controls[item.source];
+      if (control) {
+        control.editable = false;
+        control.selectable = false;
+        control.error =
+          control.error ||
+          'PROMPT_LISTには固定候補または参照項目を指定してください: ' + item.source;
       }
     }
     const writable =
@@ -2895,14 +2926,7 @@ export class RecordInvocation {
       const id =
         resolved.field.type === 'BYTEA' ? resolved.field.attributes.ByteaTypeField : undefined;
       const companion =
-        id &&
-        byteaCompanionSource(
-          [
-            ...this.ctx.fn.fields.map((item) => item.source),
-            ...this.ctx.table.fields.map((field) => this.ctx.table.id + '.' + field.id),
-          ],
-          id,
-        );
+        id && nativeXf200ByteaCompanionSource(this.ctx.document, this.ctx.fn, this.ctx.table, id);
       if (companion && companion !== source && Object.hasOwn(values, companion)) {
         const binaries = companions.get(companion) ?? new Set<string>();
         binaries.add(source);
@@ -3186,10 +3210,24 @@ export class RecordInvocation {
       }
       for (const [linkedSource, value] of Object.entries(candidate.key)) {
         const control = controls[linkedSource];
+        const linked = sourceField(this.ctx.document, this.ctx.table, linkedSource);
+        const linkedItem = this.ctx.fn.fields.find((field) => field.source === linkedSource);
+        const visible =
+          !!linkedItem && recordFieldVisible(linkedItem) && control?.visible !== false;
+        const linkedQualifier = linkedSource.includes('.')
+          ? linkedSource.slice(0, linkedSource.indexOf('.'))
+          : this.ctx.table.id;
+        const protectedKey =
+          this.mode === 'EDIT' &&
+          !!linked &&
+          linkedQualifier === this.ctx.table.id &&
+          [
+            ...primaryKey(this.ctx.table),
+            ...functionKeyFields(this.ctx.fn, this.ctx.table),
+          ].includes(linked.field.id);
         if (
-          control &&
-          (!control.editable || !control.enabled) &&
-          value !== (baseline[linkedSource] ?? null)
+          value !== (baseline[linkedSource] ?? null) &&
+          (protectedKey || control?.enabled === false || (visible && control?.editable === false))
         )
           fail('変更できない項目です: ' + linkedSource, linkedSource);
       }
@@ -3230,7 +3268,11 @@ export class RecordInvocation {
     // Input protections were checked against the server's offered state. Rule-owned fields
     // remain in the retained scope and need not be forged back as browser edits.
     const listControls = this.dialog().controls;
-    this.rules.setScriptedReferenceListContext(listControls, true);
+    this.rules.setScriptedReferenceListContext(
+      listControls,
+      true,
+      this.scriptedReferenceListStaticEditable,
+    );
     const prepared = await runRuleStepsAsync(
       this.rules,
       prepareWriteSteps(
@@ -3257,7 +3299,13 @@ export class RecordInvocation {
         false,
         this.retained?.project,
       ),
-    ).finally(() => this.rules.setScriptedReferenceListContext(listControls, false));
+    ).finally(() =>
+      this.rules.setScriptedReferenceListContext(
+        listControls,
+        false,
+        this.scriptedReferenceListStaticEditable,
+      ),
+    );
     this.scope = prepared.scope;
     if (this.closing && !this.retained) return null;
     const offered = this.retainedRead(() => this.dialog());
