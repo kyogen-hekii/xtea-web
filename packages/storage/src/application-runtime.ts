@@ -2479,6 +2479,26 @@ export class RecordInvocation {
   private async fetchRecord(input: RecordValues) {
     const { document, fn, table } = this.ctx;
     const sources = this.choiceSources;
+    const keys = functionKeyFields(fn, table);
+    const assertMseqSelection = (values: RecordValues, codes: RecordValues) => {
+      for (const id of keys) {
+        const field = table.fields.find((field) => field.id === id);
+        const item = fn.fields.find((field) => field.source === table.id + '.' + id);
+        const source = table.id + '.' + id;
+        if (!field || !item || recordInput(field, item).kind !== 'mseq' || codes[source] != null)
+          continue;
+        const text = values[id] == null ? '' : String(values[id]);
+        if (!/^[+-]?\d+$/.test(text)) continue;
+        const index = Number(text);
+        if (
+          Number.isSafeInteger(index) &&
+          index >= -2147483648 &&
+          index <= 2147483647 &&
+          (index < 0 || index > 12)
+        )
+          throw new StorageError('MSEQ component selection index is out of range.', 422, source);
+      }
+    };
     if (sources.size) {
       input = this.rules.loadInsertKeyChoices(table, input, this.scope, sources, 'parameters');
       // XF200:1190–1191 copies the qualified argument, not the selected item,
@@ -2489,6 +2509,7 @@ export class RecordInvocation {
           .filter(({ source }) => sources.has(source)),
       );
     }
+    assertMseqSelection(input, this.rules.insertKeyChoiceCodes(this.scope));
     const prepared = await this.rules.evaluateAsync(
       table,
       fn,
@@ -2499,8 +2520,8 @@ export class RecordInvocation {
       this.scope,
     );
     if (this.closing && !this.retained) return;
-    const keys = functionKeyFields(fn, table);
-    const codes = sources.size ? this.rules.insertKeyChoiceCodes(this.scope) : {};
+    const codes = this.rules.insertKeyChoiceCodes(this.scope);
+    assertMseqSelection(prepared, codes);
     const lookup = Object.fromEntries(
       keys.map((id) => {
         const source = table.id + '.' + id;
@@ -2512,15 +2533,13 @@ export class RecordInvocation {
           let index = 0;
           if (/^[-+]?\d+$/.test(text)) {
             const parsed = BigInt(text);
-            if (parsed >= -2147483648n && parsed <= 2147483647n) {
-              if (parsed < 0n || parsed > 12n)
-                fail('月次シーケンス項目の選択を確認してください。', source);
-              index = Number(parsed);
-            }
+            if (parsed >= -2147483648n && parsed <= 2147483647n) index = Number(parsed);
           }
           return [id, String(index)];
         }
-        return [id, code === '' ? code : (code ?? prepared[id] ?? null)];
+        // Native SELECT reads the component after arguments and BR setters.
+        // Keep the pre-U4 draft lookup only when no component code survives.
+        return [id, code ?? prepared[id] ?? null];
       }),
     );
     try {
