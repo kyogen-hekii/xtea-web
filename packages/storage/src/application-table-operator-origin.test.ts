@@ -1554,13 +1554,14 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
     ],
     [
       join(repo, 'packages/storage/src/index.ts'),
-      // W1: host-switched borrowed root only; Session.java:2943–2983.
+      // W1: host-switched borrowed roots and their detached XF310 addition children.
       [
         [
           '    if (this.#workspaceEnabled) {\n      const fn = active.document.functions.find',
           '    let publishedBaseline',
           1,
         ],
+        ['      const startChild: WorkspaceAdditionChild', '      const expiry = setTimeout', 1],
       ] as const,
     ],
     [

@@ -8,6 +8,92 @@ import {
 } from './support/runtime-test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
 import { reloadSettled, settled } from './support/settle';
+import { test as workspaceTest } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { timerOwner, timerServer } from './support/timer-server';
+import { loginOwner } from './support/owner-auth';
+
+workspaceTest(
+  'W1f detached aggregate add restores the committed child and replays parent finish',
+  async ({ page }) => {
+    const server = await timerServer({ workspaceRoots: true });
+    try {
+      const credentials = timerOwner(server.origin)!;
+      await page.context().clearCookies();
+      await loginOwner(page.request, server.origin, credentials.id, credentials.password);
+      const headers = { Origin: server.origin, 'x-xtea-tab': randomUUID() };
+      const f = rowAdditionFixture('W1FBrowser');
+      f.child.scripts[0]!.text = `
+      const op=instance.createTableOperator('Update','${f.header.id}');
+      op.addKeyValue('YEAR',2026);op.addKeyValue('ACCOUNT','B');op.setValueOf('TITLE','child prefix');
+      if(op.execute()!==1)throw Error('expected child write');
+      instance.commit();
+      ${f.child.scripts[0]!.text}`;
+      const created = await page.request.post(server.origin + '/api/projects', {
+        headers,
+        data: { name: 'Workspace addition' },
+      });
+      expect(created.ok(), await created.text()).toBe(true);
+      const base = `${server.origin}/api/projects/${(await created.json()).project.id}`;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            headers,
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            headers,
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const ACCOUNT of ['A', 'B']) {
+        const seed = await page.request.post(base + '/execute/' + f.header.id + '_CRUD/records', {
+          headers: { ...headers, 'x-xtea-record-attempt': randomUUID() },
+          data: { definitionRevision: 1, values: { YEAR: '2026', ACCOUNT, TITLE: 'seed' } },
+        });
+        expect(seed.status(), await seed.text()).toBe(201);
+      }
+      const path = base + '/execute/' + f.edit.id + '/aggregate';
+      const open = () => page.request.post(path, { headers, data: f.key });
+      const first = await open();
+      expect(first.ok(), await first.text()).toBe(true);
+      const { revision, frameId } = await first.json();
+      const add = (data: object, attempt = randomUUID()) =>
+        page.request.post(path + '/add', {
+          headers: {
+            ...headers,
+            'x-xtea-aggregate-owner': frameId,
+            'x-xtea-aggregate-attempt': attempt,
+          },
+          data: { key: f.key, revision, ...data },
+        });
+      const detached = await add({ action: 'call', button: 0, draft: { header: {}, rows: [] } });
+      expect(detached.status()).toBe(200);
+      await detached.dispose();
+      const restored = (await (await open()).json()).rowAddition;
+      expect(restored.child).toMatchObject({
+        id: expect.any(String),
+        commits: 1,
+        status: 'completed',
+      });
+      const attempt = randomUUID();
+      const finish = { action: 'finish', executionId: restored.child.id };
+      const done = await add(finish, attempt);
+      expect(done.ok(), await done.text()).toBe(true);
+      const result = await done.json();
+      expect(result.added).toHaveLength(2);
+      expect(await (await add(finish, attempt)).json()).toEqual(result);
+    } finally {
+      await page.context().close();
+      await server.close();
+    }
+  },
+);
 
 async function setup(
   page: Page,

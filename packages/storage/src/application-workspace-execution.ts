@@ -120,6 +120,7 @@ export class WorkspaceExecution {
       | 'authorize'
       | 'consoleClock'
       | 'bindDetachedTimer'
+      | 'parent'
       | 'assertAggregateOffer'
     >,
 
@@ -289,6 +290,10 @@ export class WorkspaceExecution {
       functionId,
       input,
     );
+  }
+
+  completion() {
+    return this.#run.whenFinished();
   }
 
   start() {

@@ -586,6 +586,31 @@ export class RuntimePresentationService {
     );
   }
 
+  async workspaceAddition(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    action: () => ReturnType<ProjectStore['aggregateAddition']>,
+  ) {
+    const { result, before } = await this.directOperationAsync(
+      principal,
+      project,
+      client,
+      functionId,
+      action,
+    );
+    const projected = runtimeAggregateAdditionPresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
+    if (result.child)
+      projected.child = this.aggregateChild(principal, project, client, functionId, result.child);
+    return projected;
+  }
+
   async aggregateAddition(
     principal: AuthPrincipal,
     project: string,

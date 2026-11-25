@@ -731,6 +731,7 @@ export const retireBorrowedWait = terminalHostError(new Error('Borrowed owner re
 export type BorrowedXf000Options = Readonly<{
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  parent?: TransactionOwner;
   independentOperators?: IndependentOperators;
   classifyOperator: (
     view: DatabaseSync,
@@ -1148,7 +1149,13 @@ export class BorrowedXf000Execution {
 
   async #run() {
     try {
-      const result = await this.#invoke(this.functionId, () => this.#parameters);
+      const result = await this.#invoke(
+        this.functionId,
+        () => this.#parameters,
+        undefined,
+        undefined,
+        this.#options.parent,
+      );
       this.#rootFinished = true;
       this.#emit({ kind: 'returned', result });
     } catch (error) {
@@ -1269,6 +1276,7 @@ export class BorrowedXf000Execution {
     parameters: () => ScriptParameters,
     parent?: BorrowedFrame,
     transfer?: MapTransfer,
+    detachedParent?: TransactionOwner,
   ): Promise<BorrowedReturn> {
     this.#authorize('dispatch', functionId);
     const { coordinator, document } = this.#options;
@@ -1315,7 +1323,7 @@ export class BorrowedXf000Execution {
     this.#options.frameObserver?.enter(observed);
     let frame: BorrowedFrame | undefined;
     try {
-      const admission = coordinator.borrow(id, parent?.owner);
+      const admission = coordinator.borrow(id, parent?.owner ?? detachedParent);
       if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
       frame = Object.freeze({
         id,
@@ -1324,7 +1332,7 @@ export class BorrowedXf000Execution {
         depth,
         checkView: parent?.checkView,
       });
-      if (!parent && this.#options.bindRoot)
+      if (!parent && !detachedParent && this.#options.bindRoot)
         coordinator.manual(frame.owner, this.#options.bindRoot);
       const turn = this.#manual(frame, (view) => {
         if (TableEvaluators.inOperation(view) || isTransactionCheckpointProhibited(view))

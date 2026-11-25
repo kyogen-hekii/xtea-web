@@ -3796,6 +3796,7 @@ export type SyncOwnedLease = Readonly<{
     approval?: import('./application-workspace-port').WorkspaceStep,
     lane?: 'preview',
   ) => SyncOwnedActionResult<T>;
+  addition: <T>(prepare: () => void, run: (owner: TransactionOwner) => Promise<T>) => Promise<T>;
   dispose: () => void;
 }>;
 export type SyncReadEnding = Readonly<{
@@ -4216,6 +4217,45 @@ export function withOwnedReadRules<T, Prepared>(
             }),
           );
         } catch (error) {
+          return failAction(error);
+        }
+      },
+      addition: async (prepare, run) => {
+        authorize(functionId);
+        if (!wait || wait.approvalId || ended || !ownership.workspace)
+          throw new StorageError('一括編集の操作は既に終了しています。', 409);
+        const waiting = wait;
+        const resumed = coordinator.resume(owner, waiting);
+        if (resumed.kind === 'refused')
+          throw new StorageError('一括編集の操作を再開できません。', 409);
+        wait = undefined;
+        if (resumed.kind !== 'resumed') return failAction(failure('resume', resumed));
+        try {
+          withView(() => prepare());
+          previewTurn = true;
+          const value = await run(owner);
+          previewTurn = false;
+          withView(() => {});
+          if (closed) {
+            rewind();
+            retire();
+            throw new StorageError('一括編集の処理を終了しました。', 409);
+          }
+          park();
+          return value;
+        } catch (error) {
+          previewTurn = false;
+          if (ended) throw error;
+          // Retiring a parked child can release the whole physical stack.
+          if (!coordinator.activeEpoch(owner)) {
+            ended = true;
+            dispose();
+            throw error;
+          }
+          if (error instanceof StorageError && !isTerminalHostError(error)) {
+            park();
+            throw error;
+          }
           return failAction(error);
         }
       },

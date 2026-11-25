@@ -160,6 +160,7 @@ import {
   openSyncRecordOwner,
   type SyncAggregateOutcome,
   type WorkspaceAggregateRowInput,
+  type WorkspaceAdditionChild,
   type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
@@ -2211,8 +2212,9 @@ export class ProjectStore {
       const aggregate = this.workspaceAggregates.get(key);
       if (aggregate?.sessionId === sessionId && aggregate.reserved())
         releases.push(
-          Promise.resolve().then(() => {
-            if (this.workspaceAggregates.get(key) === aggregate) this.retireWorkspaceAggregate(key);
+          Promise.resolve().then(async () => {
+            if (this.workspaceAggregates.get(key) === aggregate)
+              await this.drainWorkspaceAggregate(key, aggregate);
           }),
         );
       const list = this.workspaceLists.get(key);
@@ -2649,7 +2651,17 @@ export class ProjectStore {
       return undefined;
     const owner = entry.execution.state.aggregateOwner;
     let aggregateOwner: { functionId: string; frameId: string } | undefined;
-    if (owner) {
+    if (owner && entry.execution instanceof WorkspaceExecution) {
+      const parent = this.workspaceAggregates.get(client + ':' + id);
+      if (
+        !parent ||
+        parent.functionId !== owner.functionId ||
+        parent.sessionId !== entry.active.session.id ||
+        !parent.owner.ownsAddition(entry.execution)
+      )
+        return undefined;
+      aggregateOwner = { functionId: owner.functionId, frameId: parent.frameId };
+    } else if (owner) {
       const parent = this.aggregateFrames.get(
         this.aggregateFrameKey(id, client, owner.functionId, owner.key),
       );
@@ -2715,6 +2727,30 @@ export class ProjectStore {
     if (!session) return undefined;
     const user = this.authenticatedUser(id, client);
     const candidates: { execution: ExecutionState; revision: number; definitionTag: string }[] = [];
+    const workspace = this.workspaceAggregates.get(client + ':' + id);
+    const child = workspace?.owner.terminalAddition();
+    const run = child && this.executions.get(child.state.id);
+    if (
+      child &&
+      workspace?.sessionId === session.id &&
+      run?.execution === child &&
+      run?.finishedAt &&
+      Date.now() - run.finishedAt <= 600000 &&
+      run.aggregateOwned &&
+      run.client === client &&
+      run.project === id &&
+      run.authorityRoot === workspace.functionId &&
+      run.active.session.id === session.id &&
+      isDeepStrictEqual(run.user, user)
+    ) {
+      candidates.push({
+        execution: child.snapshot(),
+        revision: run.active.revision,
+        definitionTag: createHash('sha256')
+          .update(JSON.stringify(run.active.document))
+          .digest('hex'),
+      });
+    }
     for (const [key, parent] of this.aggregateFrames) {
       if (
         parent.project !== id ||
@@ -3615,6 +3651,13 @@ export class ProjectStore {
       preview: (
         input: WorkspaceAggregateRowInput,
       ) => ReturnType<ProjectStore['previewAggregateRow']>;
+      add: (
+        input: AggregateAdditionInput,
+        attempt: string,
+      ) => ReturnType<
+        Extract<ReturnType<typeof openSyncAggregateOwner>, { kind: 'read' }>['value']['add']
+      >;
+      child: () => WorkspaceExecution | undefined;
       expiry: ReturnType<typeof setTimeout>;
       document: ModelDocument;
       fn: ModelDocument['functions'][number];
@@ -3712,10 +3755,11 @@ export class ProjectStore {
       // Merely displaying the offer parks a read borrow. Only an admitted
       // operation, a live approval or a checkpoint conflict reserves the turn.
       let reserved = false;
+      let additionReserved = false;
       const delivered = new WeakSet<SyncAggregateOutcome>();
       const release = () => {
-        if (!reserved) return;
-        reserved = false;
+        if (!reserved && !additionReserved) return;
+        reserved = additionReserved = false;
         this.workspaceTurns.delete(key);
       };
       const perform = (action: () => SyncAggregateOutcome) => {
@@ -3740,13 +3784,84 @@ export class ProjectStore {
         }
       };
       const frameId = randomUUID();
+      let child: WorkspaceExecution | undefined;
+      let adding = 0;
+      const startChild: WorkspaceAdditionChild = async (parent, call, attach, deliver) => {
+        authorize();
+        if (
+          !document.functions.some(
+            (fn) => fn.id === call.functionId && fn.type === 'XF000' && !fn.attributes.TimerOption,
+          )
+        )
+          throw new StorageError('行追加の子機能はワークスペース実行に未対応です。', 422);
+        const design = this.application(project);
+        const active = { document, revision: session.revision, session };
+        const authorizeChild = () => {
+          authorize();
+          if (this.workspaceAggregates.get(key)?.frameId !== frameId)
+            throw new StorageError('一括編集の取引が終了しています。', 409);
+        };
+        const execution = new WorkspaceExecution(
+          {
+            ...{ independentOperators: registration.independent },
+            document,
+            coordinator: registration.coordinator,
+            parent,
+            classifyOperator: classifyTableOperatorConstruction,
+            authorize: (phase, fn, conflict) => {
+              authorizeChild();
+              if (
+                phase === 'retry' &&
+                (!conflict ||
+                  this.#authorizeWorkspaceRetry?.({ project, client, functionId: fn, conflict }) !==
+                    true)
+              )
+                throw new StorageError('確定の再試行は許可されていません。', 401);
+            },
+          },
+          call.functionId,
+          call.parameters,
+          (state) => this.finishExecution(state.id),
+          (receipt) => {
+            if (receipt.changedRows) this.invalidateListingCache(project);
+          },
+        );
+        execution.state.aggregateOwner = { functionId, key: structuredClone(input) };
+        execution.observer = this.executionFrameObserver(
+          {
+            project,
+            client,
+            executionId: execution.state.id,
+            rootFunctionId: call.functionId,
+            aggregateOwner: { functionId, key: structuredClone(input) },
+          },
+          identity.runtime,
+        );
+        attach(execution);
+        child = execution;
+        this.executions.set(execution.state.id, {
+          project,
+          client,
+          user: session.user,
+          requestId: execution.state.id,
+          execution,
+          fingerprint: call.action,
+          authorityRoot: functionId,
+          aggregateOwned: true,
+          active,
+          design,
+        });
+        await execution.start();
+        deliver();
+        await execution.completion();
+        await execution.nextState();
+      };
       const expiry = setTimeout(() => {
-        if (this.workspaceAggregates.get(key)?.frameId !== frameId) return;
-        try {
-          this.retireWorkspaceAggregate(key);
-        } catch (error) {
+        const entry = this.workspaceAggregates.get(key);
+        if (entry?.frameId !== frameId) return;
+        void this.drainWorkspaceAggregate(key, entry).catch((error: unknown) => {
           this.recordDisposalFailure('workspace aggregate:' + frameId, error);
-        }
+        });
       }, 600000).unref();
       const entry = {
         client,
@@ -3758,8 +3873,34 @@ export class ProjectStore {
         fn,
         frameId,
         release,
-        reserved: () => reserved,
+        reserved: () => reserved || additionReserved,
         perform,
+        child: () => child,
+        add: async (input: AggregateAdditionInput, attempt: string) => {
+          if (
+            reserved ||
+            (!additionReserved &&
+              (this.workspaceTurns.has(key) || this.runningProjects.has(project)))
+          )
+            throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+          adding++;
+          additionReserved = true;
+          this.workspaceTurns.set(key, project);
+          try {
+            return await result.value.add(input, attempt, startChild);
+          } finally {
+            // A child conflict retains the physical parent/child stack even
+            // after the first HTTP delivery. Do not release turn admission.
+            void result.value.drainAddition().then(() => {
+              if (
+                --adding === 0 &&
+                this.workspaceAggregates.get(key)?.frameId === frameId &&
+                !result.value.additionPending()
+              )
+                release();
+            });
+          }
+        },
         preview: (input: WorkspaceAggregateRowInput) => {
           if (reserved || this.workspaceTurns.has(key) || this.runningProjects.has(project))
             throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
@@ -3783,6 +3924,8 @@ export class ProjectStore {
     const entry = this.workspaceAggregate(project, client, functionId);
     if (!entry || entry.frameId !== frameId)
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    if (entry.owner.additionActive())
+      throw new StorageError('先に行追加の子処理を終了してください。', 409);
     this.retireWorkspaceAggregate(client + ':' + project);
   }
 
@@ -3808,12 +3951,21 @@ export class ProjectStore {
       throw new StorageError('確定の再試行は許可されていません。', 401);
   }
 
-  private drainWorkspaceAggregates(prefix?: string) {
+  private async drainWorkspaceAggregate(
+    key: string,
+    entry: NonNullable<ReturnType<ProjectStore['workspaceAggregate']>>,
+  ) {
+    await entry.child()?.cancel();
+    await entry.owner.drainAddition();
+    if (this.workspaceAggregates.get(key) === entry) this.retireWorkspaceAggregate(key);
+  }
+
+  private async drainWorkspaceAggregates(prefix?: string) {
     const failures: unknown[] = [];
     for (const [key, entry] of this.workspaceAggregates) {
       if (prefix !== undefined && !entry.client.startsWith(prefix)) continue;
       try {
-        this.retireWorkspaceAggregate(key);
+        await this.drainWorkspaceAggregate(key, entry);
       } catch (error) {
         failures.push(error);
       }

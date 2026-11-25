@@ -105,6 +105,8 @@ import {
   type ExecuteQuery,
   type AddRowList,
   type AggregateAdditionDraft,
+  type AggregateAdditionInput,
+  type AggregateAdditionState,
   type AggregateAddedRow,
   type ExecutionReply,
 } from '@xtea/model';
@@ -142,6 +144,7 @@ import {
   type SyncOwnedLease,
 } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
+import { aggregateRowAddition, type AggregateRowAddition } from './application-row-addition';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
 import {
   aggregateOperations,
@@ -7263,6 +7266,13 @@ type SyncAggregateValue =
   | { kind: 'invalid'; message: string; field?: string };
 export type SyncAggregateOutcome = SyncOwnedActionResult<SyncAggregateValue>;
 
+export type WorkspaceAdditionChild = (
+  owner: TransactionOwner,
+  call: { functionId: string; parameters: ScriptParameters; action: string },
+  attach: (child: import('./application-workspace-execution').WorkspaceExecution) => void,
+  deliver: () => AggregateAdditionState,
+) => Promise<void>;
+
 export type WorkspaceAggregateRowInput = {
   key: RecordValues;
   revision: string;
@@ -7327,6 +7337,12 @@ export function openSyncAggregateOwner(
       };
       const expectedLaunch = launchIdentity(launchKey);
       const lease = ending.hold();
+      let addition: AggregateRowAddition | undefined;
+      let additionWork: Promise<unknown> | undefined;
+      const additions = new Map<
+        string,
+        { input: AggregateAdditionInput; result: Promise<AggregateAdditionState> }
+      >();
       const operations = aggregateOperations(runtimeApplication(db).document, fn, key);
       // Cache immutable request identity and the actual settlement result, not
       // a callback which would rerun CHECK/SAVE against the same old input.
@@ -7376,7 +7392,12 @@ export function openSyncAggregateOwner(
         )
           throw new StorageError('表示された一括編集画面を読み直してください。', 409);
         if (ended) throw new StorageError('表示された一括編集画面は終了しています。', 409);
-        return { ...structuredClone(offer), directWrite: true as const };
+        const rowAddition = addition?.state();
+        return {
+          ...structuredClone(offer),
+          directWrite: true as const,
+          ...(rowAddition && { rowAddition }),
+        };
       };
       const saveOutcome = (attempt: string, result: SyncAggregateOutcome) => {
         turns.get(attempt)!.result = result;
@@ -7399,6 +7420,111 @@ export function openSyncAggregateOwner(
         get ended() {
           return ended || lease.ended();
         },
+        ownsAddition(child: import('./application-workspace-execution').WorkspaceExecution) {
+          return addition?.ownsExecution(child) === true;
+        },
+        terminalAddition() {
+          return addition?.terminalExecution();
+        },
+        additionActive() {
+          return !!additionWork;
+        },
+        additionPending() {
+          return !lease.ended() && addition?.pendingReply() === true;
+        },
+        async drainAddition() {
+          await additionWork?.catch(() => {});
+        },
+        add(input: AggregateAdditionInput, attempt: string, start: WorkspaceAdditionChild) {
+          lease.authorize();
+          const prior = additions.get(attempt);
+          if (prior) {
+            if (!isDeepStrictEqual(prior.input, input))
+              throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
+            return prior.result;
+          }
+          if (
+            !ownership.workspace ||
+            ended ||
+            blocked ||
+            removal ||
+            additionWork ||
+            additions.size >= 128 ||
+            input.revision !== offer.revision
+          )
+            throw new StorageError('行追加を続行できません。', 409);
+          readOffer(input.key);
+          const request = structuredClone(input);
+          const delivery = recordDelivery<AggregateAdditionState>();
+          const work = lease.addition(
+            () => {
+              const { table } = aggregateContext(db, fn.id);
+              ownership.workspace!.assertOffer([
+                { table: headerTable.id, key: request.key },
+                ...offer.rows.map(({ key }) => ({ table: table.id, key })),
+                ...(request.action === 'select' && fn.addRowList
+                  ? request.selections.map(({ key }) => ({ table: fn.addRowList!.table, key }))
+                  : []),
+              ]);
+              claimAttempt?.(attempt);
+            },
+            async (owner) => {
+              lease.authorize();
+              const rows = (addition ??= aggregateRowAddition(frame));
+              let result;
+              switch (request.action) {
+                case 'list':
+                  result = await rows.list(request);
+                  break;
+                case 'select':
+                  result = await rows.select(request);
+                  break;
+                case 'cancel':
+                  result = rows.cancel(request.offerId);
+                  break;
+                case 'finish':
+                  result = await rows.finish(request.executionId);
+                  break;
+                case 'call':
+                case 'prompt': {
+                  const call =
+                    request.action === 'prompt'
+                      ? await rows.preparePrompt(request)
+                      : rows.prepareCall(request.button, request.draft);
+                  await start(
+                    owner,
+                    call,
+                    (child) => rows.attach(call.action, child),
+                    () => {
+                      const state = rows.state();
+                      if (state.child && ['waiting', 'running'].includes(state.child.status))
+                        delivery.resolve(
+                          state.child.checkpointConflict ? { child: state.child } : state,
+                        );
+                      return state;
+                    },
+                  );
+                  return rows.state();
+                }
+              }
+              offer = frame.restore();
+              return result;
+            },
+          );
+          additionWork = work;
+          additions.set(attempt, { input: request, result: delivery.promise });
+          void work.then(
+            (value) => {
+              additionWork = undefined;
+              delivery.resolve(value);
+            },
+            (error: unknown) => {
+              additionWork = undefined;
+              delivery.reject(error);
+            },
+          );
+          return delivery.promise;
+        },
         preview(request: WorkspaceAggregateRowInput) {
           lease.authorize();
           if (
@@ -7406,6 +7532,8 @@ export function openSyncAggregateOwner(
             ended ||
             blocked ||
             removal ||
+            additionWork ||
+            addition?.pendingReply() ||
             request.revision !== offer.revision
           )
             throw new StorageError('表示された一括編集画面を読み直してください。', 409);
@@ -7479,7 +7607,15 @@ export function openSyncAggregateOwner(
               throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
             return prior.original ?? prior.result;
           }
-          if (recoverOnly || blocked || removal || ended || turns.size >= 128)
+          if (
+            recoverOnly ||
+            blocked ||
+            removal ||
+            ended ||
+            additionWork ||
+            addition?.pendingReply() ||
+            turns.size >= 128
+          )
             throw new StorageError('一括編集の操作を続行できません。', 409);
           const request = structuredClone(input);
           claimAttempt?.(requestId);
@@ -7515,8 +7651,14 @@ export function openSyncAggregateOwner(
             () => {
               if (!operations[action])
                 throw new StorageError('この一括編集では実行できない操作です。', 422);
-              if (request.rows.some((row) => row.operation === 'create'))
-                throw new StorageError('この同期編集では明細行の追加は未対応です。', 422);
+              if (
+                request.rows.some(
+                  (row) =>
+                    row.operation === 'create' &&
+                    (!ownership.workspace || !row.rowId || !frame.rowPreviews.has(row.rowId)),
+                )
+              )
+                throw new StorageError('作成する明細行を確認してください。', 422);
               return admitRetainedRemovalDraft(frame, request, frame.accepted);
             },
             (image) => {

@@ -1777,10 +1777,19 @@ export function createApp(
       '/api/projects/:id/execute/:functionId/aggregate/add',
       jsonBody(aggregateAdditionSchema),
       async (c) => {
-        if (store.sessionWorkspaceRootsEnabled)
-          throw new StorageError('ワークスペースの行追加は未対応です。', 422);
-        guardUnportedAggregateOperation(c);
+        const workspace = store.sessionWorkspaceRootsEnabled
+          ? workspaceAggregateOwner(c)
+          : undefined;
+        if (!workspace) guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
+        const input = c.req.valid('json');
+        const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
+        if (
+          workspace &&
+          (!attempt.success ||
+            (input.action === 'prompt' && input.frameId !== workspace.entry.frameId))
+        )
+          throw new StorageError('行追加の操作IDまたは画面を確認してください。', 422);
         let claimed: DetachedRecoveryIntent | undefined;
         if (principal.role === 'runtime') {
           const record = runtimeSessions.detachedRecoveryRecord(principal);
@@ -1799,8 +1808,17 @@ export function createApp(
             claimed = record.intent;
           }
         }
-        const result =
-          principal.role === 'runtime'
+        const result = workspace
+          ? principal.role === 'runtime'
+            ? await runtimePresentation.workspaceAddition(
+                principal,
+                workspace.project,
+                workspace.client,
+                workspace.fn,
+                () => workspace.entry.add(input, attempt.data!),
+              )
+            : await workspace.entry.add(input, attempt.data!)
+          : principal.role === 'runtime'
             ? await runtimePresentation.aggregateAddition(
                 principal,
                 c.req.param('id'),
@@ -1826,7 +1844,7 @@ export function createApp(
           )
         )
           throw new StorageError('子処理の起動状況を確認できません。', 503);
-        return c.json(result);
+        return c.json(result, workspace && result.child?.checkpointConflict ? 409 : 200);
       },
     )
     .post(
