@@ -6138,6 +6138,8 @@ export function openSyncAggregateOwner(
         return result;
       };
       return Object.freeze({
+        projectId: ownership.coordinator.session.projectId,
+        functionId,
         offer: readOffer,
         resume(reply: OwnedAggregateApprovalReply): SyncAggregateOutcome {
           lease.authorize();
@@ -6151,6 +6153,7 @@ export function openSyncAggregateOwner(
           action: 'check' | 'save',
           requestId: string,
           input: AggregateWrite,
+          recoverOnly = false,
         ): SyncAggregateOutcome {
           lease.authorize();
           const prior = turns.get(requestId);
@@ -6159,7 +6162,7 @@ export function openSyncAggregateOwner(
               throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
             return prior.result;
           }
-          if (blocked || removal || ended || turns.size >= 128)
+          if (recoverOnly || blocked || removal || ended || turns.size >= 128)
             throw new StorageError('一括編集の操作を続行できません。', 409);
           const request = structuredClone(input);
           if (action === 'check' && request.rows.some((row) => row.operation === 'delete')) {
@@ -6170,7 +6173,9 @@ export function openSyncAggregateOwner(
               request.rows.some((row) => row.operation === 'create')
             )
               throw new StorageError('この同期編集では明細削除を確認できません。', 422);
-            const next = directRemovalContinuation(frame, lease, ending);
+            const next = directRemovalContinuation(frame, lease, ending, () => {
+              staged = frame.restore();
+            });
             const result = next.start(request);
             removal = next;
             removalAttempt = requestId;
@@ -6221,7 +6226,9 @@ function directRemovalContinuation(
   frame: AggregateFrame,
   lease: SyncOwnedLease,
   ending: Parameters<AggregateFrame['runDirectWrite']>[2],
+  stageOffer: () => void,
 ) {
+  let rowNumbers: number[];
   let batch: ReturnType<AggregateFrame['prepareRetainedRemovalBatch']>;
   let input: AggregateWrite;
   let cursor = 0;
@@ -6269,8 +6276,9 @@ function directRemovalContinuation(
     const offer: OwnedAggregateApproval = {
       ...step,
       kind: 'removal-approval',
-      rowNumber: input.rows.slice(0, index + 1).filter(({ operation }) => operation !== 'delete')
-        .length,
+      // The editor still displays the submitted grid during all approvals.
+      // Previously approved rows were already hidden when this CHECK began.
+      rowNumber: rowNumbers[index]!,
     };
     pending = { row, offer };
     return { step, value: offer };
@@ -6298,8 +6306,15 @@ function directRemovalContinuation(
           (admitted) => {
             batch = admitted;
             input = batch.input;
-            if (!batch.indices.length)
-              return frame.runDirectWrite('check', input, ending, batch.check);
+            if (!batch.indices.length) {
+              const result = frame.runDirectWrite('check', input, ending, batch.check);
+              if (!ending.isClosed()) stageOffer();
+              return result;
+            }
+            let visible = 0;
+            rowNumbers = input.rows.map(({ operation }) =>
+              operation === 'delete' ? 0 : ++visible,
+            );
             return prepareRow();
           },
         ),

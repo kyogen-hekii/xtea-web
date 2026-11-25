@@ -278,7 +278,8 @@ export function createApp(
       functionId: string,
       searchId: string,
     ) => ReturnType<ProjectStore['openApplicationListBypassOnOwner']> | undefined;
-    /** Private host registration. No shipped server installs a resolver. */
+    /** Private host registration keyed by exact project, authenticated client (including tab),
+     * and function. No shipped server installs a resolver. */
     directAggregate?: (
       project: string,
       client: string,
@@ -318,14 +319,18 @@ export function createApp(
     prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
   });
   const runtimePresentation = new RuntimePresentationService(store, functions);
-  const directAggregate = (c: Context<ApplicationEnvironment>) =>
-    c.get('principal').role === 'owner'
-      ? options.directAggregate?.(
-          c.req.param('id')!,
-          c.get('runtimeClient'),
-          c.req.param('functionId')!,
-        )
-      : undefined;
+  const directAggregate = (c: Context<ApplicationEnvironment>) => {
+    if (c.get('principal').role !== 'owner') return;
+    const project = c.req.param('id')!;
+    const fn = c.req.param('functionId')!;
+    const registered = options.directAggregate?.(project, c.get('runtimeClient'), fn);
+    if (
+      registered?.owner.projectId === project &&
+      registered.owner.functionId === fn &&
+      registered.fn.id === fn
+    )
+      return registered;
+  };
   const requireDirectRegistration = (c: Context<ApplicationEnvironment>) => {
     if (c.req.header('x-xtea-aggregate-owner') !== undefined)
       throw new StorageError('表示された同期編集の登録は終了しています。', 409);
@@ -348,7 +353,12 @@ export function createApp(
     }
     const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
     if (!attempt.success) throw new StorageError('一括編集の操作IDが必要です。', 422);
-    const result = registered.owner.run(action, attempt.data, input);
+    const result = registered.owner.run(
+      action,
+      attempt.data,
+      input,
+      c.req.header('x-xtea-aggregate-recover') === '1',
+    );
     return ownedAggregateWritePresentation(result, registered.document, registered.fn);
   };
   store.registerAuthenticatedIdentity((key) => {

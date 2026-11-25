@@ -301,9 +301,9 @@ for (const scenario of [
         } else if (request.url().endsWith('/aggregate/check/approval')) {
           const reply = ownedAggregateApprovalReplySchema.parse(request.postDataJSON());
           choices.push(reply.approve);
-          await route.fulfill({
-            json: ownedAggregateWritePresentation(owned.resume(reply), f.document, f.fn),
-          });
+          const result = ownedAggregateWritePresentation(owned.resume(reply), f.document, f.fn);
+          if (scenario === 'removal Yes' && choices.length === 1) await route.abort('failed');
+          else await route.fulfill({ json: result });
         } else if (request.url().endsWith('/aggregate/check') || request.method() === 'PUT') {
           const id = request.headers()['x-xtea-aggregate-attempt'];
           expect(id).toMatch(/^[a-f0-9-]{36}$/);
@@ -313,7 +313,7 @@ for (const scenario of [
           const draft = aggregateWriteSchema.parse(request.postDataJSON());
           expect(draft.key).toEqual(f.key);
           const result = ownedAggregateWritePresentation(
-            owned.run(operation, id!, draft),
+            owned.run(operation, id!, draft, request.headers()['x-xtea-aggregate-recover'] === '1'),
             f.document,
             f.fn,
           );
@@ -382,13 +382,22 @@ for (const scenario of [
           expect(f.workspace.receipts).toHaveLength(0);
           expect(choices).toEqual([false]);
         } else {
-          const second = page.waitForResponse((response) =>
-            response.url().endsWith('/check/approval'),
-          );
+          await expect(approval).toContainText('明細行 1 を');
           await approval.getByRole('button', { name: '行を削除する' }).click();
-          expect(await (await second).json()).toMatchObject({ kind: 'removal-approval' });
+          const recover = editor.getByRole('button', { name: '同じ操作の結果を確認' });
+          await expect(recover).toBeEnabled();
+          await expect(title).toHaveValue('fatal');
+          await expect(title).toBeDisabled();
           const prefix = f.durable();
+          const pending = f.pending();
           expect(prefix.marks.map(({ ID }) => ID)).toEqual([1, 2, 11, 21]);
+          await recover.click();
+          await expect(approval).toContainText('明細行 2 を');
+          expect(choices).toEqual([true]);
+          expect(attempts).toEqual([attempts[0], attempts[0]]);
+          expect(f.workspace.receipts).toHaveLength(1);
+          expect(f.durable()).toEqual(prefix);
+          expect(f.pending()).toEqual(pending);
           await approval.getByRole('button', { name: '行を削除する' }).click();
           await expect(
             page.getByRole('alert').filter({ hasText: '一括編集を終了しました（99）' }),
@@ -398,7 +407,7 @@ for (const scenario of [
           expect(f.pending()).toEqual(prefix);
           expect(f.workspace.receipts).toHaveLength(1);
         }
-        expect(attempts).toHaveLength(1);
+        expect(attempts).toHaveLength(scenario === 'removal Yes' ? 2 : 1);
         expect(rowRequests).toBe(0);
         return;
       }
