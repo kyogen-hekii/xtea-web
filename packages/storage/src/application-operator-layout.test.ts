@@ -9,10 +9,12 @@ import {
 } from './application-operator-sql';
 import {
   bindOperatorStatementTurn,
+  bindRuntimeOperatorStatements,
   consumeOperatorStatement,
   dispatchTableOperator,
   executeOperatorStatement,
   executeTableOperator,
+  operatorStatementTurn,
   privateDerbyLayoutPolicy,
   privateOperatorStatementPolicy,
   type OperatorStatementTurn,
@@ -26,6 +28,7 @@ import { TableEvaluators } from './application-table-evaluator';
 import { guestIntrinsics, scriptHostEnvironment } from './application-script-environment';
 import { registerQueryFunctions } from './application-sql';
 import { StatementDiagnosticStore } from './application-statement-diagnostics';
+import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { operatorRefusalKind, operatorStatementRefusal } from './application-operator-input';
 import {
   BoundOperatorRead,
@@ -217,10 +220,10 @@ function setup() {
       vm.dispose();
     }
   }
-  function activate() {
+  function activate(verifyAll = true) {
     const diagnostics = new StatementDiagnosticStore(':memory:');
     const record = diagnostics.createRecord();
-    const turn = { policy: privateOperatorStatementPolicy(db), record };
+    const turn = { policy: privateOperatorStatementPolicy(db, verifyAll), record };
     const unbind = bindOperatorStatementTurn(db, turn);
     return {
       turn,
@@ -245,8 +248,314 @@ function setup() {
       withVm: <R>(use: (run: (sql: string) => unknown) => R) => withVm(undefined, use, turn),
     };
   }
-  return { db, document, run, metadata, policy, outcome, layout, inspect, named, withVm, activate };
+  function activateRuntime() {
+    const notice = vi.fn<(message: string) => void>();
+    const close = bindRuntimeOperatorStatements(db, notice);
+    const turn = operatorStatementTurn(db)!;
+    return {
+      notice,
+      close,
+      withVm: <R>(use: (run: (sql: string) => unknown) => R) => withVm(undefined, use, turn),
+    };
+  }
+  return {
+    db,
+    document,
+    table,
+    run,
+    metadata,
+    policy,
+    outcome,
+    layout,
+    inspect,
+    named,
+    withVm,
+    activate,
+    activateRuntime,
+  };
 }
+
+test('RV-01 installed authority follows FROM occurrences, not a global name match', async () => {
+  const f = setup();
+  f.table(
+    'People',
+    [
+      ['IDUSER', 'INTEGER'],
+      ['TXPASSWORD', 'VARCHAR'],
+    ],
+    'p_People',
+  );
+  f.table(
+    'Orders',
+    [
+      ['ID', 'INTEGER'],
+      ['USER_ID', 'INTEGER'],
+      ['TXPASSWORD', 'VARCHAR'],
+    ],
+    'p_Orders',
+  );
+  f.table('PeopleView', [['LABEL', 'VARCHAR']], 'p_view');
+  f.db.exec(`CREATE TABLE p_People(IDUSER INTEGER PRIMARY KEY, TXPASSWORD TEXT);
+    CREATE TABLE p_Orders(ID INTEGER PRIMARY KEY, USER_ID INTEGER, TXPASSWORD TEXT);
+    INSERT INTO p_People VALUES(1, 'credential');
+    INSERT INTO p_Orders VALUES(2,1,'business');
+    CREATE VIEW p_view AS SELECT TXPASSWORD AS LABEL FROM p_People;`);
+  f.document.attributes.UserTable = 'People';
+  bindCredentialSqlPolicy(f.db, f.document, true);
+  const active = f.activateRuntime();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    const from = 'FROM Orders o JOIN People p ON o.USER_ID=p.IDUSER';
+    const run = (sql: string) =>
+      active.withVm((evalScript) =>
+        evalScript(`const op=instance.createTableOperator('Select','Orders');
+        op.setSqlText(${JSON.stringify(sql)}); const result = op.execute();
+        return result < 0 ? result : [result, op.next(), op.getValueOf('TXPASSWORD')];`),
+      );
+    expect(f.run('SELECT o.TXPASSWORD ' + from)).toEqual([{ TXPASSWORD: 'business' }]);
+    expect(await run('SELECT o.TXPASSWORD ' + from)).toEqual([1, true, 'business']);
+    expect(await run('SELECT o.TXPASSWORD, MAX(o.ID) AS H ' + from)).toBe(-1);
+    expect(active.notice).toHaveBeenCalledTimes(1);
+    expect(active.notice).toHaveBeenCalledWith(
+      expect.stringContaining('invalid-col-ref-non-grouped-select-list'),
+    );
+    active.notice.mockClear();
+    dispatch.mockClear();
+    prepare.mockClear();
+    for (const [sql, reason] of [
+      ['SELECT p.TXPASSWORD ' + from, /TXPASSWORD.*prohibited/i],
+      [
+        'SELECT o.ID ' + from + ' WHERE p.TXPASSWORD IS NOT NULL ORDER BY 2',
+        /TXPASSWORD.*prohibited/i,
+      ],
+      ['SELECT o.* ' + from + ' ORDER BY p.TXPASSWORD, 9', /TXPASSWORD.*prohibited/i],
+      ['SELECT LABEL FROM PeopleView ORDER BY 2', /TXPASSWORD.*prohibited/i],
+      [
+        'SELECT ID FROM Orders UNION ALL SELECT IDUSER FROM People p ORDER BY p.TXPASSWORD',
+        /保護された項目/,
+      ],
+      [
+        "SELECT p.IDUSER FROM People p WHERE 'a'=(SELECT MAX(NOTE) FROM T GROUP BY p.TXPASSWORD)",
+        /TXPASSWORD.*prohibited/i,
+      ],
+      ['SELECT p.TXPASSWORD, ROW_NUMBER() OVER (ORDER BY p.IDUSER) AS N ' + from, /保護された項目/],
+    ] as const)
+      await expect(run(sql), sql).rejects.toThrow(reason);
+    expect(active.notice).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(
+      prepare.mock.calls.filter(([sql]) => /(?:\bJOIN\b|ORDER BY 2|ROW_NUMBER)/i.test(sql)),
+    ).toEqual([]);
+  } finally {
+    dispatch.mockRestore();
+    prepare.mockRestore();
+    active.close();
+    f.db.close();
+  }
+});
+
+test('RV-02 global aggregate staging retains the final routed integer and DATE projection keys', async () => {
+  const f = setup();
+  f.document.tables
+    .find(({ id }) => id === 'T')!
+    .fields.push({ ...newField('DAY', 'Day'), type: 'DATE', size: 10 });
+  f.db.exec("ALTER TABLE p_T ADD COLUMN DAY TEXT; UPDATE p_T SET DAY='2026-11-24'");
+  const active = f.activate();
+  try {
+    for (const [field, value] of [
+      ['ID', '2'],
+      ['DAY', '2026-11-24'],
+    ] as const) {
+      const sql = `SELECT MIN(T.${field}) FROM T HAVING COUNT(*)>0`;
+      const key = `MIN ( "p_T" . ${field} )`;
+      const view = new BoundOperatorRead();
+      const compiled = compileDerbyOperatorRead(f.db, f.document, sql, undefined, view, {});
+      expect(f.metadata(sql)).toEqual([key]);
+      expect(view.blocks.get(0)?.visible[0]).toMatchObject({ publicName: key });
+      if (compiled.kind !== 'query') throw Error(compiled.diagnostic.reason);
+      expect(
+        withOperatorReadAuthorization(
+          f.db,
+          f.document,
+          () =>
+            f.db
+              .prepare(compiled.query.sql)
+              .columns()
+              .map(({ name }) => name),
+          compiled.query.ctes,
+        ),
+      ).toEqual([key]);
+      expect(active.run(sql)).toEqual(f.run(sql));
+      expect(active.run(sql)).toEqual([{ [key]: value }]);
+      await active.withVm((run) =>
+        expect(
+          run(`const op=instance.createTableOperator(${JSON.stringify(sql)});
+        op.next(); return op.getValueOf(${JSON.stringify(key)});`),
+        ).toBe(value),
+      );
+    }
+  } finally {
+    active.close();
+    f.db.close();
+  }
+});
+
+test('RV-03 Derby ORDER candidates distinguish delimited aliases and stop at the current relation', () => {
+  const f = setup();
+  const active = f.activate();
+  try {
+    const quoted = 'SELECT ID AS X,K AS "id",MAX(NOTE) AS H FROM A GROUP BY ID,K ORDER BY ';
+    expect(keys(active.run(quoted + 'ID'), 'X')).toEqual(['1', '2', '3']);
+    expect(keys(active.run(quoted + '"id"'), 'X')).toEqual(['3', '2', '1']);
+    expect(active.run(quoted.replace('AS "id"', 'AS id') + 'ID')).toBe(-1);
+    const derived =
+      'SELECT d.K,d.ID,MAX(d.NOTE) AS H FROM (SELECT ID AS K,K AS ID,NOTE FROM A) d GROUP BY d.K,d.ID ORDER BY ';
+    expect(keys(active.run(derived + 'ID'), 'K')).toEqual(['3', '2', '1']);
+    expect(keys(active.run(derived + 'K'), 'K')).toEqual(['1', '2', '3']);
+    const cte =
+      'WITH d(K,"id",NOTE) AS (SELECT ID,K,NOTE FROM A) SELECT d.K AS ID,d."id" AS V,MAX(d.NOTE) AS H FROM d GROUP BY d.K,d."id" ORDER BY ';
+    expect(keys(active.run(cte + 'ID'), 'ID')).toEqual(['1', '2', '3']);
+    expect(keys(active.run(cte + '"id"'), 'ID')).toEqual(['3', '2', '1']);
+    const onlyDelimited = 'SELECT d."id" AS V FROM (SELECT K AS "id" FROM A) d ORDER BY ';
+    expect(keys(active.run(onlyDelimited + 'd."id"'), 'V')).toEqual(['10', '20', '30']);
+    expect(active.run(onlyDelimited + 'd.ID')).toBe(-1);
+    expect(active.diagnostics().map(({ reason }) => reason)).toEqual([
+      'duplicate-column-for-order-by',
+      'column-not-found',
+    ]);
+  } finally {
+    active.close();
+    f.db.close();
+  }
+});
+
+test('RV-04 D-06, block-local U6 and general 1c validation are independent', () => {
+  const f = setup();
+  const numeric = 'SELECT ID,MAX(ID) AS H FROM T';
+  const distinct = 'SELECT ID,MAX(DISTINCT NOTE) AS H FROM T';
+  const plain = 'SELECT ID,MAX(NOTE) AS H FROM T';
+  const nested = numeric + ' WHERE EXISTS (SELECT MAX(NOTE) FROM T)';
+  const joined = 'SELECT a.* FROM F a JOIN I USING(ID) ORDER BY ';
+  try {
+    const u6 = f.activate(false);
+    try {
+      for (const sql of [numeric, distinct, nested, 'SELECT ID,MAX(ID) AS H FROM T GROUP BY 1'])
+        expect(u6.run(sql), sql).toEqual(f.run(sql));
+      expect(
+        u6.run("SELECT ID,MAX(ID) AS H,'x' AS L FROM T UNION ALL SELECT 9,9,MAX(NOTE) FROM T"),
+      ).toEqual([
+        { ID: '5', H: '5', L: 'x' },
+        { ID: '9', H: '9', L: 'a' },
+      ]);
+      expect(u6.run(plain)).toBe(-1);
+      expect(u6.run('SELECT ID FROM T HAVING MAX(NOTE) IS NOT NULL')).toBe(-1);
+      expect(u6.run('SELECT ID FROM T ORDER BY MAX(NOTE)')).toBe(-1);
+      expect(u6.run("SELECT 1 AS N FROM T HAVING MAX(NOTE)='a'")).toEqual([{ N: '1' }]);
+      expect(u6.run(joined + '1')).toEqual([{ V: '2' }, { V: '4' }]);
+      expect(u6.run(joined + '2')).toBe(-1);
+      expect(u6.diagnostics().map(({ reason }) => reason)).toEqual([
+        'invalid-col-ref-non-grouped-select-list',
+        'invalid-col-ref-non-grouped-select-list',
+        'invalid-col-ref-non-grouped-select-list',
+        'order-column-position',
+      ]);
+    } finally {
+      u6.close();
+    }
+    const both = f.activate();
+    try {
+      for (const sql of [numeric, distinct, plain, nested]) expect(both.run(sql), sql).toBe(-1);
+      expect(both.run(joined + '1')).toEqual([{ V: '2' }, { V: '4' }]);
+      expect(both.run(joined + '2')).toBe(-1);
+      expect(both.diagnostics()).toHaveLength(5);
+    } finally {
+      both.close();
+    }
+  } finally {
+    f.db.close();
+  }
+});
+
+test.each(['authorized', 'revoked'] as const)(
+  'RV-05 activated 1c Count replay of a D-17 ordinal: %s',
+  async (grant) => {
+    const f = setup();
+    const active = f.activateRuntime();
+    const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+    const prepare = vi.spyOn(f.db, 'prepare');
+    try {
+      const where = 'ID IN (SELECT d.V FROM (SELECT a.* FROM F a JOIN I b USING(ID) ORDER BY 2) d)';
+      const targetPrepares = () =>
+        prepare.mock.calls.filter(([sql]) => /SELECT COUNT\(\*\) AS n FROM "p_T"|JOIN/i.test(sql));
+      const write = (id: number) =>
+        `const w=instance.createTableOperator('Insert','T'); w.addValue('ID',${id}); w.addValue('NOTE','written'); w.execute();`;
+      await active.withVm((run) => {
+        if (grant === 'authorized') {
+          f.db.exec('BEGIN');
+          run(write(6) + 'instance.commit();');
+          f.db.exec('BEGIN');
+          run(write(7));
+          expect(
+            run(`const c=instance.createTableOperator('Count','T'); c.addKeyValue('ID >=',0);
+          c.addWhere(${JSON.stringify(where.replace('BY 2', 'BY 1'))}); return c.execute();`),
+          ).toBe(2);
+          expect(dispatch).toHaveBeenCalledOnce();
+          expect(targetPrepares()).toHaveLength(1);
+        }
+        dispatch.mockClear();
+        prepare.mockClear();
+        expect(
+          run(`const c=instance.createTableOperator('Count','T'); c.addKeyValue('ID >=',0);
+        c.addWhere(${JSON.stringify(where)}); globalThis.count=c; globalThis.token=c.getSqlText(); return typeof token;`),
+        ).toBe('object');
+        expect(active.notice).not.toHaveBeenCalled();
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(targetPrepares()).toEqual([]);
+        if (grant === 'revoked') {
+          const source = f.document.tables.find(({ id }) => id === 'F')!;
+          source.fields = source.fields.filter(({ id }) => id !== 'V');
+          expect(() => run('return instance.createTableOperator(token).execute();')).toThrow(
+            /\.V.*prohibited/i,
+          );
+          expect(() => run('return count.execute();')).toThrow(/\.V.*prohibited/i);
+          expect(active.notice).not.toHaveBeenCalled();
+        } else {
+          expect(run('return count.execute();')).toBe(-1);
+          expect(run('return instance.createTableOperator(token).execute();')).toBe(-1);
+          expect(active.notice).toHaveBeenCalledTimes(2);
+          for (const [message] of active.notice.mock.calls) {
+            expect(message).toContain(
+              `order-column-position、位置 ${where.lastIndexOf('2') + 1}、`,
+            );
+          }
+          expect(f.db.isTransaction).toBe(true);
+        }
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(targetPrepares()).toEqual([]);
+        if (grant === 'authorized') {
+          run(write(8) + 'instance.commit();');
+          expect(f.db.isTransaction).toBe(false);
+          expect(f.db.prepare('SELECT ID FROM p_T WHERE ID>=6 ORDER BY ID').all()).toEqual([
+            { ID: 6 },
+            { ID: 7 },
+            { ID: 8 },
+          ]);
+          expect(f.db.prepare('SELECT * FROM xtea_app_history').all()).toHaveLength(3);
+          expect(
+            f.db.prepare('SELECT record_key FROM xtea_app_versions ORDER BY record_key').all(),
+          ).toEqual([{ record_key: '["6"]' }, { record_key: '["7"]' }, { record_key: '["8"]' }]);
+        }
+      });
+    } finally {
+      prepare.mockRestore();
+      dispatch.mockRestore();
+      active.close();
+      if (f.db.isTransaction) f.db.exec('ROLLBACK');
+      f.db.close();
+    }
+  },
+);
 
 test('U6 activated statement contract preserves keys and uses Derby extrema in every clause', async () => {
   const f = setup();

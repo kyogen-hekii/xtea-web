@@ -40,6 +40,7 @@ import {
   bindDerbyOrder,
   bindSourceExpression,
   BoundOperatorRead,
+  extremaCandidates,
   hasBoundAggregate,
   verifyBoundOperatorRead,
   type BoundBlock,
@@ -109,6 +110,8 @@ type ProjectedColumn = {
   slot: number;
   name?: string;
   publicName?: string;
+  /** Name exposed to Derby ORDER binding, separate from the Web key. */
+  derbyName?: string;
   kind: ValueType;
   /** A compound can carry bytes without having a comparable binary type. */
   byteProvenance?: true;
@@ -193,11 +196,12 @@ type LayoutCompilation = {
   host: OperatorLayoutHost;
   input: SqlInput;
   findings: OperatorReadDiagnostic[];
-  activated?: boolean;
+  statement?: { verifyAll: boolean; extremaBlocks?: ReadonlySet<number> };
   names: ReadonlyMap<string, string>;
   ordinals: { block: number; position: number; name?: string; span: StatementLocation }[];
   shapes: number;
   missingName?: boolean;
+  incompleteReadSet?: boolean;
   inspection?: BoundOperatorRead;
 };
 type Scope = {
@@ -216,6 +220,8 @@ type Scope = {
   preferAlias?: boolean;
 };
 const key = (name: unknown) => String(name).toUpperCase();
+const derbyIdentifier = (name: string, spelling: string) =>
+  /^['"`[]/.test(spelling) ? name : key(name);
 
 /** node-sql-parser omits SQLite LIMIT/OFFSET scalar expressions. The predicate
  * compiler emits only this private five-literal bound ABI. Mask that finite
@@ -502,6 +508,9 @@ class SqlSource {
   /** Authorization can follow a nested frame fragment even if the public
    * normalizer's overlapping edits cannot establish a usable typed tree. */
   overlappingFrames = false;
+  // False only when typing sees every potential authored expression read.
+  erasesReadOperands = false;
+  readonly derbyAliases = new WeakMap<Node, string>();
   readonly maskedAggregateNodes?: WeakSet<Node>;
   readonly maskedFrameQueries?: Map<string, AuthoredOperatorQuery[]>;
   readonly selectOffsets = new WeakMap<Node, number>();
@@ -577,6 +586,7 @@ function parseDialectAggregateDistinct(source: SqlSource) {
     let depth = 1,
       end = open + 1;
     for (; end < tokens.length && depth; end++) {
+      if (depth === 1 && tokens[end] === ',') source.erasesReadOperands = true;
       if (tokens[end] === '(') depth++;
       if (tokens[end] === ')') depth--;
     }
@@ -803,6 +813,18 @@ function encodeWindowFrames(source: SqlSource) {
         .join('')
         .trim();
       frames.push({ marker, text: original, hadOrder: hasOrder });
+      // Constant frames have no reads. An opaque expression/frame query is
+      // admitted conservatively before any typed statement diagnostic.
+      if (
+        operatorSqlTokens(original).some(
+          ({ text }) =>
+            /^['"`[\p{L}_]/u.test(text) &&
+            !/^(?:ROWS|RANGE|GROUPS|BETWEEN|AND|UNBOUNDED|PRECEDING|FOLLOWING|CURRENT|ROW|EXCLUDE|GROUP|TIES|NO|OTHERS)$/i.test(
+              text,
+            ),
+        )
+      )
+        source.erasesReadOperands = true;
       keepFrameReferences(source, marker, tokens, offsets, frame, close - 1);
       edits.push({
         start: offsets[frame]!,
@@ -1069,7 +1091,7 @@ type QueryVisitor = ((
   derbyLayout?: boolean;
   byteOrigins?: WeakSet<Node>;
   inferred?: (node: Node, kind: ValueType) => void;
-  missingBinding?: (node: Node) => boolean;
+  missingBinding?: (node: Node, scope: Scope) => boolean;
   foldedOperand?: (node: Node, operand: Node) => void;
   plainExtrema?: (node: Node, name: string, operand: Node, kind: ValueType) => boolean;
   invalidSubquery?: (query: Node, wildcard: boolean, width: number) => boolean;
@@ -1283,7 +1305,7 @@ function visitExpr(
   if (node) visitQuery.inferred?.(node, kind);
   // A known missing/ambiguous reference is reported by the bound verifier.
   // Continue gathering authored reads before publishing that ordinary outcome.
-  if (kind === 'unknown' && visitQuery.missingBinding?.(node)) return 'other';
+  if (kind === 'unknown' && visitQuery.missingBinding?.(node, scope)) return 'other';
   if (kind === 'computedBinary')
     checkComparison(visitQuery, kind, 'SQL式', node, {
       proof: derbyComputedByteRefusal(
@@ -2438,7 +2460,7 @@ export function compileTypedOperatorLayout(
   authorize: (tree: ReturnType<typeof parseTypedOperatorTree>, tokens: SqlToken[]) => void,
   projection: ReadProjection,
   inspection?: BoundOperatorRead,
-  options?: { activated?: boolean; lowerDecimalReal?: boolean },
+  options?: { verifyAll: boolean; lowerDecimalReal?: boolean },
 ) {
   return withGuestOperatorSql(
     input,
@@ -2453,17 +2475,18 @@ export function compileTypedOperatorLayout(
     (tree) => {
       const names = new Map<string, string>();
       const draft = completeTypedParse(tree);
-      const shadow = completeTypedParse(
-        {
-          ...tree,
-          ast: structuredClone(draft.ast),
-          nullOrder: structuredClone(tree.nullOrder),
-          // The text RANGE lowering changes frame descriptors in place. A
-          // render-only rewrite must not turn an execution RANGE into ROWS.
-          frames: structuredClone(tree.frames),
-        },
-        true,
-      );
+      const copy = (legacyShape: boolean) =>
+        completeTypedParse(
+          {
+            ...tree,
+            ast: structuredClone(draft.ast),
+            nullOrder: structuredClone(tree.nullOrder),
+            // Each view owns the mutable frame descriptors.
+            frames: structuredClone(tree.frames),
+          },
+          legacyShape,
+        );
+      const shadow = copy(true);
       // Legacy typing is a naming oracle only. A legacy failure on a Derby
       // layout (e.g. ORDER BY on an unexpanded star) must never decide execution.
       let nameFailure: unknown;
@@ -2483,9 +2506,47 @@ export function compileTypedOperatorLayout(
         ordinals: [],
         shapes: 0,
         names,
-        inspection: inspection ?? (options?.activated ? new BoundOperatorRead() : undefined),
-        activated: options?.activated,
+        inspection: inspection ?? (options ? new BoundOperatorRead() : undefined),
+        statement: options,
       };
+      if (options && !options.verifyAll) {
+        // Host-only U6-in-isolation oracle. Discover *typed* extrema in each
+        // source block, including HAVING and pulled-up ORDER expressions,
+        // without global verification changing unrelated blocks. Production
+        // combines both policies and doesn't need this discovery pass.
+        const probe = copy(false);
+        const view = new BoundOperatorRead();
+        try {
+          typeParsedSql(
+            text,
+            tables,
+            false,
+            probe,
+            undefined,
+            undefined,
+            options.lowerDecimalReal,
+            {
+              ...layout,
+              host: { ...host, read: () => {} },
+              findings: [],
+              ordinals: [],
+              inspection: view,
+              statement: { verifyAll: true },
+            },
+          );
+        } catch {
+          // Only the actual compilation can return errors or authorize reads.
+        }
+        const active = new Set<number>();
+        for (const query of orderedSelects(probe.ast)) {
+          const block = view.blocks.get(view.id(query));
+          if (block && extremaCandidates(block).character.length) {
+            const offset = tree.source.selectOffsets.get(query);
+            if (offset !== undefined) active.add(offset);
+          }
+        }
+        layout.statement = { verifyAll: false, extremaBlocks: active };
+      }
       const result = typeParsedSql(
         text,
         tables,
@@ -2497,9 +2558,44 @@ export function compileTypedOperatorLayout(
         layout,
       );
       if (nameFailure && !layout.findings.length && layout.missingName) throw nameFailure;
-      return { text: result, diagnostic: layout.findings[0], ordinals: layout.ordinals };
+      return {
+        text: result,
+        diagnostic: layout.findings[0],
+        ordinals: layout.ordinals,
+        incompleteReadSet: layout.incompleteReadSet,
+      };
     },
   );
+}
+
+/** Pair a declared CTE column list with its own SELECT (not a nested WITH
+ * body). The PEG discards the delimiter information on these names. */
+function cteColumnSpellings(source: SqlSource) {
+  const tokens = operatorSqlTokens(source.sql);
+  const pending: number[] = [];
+  const headers = new Map<number, SqlToken[]>();
+  const lists = new Map<number, SqlToken[]>();
+  for (const [i, token] of tokens.entries()) {
+    if (token.text === '(') pending.push(i);
+    else if (token.text === ')') {
+      const open = pending.pop();
+      if (open !== undefined && key(tokens[i + 1]?.text) === 'AS' && tokens[i + 2]?.text === '(') {
+        const names = tokens.slice(open + 1, i).filter(({ text }) => text !== ',');
+        // Hold the list for the opening parenthesis of `AS ( SELECT … )`.
+        if (names.length && names.every(({ text }) => /^['"`[\p{L}_]/u.test(text)))
+          headers.set(i + 2, names);
+      }
+    } else if (key(token.text) === 'SELECT') {
+      const open = pending.at(-1);
+      if (open === undefined) continue;
+      const names = headers.get(open);
+      if (names) {
+        headers.delete(open);
+        lists.set(source.original(token.offset), names);
+      }
+    }
+  }
+  return lists;
 }
 
 function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>, legacyShape = false) {
@@ -2520,6 +2616,10 @@ function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>, leg
       }
     });
   const projections = new WeakMap<Node, AuthoredProjection>();
+  const aliasSpellings =
+    source.layoutBlocks.size && source.sql.toUpperCase().includes('WITH')
+      ? cteColumnSpellings(source)
+      : undefined;
   const quotedColumns = new WeakSet<Node>();
   if (labels) {
     const queries = orderedSelects(ast);
@@ -2571,7 +2671,11 @@ function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>, leg
             id: `${start}:${index}`,
             offset: authored.projections[index] ?? start,
           });
-        if (entry.as) return;
+        if (entry.as) {
+          const spelling = parts[index]!.findLast((token) => !/^\s+$/.test(token));
+          if (spelling) source.derbyAliases.set(entry, derbyIdentifier(entry.as, spelling));
+          return;
+        }
         const expr = entry.expr;
         projections.set(entry, {
           label: parts[index]!.join('').trim(),
@@ -2581,6 +2685,16 @@ function completeTypedParse(tree: ReturnType<typeof parseTypedOperatorTree>, leg
         if (expr.type === 'double_quote_string') quotedColumns.add(entry);
       });
     });
+    if (aliasSpellings)
+      for (const query of queries)
+        for (const item of query.with ?? []) {
+          if (!item.columns?.length) continue;
+          const start = source.selectOffsets.get(item.stmt.ast);
+          const spellings = start === undefined ? undefined : aliasSpellings.get(start);
+          if (!spellings || spellings.length !== item.columns.length) continue;
+          for (const [index, column] of item.columns.entries())
+            source.derbyAliases.set(column, derbyIdentifier(column.column, spellings[index]!.text));
+        }
   }
   return { ast, source, window, nullOrder, frames, bounds, projections, quotedColumns };
 }
@@ -2903,7 +3017,8 @@ function typeParsedSql(
   const boundValues = new WeakMap<Node, BoundExpression>();
   const orderTargets = new WeakMap<Node, { bound: BoundOrder; ordinal?: number }>();
   const foldedOperands = new WeakMap<Node, Node>();
-  const activated = layout?.activated;
+  const statement = layout?.statement;
+  const verifiedBlocks = new Set<number>();
   function moveFromGroups(from: Node, to: Node) {
     const groups = groupFrom.get(from);
     if (groups) {
@@ -2980,7 +3095,7 @@ function typeParsedSql(
     name: slot.publicName ?? slot.name ?? '',
     kind: slot.kind,
     scale: slot.scale,
-    sourceName: boundSchemas.get(slot.occurrence.relation)?.[slot.slot]?.sourceName ?? slot.name,
+    derbyName: slot.derbyName,
   });
   function captureExpression(
     node: Node,
@@ -2988,6 +3103,7 @@ function typeParsedSql(
     start: number,
     local = false,
     share = true,
+    order = false,
   ): BoundExpression {
     locate?.(node, start);
     const position = (value: Node) => {
@@ -3010,7 +3126,13 @@ function typeParsedSql(
         boundValues.set(value, expression);
       },
       column: (value, name, qualifier) => {
+        // GROUP BY only binds local inputs. Still record an authored outer
+        // physical read before deciding that the correlation is illegal.
+        if (local) readPhysicalColumn(scope, name, qualifier);
         const wanted = key(name);
+        const located = order ? readLocations.get(value) : undefined;
+        const orderName =
+          located && derbyOrderName(name, located.start, located.end, !!value.collate);
         let matches: VisibleColumn[] = [];
         let problem: 'missing' | 'ambiguous' | 'uncertain' = 'missing';
         for (
@@ -3028,7 +3150,11 @@ function typeParsedSql(
               )
             : current.layout.output;
           const slots = candidates.map(adjustBoundName);
-          matches = slots.filter((slot) => slot.name === wanted);
+          matches = slots.filter(
+            (slot) =>
+              slot.name === wanted &&
+              (!orderName || (slot.derbyName ?? slot.publicName) === orderName),
+          );
           if (exposed.length > 1 || matches.length > 1) {
             problem = 'ambiguous';
             break;
@@ -3082,26 +3208,47 @@ function typeParsedSql(
     }
     for (const child of Object.values(item)) qualifyBoundSources(child, scope, outerOnly);
   }
-  function captureOrder(block: BoundBlock, query: Node, scope: Scope, set: boolean) {
+  function derbyOrderName(name: string, start: number, end: number, collate = false) {
+    const words = operatorSqlTokens(text.slice(start, end)).filter(
+      ({ text }) => !['(', ')'].includes(text),
+    );
+    const spelling = words.at(collate ? -3 : -1)?.text;
+    return derbyIdentifier(name, spelling ?? name);
+  }
+  function captureOrder(
+    block: BoundBlock,
+    query: Node,
+    scope: Scope,
+    set: boolean,
+    activated: boolean,
+  ) {
     for (const order of query.orderby ?? []) {
       const expr = order.expr as Node;
       if (nullOrder.markers.some(({ marker }) => functionName(expr) === key(marker))) continue;
       const start = source.orderOffsets.get(expr) ?? at(expr, 'ORDER BY').offset;
-      const expression = captureExpression(expr, scope, start, false, !!activated && !set);
+      const expression = captureExpression(expr, scope, start, false, activated && !set, true);
       const width = expression.span.end - expression.span.offset;
       const ordinal = authoredOrderOrdinal(expr, text.slice(start, start + width));
+      const name =
+        expr.type === 'column_ref'
+          ? expr.column
+          : expr.type === 'double_quote_string'
+            ? expr.value
+            : undefined;
       const target = bindDerbyOrder(block, expression, {
         ordinal,
         name:
-          expr.type === 'column_ref'
-            ? expr.column
-            : expr.type === 'double_quote_string'
-              ? expr.value
-              : undefined,
+          name === undefined || expr.collate
+            ? undefined
+            : derbyOrderName(name, start, start + width),
         qualified: !!expr.table,
         set,
       });
       block.order.push(target);
+      // A set ORDER cannot bind hidden/qualified FROM operands. Release a
+      // diagnostic only with the earlier installed-scope authorization proof.
+      if (activated && set && target.target.kind === 'invalid' && ordinal === undefined)
+        layout!.incompleteReadSet = true;
       orderTargets.set(expr, { bound: target, ordinal });
     }
   }
@@ -3131,6 +3278,9 @@ function typeParsedSql(
     };
     if (bound) inspection!.blocks.set(block, bound);
     const blockStart = source.selectOffsets.get(query) ?? 0;
+    const activated =
+      !!statement && (statement.verifyAll || !!statement.extremaBlocks?.has(blockStart));
+    if (activated) verifiedBlocks.add(block);
     const authoredBlock = source.layoutBlocks.get(blockStart);
     let deduplicatingUnion = inheritedUnion ?? false;
     if (inheritedUnion === undefined)
@@ -3175,6 +3325,7 @@ function typeParsedSql(
                 slot: index,
                 name: key(alias.column),
                 publicName: alias.column,
+                derbyName: source.derbyAliases.get(alias) ?? key(alias.column),
               }))
             : positions;
           for (const { name, kind, scale } of declared.positions) {
@@ -3191,7 +3342,12 @@ function typeParsedSql(
                 ? visible.map((slot, index) => {
                     const id = aliases[index]?.column;
                     return id
-                      ? { ...slot, publicName: id, lookupKey: key(id), candidateNames: [key(id)] }
+                      ? {
+                          ...slot,
+                          publicName: id,
+                          lookupKey: key(id),
+                          candidateNames: [declared.positions![index]!.derbyName!],
+                        }
                       : slot;
                   })
                 : visible,
@@ -3302,6 +3458,7 @@ function typeParsedSql(
                     slot: 0,
                     name,
                     publicName: column,
+                    derbyName: /^[\p{L}_][\p{L}\p{N}_]*$/u.test(column) ? name : column,
                     kind,
                     scale: relationScales.get(fields)?.get(name),
                     derbyType: fields.derbyTypes?.get(name),
@@ -3738,24 +3895,13 @@ function typeParsedSql(
       scale?: number,
     ) => {
       if (!bound) return;
-      const sourceName =
-        expression.kind === 'column'
-          ? (expression.binding.sourceName ?? expression.binding.name)
-          : undefined;
-      const selectedName = expression.kind === 'column' ? expression.binding.name : undefined;
+      const exposed = expression.kind === 'column' ? expression.binding.derbyName : undefined;
       bound.visible.push({
         block,
         slot: bound.visible.length,
         publicName,
         lookupKey: publicName === undefined ? undefined : key(publicName),
-        candidateNames: [
-          ...new Set(
-            [alias, selectedName, sourceName].flatMap((name) =>
-              name === undefined ? [] : [key(name)],
-            ),
-          ),
-        ],
-        sourceName,
+        candidateNames: [...new Set([alias, exposed].filter((name) => name !== undefined))],
         expression,
         provenance,
         valueKind: kind ?? expression.valueKind,
@@ -3766,7 +3912,7 @@ function typeParsedSql(
       let expr = entry.expr as Node;
       const authoredSite = source.slotSites.get(entry);
       const projectedFrom = projectionSites.get(entry);
-      const explicit = authoredSite && typeof entry.as === 'string' ? entry.as : undefined;
+      const explicit = source.derbyAliases.get(entry);
       const start = authoredSite?.offset ?? expr.sourceOffset ?? blockStart;
       // Type-proven D16 must report the use, not a same-spelled CTE name.
       if (!bound) locate?.(expr, start);
@@ -3804,10 +3950,10 @@ function typeParsedSql(
       if (legacy && site && expr?.column !== '*')
         legacy.sites.set(site.id, { entry, scopes: scope.legacyScopes! });
       const layoutInsideExpression = layout && site && before !== layout.shapes;
-      const legacyName = layoutInsideExpression ? layout.names.get(site.id) : undefined;
+      const legacyName = site && layout?.names.get(site.id);
       if (layoutInsideExpression && !entry.as && legacyName === undefined)
         layout.missingName = true;
-      if (!entry.as && legacyName !== undefined) {
+      if (layoutInsideExpression && !entry.as && legacyName !== undefined) {
         entry.as = legacyName;
         entry.xteaProjectionLabel = true;
       }
@@ -3880,6 +4026,7 @@ function typeParsedSql(
         const name =
           projectionSites.get(entry)?.publicName ??
           entry.as ??
+          legacyName ??
           (bare
             ? sqlTokens(bare)
                 .filter((token) => !/^\s+$/.test(token))
@@ -3897,6 +4044,8 @@ function typeParsedSql(
           slot: positions.length,
           name: name ? key(name) : undefined,
           publicName: name ?? undefined,
+          derbyName:
+            explicit ?? (original?.kind === 'column' ? original.binding.derbyName : undefined),
           kind,
           byteProvenance: byteOrigins?.has(expr) ? true : undefined,
           scale,
@@ -3905,14 +4054,9 @@ function typeParsedSql(
         });
         positionExpressions.push(expr);
         if (bound && original) {
-          const renderedName = projectedFrom
-            ? (adjustBoundName(projectedFrom).publicName ?? projectedFrom.name)
-            : ((authoredSite && layout!.names.get(authoredSite.id)) ??
-              entry.as ??
-              (original.kind === 'column' ? original.binding.name : undefined));
           publishBound(
             original,
-            renderedName,
+            name ?? undefined,
             projectedFrom ? 'wildcard' : 'projection',
             explicit,
             kind,
@@ -3950,7 +4094,7 @@ function typeParsedSql(
         );
       if (query.having)
         bound.having = captureExpression(query.having, scope, authoredBlock?.having ?? blockStart);
-      if (!query._next && !compoundChild) captureOrder(bound, query, scope, false);
+      if (!query._next && !compoundChild) captureOrder(bound, query, scope, false, activated);
     }
     projection?.(output);
     const numericConstantNotOrdinal = (expr: Node) => {
@@ -4293,7 +4437,7 @@ function typeParsedSql(
       if (bound) {
         for (const [index, slot] of bound.visible.entries())
           bound.visible[index] = { ...slot, valueKind: positions[index]?.kind ?? slot.valueKind };
-        if (!compoundChild) captureOrder(bound, last, scope, true);
+        if (!compoundChild) captureOrder(bound, last, scope, true, activated);
       }
       let keyedOrder = false;
       const needsDecimal = (index: number) =>
@@ -4477,10 +4621,11 @@ function typeParsedSql(
   }
   let unresolved: Node | undefined;
   visitQuery.at = at;
-  if (activated) {
+  if (statement) {
     visitQuery.foldedOperand = (node: Node, operand: Node) =>
       foldedOperands.set(node, foldedOperands.get(operand) ?? operand);
-    visitQuery.missingBinding = (node: Node) => {
+    visitQuery.missingBinding = (node: Node, scope: Scope) => {
+      if (scope.block === undefined || !verifiedBlocks.has(scope.block)) return false;
       const value = boundValues.get(node);
       return value?.kind === 'lookup' && value.problem !== 'uncertain';
     };
@@ -4531,8 +4676,10 @@ function typeParsedSql(
     },
   });
   const relation = visitQuery(ast);
-  if (activated && inspection)
-    for (const problem of verifyBoundOperatorRead(inspection))
+  if (statement && inspection)
+    for (const problem of verifyBoundOperatorRead(inspection, (block) =>
+      verifiedBlocks.has(block.id),
+    ))
       if (problem.kind === 'derby-invalid') layout!.findings.push(problem);
   projection?.(
     relation,

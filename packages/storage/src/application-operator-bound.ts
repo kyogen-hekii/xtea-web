@@ -6,7 +6,8 @@ export type BoundColumn = Readonly<{
   occurrence: number;
   slot: number;
   name: string;
-  sourceName?: string;
+  /** Derby name exposed by this FROM slot, not its underlying expression. */
+  derbyName?: string;
   kind: string;
   scale?: number;
 }>;
@@ -31,10 +32,10 @@ export type BoundSlot = Readonly<{
   /** Exact Web key; do not confuse it with the Derby candidate names. */
   publicName?: string;
   lookupKey?: string;
+  /** Derby identifier keys: undelimited spellings folded, delimited ones exact. */
   candidateNames: readonly string[];
   valueKind?: string;
   scale?: number;
-  sourceName?: string;
   expression: BoundExpression;
   provenance: 'projection' | 'wildcard' | 'hidden-order';
 }>;
@@ -379,14 +380,15 @@ export function bindDerbyOrder(
   if (input.set && input.qualified) return illegal('LANG_QUALIFIED_COLUMN_NAME_NOT_ALLOWED');
   if (input.set && !input.name) return illegal('LANG_UNION_ORDER_BY');
   if (input.name) {
-    const name = upper(input.name);
+    const name = input.name;
     const matches = input.qualified
       ? block.visible.filter(
           (slot) =>
             expression.kind === 'column' &&
             slot.expression.kind === 'column' &&
             expression.binding.occurrence === slot.expression.binding.occurrence &&
-            expression.binding.slot === slot.expression.binding.slot,
+            expression.binding.slot === slot.expression.binding.slot &&
+            slot.expression.binding.derbyName === name,
         )
       : block.visible.filter((slot) => slot.candidateNames.includes(name));
     if (matches.length) {
@@ -519,9 +521,13 @@ export function extremaCandidates(block: BoundBlock) {
 
 /** SelectNode:646–698, VerifyAggregateExpressionsVisitor:70–141 and
  * GroupByNode:543–574. No emitter, outcome, latch, or execution knowledge. */
-export function verifyBoundOperatorRead(view: BoundOperatorRead): BoundDiagnostic[] {
+export function verifyBoundOperatorRead(
+  view: BoundOperatorRead,
+  include: (block: BoundBlock) => boolean = () => true,
+): BoundDiagnostic[] {
   const diagnostics: BoundDiagnostic[] = [];
   for (const block of view.blocks.values()) {
+    if (!include(block)) continue;
     const start = diagnostics.length;
     function append(
       clause: BoundDiagnostic['clause'],

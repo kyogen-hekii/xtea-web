@@ -19,6 +19,7 @@ import {
   operatorRefusal,
   operatorRefusalKind,
   operatorRelationKey,
+  operatorStatementRefusal,
   OperatorSqlSyntax,
   rejectOperatorSyntax,
   visitOperatorStatement,
@@ -335,12 +336,19 @@ function authorizeOperatorConstruction(
     derbyLayout?: true;
   },
 ) {
-  // Walk masked and ordinary query nodes together before an early type refusal can be −1.
+  // Snapshot fallback evidence from the unmodified authored tree. A complete
+  // Derby layout instead authorizes its occurrence-scoped physical read set.
+  const inspectFields = !!statement;
+  const implicitLayoutJoin =
+    statement?.derbyLayout &&
+    [...(tree?.source.layoutBlocks.values() ?? [])].some(({ joins }) =>
+      joins.some(({ natural }) => natural),
+    );
   let selected = statement?.selectedDatabase;
   const sources = new Set<ModelTable>();
   const restricted = new Set<string>();
   const fields = new Set<string>();
-  let implicitJoin = false;
+  let implicitJoin = !!implicitLayoutJoin;
   let layoutDatabase: string | undefined;
   const locations = new Map<string, { name: string; offset: number }[]>();
   const atOffset = new Map<number, { name: string; offset: number }>();
@@ -390,7 +398,7 @@ function authorizeOperatorConstruction(
       if (!cte && !tables.has(name) && protectedOperatorRoot(name))
         assertOperatorDefinitionRoot(name, false, relationOffset(relation, source));
       if (!statement) return;
-      if (typeof relation.join === 'string' && relation.join.includes('NATURAL'))
+      if (inspectFields && typeof relation.join === 'string' && relation.join.includes('NATURAL'))
         implicitJoin = true;
       if (cte) return;
       const table = tables.get(name);
@@ -410,11 +418,12 @@ function authorizeOperatorConstruction(
         );
       if (statement.installed) selected = database;
       sources.add(table);
-      for (const field of credentialSqlColumns(statement.db, statement.document.id, table.id))
-        restricted.add(field);
+      if (inspectFields)
+        for (const field of credentialSqlColumns(statement.db, statement.document.id, table.id))
+          restricted.add(field);
     },
     (node, source, visit) => {
-      if (statement) {
+      if (inspectFields) {
         const field =
           node.type === 'column_ref'
             ? node.column
@@ -491,12 +500,14 @@ function authorizeOperatorConstruction(
     registeredFunctions,
   );
   if (refusal) operatorRefusal('authorization', refusal);
-  if (
-    restricted.size &&
-    (implicitJoin || fields.has('*') || [...restricted].some((field) => fields.has(field)))
-  )
-    operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
-  if (statement?.installed) {
+  function authorizeFields(installed: boolean) {
+    if (!statement) return;
+    if (
+      restricted.size &&
+      (implicitJoin || fields.has('*') || [...restricted].some((field) => fields.has(field)))
+    )
+      operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
+    if (!installed) return;
     // A failed typed compile has no SQLite plan to prepare. Prove its base
     // grants from the installed schema instead. Check authored identifier
     // tokens too, since frame normalization can erase operands (including
@@ -559,6 +570,8 @@ function authorizeOperatorConstruction(
         );
     }
   }
+  if (statement?.derbyLayout) return () => authorizeFields(true);
+  authorizeFields(!!statement?.installed);
 }
 
 /** Resource admission and scoped authorization before the native decision.
@@ -899,7 +912,7 @@ export function compileDerbyOperatorRead(
   text: string,
   input: SqlInput = { kind: 'read', text },
   inspection?: BoundOperatorRead,
-  statement?: { selectedDatabase?: string; lowerDecimalReal?: boolean },
+  statement?: { selectedDatabase?: string; lowerDecimalReal?: boolean; verifyAll?: boolean },
 ) {
   const tables = operatorTables(db, document);
   const routes = operatorReadRoutes(db, document, tables);
@@ -966,6 +979,7 @@ export function compileDerbyOperatorRead(
   const names = new Set<string>();
   const positions: boolean[] = [];
   let layout;
+  let authorizeIncompleteRead: (() => void) | undefined;
   try {
     layout = compileTypedOperatorLayout(
       text,
@@ -976,8 +990,8 @@ export function compileDerbyOperatorRead(
         assertGuestOperatorFunctions(db, text);
         validateOperatorRead(text);
       },
-      (tree, tokens) =>
-        authorizeOperatorConstruction(
+      (tree, tokens) => {
+        authorizeIncompleteRead = authorizeOperatorConstruction(
           () => guestOperatorFunctionNames(db),
           tree.ast,
           tables,
@@ -988,17 +1002,31 @@ export function compileDerbyOperatorRead(
             db,
             document,
             selectedDatabase: statement.selectedDatabase,
-            installed: false, // The layout compiler checks installed reads by occurrence.
+            installed: false,
             derbyLayout: true,
           },
-        ),
+        );
+        // Keep T1's fail-closed admission for an early refusal or a shape
+        // whose normalization removes potential reads from the layout view.
+        if (tree.source.erasesReadOperands) {
+          authorizeIncompleteRead?.();
+          authorizeIncompleteRead = undefined;
+        }
+      },
       (named, ordinal) => {
         for (const [name, kind] of named) if (kind === 'decimal') names.add(name);
         for (const kind of ordinal) positions.push(kind === 'decimal');
       },
       inspection,
-      statement && { activated: true, lowerDecimalReal: statement.lowerDecimalReal },
+      statement && {
+        verifyAll: statement.verifyAll ?? true,
+        lowerDecimalReal: statement.lowerDecimalReal,
+      },
     );
+    if (layout.incompleteReadSet) authorizeIncompleteRead?.();
+  } catch (error) {
+    if (operatorStatementRefusal(error)?.kind === 'source-illegal') authorizeIncompleteRead?.();
+    throw error;
   } finally {
     authorizeReads();
   }

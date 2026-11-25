@@ -132,16 +132,22 @@ export type OperatorReplay =
 /** Host-only statement policy, tied to a connection and carried by the plans it captures. */
 export type PrivateOperatorStatementPolicy = Readonly<{
   lowerDecimalReal?: true;
-  derbyExtrema?: true;
+  derbyRead?: Readonly<{ verifyAll: boolean }>;
   derbyLayoutOutcome?: (diagnostic: OperatorLayoutDiagnostic) => -1;
 }>;
 const policyConnections = new WeakMap<PrivateOperatorStatementPolicy, DatabaseSync>();
 const replayPolicies = new WeakMap<OperatorReplay, PrivateOperatorStatementPolicy>();
 const replayReadTurns = new WeakMap<OperatorReplay, OperatorStatementTurn>();
-export function privateOperatorStatementPolicy(db: DatabaseSync): PrivateOperatorStatementPolicy {
-  // U6 activates with the admitted statement contract, never via guest SQL
-  // or the unbound legacy bridge. T1 binds this turn for public execution.
-  const policy = Object.freeze({ lowerDecimalReal: true, derbyExtrema: true } as const);
+export function privateOperatorStatementPolicy(
+  db: DatabaseSync,
+  verifyAll = true,
+): PrivateOperatorStatementPolicy {
+  // The shipped 1c turn enables general verification. The host-only
+  // isolation oracle enables layout/extrema without that additional policy.
+  const policy = Object.freeze({
+    lowerDecimalReal: true,
+    derbyRead: Object.freeze({ verifyAll }),
+  } as const);
   policyConnections.set(policy, db);
   return policy;
 }
@@ -465,7 +471,7 @@ export function executeTableOperator(
     );
   const lowerDecimalReal = statementPolicy?.lowerDecimalReal ?? false;
   const derbyTurn =
-    statementPolicy?.derbyExtrema &&
+    statementPolicy?.derbyRead &&
     (attempt || input.renderSql) &&
     currentTurn?.policy === statementPolicy
       ? currentTurn
@@ -567,10 +573,10 @@ export function executeTableOperator(
   )
     throw new Error('TableOperator SQL: 操作種別またはテーブルが一致しません。');
   const layoutOutcome = statementPolicy?.derbyLayoutOutcome;
-  const activated = !!derbyTurn;
-  const derbyRead = activated || !!layoutOutcome;
+  const admittedRead = derbyTurn?.policy.derbyRead;
+  const derbyRead = !!admittedRead || !!layoutOutcome;
   function rejectRead(diagnostic: OperatorReadDiagnostic) {
-    if (!activated && layoutOutcome && !('kind' in diagnostic)) return layoutOutcome(diagnostic);
+    if (!admittedRead && layoutOutcome && !('kind' in diagnostic)) return layoutOutcome(diagnostic);
     const reason =
       diagnostic.reason === 'LANG_COLUMN_OUT_OF_RANGE'
         ? 'order-column-position'
@@ -641,8 +647,9 @@ export function executeTableOperator(
             text!,
             undefined,
             undefined,
-            activated
+            admittedRead
               ? {
+                  ...admittedRead,
                   lowerDecimalReal,
                   selectedDatabase: constructorTable
                     ? (constructorTable.attributes.DB ?? '')
@@ -805,7 +812,9 @@ export function executeTableOperator(
               sql,
               origin,
               undefined,
-              activated ? { selectedDatabase: table.attributes.DB ?? '' } : undefined,
+              admittedRead
+                ? { ...admittedRead, selectedDatabase: table.attributes.DB ?? '' }
+                : undefined,
             );
             if (compiled.kind === 'source-illegal') {
               diagnostic = compiled.diagnostic;
