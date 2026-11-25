@@ -202,7 +202,8 @@ export class WorkspaceImage {
   readonly base: DatabaseSync;
   readonly local: DatabaseSync;
   readonly document: ModelDocument;
-  readonly changes: ReturnType<DatabaseSync['createSession']>;
+  #changes: ReturnType<DatabaseSync['createSession']>;
+  readonly #segments: Uint8Array[] = [];
   #predicates: Predicate[] = [];
   #full = false;
   #checked = new Set<string>();
@@ -234,7 +235,7 @@ export class WorkspaceImage {
         'PRAGMA temp_store=MEMORY; PRAGMA recursive_triggers=ON; CREATE TEMP TABLE workspace_counts(t TEXT,k TEXT,n INTEGER); BEGIN',
       );
       this.#installCounters();
-      this.changes = this.local.createSession();
+      this.#changes = this.local.createSession();
     } catch (error) {
       this.local.close();
       this.base.close();
@@ -355,6 +356,7 @@ export class WorkspaceImage {
                   'page_count',
                   'page_size',
                   'table_list',
+                  'function_list', // Compiler inspects registered internal functions; no mutation.
                 ].includes(a ?? '')
               )
                 return deny;
@@ -510,6 +512,36 @@ export class WorkspaceImage {
     }
   }
 
+  assertReservationTarget(main: DatabaseSync, table: string) {
+    // Numbering replay can neither mask a changed physical binding nor import
+    // trigger/FK/generated side effects into the baseline as a reservation.
+    same(schema(this.base), schema(main), 'Project schema changed before numbering.');
+    const physical = physicalTable(this.base, this.identity.definitionId, table);
+    if (
+      physicalTable(main, this.identity.definitionId, table) !== physical ||
+      !this.#checked.has(physical)
+    )
+      throw new Error('Unsupported workspace numbering schema for ' + physical);
+  }
+
+  /** Keep autonomous journal effects out of the manual changeset and counts.
+   * The caller owns the main writer lease and supplies only its new events. */
+  mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void) {
+    this.#assertTransaction();
+    const delta = this.#changes.changeset();
+    this.#changes.close();
+    if (delta.length) this.#segments.push(delta);
+    const mark = this.local
+      .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
+      .get()!.n!;
+    try {
+      replay([this.base, this.local]);
+      this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+    } finally {
+      this.#changes = this.local.createSession();
+    }
+  }
+
   prepareMerge() {
     this.#assertTransaction();
     const before = this.base.prepare(versionSql);
@@ -526,7 +558,10 @@ export class WorkspaceImage {
       Number(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n);
     const auditRows = audits(this.local) - audits(this.base);
     if (changedRows && auditRows <= 0) throw new Error('Workspace write is missing its audit.');
-    return { delta: this.changes.changeset(), effects: { changedRows, auditRows } };
+    return {
+      deltas: [...this.#segments, this.#changes.changeset()],
+      effects: { changedRows, auditRows },
+    };
   }
 
   close() {

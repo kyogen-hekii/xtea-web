@@ -5432,10 +5432,13 @@ export type SyncRecordOutcome =
 type DirectRecordOwner = SyncReadOwner & {
   authorizeRetry: (functionId: string, conflict?: WorkspaceMergeConflict) => void;
   bindView: (view: DatabaseSync) => () => void;
-  reserve?: () => () => void;
+  reserve?: (attemptId: string) => () => void;
   onNativeClose?: (returnCode: string) => void;
+  notice?: (message: string) => void;
+  reserveNumbers?: () => RecordValues;
 };
 
+export type DirectRecordRetry = { checkpointId: string; retryId: string };
 const retireDirectRecord = terminalHostError(new Error('Direct XF200 retired.'));
 
 function recordDelivery<T>() {
@@ -5465,7 +5468,7 @@ export function openSyncRecordOwner(
     finished?: Promise<void>;
     conflict?: WorkspaceMergeConflict;
     original?: Promise<SyncRecordOutcome>;
-    retries?: Map<string, Promise<SyncRecordOutcome>>;
+    retries?: Map<string, { checkpointId: string; result: Promise<SyncRecordOutcome> }>;
   };
   const turns = new Map<string, Turn>();
   let active: Turn | undefined;
@@ -5485,22 +5488,30 @@ export function openSyncRecordOwner(
       operation: SyncRecordOperation,
       id: string,
       input: RecordWrite,
-      retry: boolean | string = false,
+      retry: boolean | DirectRecordRetry = false,
     ): Promise<SyncRecordOutcome> {
       ownership.authorize(functionId);
       const prior = turns.get(id);
       if (prior) {
         if (prior.operation !== operation || !isDeepStrictEqual(prior.input, input))
           throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
-        if (typeof retry === 'string') {
+        if (typeof retry === 'object') {
           const retries = (prior.retries ??= new Map());
-          const repeated = retries.get(retry);
-          if (repeated) return repeated;
-          if (!prior.parked || !prior.conflict || retries.size >= 128)
+          const repeated = retries.get(retry.retryId);
+          if (repeated?.checkpointId === retry.checkpointId) return repeated.result;
+          if (
+            repeated ||
+            !prior.parked ||
+            prior.conflict?.checkpoint.checkpointId !== retry.checkpointId ||
+            retries.size >= 128
+          )
             throw new StorageError('単票の確定要求が見つかりません。', 409);
           ownership.authorizeRetry(functionId, prior.conflict);
           prior.parked();
-          retries.set(retry, prior.delivery.promise);
+          retries.set(retry.retryId, {
+            checkpointId: retry.checkpointId,
+            result: prior.delivery.promise,
+          });
           return prior.delivery.promise;
         }
         if (retry) {
@@ -5509,7 +5520,7 @@ export function openSyncRecordOwner(
         }
         return !retry && prior.original ? prior.original : prior.delivery.promise;
       }
-      if (retry || active || turns.size >= 128)
+      if (retry || active || (!ownership.reserve && turns.size >= 128))
         throw new StorageError('単票の操作を続行できません。', 409);
       const request = structuredClone(input);
       const turn: Turn = {
@@ -5517,7 +5528,10 @@ export function openSyncRecordOwner(
         input: request,
         delivery: recordDelivery<SyncRecordOutcome>(),
       };
-      const release = ownership.reserve?.();
+      const release = ownership.reserve?.(id);
+      // The durable claim survives eviction. A forgotten ID can only be refused,
+      // never dispatched again, even across Session/revision boundaries.
+      if (ownership.reserve && turns.size >= 128) turns.delete(turns.keys().next().value!);
       turns.set(id, turn);
       active = turn;
       const settle = (result: SyncRecordOutcome | Error) => {
@@ -5686,7 +5700,7 @@ async function runSyncRecordWrite(
       receiver,
       projection,
       withView,
-      () => {},
+      ownership.notice ?? (() => {}),
     ));
     await vm.enableAsync(async ({ action, args }) => {
       withView(() => {});
@@ -5762,6 +5776,7 @@ async function runSyncRecordWrite(
           undefined,
           operation === 'create'
             ? {
+                reserveNumbers: ownership.reserveNumbers,
                 publish: (values) =>
                   vm.mergeReturnMap(
                     Object.fromEntries(
@@ -6151,16 +6166,19 @@ function generatedInsertValues(
   type: ModelFunction['type'],
   values: RecordValues,
   assignGenerated?: (generated: RecordValues) => RecordValues,
+  reserveNumbers?: () => RecordValues,
 ): RecordValues {
   const detailNumber = recordAutoDetailField(table);
   const generated = {
-    ...automaticNumbers(
-      db,
-      document,
-      type === 'XF310' && detailNumber
-        ? { ...table, fields: table.fields.filter((field) => field.id !== detailNumber) }
-        : table,
-    ),
+    ...(reserveNumbers
+      ? reserveNumbers()
+      : automaticNumbers(
+          db,
+          document,
+          type === 'XF310' && detailNumber
+            ? { ...table, fields: table.fields.filter((field) => field.id !== detailNumber) }
+            : table,
+        )),
     // XF310 assigned its native number before BC; never replace a rule-visible key at INSERT.
     ...(type === 'XF310' && detailNumber
       ? { [detailNumber]: values[detailNumber] ?? null }
@@ -6257,6 +6275,7 @@ function* persistWriteSteps(
   onConstraint?: (error: Error) => void,
   rewound?: { current: AppRecord | undefined },
   insertEvents?: {
+    reserveNumbers?: () => RecordValues;
     assignGenerated?: (generated: RecordValues) => RecordValues;
     publish: (values: RecordValues) => void;
   },
@@ -6316,6 +6335,7 @@ function* persistWriteSteps(
       fn.type,
       values,
       insertEvents?.assignGenerated,
+      insertEvents?.reserveNumbers,
     );
     values = { ...values, ...generated };
     values = { ...values, ...normalized(table, values) };

@@ -773,6 +773,7 @@ export class RuntimePresentationService {
     state: ExecutionState,
     before: ReturnType<RuntimePresentationService['retainedScope']>,
     allowConflictReplay = false,
+    checkpointRetry = false,
   ) {
     const after = this.retainedScope(principal, project, client, runId);
     if (
@@ -792,13 +793,30 @@ export class RuntimePresentationService {
         !state.pending &&
         !state.result &&
         !state.outputs;
-      if (
-        !historicalConflict &&
-        (state.sequence !== after.run.sequence ||
-          state.status !== after.run.status ||
-          state.pending?.stepId !== after.run.pendingStep)
-      )
-        throw missing();
+      const advanced =
+        state.sequence !== after.run.sequence ||
+        state.status !== after.run.status ||
+        state.pending?.stepId !== after.run.pendingStep;
+      if (advanced && !historicalConflict) {
+        if (
+          !checkpointRetry ||
+          state.commits < 1 ||
+          state.sequence === undefined ||
+          after.run.sequence === undefined ||
+          state.sequence >= after.run.sequence
+        )
+          throw missing();
+        // The exact retry still acknowledges the accepted checkpoint. Its old
+        // screen, Maps and frame-scoped capabilities are not transferable.
+        state = {
+          id: state.id,
+          functionId: state.functionId,
+          status: state.status,
+          sequence: state.sequence,
+          commits: state.commits,
+          logs: [],
+        };
+      }
       if (state.pending?.dialog && 'functionId' in state.pending.dialog) {
         const frames = this.authority.presentationFrames(principal, project, client, runId);
         if (frames?.at(-1) !== state.pending.dialog.functionId) throw missing();
@@ -886,7 +904,7 @@ export class RuntimePresentationService {
   ) {
     const before = this.retainedScope(principal, project, client, runId);
     const state = await this.store.retryExecutionCheckpoint(project, runId, input, client);
-    return this.projectRetained(principal, project, client, runId, state, before, true);
+    return this.projectRetained(principal, project, client, runId, state, before, true, true);
   }
 
   async cancel(principal: AuthPrincipal, project: string, client: string, runId: string) {

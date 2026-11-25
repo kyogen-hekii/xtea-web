@@ -30,6 +30,7 @@ import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { syncRecordFixture } from '../../../tests/fixtures/sync-record-owner';
 import { workspaceRootFixture } from '../../../tests/fixtures/workspace-root';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
 import type { ExecutionState } from '@xtea/model';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
@@ -189,6 +190,242 @@ test('W1a authenticated runtime frame admission and committed asset reads during
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('W1b numbered CREATE binds retries to each checkpoint and reserves only once', async () => {
+  const root = scratch();
+  const f = numberingFixture('DirectNumber');
+  const edit = f.document.functions[1]!;
+  const control = newFunction('Control', f.numbers, 'XF200');
+  f.document.functions.push(control);
+  f.document.scripts.push({
+    id: 'login',
+    name: 'LoginScript',
+    event: 'LoginScript',
+    phase: '',
+    attributes: {},
+    text: "session.setAttribute('startup','yes');",
+  });
+  const store = new ProjectStore(root);
+  store.enableSessionWorkspaceRoots(() => true);
+  const id = store.create({ name: 'Numbered direct write' }).id;
+  try {
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, control.id, 'create', {
+      definitionRevision: 1,
+      values: { IDNUMBER: 'PLAIN', NRCURRENT: '1', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+    });
+    store.writeApplicationRecord(id, edit.id, 'create', {
+      definitionRevision: 1,
+      values: { LABEL: 'seed' },
+    });
+    f.rows.scripts.push({
+      id: 'BC',
+      name: 'BC',
+      event: 'BC',
+      phase: '',
+      attributes: {},
+      text: 'instance.commit();',
+    });
+    store.saveApplication(id, 1, f.definition);
+    store.applyApplication(id, 2, f.document.id);
+    const origin = 'http://localhost';
+    const app = createApp(store, [origin], { devSkipLogin: true });
+    const cookie = 'xtea-runtime=' + randomUUID();
+    const tab = randomUUID();
+    const headers = { origin, cookie, 'content-type': 'application/json', 'x-xtea-tab': tab };
+    const base = origin + '/api/projects/' + id + '/execute/';
+    const launch = await app.request(base + edit.id + '/start', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        requestId: randomUUID(),
+        definitionRevision: 2,
+        parameters: { ID: 'N001', INSTANCE_MODE: 'INQ' },
+      }),
+    });
+    const waiting = await launch.json();
+    expect(waiting.status, waiting.error).toBe('waiting');
+    await app.request(base + 'runs/' + waiting.id, { method: 'DELETE', headers, body: '{}' });
+    const sessions = (store as unknown as { sessions: Map<string, { id: string }> }).sessions;
+    const runtime = [...sessions].find(([key]) => key.includes(tab))![1];
+    const port = store.sessionWorkspaces.lookup(runtime.id)!.port;
+    using observer = new DatabaseSync(join(root, id, 'data.sqlite3'));
+    const table = quoteIdentifier(physicalTable(observer, f.document.id, f.rows.id));
+    const setLabel = (value: string) =>
+      observer.prepare(`UPDATE ${table} SET LABEL=? WHERE rtrim(ID)='N001'`).run(value);
+    const real = port.commit.bind(port);
+    const changed = new Set<string>();
+    vi.spyOn(port, 'commit').mockImplementation((request) => {
+      if (!changed.has(request.checkpointId)) {
+        changed.add(request.checkpointId);
+        setLabel('peer');
+      }
+      return real(request);
+    });
+    const attempt = randomUUID();
+    const send = (checkpoint?: string, retryId = randomUUID(), sender = headers) =>
+      app.request(base + edit.id + '/records', {
+        method: 'POST',
+        headers: {
+          ...sender,
+          'x-xtea-record-attempt': attempt,
+          ...(checkpoint && {
+            'x-xtea-record-checkpoint': checkpoint,
+            'x-xtea-record-retry': retryId,
+          }),
+        },
+        body: JSON.stringify({ definitionRevision: 2, values: { LABEL: 'numbered' } }),
+      });
+    const first = await send();
+    expect(first.status, await first.clone().text()).toBe(409);
+    const one = await first.json();
+    expect(one).toMatchObject({ kind: 'checkpoint-conflict', checkpointId: expect.any(String) });
+    const magnitude = () =>
+      observer
+        .prepare("SELECT count(*) AS n FROM xtea_app_history WHERE operation='number-reservation'")
+        .get()!.n;
+    expect(magnitude()).toBe(1);
+    const size = sessions.size;
+    expect(
+      (await send(one.checkpointId, randomUUID(), { ...headers, 'x-xtea-tab': randomUUID() }))
+        .status,
+    ).toBe(409);
+    expect(sessions.size).toBe(size);
+    setLabel('seed');
+    const retryOne = randomUUID();
+    const second = await send(one.checkpointId, retryOne);
+    expect(second.status, await second.clone().text()).toBe(409);
+    const two = await second.json();
+    expect(two).toMatchObject({ kind: 'checkpoint-conflict', checkpointId: expect.any(String) });
+    expect(two.checkpointId).not.toBe(one.checkpointId);
+    expect(magnitude()).toBe(2);
+    expect((await send(one.checkpointId)).status).toBe(409);
+    expect(await (await send(one.checkpointId, retryOne)).json()).toEqual(two);
+    expect(await (await send()).json()).toEqual(one);
+    expect(magnitude()).toBe(2);
+    expect(
+      observer.prepare(`SELECT LABEL FROM ${table} WHERE rtrim(ID)='N002'`).get(),
+    ).toBeUndefined();
+    setLabel('seed');
+    const retryTwo = randomUUID();
+    const done = await send(two.checkpointId, retryTwo);
+    expect(done.status, await done.clone().text()).toBe(201);
+    expect(await done.json()).toMatchObject({ record: { key: { ID: 'N002' } } });
+    expect((await send(two.checkpointId, retryTwo)).status).toBe(201);
+    expect(magnitude()).toBe(2);
+    expect(observer.prepare(`SELECT LABEL FROM ${table} WHERE rtrim(ID)='N002'`).get()).toEqual({
+      LABEL: 'numbered',
+    });
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('W1b bounded direct history refuses old attempts across eviction, Session end and apply', async () => {
+  const root = scratch();
+  const store = new ProjectStore(root);
+  store.enableSessionWorkspaceRoots();
+  const f = workspaceRootFixture(false);
+  f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.edit] }];
+  const project = store.create({ name: 'Operation history' }).id;
+  const origin = 'http://localhost';
+  const base = `${origin}/api/projects/${project}/execute`;
+  const headers = {
+    origin,
+    cookie: 'xtea-runtime=' + randomUUID(),
+    'x-xtea-tab': randomUUID(),
+    'content-type': 'application/json',
+  };
+  try {
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const app = createApp(store, [origin], { devSkipLogin: true });
+    const startId = randomUUID();
+    const send = (attempt: string, key: string, revision = 1) =>
+      app.request(`${base}/${f.edit}/records`, {
+        method: 'POST',
+        headers: { ...headers, 'x-xtea-record-attempt': attempt },
+        body: JSON.stringify({
+          definitionRevision: revision,
+          values: { ...f.key, CODE: key, TITLE: 'fresh' },
+        }),
+      });
+    const first = await send(startId, 'A');
+    expect(first.status, await first.clone().text()).toBe(201);
+    const record = (await first.json()).record;
+    const remove = await app.request(`${base}/${f.edit}/records`, {
+      method: 'DELETE',
+      headers: { ...headers, 'x-xtea-record-attempt': randomUUID() },
+      body: JSON.stringify({
+        definitionRevision: 1,
+        key: record.key,
+        revision: record.revision,
+        values: {},
+      }),
+    });
+    expect(remove.status).toBe(200);
+    for (let i = 0; i < 129; i++) {
+      const next = await send(randomUUID(), String(i));
+      expect(next.status, await next.clone().text()).toBe(201);
+    }
+    expect((await send(startId, 'A')).status).toBe(409);
+    expect(
+      (await app.request(base + '/session', { method: 'DELETE', headers, body: '{}' })).status,
+    ).toBe(200);
+    expect((await send(startId, 'A')).status).toBe(409);
+    expect((await send(randomUUID(), 'current')).status).toBe(201);
+    store.saveApplication(project, 1, f.definition);
+    store.applyApplication(project, 2, f.document.id);
+    expect((await send(startId, 'A', 2)).status).toBe(409);
+    expect((await send(randomUUID(), 'new', 2)).status).toBe(201);
+    expect((await send(randomUUID(), 'old', 1)).status).toBe(409);
+    await setupOwner(root, 'owner', 'fixture secret password');
+    const off = createApp(new ProjectStore(root), [origin]);
+    const ownerLogin = await off.request(origin + '/api/auth/login', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'owner', password: 'fixture secret password' }),
+    });
+    expect(ownerLogin.status).toBe(200);
+    const missing = await off.request(base + '/runs/' + randomUUID() + '/checkpoint/retry', {
+      method: 'POST',
+      headers: {
+        ...headers,
+        cookie: ownerLogin.headers.get('set-cookie')!.split(';')[0]! + '; ' + headers.cookie,
+      },
+      body: '{}',
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: 'APIが見つかりません。' });
+    new ProjectUsers(root).create(
+      project,
+      profile('alice'),
+      await createStrongCredential('fixture password'),
+    );
+    const login = await off.request(origin + '/api/auth/runtime/login', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ project, id: 'alice', password: 'fixture password' }),
+    });
+    expect(login.status).toBe(200);
+    const runtimeMissing = await off.request(base + '/runs/' + randomUUID() + '/checkpoint/retry', {
+      method: 'POST',
+      headers: {
+        ...headers,
+        cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+        'x-xtea-runtime-lifetime': (await login.json()).runtimeLifetime,
+      },
+      body: '{}',
+    });
+    expect(runtimeMissing.status).toBe(404);
+    expect(await runtimeMissing.json()).toEqual({ error: 'この操作は許可されていません。' });
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);
 
 const clientOf = (key: string) => `xtea-auth:${key}:xtea-tab:${randomUUID()}:${randomUUID()}`;
 async function fixture() {
@@ -591,7 +828,17 @@ test.each([
   async (kind, imported, failRebase) => {
     const root = scratch();
     let resolutionGranted = false;
-    const f = workspaceRootFixture(imported, ({ child }) => {
+    const f = workspaceRootFixture(imported, ({ child, table }) => {
+      for (const event of ['BC', 'AC', 'BU', 'AU', 'BD', 'AD'])
+        table.scripts.push({
+          id: event,
+          name: event,
+          event,
+          phase: '',
+          attributes: {},
+          text: `session.setAttribute('trace',String(session.getAttribute('trace')||'')+'${event} ');
+            ${kind === 'update' && event === 'BU' ? `if (${table.id}_TITLE.value==='A') { try { const op=instance.createTableOperator('Select','${table.id}'); op.addWhere('TENANT IN (SELECT TENANT FROM ${table.id} ORDER BY 2)'); session.setAttribute('sqlResult',String(op.execute())); } catch(e) { session.setAttribute('sqlResult',String(e)); } }` : ''}`,
+        });
       child.scripts[0]!.text = child.scripts[0]!.text.replace(
         "if(mode==='commit') instance.commit();",
         `if(mode==='commit') {
@@ -601,6 +848,8 @@ test.each([
         finally { instance.setStatusMessage('guest finally'); }
       }`,
       );
+      if (kind === 'explicit' && imported)
+        child.scripts[0]!.text += `if(mode==='commit') { instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A'); instance.parmMap.put('INSTANCE_MODE','INQ'); session.executeFunction('WorkspaceRoot_PROJECT_EDIT',instance.parmMap); }`;
     });
     f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.writer, f.read, f.edit] }];
     const seed = new ProjectStore(root);
@@ -659,6 +908,13 @@ test.each([
           base + fn + '/start',
           post({ requestId, definitionRevision: 1, parameters }, headers),
         );
+      const notices = async () => {
+        const reply = await app.request(base + 'host-feedback', {
+          headers: { origin, ...headers },
+        });
+        expect(reply.status).toBe(200);
+        return (await reply.json()).entries;
+      };
       const stateOf = async (result: Response): Promise<ExecutionState> => {
         expect(result.status, await result.clone().text()).toBe(200);
         return result.json();
@@ -667,7 +923,7 @@ test.each([
       const name = quoteIdentifier(physicalTable(observer, f.document.id, f.header.table));
       const image = (db: DatabaseSync) => ({
         rows: db.prepare(`SELECT rtrim(CODE) AS CODE,TITLE FROM ${name} ORDER BY CODE`).all(),
-        audit: db.prepare('SELECT id, operation FROM xtea_app_history ORDER BY rowid').all(),
+        audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
         versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
       });
       const receipts = () =>
@@ -677,6 +933,7 @@ test.each([
           .map(({ body }) => JSON.parse(String(body)));
       const direct = kind !== 'explicit' && kind !== 'automatic';
       const attempt = randomUUID();
+      let directCheckpoint: string | undefined;
       let sendDirect:
         | ((retry?: string, sender?: typeof headers) => Promise<Response> | Response)
         | undefined;
@@ -699,7 +956,9 @@ test.each([
             ...post(data, {
               ...sender,
               'x-xtea-record-attempt': attempt,
-              ...(retry ? { 'x-xtea-record-retry': retry } : {}),
+              ...(retry
+                ? { 'x-xtea-record-retry': retry, 'x-xtea-record-checkpoint': directCheckpoint! }
+                : {}),
             }),
             method: kind === 'delete' ? 'DELETE' : kind === 'update' ? 'PUT' : 'POST',
           });
@@ -731,9 +990,14 @@ test.each([
             ),
           );
       }
-      const session = [
-        ...(store as unknown as { sessions: Map<string, { id: string }> }).sessions.values(),
-      ][0]!;
+      const cache = (
+        store as unknown as {
+          sessions: Map<string, { id: string; attributes: Record<string, string> }>;
+        }
+      ).sessions;
+      const session = [...cache.values()][0]!;
+      const attributes = () => [...cache.values()].find(({ id }) => id === session.id)?.attributes;
+      const traceOf = () => attributes()?.trace;
       const registration = store.sessionWorkspaces.lookup(session.id)!;
       const commit = registration.port.commit.bind(registration.port);
       const privateImages: ReturnType<typeof image>[] = [];
@@ -775,8 +1039,17 @@ test.each([
       expect(bReceipts).toMatchObject([{ changedRows: 1, auditRows: 1 }]);
       const first = await dispatch();
       expect(first.status, await first.clone().text()).toBe(direct ? 409 : 200);
-      const conflict: ExecutionState = await first.json();
+      const conflict: ExecutionState & { checkpointId?: string } = await first.json();
+      const retained = async () =>
+        stateOf(
+          await app.request(base + 'runs/' + conflict.id, { headers: { origin, ...headers } }),
+        );
       if (direct) {
+        directCheckpoint = conflict.checkpointId;
+        expect(
+          directCheckpoint,
+          JSON.stringify({ conflict, attributes: attributes(), notices: await notices() }),
+        ).toEqual(expect.stringMatching(/^[a-f0-9-]{36}$/));
         expect(conflict).toMatchObject({ kind: 'checkpoint-conflict' });
         expect(conflict).not.toHaveProperty('record');
         expect(conflict).not.toHaveProperty('deleted');
@@ -788,6 +1061,7 @@ test.each([
         });
       expect(conflict).not.toHaveProperty('result');
       if (!direct) {
+        expect(await retained()).toEqual(conflict);
         expect(conflict.logs).not.toContain('guest catch');
         expect(conflict.logs).not.toContain('guest finally');
         expect(conflict.logs).not.toContain('after checkpoint');
@@ -802,6 +1076,49 @@ test.each([
       else expect(privateImages[0]?.rows[0]).toEqual({ CODE: 'A', TITLE: 'A' });
       expect(privateImages[0]?.audit).toHaveLength(initial.audit.length + 1);
       expect(privateImages[0]?.versions).not.toEqual(initial.versions);
+      const trace = kind === 'create' ? 'BCAC' : kind === 'delete' ? 'BDAD' : 'BUAU';
+      if (direct) expect(traceOf()).toBe(trace);
+      const diagnostic = kind === 'update' ? await notices() : undefined;
+      if (diagnostic) {
+        expect(attributes()?.sqlResult).toBe('-1');
+        expect(diagnostic).toEqual([
+          expect.objectContaining({
+            message: expect.stringMatching(/position|TableOperator|ORDER BY/i),
+          }),
+        ]);
+      }
+      if (direct || kind === 'automatic') {
+        const rowAudit = privateImages[0]!.audit.at(-1)!;
+        const key = { ...f.key, CODE: kind === 'create' ? 'C' : 'A' };
+        const version = privateImages[0]!.versions.find(
+          (row) => row.record_key === JSON.stringify([key.TENANT, key.CODE]),
+        )!;
+        const previous = initial.versions.find((row) => row.record_key === version.record_key);
+        expect(version).toEqual({
+          document: f.document.id,
+          table_id: f.header.table,
+          record_key: JSON.stringify([key.TENANT, key.CODE]),
+          token: expect.stringMatching(/^[a-f0-9-]{36}$/),
+        });
+        expect(version.token).not.toBe(previous?.token);
+        const prior = initial.audit.find(
+          (row) => JSON.parse(String(row.after_json)).key.CODE === 'A',
+        )!;
+        expect(rowAudit).toMatchObject({
+          document: f.document.id,
+          function_id: f.edit,
+          operation: direct ? kind : 'update',
+          before_json: kind === 'create' ? null : prior.after_json,
+        });
+        if (kind === 'delete') expect(rowAudit.after_json).toBeNull();
+        else
+          expect(JSON.parse(String(rowAudit.after_json))).toEqual({
+            ...JSON.parse(String(prior.after_json)),
+            key,
+            values: { ...key, TITLE: kind === 'create' ? 'new' : 'A' },
+            revision: expect.any(String),
+          });
+      }
       const input = {
         checkpointId: conflict.checkpointConflict?.checkpointId,
         retryId: randomUUID(),
@@ -876,6 +1193,41 @@ test.each([
         });
         expect(done).not.toHaveProperty('result');
         expect(done.logs).not.toContain('after checkpoint');
+      } else if (kind === 'explicit' && imported) {
+        expect(done).toMatchObject({
+          status: 'waiting',
+          commits: 1,
+          pending: { dialog: { kind: 'record' } },
+        });
+        expect(await retained()).toEqual(done);
+        const reply = () =>
+          app.request(
+            base + 'runs/' + conflict.id + '/reply',
+            post({ stepId: done.pending.stepId, cancel: true, values: {} }, headers),
+          );
+        const closed = await stateOf(await reply());
+        expect(closed).toMatchObject({ status: 'completed', commits: 1 });
+        expect(await retained()).toEqual(closed);
+        const replay = await stateOf(await retry());
+        expect(replay).toEqual({
+          id: done.id,
+          functionId: done.functionId,
+          status: 'waiting',
+          sequence: done.sequence,
+          commits: 1,
+          logs: [],
+        });
+        const stale = await app.request(
+          base + 'runs/' + conflict.id + '/reply',
+          post({ stepId: done.pending.stepId, cancel: false, values: {} }, headers),
+        );
+        expect(stale.status).toBe(409);
+        expect(await retained()).toEqual(closed);
+        expect(receipts()).toMatchObject([
+          ...bReceipts,
+          { changedRows: 1, auditRows: 1, reason: 'explicit', checkpointId: input.checkpointId },
+        ]);
+        return;
       } else if (kind === 'delete') expect(done).toEqual({ deleted: true });
       else if (direct)
         expect(done).toMatchObject({
@@ -889,12 +1241,33 @@ test.each([
         });
       if (kind === 'explicit' && !failRebase)
         expect(done.logs).toEqual(['before checkpoint', 'after checkpoint', 'guest finally']);
+      if (!direct) expect(await retained()).toEqual(done);
       expect(await (await retry()).json()).toEqual(done);
       expect(await (await dispatch()).json()).toEqual(conflict);
       expect(await (await retry(headers, stillBlocked)).json()).toEqual(blockedBody);
       expect(privateImages).toEqual([privateImages[0], privateImages[0], privateImages[0]]);
+      if (direct) expect(traceOf()).toBe(trace);
+      if (diagnostic) expect(await notices()).toEqual(diagnostic);
       expect(rewind).not.toHaveBeenCalled();
-      expect(receipts()).toMatchObject([...bReceipts, { changedRows: 1, auditRows: 1 }]);
+      const durable = receipts();
+      expect(durable).toMatchObject([
+        ...bReceipts,
+        {
+          id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+          changedRows: 1,
+          auditRows: 1,
+          checkpointId: direct ? directCheckpoint : input.checkpointId,
+          reason: kind === 'explicit' ? 'explicit' : 'native-automatic',
+          outputIds: [],
+          session: {
+            projectId: project,
+            sessionId: session.id,
+            definitionId: f.document.id,
+            definitionRevision: 1,
+          },
+        },
+      ]);
+      expect(durable.at(-1).revision).toBe(durable.at(-1).id);
       expect(image(observer)).toEqual(privateImages[0]);
     } finally {
       await store.closeExecutions();

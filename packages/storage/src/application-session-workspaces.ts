@@ -4,6 +4,7 @@ import { ApplicationTransactionCoordinator } from './application-transaction-coo
 import type {
   SessionWorkspacePort,
   WorkspaceAdmission,
+  WorkspaceBorrow,
   WorkspaceMergeConflict,
   WorkspaceSession,
 } from './application-workspace-port';
@@ -26,6 +27,10 @@ type Registration = {
   >;
   independent: ReturnType<typeof createIndependentOperators>;
   view: DatabaseSync;
+  reserveRecordNumbers: (
+    functionId: string,
+    authorize: () => void,
+  ) => ReturnType<SqliteSessionWorkspacePort['reserveRecordNumbers']>;
   runtime: boolean;
   login?: {
     lifecycle: SessionLoginScriptLifecycle;
@@ -77,20 +82,20 @@ export class ApplicationSessionWorkspaces {
       return existing;
     }
     port.register(lifetime, runtime);
-    let current: SqliteWorkspaceView | undefined;
+    let current: WorkspaceBorrow<SqliteWorkspaceView> | undefined;
     // No prepared statement is rebound. Statements still belong to their
     // original revocable raw view, and parked turns have no usable facade.
     const facade = new Proxy(Object.create(null) as DatabaseSync, {
       get(_target, member) {
         if (!current) throw new Error('Workspace has no active SQL use-right.');
-        const value = Reflect.get(current, member);
-        return typeof value === 'function' ? value.bind(current) : value;
+        const value = Reflect.get(current.view, member);
+        return typeof value === 'function' ? value.bind(current.view) : value;
       },
     });
     const admitted = (
       result: Extract<WorkspaceAdmission<SqliteWorkspaceView>, { kind: 'borrowed' }>,
     ) => {
-      current = result.borrow.view;
+      current = result.borrow;
       return { kind: 'borrowed', borrow: { ...result.borrow, view: facade } } as const;
     };
     const admit = (result: WorkspaceAdmission<SqliteWorkspaceView>) =>
@@ -111,7 +116,7 @@ export class ApplicationSessionWorkspaces {
       returnBorrow(use) {
         const result = port.returnBorrow(use);
         if (result.kind !== 'returned' || 'wait' in use) return result;
-        current = result.parent?.view;
+        current = result.parent;
         return result.parent
           ? { kind: 'returned', parent: { ...result.parent, view: facade } }
           : result;
@@ -135,6 +140,10 @@ export class ApplicationSessionWorkspaces {
       coordinator,
       independent: createIndependentOperators(port, coordinator, publish),
       view: facade,
+      reserveRecordNumbers: (functionId: string, authorize: () => void) => {
+        if (!current) throw new Error('Numbering requires a current workspace use-right.');
+        return port.reserveRecordNumbers(current, functionId, authorize);
+      },
       runtime,
       discard: () => coordinator.forceDiscard('revocation'),
     };

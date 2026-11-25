@@ -41,7 +41,7 @@ import {
   readWorkspaceFile,
   removeWorkspaceFile,
 } from './workspace-files';
-import { claimExecutionRequest } from './execution-requests';
+import { claimExecutionRequest, executionRequestClaimed } from './execution-requests';
 import {
   consoleDatabases,
   prepareConsoleModules,
@@ -64,6 +64,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import {
   projectIdSchema,
+  autoNumberId,
   applicationSchema,
   editorSystemOf,
   contentPath,
@@ -423,13 +424,16 @@ export class ProjectStore {
     );
     bindRuntimeOperatorStatements(db, (message) => {
       authorize();
-      try {
-        this.hostFeedbackJournal.add(project, client, { message });
-      } catch (error) {
-        // Existing notice delivery is best-effort after the statement rolled back.
-        if (!(error instanceof StorageError) || error.status !== 503) throw error;
-      }
+      this.recordStatementNotice(project, client, message);
     });
+  }
+  private recordStatementNotice(project: string, client: string, message: string) {
+    try {
+      this.hostFeedbackJournal.add(project, client, { message });
+    } catch (error) {
+      // Existing notice delivery is best-effort after the statement rolled back.
+      if (!(error instanceof StorageError) || error.status !== 503) throw error;
+    }
   }
   hasHostFeedback(project: string, client: string) {
     return this.hostFeedbackJournal.list(project, client).length > 0;
@@ -3531,6 +3535,9 @@ export class ProjectStore {
     client: string,
     functionId: string,
     authorizeFunction: () => void,
+    revision: number,
+    retry: boolean,
+    attemptId: string,
   ) {
     if (!this.#workspaceEnabled) return;
     const key = client + ':' + project;
@@ -3540,8 +3547,26 @@ export class ProjectStore {
     authorizeFunction();
     let entry = this.workspaceDirectRecords.get(key);
     const runtime = this.sessions.get(key);
-    if (entry?.sessionId === runtime?.id && entry?.functions.has(functionId))
-      return { ...entry.functions.get(functionId)!, client };
+    const applied = this.authorizationDefinition(project);
+    if (applied.revision !== revision)
+      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+    const cached = entry?.sessionId === runtime?.id && entry?.functions.get(functionId);
+    if (
+      cached &&
+      cached.definitionRevision === applied.revision &&
+      cached.definitionId === applied.document.id
+    )
+      return { ...cached, client };
+    if (
+      retry ||
+      executionRequestClaimed(
+        join(this.directory(project), '.execution-requests.sqlite3'),
+        client,
+        identity.user?.ID,
+        'direct-record:' + attemptId,
+      )
+    )
+      throw new StorageError('同期単票の登録は終了しています。', 409);
     return this.withRuntime(project, client, (db, session, preparation) => {
       const { document } = runtimeApplication(db);
       const registration = this.sessionWorkspaces.lookup(session.id);
@@ -3594,9 +3619,29 @@ export class ProjectStore {
             bindTransactionGuard(view, authorize);
             return () => bindTransactionGuard(view, undefined);
           },
-          reserve: () => {
+          reserveNumbers: () => {
+            const table = document.tables.find(
+              ({ id }) => id === document.functions.find(({ id }) => id === functionId)?.table,
+            );
+            if (!table?.fields.some((field) => !field.virtual && autoNumberId(field))) return {};
+            return this.sessionWorkspaces
+              .lookup(session.id)!
+              .reserveRecordNumbers(functionId, authorize);
+          },
+          notice: (message) => {
+            authorize();
+            this.recordStatementNotice(project, client, message);
+          },
+          reserve: (attemptId) => {
+            authorize();
             if (this.workspaceTurns.has(key) || this.runningProjects.has(project))
               throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+            claimExecutionRequest(
+              join(this.directory(project), '.execution-requests.sqlite3'),
+              client,
+              identity.user?.ID,
+              'direct-record:' + attemptId,
+            );
             this.workspaceTurns.set(key, project);
             return () => {
               this.workspaceTurns.delete(key);

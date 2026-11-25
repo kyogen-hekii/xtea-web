@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, constants } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
+import { automaticNumbers } from './application-numbering';
+import { bindTransactionGuard } from './connection-authorization';
+import {
+  mirrorWorkspaceReservation,
+  recoverNumbering,
+  workspaceNumberingPosition,
+} from './numbering-journal';
 import { registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
-import { bindTransactionGuard } from './connection-authorization';
 import type { ModelDocument } from '@xtea/model';
 import {
   WorkspaceImage,
@@ -294,6 +300,29 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     );
   }
 
+  /** Direct XF200's existing independent numbering boundary. Never expose the main handle. */
+  reserveRecordNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
+    const state = this.#owned(use);
+    if (!state) throw new Error('Numbering requires a current workspace use-right.');
+    const image = state.image!;
+    using db = new DatabaseSync(sqlitePath(this.path), { timeout: 5000 });
+    bindTransactionGuard(db, authorize);
+    return transaction(db, true, () => {
+      authorize();
+      recoverNumbering(db);
+      const document = applicationFor(db, state.identity);
+      bindCredentialSqlPolicy(db, document, state.runtime);
+      const fn = document.functions.find((item) => item.id === functionId && item.type === 'XF200');
+      const table = document.tables.find((item) => fn?.table === item.id);
+      if (!table) throw new Error('Invalid workspace numbering owner.');
+      image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
+      const before = workspaceNumberingPosition(db, image.base);
+      const values = automaticNumbers(db, document, table);
+      image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
+      return values;
+    });
+  }
+
   commit(request: WorkspaceCommitRequest): WorkspaceCommitOutcome {
     const { use, outputIds, ...checkpoint } = request;
     const state = this.#owned(use);
@@ -306,7 +335,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       return lost;
     try {
       const image = state.image!;
-      const { delta, effects } = image.prepareMerge();
+      const { deltas, effects } = image.prepareMerge();
       const dataVersion = () => this.#main.prepare('PRAGMA data_version').get()!.data_version;
       // Validate one committed snapshot without a writer lease. No concurrent writer can
       // slip between validation and application: SQLite checks the generation again
@@ -319,11 +348,14 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       const receipt = transaction(this.#main, true, () => {
         if (validated !== dataVersion())
           throw new DependencyConflict('Committed data changed during validation.');
-        if (
-          delta.length &&
-          !this.#main.applyChangeset(delta, { onConflict: () => constants.SQLITE_CHANGESET_ABORT })
-        )
-          throw new DependencyConflict('SQLite row or constraint conflict.');
+        for (const delta of deltas)
+          if (
+            delta.length &&
+            !this.#main.applyChangeset(delta, {
+              onConflict: () => constants.SQLITE_CHANGESET_ABORT,
+            })
+          )
+            throw new DependencyConflict('SQLite row or constraint conflict.');
         const id = randomUUID();
         const receipt = Object.freeze({
           ...checkpoint,

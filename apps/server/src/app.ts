@@ -400,11 +400,29 @@ export function createApp(
     };
     const attempt = c.req.header('x-xtea-record-attempt');
     const retry = c.req.header('x-xtea-record-retry');
-    if (store.sessionWorkspaceRootsEnabled && !z.uuid().safeParse(attempt).success)
+    const checkpoint = c.req.header('x-xtea-record-checkpoint');
+    const real = store.sessionWorkspaceRootsEnabled;
+    const id = z.uuid().safeParse(attempt);
+    const retryId = z.uuid().safeParse(retry);
+    const checkpointId = z.uuid().safeParse(checkpoint);
+    if (
+      real &&
+      (!id.success ||
+        ((retry !== undefined || checkpoint !== undefined) &&
+          (!retryId.success || !checkpointId.success)))
+    )
       throw new StorageError('単票の操作IDを確認してください。', 422);
-    const registered =
-      options.directRecord?.(project, client, functionId, authorize) ??
-      store.openWorkspaceDirectRecord(project, client, functionId, authorize);
+    const registered = real
+      ? store.openWorkspaceDirectRecord(
+          project,
+          client,
+          functionId,
+          authorize,
+          input.definitionRevision,
+          retry !== undefined,
+          id.data!,
+        )
+      : options.directRecord?.(project, client, functionId, authorize);
     if (
       !registered ||
       registered.projectId !== project ||
@@ -422,15 +440,19 @@ export function createApp(
       input.definitionRevision !== registered.definitionRevision
     )
       throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
-    const id = z.uuid().safeParse(attempt);
-    const real = store.sessionWorkspaceRootsEnabled;
-    if (
-      !id.success ||
-      (retry !== undefined && !(real ? z.uuid().safeParse(retry).success : retry === '1'))
-    )
+    if (!id.success || (!real && retry !== undefined && retry !== '1'))
       throw new StorageError('単票の操作IDを確認してください。', 422);
     const run = () =>
-      registered.run(operation, id.data, input, real ? (retry ?? false) : retry === '1');
+      registered.run(
+        operation,
+        id.data,
+        input,
+        real
+          ? retryId.success && checkpointId.success
+            ? { retryId: retryId.data, checkpointId: checkpointId.data }
+            : false
+          : retry === '1',
+      );
     const result = await (principal.role === 'runtime'
       ? runtimePresentation.writeRecordOnOwner(
           principal,
@@ -445,6 +467,7 @@ export function createApp(
       return c.json(
         {
           kind: 'checkpoint-conflict' as const,
+          ...(real && { checkpointId: result.conflict.checkpoint.checkpointId }),
           error: '確定できませんでした。未確定の変更は保持されています。',
         },
         409,
@@ -1302,7 +1325,10 @@ export function createApp(
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/checkpoint/retry',
-      async (c, next) => (store.sessionWorkspaceRootsEnabled ? next() : c.notFound()),
+      async (c, next) =>
+        store.sessionWorkspaceRootsEnabled
+          ? next()
+          : c.json({ error: 'APIが見つかりません。' }, 404),
       retainedJsonBody(z.object({ checkpointId: z.uuid(), retryId: z.uuid() }).strict()),
       async (c) => {
         const principal = c.get('principal');
