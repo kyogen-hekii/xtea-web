@@ -3160,6 +3160,7 @@ export async function readReportRecord(
   definition: ReportDefinition,
   parameters: ScriptParameters,
   scope: RecordValues,
+  nativeCatch?: (stage: 'primary' | 'reference', error: RuleScriptError) => void,
 ): Promise<RecordValues | undefined> {
   context(db, fn.id);
   const table = reportReadTable(document, fn, definition);
@@ -3221,7 +3222,17 @@ export async function readReportRecord(
   const initial = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
   );
-  const prepared = await rules.evaluateAsync(table, fn, initial, 'BR', '', undefined, scope);
+  let prepared: RecordValues;
+  try {
+    prepared = await rules.evaluateAsync(table, fn, initial, 'BR', '', undefined, scope);
+  } catch (error) {
+    if (!nativeCatch || !isOrdinaryScriptFault(error)) throw error;
+    nativeCatch('primary', error);
+    // fetchTableRecord returns directly to execute. It did not reach fetch,
+    // references or byte-field setup; the initialized/assigned cells survive.
+    rules.collectAfterScriptError(table, initial, scope);
+    return scope;
+  }
   // XF290:1795–1834 selects using getInternalValue after BR. Keep the
   // normalized SQL key separate from prepared raw field/virtual values.
   const internal = rules.reportValues(
@@ -3261,28 +3272,37 @@ export async function readReportRecord(
     ruleReferencePhases(document.tables.find((item) => item.id === fn.table)!),
   );
   if (unsupported !== undefined) fail('PDF読取ルールの実行段階は未対応です: ' + unsupported);
-  return runRuleStepsAsync(
-    rules,
-    referenceSteps(
-      db,
+  try {
+    await runRuleStepsAsync(
       rules,
-      document,
-      table,
-      values,
-      fn,
-      scope,
-      'AR',
-      values,
-      undefined,
-      scope,
-      undefined,
-      false,
-      true,
-      undefined,
-      [],
-      false,
-    ),
-  );
+      referenceSteps(
+        db,
+        rules,
+        document,
+        table,
+        values,
+        fn,
+        scope,
+        'AR',
+        values,
+        undefined,
+        scope,
+        undefined,
+        false,
+        true,
+        undefined,
+        [],
+        false,
+      ),
+    );
+  } catch (error) {
+    if (!nativeCatch || !isOrdinaryScriptFault(error)) throw error;
+    nativeCatch('reference', error);
+    rules.collectAfterScriptError(table, values, scope);
+    // A caught reference fault exits that helper, not the outer header fetch.
+    rules.setupByteaTypes(scope);
+  }
+  return scope;
 }
 /** XF390:818–1018: each block owns a retained column scope; BR runs per source row,
  * then AR/reference phases, then reference/virtual ordering. No terminal empty AR. */

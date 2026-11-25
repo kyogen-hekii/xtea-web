@@ -776,7 +776,7 @@ export class RuleExecution {
         borrowedList ||
         syncRead ||
         !registeredProjection ||
-        (ownerClose?.main?.kind !== 'XF300' && ownerClose?.main?.kind !== 'XF200'))
+        !['XF200', 'XF290', 'XF300', 'XF390'].includes(ownerClose?.main?.kind ?? ''))
     )
       throw terminalHostError(new Error('Invalid fixed-view borrowed form binding.'));
     if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))
@@ -3098,15 +3098,26 @@ export class RuleExecution {
   setReportFileName(name: string) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`{
+      ${
+        this.borrowedHeader
+          ? `__putHostMapKey(__borrowedMaps().returnMap,'FILE_NAME',${JSON.stringify(name)});`
+          : `
       if(!__isScriptMap(instance.returnMap)) throw Error('returnMap must be a Map');
       __mapBacking(instance.returnMap);
-      instance.returnMap.put('FILE_NAME',${JSON.stringify(name)});
+      instance.returnMap.put('FILE_NAME',${JSON.stringify(name)});`
+      }
     }`).dispose();
   }
 
   /** XF290 output publication: drain guest getters before the report checkpoint.
    * FILE_NAME (:424) is independent of close's string99 commit suppression.
    * OUTPUT_ID is its Web-only portable handle; both retain shared Map roots. */
+  finalizeBorrowedReportReturn(output?: { name: string; id: string }) {
+    if (!this.borrowedHeader) throw terminalHostError(new Error('Unregistered report Map.'));
+    if (output) this.mergeReturnMap({ OUTPUT_ID: output.id });
+    return this.snapshotMaps(true);
+  }
+
   finalizeReportReturn(
     output?: { name: string; id: string },
     preserveFileName = false,

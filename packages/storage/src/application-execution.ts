@@ -684,6 +684,8 @@ type BorrowedXf000Options = Readonly<{
   ) => TableOperatorConstruction;
   /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
+  /** Host-only report owner admission; never selected by ScriptExecution. */
+  reports?: true;
   /** Explicit host registration for the retained XF300 owner (direct or nested). */
   header?: (
     turn: Readonly<{
@@ -792,7 +794,15 @@ export class BorrowedXf000Execution {
   #logs: string[] = [];
   #receipts: WorkspaceCommitReceipt[] = [];
   #preparedWriteReturns = new WeakMap<object, string>();
+  #reportOutputs = new Map<string, ReportOutput>();
   readonly #parameters: ScriptParameters;
+
+  reportOutput(id: string) {
+    this.#options.authorize('replay', this.functionId);
+    for (const fn of this.#contentFunctions) this.#options.authorize('replay', fn);
+    const output = this.#reportOutputs.get(id);
+    return output && structuredClone(output);
+  }
 
   constructor(
     options: BorrowedXf000Options,
@@ -1124,14 +1134,16 @@ export class BorrowedXf000Execution {
     const fn = document.functions.find((item) => item.id === functionId);
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
     this.#contentFunctions.add(fn.id);
-    if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
+    const report = this.#options.reports && (fn.type === 'XF290' || fn.type === 'XF390');
+    if (parent?.checkView && fn.type !== 'XF000' && !report)
+      throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
     const header = fn.type === 'XF300' && this.#options.header;
     const record = fn.type === 'XF200' && this.#options.record;
     if (
-      ((selection || header || record) && adapter) ||
-      (fn.type !== 'XF000' && !selection && !header && !record && (!parent || !adapter))
+      ((selection || header || record || report) && adapter) ||
+      (fn.type !== 'XF000' && !selection && !header && !record && !report && (!parent || !adapter))
     )
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
@@ -1171,9 +1183,11 @@ export class BorrowedXf000Execution {
           ? this.#header(frame, fn, input, transfer, header)
           : record
             ? this.#record(frame, fn, input, transfer, record)
-            : adapter
-              ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
-              : this.#frame(frame, fn, input, transfer));
+            : report
+              ? this.#report(frame, fn, input, transfer)
+              : adapter
+                ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
+                : this.#frame(frame, fn, input, transfer));
       validateReturnMap(result.returnMap, fn.id);
       this.#returnBorrow(frame);
       return result;
@@ -2501,6 +2515,257 @@ export class BorrowedXf000Execution {
         projection.close();
       } finally {
         record?.close();
+      }
+    }
+  }
+
+  async #report(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer?: MapTransfer,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document, classifyOperator } = this.#options;
+    const db = this.#manual(frame, (view) => view);
+    const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
+    const withView = <T>(read: (view: DatabaseSync) => T) => {
+      try {
+        this.#authorize('dispatch', fn.id);
+        return this.#manual(bound, (view) => {
+          authorizeConnection(view);
+          return read(view);
+        });
+      } catch (error) {
+        throw this.#terminal(error);
+      }
+    };
+    withView(assertTransactionCheckpointAllowed);
+    const append = (sink: string[], message: string) => {
+      if (message) sink.push(boundedConsoleText(message).text);
+      if (sink.length > 200) sink.shift();
+    };
+    const close = new OwnerClose(
+      fn.type,
+      (signal) => {
+        if (signal.origin === 'operator-constructor') append(this.#diagnostics, signal.diagnostic);
+        if ('error' in signal) append(this.#diagnostics, signal.error.message);
+        this.#rewind(bound);
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    const rules = new RuleExecution(
+      db,
+      document,
+      fn.id,
+      parameters,
+      transfer,
+      undefined,
+      { main: close },
+      projection,
+      undefined,
+      undefined,
+      {
+        withView,
+        classify: (view, request) => classifyOperator(view, document, request),
+        takeDispatchError: () => {
+          const error = dispatchError;
+          dispatchError = undefined;
+          return error;
+        },
+      },
+    );
+    try {
+      const snapshot = (output?: { name: string; id: string }): BorrowedReturn => {
+        withView(() => {});
+        const maps = rules.finalizeBorrowedReportReturn(output);
+        const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
+        return { ...maps, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
+      };
+      const signal = (error: Error, helper: boolean) => {
+        if (helper) this.#rewind(bound);
+        rules.signalOwnerClose(close, { origin: 'native-catch', error });
+      };
+      let cancelled = false;
+      await rules.enableAsync(async ({ action, args }) => {
+        try {
+          withView(() => {});
+          switch (action) {
+            case 'call':
+            case 'sessionCall':
+              try {
+                return await this.#invoke(
+                  String(args[0]),
+                  () => readCallWireParameters(args[1]),
+                  bound,
+                  args[2] as MapTransfer,
+                );
+              } catch (error) {
+                if (!(error instanceof NativeFunctionDispatchError) || action !== 'call')
+                  throw error;
+                dispatchError = error;
+                return null;
+              }
+            case 'commit':
+              snapshot();
+              await this.#commit(bound);
+              return null;
+            case 'rollback':
+              this.#rewind(bound);
+              return null;
+            case 'cancel':
+              cancelled = true;
+              append(this.#logs, String(args[0] ?? ''));
+              return null;
+            case 'log':
+            case 'status':
+              append(this.#logs, String(args[0] ?? ''));
+              return null;
+            default:
+              throw unportedBorrow('report ' + action);
+          }
+        } catch (error) {
+          if (error instanceof NativeFunctionDispatchError) throw error;
+          throw this.#terminal(error);
+        }
+      });
+      rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
+      const headerDetail =
+        fn.type === 'XF390' ? headerDetailReportDefinition(document, fn) : undefined;
+      const definition = headerDetail?.definition ?? reportDefinition(document, fn);
+      const scope: RecordValues = {};
+      const record = await readReportRecord(
+        db,
+        rules,
+        document,
+        fn,
+        definition,
+        parameters,
+        scope,
+        (_stage, error) => signal(error, true),
+      );
+      if (!record) rules.mergeReturnMap({ RETURN_CODE: '01' });
+      if (cancelled || !record) {
+        const maps = snapshot();
+        if (!maps.normalErrorReturn)
+          await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        return maps;
+      }
+      const id = randomUUID(),
+        name = 'report-' + id + '.pdf';
+      rules.setReportFileName(name);
+      const colors = () => {
+        const states = rules.states(scope);
+        return Object.fromEntries(
+          Object.keys(scope).map((source) => [
+            source,
+            states[source.replace('.', '_')]?.color ?? 'black',
+          ]),
+        );
+      };
+      const values = rules.reportValues(scope);
+      const adapters = defaultReportAdapters;
+      const text = reportTextResolver(db, document, fn, values, colors(), adapters.format);
+      const detailValues = { ...values };
+      const tables = [];
+      const warnings: string[] = [];
+      let bytes: Uint8Array;
+      try {
+        for (const block of headerDetail?.blocks ?? []) {
+          const records = await readHeaderDetailReportBlock(
+            db,
+            rules,
+            document,
+            fn,
+            block,
+            detailValues,
+          );
+          withView(() => {});
+          Object.assign(detailValues, rules.reportValues(scope));
+          tables.push(
+            headerDetailReportTable(db, document, fn, definition, block, records, adapters.format),
+          );
+        }
+        const footer = reportTextResolver(
+          db,
+          document,
+          fn,
+          detailValues,
+          colors(),
+          adapters.format,
+        );
+        bytes = await renderReportPdf({
+          document,
+          fn,
+          definition,
+          assets: readAssets(db).assets,
+          values,
+          text,
+          externalValue: text.externalValue,
+          graphics: adapters.graphics,
+          tables,
+          footer: { text: footer, values: detailValues, externalValue: footer.externalValue },
+          warning: (message) => {
+            append(warnings, message);
+            append(this.#logs, message);
+          },
+        });
+      } catch (error) {
+        if (
+          this.#failure ||
+          projection.failure ||
+          isTerminalHostError(error) ||
+          error instanceof RuleVMError ||
+          (error instanceof StorageError && !(error instanceof RuleScriptError))
+        )
+          throw this.#failure ?? projection.failure ?? error;
+        // Execute's fatal render catch is separate from the two reader helpers.
+        signal(error instanceof Error ? error : new Error(String(error)), false);
+        return snapshot();
+      }
+      withView(() => {});
+      if (
+        this.#reportOutputs.size >= 20 ||
+        [...this.#reportOutputs.values()].reduce(
+          (total, out) => total + out.bytes.length,
+          bytes.length,
+        ) >
+          32 * 1024 * 1024
+      )
+        throw webLimitRefusal('一連のPDF出力の上限(20件/32MB)を超えています。');
+      if (fn.type === 'XF290') rules.setReportFileName(name);
+      const maps = snapshot({ name, id });
+      const output: ReportOutput = {
+        id,
+        name,
+        bytes,
+        mime: 'application/pdf',
+        reportFunction: { id: fn.id, name: fn.name },
+        ...(warnings.length ? { warnings } : {}),
+      };
+      if (!maps.normalErrorReturn) {
+        // The rendered bytes are fixed before merge and not a guest value. A
+        // conflicted checkpoint keeps the same name/bytes and staged ID.
+        const staged = coordinator.stage(frame.owner, {
+          outputId: id,
+          discard: () => this.#reportOutputs.delete(id),
+        });
+        if (staged.kind !== 'staged') throw this.#outcomeError('report output stage', staged);
+        try {
+          await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        } finally {
+          // An acknowledged merge remains durable even if rebase failed.
+          if (this.#receipts.some((receipt) => receipt.outputIds.includes(id)))
+            this.#reportOutputs.set(id, output);
+        }
+      } else this.#reportOutputs.set(id, output);
+      return maps;
+    } finally {
+      try {
+        projection.close();
+      } finally {
+        rules.close();
       }
     }
   }

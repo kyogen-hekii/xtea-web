@@ -1,14 +1,20 @@
 import { expect, test } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newFunction, type ExecutionState } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { ScriptExecution } from './application-execution';
-import { newRuntimeSession } from './application-session';
+import { BorrowedXf000Execution, ScriptExecution } from './application-execution';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { bindSession, newRuntimeSession } from './application-session';
+import { classifyTableOperatorConstruction } from './application-table-operator';
+import { OwnerClose } from './application-owner-close';
+import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import { StorageError } from './errors';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
 import {
@@ -503,3 +509,230 @@ for (const handling of ['escape', 'swallow', 'replace', 'rethrow', 'retry'] as c
     expect(published).toEqual({ keep: 'kept' });
     expect(done.outputs ?? []).toEqual([]);
   });
+
+for (const kind of transactionReportKinds)
+  for (const mode of ['primary', 'reference', 'fatal', 'evaluator', 'check'] as const)
+    test(`9a private ${kind}/${mode} reader and report close`, async () => {
+      const f = reportTransactionFixture('NativeReport', false, kind);
+      const header = f.table.id + '_TITLE';
+      f.report.phrases![0]!.attributes.Value += '&Text( / )&DataSource(party.LABEL)';
+      const helper = newFunction('NativeReport_Healthy', f.table, 'XF000');
+      helper.table = '';
+      helper.scripts = [
+        reportRule('child', 'execute', '', "instance.returnMap.put('CHILD','00');"),
+      ];
+      f.document.functions.push(helper);
+      const commit = mode === 'evaluator' || mode === 'check';
+      f.table.scripts = [
+        reportRule(
+          'primary',
+          'BR',
+          '',
+          mode === 'primary'
+            ? `${f.note('A')} ${header}.value='primary survives';throw Error('primary helper fault');`
+            : `instance.returnMap.put('PRIMARY',true);`,
+        ),
+        reportRule('loaded', 'AR', 'BR()', `instance.returnMap.put('LOADED',${header}.value);`),
+        reportRule(
+          'referred',
+          'AR',
+          'AR(party)',
+          commit
+            ? `${f.note('P')}instance.commit();${f.note('A')}
+            if(instance.createTableOperator('SELECT','NATIVE_REPORT_ABSENT')!==null || instance.returnMap.get('RETURN_CODE')!=='99') throw Error('report setter did not return null/99');
+            instance.callFunction('${helper.id}');${f.note('B')}${header}.value='checkpoint survives';`
+            : mode !== 'primary'
+              ? `${f.note('A')}${header}.value='reference survives';party_LABEL.value='alias survives';
+              instance.returnMap.put('REFERENCE',true);throw Error('reference helper fault');`
+              : '',
+        ),
+        reportRule('tail', 'AR', 'AR()', "instance.returnMap.put('TAIL',true);"),
+      ];
+      // An unsupported glyph fails during the real PDF build, after the local helper returned.
+      if (mode === 'fatal') f.report.phrases![0]!.attributes.Value += '&Text(漢)';
+      const call =
+        mode === 'evaluator'
+          ? `
+        var e=instance.createTableEvaluator('${f.lookup.id}');
+        e.setValueOf('${f.lookup.id}_CODE','GENERATED'); e.setValueOf('${f.lookup.id}_LABEL','generated');
+        var n=e.insert(); instance.returnMap.put('INSERT_RESULT',n);
+        instance.returnMap.put('AFTER_EVALUATOR',true);
+      `
+          : f.call;
+      f.root.scripts = [reportRule('root', 'execute', '', call)];
+      if (mode === 'evaluator')
+        f.lookup.scripts = [
+          reportRule(
+            'bc',
+            'BC',
+            'BR()',
+            `
+        ${f.note('ANCESTOR')} ${f.call}
+        session.setAttribute('PDF_ID',instance.returnMap.get('OUTPUT_ID'));
+        throw Error('outer evaluator fault');
+      `,
+          ),
+        ];
+      const dir = mkdtempSync(join(tmpdir(), 'xtea-report-owner-'));
+      const store = new ProjectStore(dir);
+      try {
+        const projectId = store.create({ name: kind }).id;
+        store.saveApplication(projectId, 0, f.definition);
+        store.applyApplication(projectId, 1, f.document.id);
+        store.writeApplicationRecord(projectId, f.prefix + '_Edit', 'create', {
+          definitionRevision: 1,
+          values: { TENANT: '2026', KEY: 'one', TITLE: 'loaded title', LOOKUP: 'REF' },
+        });
+        if (f.detailTable && mode !== 'primary')
+          store.writeApplicationRecord(projectId, f.prefix + '_OutputEdit', 'create', {
+            definitionRevision: 1,
+            values: { ORG: '2026', OWNER: 'one', SEQ: '1', TEXT: 'detail survives' },
+          });
+        const path = join(dir, projectId, 'data.sqlite3');
+        using db = openDatabase(path);
+        using observer = new DatabaseSync(path, { readOnly: true });
+        const physical = quote(physicalTable(db, f.document.id, f.lookup.id));
+        db.prepare(`INSERT INTO ${physical}(CODE,LABEL) VALUES('REF','loaded alias')`).run();
+        const image = () => ({
+          rows: observer.prepare(`SELECT CODE FROM ${physical} ORDER BY CODE`).all(),
+          audit: observer
+            .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY rowid')
+            .all(),
+          versions: observer
+            .prepare(
+              'SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY table_id,record_key',
+            )
+            .all(),
+        });
+        const before = image();
+        const session = newRuntimeSession(db, f.document, 1);
+        bindSession(db, session, f.document);
+        const identity = {
+          projectId,
+          sessionId: session.id,
+          definitionId: f.document.id,
+          definitionRevision: 1,
+        };
+        const workspace = testApplicationWorkspacePort(db, identity);
+        const coordinator = new ApplicationTransactionCoordinator(workspace.port, identity);
+        let nestedMap: Record<string, unknown> | undefined;
+        const launch = newFunction('NativeReport_PreviewRoot', f.table, 'XF000');
+        launch.table = '';
+        launch.scripts = [
+          reportRule('root', 'execute', '', `instance.callFunction('${f.parent.id}');`),
+        ];
+        if (mode === 'check') f.document.functions.push(launch);
+        const run = new BorrowedXf000Execution(
+          {
+            document: f.document,
+            coordinator,
+            classifyOperator: classifyTableOperatorConstruction,
+            reports: true,
+            authorize: () => {},
+            childAdapters:
+              mode === 'check'
+                ? {
+                    XF310: async (fn, frame, _params, _wire, register) => {
+                      const close = new OwnerClose('XF310', () => {}, {
+                        coordinator,
+                        owner: frame.owner,
+                      });
+                      const { run, rules } = register(close);
+                      const checked = await run({
+                        isClosing: () => false,
+                        validate: async (controls) => {
+                          const result = await controls.callXf000(f.root.id);
+                          nestedMap = result.returnMap;
+                          expect(image().rows.map(({ CODE }) => CODE)).toEqual(['B', 'P', 'REF']);
+                        },
+                        offer: () => rules.snapshotMaps(true),
+                      });
+                      if (checked.kind !== 'checked') throw Error('CHECK did not complete');
+                      return { ...checked.offer, normalErrorReturn: false };
+                    },
+                  }
+                : undefined,
+          },
+          mode === 'evaluator' ? f.root.id : mode === 'check' ? launch.id : f.report.id,
+          { TENANT: '2026', KEY: 'one' },
+        );
+        const outcome = await run.start();
+        if (outcome.kind !== 'returned')
+          throw outcome.kind === 'failed' ? outcome.error : Error('Unexpected report outcome');
+        const map = outcome.result.returnMap;
+        const pdfMap = nestedMap ?? map;
+        if (mode === 'fatal') {
+          expect(map.RETURN_CODE).toBe('99');
+          expect(map).not.toHaveProperty('OUTPUT_ID');
+          expect(map.FILE_NAME).toMatch(/^report-.+\.pdf$/);
+          expect(run.reportOutput(String(map.FILE_NAME).slice(7, -4))).toBeUndefined();
+          expect(outcome.diagnostics).toEqual([
+            expect.stringContaining('reference helper fault'),
+            expect.stringContaining('漢'),
+          ]);
+        } else {
+          if (mode === 'primary') {
+            expect(map.RETURN_CODE).toBe('99');
+            expect(map).not.toHaveProperty('LOADED');
+            expect(map).not.toHaveProperty('REFERENCE');
+          }
+          if (mode === 'reference')
+            expect(map).toMatchObject({
+              RETURN_CODE: '99',
+              REFERENCE: true,
+              LOADED: 'loaded title',
+            });
+          if (mode === 'evaluator')
+            expect(map).toMatchObject({
+              RETURN_CODE: '99',
+              INSERT_RESULT: 0,
+              AFTER_EVALUATOR: true,
+            });
+          if (mode === 'check')
+            expect(pdfMap).toMatchObject({ RETURN_CODE: '00', CHILD: '00', TAIL: true });
+          if (!commit) expect(map).not.toHaveProperty('TAIL');
+          const id = String(mode === 'evaluator' ? session.attributes.PDF_ID : pdfMap.OUTPUT_ID);
+          const output = run.reportOutput(id)!;
+          expect(output).toMatchObject({ id, name: `report-${id}.pdf`, mime: 'application/pdf' });
+          expect(pdfMap.FILE_NAME).toBe(output.name);
+          const pdf = await inspectPdf(output.bytes);
+          expect(pdf.text).toContain(
+            mode === 'primary'
+              ? 'primary survives'
+              : mode === 'reference'
+                ? 'reference survives'
+                : 'checkpoint survives',
+          );
+          if (mode === 'reference') expect(pdf.text).toContain('alias survives');
+          if (f.detailTable && mode !== 'primary') expect(pdf.text).toContain('detail survives');
+          expect(await run.start()).toEqual(outcome);
+          expect(run.reportOutput(id)?.bytes).toEqual(output.bytes);
+          if (commit) {
+            expect(outcome.diagnostics[0]).toContain('NATIVE_REPORT_ABSENT');
+            expect(outcome.receipts[0]).toMatchObject({ reason: 'explicit', outputIds: [] });
+            expect(outcome.receipts[1]).toMatchObject({
+              reason: 'native-automatic',
+              outputIds: [id],
+            });
+            expect(workspace.receipts[1]).toEqual(outcome.receipts[1]);
+          }
+        }
+        const after = image();
+        if (commit) {
+          expect(after.rows.map(({ CODE }) => CODE)).toEqual(
+            mode === 'evaluator' ? ['ANCESTOR', 'B', 'P', 'REF'] : ['B', 'P', 'REF'],
+          );
+          expect(after.audit.slice(0, before.audit.length)).toEqual(before.audit);
+          expect(after.audit.slice(before.audit.length).map(({ operation }) => operation)).toEqual(
+            after.rows.filter(({ CODE }) => CODE !== 'REF').map(() => 'operator-insert'),
+          );
+          expect(after.versions).toHaveLength(before.versions.length + after.rows.length - 1);
+        } else {
+          expect(after).toEqual(before);
+          expect(outcome.receipts).toEqual([]);
+        }
+      } finally {
+        await store.closeExecutions();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
