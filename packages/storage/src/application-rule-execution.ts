@@ -201,6 +201,7 @@ export type BorrowedInvocationBinding = BorrowedRuleBinding &
     takeDispatchError: () => Error | undefined;
     sublist?: true;
     independent?: ReturnType<IndependentOperators>;
+    execute?: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
   }>;
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
@@ -1328,17 +1329,19 @@ export class RuleExecution {
       const execute = (input: OperatorRequest) =>
         this.syncRead
           ? this.syncRead.execute(input)
-          : borrowed.withView((view) => {
-              try {
-                return executeTableOperator(view, this.document, input, this.functionId, {
-                  throwWriteFailure: true,
-                });
-              } catch (error) {
-                // The separate statement-outcome harness isn't bound to this list
-                // graph. An unclassified SQL/metadata failure must poison commit.
-                throw terminalHostError(error);
-              }
-            });
+          : borrowedList?.execute
+            ? borrowedList.execute(input)
+            : borrowed.withView((view) => {
+                try {
+                  return executeTableOperator(view, this.document, input, this.functionId, {
+                    throwWriteFailure: true,
+                  });
+                } catch (error) {
+                  // The separate statement-outcome harness isn't bound to this list
+                  // graph. An unclassified SQL/metadata failure must poison commit.
+                  throw terminalHostError(error);
+                }
+              });
       bridge(
         '__borrowedXf000',
         (

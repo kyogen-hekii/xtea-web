@@ -7,6 +7,8 @@ import {
   aggregateAdditionSchema,
   executeQuerySchema,
   newFunction,
+  newField,
+  newTable,
   type ApplicationDefinition,
   type RecordWrite,
 } from '@xtea/model';
@@ -18,6 +20,8 @@ import {
 import { DatabaseSync } from 'node:sqlite';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { ApplicationTransactionCoordinator } from '../../../packages/storage/src/application-transaction-coordinator';
+import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
+import { OwnedListInvocation } from '../../../packages/storage/src/application-list-invocation';
 import {
   bindSession,
   newRuntimeSession,
@@ -523,7 +527,14 @@ async function fixture() {
 test.each(
   [false, true].flatMap((runtime) =>
     [false, true].flatMap((bypass) =>
-      ['close', 'evict', 'commit', 'conflict'].map((mode) => ({ runtime, bypass, mode })),
+      [
+        'close',
+        'evict',
+        'commit',
+        'conflict',
+        'eof',
+        ...(bypass ? [] : ['history', 'reclaim', 'revoke', 'shutdown']),
+      ].map((mode) => ({ runtime, bypass, mode })),
     ),
   ),
 )(
@@ -537,7 +548,22 @@ test.each(
     const write = (sql: string) =>
       `if(instance.createTableOperator(${JSON.stringify(sql)}).execute()!==1)throw Error('effect');`;
     const last = bypass ? 2 : 51;
-    const commit = mode === 'commit' || mode === 'conflict';
+    const commit = ['commit', 'conflict', 'revoke', 'shutdown'].includes(mode);
+    const short = newFunction('W2_SHORT', f.table, 'XF100');
+    short.attributes.InitialReadCount = '100';
+    if (mode === 'history') {
+      const history = newTable('W2_FILTERS', 'Filter history');
+      history.fields = ['IDUSER', 'IDFUNCTION', 'IDFILTER', 'TXVALUE'].map((key) => ({
+        ...newField(key, key),
+        nullable: false,
+      }));
+      history.keys = [{ type: 'PK', fields: ['IDUSER', 'IDFUNCTION', 'IDFILTER'] }];
+      f.document.tables.push(history);
+      f.document.attributes.UserFilterValueTable = history.id;
+      list.filters = [
+        { source: f.table.id + '.NOTE', caption: 'Note', options: '', visible: true },
+      ];
+    }
     list.attributes.InitialReadCount = bypass ? '1' : '0';
     list.scripts = [
       {
@@ -551,6 +577,13 @@ test.each(
     session.setAttribute('W2_COUNT',String(n));
     if(n===1){${write("UPDATE W2_EFFECT SET NOTE='A' WHERE ID=1")}}
     if(n===${last}){
+      ${
+        mode === 'eof'
+          ? `var a=instance.createTableOperator('Select','W2_EFFECT');a.addKeyValue('ID',1);if(!a.next() || a.getValueOf('NOTE')!=='A')throw Error('lost pending A');
+        var duplicate=instance.createTableOperator('Insert','W2_EFFECT');duplicate.setValueOf('ID',1);duplicate.setValueOf('COUNT',1);if(duplicate.execute()!==-1)throw Error('expected statement rejection');
+        session.setAttribute('W2_CONTINUED','yes');`
+          : ''
+      }
       ${mode === 'close' ? "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('not native null');" : ''}
       ${
         commit
@@ -563,16 +596,17 @@ test.each(
       },
     ];
     f.root.scripts[0]!.text = `if(instance.parmMap.get('MODE')==='write'){${write('INSERT INTO W2_EFFECT (ID, "COUNT", NOTE) VALUES (4,4,\'other\')')}} instance.commit();`;
-    f.document.functions.push(list);
+    f.document.functions.push(list, short);
     f.document.tables.push(effects);
     f.document.menus = [
       {
         id: 'MAIN',
         name: 'Main',
-        functions: [list.id, f.root.id],
+        functions: [list.id, f.root.id, short.id],
         options: [
           { functionId: list.id, index: '1' },
           { functionId: f.root.id, index: '2' },
+          { functionId: short.id, index: '3' },
         ],
       },
     ];
@@ -609,7 +643,7 @@ test.each(
       using observer = new DatabaseSync(path);
       const data = quoteIdentifier(physicalTable(observer, doc.id, f.table.id));
       const effect = quoteIdentifier(physicalTable(observer, doc.id, effects.id));
-      for (let n = 1; n <= last; n++)
+      for (let n = 1; n <= (mode === 'conflict' ? (bypass ? 3 : 101) : last); n++)
         observer
           .prepare(`INSERT INTO ${data} (ID,"COUNT",NOTE) VALUES (?,?,?)`)
           .run(n, n, 'row' + n);
@@ -620,9 +654,13 @@ test.each(
           .all()
           .map(({ NOTE }) => NOTE),
         audit: db
-          .prepare('SELECT operation FROM xtea_app_history ORDER BY rowid')
+          .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY rowid')
           .all()
-          .map(({ operation }) => operation),
+          .map(({ operation, before_json, after_json }) => ({
+            operation,
+            before: JSON.parse(String(before_json)),
+            after: JSON.parse(String(after_json)),
+          })),
         versions: db
           .prepare('SELECT record_key,token FROM xtea_app_versions ORDER BY record_key')
           .all(),
@@ -669,8 +707,10 @@ test.each(
         retry?: string,
         from = headers,
         refresh = search,
+        method = 'GET',
       ) =>
         app.request(`${base}${list.id}/records?refresh=${refresh}${suffix}`, {
+          method,
           headers: {
             ...from,
             origin,
@@ -680,6 +720,63 @@ test.each(
               : {}),
           },
         });
+      expect((await get('head', '', undefined, headers, search, 'HEAD')).status).toBe(
+        runtime ? 403 : 405,
+      );
+      expect(snapshot(observer)).toEqual(durable);
+      if (mode === 'history') {
+        const pref =
+          '&remember=true&filters=' + encodeURIComponent(JSON.stringify({ '0': 'row1' }));
+        const remembered = await get('remember', pref);
+        expect(remembered.status, await remembered.clone().text()).toBe(200);
+        const preference = () => {
+          using db = new DatabaseSync(path + '.filters', { readOnly: true });
+          return db
+            .prepare(
+              `SELECT user,function,source,value FROM ${runtime ? 'filter_values' : 'owner_filter_values'}`,
+            )
+            .all();
+        };
+        const saved = [
+          {
+            user: runtime ? 'alice' : 'owner',
+            function: list.id,
+            source: f.table.id + '.NOTE',
+            value: 'row1',
+          },
+        ];
+        expect(preference()).toEqual(saved);
+        const client = scope.mock.calls.at(-1)![1];
+        const workspace = store.sessionWorkspaces.lookup(
+          store.activeApplication(project, client).session.id,
+        )!;
+        const loan = workspace.port.borrow({
+          session: workspace.coordinator.session,
+          ownerId: randomUUID(),
+        });
+        if (loan.kind !== 'borrowed') throw Error('Expected pending history workspace');
+        try {
+          const pending = snapshot(loan.borrow.view);
+          expect(pending.rows).toEqual(['A', 'X']);
+          expect(pending.audit).toHaveLength(1);
+          expect(pending.versions).toHaveLength(1);
+          expect(
+            observer.prepare('SELECT COUNT(*) AS n FROM xtea_workspace_receipts').get()?.n,
+          ).toBe(0);
+        } finally {
+          expect(workspace.port.returnBorrow(loan.borrow).kind).toBe('returned');
+        }
+        expect(
+          (await get('bad', '&remember=true&filters=not-json', undefined, headers, randomUUID()))
+            .status,
+        ).not.toBe(200);
+        expect(preference()).toEqual(saved);
+        const reopened = await get('open', '', undefined, headers, randomUUID());
+        expect(reopened.status, await reopened.clone().text()).toBe(200);
+        expect(await reopened.json()).toMatchObject({ filterDefaults: { '0': 'row1' } });
+        expect(snapshot(observer)).toEqual(durable);
+        return;
+      }
       const first = await get('first');
       expect(first.status, await first.clone().text()).toBe(200);
       expect(await first.json()).toMatchObject({
@@ -707,7 +804,17 @@ test.each(
       const a = privateImage();
       expect(a).toEqual({
         rows: ['A', 'X'],
-        audit: ['operator-update'],
+        audit: [
+          {
+            operation: 'operator-update',
+            before: expect.objectContaining({
+              rows: [expect.objectContaining({ ID: '1', NOTE: 'P' })],
+            }),
+            after: expect.objectContaining({
+              rows: [expect.objectContaining({ ID: '1', NOTE: 'A' })],
+            }),
+          },
+        ],
         versions: [{ record_key: '["1"]', token: expect.any(String) }],
       });
       const receipts = () =>
@@ -740,7 +847,8 @@ test.each(
         expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
         return;
       }
-      if (mode === 'conflict') observer.exec(`UPDATE ${effect} SET NOTE='changed' WHERE ID=2`);
+      if (['conflict', 'revoke', 'shutdown'].includes(mode))
+        observer.exec(`UPDATE ${effect} SET NOTE='changed' WHERE ID=2`);
       if (mode === 'close') {
         const otherWrite = await rootStart(other, 'write');
         expect(otherWrite.status, await otherWrite.clone().text()).toBe(200);
@@ -756,7 +864,7 @@ test.each(
         expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
         return;
       }
-      if (mode === 'conflict') {
+      if (['conflict', 'revoke', 'shutdown'].includes(mode)) {
         expect(second.status, await second.clone().text()).toBe(409);
         const conflict = await second.json();
         expect(conflict).toMatchObject({
@@ -776,22 +884,170 @@ test.each(
         expect((await get('next', suffix, 'foreign', other)).status).toBe(409);
         expect(snapshot(observer)).toEqual({ ...durable, rows: ['P', 'changed'] });
         expect(receipts()).toEqual([]);
+        if (mode === 'revoke' || mode === 'shutdown') {
+          let unblock!: () => void, entered!: () => void;
+          const hold = new Promise<void>((resolve) => {
+            unblock = resolve;
+          });
+          const disposing = new Promise<void>((resolve) => {
+            entered = resolve;
+          });
+          const dispose = OwnedListInvocation.prototype.disposeWorkspace;
+          const reader = vi
+            .spyOn(OwnedListInvocation.prototype, 'disposeWorkspace')
+            .mockImplementationOnce(async function (this: OwnedListInvocation) {
+              entered();
+              await hold;
+              await dispose.call(this);
+            });
+          const otherDrain = vi
+            .spyOn(
+              store as unknown as { closeWorkspaceDirectRecords(): Promise<void> },
+              'closeWorkspaceDirectRecords',
+            )
+            .mockRejectedValueOnce(Error('other drain failed'));
+          const teardown = (
+            mode === 'shutdown'
+              ? store.closeExecutions()
+              : store.revokeAuthenticatedSession(expectedClient.split(':')[1]!)
+          ).catch((error) => error);
+          try {
+            await disposing;
+            expect(store.sessionWorkspaces.lookup(id)).toBe(entry);
+            expect(await (await get('next', suffix)).json()).not.toHaveProperty('records');
+            expect(store.sessionWorkspaces.lookup(id)).toBe(entry);
+          } finally {
+            unblock();
+            await teardown;
+            reader.mockRestore();
+            otherDrain.mockRestore();
+          }
+          expect(await teardown).toBeInstanceOf(Error);
+          expect(store.sessionWorkspaces.lookup(id)).toBeUndefined();
+          expect(snapshot(observer)).toEqual({ ...durable, rows: ['P', 'changed'] });
+          expect(receipts()).toEqual([]);
+          return;
+        }
         // The real port validates against the exact committed baseline on retry.
         mayRetry = true;
         expect(await (await get('next', suffix, 'still-conflicted')).json()).toEqual(conflict);
         observer.exec(`UPDATE ${effect} SET NOTE='X' WHERE ID=2`);
-        second = await get('next', suffix, 'resolved');
+        let release!: () => void, reached!: () => void;
+        const hold = new Promise<void>((done) => {
+          release = done;
+        });
+        const resumed = new Promise<void>((done) => {
+          reached = done;
+        });
+        const evaluate = RuleExecution.prototype.evaluateAsync;
+        const after = vi
+          .spyOn(RuleExecution.prototype, 'evaluateAsync')
+          .mockImplementation(async function (this: RuleExecution, ...args) {
+            const result = await evaluate.apply(this, args);
+            if (
+              args[1].id === list.id &&
+              runtimeSession(entry.view).attributes.W2_FINALLY === 'yes'
+            ) {
+              reached();
+              await hold;
+            }
+            return result;
+          });
+        const resolving = Promise.resolve(get('next', suffix, 'resolved'));
+        try {
+          await Promise.race([
+            resumed,
+            resolving.then(() => {
+              throw Error('retry did not resume the held rule');
+            }),
+          ]);
+          expect(await (await get('next', suffix)).json()).toEqual(conflict);
+          expect(await (await get('next', suffix, 'still-conflicted')).json()).toEqual(conflict);
+          expect(receipts()).toHaveLength(1);
+        } finally {
+          release();
+          second = await resolving;
+          after.mockRestore();
+        }
+        const heldPage = await second.clone().json();
+        let releaseLater!: () => void, reachedLater!: () => void;
+        const laterHold = new Promise<void>((done) => {
+          releaseLater = done;
+        });
+        const laterEntered = new Promise<void>((done) => {
+          reachedLater = done;
+        });
+        const laterSpy = vi
+          .spyOn(RuleExecution.prototype, 'evaluateAsync')
+          .mockImplementationOnce(async function (this: RuleExecution, ...args) {
+            reachedLater();
+            await laterHold;
+            return evaluate.apply(this, args);
+          });
+        const later = Promise.resolve(get('later', `&more=true&offset=${bypass ? 2 : 100}`));
+        try {
+          await Promise.race([
+            laterEntered,
+            later.then(() => {
+              throw Error('later window was not held');
+            }),
+          ]);
+          expect(await (await get('next', suffix, 'resolved')).json()).toEqual(heldPage);
+          expect(receipts()).toHaveLength(1);
+        } finally {
+          releaseLater();
+          await later;
+          laterSpy.mockRestore();
+        }
+        expect((await later).status).toBe(200);
       }
       expect(second.status, await second.clone().text()).toBe(200);
       const page = await second.json();
-      expect(page).toMatchObject({ hasMore: false });
+      expect(page).toMatchObject({ hasMore: mode === 'conflict' });
       expect(await (await get('next', suffix)).json()).toEqual(page);
+      if (mode === 'eof' || mode === 'reclaim') {
+        expect(privateImage()).toEqual(a);
+        expect(snapshot(observer)).toEqual(durable);
+        expect(receipts()).toEqual([]);
+        if (mode === 'eof') {
+          expect(runtimeSession(entry.view).attributes.W2_CONTINUED).toBe('yes');
+          const feedback = await app.request(base + 'host-feedback', {
+            headers: { ...headers, origin },
+          });
+          expect(await feedback.text()).toMatch(/primary-key.*診断/);
+        } else {
+          for (let i = 0; i < 8; i++) {
+            const fill = await app.request(base + short.id + '/records', {
+              headers: { ...headers, 'x-xtea-tab': randomUUID(), origin },
+            });
+            expect(fill.status, await fill.clone().text()).toBe(200);
+          }
+          expect((await get('old', suffix)).status).toBe(409);
+          expect(privateImage()).toEqual(a);
+          const fresh: Record<string, string> = namespace();
+          if (runtime) fresh['x-xtea-runtime-lifetime'] = headers['x-xtea-runtime-lifetime']!;
+          for (const fn of [short.id, list.id]) {
+            const response = await app.request(base + fn + '/records', {
+              headers: { ...fresh, origin },
+            });
+            expect(response.status, await response.clone().text()).toBe(200);
+          }
+        }
+        const end = await rootStart(headers);
+        expect(await end.json()).toMatchObject({ status: 'completed' });
+        expect(snapshot(observer)).toEqual(a);
+        expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
+        return;
+      }
       if (mode === 'conflict')
         expect(await (await get('next', suffix, 'resolved')).json()).toEqual(page);
       expect(snapshot(observer)).toEqual(a);
       const pending = privateImage();
       expect(pending.rows).toEqual(['A', 'X', 'B']);
-      expect(pending.audit).toEqual(['operator-update', 'operator-insert']);
+      expect(pending.audit.map(({ operation }) => operation)).toEqual([
+        'operator-update',
+        'operator-insert',
+      ]);
       expect(pending.versions).toHaveLength(2);
       expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
       const end = await rootStart(headers);

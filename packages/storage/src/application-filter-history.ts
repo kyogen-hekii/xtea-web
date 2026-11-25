@@ -107,11 +107,31 @@ function withHistory<T>(
   }
 }
 
+// Only a registered workspace list supplies this read-through binding. It
+// resolves history on the committed project connection, never on its image.
+const workspaceHistory = new WeakMap<DatabaseSync, (functionId: unknown) => RecordValues>();
+export function withWorkspaceFilterHistory<T>(
+  db: DatabaseSync,
+  read: (functionId: unknown) => RecordValues,
+  action: () => T,
+): T {
+  const previous = workspaceHistory.get(db);
+  workspaceHistory.set(db, read);
+  try {
+    return action();
+  } finally {
+    if (previous) workspaceHistory.set(db, previous);
+    else workspaceHistory.delete(db);
+  }
+}
+
 export function getFilterValueMap(
   db: DatabaseSync,
   document: ModelDocument,
   functionId: unknown,
 ): RecordValues {
+  const read = workspaceHistory.get(db);
+  if (read && document.attributes.UserFilterValueTable) return read(functionId);
   const context = historyContext(db, document);
   if (!context) return {};
   const values: RecordValues = Object.create(null);

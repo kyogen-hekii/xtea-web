@@ -50,6 +50,9 @@ import { validateReturnMap } from './application-argument-contracts';
 import { BorrowedXf000Execution, NativeFunctionDispatchError } from './application-execution';
 import type { MapTransfer } from './application-map-transfer';
 import { functionStartIssues } from './application-script-source';
+import { withWorkspaceFilterHistory } from './application-filter-history';
+import { IndependentNativeException, type SqliteWorkspaceView } from './sqlite-workspace-image';
+import type { RecordValues } from '@xtea/model';
 
 /** Standalone HTTP adapter for the same accepted-row cursor used by native lists.
  * Retains the real VM/connection, not a replayable list of prior rule inputs.
@@ -195,6 +198,8 @@ export type WorkspaceListControls = Readonly<{
   bindView: (view: DatabaseSync) => void;
   authorizeRetry: (conflict: WorkspaceMergeConflict) => void;
   onReceipt: (receipt: WorkspaceCommitReceipt) => void;
+  onDiagnostic: (message: string) => void;
+  history: (owner: TransactionOwner, values?: RecordValues) => RecordValues;
 }>;
 export type WorkspaceListConflict = Readonly<{ kind: 'checkpoint-conflict'; checkpointId: string }>;
 export type WorkspaceListReply = CachedListReply | WorkspaceListConflict;
@@ -229,6 +234,7 @@ type ListWindow = {
   input: CachedListRequest['query'];
   result: Promise<CachedListReply>;
   next: ReturnType<typeof deferred<WorkspaceListConflict>>;
+  original?: WorkspaceListConflict;
   blocked?: { conflict: WorkspaceMergeConflict; resume: (fault?: Error) => void };
 };
 
@@ -260,6 +266,11 @@ export class OwnedListInvocation {
   #diagnostics: string[] = [];
   #busy = false;
   #window?: ListWindow;
+  #history: RecordValues = {};
+  #conflictedOperations = new Map<
+    string,
+    { input: CachedListRequest['query']; delivery: WorkspaceListReply }
+  >();
   #retries = new Map<
     string,
     {
@@ -317,7 +328,13 @@ export class OwnedListInvocation {
       )
         throw terminalHostError(new Error('Cached list has an invalid workspace view.'));
       authorizeConnection(db);
-      return read(db);
+      return this.workspace
+        ? withWorkspaceFilterHistory(
+            db,
+            () => this.#history,
+            () => read(db),
+          )
+        : read(db);
     });
   }
 
@@ -355,10 +372,11 @@ export class OwnedListInvocation {
     id: string,
     ownership: CachedListOwner,
     retry?: { id: string; checkpointId: string },
+    remember = false,
   ): Promise<WorkspaceListReply> {
     ownership.authorize(this.functionId);
     const window = this.#window;
-    if (window && (window.id !== id || !isDeepStrictEqual(input, window.input))) throw staleList();
+    const matches = window?.id === id && isDeepStrictEqual(input, window.input);
     const deliver = async (result: Promise<WorkspaceListReply>) => {
       const value = await result;
       ownership.authorize(this.functionId);
@@ -380,6 +398,7 @@ export class OwnedListInvocation {
       const blocked = window?.blocked;
       if (
         !window ||
+        !matches ||
         blocked?.conflict.checkpoint.checkpointId !== retry.checkpointId ||
         this.#retries.size >= 10_000
       )
@@ -406,15 +425,22 @@ export class OwnedListInvocation {
       }
       return deliver(result);
     }
-    if (window) {
-      if (!window.blocked) throw staleList();
-      return deliver(window.next.promise);
+    const prior = this.#conflictedOperations.get(id);
+    if (prior) {
+      if (!isDeepStrictEqual(prior.input, input)) throw staleList();
+      return deliver(Promise.resolve(prior.delivery));
     }
+    if (window) throw staleList();
     const next = deferred<WorkspaceListConflict>();
     // A retained VM can reach the checkpoint before query() yields. Install
     // the window before admitting any guest work.
     const result = Promise.resolve()
-      .then(() => this.query(input, id, ownership))
+      .then(() => this.query(input, id, ownership, undefined, remember))
+      .then((delivery) => {
+        if (this.#conflictedOperations.has(id))
+          this.#conflictedOperations.set(id, { input, delivery });
+        return delivery;
+      })
       .finally(() => {
         this.#window = undefined;
       });
@@ -428,10 +454,15 @@ export class OwnedListInvocation {
     resume: (fault?: Error) => void,
   ) {
     window.blocked = { conflict, resume };
-    window.next.resolve({
+    const delivery = {
       kind: 'checkpoint-conflict',
       checkpointId: conflict.checkpoint.checkpointId,
-    });
+    } as const;
+    if (!window.original) {
+      window.original = delivery;
+      this.#conflictedOperations.set(window.id, { input: window.input, delivery });
+    }
+    window.next.resolve(delivery);
   }
 
   #resumeCheckpoint(outcome: Parameters<typeof listOutcome>[1], resume: (fault?: Error) => void) {
@@ -459,6 +490,7 @@ export class OwnedListInvocation {
     operationId: string,
     { authorize, currentView }: CachedListOwner,
     authorizeDelivery?: () => void,
+    remember = false,
   ): Promise<CachedListReply> {
     authorize(this.functionId);
     if (this.#busy || this.failed) throw staleList();
@@ -540,7 +572,10 @@ export class OwnedListInvocation {
         this.#owner = loan.owner;
       }
       const owner = this.#owner!;
-      if (this.workspace) tx.manual(owner, (db) => this.workspace!.bindView(db));
+      if (this.workspace) {
+        tx.manual(owner, (db) => this.workspace!.bindView(db));
+        this.#history = this.workspace.history(owner);
+      }
       const rewind = () => {
         view(assertTransactionCheckpointAllowed);
         const outcome = tx.rewind(owner);
@@ -593,6 +628,21 @@ export class OwnedListInvocation {
           {
             withView: (read) => this.#view(this.#authorize!, read),
             classify: (db, request) => classifyTableOperatorConstruction(db, document, request),
+            execute: this.workspace
+              ? (request) =>
+                  view((db) => {
+                    try {
+                      return (db as SqliteWorkspaceView).execute({
+                        input: request,
+                        functionId: fn.id,
+                        statement: { notice: this.workspace!.onDiagnostic },
+                      });
+                    } catch (error) {
+                      if (error instanceof IndependentNativeException) throw error.error;
+                      throw terminalHostError(error);
+                    }
+                  })
+              : undefined,
             independent: this.independentOperators?.(
               () => owner,
               () => this.#authorize!(this.functionId),
@@ -748,6 +798,13 @@ export class OwnedListInvocation {
               ),
             )
           : next.records;
+      if (this.workspace && !previous && remember) {
+        authorize(this.functionId);
+        this.workspace.history(owner, {
+          ...next.filterDefaults,
+          ...JSON.parse(input.filters ?? '{}'),
+        });
+      }
       this.#all = {
         ...next,
         records: this.bypass ? [] : records,

@@ -194,6 +194,7 @@ import {
   type CachedListRequest,
 } from './application-list-invocation';
 import { runtimePreparation, runtimeUserPreparation } from './application-preparation';
+import { getFilterValueMap, saveFilterValues } from './application-filter-history';
 import type { ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
 export { defaultReportAdapters, formatReportData } from './application-report-adapters';
@@ -2871,6 +2872,7 @@ export class ProjectStore {
       reader: OwnedListInvocation;
       ownership: CachedListOwner;
       turn?: object;
+      expiry?: ReturnType<typeof setTimeout>;
     }
   >();
   private readonly workspaceListSearches = new WeakMap<
@@ -2895,11 +2897,15 @@ export class ProjectStore {
     const identity = this.authenticatedContext(project, client);
     if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
     authorizeFunction();
-    const { refresh, remember: _remember, sort, ...rest } = query;
+    const { refresh, remember, sort, ...rest } = query;
     const input = { ...rest, ...(sort ? { sort } : {}) };
-    const searchId =
-      refresh ??
-      JSON.stringify({ ...input, offset: undefined, more: undefined, readAll: undefined });
+    const searchId = JSON.stringify([
+      fn,
+      refresh ?? null,
+      refresh === undefined
+        ? { ...input, offset: undefined, more: undefined, readAll: undefined }
+        : null,
+    ]);
     if (
       !operationId ||
       operationId.length > 256 ||
@@ -2948,6 +2954,23 @@ export class ProjectStore {
       const registration = this.sessionWorkspaces.lookup(session.id)!;
       const { coordinator } = registration;
       let seen = this.workspaceListSearches.get(coordinator);
+      if (!entry && this.workspaceLists.size >= 8 && !seen?.has(searchId)) {
+        // Reclaim only a finished reader under pressure. Do not evict a parked
+        // continuation or release another root's reservation.
+        for (const [oldKey, old] of this.workspaceLists) {
+          if (
+            old.turn ||
+            old.reader.workspacePending ||
+            old.reader.needsReturn ||
+            this.workspaceTurns.has(oldKey)
+          )
+            continue;
+          old.reader.close();
+          clearTimeout(old.expiry);
+          this.workspaceLists.delete(oldKey);
+          break;
+        }
+      }
       if (
         seen?.has(searchId) ||
         (seen?.size ?? 0) >= 1000 ||
@@ -2992,6 +3015,38 @@ export class ProjectStore {
           onReceipt: (receipt) => {
             if (receipt.changedRows) this.invalidateListingCache(project);
           },
+          onDiagnostic: (message) => {
+            authorize();
+            try {
+              this.hostFeedbackJournal.add(project, client, { message });
+            } catch (error) {
+              if (!(error instanceof StorageError) || error.status !== 503) throw error;
+            }
+          },
+          history: (owner, values) => {
+            if (!document.attributes.UserFilterValueTable || definition.type !== 'XF100') return {};
+            const result = coordinator.independentTurn(owner, (origin) =>
+              registration.port.inspectIndependent(
+                coordinator.session,
+                origin,
+                authorize,
+                (db, active) => {
+                  bindSession(db, this.sessions.get(key)!, active);
+                  if (!values) return getFilterValueMap(db, active, fn);
+                  const activeFn = active.functions.find(({ id }) => id === fn)!;
+                  const table = active.tables.find(({ id }) => id === activeFn.table)!;
+                  saveFilterValues(db, active, table, activeFn, values);
+                  return {};
+                },
+              ),
+            );
+            if (result.kind !== 'inspected') {
+              if (result.kind === 'terminal' && result.fault?.kind === 'failed')
+                throw result.fault.cause;
+              throw new StorageError('検索履歴を利用できません。', 409);
+            }
+            return result.value;
+          },
         },
       );
       entry = {
@@ -3007,6 +3062,7 @@ export class ProjectStore {
     if (!reader.workspacePending) {
       if (this.workspaceTurns.has(key) || this.runningProjects.has(project))
         throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+      clearTimeout(entry.expiry);
       entry.turn = {};
       this.workspaceTurns.set(key, project);
     }
@@ -3023,11 +3079,26 @@ export class ProjectStore {
           },
         },
         retry,
+        !!refresh && (remember === true || remember === 'true'),
       );
     } finally {
       if (turn && entry.turn === turn && !reader.workspacePending) {
         entry.turn = undefined;
         this.workspaceTurns.delete(key);
+        if (!reader.needsReturn && this.workspaceLists.get(key) === entry) {
+          const completed = entry;
+          completed.expiry = setTimeout(() => {
+            if (
+              this.workspaceLists.get(key) === completed &&
+              !completed.turn &&
+              !reader.workspacePending &&
+              !reader.needsReturn
+            ) {
+              reader.close();
+              this.workspaceLists.delete(key);
+            }
+          }, 300000).unref();
+        }
       }
     }
   }
@@ -3039,6 +3110,7 @@ export class ProjectStore {
     if (!entry) return;
     if (entry.reader.workspacePending) throw new StorageError('一覧を読取中です。', 409);
     entry.reader.close();
+    clearTimeout(entry.expiry);
     this.workspaceLists.delete(key);
   }
 
@@ -3046,9 +3118,10 @@ export class ProjectStore {
     const results = await Promise.allSettled(
       [...this.workspaceLists].map(async ([key, entry]) => {
         if (prefix !== undefined && !entry.client.startsWith(prefix)) return;
+        clearTimeout(entry.expiry);
         await entry.reader.disposeWorkspace();
         this.workspaceLists.delete(key);
-        this.workspaceTurns.delete(key);
+        if (entry.turn) this.workspaceTurns.delete(key);
       }),
     );
     const failures = results.flatMap((result) =>

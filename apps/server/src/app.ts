@@ -1733,6 +1733,8 @@ export function createApp(
             ? options.directListBypass?.(project, client, functionId, query.refresh)
             : undefined;
         const operation = c.req.header('x-xtea-list-operation');
+        if (store.sessionWorkspaceRootsEnabled && c.req.method === 'HEAD')
+          return c.json({ error: 'GET を使用してください。' }, 405, { Allow: 'GET' });
         if (store.sessionWorkspaceRootsEnabled && c.req.method === 'GET') {
           const retryId = c.req.header('x-xtea-list-retry');
           const checkpointId = c.req.header('x-xtea-list-checkpoint');
