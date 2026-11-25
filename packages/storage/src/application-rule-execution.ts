@@ -3794,6 +3794,7 @@ export type SyncOwnedLease = Readonly<{
       step?: import('./application-workspace-port').WorkspaceStep;
     },
     approval?: import('./application-workspace-port').WorkspaceStep,
+    lane?: 'preview',
   ) => SyncOwnedActionResult<T>;
   dispose: () => void;
 }>;
@@ -3867,6 +3868,7 @@ export function withOwnedReadRules<T, Prepared>(
   let closed = false;
   let closing = false;
   let commitMissing = false;
+  let previewTurn = false;
   let admissionRefusal = false;
   let inputRefusal = false;
   let sublistReply: 'ERROR' | 'EXIT' | undefined;
@@ -3887,7 +3889,7 @@ export function withOwnedReadRules<T, Prepared>(
         live.document !== session.definitionId ||
         live.revision !== session.definitionRevision ||
         TableEvaluators.inOperation(db) ||
-        isTransactionCheckpointProhibited(db) ||
+        (!previewTurn && isTransactionCheckpointProhibited(db)) ||
         isOfferProjection(db) ||
         operatorStatementTurn(db)
       )
@@ -4112,7 +4114,7 @@ export function withOwnedReadRules<T, Prepared>(
     const lease: SyncOwnedLease = Object.freeze<SyncOwnedLease>({
       authorize: () => authorize(functionId),
       ended: () => ended,
-      act: (prepare, run, approval) => {
+      act: (prepare, run, approval, lane) => {
         authorize(functionId);
         if (
           !wait ||
@@ -4143,10 +4145,12 @@ export function withOwnedReadRules<T, Prepared>(
         }
         try {
           const decision = (() => {
-            realWriteTurn = true;
+            previewTurn = lane === 'preview';
+            realWriteTurn = !previewTurn;
             try {
               return run(input);
             } finally {
+              previewTurn = false;
               realWriteTurn = false;
             }
           })();

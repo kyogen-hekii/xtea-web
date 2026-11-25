@@ -48,6 +48,8 @@ test.each([
   ['release', true],
   ['alias', true],
   ['alias-off', true],
+  ['row', false],
+  ['row', true],
 ] as const)('W1c real aggregate %s (imported and runtime=%s)', async (action, runtime) => {
   const root = mkdtempSync(join(tmpdir(), 'w1c-real-aggregate-'));
   let approveRetry = false;
@@ -101,6 +103,21 @@ test.each([
       ),
     );
     detailTable!.scripts.push(script('AD', '', mark('AD')));
+    if (action === 'row')
+      detailTable!.scripts.push(
+        script(
+          'BC',
+          '',
+          `
+      if (${detailTable!.id}_LABEL.value==='draft') {
+        var op=instance.createTableOperator('UPDATE','${notes!.id}');
+        op.addKeyValue('DAY','2026-11-01');op.setValueOf('TEXT','trial SQL');
+        if(op.execute()!==1) throw Error('trial write did not execute');
+        ${detailTable!.id}_LABEL.value='trial offered';
+      }
+    `,
+        ),
+      );
     headerTable!.scripts.push(script('BU', 'AS()', mark('BU')), script('AU', '', mark('AU')));
     if (runtime) {
       const imported = importLegacyFiles({
@@ -231,6 +248,63 @@ test.each([
         .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
         .all()
         .map(({ body }) => JSON.parse(String(body)));
+    if (action === 'row') {
+      const before = read(observer);
+      const row = {
+        key,
+        revision: offer.revision,
+        offerRevision: offer.offerRevision,
+        rowId: randomUUID(),
+        version: 1,
+        values: { LABEL: 'draft' },
+      };
+      const preview = () => send(endpoint + '/row', 'POST', row, headers);
+      const response = await preview();
+      expect(response.status, await response.clone().text()).toBe(200);
+      const result = await response.json();
+      expect(result.values[detailTable!.id + '.LABEL']).toBe('trial offered');
+      expect(await (await preview()).json()).toEqual(result);
+      expect((await send(endpoint + '/row', 'POST', row, { ...headers, ...peer })).status).toBe(
+        404,
+      );
+      expect(
+        (
+          await send(
+            endpoint + '/row',
+            'POST',
+            { ...row, version: 2, offerRevision: '0'.repeat(64) },
+            headers,
+          )
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await send(
+            endpoint + '/row',
+            'POST',
+            { ...row, values: { LABEL: 'changed replay' } },
+            headers,
+          )
+        ).status,
+      ).toBe(409);
+      expect(read(observer)).toEqual(before);
+      expect(receipts()).toEqual([]);
+      const sessions = Reflect.get(store, 'sessions') as Map<string, { id: string }>;
+      const session = [...sessions].find(([identity]) => identity.includes(tab))?.[1];
+      expect(session).toBeDefined();
+      const registration = store.sessionWorkspaces.lookup(session!.id)!;
+      const loan = registration.port.borrow({
+        session: registration.coordinator.session,
+        ownerId: randomUUID(),
+      });
+      if (loan.kind !== 'borrowed') throw new Error('preview did not return its borrow');
+      try {
+        expect(read(loan.borrow.view)).toEqual(before);
+      } finally {
+        expect(registration.port.returnBorrow(loan.borrow).kind).toBe('returned');
+      }
+      return;
+    }
     if (action === 'save' || action === 'alias') {
       const checked = await send(endpoint + '/check', 'POST', draft, {
         ...headers,

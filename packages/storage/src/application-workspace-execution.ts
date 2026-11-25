@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { ExecutionReply, ExecutionState, ScriptParameters } from '@xtea/model';
+import type { AppPage, ExecutionReply, ExecutionState, ScriptParameters } from '@xtea/model';
 import {
   BorrowedXf000Execution,
   retireBorrowedWait,
@@ -28,6 +28,11 @@ function response<T>() {
 }
 
 type Pending = NonNullable<ExecutionState['pending']>;
+type QueryPageInput = NonNullable<ExecutionReply['query']>;
+export type WorkspaceQueryResult =
+  | AppPage
+  | { kind: 'closed' }
+  | ({ kind: 'checkpoint-conflict' } & NonNullable<ExecutionState['checkpointConflict']>);
 
 function headerPresentation(
   dialog: NonNullable<Parameters<NonNullable<BorrowedXf000Options['header']>>[0]['dialog']>,
@@ -47,7 +52,7 @@ export class WorkspaceExecution {
   }
   readonly outputExcel = unavailable;
   readonly output = unavailable;
-  readonly query = unavailable; // synchronous read endpoint is W1b
+  readonly query = unavailable; // the legacy in-process synchronous API cannot suspend on conflict
   readonly hostChooserField = unavailable;
   readonly rememberHostChoice = unavailable;
   #console?: BorrowedConsoleOffer;
@@ -72,6 +77,7 @@ export class WorkspaceExecution {
     this.#historyExpired = true;
     this.#replies.clear();
     this.#retryAttempts.clear();
+    this.#queries.clear();
     this.#originalConflict = undefined;
     this.#run.expireConsoleReplay();
   }
@@ -83,6 +89,12 @@ export class WorkspaceExecution {
   #next = response<ExecutionState>();
   #reply?: { reject: (error: unknown) => void; send: (input: ExecutionReply) => void };
   readonly #replies = new Map<string, { input: ExecutionReply; result: Promise<ExecutionState> }>();
+  #queryDispatch = false;
+  #queries = new Map<
+    string,
+    { functionId: string; query: QueryPageInput; result: Promise<WorkspaceQueryResult> }
+  >();
+  #autoSelection?: { stepId: string; result: Promise<ExecutionState> };
   #conflict?: WorkspaceMergeConflict;
   #originalConflict?: ExecutionState;
   readonly #retryAttempts = new Map<
@@ -188,8 +200,17 @@ export class WorkspaceExecution {
             }
             return unavailable(); // Unloaded supports only EXIT or cancel.
           }),
-        selection: ({ stepId, functionId: id, metadata, page, diagnostic, message }) =>
-          this.#present(
+        selection: ({
+          stepId,
+          functionId: id,
+          metadata,
+          page,
+          diagnostic,
+          message,
+          selectable,
+          autoSelection,
+        }) => {
+          const waiting = this.#present(
             stepId,
             {
               kind: 'selection',
@@ -205,10 +226,31 @@ export class WorkspaceExecution {
             (reply) => {
               if (reply.cancel) return { action: 'close' } as const;
               if (reply.action === 'selectionQuery' && reply.query)
-                return { action: 'search', operationId: stepId, query: reply.query } as const;
+                return {
+                  action: 'search',
+                  operationId: stepId,
+                  query: reply.query,
+                  deferAuto: this.#queryDispatch,
+                } as const;
+              if (
+                reply.selection &&
+                selectable.some((row) => isDeepStrictEqual(row, reply.selection))
+              )
+                return { action: 'select', ...reply.selection } as const;
               return unavailable();
             },
-          ),
+          );
+          if (autoSelection) {
+            const result = Promise.resolve().then(() =>
+              this.reply({ stepId, selection: autoSelection, cancel: false, values: {} }),
+            );
+            // Cancellation or revoked authorization can race delivery. The HTTP
+            // waiter observes the failure, but must not leave an unhandled job.
+            void result.catch(() => {});
+            this.#autoSelection = { stepId, result };
+          }
+          return waiting;
+        },
       },
       functionId,
       input,
@@ -506,6 +548,52 @@ export class WorkspaceExecution {
     return this.#next.promise;
   }
 
+  queryFunction(stepId: string) {
+    this.assertPresentation();
+    const prior = this.#queries.get(stepId);
+    const pending = this.state.pending;
+    if (prior) return prior.functionId;
+    if (pending?.stepId === stepId && pending.dialog.kind === 'selection')
+      return pending.dialog.functionId;
+    throw new StorageError('この検索要求は終了しています。', 409);
+  }
+
+  queryPage(stepId: string, query: QueryPageInput) {
+    const functionId = this.queryFunction(stepId);
+    this.#authorize('replay', functionId);
+    const prior = this.#queries.get(stepId);
+    if (prior) {
+      if (!isDeepStrictEqual(prior.query, query))
+        throw new StorageError('同じ入力IDで異なる検索条件は送信できません。', 409);
+      return prior.result;
+    }
+    if (this.#queries.size >= 128) throw new StorageError('検索回数が上限を超えました。', 422);
+    let delivery;
+    this.#queryDispatch = true;
+    try {
+      delivery = this.reply({ stepId, action: 'selectionQuery', query, cancel: false, values: {} });
+    } finally {
+      this.#queryDispatch = false;
+    }
+    const result = delivery.then(async (state): Promise<WorkspaceQueryResult> => {
+      const page = state.pending?.dialog.kind === 'selection' && state.pending.dialog.page;
+      const current = await this.#afterAutoSelection(state);
+      this.#authorize('replay', functionId);
+      if (current.checkpointConflict)
+        return { kind: 'checkpoint-conflict', ...current.checkpointConflict };
+      if (current.status === 'failed' || (!page && current.pending?.dialog.kind === 'selection'))
+        throw new StorageError('一覧を読み取れませんでした。', 422);
+      return page || { kind: 'closed' };
+    });
+    this.#queries.set(stepId, { functionId, query: structuredClone(query), result });
+    return result;
+  }
+
+  #afterAutoSelection(state: ExecutionState) {
+    const auto = this.#autoSelection;
+    return auto && auto.stepId === state.pending?.stepId ? auto.result : state;
+  }
+
   #consoleReply(
     offer: BorrowedConsoleOffer,
     action: Parameters<BorrowedXf000Execution['replyConsole']>[1],
@@ -557,14 +645,15 @@ export class WorkspaceExecution {
     this.#conflict = undefined;
     const next = (this.#next = response<ExecutionState>());
     this.#set({ status: 'running', error: undefined, checkpointConflict: undefined }, false);
-    this.#retryAttempts.set(retryId, { checkpointId, result: next.promise });
+    const result = next.promise.then((state) => this.#afterAutoSelection(state));
+    this.#retryAttempts.set(retryId, { checkpointId, result });
     const hidden = this.#releaseTimer !== undefined;
     const work = delivery.then(
       (outcome) => (hidden ? this.#settleHidden(outcome) : this.#settle(outcome)),
       (error: unknown) => (hidden ? this.#failTimer(error) : this.#fail(error)),
     );
     if (hidden) this.#timerWork = work;
-    return next.promise;
+    return result;
   }
 
   replayStart() {

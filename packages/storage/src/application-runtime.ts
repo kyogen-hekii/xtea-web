@@ -2143,9 +2143,24 @@ function readApplicationRecord(
   key: RecordValues,
   ending?: SyncReadEnding,
 ): AppRecord | undefined {
+  return runRuleSteps(
+    rules,
+    readApplicationRecordSteps(db, rules, document, table, fn, key, ending),
+  );
+}
+
+function* readApplicationRecordSteps(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  key: RecordValues,
+  ending?: SyncReadEnding,
+): RuleSteps<AppRecord | undefined> {
   const scope: RecordValues = {};
   const lookup = ending ? functionKeyFields(fn, table) : primaryKey(table);
-  const prepared = rules.evaluate(table, fn, key, 'BR', '', undefined, scope);
+  const prepared = yield [table, fn, key, 'BR', '', undefined, scope];
   let item: AppRecord;
   try {
     item = rules.listReadView(db, (view) =>
@@ -2171,7 +2186,16 @@ function readApplicationRecord(
   }
   for (const field of table.fields.filter((field) => field.virtual))
     item.values[field.id] = prepared[field.id] ?? null;
-  const values = readValues(db, rules, document, table, fn, item.values, undefined, scope);
+  const values = yield* readValueSteps(
+    db,
+    rules,
+    document,
+    table,
+    fn,
+    item.values,
+    undefined,
+    scope,
+  );
   if (ending?.isClosed()) return;
   return {
     ...item,
@@ -5420,6 +5444,7 @@ export function writeApplicationRecord(
   });
 }
 type SyncRecordOperation = 'create' | 'update' | 'delete';
+type DirectRecordOperation = SyncRecordOperation | 'read';
 export type SyncRecordOutcome =
   | { kind: 'closed'; returnMap: ScriptParameters }
   | { kind: 'checkpoint-conflict'; conflict: WorkspaceMergeConflict }
@@ -5428,6 +5453,11 @@ export type SyncRecordOutcome =
       value: { kind: 'written'; record: AppRecord | null; returnMap: ScriptParameters };
       receipt: WorkspaceCommitReceipt;
     };
+
+export type SyncRecordReadOutcome =
+  | Exclude<SyncRecordOutcome, { kind: 'action' }>
+  | { kind: 'read'; record: AppRecord };
+type DirectRecordOutcome = SyncRecordOutcome | SyncRecordReadOutcome;
 
 type DirectRecordOwner = SyncReadOwner & {
   authorizeRetry: (functionId: string, conflict?: WorkspaceMergeConflict) => void;
@@ -5460,19 +5490,105 @@ export function openSyncRecordOwner(
   onCommit: () => void,
 ) {
   type Turn = {
-    operation: SyncRecordOperation;
+    operation: DirectRecordOperation;
     input: RecordWrite;
-    delivery: ReturnType<typeof recordDelivery<SyncRecordOutcome>>;
+    delivery: ReturnType<typeof recordDelivery<DirectRecordOutcome>>;
     parked?: () => void;
     cancel?: () => void;
     closing?: boolean;
     finished?: Promise<void>;
     conflict?: WorkspaceMergeConflict;
-    original?: Promise<SyncRecordOutcome>;
-    retries?: Map<string, { checkpointId: string; result: Promise<SyncRecordOutcome> }>;
+    original?: Promise<DirectRecordOutcome>;
+    retries?: Map<string, { checkpointId: string; result: Promise<DirectRecordOutcome> }>;
   };
   const turns = new Map<string, Turn>();
   let active: Turn | undefined;
+  const run = (
+    operation: DirectRecordOperation,
+    id: string,
+    input: RecordWrite,
+    retry: boolean | DirectRecordRetry = false,
+  ): Promise<DirectRecordOutcome> => {
+    ownership.authorize(functionId);
+    const prior = turns.get(id);
+    if (prior) {
+      if (prior.operation !== operation || !isDeepStrictEqual(prior.input, input))
+        throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
+      if (typeof retry === 'object') {
+        const retries = (prior.retries ??= new Map());
+        const repeated = retries.get(retry.retryId);
+        if (repeated?.checkpointId === retry.checkpointId) return repeated.result;
+        if (
+          repeated ||
+          !prior.parked ||
+          prior.conflict?.checkpoint.checkpointId !== retry.checkpointId ||
+          retries.size >= 128
+        )
+          throw new StorageError('単票の確定要求が見つかりません。', 409);
+        ownership.authorizeRetry(functionId, prior.conflict);
+        prior.parked();
+        retries.set(retry.retryId, {
+          checkpointId: retry.checkpointId,
+          result: prior.delivery.promise,
+        });
+        return prior.delivery.promise;
+      }
+      if (retry) {
+        ownership.authorizeRetry(functionId, prior.conflict);
+        prior.parked?.();
+      }
+      return !retry && prior.original ? prior.original : prior.delivery.promise;
+    }
+    if (retry || active || (!ownership.reserve && turns.size >= 128))
+      throw new StorageError('単票の操作を続行できません。', 409);
+    const request = structuredClone(input);
+    const turn: Turn = {
+      operation,
+      input: request,
+      delivery: recordDelivery<DirectRecordOutcome>(),
+    };
+    const release = ownership.reserve?.(id);
+    // The durable claim survives eviction. A forgotten ID can only be refused,
+    // never dispatched again, even across Session/revision boundaries.
+    if (ownership.reserve && turns.size >= 128) turns.delete(turns.keys().next().value!);
+    turns.set(id, turn);
+    active = turn;
+    const settle = (result: DirectRecordOutcome | Error) => {
+      active = undefined;
+      release?.();
+      if (result instanceof Error) turn.delivery.reject(result);
+      else turn.delivery.resolve(result);
+    };
+    turn.finished = runSyncRecordWrite(
+      ownership,
+      functionId,
+      operation,
+      request,
+      onCommit,
+      (conflict, retryCheckpoint) => {
+        if (turn.closing) return Promise.reject(retireDirectRecord);
+        turn.conflict = conflict;
+        if (ownership.reserve) turn.original ??= turn.delivery.promise;
+        const continuation = recordDelivery<TransactionCheckpointOutcome>();
+        turn.parked = () => {
+          const outcome = retryCheckpoint();
+          if (outcome.kind === 'refused')
+            throw new StorageError('単票の確定を再開できません。', 409);
+          turn.parked = undefined;
+          turn.cancel = undefined;
+          turn.delivery = recordDelivery<DirectRecordOutcome>();
+          continuation.resolve(outcome);
+        };
+        turn.cancel = () => {
+          turn.cancel = turn.parked = undefined;
+          continuation.reject(retireDirectRecord);
+        };
+        turn.delivery.resolve({ kind: 'checkpoint-conflict', conflict });
+        return continuation.promise;
+      },
+    ).then(settle, (error) => settle(error instanceof Error ? error : terminalHostError(error)));
+    return turn.delivery.promise;
+  };
   return Object.freeze({
     projectId: ownership.coordinator.session.projectId,
     definitionId: ownership.coordinator.session.definitionId,
@@ -5485,91 +5601,29 @@ export function openSyncRecordOwner(
       running.cancel?.();
       await running.finished;
     },
-    run(
+    async run(
       operation: SyncRecordOperation,
       id: string,
       input: RecordWrite,
-      retry: boolean | DirectRecordRetry = false,
+      retry?: boolean | DirectRecordRetry,
     ): Promise<SyncRecordOutcome> {
-      ownership.authorize(functionId);
-      const prior = turns.get(id);
-      if (prior) {
-        if (prior.operation !== operation || !isDeepStrictEqual(prior.input, input))
-          throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
-        if (typeof retry === 'object') {
-          const retries = (prior.retries ??= new Map());
-          const repeated = retries.get(retry.retryId);
-          if (repeated?.checkpointId === retry.checkpointId) return repeated.result;
-          if (
-            repeated ||
-            !prior.parked ||
-            prior.conflict?.checkpoint.checkpointId !== retry.checkpointId ||
-            retries.size >= 128
-          )
-            throw new StorageError('単票の確定要求が見つかりません。', 409);
-          ownership.authorizeRetry(functionId, prior.conflict);
-          prior.parked();
-          retries.set(retry.retryId, {
-            checkpointId: retry.checkpointId,
-            result: prior.delivery.promise,
-          });
-          return prior.delivery.promise;
-        }
-        if (retry) {
-          ownership.authorizeRetry(functionId, prior.conflict);
-          prior.parked?.();
-        }
-        return !retry && prior.original ? prior.original : prior.delivery.promise;
-      }
-      if (retry || active || (!ownership.reserve && turns.size >= 128))
-        throw new StorageError('単票の操作を続行できません。', 409);
-      const request = structuredClone(input);
-      const turn: Turn = {
-        operation,
-        input: request,
-        delivery: recordDelivery<SyncRecordOutcome>(),
-      };
-      const release = ownership.reserve?.(id);
-      // The durable claim survives eviction. A forgotten ID can only be refused,
-      // never dispatched again, even across Session/revision boundaries.
-      if (ownership.reserve && turns.size >= 128) turns.delete(turns.keys().next().value!);
-      turns.set(id, turn);
-      active = turn;
-      const settle = (result: SyncRecordOutcome | Error) => {
-        active = undefined;
-        release?.();
-        if (result instanceof Error) turn.delivery.reject(result);
-        else turn.delivery.resolve(result);
-      };
-      turn.finished = runSyncRecordWrite(
-        ownership,
-        functionId,
-        operation,
-        request,
-        onCommit,
-        (conflict, retryCheckpoint) => {
-          if (turn.closing) return Promise.reject(retireDirectRecord);
-          turn.conflict = conflict;
-          if (ownership.reserve) turn.original ??= turn.delivery.promise;
-          const continuation = recordDelivery<TransactionCheckpointOutcome>();
-          turn.parked = () => {
-            const outcome = retryCheckpoint();
-            if (outcome.kind === 'refused')
-              throw new StorageError('単票の確定を再開できません。', 409);
-            turn.parked = undefined;
-            turn.cancel = undefined;
-            turn.delivery = recordDelivery<SyncRecordOutcome>();
-            continuation.resolve(outcome);
-          };
-          turn.cancel = () => {
-            turn.cancel = turn.parked = undefined;
-            continuation.reject(retireDirectRecord);
-          };
-          turn.delivery.resolve({ kind: 'checkpoint-conflict', conflict });
-          return continuation.promise;
-        },
-      ).then(settle, (error) => settle(error instanceof Error ? error : terminalHostError(error)));
-      return turn.delivery.promise;
+      const result = await run(operation, id, input, retry);
+      if (result.kind === 'read') throw new Error('Unexpected direct record read.');
+      return result;
+    },
+    async read(
+      id: string,
+      key: RecordValues,
+      retry?: DirectRecordRetry,
+    ): Promise<SyncRecordReadOutcome> {
+      const result = await run(
+        'read',
+        id,
+        { key, values: {}, definitionRevision: ownership.coordinator.session.definitionRevision },
+        retry,
+      );
+      if (result.kind === 'action') throw new Error('Unexpected direct record write.');
+      return result;
     },
   });
 }
@@ -5577,14 +5631,14 @@ export function openSyncRecordOwner(
 async function runSyncRecordWrite(
   ownership: DirectRecordOwner,
   functionId: string,
-  operation: SyncRecordOperation,
+  operation: DirectRecordOperation,
   input: RecordWrite,
   onCommit: () => void,
   park: (
     conflict: WorkspaceMergeConflict,
     retry: () => TransactionCheckpointOutcome,
   ) => Promise<TransactionCheckpointOutcome>,
-): Promise<SyncRecordOutcome> {
+): Promise<DirectRecordOutcome> {
   const { coordinator } = ownership;
   const loan = coordinator.borrow(randomUUID());
   if (loan.kind !== 'owned') throw new StorageError('単票の取引を開始できません。', 409);
@@ -5685,7 +5739,7 @@ async function runSyncRecordWrite(
       pinned = view;
       const ctx = context(view, functionId);
       if (ctx.fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
-      assertMainWrite(view, ctx.document.id, ctx.table, 'XF200');
+      if (operation !== 'read') assertMainWrite(view, ctx.document.id, ctx.table, 'XF200');
       return { db: view, ctx };
     });
     projection = new RegisteredOfferProjection(coordinator, owner, ctx.document);
@@ -5743,6 +5797,37 @@ async function runSyncRecordWrite(
         ownership.onNativeClose?.(returnMap.RETURN_CODE);
       return { kind: 'closed', returnMap };
     };
+    if (operation === 'read') {
+      const ending: SyncReadEnding = {
+        isClosed: () => closing,
+        isClosing: () => closing,
+        missing: () => {
+          throw new RecordReadMiss();
+        },
+        onFault: closeWithFault,
+      };
+      let item: AppRecord | undefined;
+      try {
+        dispatched = true;
+        item = await runRuleStepsAsync(
+          vm,
+          readApplicationRecordSteps(db, vm, ctx.document, ctx.table, ctx.fn, input.key!, ending),
+        );
+      } catch (error) {
+        if (error instanceof RecordReadMiss) validationRefusal = true;
+        if (!isOrdinaryScriptFault(error)) throw error;
+        closeWithFault(error);
+        return close();
+      }
+      // Native close suppresses the read payload; normal read never settles
+      // the private suffix left by BR/AR, even after an explicit checkpoint.
+      if (closing) {
+        rewind();
+        return close();
+      }
+      if (!item) throw terminalHostError(new Error('Direct record read did not finish.'));
+      return { kind: 'read', record: item };
+    }
     let persisting = false;
     let rejected = false;
     let row: AppRecord | null;
@@ -7147,6 +7232,17 @@ type SyncAggregateValue =
   | { kind: 'invalid'; message: string; field?: string };
 export type SyncAggregateOutcome = SyncOwnedActionResult<SyncAggregateValue>;
 
+export type WorkspaceAggregateRowInput = {
+  key: RecordValues;
+  revision: string;
+  rowId: string;
+  version: number;
+  values: RecordValues;
+  header?: RecordValues;
+  offerRevision?: string;
+  rows?: AggregateWrite['rows'];
+};
+
 /** Independently registered direct XF310, without a ScriptExecution root or
  * retained /reply adapter. GET/restore uses the same already-loaded cells. */
 export function openSyncAggregateOwner(
@@ -7226,6 +7322,14 @@ export function openSyncAggregateOwner(
       let ended = false;
       let offer: AppAggregate = frame.restore();
       let staged: AppAggregate | undefined;
+      const previews = new Map<
+        string,
+        {
+          input: WorkspaceAggregateRowInput;
+          revision: string;
+          value: AppRecord & { headerOffer: AppRecord };
+        }
+      >();
       const publish = (result: SyncAggregateOutcome) => {
         if (result.kind === 'checkpoint-conflict') return;
         ended = result.kind === 'closed' || result.value.kind === 'updated';
@@ -7263,6 +7367,55 @@ export function openSyncAggregateOwner(
         offer: readOffer,
         get ended() {
           return ended || lease.ended();
+        },
+        preview(request: WorkspaceAggregateRowInput) {
+          lease.authorize();
+          if (
+            !ownership.workspace ||
+            ended ||
+            blocked ||
+            removal ||
+            request.revision !== offer.revision
+          )
+            throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+          readOffer(request.key);
+          const previous = previews.get(request.rowId);
+          if (previous && request.version <= previous.input.version) {
+            if (
+              previous.revision === frame.offerRevision &&
+              isDeepStrictEqual(previous.input, request)
+            )
+              return structuredClone(previous.value);
+            throw new StorageError('明細の版が変更されています。', 409);
+          }
+          if (request.offerRevision !== frame.offerRevision || (!previous && previews.size >= 1000))
+            throw new StorageError('明細の版が変更されています。', 409);
+          const input = structuredClone(request);
+          const result = lease.act(
+            () => {
+              const { headerTable, table } = aggregateContext(db, fn.id);
+              ownership.workspace!.assertOffer([
+                { table: headerTable.id, key: input.key },
+                ...offer.rows.map(({ key }) => ({ table: table.id, key })),
+              ]);
+              return input;
+            },
+            ({ rowId, version, values, header, offerRevision, rows }) => {
+              const row = frame.previewRow(rowId, version, values, header, offerRevision, rows);
+              const next = frame.restore();
+              if (!ending.isClosed()) offer = next;
+              return { value: { ...row, headerOffer: next.header } };
+            },
+            undefined,
+            'preview',
+          );
+          if (result.kind !== 'action') throw new StorageError('明細の読取を終了しました。', 409);
+          previews.set(input.rowId, {
+            input,
+            revision: frame.offerRevision,
+            value: structuredClone(result.value),
+          });
+          return result.value;
         },
         resume(reply: OwnedAggregateApprovalReply): SyncAggregateOutcome {
           lease.authorize();

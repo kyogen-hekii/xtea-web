@@ -45,12 +45,13 @@ async function fixture(
   },
   workspaceEnabled = !!workspace,
   timerClock?: () => number,
+  authorizeRetry?: () => boolean,
 ) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-evidence-'));
   const store = new ProjectStore(root, undefined, {}, timerClock);
   const f = workspace ?? executionFixture('AuthEvidence');
-  if (workspaceEnabled) store.enableSessionWorkspaceRoots();
+  if (workspaceEnabled) store.enableSessionWorkspaceRoots(authorizeRetry);
   const id = store.create({ name: 'Authentication evidence' }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
@@ -1308,6 +1309,224 @@ test.each([
       expect(await (await dispatch()).json()).toEqual(conflict);
       expect(receipts()).toEqual(before);
       expect(rows()).toEqual([{ COUNT: 1, NOTE: 'S' }]);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test.each(['owner', 'runtime'] as const)(
+  'W1d real HTTP query and direct record (%s)',
+  async (role) => {
+    const f = executionFixture('W1D');
+    const list = f.document.functions.find(({ type }) => type === 'XF100')!;
+    const edit = f.document.functions.find(({ type }) => type === 'XF200')!;
+    const field = f.table.id + '.NOTE';
+    list.attributes.InitialListing = 'F';
+    list.attributes.ProcessRowIfOnlyOne = 'T';
+    list.filters = [{ source: field, caption: 'Note', visible: true, options: 'SCAN' }];
+    const write = (id: number, note: string) =>
+      `{ const op=instance.createTableOperator('Update','${f.table.id}'); op.addKeyValue('ID',${id}); op.setValueOf('NOTE','${note}'); if(op.execute()!==1) throw Error('update'); }`;
+    const mark = (attribute: string) =>
+      `session.setAttribute('${attribute}',String(Number(session.getAttribute('${attribute}')||0)+1));`;
+    list.scripts = [
+      {
+        ...f.root.scripts[0]!,
+        event: 'BR',
+        phase: '',
+        text: `
+    ${mark('queryBR')}
+    if(instance.parmMap.get('CONTROL')==='close') instance.setErrorAndCloseFunction();
+    else { ${write(2, 'query A')} instance.commit(); }`,
+      },
+    ];
+    const keyCell = f.table.id + '_ID';
+    edit.scripts = [
+      {
+        ...f.root.scripts[0]!,
+        id: 'br',
+        event: 'BR',
+        phase: '',
+        text: `
+      ${mark('recordBR')}
+      if(${keyCell}.value == 3) instance.setErrorAndCloseFunction();
+      else { ${write(2, 'prefix')} if(${keyCell}.value == 1) instance.commit(); }`,
+      },
+      {
+        ...f.root.scripts[0]!,
+        id: 'ar',
+        event: 'AR',
+        phase: '',
+        text: `${mark('recordAR')} ${write(3, 'suffix')}`,
+      },
+    ];
+    f.child.scripts[0]!.text = `
+    var op=instance.createTableOperator('Select','${f.table.id}'); op.addKeyValue('ID',3);
+    if(op.next()) instance.returnMap.put('NOTE',op.getValueOf('NOTE'));
+    for(var k of ['queryBR','recordBR','recordAR']) instance.returnMap.put(k,session.getAttribute(k));`;
+    let allow = false;
+    const h = await fixture(f, true, undefined, () => allow);
+    try {
+      for (const [id, NOTE] of [
+        ['1', 'first'],
+        ['2', 'other'],
+        ['3', 'third'],
+      ] as const)
+        h.store.writeApplicationRecord(h.id, edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ID: id, COUNT: '1', NOTE },
+        });
+      const runtime = role === 'runtime' ? await h.login() : undefined;
+      const login =
+        runtime?.response ??
+        (await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: ownerPassword }),
+        ));
+      expect(login.status).toBe(200);
+      const base = `${origin}/api/projects/${h.id}/execute/`;
+      const clients = () => {
+        const tab = randomUUID();
+        const headers = {
+          ...json(
+            {},
+            login.headers.get('set-cookie')!.split(';')[0]! + '; xtea-runtime=' + randomUUID(),
+          ).headers,
+          'x-xtea-tab': tab,
+          ...(runtime && { 'x-xtea-runtime-lifetime': runtime.body.runtimeLifetime }),
+        };
+        const send = (path: string, body?: object, extra = {}) =>
+          h.app.request(base + path, {
+            method: body ? 'POST' : 'GET',
+            headers: { ...headers, ...extra },
+            ...(body && { body: JSON.stringify(body) }),
+          });
+        const start = async (fn: string, parameters = {}) => {
+          const r = await send(fn + '/start', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters,
+          });
+          expect(r.status, await r.clone().text()).toBe(200);
+          return (await r.json()) as ExecutionState;
+        };
+        const session = () =>
+          [...(Reflect.get(h.store, 'sessions') as Map<string, { id: string }>)].find(([key]) =>
+            key.includes(tab),
+          )![1];
+        return { send, start, session };
+      };
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const table = q(physicalTable(db, f.document.id, f.table.id));
+      const rows = () => db.prepare(`SELECT ID,NOTE FROM ${table} ORDER BY ID`).all();
+      const receipts = () =>
+        db.prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid').all();
+      for (const mode of ['conflict', 'normal', 'multi', 'close'] as const) {
+        const client = clients();
+        const waiting = await client.start(list.id, mode === 'close' ? { CONTROL: 'close' } : {});
+        expect(waiting).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { kind: 'selection' } },
+        });
+        const path = 'runs/' + waiting.id;
+        const search = {
+          stepId: waiting.pending!.stepId,
+          query: mode === 'multi' ? {} : { filters: JSON.stringify({ 0: 'first' }) },
+        };
+        const original = rows(),
+          before = receipts();
+        if (mode === 'conflict') db.exec(`UPDATE ${table} SET NOTE='peer' WHERE ID=2`);
+        const read = await client.send(path + '/query', search);
+        const view = await read.json();
+        if (mode === 'conflict') {
+          expect(read.status, JSON.stringify([view, await (await client.send(path)).json()])).toBe(
+            409,
+          );
+          expect(view).toMatchObject({
+            kind: 'checkpoint-conflict',
+            checkpointId: expect.any(String),
+          });
+          expect(view.records).toBeUndefined();
+          expect(receipts()).toEqual(before);
+          expect(rows()[1]).toMatchObject({ NOTE: 'peer' });
+          expect(await (await client.send(path + '/query', search)).json()).toEqual(view);
+          const retry = { checkpointId: view.checkpointId, retryId: randomUUID() };
+          expect((await client.send(path + '/checkpoint/retry', retry)).ok).toBe(false);
+          db.prepare(`UPDATE ${table} SET NOTE=? WHERE ID=2`).run(original[1]!.NOTE!);
+          allow = true;
+          const resumed = await client.send(path + '/checkpoint/retry', retry);
+          expect(resumed.status, await resumed.clone().text()).toBe(200);
+          const complete = await resumed.json();
+          expect(complete).toMatchObject({ status: 'completed', result: { RETURN_CODE: '00' } });
+          const durable = receipts();
+          expect(durable.length).toBeGreaterThan(before.length);
+          expect(await (await client.send(path + '/checkpoint/retry', retry)).json()).toEqual(
+            complete,
+          );
+          expect(receipts()).toEqual(durable);
+        } else {
+          expect(read.status, JSON.stringify(view)).toBe(200);
+          if (mode === 'close') {
+            expect(view).toEqual({ kind: 'closed' });
+            expect(receipts()).toEqual(before);
+          } else {
+            expect(view.records).toHaveLength(mode === 'multi' ? 3 : 1);
+            expect((await (await client.send(path)).json()).status).toBe(
+              mode === 'multi' ? 'waiting' : 'completed',
+            );
+          }
+        }
+      }
+      const record = clients();
+      const path = edit.id + '/record';
+      const recovered = await record.send('presentation');
+      expect(recovered.ok).toBe(true);
+      const port = h.store.sessionWorkspaces.lookup(record.session().id)!.port;
+      const commit = port.commit.bind(port);
+      const pre = rows(),
+        before = receipts();
+      const trigger = vi.spyOn(port, 'commit').mockImplementationOnce((request) => {
+        db.exec(`UPDATE ${table} SET NOTE='external' WHERE ID=2`);
+        return commit(request);
+      });
+      const attempt = { 'x-xtea-record-attempt': randomUUID() };
+      const send = (extra = {}) => record.send(path, { ID: '1' }, { ...attempt, ...extra });
+      const read = await send();
+      const conflict = await read.json();
+      expect(read.status, JSON.stringify(conflict)).toBe(409);
+      expect(conflict).toMatchObject({
+        kind: 'checkpoint-conflict',
+        checkpointId: expect.any(String),
+      });
+      expect(receipts()).toEqual(before);
+      expect(await (await send()).json()).toEqual(conflict);
+      db.prepare(`UPDATE ${table} SET NOTE=? WHERE ID=2`).run(pre[1]!.NOTE!);
+      trigger.mockRestore();
+      const retry = {
+        'x-xtea-record-checkpoint': conflict.checkpointId,
+        'x-xtea-record-retry': randomUUID(),
+      };
+      const response = await send(retry);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const row = await response.json();
+      expect(row).toMatchObject({ key: { ID: '1' } });
+      expect(await (await send(retry)).json()).toEqual(row);
+      expect(rows()[1]).toMatchObject({ NOTE: 'prefix' });
+      expect(rows()[2]).toMatchObject({ NOTE: 'third' });
+      expect(receipts()).toHaveLength(before.length + 1);
+      expect((await record.start(f.child.id)).result).toMatchObject({
+        NOTE: 'suffix',
+        recordBR: '1',
+        recordAR: '1',
+      });
+      const plain = clients();
+      expect((await plain.send(path, { ID: '2' })).status).toBe(200);
+      expect((await plain.start(f.child.id)).result).toMatchObject({ NOTE: 'suffix' });
+      const closed = await plain.send(path, { ID: '3' });
+      expect(await closed.json()).toMatchObject({ kind: 'closed', returnCode: '99' });
+      expect(receipts()).toHaveLength(before.length + 1);
+      expect(rows()[2]).toMatchObject({ NOTE: 'third' });
     } finally {
       await h.close();
     }

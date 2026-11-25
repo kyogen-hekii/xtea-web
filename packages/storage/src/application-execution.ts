@@ -661,7 +661,7 @@ type SelectionQuery = Omit<
   'readSnapshot' | 'initialFilters' | 'parameters' | 'pagedRead'
 >;
 type BorrowedSelectionReply =
-  | { action: 'search'; operationId: string; query: SelectionQuery }
+  | { action: 'search'; operationId: string; query: SelectionQuery; deferAuto?: boolean }
   | { action: 'select'; key: RecordValues; revision: string }
   | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
   | { action: 'close' };
@@ -684,6 +684,7 @@ type BorrowedSelectionTurn = Readonly<{
   message?: string;
   diagnostic?: string;
   selectable: readonly Pick<AppRecord, 'key' | 'revision'>[];
+  autoSelection?: Pick<AppRecord, 'key' | 'revision'>;
 }>;
 type BorrowedRequest =
   | { action: 'construct'; request: TableOperatorConstructionRequest }
@@ -3609,7 +3610,9 @@ export class BorrowedXf000Execution {
       const initialListing =
         (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
       if (initialListing) await search({ offset: 0 });
+      let deferAuto = false;
       for (;;) {
+        let autoSelection: Pick<AppRecord, 'key' | 'revision'> | undefined;
         // XF110:1098–1118 waits for the next block within selectRowsAndList,
         // even with Map99. Only the completed read reaches the first-show guard.
         // An already-shown list never regains first admission after being hidden.
@@ -3627,7 +3630,8 @@ export class BorrowedXf000Execution {
             !page.hasMore
           ) {
             const row = offers.get(rowKey(page.records[0]!.key));
-            if (row) return await close(row);
+            if (row && !deferAuto) return await close(row);
+            if (row) autoSelection = { key: row.key, revision: row.revision };
           }
           if (!shown) {
             hidden = false;
@@ -3649,6 +3653,7 @@ export class BorrowedXf000Execution {
               page,
               message,
               diagnostic,
+              autoSelection,
               selectable:
                 !firstReadMore && (mode === 'single' || batch)
                   ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
@@ -3677,6 +3682,7 @@ export class BorrowedXf000Execution {
             throw webLimitRefusal('一覧の検索操作数が上限を超えました。');
           searchOperations.add(operationId);
           diagnostic = undefined;
+          deferAuto = reply.deferAuto === true;
           await search(reply.query);
         } else if (reply.action === 'batch' && !firstReadMore && batch && sublist) {
           if (

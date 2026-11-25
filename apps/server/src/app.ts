@@ -1553,10 +1553,27 @@ export function createApp(
     .post(
       '/api/projects/:id/execute/runs/:executionId/query',
       retainedJsonBody(executionQuerySchema),
-      (c, next) => {
+      async (c, next) => {
         const principal = c.get('principal');
         if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
         const { stepId, query } = c.req.valid('json');
+        if (store.sessionWorkspaceRootsEnabled) {
+          const project = c.req.param('id');
+          const client = c.get('runtimeClient');
+          const run = c.req.param('executionId');
+          const page =
+            principal.role === 'runtime'
+              ? await runtimePresentation.workspaceQuery(
+                  principal,
+                  project,
+                  client,
+                  run,
+                  stepId,
+                  query,
+                )
+              : await store.workspaceExecutionQuery(project, run, stepId, client).page(query);
+          return c.json(page, 'kind' in page && page.kind === 'checkpoint-conflict' ? 409 : 200);
+        }
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.query(
@@ -1686,8 +1703,23 @@ export function createApp(
           .strict(),
       ),
       (c) => {
-        guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
+        if (store.sessionWorkspaceRootsEnabled) {
+          const { project, client, fn, entry } = workspaceAggregateOwner(c);
+          const preview = () => entry.preview(c.req.valid('json'));
+          return c.json(
+            principal.role === 'runtime'
+              ? runtimePresentation.workspaceAggregatePreview(
+                  principal,
+                  project,
+                  client,
+                  fn,
+                  preview,
+                )
+              : preview(),
+          );
+        }
+        guardUnportedAggregateOperation(c);
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.aggregatePreview(
@@ -1952,25 +1984,100 @@ export function createApp(
         );
       },
     )
-    .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) => {
-      const principal = c.get('principal');
-      return c.json(
-        principal.role === 'runtime'
-          ? runtimePresentation.record(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
+    .post(
+      '/api/projects/:id/execute/:functionId/record',
+      jsonBody(recordValuesSchema),
+      async (c) => {
+        const principal = c.get('principal');
+        if (store.sessionWorkspaceRootsEnabled) {
+          const project = c.req.param('id');
+          const functionId = c.req.param('functionId');
+          const client = c.get('runtimeClient');
+          const applied = store.authorizationDefinition(project);
+          if (
+            applied.document.functions.some((fn) => fn.id === functionId && fn.type === 'XF200')
+          ) {
+            const authorize = () => {
+              if (
+                c.get('logoutBlocked')?.() ||
+                !functions.authorize(principal, project, functionId, client)
+              )
+                throw new StorageError('この機能の実行は許可されていません。', 401);
+            };
+            const attempt = z
+              .uuid()
+              .safeParse(c.req.header('x-xtea-record-attempt') ?? randomUUID());
+            const retry = c.req.header('x-xtea-record-retry');
+            const checkpoint = c.req.header('x-xtea-record-checkpoint');
+            const request = z
+              .object({ retryId: z.uuid(), checkpointId: z.uuid() })
+              .safeParse({ retryId: retry, checkpointId: checkpoint });
+            if (
+              !attempt.success ||
+              ((retry !== undefined || checkpoint !== undefined) &&
+                (!request.success || !c.req.header('x-xtea-record-attempt')))
             )
-          : store.applicationRecord(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-            ),
-      );
-    })
+              throw new StorageError('単票の操作IDを確認してください。', 422);
+            const run = () =>
+              store
+                .openWorkspaceDirectRecord(
+                  project,
+                  client,
+                  functionId,
+                  authorize,
+                  applied.revision,
+                  request.success,
+                  attempt.data,
+                )!
+                .read(attempt.data, c.req.valid('json'), request.data);
+            const result =
+              principal.role === 'runtime'
+                ? await runtimePresentation.workspaceRecord(
+                    principal,
+                    project,
+                    client,
+                    functionId,
+                    run,
+                  )
+                : await run();
+            if (result.kind === 'checkpoint-conflict')
+              return c.json(
+                {
+                  kind: result.kind,
+                  checkpointId: result.conflict.checkpoint.checkpointId,
+                  error: '確定できませんでした。未確定の変更は保持されています。',
+                },
+                409,
+              );
+            if (result.kind === 'closed')
+              return c.json(
+                {
+                  kind: result.kind,
+                  ...(result.returnMap.RETURN_CODE === '99' && { returnCode: '99' }),
+                },
+                409,
+              );
+            return c.json(result.record);
+          }
+        }
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.record(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+              )
+            : store.applicationRecord(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
+    )
     .post(
       '/api/projects/:id/execute/:functionId/details/:detailId',
       jsonBody(detailQuerySchema),

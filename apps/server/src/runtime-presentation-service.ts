@@ -387,6 +387,29 @@ export class RuntimePresentationService {
     return this.directRecord(result, before, before.fn.table);
   }
 
+  async workspaceRecord(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    action: () => ReturnType<
+      NonNullable<ReturnType<ProjectStore['openWorkspaceDirectRecord']>>['read']
+    >,
+  ) {
+    const { result, before } = await this.directOperationAsync(
+      principal,
+      project,
+      client,
+      functionId,
+      (scope) => {
+        if (scope.fn.type !== 'XF200') throw missing();
+        return action();
+      },
+    );
+    if (result.kind !== 'read') return result;
+    return { ...result, record: this.directRecord(result.record, before, before.fn.table) };
+  }
+
   fieldOptions(
     principal: AuthPrincipal,
     project: string,
@@ -520,6 +543,28 @@ export class RuntimePresentationService {
         result.rowAddition.child,
       );
     return projected;
+  }
+
+  workspaceAggregatePreview(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    preview: () => ReturnType<ProjectStore['previewAggregateRow']>,
+  ) {
+    const { before, result } = this.directOperation(
+      principal,
+      project,
+      client,
+      functionId,
+      preview,
+    );
+    return runtimeAggregatePreviewPresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
   }
 
   aggregatePreview(
@@ -1022,6 +1067,37 @@ export class RuntimePresentationService {
       secrets,
     );
     return { table, reference, records: page.records, total: page.total, offset: page.offset };
+  }
+
+  async workspaceQuery(
+    principal: Extract<AuthPrincipal, { role: 'runtime' }>,
+    project: string,
+    client: string,
+    runId: string,
+    stepId: string,
+    query: Parameters<ReturnType<ProjectStore['workspaceExecutionQuery']>['page']>[0],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const turn = this.store.workspaceExecutionQuery(project, runId, stepId, client);
+    const functions = before.document.functions.filter((fn) => fn.id === turn.functionId);
+    if (functions.length !== 1 || !['XF100', 'XF110'].includes(functions[0]!.type)) throw missing();
+    if (
+      before.run.pendingStep === stepId &&
+      this.authority.presentationFrames(principal, project, client, runId)?.at(-1) !==
+        turn.functionId
+    )
+      throw missing();
+    const result = await turn.page(query);
+    if (!this.sameRetained(before, this.retainedScope(principal, project, client, runId)))
+      throw missing();
+    if ('kind' in result) return result;
+    return runtimeExecutionPagePresentation(
+      result,
+      before.document,
+      functions[0]!.table,
+      definitionSecrets(before.document),
+      true,
+    );
   }
 
   /** Selection queries can execute read rules. Recheck the actual current frame

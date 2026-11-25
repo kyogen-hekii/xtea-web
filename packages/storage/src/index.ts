@@ -159,6 +159,7 @@ import {
   openSyncAggregateOwner,
   openSyncRecordOwner,
   type SyncAggregateOutcome,
+  type WorkspaceAggregateRowInput,
   type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
@@ -2933,6 +2934,17 @@ export class ProjectStore {
   replyExecution(id: string, executionId: string, input: ExecutionReply, client?: string) {
     return this.execution(id, executionId, client).reply(input);
   }
+  workspaceExecutionQuery(id: string, runId: string, stepId: string, client?: string) {
+    const execution = this.execution(id, runId, client);
+    if (!(execution instanceof WorkspaceExecution))
+      throw new StorageError('この検索要求は終了しています。', 409);
+    const functionId = execution.queryFunction(stepId);
+    return {
+      functionId,
+      page: (query: Parameters<WorkspaceExecution['queryPage']>[1]) =>
+        execution.queryPage(stepId, query),
+    };
+  }
   queryExecution(
     id: string,
     executionId: string,
@@ -3585,6 +3597,9 @@ export class ProjectStore {
       release: () => void;
       reserved: () => boolean;
       perform: (action: () => SyncAggregateOutcome) => SyncAggregateOutcome;
+      preview: (
+        input: WorkspaceAggregateRowInput,
+      ) => ReturnType<ProjectStore['previewAggregateRow']>;
       expiry: ReturnType<typeof setTimeout>;
       document: ModelDocument;
       fn: ModelDocument['functions'][number];
@@ -3730,6 +3745,16 @@ export class ProjectStore {
         release,
         reserved: () => reserved,
         perform,
+        preview: (input: WorkspaceAggregateRowInput) => {
+          if (reserved || this.workspaceTurns.has(key) || this.runningProjects.has(project))
+            throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+          this.workspaceTurns.set(key, project);
+          try {
+            return result.value.preview(input);
+          } finally {
+            this.workspaceTurns.delete(key);
+          }
+        },
         expiry,
       };
       this.workspaceAggregates.set(key, entry);
